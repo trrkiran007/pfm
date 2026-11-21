@@ -6,6 +6,7 @@ import {
   LogoUploadBody,
   PatchTenantBody,
   ReadParamsSchema,
+  TenantUsersQuery,
   z,
 } from '@propsquare/contracts';
 import type { Actor } from '@propsquare/shared-kernel';
@@ -16,7 +17,7 @@ import { pageInfo, parseList, shape } from '../http/shape';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
 import { planView, tenantView } from './views';
 
-const UsersQuery = ListParamsSchema.extend({ includeConsumers: z.enum(['true', 'false']).default('false') });
+const UsersQuery = TenantUsersQuery;
 const InvitationsQuery = ListParamsSchema.extend({
   status: z.enum(['pending', 'accepted', 'revoked', 'expired']).optional(),
 });

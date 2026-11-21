@@ -3,6 +3,10 @@ import { decryptValue, PLATFORM_SCOPE } from './pii-crypto';
 import { readDataKey } from './subject-keys';
 
 export interface AuditSearchFilters {
+  readonly scopes?: ReadonlyArray<{
+    readonly propertyIds: readonly string[] | null;
+    readonly actionPrefixes?: readonly string[];
+  }>;
   readonly actorUserId?: string;
   readonly entityType?: string;
   readonly entityId?: string;
@@ -92,6 +96,22 @@ export async function searchAuditLog(
     params.push(filters.actionPrefixes.map((p) => `${p.replace(/[%_\\]/g, '\\$&')}%`));
     where.push(`action LIKE ANY($${params.length}::text[])`);
   }
+  if (filters.scopes) {
+    const ors: string[] = [];
+    for (const sc of filters.scopes) {
+      const parts: string[] = [];
+      if (sc.propertyIds) {
+        params.push([...sc.propertyIds]);
+        parts.push(`property_id = ANY($${params.length}::uuid[])`);
+      }
+      if (sc.actionPrefixes) {
+        params.push(sc.actionPrefixes.map((x) => `${x.replace(/[%_\\]/g, '\\$&')}%`));
+        parts.push(`action LIKE ANY($${params.length}::text[])`);
+      }
+      ors.push(parts.length ? `(${parts.join(' AND ')})` : 'TRUE');
+    }
+    where.push(ors.length ? `(${ors.join(' OR ')})` : 'FALSE');
+  }
   if (filters.from) add('occurred_at >= ?', filters.from.toISOString());
   if (filters.to) add('occurred_at < ?', filters.to.toISOString());
   if (page.cursor) {
@@ -136,7 +156,17 @@ async function revealPii(client: PoolClient, kek: Buffer, rows: Row[]): Promise<
   const keyCache = new Map<string, Buffer | null>();
   const keyFor = async (scope: string, subject: string) => {
     const k = `${scope}:${subject}`;
-    if (!keyCache.has(k)) keyCache.set(k, (await readDataKey(client, kek, scope, subject)) ?? null);
+    if (!keyCache.has(k)) {
+      // An unreadable key (corrupt, or wrapped under an unknown KEK) reads as erased; one bad key must
+      // never make the whole audit search fail.
+      let dek: Buffer | null = null;
+      try {
+        dek = (await readDataKey(client, kek, scope, subject)) ?? null;
+      } catch {
+        dek = null;
+      }
+      keyCache.set(k, dek);
+    }
     return keyCache.get(k) ?? null;
   };
 

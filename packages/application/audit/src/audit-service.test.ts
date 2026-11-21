@@ -70,23 +70,44 @@ describe('ADM-02 AuditService.search scoping', () => {
   it('ADM-02: a single-property staff member is restricted to that property', async () => {
     const s = setup();
     await s.svc.search(actor([g('AUDITOR', P1)]), {}, { limit: 50 }, meta);
-    expect(s.searches[0]?.filters.propertyId).toBe(P1);
+    expect(s.searches[0]?.filters.scopes).toEqual([{ propertyIds: [P1] }]);
   });
 
-  it('ADM-02: a multi-property staff member gets the merged, newest-first, size-bounded result of each property', async () => {
-    const s = setup({
-      [P1]: [view('a', P1, '2026-01-03T00:00:00Z'), view('b', P1, '2026-01-01T00:00:00Z')],
-      [P2]: [view('c', P2, '2026-01-02T00:00:00Z')],
-    });
-    const r = await s.svc.search(actor([g('PROPERTY_MANAGER', P1), g('PROPERTY_MANAGER', P2)]), {}, { limit: 2 }, meta);
-    expect(r.ok && r.value.items.map((i) => i.id)).toEqual(['a', 'c']);
-    expect(s.searches.map((x) => x.filters.propertyId).sort()).toEqual([P1, P2]);
+  it('ADM-02: a multi-property staff member is searched once across their properties (cursor preserved)', async () => {
+    const s = setup();
+    await s.svc.search(
+      actor([g('PROPERTY_MANAGER', P1), g('PROPERTY_MANAGER', P2)]),
+      {},
+      { limit: 2, cursor: 'c1' },
+      meta,
+    );
+    expect(s.searches).toHaveLength(1);
+    expect(s.searches[0]?.filters.scopes).toEqual([{ propertyIds: [P1, P2] }]);
+    expect(s.searches[0]?.page).toMatchObject({ limit: 2, cursor: 'c1' });
+  });
+
+  it('ADM-02 (M1): finance-only applies per property — PM on P1 + ACCOUNTANT on P2 sees all of P1, finance of P2', async () => {
+    const s = setup();
+    await s.svc.search(actor([g('PROPERTY_MANAGER', P1), g('ACCOUNTANT', P2)]), {}, { limit: 10 }, meta);
+    expect(s.searches[0]?.filters.scopes).toEqual([
+      { propertyIds: [P1] },
+      { propertyIds: [P2], actionPrefixes: FINANCE_ACTION_PREFIXES },
+    ]);
+  });
+
+  it('ADM-02 (M1): a grant without audit:read never widens scope — ACCOUNTANT P1 + FRONT_DESK P2 sees only P1', async () => {
+    const s = setup();
+    await s.svc.search(actor([g('ACCOUNTANT', P1), g('FRONT_DESK', P2)]), {}, { limit: 10 }, meta);
+    expect(s.searches[0]?.filters.scopes).toEqual([{ propertyIds: [P1], actionPrefixes: FINANCE_ACTION_PREFIXES }]);
   });
 
   it('ADM-02: an accountant is limited to finance events (receivables.*) in addition to property scoping', async () => {
     const s = setup();
     await s.svc.search(actor([g('ACCOUNTANT', P1)]), { action: 'tenancy.' }, { limit: 10 }, meta);
-    expect(s.searches[0]?.filters).toMatchObject({ propertyId: P1, actionPrefixes: FINANCE_ACTION_PREFIXES });
+    expect(s.searches[0]?.filters).toMatchObject({
+      action: 'tenancy.',
+      scopes: [{ propertyIds: [P1], actionPrefixes: FINANCE_ACTION_PREFIXES }],
+    });
     expect(FINANCE_ACTION_PREFIXES).toEqual(['receivables.']);
   });
 

@@ -224,6 +224,28 @@ describe("BR-ACC-01 / NFR-08: cross-tenant access is 404 and audited in the acto
 });
 
 describe('BR-ACC-01: tenant users and invitations across scopes', () => {
+  it('B1 (I1 review): a CONSUMER cannot list users, with or without consumers; a FRONT_DESK cannot list staff', async () => {
+    await h.get('/tenant/users', w.alpha.consumer.accessToken).expect(403);
+    await h.get('/tenant/users?includeConsumers=true', w.alpha.consumer.accessToken).expect(403);
+    await h.get('/tenant/users?includeConsumers=true', w.alpha.frontDesk.accessToken).expect(403);
+    await h.get('/tenant/users', w.alpha.frontDesk.accessToken).expect(403);
+  });
+
+  it('IAM-04 (I1 review): a FRONT_DESK may invite a CONSUMER into its own property, not into another', async () => {
+    const own = await h.post('/tenant/invitations', w.alpha.frontDesk.accessToken, {
+      email: 'fd-invitee@alpha.test',
+      role: 'CONSUMER',
+      propertyIds: [w.alpha.p1],
+    });
+    expect(own.status, JSON.stringify(own.body)).toBe(201);
+    const other = await h.post('/tenant/invitations', w.alpha.frontDesk.accessToken, {
+      email: 'fd-invitee2@alpha.test',
+      role: 'CONSUMER',
+      propertyIds: [w.alpha.p2],
+    });
+    expect([403, 404]).toContain(other.status);
+  });
+
   it('BR-ACC-01: a property manager deactivating a user who only works in another property gets 404 + access.denied, and nothing changes', async () => {
     const before = await denials(w.alpha.pm.userId);
     const res = await h.post(`/tenant/users/${w.alpha.frontDesk2.userId}/deactivate`, w.alpha.pm.accessToken);

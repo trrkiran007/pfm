@@ -224,31 +224,31 @@ export class TenancyService {
           { field: 'enabled', message: 'platform defaults need true or false' },
         ]),
       );
-    return ok(
-      // Platform defaults (tenant_id NULL) are writable only in platform scope (ADR-0012); a tenant override
-      // runs under that tenant's context.
-      await this.d.uow.run(
-        { tenantId, userId: actor.userId, ...(tenantId === null ? { scope: 'platform' as const } : {}) },
-        async (tx) => {
-          if (tenantId && !(await tx.tenants.get(tenantId))) return resolveFlags(await tx.flags.platformDefaults(), {});
-          await tx.flags.set(key, tenantId, enabled);
-          await tx.audit.record({
-            ...auditBy(actor, meta),
-            actorKind: 'platform_admin',
-            action: 'tenancy.feature-flag.set',
-            entityType: 'feature_flag',
-            entityId: null,
-            tenantId,
-            propertyId: null,
-            after: { key, enabled, tenantId },
-          });
-          return resolveFlags(
-            await tx.flags.platformDefaults(),
-            tenantId ? await tx.flags.tenantOverrides(tenantId) : {},
-          );
-        },
-      ),
+    // Platform defaults (tenant_id NULL) are writable only in platform scope (ADR-0012); a tenant override
+    // runs under that tenant's context.
+    const flags = await this.d.uow.run(
+      { tenantId, userId: actor.userId, ...(tenantId === null ? { scope: 'platform' as const } : {}) },
+      async (tx) => {
+        if (tenantId && !(await tx.tenants.get(tenantId))) return null;
+        await tx.flags.set(key, tenantId, enabled);
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          actorKind: 'platform_admin',
+          action: 'tenancy.feature-flag.set',
+          entityType: 'feature_flag',
+          entityId: null,
+          tenantId,
+          propertyId: null,
+          after: { key, enabled, tenantId },
+        });
+        return resolveFlags(
+          await tx.flags.platformDefaults(),
+          tenantId ? await tx.flags.tenantOverrides(tenantId) : {},
+        );
+      },
     );
+    // M2: an unknown tenant is NOT_FOUND, never a silent success.
+    return flags ? ok(flags) : err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
   }
 
   // ---------------- Tenant profile (ORG-02, ORG-06) ----------------

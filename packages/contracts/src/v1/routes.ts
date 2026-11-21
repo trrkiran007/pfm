@@ -27,6 +27,11 @@ export interface RouteDef {
 
 const propertyId = z.object({ propertyId: UuidV7Schema });
 
+/** Shared with the controller so the served query and the documented one cannot drift. */
+export const TenantUsersQuery = ListParamsSchema.extend({
+  includeConsumers: z.enum(['true', 'false']).default('false'),
+});
+
 /** Every I1 endpoint. The API implements exactly these; the OpenAPI document is generated from them. */
 export const V1_ROUTES: readonly RouteDef[] = [
   // ---- Auth (public) ----
@@ -404,7 +409,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     summary: 'Staff users and their roles',
     requirements: ['IAM-05'],
     auth: true,
-    query: ListParamsSchema.extend({ includeConsumers: z.coerce.boolean().default(false) }),
+    query: TenantUsersQuery,
     response: R.TenantUsersResponse,
     errors: [403, 404],
   },

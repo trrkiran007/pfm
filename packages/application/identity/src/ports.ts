@@ -24,6 +24,8 @@ export interface UserRepository {
   get(id: string): Promise<User | null>;
   getMany(ids: readonly string[]): Promise<User[]>;
   findByIdentifier(id: Identifier): Promise<User | null>;
+  /** Row lock (M5): lockout counters are read-modify-write under FOR UPDATE. */
+  lockByIdentifier(id: Identifier): Promise<User | null>;
   insert(u: User): Promise<void>;
   update(u: User, expectedVersion: number): Promise<boolean>;
 }
@@ -108,9 +110,11 @@ export interface InvitationRepository {
   get(id: string): Promise<Invitation | null>;
   /** Global hash lookup → tenant (ADR-0004 narrow lookup for an unauthenticated entry point). */
   resolveToken(tokenHash: string): Promise<{ invitationId: string; tenantId: string } | null>;
-  update(inv: Invitation): Promise<void>;
+  /** Optimistic: false when the stored version is not `expectedVersion` (M7). */
+  update(inv: Invitation, expectedVersion: number): Promise<boolean>;
   list(filter: { readonly status?: InvitationStatus }, page: PageRequest): Promise<Page<Invitation>>;
   countPendingStaff(now: Date): Promise<number>;
+  findPending(target: Identifier, role: TenantRole, now: Date): Promise<Invitation | null>;
 }
 
 export interface IdentityTx {

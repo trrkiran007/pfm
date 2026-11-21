@@ -435,8 +435,8 @@ describe('IAM-03 invitations', () => {
     const accepted = mk('accepted', 3650);
     await inTenant(T, async (tx) => {
       for (const [i, n] of [fresh, lapsed, revoked, accepted].entries()) await tx.invitations.insert(n, `th-${T}-${i}`);
-      await tx.invitations.update({ ...revoked, status: 'revoked', version: 2 });
-      await tx.invitations.update({ ...accepted, status: 'accepted', acceptedBy: ids.next(), version: 2 });
+      await tx.invitations.update({ ...revoked, status: 'revoked', version: 2 }, 1);
+      await tx.invitations.update({ ...accepted, status: 'accepted', acceptedBy: ids.next(), version: 2 }, 1);
     });
     const ids_ = async (status?: 'pending' | 'accepted' | 'revoked' | 'expired') =>
       (await inTenant(T, (tx) => tx.invitations.list(status ? { status } : {}, { limit: 50 }))).items.map((i) => i.id);

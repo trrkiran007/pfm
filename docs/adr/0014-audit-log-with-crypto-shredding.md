@@ -47,3 +47,13 @@ a member's personal data can be erased on request. The audit log must not be edi
 ## Related requirements
 
 ADM-01, ADM-02, ADM-08, NFR-10, NFR-12, OQ-16, Q-08, Q-09.
+
+## Addendum A (2026-11-22, I1 review M9)
+
+- **Subjects without a user id:** personal data of someone known only by an identifier (an
+  invitee) is encrypted under a deterministic subject id derived as HMAC(pepper, identifier). Erasing
+  a person (ADM-08) shreds their user id AND the subject ids derived from their email and mobile.
+- **KEK rotation:** migration 0008 lets a present key be re-wrapped when `kek_version` increases;
+  shredded keys can never return.
+- Tenant records classify `billingContact`, `supportEmail`, `supportPhone` and `legalAddress` as
+  personal data.

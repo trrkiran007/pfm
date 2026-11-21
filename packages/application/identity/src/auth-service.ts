@@ -175,7 +175,8 @@ export class AuthService {
     if (!parsed.ok) return err(invalidCredentials());
     const now = this.now();
     const outcome = await this.d.uow.run({ tenantId: null }, async (tx) => {
-      const user = await tx.users.findByIdentifier(parsed.value);
+      // M5: lock the row so parallel guesses each count toward the lockout threshold.
+      const user = await tx.users.lockByIdentifier(parsed.value);
       if (!user || user.status !== 'active' || !user.passwordHash) {
         // Equalise timing with the verify path so response time does not reveal accounts.
         await this.d.passwords.verify(await this.timingHash(), input.password).catch(() => false);
@@ -198,7 +199,14 @@ export class AuthService {
           appError(AppErrorCodes.UNVERIFIED_IDENTIFIER, 'Verify your email with a code before using a password'),
         );
       const mfa = this.checkMfa(user, input.totp);
-      if (!mfa.ok) return mfa;
+      if (!mfa.ok) {
+        // M6: a wrong authenticator code counts as a failed attempt (a missing one does not).
+        if (input.totp) {
+          await tx.users.update(recordFailedLogin(user, now), user.version);
+          await this.auditLogin(tx, user, false, 'bad_totp', meta);
+        }
+        return mfa;
+      }
       const updated = recordSuccessfulLogin(user);
       if (updated !== user) await tx.users.update(updated, user.version);
       return ok(await this.startSession(tx, updated, input.device, 'password', meta));

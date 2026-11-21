@@ -30,9 +30,35 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
   H-5 Redis readiness grace at startup.
 - Single `@opentelemetry/api` version across the workspace (prevented duplicate drizzle instances).
 
+### Security fixes from the I1 architecture review
+- B1: listing users requires `staff:read` (and `member:read` for consumers) without self-scoped
+  qualifiers; consumers and front desk can no longer list people's contact details.
+- M1: property scope and qualifiers derived only from grants that carry the permission, per property
+  (audit search, user and invitation lists); multi-property audit search keeps its cursor.
+- M2: platform feature-flag defaults written in platform scope; unknown tenant → 404.
+- M3: `ps_readonly` has no access to identity tables (migration 0007).
+- M4: `NODE_ENV` is required — development secret fallbacks never apply by default; seed refuses
+  non-local databases.
+- M5/M6: lockout counters row-locked; wrong TOTP counts as a failed attempt; auto-selected login
+  context respects `mfaRequiredForStaff`.
+- M7: invitation accept/revoke use optimistic versions (no grants from a revoked invitation).
+- M8: invite/revoke/deactivate out-of-scope paths are audited 404s.
+- M9: invitee PII encrypted under an identifier-derived subject; all tenant contact fields are PII;
+  KEK rotation by re-wrapping allowed (migration 0008); unreadable keys read as `[erased]`.
+- M10: web Content-Security-Policy and security headers; refresh serialised across tabs (Web Locks).
+- M11: new boundary rules (controllers ↛ infrastructure, adapters ↛ other contexts' application,
+  contracts are a leaf); idempotent `inviteFirstTenantAdmin` published in identity `public.ts`.
+- Front desk may invite consumers in its own properties (IAM-04, section 4 `member:create`).
+
+### Tests
+- 561 unit tests (domain coverage: shared-kernel 93.7%, tenancy 99.2%, identity 100% lines) and 651
+  Testcontainers integration tests, incl. the access-control matrix for every role, NFR-08
+  cross-tenant isolation over every tenant table, refresh-reuse races, OTP/lockout limits,
+  crypto-shredding, contract route parity and the E2E-09 generated-client precursor.
+
 ### Docs
 - ADR-0012 (platform scope, access policy), ADR-0013 (authentication), ADR-0014 (audit
-  crypto-shredding); `docs/iterations/I1.md`; OQ-23 and OQ-24.
+  crypto-shredding) with addenda; `docs/iterations/I1.md`; OQ-23 to OQ-29.
 
 ## v0.1.0-i0 — I0 Foundation
 

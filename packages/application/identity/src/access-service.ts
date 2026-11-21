@@ -16,6 +16,7 @@ import {
   canGrant,
   effectiveStatus,
   INVITATION_INVALID,
+  identifierKey,
   invitationMatches,
   isStaffRole,
   newInvitation,
@@ -33,10 +34,10 @@ import {
 } from '@propsquare/domain-identity';
 import {
   canSeeProperty,
-  coveringGrants,
   domainError,
   err,
-  isTenantWideRole,
+  propertyIdsWith,
+  type Permission,
   ok,
   type Actor,
   type DomainError,
@@ -139,6 +140,11 @@ export class AccessService {
     const target = parseIdentifier(input);
     if (!target.ok) return target;
     const meta = { requestId: input.requestId, ip: null, userAgent: null };
+    // Idempotent (ADR-0005 published commands): a retry returns the pending invitation.
+    const existing = await this.d.uow.run({ tenantId: input.tenantId }, (tx) =>
+      tx.invitations.findPending(target.value, 'TENANT_ADMIN', this.now()),
+    );
+    if (existing) return ok({ invitationId: existing.id });
     const r = await this.createInvitation(
       input.tenantId,
       input.invitedByUserId,
@@ -211,7 +217,7 @@ export class AccessService {
             propertyIds,
             expiresAt: inv.expiresAt.toISOString(),
           },
-          pii: { subjectId: inv.id, fields: ['target'] },
+          pii: { subjectId: this.subjectFor(target), fields: ['target'] },
         });
         await tx.outbox.append({
           type: IdentityEvents.InvitationCreated,
@@ -248,7 +254,7 @@ export class AccessService {
     const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, (tx) =>
       tx.invitations.list(status ? { status } : {}, page),
     );
-    const visible = this.visiblePropertyIds(actor, tid.value);
+    const visible = this.visiblePropertyIds(actor, tid.value, 'staff:read');
     return ok({
       items: p.items
         .filter((i) => visible === null || i.propertyIds.some((x) => visible.includes(x)))
@@ -278,7 +284,9 @@ export class AccessService {
           return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
         must(canGrant(actor.grants, tid.value, inv.role, inv.propertyIds));
         const next = must(revokeInvitation(inv, now));
-        await tx.invitations.update(next);
+        // M7: optimistic version check — a concurrent accept or revoke wins exactly once.
+        if (!(await tx.invitations.update(next, inv.version)))
+          return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The invitation changed; reload and retry'));
         await tx.audit.record({
           ...auditBy(actor, meta),
           action: 'identity.invitation.revoked',
@@ -386,7 +394,7 @@ export class AccessService {
         const fresh = await tx.invitations.get(inv.id);
         if (!fresh || !invitationMatches(fresh, inv.target)) return err(invalidInvitation());
         const next = must(acceptInvitation(fresh, user.value.id, now));
-        await tx.invitations.update(next);
+        if (!(await tx.invitations.update(next, fresh.version))) return err(invalidInvitation());
         const have = await tx.assignments.listActiveForUserInTenant(user.value.id, inv.tenantId);
         for (const propertyId of fresh.propertyIds.length ? fresh.propertyIds : [null]) {
           if (have.some((a) => a.role === fresh.role && a.propertyId === propertyId)) continue;
@@ -439,15 +447,21 @@ export class AccessService {
   ): R<Page<StaffListItem>> {
     const tid = activeTenant(actor);
     if (!tid.ok) return tid;
-    const g = await guard(
-      this.d.denials,
-      actor,
-      opts.staffOnly ? 'staff:read' : 'member:read',
-      { tenantId: tid.value, entityType: 'user' },
-      meta,
-    );
+    // B1: listing users always needs an unrestricted staff:read; including consumers also needs an
+    // unrestricted member:read (qualified grants such as CONSUMER `own_profile` never list others).
+    const g = await guard(this.d.denials, actor, 'staff:read', { tenantId: tid.value, entityType: 'user' }, meta);
     if (!g.ok) return g;
-    const visible = this.visiblePropertyIds(actor, tid.value);
+    if (selfScoped(g.value))
+      return err(domainError(AppErrorCodes.FORBIDDEN, 'You do not have permission for this action'));
+    let visible = this.visiblePropertyIds(actor, tid.value, 'staff:read');
+    if (!opts.staffOnly) {
+      const m = await guard(this.d.denials, actor, 'member:read', { tenantId: tid.value, entityType: 'user' }, meta);
+      if (!m.ok) return m;
+      if (selfScoped(m.value))
+        return err(domainError(AppErrorCodes.FORBIDDEN, 'You do not have permission for this action'));
+      const members = this.visiblePropertyIds(actor, tid.value, 'member:read');
+      visible = visible === null ? members : members === null ? visible : visible.filter((x) => members.includes(x));
+    }
     const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, (tx) =>
       tx.assignments.listUsersInTenant({ staffOnly: opts.staffOnly, propertyIds: visible }, page),
     );
@@ -460,7 +474,11 @@ export class AccessService {
           displayName: u?.displayName ?? null,
           email: u?.email ?? null,
           mobile: u?.mobile ?? null,
-          assignments: i.assignments,
+          // OQ-21: never reveal a user's roles in properties the caller cannot see.
+          assignments:
+            visible === null
+              ? i.assignments
+              : i.assignments.filter((a) => a.propertyId !== null && visible.includes(a.propertyId)),
         };
       }),
       nextCursor: p.nextCursor,
@@ -536,11 +554,18 @@ export class AccessService {
     return propertyIds.length === 0 || propertyIds.some((p) => canSeeProperty(actor, tenantId, p));
   }
 
-  private visiblePropertyIds(actor: Actor, tenantId: string): string[] | null {
-    const grants = coveringGrants(actor, { tenantId });
-    return grants.some((g) => isTenantWideRole(g.role))
-      ? null
-      : [...new Set(grants.map((g) => g.propertyId).filter((x): x is string => !!x))];
+  /** M1: only properties where a grant actually carries `permission`; null = tenant-wide. */
+  private visiblePropertyIds(actor: Actor, tenantId: string, permission: Permission): string[] | null {
+    return propertyIdsWith(actor, tenantId, permission, { excludeQualifiers: SELF_SCOPED });
+  }
+
+  /**
+   * M9: audit subject for a person known only by an identifier (invitee). Deterministic, so erasing
+   * that person (ADM-08) can shred it by recomputing from their email or mobile.
+   */
+  private subjectFor(id: Identifier): string {
+    const h = this.d.hasher.hmac(`subject:${identifierKey(id)}`);
+    return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
   }
 
   private async findByToken(token: string): Promise<Invitation | null> {
@@ -553,6 +578,12 @@ export class AccessService {
     return inv && effectiveStatus(inv, this.now()) === 'pending' ? inv : null;
   }
 }
+
+// Only self-scoped qualifiers (own, own_profile) forbid listing others; `below_own_level` limits what a
+// property manager may grant, not what they may see.
+const SELF_SCOPED = ['own', 'own_profile'] as const;
+const selfScoped = (d: { unrestricted: boolean; qualifiers: ReadonlySet<string> }) =>
+  !d.unrestricted && SELF_SCOPED.some((q) => d.qualifiers.has(q));
 
 function view(i: Invitation, now: Date): InvitationView {
   return {

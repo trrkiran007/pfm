@@ -118,13 +118,18 @@ describe('IAM-05 canGrant (section 4: property manager creates staff below their
     expect(canGrant(grants, T, 'AUDITOR', [P2]).ok).toBe(false);
   });
 
-  it.each(['ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'] as const)(
-    'IAM-05: a %s cannot grant anything',
-    (role) => {
-      const r = canGrant([g(role)], T, 'CONSUMER', [P1]);
-      expect(!r.ok && r.error.code).toBe('FORBIDDEN');
-    },
-  );
+  it.each(['ACCOUNTANT', 'AUDITOR', 'CONSUMER'] as const)('IAM-05: a %s cannot grant anything', (role) => {
+    expect(!canGrant([g(role)], T, 'CONSUMER', [P1]).ok).toBe(true);
+    expect(!canGrant([g(role)], T, 'FRONT_DESK', [P1]).ok).toBe(true);
+  });
+
+  it('IAM-04: a FRONT_DESK may invite CONSUMERs in its own property only, and no staff roles', () => {
+    expect(canGrant([g('FRONT_DESK')], T, 'CONSUMER', [P1]).ok).toBe(true);
+    const other = canGrant([g('FRONT_DESK')], T, 'CONSUMER', [P2]);
+    expect(!other.ok && other.error.code).toBe('FORBIDDEN');
+    const staff = canGrant([g('FRONT_DESK')], T, 'AUDITOR', [P1]);
+    expect(!staff.ok && staff.error.code).toBe('FORBIDDEN');
+  });
 });
 
 describe('IAM-09 canDeactivate and toGrant', () => {

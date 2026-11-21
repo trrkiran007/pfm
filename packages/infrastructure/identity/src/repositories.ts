@@ -89,6 +89,15 @@ export class DrizzleUserRepository implements UserRepository {
       .where(and(eq(col, id.value), isNull(s.user.deletedAt)));
     return r ? toUser(r) : null;
   }
+  async lockByIdentifier(id: Identifier) {
+    const col = id.kind === 'email' ? s.user.email : s.user.mobile;
+    const [r] = await this.db
+      .select()
+      .from(s.user)
+      .where(and(eq(col, id.value), isNull(s.user.deletedAt)))
+      .for('update');
+    return r ? toUser(r) : null;
+  }
   async insert(u: User) {
     await this.db.insert(s.user).values({ id: u.id, ...userRow(u) });
   }
@@ -397,11 +406,13 @@ export class DrizzleInvitationRepository implements InvitationRepository {
     const [r] = await this.db.select().from(s.invitationToken).where(eq(s.invitationToken.tokenHash, tokenHash));
     return r ? { invitationId: r.invitationId, tenantId: r.tenantId } : null;
   }
-  async update(inv: Invitation) {
-    await this.db
+  async update(inv: Invitation, expectedVersion: number) {
+    const res = await this.db
       .update(s.invitation)
       .set({ status: inv.status, acceptedBy: inv.acceptedBy, version: inv.version, updatedAt: new Date() })
-      .where(eq(s.invitation.id, inv.id));
+      .where(and(eq(s.invitation.id, inv.id), eq(s.invitation.version, expectedVersion)))
+      .returning({ id: s.invitation.id });
+    return res.length === 1;
   }
   async list(filter: { status?: InvitationStatus }, page: PageRequest): Promise<Page<Invitation>> {
     const limit = clamp(page.limit);
@@ -421,6 +432,22 @@ export class DrizzleInvitationRepository implements InvitationRepository {
     const items = rows.slice(0, limit).map(toInvitation);
     const last = items[items.length - 1];
     return { items, nextCursor: rows.length > limit && last ? Buffer.from(last.id).toString('base64url') : null };
+  }
+  async findPending(target: Identifier, role: TenantRole, now: Date) {
+    const [r] = await this.db
+      .select()
+      .from(s.invitation)
+      .where(
+        and(
+          eq(s.invitation.targetKind, target.kind),
+          eq(s.invitation.targetValue, target.value),
+          eq(s.invitation.role, role),
+          eq(s.invitation.status, 'pending'),
+          gt(s.invitation.expiresAt, now),
+        ),
+      )
+      .limit(1);
+    return r ? toInvitation(r) : null;
   }
   async countPendingStaff(now: Date) {
     const [r] = await this.db

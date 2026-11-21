@@ -57,3 +57,16 @@ Access policy
 ## Related requirements
 
 ADM-05, ADM-06, IAM-05, IAM-06, IAM-09, ORG-01, BR-ACC-01, BR-ACC-02, NFR-08; ADR-0004, ADR-0005.
+
+## Addendum A (2026-11-22, I1 review)
+
+- **Feature-flag defaults (ADM-05):** `tenancy.feature_flag` rows with `tenant_id IS NULL` (platform
+  defaults) are writable in platform scope. This is the only platform-scope write; it touches no
+  tenant data. Tenant overrides are still written under the target tenant's context.
+- **Scope from carrying grants (M1):** wherever a use case derives "which properties may this actor
+  see", it uses only grants whose role carries the permission (`permissionScope` /
+  `propertyIdsWith`), with qualifiers resolved per property. Unrelated grants never widen scope.
+- **Listing users (B1):** requires an unrestricted `staff:read`; including consumers also requires an
+  unrestricted `member:read`. Qualified grants (`own`, `own_profile`) never list other people.
+- **Consumer invitations (IAM-04):** staff holding `member:create` in the property (property manager,
+  front desk) may invite CONSUMERs there; staff roles keep the "below own level" rule.

@@ -50,6 +50,16 @@ export function canGrant(
 ): Result<true, DomainError> {
   const inTenant = actorGrants.filter((g) => g.tenantId === tenantId);
   if (inTenant.some((g) => g.role === 'TENANT_ADMIN')) return ok(true);
+  // IAM-04: consumers are invited by staff holding member:create in those properties (section 4:
+  // property manager and front desk), not only by those who can grant staff roles.
+  if (role === 'CONSUMER') {
+    const canCreateMembers = new Set(
+      inTenant.filter((g) => g.role === 'PROPERTY_MANAGER' || g.role === 'FRONT_DESK').map((g) => g.propertyId),
+    );
+    return propertyIds.length > 0 && propertyIds.every((p) => canCreateMembers.has(p))
+      ? ok(true)
+      : err(domainError('FORBIDDEN', 'You can only invite residents or members in your properties'));
+  }
   const managed = new Set(inTenant.filter((g) => g.role === 'PROPERTY_MANAGER').map((g) => g.propertyId));
   if (managed.size === 0) return err(domainError('FORBIDDEN', 'You cannot grant roles'));
   if (RoleRank[role] >= RoleRank.PROPERTY_MANAGER)

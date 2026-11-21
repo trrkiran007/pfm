@@ -277,7 +277,7 @@ describe('ADM-05 feature flags', () => {
 
   it('ADM-05: a tenant override for a tenant that does not exist changes nothing', async () => {
     const ghost = h.ids.next();
-    await h.put('/platform/feature-flags', PA(), { key: 'iam.mfa', enabled: false, tenantId: ghost }).expect(200);
+    await h.put('/platform/feature-flags', PA(), { key: 'iam.mfa', enabled: false, tenantId: ghost }).expect(404); // M2
     const rows = await h.db.superPool.query(
       'SELECT count(*)::int AS n FROM tenancy.feature_flag WHERE tenant_id = $1',
       [ghost],

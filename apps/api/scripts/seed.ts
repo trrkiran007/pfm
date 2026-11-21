@@ -41,9 +41,21 @@ function must<T>(r: { ok: true; value: T } | { ok: false; error: { code: string;
   return r.value;
 }
 
+function assertLocalTarget(): void {
+  const env = process.env.NODE_ENV;
+  if (env !== 'development' && env !== 'test')
+    throw new Error('refusing to seed: NODE_ENV must be development or test');
+  for (const name of ['DATABASE_URL', 'DATABASE_MIGRATOR_URL']) {
+    const url = process.env[name];
+    if (url && !['localhost', '127.0.0.1', '::1', '[::1]'].includes(new URL(url).hostname)) {
+      throw new Error(`refusing to seed: ${name} is not a local database`);
+    }
+  }
+}
+
 async function main() {
+  assertLocalTarget();
   const env = loadEnv({
-    NODE_ENV: 'development',
     ...process.env,
     DATABASE_URL: process.env.DATABASE_URL ?? 'postgres://ps_app:ps_app_local@localhost:55432/propsquare',
     REDIS_URL: process.env.REDIS_URL ?? 'redis://localhost:56379',

@@ -26,7 +26,7 @@ export class AuthController {
   @HttpCode(200)
   async requestOtp(@Body() body: unknown, @Meta() meta: RequestMeta) {
     const b = parse(OtpRequestBody, body);
-    return unwrap(await this.s.auth.requestOtp(b, b.purpose, meta));
+    return unwrap(await this.s.auth.requestOtp(b, b.purpose ?? 'login', meta));
   }
 
   @Public()

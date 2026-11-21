@@ -167,8 +167,7 @@
             "enum": [
               "login",
               "password_reset"
-            ],
-            "default": "login"
+            ]
           }
         },
         "description": "BR-ACC-03: 5 codes per hour per identifier. The response is the same whether or not an account exists."
@@ -5060,11 +5059,12 @@
           },
           {
             "schema": {
-              "type": [
-                "boolean",
-                "null"
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
               ],
-              "default": false
+              "default": "false"
             },
             "required": false,
             "name": "includeConsumers",

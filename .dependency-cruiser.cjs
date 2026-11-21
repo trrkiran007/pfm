@@ -61,6 +61,30 @@ module.exports = {
       to: { path: '(node_modules/.*/(drizzle-orm|pg|ioredis)/|^packages/infrastructure/(?!platform/))' },
     },
     {
+      name: 'controllers-no-infrastructure',
+      comment: 'API controllers call application services only; never DB/transaction helpers (I1 review M11).',
+      severity: 'error',
+      from: { path: '^apps/api/src/modules/' },
+      to: { path: '^packages/infrastructure/' },
+    },
+    {
+      name: 'infrastructure-only-own-application',
+      comment: 'A context adapter implements its own application ports (plus kernel/audit ports).',
+      severity: 'error',
+      from: { path: '^packages/infrastructure/([^/]+)/' },
+      to: {
+        path: '^packages/application/',
+        pathNot: ['^packages/application/$1/', '^packages/application/kernel/', '^packages/application/audit/'],
+      },
+    },
+    {
+      name: 'contracts-are-leaf',
+      comment: 'The API contract never depends on domain, application or infrastructure code.',
+      severity: 'error',
+      from: { path: '^packages/contracts/' },
+      to: { path: '^packages/(domain|application|infrastructure)/' },
+    },
+    {
       name: 'application-no-infrastructure-or-apps',
       severity: 'error',
       from: { path: '^packages/application/' },

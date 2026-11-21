@@ -11,7 +11,7 @@ const Totp = z
   .openapi({ description: 'IAM-08: authenticator code when 2FA is on.' });
 
 export const OtpRequestBody = z
-  .object({ ...identifier, purpose: z.enum(['login', 'password_reset']).default('login') })
+  .object({ ...identifier, purpose: z.enum(['login', 'password_reset']).optional() })
   .openapi('OtpRequest', {
     description:
       'BR-ACC-03: 5 codes per hour per identifier. The response is the same whether or not an account exists.',

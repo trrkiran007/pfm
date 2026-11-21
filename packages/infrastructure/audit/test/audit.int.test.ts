@@ -194,7 +194,9 @@ describe('OQ-16 PII is stored only as {"$pii": n} and encrypted in audit_pii', (
     await record(
       entry({ entityId: e, after: { email: 'kek@example.test' }, pii: { subjectId: s, fields: ['email'] } }),
     );
-    await expect(read(TENANT_A, { entityId: e }, { limit: 10 }, { k: randomBytes(32) })).rejects.toThrow();
+    const page = await read(TENANT_A, { entityId: e }, { limit: 10 }, { k: randomBytes(32) });
+    expect(page.items[0]?.after?.email).toBe(ERASED);
+    expect(JSON.stringify(page)).not.toContain('kek@example.test');
   });
 
   it('OQ-16: one data key per (tenant scope, subject): repeated entries reuse it; another subject or another tenant gets its own', async () => {
@@ -352,6 +354,19 @@ describe('OQ-16 crypto-shredding (ADM-08 precursor)', () => {
     expect(key.rows[0].shredded_at).toBeInstanceOf(Date);
   });
 
+  it('ADR-0014 (0008): a live key may be re-wrapped only with a higher kek_version', async () => {
+    const s = subject();
+    await record(entry({ after: { email: 'rotate@example.test' }, pii: { subjectId: s, fields: ['email'] } }));
+    await expect(
+      db.superPool.query(`UPDATE audit.pii_subject_key SET wrapped_dek = '\\x0102' WHERE subject_id = $1`, [s]),
+    ).rejects.toThrow(/higher kek_version/);
+    const r = await db.superPool.query(
+      `UPDATE audit.pii_subject_key SET wrapped_dek = '\\x0102', kek_version = kek_version + 1 WHERE subject_id = $1`,
+      [s],
+    );
+    expect(r.rowCount).toBe(1);
+  });
+
   it('OQ-16: shredding is idempotent and a shredded key can never be restored', async () => {
     const s = subject();
     await record(entry({ after: { email: 'once@example.test' }, pii: { subjectId: s, fields: ['email'] } }));
@@ -369,7 +384,7 @@ describe('OQ-16 crypto-shredding (ADM-08 precursor)', () => {
     ).rejects.toThrow();
     await expect(
       db.superPool.query(`UPDATE audit.pii_subject_key SET wrapped_dek = '\\x0102' WHERE subject_id = $1`, [s]),
-    ).rejects.toThrow(/shredded once/);
+    ).rejects.toThrow(/shredded or re-wrapped/);
     await expect(db.superPool.query('DELETE FROM audit.pii_subject_key WHERE subject_id = $1', [s])).rejects.toThrow(
       /never deleted/,
     );

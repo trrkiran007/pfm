@@ -2,7 +2,7 @@
  * Published interface of the identity context (ADR-0005). The API presentation layer and other
  * contexts depend on THIS file only.
  */
-import type { Actor } from '@propsquare/shared-kernel';
+import type { Actor, DomainError, Result } from '@propsquare/shared-kernel';
 
 export interface IdentityQueries {
   /**
@@ -13,6 +13,18 @@ export interface IdentityQueries {
   resolveActor(accessToken: string): Promise<Actor | null>;
   /** ORG-06 usage: users with an active staff role in the tenant. */
   countActiveStaff(tenantId: string): Promise<number>;
+}
+
+/** Published commands (ADR-0005): idempotent, own transaction, failure reported to the caller. */
+export interface IdentityCommands {
+  /** ORG-01: invite the first tenant admin; a retry returns the existing pending invitation. */
+  inviteFirstTenantAdmin(input: {
+    tenantId: string;
+    email: string | null;
+    mobile: string | null;
+    invitedByUserId: string;
+    requestId: string;
+  }): Promise<Result<{ invitationId: string }, DomainError>>;
 }
 
 export interface UserProfile {

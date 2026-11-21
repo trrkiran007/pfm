@@ -167,4 +167,4 @@ export function updateTenantProfile(t: Tenant, patch: TenantProfilePatch): Resul
 export const brandingPrefix = (tenantId: string): string => `tenants/${tenantId}/branding/`;
 
 /** Personal data in tenant records, for audit PII separation (ADR-0014). */
-export const TENANT_PII_FIELDS = ['billingContact', 'supportPhone'] as const;
+export const TENANT_PII_FIELDS = ['billingContact', 'supportEmail', 'supportPhone', 'legalAddress'] as const;

@@ -2,7 +2,8 @@ import { z } from 'zod';
 
 /** Runtime configuration, parsed once in each composition root. Secrets come from the vault in staging/production. */
 export const EnvSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'staging', 'production']).default('development'),
+  /** Required (I1 review M4): development fallbacks for secrets apply only when explicitly 'development'/'test'. */
+  NODE_ENV: z.enum(['development', 'test', 'staging', 'production']),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   SERVICE_VERSION: z.string().default('0.1.0'),
   DATABASE_URL: z.string().url(),

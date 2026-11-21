@@ -934,11 +934,8 @@ export interface components {
        * @example manager@example.com
        */
       email?: string;
-      /**
-       * @default login
-       * @enum {string}
-       */
-      purpose: 'login' | 'password_reset';
+      /** @enum {string} */
+      purpose?: 'login' | 'password_reset';
     };
     SessionContext: {
       /**
@@ -3494,7 +3491,7 @@ export interface operations {
         cursor?: string;
         fields?: string;
         include?: string;
-        includeConsumers?: boolean | null;
+        includeConsumers?: 'true' | 'false';
       };
       header?: {
         'x-client-version'?: string;

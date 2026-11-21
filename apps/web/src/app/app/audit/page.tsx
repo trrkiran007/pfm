@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { Button, Notice } from '../../../components/ui';
 import type { ResponseOf } from '@propsquare/contracts/client';
-import { api, errorText, tokenStore } from '../../../lib/api';
+import { api, errorText } from '../../../lib/api';
 import { t } from '../../../lib/i18n';
 
 type Records = ResponseOf<'/api/v1/audit-logs', 'get'>['items'];
@@ -19,14 +19,10 @@ export default function AuditPage() {
   }, []);
 
   async function exportCsv() {
-    const res = await fetch(
-      `${process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3000'}/api/v1/audit-logs/export`,
-      {
-        headers: { authorization: `Bearer ${tokenStore.access ?? ''}`, 'x-client-version': '0.1.0' },
-      },
-    );
-    if (!res.ok) return setError(t('common.error'));
-    const url = URL.createObjectURL(await res.blob());
+    // Through the generated client (API-03), received as a file.
+    const { data, error: err } = await api.GET('/api/v1/audit-logs/export', { parseAs: 'blob' });
+    if (!data) return setError(errorText(err, t('common.error')));
+    const url = URL.createObjectURL(data as Blob);
     const a = document.createElement('a');
     a.href = url;
     a.download = 'audit-log.csv';
