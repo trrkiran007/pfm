@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv } from './csv';
+import { parseCsv } from '@propsquare/shared-kernel';
 import { planAllotmentImport } from './allotment-import';
 import { planUnitImport, UNIT_IMPORT_HEADERS } from './unit-import';
 

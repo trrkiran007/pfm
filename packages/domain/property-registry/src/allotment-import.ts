@@ -1,4 +1,4 @@
-import type { ParsedCsv } from './csv';
+import type { ParsedCsv } from '@propsquare/shared-kernel';
 import type { RowError } from './unit-import';
 import { flatMatchesSpace, type SpaceStatus } from './parking';
 import type { UnitKind } from './units';

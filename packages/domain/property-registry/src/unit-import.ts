@@ -1,4 +1,4 @@
-import type { ParsedCsv } from './csv';
+import type { ParsedCsv } from '@propsquare/shared-kernel';
 import { parseArea, AreaUoms, UnitStatuses, type AreaUom, type UnitKind, type UnitStatus } from './units';
 import { canHoldUnitKind, type NodeKind } from './structure';
 
