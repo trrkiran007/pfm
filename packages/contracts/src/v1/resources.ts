@@ -3,6 +3,9 @@ import { z } from '../zod';
 import { InvitationResponse } from './auth';
 import { AddressSchema, ContextSchema, EmailSchema, E164Schema, paginated, RoleSchema, VersionSchema } from './shared';
 
+/** Unregistered copy for nullable uses, so the `Address` component itself stays non-null. */
+const OptionalAddress = z.object(AddressSchema.shape);
+
 // ---------------- Me ----------------
 
 export const GrantSchema = z
@@ -186,7 +189,7 @@ export const TenantResponse = z
     logoUrl: z.string().nullable().openapi({ description: 'API-07: short-lived signed download link.' }),
     supportEmail: z.string().nullable(),
     supportPhone: z.string().nullable(),
-    legalAddress: AddressSchema.nullable(),
+    legalAddress: OptionalAddress.nullable(),
     taxNumber: z.string().nullable(),
     settings: TenantSettingsSchema,
     version: VersionSchema,
@@ -204,7 +207,7 @@ export const PatchTenantBody = z
     logoKey: z.string().max(300).nullish(),
     supportEmail: EmailSchema.nullish(),
     supportPhone: E164Schema.nullish(),
-    legalAddress: AddressSchema.nullish(),
+    legalAddress: OptionalAddress.nullish(),
     taxNumber: z.string().max(15).nullish(),
     billingContact: BillingContactSchema.optional(),
     settings: TenantSettingsSchema.partial().optional(),

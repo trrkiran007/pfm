@@ -40,6 +40,16 @@ export const EnvSchema = z.object({
   S3_BUCKET: z.string().default('propsquare-local'),
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** Browser origins allowed to call the API (web client). Comma-separated. */
+  CORS_ORIGINS: z
+    .string()
+    .default('http://localhost:3001')
+    .transform((v) =>
+      v
+        .split(',')
+        .map((x) => x.trim())
+        .filter(Boolean),
+    ),
   OUTBOX_RELAY_INTERVAL_MS: z.coerce.number().int().min(50).default(500),
   OUTBOX_RELAY_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(100),
   /** Comma-separated context schemas whose outbox the relay drains. Empty until I1 adds contexts. */

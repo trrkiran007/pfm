@@ -48,6 +48,7 @@ async function main(): Promise<void> {
       logger,
       rateLimiter: new RedisRateLimiter(redis),
       trustProxy: env.NODE_ENV === 'production' || env.NODE_ENV === 'staging' ? 1 : false,
+      corsOrigins: env.CORS_ORIGINS,
     },
   );
 

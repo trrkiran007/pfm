@@ -1325,14 +1325,6 @@ export interface components {
        */
       tenantId?: string | null;
     };
-    Address: {
-      line1: string;
-      line2?: string | null;
-      city: string;
-      state: string;
-      postalCode: string;
-      country: string;
-    } | null;
     TenantSettings: {
       invitationExpiryDays: number;
       mfaRequiredForStaff: boolean;
@@ -1360,7 +1352,14 @@ export interface components {
       logoUrl: string | null;
       supportEmail: string | null;
       supportPhone: string | null;
-      legalAddress: components['schemas']['Address'];
+      legalAddress: {
+        line1: string;
+        line2?: string | null;
+        city: string;
+        state: string;
+        postalCode: string;
+        country: string;
+      } | null;
       taxNumber: string | null;
       settings: components['schemas']['TenantSettings'];
       /** @description Current version of the record (optimistic locking). */
@@ -1379,7 +1378,14 @@ export interface components {
       supportEmail?: string | null;
       /** @example +919876543210 */
       supportPhone?: string | null;
-      legalAddress?: components['schemas']['Address'];
+      legalAddress?: {
+        line1: string;
+        line2?: string | null;
+        city: string;
+        state: string;
+        postalCode: string;
+        country: string;
+      } | null;
       taxNumber?: string | null;
       billingContact?: components['schemas']['BillingContact'];
       settings?: components['schemas']['TenantSettings'];
@@ -1468,6 +1474,14 @@ export interface components {
       /** @default [] */
       propertyIds: string[];
     };
+    Address: {
+      line1: string;
+      line2?: string | null;
+      city: string;
+      state: string;
+      postalCode: string;
+      country: string;
+    };
     /** @description Embedded with include=modules. */
     PropertyModules: {
       [key: string]: boolean;
@@ -1481,7 +1495,7 @@ export interface components {
       name: string;
       type: string;
       templateVersion: number;
-      address: components['schemas']['Address'] & Record<string, never>;
+      address: components['schemas']['Address'];
       timezone: string;
       currency: string;
       taxNumber: string | null;
@@ -1507,7 +1521,7 @@ export interface components {
       /** @enum {string} */
       templateCode: 'RESIDENTIAL_COMMUNITY' | 'CLUBHOUSE_GYM';
       name: string;
-      address: components['schemas']['Address'] & Record<string, never>;
+      address: components['schemas']['Address'];
       timezone: string;
       currency: string;
       taxNumber?: string | null;
@@ -1516,7 +1530,7 @@ export interface components {
       /** @description Current version of the record (optimistic locking). */
       version: number;
       name?: string;
-      address?: components['schemas']['Address'] & Record<string, never>;
+      address?: components['schemas']['Address'];
       timezone?: string;
       currency?: string;
       taxNumber?: string | null;

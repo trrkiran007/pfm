@@ -1361,52 +1361,6 @@
         ],
         "description": "tenantId set = tenant override (enabled null removes it); absent = platform default."
       },
-      "Address": {
-        "type": [
-          "object",
-          "null"
-        ],
-        "properties": {
-          "line1": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "line2": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "maxLength": 200
-          },
-          "city": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "state": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "postalCode": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 20
-          },
-          "country": {
-            "type": "string",
-            "pattern": "^[A-Z]{2}$"
-          }
-        },
-        "required": [
-          "line1",
-          "city",
-          "state",
-          "postalCode",
-          "country"
-        ]
-      },
       "TenantSettings": {
         "type": "object",
         "properties": {
@@ -1489,7 +1443,50 @@
             ]
           },
           "legalAddress": {
-            "$ref": "#/components/schemas/Address"
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "line1": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "line2": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 200
+              },
+              "city": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "state": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "postalCode": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "country": {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$"
+              }
+            },
+            "required": [
+              "line1",
+              "city",
+              "state",
+              "postalCode",
+              "country"
+            ]
           },
           "taxNumber": {
             "type": [
@@ -1571,7 +1568,50 @@
             "example": "+919876543210"
           },
           "legalAddress": {
-            "$ref": "#/components/schemas/Address"
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "line1": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "line2": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 200
+              },
+              "city": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "state": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              },
+              "postalCode": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 20
+              },
+              "country": {
+                "type": "string",
+                "pattern": "^[A-Z]{2}$"
+              }
+            },
+            "required": [
+              "line1",
+              "city",
+              "state",
+              "postalCode",
+              "country"
+            ]
           },
           "taxNumber": {
             "type": [
@@ -1877,6 +1917,49 @@
           "role"
         ]
       },
+      "Address": {
+        "type": "object",
+        "properties": {
+          "line1": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "line2": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 200
+          },
+          "city": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          },
+          "postalCode": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20
+          },
+          "country": {
+            "type": "string",
+            "pattern": "^[A-Z]{2}$"
+          }
+        },
+        "required": [
+          "line1",
+          "city",
+          "state",
+          "postalCode",
+          "country"
+        ]
+      },
       "PropertyModules": {
         "type": "object",
         "additionalProperties": {
@@ -1903,14 +1986,7 @@
             "type": "integer"
           },
           "address": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Address"
-              },
-              {
-                "type": "object"
-              }
-            ]
+            "$ref": "#/components/schemas/Address"
           },
           "timezone": {
             "type": "string"
@@ -1999,14 +2075,7 @@
             "maxLength": 200
           },
           "address": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Address"
-              },
-              {
-                "type": "object"
-              }
-            ]
+            "$ref": "#/components/schemas/Address"
           },
           "timezone": {
             "type": "string",
@@ -2047,14 +2116,7 @@
             "maxLength": 200
           },
           "address": {
-            "allOf": [
-              {
-                "$ref": "#/components/schemas/Address"
-              },
-              {
-                "type": "object"
-              }
-            ]
+            "$ref": "#/components/schemas/Address"
           },
           "timezone": {
             "type": "string",

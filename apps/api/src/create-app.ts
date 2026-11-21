@@ -16,7 +16,12 @@ import { requestIdMiddleware, requestIdOf } from './http/request-id';
  */
 export async function createApp(
   deps: AppDependencies,
-  opts: { logger?: Logger; rateLimiter?: RateLimiter; trustProxy?: boolean | number } = {},
+  opts: {
+    logger?: Logger;
+    rateLimiter?: RateLimiter;
+    trustProxy?: boolean | number;
+    corsOrigins?: readonly string[];
+  } = {},
 ): Promise<INestApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(deps), {
     logger: false,
@@ -25,6 +30,23 @@ export async function createApp(
   // Client IPs for audit and rate limits come from the ingress (one proxy hop in LKE).
   app.set('trust proxy', opts.trustProxy ?? false);
 
+  // API-02: token auth, no cookies — so CORS never needs credentials.
+  if (opts.corsOrigins?.length) {
+    app.enableCors({
+      origin: [...opts.corsOrigins],
+      credentials: false,
+      allowedHeaders: [
+        'authorization',
+        'content-type',
+        'x-client-version',
+        'x-client-platform',
+        'x-request-id',
+        'idempotency-key',
+      ],
+      exposedHeaders: ['x-request-id', 'retry-after'],
+      maxAge: 600,
+    });
+  }
   app.use(requestIdMiddleware);
   if (opts.logger) {
     app.use(
