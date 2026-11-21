@@ -1,0 +1,39 @@
+# Dependencies & build output
+node_modules/
+.pnpm-store/
+dist/
+build/
+.next/
+out/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Environment & secrets (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+infra/**/secrets/
+*.tfstate
+*.tfstate.*
+.terraform/
+*.tfvars
+!*.example.tfvars
+
+# Claude Code local overrides
+.claude/settings.local.json
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.log
+
+# Original BRD drops in the project root (canonical copies live in docs/brd/)
+/PropSquare — Business Requirements Document v*.pdf
+/Property & Facility Management Platform — BRD v*.pdf
+/chats/

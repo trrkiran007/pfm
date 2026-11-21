@@ -1,0 +1,9 @@
+{
+  "identities": [
+    {
+      "name": "propsquare-local",
+      "credentials": [{ "accessKey": "propsquare", "secretKey": "s3_local_only" }],
+      "actions": ["Admin", "Read", "Write", "List", "Tagging"]
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "name": "@propsquare/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "description": "API contract: Zod schemas, generated OpenAPI document, generated types and typed client (API-03).",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./client": {
+      "types": "./dist/client/index.d.ts",
+      "default": "./dist/client/index.js"
+    },
+    "./openapi.json": "./openapi/openapi.json"
+  },
+  "files": [
+    "dist",
+    "openapi"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "openapi:generate": "tsx scripts/generate-openapi.ts && openapi-typescript openapi/openapi.json -o src/generated/openapi.ts && prettier --write src/generated/openapi.ts --log-level warn && tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@asteasolutions/zod-to-openapi": "^7.3.0",
+    "openapi-fetch": "^0.14.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@propsquare/config": "workspace:*",
+    "openapi-typescript": "^7.8.0",
+    "prettier": "^3.5.3",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.0"
+  }
+}

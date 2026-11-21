@@ -1,0 +1,7 @@
+{
+  "extends": "@propsquare/config/tsconfig.library.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "ES2022.Intl"],
+    "types": []
+  }
+}

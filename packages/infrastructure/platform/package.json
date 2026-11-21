@@ -1,0 +1,51 @@
+{
+  "name": "@propsquare/platform",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared infrastructure: PostgreSQL pool + RLS tenant transactions, outbox, migrations, ids, clock, logging, telemetry.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "sql"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
+    "test": "vitest run",
+    "test:int": "vitest run --config vitest.int.config.mjs",
+    "migrate": "tsx scripts/migrate.ts",
+    "seed": "tsx scripts/seed.ts"
+  },
+  "dependencies": {
+    "@opentelemetry/auto-instrumentations-node": "^0.60.0",
+    "@opentelemetry/exporter-trace-otlp-http": "^0.202.0",
+    "@opentelemetry/sdk-node": "^0.202.0",
+    "@propsquare/contracts": "workspace:*",
+    "@propsquare/shared-kernel": "workspace:*",
+    "@sentry/node": "^9.27.0",
+    "bullmq": "^5.53.0",
+    "drizzle-orm": "^0.44.0",
+    "ioredis": "^5.6.1",
+    "pg": "^8.16.0",
+    "pino": "^9.7.0",
+    "uuid": "^11.1.0",
+    "zod": "^3.25.0"
+  },
+  "devDependencies": {
+    "@propsquare/config": "workspace:*",
+    "@testcontainers/postgresql": "^11.0.0",
+    "@testcontainers/redis": "^11.0.0",
+    "@types/pg": "^8.15.0",
+    "testcontainers": "^11.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.0"
+  }
+}

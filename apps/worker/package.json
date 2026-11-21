@@ -1,0 +1,23 @@
+{
+  "name": "@propsquare/worker",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "dev": "tsx watch src/main.ts",
+    "start": "node dist/main.js",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@propsquare/contracts": "workspace:*",
+    "@propsquare/platform": "workspace:*",
+    "bullmq": "^5.53.0"
+  },
+  "devDependencies": {
+    "@propsquare/config": "workspace:*",
+    "tsx": "^4.20.0",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.0"
+  }
+}

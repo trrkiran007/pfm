@@ -1,0 +1,18 @@
+{
+  "name": "@propsquare/config",
+  "version": "0.0.0",
+  "private": true,
+  "files": [
+    "tsconfig.*.json",
+    "vitest.*.mjs"
+  ],
+  "exports": {
+    "./tsconfig.library.json": "./tsconfig.library.json",
+    "./tsconfig.app.json": "./tsconfig.app.json",
+    "./vitest.unit.mjs": "./vitest.unit.mjs",
+    "./vitest.int.mjs": "./vitest.int.mjs"
+  },
+  "peerDependencies": {
+    "vitest": "^3.2.0"
+  }
+}

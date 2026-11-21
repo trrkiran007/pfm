@@ -1,0 +1,14 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "preserve",
+    "baseUrl": ".",
+    "paths": {
+      "@propsquare/shared-kernel": ["packages/domain/shared-kernel/src/index.ts"],
+      "@propsquare/platform": ["packages/infrastructure/platform/src/index.ts"],
+      "@propsquare/contracts": ["packages/contracts/src/index.ts"],
+      "@propsquare/contracts/*": ["packages/contracts/src/*"]
+    }
+  },
+  "include": ["apps/*/src/**/*", "packages/**/src/**/*"]
+}

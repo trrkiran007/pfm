@@ -1,0 +1,35 @@
+{
+  "name": "propsquare",
+  "private": true,
+  "packageManager": "pnpm@11.20.0",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "docker compose up -d && turbo run dev --filter=./apps/*",
+    "build": "turbo run build",
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "turbo run typecheck",
+    "arch:check": "depcruise apps packages --config .dependency-cruiser.cjs",
+    "test": "turbo run test",
+    "test:int": "turbo run test:int --concurrency=1",
+    "openapi:generate": "turbo run openapi:generate --filter=@propsquare/contracts",
+    "openapi:check": "pnpm openapi:generate && git diff --exit-code -- packages/contracts/openapi packages/contracts/src/generated",
+    "db:migrate": "pnpm --filter @propsquare/platform run migrate",
+    "db:seed": "pnpm --filter @propsquare/platform run seed",
+    "db:reset": "docker compose down -v postgres && docker compose up -d --wait postgres && pnpm db:migrate && pnpm db:seed",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.28.0",
+    "@types/node": "^24.0.0",
+    "dependency-cruiser": "^16.10.0",
+    "eslint": "^9.28.0",
+    "globals": "^16.2.0",
+    "prettier": "^3.5.3",
+    "turbo": "^2.5.4",
+    "typescript": "^5.8.3",
+    "typescript-eslint": "^8.33.0"
+  }
+}

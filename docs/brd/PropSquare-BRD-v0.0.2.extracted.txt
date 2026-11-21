@@ -1,0 +1,3030 @@
+
+=== PAGE 1 ===
+PropSquare — Business Requirements Document v0.0.2
+PropSquare — Business Requirements
+Document v0.0.2
+Nov 20, 2026 ·
+@Kiran
+1. Document control
+This BRD is the single source of truth for building the platform, written so Claude Code
+can implement and test it iteration by iteration without further interpretation.
+Item V alue
+V ersion 0.0.2 (owner answers of 21 Nov 2026 applied)
+W orking product name PropSquare
+Owning company OMHOME Services Private Limited (legal owner
+and contracting party)
+Status Draft: assumptions in section 14 need sign-off
+before build starts
+Next version 0.1.0 after the remaining open questions in section
+14 are answered
+Page 1 of 66
+
+=== PAGE 2 ===
+PropSquare — Business Requirements Document v0.0.2
+Ownership and domains
+Item V alue
+Legal owner and contracting party OMHOME Services Private Limited. Its name goes
+on customer agreements, subscription invoices,
+the privacy policy and app store listings.
+Development partner BlueMount Software Private Limited
+Marketing brand ZenStudios, a trademark of OMHOME Services
+Private Limited
+Marketing site propsquare.io
+Product endpoint propsquare.app: customer sign-in, the API, and
+payment and receipt links
+How Claude Code must use this document
+1. Build in the iteration order of section 13. Do not start an iteration until the previous
+one meets its exit criteria.
+2. Every requirement has a stable ID (for example BKG-07). Reference the ID in commit
+messages, test names and pull request descriptions.
+3. Implement only requirements tagged for the current release. Requirements tagged
+R1 to R3 shape the data model and APIs but are not built in MVP .
+4. Business rules in section 7 override any conflicting detail elsewhere. If two rules
+conflict, stop and raise it instead of choosing.
+5. Each requirement is done only when its acceptance criteria in section 12 pass as
+automated tests.
+6. Where the document says "configurable"
+, build a setting with the stated def ault.
+Never hard-code the def ault.
+7. Anything not covered here is out of scope. Record it in the repository and continue with other work.
+docs/OPEN
+_QUESTIONS.md in
+Page 2 of 66
+
+=== PAGE 3 ===
+PropSquare — Business Requirements Document v0.0.2
+Priority and release tags
+T ag Meaning
+P0 MVP cannot launch without it
+P1 Needed soon after launch; design for it now
+P2 V aluable, not time-critical
+MVP , R1, R2, R3 T arget release, defined in section 3
+Change log
+V ersion Change
+0.0.2 Product named PropSquare; ownership and
+domains recorded. Structure depth raised to 6 with
+floor ordering, node kinds and bulk generation
+(PRP-09 to 14). P arking module added (6.14).
+Platform-agnostic API rules and GraphQL
+readiness added (6.15, section 11). WhatsApp
+through T ouchbaze Engage moved into MVP
+(COM-15). P ayment model set to one merchant
+account per collecting entity (P A Y -08).
+Associations and builder handover added (6.16).
+Hosting recommendation added (section 10).
+Question status table added (section 14).
+0.0.1 First draft.
+2. Executive summary and goals
+PropSquare is a multi-tenant SaaS platform that lets a property developer or property
+management company run every property it manages from one account: amenities and
+bookings, recurring maintenance fees, online and offline payments, receipts, and
+communications.
+One management company can manage one or many properties. Each property is
+provisioned from an organisation-type template (residential community , commercial
+building, mall, gym, clubhouse, entertainment venue) that switches on the modules,
+Page 3 of 66
+
+=== PAGE 4 ===
+PropSquare — Business Requirements Document v0.0.2
+terminology and def aults that fit it.
+Problem
+Small and mid-size operators run on spreadsheets, paper receipts and WhatsApp
+groups. Dues are chased manually and bookings clash.
+Existing society-management tools assume a single residential society . They fit
+poorly for operators with mixed portfolios (a township plus a clubhouse plus a retail
+block).
+Consumers have no single place to see what they owe, pay , get a receipt and book a
+f acility .
+V alue proposition
+One login for a mixed portfolio. A township, its clubhouse and a retail block run from
+one account, each configured for its type.
+Built for high-rises. T owers, floors, flats and parking are generated in bulk, and
+parking is allotted by an auditable draw within the right tower .
+A month's invoices in minutes, with no duplicates on re-run.
+Online and offline payments in one ledger, each with an automatic, gapless receipt.
+Nothing is silently edited. Corrections are reversals with a reason, and every action is
+in the audit log.
+Money settles straight to the property's own bank account. PropSquare never holds
+customer funds.
+No double bookings, enforced in the database.
+Product goals
+ID Goal MVP measure
+G-1 G-2 G-3 One platform for mixed property
+portfolios
+Cut the effort of collecting recurring
+fees
+Every payment produces a traceable
+receipt
+A tenant can run at least 2 properties of
+different types from one login
+Invoice run for 1,000 units completes in
+under 5 minutes with zero manual steps
+100% of recorded payments have a
+numbered, downloadable receipt
+Page 4 of 66
+
+=== PAGE 5 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Goal MVP measure
+G-4 No double bookings G-5 G-6 Timely , targeted communication F ast onboarding Zero overlapping confirmed bookings for
+the same slot, proven by concurrency tests
+Due reminders and booking confirmations
+sent automatically on the configured
+schedule
+A new property is live (units, members,
+amenities, fee plan imported) within 1
+working day
+Business model (assumed, see Q-02)
+Subscription per tenant, priced by number of active units or members, in tiers. Platform
+plans and limits are modelled in MVP; automated subscription billing of tenants is R2.
+Success metrics after launch
+Activation: share of onboarded properties that run a first invoice cycle within 30 days.
+Collection efficiency: share of invoiced amount collected by the due date, per
+property .
+Digital payment share: online payments as a share of all recorded payments.
+Amenity utilisation: booked slots as a share of available slots.
+Consumer adoption: share of units with at least one active consumer login.
+3. Scope and release roadmap
+MVP delivers the full fee-to-receipt and browse-to-booking loops for residential
+communities and clubs on a responsive web app; native apps, more property types and
+operations modules follow in three releases.
+Page 5 of 66
+
+=== PAGE 6 ===
+PropSquare — Business Requirements Document v0.0.2
+release roadmap · 4 phases
+Release contents
+Release Theme What ships
+MVP
+(0.1.0)
+Core loops on web R1 (0.2.0) Native mobile and
+memberships
+T enant and property setup, roles, high-rise
+structure with bulk generation, units and
+members with CSV import, parking inventory
+and allotment, amenity catalogue, slot
+booking (free and paid), fee plans, recurring
+invoices, online and offline payments,
+receipts, email, in-app and WhatsApp
+notifications and announcements, core
+reports, audit log. T emplates: Residential
+Community , Clubhouse/Gym. Clients:
+responsive web app installable as a PW A.
+Android and iOS apps (phone and tablet) with
+push notifications, SMS notifications,
+GraphQL read layer , association roles and
+handover , membership plans and passes for
+gyms and clubs, late fees and interest, credit
+notes and refunds to source, waitlists,
+recurring bookings, QR check-in. T emplates:
+Commercial Building, Mall, Entertainment
+V enue.
+Page 6 of 66
+
+=== PAGE 7 ===
+PropSquare — Business Requirements Document v0.0.2
+Release Theme What ships
+R2 (0.3.0) Operations and desktop Helpdesk and complaints, visitor
+management, staff and vendor directory ,
+document store, polls and surveys, desktop
+apps for macOS and Windows, accounting
+export (T ally , Zoho Books), tenant
+subscription billing, multi-language UI.
+R3 (0.4.0) Scale and intelligence Asset and preventive maintenance, vendor
+contracts, access-control and IoT
+integrations, public API and webhooks, white-
+labelling, analytics and AI assistance
+(collection forecasting, reminder
+optimisation).
+In scope for MVP
+One tenant managing many properties, each with its own configuration.
+Staff console and consumer experience in the same web app, switched by role.
+India as launch market: INR, GST fields on invoices and receipts, Indian payment
+methods.
+Out of scope for MVP
+Native store apps and desktop installers (the PW A covers phone, tablet, desktop and
+Chromebook until R1 and R2).
+Full double-entry accounting, expense management, payroll.
+Property sales, leasing CRM, rent agreements.
+Hardware integrations (boom barriers, turnstiles, biometric devices).
+Marketplace for third-party home services.
+Offline-first operation. MVP requires connectivity; receipts already issued are cached
+for viewing.
+4. Personas, roles and permissions
+Seven roles cover MVP: two at platform and tenant level, four staff roles scoped to a
+property , and the consumer .
+Page 7 of 66
+
+=== PAGE 8 ===
+PropSquare — Business Requirements Document v0.0.2
+Personas
+Persona Who they are What they need most
+Platform
+operator
+Portfolio owner Our own support and operations
+team
+Director or head of operations at a
+developer or management
+company
+Runs one property day to day Provision tenants, set plans and
+limits, support without seeing
+more data than needed
+One view across all properties:
+collections, dues, utilisation
+Property
+manager
+Accountant Finance staff , often shared across
+properties
+Front desk Reception, clubhouse desk,
+security desk
+Consumer Resident owner , tenant-occupant,
+club member , shop lessee, guest
+Auditor Committee member , external
+auditor , owner representative
+Configure amenities and fees,
+resolve exceptions, communicate
+Run invoice cycles, record offline
+payments, reconcile, export
+Book on behalf of consumers, take
+cash, check bookings
+See dues, pay , get receipts, book
+amenities, receive notices
+Read-only access to financial
+records and audit trail
+System roles
+Role Scope Created by
+PLATFORM
+_
+ADMIN Whole platform Seeded
+TENANT
+_
+ADMIN All properties of one
+tenant
+Platform admin at provisioning; other
+tenant admins
+PROPERTY
+_
+MANAGER Assigned properties T enant admin
+ACCOUNTANT Assigned properties T enant admin or property manager
+FRONT
+_
+DESK Assigned properties Property manager
+AUDITOR Assigned properties,
+read-only
+T enant admin
+Page 8 of 66
+
+=== PAGE 9 ===
+PropSquare — Business Requirements Document v0.0.2
+Role Scope Created by
+CONSUMER Own units and
+memberships
+Invitation, or self-registration with
+approval
+A user can hold different roles in different properties and can be a consumer in one
+property while staff in another . Custom roles built from the permission list are R2.
+Association roles arrive in R1 (section 6.16): ASSOCIATION
+OFFICE
+_
+_
+BEARER (president,
+secretary , treasurer) and ASSOCIATION
+MEMBER (committee member). Both read the
+_
+property's finances and audit log; office-bearers also approve the actions the association
+has placed under its control.
+Permission matrix (MVP)
+C = create, R = read, U = update, D = delete or cancel, own = only records linked to the
+user's units or memberships.
+Capability T enant
+admin
+Property
+manager
+CRUD R R
+Accountant Front desk Auditor Consumer
+T enant settings,
+branding
+Properties CRUD RU R R R R own
+Staff users and roles CRUD CRU (below
+R R
+own level)
+Structure and units CRUD CRUD R R R R own
+Members and
+occupancy
+CRUD CRUD RU CRU R RU own
+profile
+Amenities, slots,
+pricing
+CRUD CRUD R R R R
+Bookings CRUD CRUD R CRUD R CRD own
+Fee plans and charge
+heads
+CRUD CRUD CRUD R
+Invoices CRUD CRU CRUD R R R own
+P ayments, offline
+entry
+CRU CRU CRU C (cash,
+within limit)
+R C own
+(online)
+P ayment reversal,
+credit note
+CRU Approve Request R
+Page 9 of 66
+
+=== PAGE 10 ===
+PropSquare — Business Requirements Document v0.0.2
+Capability T enant
+admin
+Property
+Accountant Front desk Auditor Consumer
+manager
+Receipts R R R R R R own
+Announcements,
+CRUD CRUD CR CR R R
+templates
+Reports and exports R R R R (bookings
+R
+only)
+Audit log R R R (finance
+events)
+R
+Rules that apply to every role:
+Financial records are never hard-deleted. D on an invoice means cancel with a reason.
+Platform admins access tenant data only through a time-boxed, audited support
+session (ADM-06).
+The API enforces permissions. Hiding a button in the UI is not a control.
+5. Tenancy and organisation model
+A tenant is the paying customer; it owns properties, and every business record belongs to
+exactly one property and therefore one tenant.
+Page 10 of 66
+
+=== PAGE 11 ===
+PropSquare — Business Requirements Document v0.0.2
+tenancy hierarchy · with and without units
+A property with units bills each unit; a property without units bills each member directly .
+Definitions
+T enant: a developer or management company . The isolation boundary for data, users,
+branding and billing.
+Property: one managed site with an address, a type, a timezone and its own
+configuration.
+Structure: optional levels inside a property (Phase, Block or T ower , Floor , Zone). Depth
+is configurable per property , 0 to 6 levels, with any number of nodes at each level (a
+tower with basements B8 to B1 and floors G to 60 is 69 nodes at the Floor level).
+Unit: the billable or assignable thing: flat, villa, shop, office, kiosk. A gym or clubhouse
+may have zero units and bill members directly .
+Member: a person known to the property . Linked to units through an occupancy
+(owner , tenant-occupant, f amily , lessee) or to the property through a membership.
+Billable party: what an invoice is raised against: a unit (the primary occupant pays) or
+a member .
+Page 11 of 66
+
+=== PAGE 12 ===
+PropSquare — Business Requirements Document v0.0.2
+T wo more parties sit on a property without being tenants of the platform:
+Collecting entity: the legal entity that raises invoices and receives money for a
+property: the builder before handover , the residents' association after it. Its name, tax
+registration, bank and gateway account appear on invoices and receipts.
+Association: the residents' welf are association of a property . It is the management
+company's client, lives inside the management company's account, and sets the rules
+the property manager works within.
+Organisation-type templates
+A template is a named bundle of settings applied when a property is created. Every
+setting stays editable afterwards.
+T emplate Release Units Billing basis Def ault modules T erminology
+Residential
+Community
+MVP Flats,
+villas
+Per unit, monthly
+maintenance
+Units, members,
+amenities, booking, billing,
+communications
+Clubhouse /
+Gym
+MVP None Per member Members, amenities,
+booking, billing,
+communications
+Commercial
+Building
+R1 Offices Per unit, by area
+(CAM)
+Units, members,
+amenities, booking, billing
+Public Mall R1 Shops,
+Per unit, by area kiosks
+Units, lessees, billing,
+communications, event
+spaces
+Entertainment
+R1 None or
+V enue
+zones
+Per booking Amenities, booking,
+payments,
+communications
+Resident, Flat,
+Maintenance
+Member , F acility ,
+Subscription
+Occupier , Office,
+CAM charges
+Lessee, Shop,
+CAM charges
+Guest, V enue,
+Booking
+Provisioning rules
+A template sets: enabled modules, structure levels, unit types, def ault charge heads,
+def ault amenity categories, terminology labels, def ault notification rules and def ault
+roles.
+Modules are feature flags per property . A disabled module hides its screens and
+rejects its API calls with 403 MODULE
+DISABLED.
+_
+T erminology labels are a per-property dictionary used by the UI and notification
+templates. Code and APIs use the canonical names in this document.
+Page 12 of 66
+
+=== PAGE 13 ===
+PropSquare — Business Requirements Document v0.0.2
+Communications follow the property's provisioning: only channels and notification
+types enabled for that property and plan are offered.
+Plan limits (properties, units, members, staff users, monthly notifications) are
+enforced at create time with a clear error and are visible to the tenant admin.
+Isolation
+Every tenant-owned table carries tenant
+_
+id; every property-owned table also
+carries property_
+id.
+T enant isolation is enforced in the database with row-level security , in addition to
+application checks.
+A cross-tenant read or write in any test is a release blocker .
+6. Functional requirements
+Fifteen modules carry 181 requirements; 136 are in MVP . Each row is one testable
+requirement.
+6.1 Tenant and organisation (ORG)
+ID Requirement Priority Release
+ORG-01 ORG-02 ORG-03 ORG-04 ORG-05 Platform admin creates a tenant with legal name,
+billing contact, plan, country , def ault currency and
+timezone, and invites the first tenant admin.
+T enant admin edits tenant profile: logo, brand
+colour , support email and phone, legal address, tax
+registration number (GSTIN).
+T enant admin creates a property by choosing a
+template, then name, address, timezone and
+currency . T emplate settings are copied, not linked.
+T enant admin or property manager enables or
+disables modules per property .
+Property manager edits the terminology dictionary
+for the property .
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P1 MVP
+Page 13 of 66
+
+=== PAGE 14 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+ORG-06 ORG-07 ORG-08 ORG-09 ORG-10 T enant admin sees plan limits and current usage;
+creation beyond a limit f ails with
+PLAN
+LIMIT
+REACHED.
+_
+_
+A property can be archived. Archived properties
+are read-only and excluded from invoice runs and
+notifications.
+Staff with more than one property get a property
+switcher; the selected property scopes all screens.
+T enant self-signup with a free trial and guided
+setup.
+White-label: custom domain, app name and email
+sender per tenant.
+P0 MVP
+P1 MVP
+P0 MVP
+P1 R1
+P2 R3
+6.2 Identity and access (IAM)
+ID Requirement Priority Release
+IAM-01 IAM-02 IAM-03 IAM-04 IAM-05 IAM-06 Sign in with mobile number plus O TP , or email plus
+password. One user identity works across tenants
+and properties.
+Email and mobile are verified before first use.
+P assword reset by email link or O TP .
+Staff are invited by email or mobile with a role and
+property list. Invitations expire after 7 days
+(configurable).
+Consumers join by staff invitation, by bulk import,
+or by self-registration against a property code,
+which needs staff approval.
+Role-based access as in section 4, enforced at the
+API on every request.
+A user with several contexts (properties, roles)
+picks a context after login and can switch without
+logging out.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+Page 14 of 66
+
+=== PAGE 15 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+IAM-07 IAM-08 IAM-09 Sessions: short-lived access token, rotating refresh
+token, sign out of all devices, session list.
+Optional two-f actor authentication for staff; tenant
+admin can make it mandatory .
+Staff can be deactivated. Deactivation revokes
+sessions at once and keeps history .
+P0 MVP
+P1 MVP
+P0 MVP
+IAM-10 Single sign-on with Google and Microsoft for staff . P2 R2
+IAM-11 Custom roles composed from the permission list. P2 R2
+6.3 Property structure and units (PRP)
+ID Requirement Priority Release
+PRP-01 PRP-02 PRP-03 PRP-04 Property manager defines the levels of the
+hierarchy and their names (for example Phase,
+T ower , Floor), then creates any number of nodes
+under each level. A level is a type of container , not a
+count of floors; the depth limit is in PRP-09.
+Create units with code, type, structure node, area
+(sq ft or sq m), bedrooms, status (occupied,
+vacant, blocked) and custom attributes.
+Unit types are configurable per property , each with
+a def ault fee plan.
+Bulk import of structure and units from CSV with a
+downloadable template, dry-run validation and a
+row-level error report.
+PRP-05 Unit codes are unique within a property . PRP-06 Search and filter units by code, structure, type,
+status, occupant name and dues status.
+PRP-07 Unit detail page shows occupants, open invoices,
+payment history , bookings and communication log.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+Page 15 of 66
+
+=== PAGE 16 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+PRP-08 Up to 10 custom fields per property for units (text,
+number , date, single choice).
+P1 R1
+6.4 Members and occupancy (MEM)
+ID Requirement Priority Release
+MEM-01 MEM-02 MEM-03 MEM-04 MEM-05 MEM-06 MEM-07 MEM-08 MEM-09 MEM-10 Create a member with name, mobile, email,
+preferred language and notification preferences.
+Mobile or email is required.
+Link a member to a unit with an occupancy type
+(owner , tenant-occupant, f amily member , lessee),
+start date and optional end date.
+Each unit has exactly one primary billing contact at
+any time. Changing it is logged.
+In properties without units, members are linked
+directly to the property with a member number .
+Bulk import of members and occupancies from
+CSV , with duplicate detection on mobile and email.
+Move-out: end an occupancy on a date.
+Outstanding dues stay on the unit; the report
+shows who was primary when each invoice was
+raised.
+A primary occupant can invite f amily members to
+their unit; staff approval is configurable.
+Consumers edit their own profile and notification
+preferences.
+Member statuses: invited, active, suspended,
+archived. Suspended members cannot book.
+Membership plans for clubs and gyms: duration,
+price, included amenities, visit limits, freeze and
+renewal.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P1 MVP
+P0 MVP
+P0 MVP
+P0 R1
+Page 16 of 66
+
+=== PAGE 17 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+MEM-11 MEM-12 Guest passes and day passes sold to non-
+members.
+Document upload against a member or unit (ID
+proof , agreement) with expiry reminders.
+P1 R1
+P2 R2
+6.5 Amenities and services catalogue (AMN)
+ID Requirement Priority Release
+AMN-01 AMN-02 AMN-03 AMN-04 AMN-05 AMN-06 AMN-07 AMN-08 AMN-09 Create an amenity with name, category ,
+description, photos, location, capacity , rules text
+and status (active, under maintenance, hidden).
+Booking mode per amenity: exclusive (one booking
+per slot, for example a party hall) or shared (many
+bookings up to capacity , for example a pool).
+A vailability: weekly opening hours, slot length,
+buffer between slots, and blackout dates.
+Pricing: free, or fee per slot, per hour or per head.
+Separate rates for peak hours and weekends.
+Optional refundable deposit.
+Eligibility: which occupancy types or membership
+plans can book; dues-def aulter block is
+configurable (BR-BK G-06).
+Booking limits: advance window , minimum notice,
+maximum active bookings per unit or member ,
+maximum hours per week.
+Approval mode per amenity: auto-confirm or staff
+approval.
+Cancellation policy per amenity: refund
+percentage tiers by hours before start.
+Maintenance closure: block an amenity for a
+period; affected bookings are cancelled with full
+refund and notification.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+Page 17 of 66
+
+=== PAGE 18 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+AMN-10 AMN-11 AMN-12 Add-ons priced per booking (for example projector ,
+extra chairs).
+Services catalogue for non-slot paid services (for
+example a move-in fee or a parking sticker) that
+generate a one-time invoice.
+Multi-resource amenities (for example 4 tennis
+courts) with per-resource availability .
+P1 R1
+P1 R1
+P1 R1
+6.6 Booking and reservations (BKG)
+ID Requirement Priority Release
+BK G-01 BK G-02 BK G-03 BK G-04 BK G-05 BK G-06 BK G-07 Consumer browses amenities, sees a day or week
+availability view and selects one or more
+consecutive slots.
+Before confirming, the consumer sees a price
+breakdown (fee, tax, deposit), the rules and the
+cancellation policy , and must accept them.
+Free bookings confirm at once, or move to pending
+approval if the amenity needs approval.
+P aid bookings hold the slot for 10 minutes
+(configurable) while the consumer pays. An unpaid
+hold expires and frees the slot.
+The system prevents overlapping confirmed or
+held bookings for exclusive amenities and over-
+capacity bookings for shared amenities, under
+concurrent requests.
+Staff book on behalf of a consumer and can take
+payment offline or mark the fee as "add to next
+invoice"
+.
+Staff approve or reject pending bookings with a
+reason. Rejection of a paid booking triggers a full
+refund.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+Page 18 of 66
+
+=== PAGE 19 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+BK G-08 BK G-09 BK G-10 BK G-11 BK G-12 BK G-13 BK G-14 BK G-15 BK G-16 Consumer or staff cancel a booking. The refund
+follows the cancellation policy .
+Consumer sees upcoming and past bookings; staff
+see a calendar per amenity and a daily list.
+Booking confirmation, reminder (24 hours and 2
+hours before, configurable) and cancellation
+notifications.
+Staff mark a booking as checked-in, completed or
+no-show .
+Deposit handling: staff release the deposit in full or
+part after the event, with a reason for any
+deduction.
+Reschedule a booking to another slot, with price
+difference collected or refunded.
+W aitlist for full slots with automatic offer when a
+slot frees up.
+Recurring bookings (for example every T uesday for
+8 weeks).
+QR code on the booking for check-in at the desk. P0 MVP
+P0 MVP
+P0 MVP
+P1 MVP
+P1 MVP
+P1 R1
+P1 R1
+P1 R1
+P1 R1
+6.7 Billing and maintenance fees (BIL)
+ID Requirement Priority Release
+BIL -01 BIL -02 Define charge heads (for example Maintenance,
+Sinking Fund, W ater , P arking) with tax rate, tax
+code (HSN/SAC) and ledger code.
+Define fee plans made of charge lines. Each line is
+calculated as a fixed amount, a rate per unit area, or
+a rate per unit type.
+P0 MVP
+P0 MVP
+Page 19 of 66
+
+=== PAGE 20 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+BIL -03 BIL -04 BIL -05 BIL -06 BIL -07 BIL -08 BIL -09 BIL -10 BIL -11 BIL -12 BIL -13 BIL -14 Assign a fee plan to units by type, by structure
+node or individually . Individual assignment
+overrides the others.
+Billing cycle per property: monthly , quarterly , half-
+yearly or yearly; invoice date and due date offset
+are configurable.
+Invoice run: preview all invoices for a period, show
+totals and exceptions, then post. Posting is
+idempotent per unit and period.
+Scheduled invoice runs post automatically on the
+invoice date, or wait for approval, per property
+setting.
+Invoices carry a sequential number per property
+and financial year , line items, tax breakdown,
+previous balance, due date and payment link.
+Ad-hoc invoice for one or many units for any
+charge head (for example a one-time repair levy).
+Invoice states: draft, posted, partially paid, paid,
+overdue, cancelled. Posted invoices are immutable.
+Cancel a posted, unpaid invoice with a reason. A
+cancelled number is never reused.
+Opening balances: import outstanding dues or
+advances per unit when a property goes live.
+Advance balance: overpayments are held as credit
+on the account and applied automatically to the
+next invoice.
+Account statement (ledger) per unit or member for
+any date range, downloadable as PDF .
+Pro-rata billing for mid-cycle move-in when the
+property setting is on.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P1 MVP
+Page 20 of 66
+
+=== PAGE 21 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+BIL -15 BIL -16 BIL -17 BIL -18 Late fee: fixed amount or percentage per month on
+overdue balance, after a grace period, added as a
+line on the next invoice.
+P0 R1
+Credit notes against a posted invoice, with
+approval.
+Early-payment discount and annual-prepayment
+discount.
+Metered charges (water , electricity) from
+imported readings.
+P0 R1
+P2 R1
+P2 R2
+6.8 Payments (P A Y)
+ID Requirement Priority Release
+P A Y -01 P A Y -02 P A Y -03 P A Y -04 P A Y -05 P A Y -06 Consumer pays one or more open invoices online
+through the payment gateway (UPI, cards, net
+banking, wallets).
+P artial payment is allowed when the property
+setting is on; minimum amount is configurable.
+P ayment status is confirmed only by a verified
+gateway webhook or server-side verification, never
+by the client redirect alone.
+Staff record an offline payment: mode (cash,
+cheque, bank transfer , UPI to property account,
+demand draft), amount, date, reference number ,
+bank, and an optional photo of the instrument.
+Cheque lifecycle: received, deposited, cleared,
+bounced. A bounce reverses the allocation and
+reopens the invoices; an optional bounce charge is
+invoiced.
+Allocation: a payment is applied to the oldest open
+invoice first by def ault; staff can allocate manually .
+Unallocated amounts become advance.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+Page 21 of 66
+
+=== PAGE 22 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+P A Y -07 P A Y -08 P A Y -09 P A Y -10 P A Y -11 P A Y -12 P A Y -13 P A Y -14 P A Y -15 P ayment reversal with reason and approval by a
+property manager or tenant admin. Reversal
+creates a reversing entry; nothing is deleted.
+Each property's collecting entity (RW A-01) uses its
+own gateway merchant account, so funds settle
+directly to that entity and never pass through
+OMHOME. Gateway credentials are stored
+encrypted per property and are never returned by
+the API.
+Convenience fee: absorbed by the property or
+passed to the payer , per property and per payment
+method.
+Daily collection summary by mode and by collector ,
+for cash handover .
+Gateway settlement reconciliation: import the
+settlement report and match to payments;
+unmatched items are flagged.
+P ayment link by email, WhatsApp or SMS that
+works without login for a single invoice.
+Refund to the original payment method through
+the gateway for booking cancellations.
+Auto-debit mandates (UPI AutoP ay , e-mandate) for
+recurring fees.
+Bank statement import and matching for bank
+transfers.
+P0 MVP
+P0 MVP
+P1 MVP
+P0 MVP
+P1 MVP
+P1 R1
+P0 R1
+P1 R2
+P2 R2
+In MVP , booking refunds are issued as account credit or recorded as an offline refund by
+staff; gateway refund to source arrives with P A Y -13.
+Page 22 of 66
+
+=== PAGE 23 ===
+PropSquare — Business Requirements Document v0.0.2
+6.9 Receipts and documents (RCT)
+ID Requirement Priority Release
+RCT -01 RCT -02 RCT -03 RCT -04 RCT -05 RCT -06 RCT -07 RCT -08 RCT -09 A receipt is generated automatically for every
+successful payment, online or offline, within 60
+seconds.
+Receipts carry a gapless sequential number per
+property and financial year , with a configurable
+prefix.
+Receipt content: property name, address and tax
+number , payer name and unit, date, amount in
+figures and words, mode and reference, invoices
+settled, balance after payment, collector name.
+Receipts and invoices are produced as PDF from a
+per-property template with logo, footer text and
+signature image.
+Receipts are delivered by the consumer's enabled
+channels and are always available in their account.
+A reversed payment marks its receipt as cancelled
+with a visible watermark; the number is retained.
+Staff can re-send or re-print a receipt; every
+reprint is marked "Duplicate"
+.
+Each PDF has a verification code or QR that
+resolves to a public page confirming number , date
+and amount.
+Bulk download of invoices or receipts for a period
+as a ZIP .
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P1 MVP
+P1 R1
+P1 R1
+Page 23 of 66
+
+=== PAGE 24 ===
+PropSquare — Business Requirements Document v0.0.2
+6.10 Communications (COM)
+ID Requirement Priority Release
+COM-01 COM-02 COM-03 COM-04 COM-05 COM-06 COM-07 COM-08 COM-09 Channels in MVP: in-app notification centre, email
+and WhatsApp (COM-15). The channel layer is
+provider-agnostic so more channels plug in
+without changing callers.
+T ransactional notifications fire on system events:
+invitation, invoice posted, payment received,
+payment f ailed, booking confirmed, booking
+reminder , booking cancelled, approval needed.
+Dues reminders run on a schedule relative to the
+due date (def ault: 3 days before, on the day , 3, 7
+and 15 days after). Schedule is configurable per
+property .
+Announcements: staff compose a notice with title,
+body and attachments, target it (whole property ,
+structure node, unit type, occupancy type,
+def aulters, individual list), send now or schedule.
+T emplates per notification type and channel with
+merge fields, editable per property , with preview
+and test send.
+Consumers set preferences per channel.
+T ransactional financial notices (invoice, receipt)
+cannot be turned off on every channel at once.
+Delivery log per message: queued, sent, delivered,
+f ailed, read (where the channel reports it), with
+f ailure reason.
+Which notification types and channels exist for a
+property is driven by its template and plan (section
+5).
+Quiet hours per property: non-urgent messages
+are held and sent when quiet hours end.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P1 MVP
+COM-10 Push notifications on Android and iOS. P0 R1
+Page 24 of 66
+
+=== PAGE 25 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+COM-11 SMS notification channel, with DL T template
+registration status tracked per template.
+P0 R1
+COM-12 Emergency broadcast that bypasses quiet hours
+and preferences, limited to property managers and
+above.
+P1 R1
+COM-13 Polls and surveys. P2 R2
+COM-14 Multi-language templates selected by the
+member's preferred language.
+P1 R2
+6.11 Reports and dashboards (RPT)
+ID Requirement Priority Release
+RPT -01 Property dashboard: billed, collected and
+outstanding for the current cycle, collection
+percentage, bookings today , pending approvals.
+RPT -02 Portfolio dashboard for tenant admins: the same
+figures per property , side by side.
+RPT -03 Dues report with ageing buckets (0-30, 31-60, 61-
+90, over 90 days) by unit.
+RPT -04 Collection register by date range, mode, collector
+and charge head.
+RPT -05 Invoice register and receipt register . RPT -06 Booking report: bookings, revenue, cancellations
+and utilisation by amenity .
+RPT -07 Every report exports to CSV and XLSX; exports
+over 10,000 rows run in the background and are
+delivered by notification.
+RPT -08 Consumer home: amount due, next due date,
+upcoming bookings, latest notices.
+RPT -09 P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+T ax summary report (GST collected by rate and tax
+P1 R1
+code).
+Page 25 of 66
+
+=== PAGE 26 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+RPT -10 Scheduled reports by email. P2 R2
+RPT -11 Accounting export in T ally and Zoho Books formats. P1 R2
+6.12 Administration and audit (ADM)
+ID Requirement Priority Release
+ADM-01 ADM-02 ADM-03 ADM-04 ADM-05 ADM-06 ADM-07 ADM-08 ADM-09 Audit log of every create, update, delete, login,
+permission change, export and financial event:
+who, when, from where, before and after values.
+Append-only .
+Audit log is searchable by user , entity , action and
+date, and exportable.
+Property settings screen groups all configurable
+values named in this document, with def aults.
+Number-series settings for invoices and receipts:
+prefix, financial-year start month, next number
+(only before first use).
+Platform admin console: tenants, plans, usage,
+feature flags, system health.
+Support access: platform admin requests access to
+a tenant for a stated reason and duration; access is
+logged and visible to the tenant admin.
+Data export: tenant admin can export all tenant
+data in open formats.
+Personal-data requests: export or erase a
+member's personal data, keeping financial records
+with identity minimised as the law requires.
+Public REST API keys and outbound webhooks for
+tenants.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P1 MVP
+P1 R1
+P1 R1
+P2 R3
+Page 26 of 66
+
+=== PAGE 27 ===
+PropSquare — Business Requirements Document v0.0.2
+6.13 Additions to existing modules (v0.0.2)
+ID Requirement Priority Release
+PRP-09 PRP-10 PRP-11 PRP-12 PRP-13 PRP-14 AMN-13 COM-15 Structure depth is 0 to 6 levels per property (for
+example Phase, Sector , Block, T ower , Wing, Floor).
+The number of nodes at each level is unlimited.
+A floor node has a numeric sort index and a display
+label, so B8 (-8) to B1 (-1), G (0) and 1 to 60 list and
+report in physical order .
+A node has a kind: basement, podium, residential
+floor , amenity floor , refuge floor , terrace or other .
+Kinds drive def aults, such as no flats on a
+basement.
+Bulk generation: create a range of floors in a tower
+and a set of units per floor from a numbering
+pattern (for example tower A, floors 1 to 60, 8 flats
+per floor , code A-{floor}{nn}), with skip lists and
+a preview before anything is created.
+Area can be recorded on any structure node and
+rolls up to its parents, for properties without units
+such as a multi-floor clubhouse.
+A unit can have a parent unit. A parking unit is
+linked to the flat it is allotted to.
+An amenity is linked to a structure node (for
+example "Pool, Level 3") and can be browsed by
+floor or zone.
+WhatsApp channel through T ouchbaze Engage for
+transactional notifications, dues reminders and
+announcements, using approved templates, with
+approval status tracked per template and delivery
+status read back into the delivery log.
+P0 MVP
+P0 MVP
+P1 MVP
+P0 MVP
+P1 MVP
+P0 MVP
+P1 MVP
+P0 MVP
+Page 27 of 66
+
+=== PAGE 28 ===
+PropSquare — Business Requirements Document v0.0.2
+6.14 Parking (PRK)
+ID Requirement Priority Release
+PRK-01 PRK-02 PRK-03 PRK-04 PRK-05 PRK-06 PRK-07 PRK-08 PRK-09 PRK-10 A parking space is a unit of type P arking with a
+code, a location node (tower , basement level, zone)
+and attributes: covered or open, car or two-
+wheeler , size, EV charger , accessible, tandem pair .
+Each space carries serving tags naming the tower
+or towers it serves. A shared podium space can
+serve several towers.
+Each space has a status: assignable, locked or
+allotted. Locked spaces carry a reason: reserved,
+sold separately , visitor or management-held.
+P arking entitlement (number of spaces and
+required attributes) is set per unit type and can be
+overridden per flat.
+Manual allotment: staff link a space to a flat one at
+a time.
+Imported allotment: the builder runs its own lottery
+offline and uploads the result as CSV . The import is
+validated against the same rules as the system
+draw and reports violations row by row .
+System draw: staff choose the towers and rules,
+the system produces a random allotment as a
+preview showing unmatched flats and leftover
+spaces, and staff confirm it.
+After confirmation, swaps, transfers on resale and
+releases are done individually with a reason and
+are logged.
+P arking billing is a property setting: included in the
+flat's fee plan, or charged per allotted space as a
+separate line on the flat's invoice.
+Bulk generation of parking spaces per basement
+level from a numbering pattern, with def ault
+serving tags.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P1 MVP
+P1 MVP
+Page 28 of 66
+
+=== PAGE 29 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+PRK-11 Overflow: when a tower is short of spaces, the
+draw can place the remainder in a neighbouring
+tower nominated by staff .
+P2 R1
+PRK-12 Visitor parking: bookable visitor spaces. P2 R2
+6.15 Platform-agnostic API (API)
+MVP ships one web client, but every rule here holds from the first iteration so that mobile
+and desktop apps can be added without changing the backend.
+ID Requirement Priority Release
+API-01 API-02 API-03 API-04 API-05 API-06 API-07 API first: the web app uses only the public,
+documented API. No server-rendered shortcuts
+and no web-only endpoints.
+T oken-based authentication that does not depend
+on browser cookies, with device registration, a
+device list and per-device sign-out.
+The API client and data types are generated from
+the API specification and published as a shared
+package for every client.
+Business logic lives only on the server . Pricing, tax,
+allocation and booking rules are never duplicated
+in a client.
+The API is versioned, and clients send their version;
+the server can require a minimum supported
+version and tell an old client to update.
+Notifications and deep links are client neutral: a
+link such as "pay this invoice" resolves on the web
+today and inside an app later .
+Files move through signed upload and download
+links, and payments through hosted checkout, so
+both work the same in a browser , a mobile app or a
+desktop shell.
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+P0 MVP
+Page 29 of 66
+
+=== PAGE 30 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+API-08 API-09 T rimmed payloads: every read endpoint accepts
+fields (return only the named fields) and
+include (embed related records).
+GraphQL read layer over the same services for
+screens that combine several resources.
+Commands stay on REST .
+P0 MVP
+P1 R1
+6.16 Associations and handover (RW A)
+The management company stays PropSquare's customer; the association is its client
+inside the same account.
+ID Requirement Priority Release
+RW A-01 RW A-02 RW A-03 RW A-04 RW A-05 Each property records its collecting entity: legal
+name, tax registration, bank details, gateway
+account and the dates it is effective. Invoices and
+receipts show the entity effective on their date.
+An association record is attached to a property
+with its registration details and office-bearers,
+each with a term start and end.
+Association roles: office-bearers and committee
+members get read access to the property's
+finances, reports and audit log.
+Approval policy: the association chooses which
+actions need its approval and above what amount:
+fee plan changes, ad-hoc levies, credit notes and
+write-offs, payment reversals. Requests wait for an
+office-bearer's decision.
+Community rules: booking rules, fee policies and
+thresholds marked as set by the association cannot
+be changed by the property manager without
+association approval.
+P0 MVP
+P1 R1
+P1 R1
+P1 R1
+P1 R1
+Page 30 of 66
+
+=== PAGE 31 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Requirement Priority Release
+RW A-06 RW A-07 Builder-to-association handover: on a chosen date
+P1 R1
+the collecting entity changes, new invoice and
+receipt series start, dues and advances carry
+forward, history stays visible to both, and a
+handover statement is produced.
+T ransfer of a property and its history to another
+P2 R3
+management company's account, when an
+association changes its management company .
+Later modules (named so the data model leaves room)
+Helpdesk and complaints (R2), visitor management (R2), staff attendance and vendor
+directory (R2), asset and preventive maintenance (R3), access-control integrations (R3).
+7. Business rules
+These rules are binding and override other sections. Every rule has at least one automated
+test named after its ID .
+Money and numbering
+ID Rule
+BR-MNY -01 BR-MNY -02 BR-MNY -03 Amounts are stored as integers in the smallest
+currency unit (paise). No floating-point arithmetic
+on money anywhere.
+T ax is calculated per line, rounded half-up to the
+paisa; the invoice total is the sum of rounded lines.
+Round-off to the nearest rupee, if enabled, is a
+separate line.
+Every financial change is a new ledger entry .
+Posted invoices, payments and receipts are never
+edited or deleted; corrections are reversals,
+cancellations or credit notes.
+Page 31 of 66
+
+=== PAGE 32 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Rule
+BR-MNY -04 BR-MNY -05 BR-MNY -06 For every billable account: balance = opening
+balance + posted invoices - allocated payments -
+credit notes. The stored balance must always equal
+the value recomputed from the ledger .
+Invoice and receipt numbers are gapless and
+strictly increasing per property , per series, per
+financial year (def ault April to March). Numbers
+are assigned at posting inside the same
+transaction.
+All dates on documents use the property's
+timezone. Timestamps are stored in UT C.
+Billing
+ID Rule
+BR-BIL -01 BR-BIL -02 BR-BIL -03 BR-BIL -04 BR-BIL -05 BR-BIL -06 At most one recurring invoice exists per billable
+account, fee plan and billing period. Re-running a
+period creates nothing new for accounts already
+invoiced.
+Fee plan resolution order: individual assignment,
+then structure node (nearest ancestor), then unit
+type def ault. A unit with no plan is listed as an
+exception in the run preview and is not invoiced.
+Area-based lines use the unit's area on the invoice
+date. Changing area later does not alter posted
+invoices.
+V acant units are invoiced unless the property
+setting "skip vacant units" is on. Blocked units are
+never invoiced.
+A vailable advance credit is applied to a new invoice
+at posting, oldest credit first.
+An invoice becomes overdue at the start of the day
+after its due date, in the property's timezone.
+Page 32 of 66
+
+=== PAGE 33 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Rule
+BR-BIL -07 BR-BIL -08 Pro-rata amount = cycle amount x occupied days /
+days in cycle, rounded half-up.
+An invoice with any allocated payment cannot be
+cancelled. It is corrected by credit note (R1) or by
+reversing the payment first.
+Payments and receipts
+ID Rule
+BR-P A Y -01 BR-P A Y -02 BR-P A Y -03 BR-P A Y -04 BR-P A Y -05 BR-P A Y -06 BR-P A Y -07 A gateway order is created server-side for the
+exact open amount. The payment is marked
+successful only after signature-verified webhook
+or server-to-server verification.
+W ebhook handling is idempotent on the gateway
+payment ID . A repeated webhook changes nothing.
+If a payment succeeds for an invoice that was paid
+in the meantime, the amount becomes advance
+credit and the payer is notified.
+Def ault allocation is oldest due date first, and
+within an invoice, in charge-head priority order set
+by the property .
+A cheque produces a receipt marked "subject to
+realisation" when received. Invoices show as paid
+only when the cheque clears, unless the property
+setting "credit on receipt" is on.
+Offline payment date cannot be in the future, or
+more than 30 days in the past (configurable)
+without property manager approval.
+Front desk cash entries above a per-property limit
+(def ault INR 20,000) need accountant confirmation
+before a receipt is issued.
+Page 33 of 66
+
+=== PAGE 34 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Rule
+BR-P A Y -08 BR-P A Y -09 Exactly one receipt exists per successful payment.
+A reversed payment keeps its receipt, marked
+cancelled.
+Card and bank credentials never touch our servers.
+Only gateway tokens and masked identifiers are
+stored.
+Bookings
+ID Rule
+BR-BK G-01 BR-BK G-02 BR-BK G-03 BR-BK G-04 BR-BK G-05 BR-BK G-06 For an exclusive amenity , no two bookings in state
+held, pending approval or confirmed may overlap in
+time, buffers included. Enforced by a database
+constraint, not only application code.
+For a shared amenity , the head count of
+overlapping active bookings never exceeds
+capacity .
+A hold expires after the hold period. P ayment that
+arrives after expiry is honoured if the slot is still
+free; otherwise it is converted to account credit
+and the consumer is notified.
+Booking limits (AMN-06) are checked at creation
+against the unit or member , counting held, pending
+and confirmed bookings.
+Refund on cancellation = booking fee x the
+percentage for the applicable tier in the amenity's
+policy . The deposit is always refunded in full on
+cancellation. Cancellation by the property always
+refunds 100%.
+If "block def aulters" is on, a consumer whose
+account has dues overdue by more than N days
+(def ault 60) cannot create bookings. Staff can
+override with a reason.
+Page 34 of 66
+
+=== PAGE 35 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Rule
+BR-BK G-07 BR-BK G-08 BR-BK G-09 Booking times are in the property's timezone. Slots
+cannot be booked in the past or outside the
+advance window .
+Changing an amenity's hours, price or policy
+affects only bookings created afterwards.
+A booking not checked in within the grace period
+after start (def ault 30 minutes) can be marked no-
+show; no refund is due.
+Communications
+ID Rule
+BR-COM-01 BR-COM-02 BR-COM-03 BR-COM-04 BR-COM-05 BR-COM-06 A notification is sent only on channels that are
+enabled for the property , allowed by the plan, and
+opted in by the recipient, in that order of checks.
+The same event is never sent twice to the same
+recipient on the same channel (idempotency key:
+event ID , recipient, channel).
+Dues reminders stop once the invoice is paid or
+cancelled; the check happens at send time, not at
+scheduling time.
+F ailed sends are retried 3 times with exponential
+backoff , then marked f ailed and shown in the
+delivery log.
+Promotional or general announcements respect
+quiet hours and opt-out. T ransactional messages
+respect quiet hours except payment confirmations
+and O TPs.
+Monthly notification volume per tenant is metered
+against the plan. At 100% the tenant admin is
+alerted; transactional messages are never blocked.
+Page 35 of 66
+
+=== PAGE 36 ===
+PropSquare — Business Requirements Document v0.0.2
+Access and data
+ID Rule
+BR-ACC-01 BR-ACC-02 BR-ACC-03 BR-ACC-04 A request is authorised only if the user holds a role
+with the permission in the tenant and property of
+the target record.
+A consumer sees financial data of a unit only while
+holding an active occupancy on it, plus their own
+past payments and receipts.
+O TPs expire in 5 minutes, allow 5 attempts, and are
+rate-limited to 5 requests per hour per identifier .
+Records are soft-deleted. Members with financial
+history cannot be deleted, only archived.
+Parking
+ID Rule
+BR-PRK-01 BR-PRK-02 BR-PRK-03 BR-PRK-04 A parking space is allotted to at most one flat at a
+time. Enforced by a database constraint.
+The system draw considers only spaces with status
+assignable. Locked spaces are never drawn.
+A flat is matched only to spaces whose serving
+tags include the flat's tower . A T ower A flat is never
+placed in a space that serves only T ower Z.
+Matching order within a tower: flats needing an
+accessible space, then flats entitled to an EV
+space, then flats entitled to two spaces (tandem
+pairs first), then all others. Within each group the
+order is random.
+Page 36 of 66
+
+=== PAGE 37 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Rule
+BR-PRK-05 BR-PRK-06 BR-PRK-07 BR-PRK-08 BR-PRK-09 If a tower has fewer assignable spaces than total
+entitlement, the preview reports the shortf all and
+that tower cannot be confirmed until staff add
+spaces, change entitlements or exclude flats.
+Nothing is allotted partially without staff choosing
+which flats to exclude.
+A draw is reproducible. The random seed, rule set
+and a snapshot of eligible flats and spaces are
+stored, and re-running them gives the same result.
+A confirmed draw is immutable. Later changes are
+individual actions with a reason, by a property
+manager or above.
+A parking unit is never invoiced on its own. When
+parking is billed separately , the charge is a line on
+the linked flat's invoice.
+An imported allotment must pass BR-PRK-01 and
+BR-PRK-03; rows that f ail are rejected and
+reported.
+Collecting entity
+ID Rule
+BR-RW A-01 BR-RW A-02 BR-RW A-03 Every invoice and receipt carries the collecting
+entity effective on its issue date. Changing the
+entity never alters documents already issued.
+A change of collecting entity starts new invoice
+and receipt number series from the effective date.
+Online payments use the gateway account of the
+collecting entity effective at the time of payment.
+Page 37 of 66
+
+=== PAGE 38 ===
+PropSquare — Business Requirements Document v0.0.2
+8. Domain data model
+The model has 40 core tables in seven groups; names below are canonical and must be
+used for tables, API resources and code.
+Common columns on every table: id (UUID v7), tenant
+id, created
+_
+_
+at, updated
+_
+created
+_
+by, updated
+_
+by, deleted
+_
+at, version (optimistic lock). Property-scoped
+tables add property_
+id.
+at,
+Entities
+Group Entity Key fields Notes
+Platform tenant legal
+_
+name, plan
+_
+status, country ,
+def ault
+_
+currency ,
+def ault
+_
+timezone,
+branding
+id,
+Isolation root
+Platform plan name, limits (JSON),
+enabled
+channels
+Seeded
+_
+Platform property_
+template code, settings (JSON) Seeded,
+versioned
+Settings copied
+from template
+Organisation property name, type, address,
+timezone, currency ,
+tax
+_
+number , settings
+(JSON), status
+Organisation property_
+module property_
+id,
+module
+_
+code, enabled
+Organisation structure
+_
+node parent
+_
+id, level, name,
+path
+Feature flags
+T ree,
+materialised
+path
+Organisation unit
+_
+type name,
+def ault
+fee
+_
+_plan
+_
+id
+Page 38 of 66
+
+=== PAGE 39 ===
+PropSquare — Business Requirements Document v0.0.2
+Group Entity Key fields Notes
+Organisation unit code, unit
+_
+type
+_
+structure
+node
+_
+_
+id,
+id,
+area, area
+_
+uom,
+status, attributes
+(JSON)
+Identity user mobile, email,
+password
+_
+status, mf a
+hash,
+Identity role
+_
+assignment user
+_
+id, tenant
+_
+id,
+property_
+id (nullable),
+role
+Identity invitation target, role,
+token
+_
+expires
+hash,
+_
+at, status
+Identity session user
+_
+id,
+refresh
+token
+_
+_
+device, expires
+_
+hash,
+at
+People member user
+_
+id (nullable),
+name, mobile, email,
+member
+_
+no, language,
+status
+People occupancy member
+_
+id, unit
+_
+type, is
+_primary ,
+start
+date, end
+_
+_
+id,
+date
+People billable
+_
+account property_
+id, unit
+id or
+_
+member
+_
+id, balance,
+advance
+balance
+_
+Amenities amenity name, category , mode,
+capacity , slot
+_
+minutes,
+buffer
+_
+minutes,
+approval
+_
+mode,
+status, rules
+Amenities amenity_
+schedule amenity_
+id, weekday ,
+open
+_
+time, close
+time
+_
+Unique
+(property_
+id,
+code)
+Global, not
+tenant-scoped
+A member may
+exist before
+they sign up
+One primary
+per unit at a
+time
+One per billable
+party
+Page 39 of 66
+
+=== PAGE 40 ===
+PropSquare — Business Requirements Document v0.0.2
+Group Entity Key fields Notes
+Amenities amenity_
+blackout amenity_
+id, starts
+_
+ends
+_
+at, reason
+at,
+Amenities amenity_price
+_
+rule amenity_
+id, basis,
+amount, applies (peak,
+weekend), deposit
+Amenities cancellation
+_policy amenity_
+id, tiers
+(hours
+_
+before,
+refund
+_pct)
+Amenities booking amenity_
+id,
+account
+_
+id,
+member
+_
+id, starts
+_
+at,
+ends
+_
+at, head
+_
+count,
+status, fee, tax,
+deposit,
+hold
+_
+expires
+at
+_
+Exclusion
+constraint on
+time range
+Billing charge
+head name, tax
+_
+rate,
+_
+tax
+_
+code,
+ledger
+_
+code, priority
+Billing fee
+_plan, fee
+_plan
+_
+line cycle, lines
+(charge
+head
+_
+basis, rate)
+_
+id,
+Billing fee
+_plan
+_
+assignment fee
+_plan
+_
+id,
+target
+_
+type, target
+_
+id
+Billing invoice
+_
+run period
+_
+period
+_
+totals
+start,
+end, status,
+Billing invoice, invoice
+line number , account
+_
+id,
+_
+period, issue
+_
+date,
+due
+_
+date, subtotal,
+tax, total,
+amount
+_paid, status,
+source (recurring, ad-
+hoc, booking)
+Unique
+(account,
+fee
+_plan,
+period) for
+recurring
+Page 40 of 66
+
+=== PAGE 41 ===
+PropSquare — Business Requirements Document v0.0.2
+Group Entity Key fields Notes
+Billing payment account
+_
+id, amount,
+mode, status, paid
+_
+reference,
+gateway_
+ids,
+collected
+_
+by ,
+instrument details
+at,
+Billing payment
+_
+allocation payment
+_
+id,
+invoice
+_
+id, amount
+Billing receipt number , payment
+_
+id,
+pdf
+_
+key , status
+Billing ledger
+_
+entry account
+_
+id, type,
+amount, ref
+_
+type,
+ref
+id, balance
+after
+_
+_
+Billing number
+_
+series property_
+id, series,
+financial
+_year , prefix,
+next
+number
+_
+Communications notification
+_
+template type, channel,
+language, subject,
+body
+Communications notification
+_
+rule type, schedule,
+channels, enabled
+Communications announcement title, body , audience
+(JSON), scheduled
+_
+status
+at,
+Communications message recipient, channel,
+type, payload, status,
+provider
+_
+id,
+idempotency_
+key
+Communications notification
+_preference member
+_
+id, channel,
+type, enabled
+Platform audit
+_
+log actor , action, entity ,
+entity_
+id, before, after ,
+ip, at
+One per
+payment
+Append-only
+Row-locked on
+allocation
+Delivery log
+Append-only ,
+partitioned by
+month
+Page 41 of 66
+
+=== PAGE 42 ===
+PropSquare — Business Requirements Document v0.0.2
+Group Entity Key fields Notes
+Platform outbox
+_
+event type, payload, status T ransactional
+outbox
+Model additions (v0.0.2)
+Group Entity Key fields Notes
+Organisation structure
+node (extended) sort
+_
+index,
+_
+display_
+label, kind, area
+Up to 6
+levels
+Organisation unit (extended) parent
+unit
+_
+_
+id P arking unit
+to flat
+One
+effective at
+a time
+Organisation collecting_
+entity property_
+id, legal
+_
+tax
+_
+number , bank
+details, effective
+_
+effective
+to
+name,
+from,
+_
+Organisation gateway_
+credential collecting_
+entity_
+id,
+provider , encrypted keys
+Never
+returned by
+the API
+One per
+parking unit
+P arking parking_
+space unit
+_
+id, covered,
+vehicle
+_
+type, size,
+ev
+_
+charger , accessible,
+tandem
+_pair
+_
+id, status,
+lock
+reason
+_
+P arking parking_
+serving_
+tag parking_
+unit
+structure
+_
+id,
+node
+id
+_
+_
+P arking parking_
+entitlement unit
+_
+type
+id or unit
+_
+_
+spaces, required
+attributes
+id,
+P arking parking_
+allotment
+_
+run scope, rules, seed, input
+snapshot, status,
+confirmed
+_
+by
+T owers
+served
+Flat
+overrides
+type
+Preview ,
+confirmed
+Page 42 of 66
+
+=== PAGE 43 ===
+PropSquare — Business Requirements Document v0.0.2
+Group Entity Key fields Notes
+P arking parking_
+allotment parking_
+unit
+_
+id,
+flat
+unit
+_
+_
+id, run
+_
+id,
+method (manual, import,
+draw), start
+_
+date,
+end
+_
+date, reason
+One active
+per space
+Amenities amenity (extended) structure
+node
+id Location in
+_
+_
+the building
+Per-device
+sign-out
+Identity device user
+_
+id, platform,
+app_
+version,
+push
+token, last
+_
+_
+Association
+(R1)
+Association
+(R1)
+association,
+association
+office
+bearer
+_
+_
+approval
+_policy,
+approval
+_
+request
+seen
+property_
+id,
+registration, member
+_
+office, term
+id,
+action, threshold, status,
+decided
+_
+by
+State machines
+Only the listed transitions are legal; any other is rejected with 409 INVALID
+STATE.
+_
+Entity States and transitions
+Booking Invoice P ayment held to confirmed (payment or free) or
+pending_
+approval or expired;
+pending_
+approval to confirmed or rejected;
+confirmed to checked
+_
+in, cancelled or
+no
+show; checked
+_
+_
+in to completed
+draft to posted; posted to partially_paid,
+paid, overdue or cancelled; overdue to
+partially_paid or paid; partially_paid to
+paid or back to posted/ overdue on reversal
+initiated to success or failed; success to
+reversed; offline cheque: received to
+deposited to cleared or bounced
+Page 43 of 66
+
+=== PAGE 44 ===
+PropSquare — Business Requirements Document v0.0.2
+Entity States and transitions
+Receipt issued to cancelled
+Member invited to active; active to suspended and
+back; any to archived
+Message queued to sent to delivered or failed;
+delivered to read
+9. Non-functional requirements
+MVP targets 200 properties, 100,000 units and 5,000 concurrent users at 99.5% monthly
+availability , with tenant isolation and financial integrity as release blockers.
+ID Area Requirement
+NFR-01 Performance API p95 under 400 ms for reads and 800 ms for
+writes at target load; pages interactive in under 3 s
+on a mid-range Android phone on 4G.
+NFR-02 Batch Invoice run for 5,000 units completes in under 10
+minutes and can resume after f ailure without
+duplicates.
+NFR-03 Scale Stateless services scale horizontally; no in-process
+session state.
+NFR-04 A vailability 99.5% monthly for MVP , 99.9% from R2. Planned
+maintenance outside 06:00 to 23:00 IST .
+NFR-05 Recovery Recovery point 15 minutes, recovery time 4 hours.
+Daily backups kept 35 days; restore tested every
+quarter .
+NFR-06 Security OW ASP ASVS Level 2 as the baseline. TLS 1.2 or
+higher everywhere; data encrypted at rest; secrets
+in a managed vault.
+NFR-07 Security P asswords hashed with Argon2id. Rate limiting on
+auth, O TP and payment endpoints. Account
+lockout after repeated f ailures.
+Page 44 of 66
+
+=== PAGE 45 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Area Requirement
+NFR-08 Isolation Row-level security on every tenant table;
+automated cross-tenant access tests run in CI on
+every build.
+NFR-09 P ayments No card data stored or processed; hosted gateway
+checkout keeps PCI scope to the lightest self-
+assessment level.
+NFR-10 Privacy Personal data handling follows India's Digital
+Personal Data Protection Act: stated purpose,
+consent record, access and erasure requests,
+breach process. Legal review needed (Q-08).
+NFR-11 Data residency All production data stored in an India cloud region
+for MVP .
+NFR-12 Auditability Financial and permission events are immutable and
+retained 8 years (configurable; confirm with
+accountant, Q-09).
+NFR-13 Observability Structured logs with tenant and request IDs,
+metrics, distributed traces, error tracking, uptime
+checks, alerts on payment and notification f ailure
+rates.
+NFR-14 Accessibility WCAG 2.1 AA for web and mobile.
+NFR-15 Localisation All UI strings externalised from day one. English in
+MVP; Hindi and T elugu first in R2. Indian number
+format and DD-MM- YYYY dates by def ault.
+NFR-16 Compatibility Latest two versions of Chrome, Saf ari, Edge and
+Firefox; Android 9+ and iOS 15+ (R1); responsive
+from 360 px to 1920 px.
+NFR-17 Maintainability Unit-test line coverage of at least 80% on domain
+logic; every business rule has a named test; API
+contract published as OpenAPI.
+NFR-18 Deployability Infrastructure as code; CI/CD with automated
+tests; zero-downtime deploys; backward-
+compatible database migrations.
+Page 45 of 66
+
+=== PAGE 46 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Area Requirement
+NFR-19 Environments Local (Docker Compose), staging and production.
+Seed script creates a demo tenant with two
+properties.
+NFR-20 Cost Runs on a small footprint at low volume: target
+under USD 300 a month of infrastructure for the
+first 10 properties.
+10. Platform strategy, architecture and integrations
+One T ypeScript codebase serves every client: a responsive web app first, then native
+mobile and desktop shells that reuse the same API, domain types and design system.
+Client coverage
+Platform MVP R1 R2
+W eb (desktop and
+mobile browsers)
+Responsive web app,
+installable PW A
+Android phone and
+tablet
+PW A Native app on
+Google Play
+iPhone and iP ad PW A Native app on
+the App Store
+Chromebook PW A Android app also
+installable
+macOS and Windows PW A from the
+browser
+P ackaged desktop
+app with installers
+Page 46 of 66
+
+=== PAGE 47 ===
+PropSquare — Business Requirements Document v0.0.2
+Recommended stack (default; change by recording an ADR)
+Layer Choice Why
+Language T ypeScript end to end One language for Claude Code
+across API, web, mobile and
+desktop; shared types
+Repository Monorepo (pnpm workspaces,
+T urborepo)
+Shared packages: domain types,
+API client, validation schemas, UI
+kit
+API NestJS on Node.js L TS, REST with
+OpenAPI
+Modular structure matches
+section 6 modules
+Database PostgreSQL 16 with row-level
+security
+T enant isolation, exclusion
+constraints for bookings,
+transactional numbering
+Data access Prisma or Drizzle with SQL
+migrations
+T yped queries; raw SQL for
+constraints
+Cache and
+queues
+Redis with BullMQ Holds, rate limits, background
+jobs, scheduled reminders
+Files S3-compatible object storage PDFs, photos, imports, exports
+W eb React with Next.js, T ailwind,
+component library
+Responsive, PW A, server
+rendering for public receipt pages
+Mobile (R1) React Native with Expo Reuses API client, validation and
+most screen logic
+Desktop (R2) T auri shell around the web app Small installers for macOS and
+Windows
+Per-property templates
+PDF Auth Infrastructure Server-side HTML to PDF (headless
+Chromium)
+Own auth module: O TP , password,
+JWT access plus rotating refresh
+Containers on a managed platform
+in an India region, T erraform,
+GitHub Actions
+Mobile-number-first sign-in
+Cloud native, portable across
+A WS, GCP and Azure
+Page 47 of 66
+
+=== PAGE 48 ===
+PropSquare — Business Requirements Document v0.0.2
+Layer Choice Why
+Observability OpenT elemetry , structured logs,
+Sentry
+NFR-13
+reference architecture · clients, API, data, providers
+The API talks to the payment gateway directly for orders and receives its webhooks; all
+outbound messages go through the worker .
+Architecture principles
+Modular monolith for MVP: one deployable API with strict module boundaries that
+mirror section 6. Split into services only when load or team size demands it.
+A separate worker process runs jobs: invoice runs, PDF generation, notifications,
+reminders, imports and exports.
+T ransactional outbox: domain events are written in the same transaction as the
+change, then published to the queue. Notifications and receipts are driven by events.
+Page 48 of 66
+
+=== PAGE 49 ===
+PropSquare — Business Requirements Document v0.0.2
+Adapters for every external provider (payments, email, SMS, WhatsApp, push,
+storage) behind interf aces, each with a f ake implementation for tests and local
+development.
+The tenant and property context is resolved once per request from the token and set
+on the database session for row-level security .
+Configuration is data. T emplates, settings, terminology and notification rules live in
+the database, not in code branches per organisation type.
+Page 49 of 66
+
+=== PAGE 50 ===
+PropSquare — Business Requirements Document v0.0.2
+Integrations
+Integration Purpose Release Notes
+P ayment gateway
+(Razorpay as first
+adapter)
+Online collection, UPI,
+cards, net banking
+MVP Each collecting entity
+brings its own merchant
+account. Split settlement
+through one master
+account is a later option,
+after legal advice
+Email channel MVP Sender domain per
+platform; per tenant in R3
+T ransactional email
+(Amazon SES or
+equivalent)
+T ouchbaze Engage WhatsApp channel MVP BlueMount's own
+messaging platform
+through its send API;
+other providers pluggable
+behind the same adapter .
+Start Meta template
+approval during I1
+SMS provider O TP in MVP ,
+notifications in R1
+MVP /
+R1
+Indian DL T sender and
+template registration
+required
+Firebase Cloud
+Push notifications R1
+Messaging and APNs
+T ally , Zoho Books Accounting export R2 File export first, API later
+Access control, IoT Gates, turnstiles,
+R3
+meters
+Hosting and domains
+Recommended, awaiting confirmation: Akamai Cloud (Linode) in Mumbai for the product,
+with managed PostgreSQL, managed Kubernetes or plain containers, and object storage.
+Redis is self-run there, since the managed database service covers PostgreSQL and
+MySQL only .
+Page 50 of 66
+
+=== PAGE 51 ===
+PropSquare — Business Requirements Document v0.0.2
+Everything runs in containers with infrastructure as code, so a later move to A WS
+Mumbai is a migration and not a rewrite.
+Choose A WS Mumbai from the start if a pilot customer's procurement asks for
+specific compliance certifications.
+Self-managed VPS hosting such as Hostinger is not used for the product, because
+database backups, f ailover and patching would f all on the team. It is acceptable for
+the marketing site.
+propsquare.io serves the marketing site. propsquare.app serves the product: the web
+app, the API and public payment and receipt links.
+11. API surface and conventions
+All clients use one versioned REST API under document that is generated from code and checked in CI.
+/api/v1, described by an OpenAPI
+Conventions
+JSON over HTTPS. Field names in camelCase. Timestamps in ISO 8601 UT C; dates as
+YYYY-MM-DD; money as integer minor units with a currency field.
+Auth: Authorization: Bearer <access token>. Property context in the path
+( /properties/{propertyId}/...); tenant comes from the token.
+Lists: cursor pagination ( limit, cursor), sort, and filter parameters named after
+fields.
+Writes that create money or bookings require an Idempotency-Key header; repeating
+the key returns the first result.
+Updates send version; a stale version returns 409 VERSION
+CONFLICT.
+_
+Errors: { "error": { "code": "BOOKING
+SLOT
+TAKEN"
+,
+_
+_
+"message": "
+"
+...
+,
+"details": [...] ,
+"requestId": "
+...
+" } }. Codes are stable and documented;
+messages are translatable.
+Status codes: 400 validation, 401 unauthenticated, 403 forbidden or module disabled,
+404 not found (also for other tenants' records), 409 conflict or invalid state, 422
+business rule violation, 429 rate limited.
+Page 51 of 66
+
+=== PAGE 52 ===
+PropSquare — Business Requirements Document v0.0.2
+Resource map (MVP)
+Module Main endpoints
+Auth POST /auth/otp/request, POST
+/auth/otp/verify, POST /auth/login, POST
+/auth/refresh, POST /auth/logout, GET /me,
+GET /me/contexts
+Platform /platform/tenants, /platform/plans,
+/platform/templates, /platform/support-
+sessions
+T enant GET/PATCH /tenant, /tenant/users,
+/tenant/invitations, /tenant/usage
+Properties /properties, /properties/{id}/settings,
+/properties/{id}/modules,
+/properties/{id}/terminology
+Structure and units /properties/{id}/structure-nodes, /unit-
+types, /units, /units/import
+Members /properties/{id}/members, /members/import,
+/units/{unitId}/occupancies, /join-requests
+Amenities /properties/{id}/amenities,
+/amenities/{aid}/schedule, /blackouts,
+/price-rules, /cancellation-policy, GET
+/amenities/{aid}/availability?from&to
+Bookings /properties/{id}/bookings, POST
+/bookings/{bid}/approve, /reject, /cancel,
+/check-in, /complete, /no-show, /deposit-
+release
+Billing /charge-heads, /fee-plans, /fee-plan-
+assignments, /invoice-runs ( POST preview ,
+POST /{rid}/post), /invoices, POST
+/invoices/{iid}/cancel,
+/accounts/{accId}/statement, /opening-
+balances/import
+Page 52 of 66
+
+=== PAGE 53 ===
+PropSquare — Business Requirements Document v0.0.2
+Module Main endpoints
+P ayments POST /payments/online/orders, POST
+/payments/offline, POST
+/payments/{pid}/reverse, POST
+/payments/{pid}/cheque-status, /payments,
+/collections/daily, /settlements/import
+Receipts /receipts, GET /receipts/{rid}/pdf, POST
+/receipts/{rid}/resend
+Communications /notification-templates, /notification-
+rules, /announcements, /messages,
+/me/notifications, /me/notification-
+preferences
+Reports /reports/dashboard, /reports/dues-ageing,
+/reports/collections, /reports/invoices,
+/reports/receipts, /reports/bookings,
+/exports
+Admin /audit-logs, /number-series
+W ebhooks (inbound) POST /webhooks/payments/{provider}, POST
+/webhooks/messaging/{provider}
+Consumer-f acing reads live under /me/... ( /me/accounts , /me/invoices ,
+/me/receipts , /me/bookings ) so a consumer never passes another person's identifiers.
+GraphQL readiness
+MVP is REST ; the backend is built so a GraphQL read layer can be added in R1 (API-09)
+without touching business logic.
+Controllers are thin. All logic and all permission checks sit in a service layer that a
+GraphQL resolver can call unchanged.
+Resources are graph shaped: stable global IDs, relations as IDs or embeddable
+objects, and cursor pagination in the connection style GraphQL uses.
+Services load related data in batches, so nested requests do not multiply database
+queries.
+One set of type definitions generates the REST specification now and the GraphQL
+schema later .
+Page 53 of 66
+
+=== PAGE 54 ===
+PropSquare — Business Requirements Document v0.0.2
+When GraphQL arrives it serves reads first. P ayments, invoicing and bookings stay as
+explicit REST commands with idempotency keys.
+12. Acceptance criteria and test strategy
+MVP is accepted when the ten end-to-end journeys below pass as automated tests on
+staging, alongside every business-rule test.
+End-to-end journeys
+ID Journey P asses when
+E2E-01 Onboard a residential
+property
+E2E-
+02
+E2E-
+03
+E2E-
+04
+E2E-
+05
+Monthly maintenance cycle Online payment Offline payments P artial payment and advance T enant admin creates a property from the
+Residential template, imports 200 units and 250
+members by CSV with 3 deliberate errors; the 3
+rows are reported, the rest load; an invited
+resident signs in by O TP and sees their flat.
+Accountant sets a fee plan (fixed plus per-sq-ft
+line with 18% tax), previews the run, posts it; 200
+invoices exist with correct amounts and
+sequential numbers; re-running the period
+creates 0 invoices; residents are notified.
+Resident pays an invoice through the gateway
+sandbox; the webhook marks it paid; a receipt
+PDF with the next number is issued and emailed;
+the ledger balance is zero; a replayed webhook
+changes nothing.
+Front desk records cash; accountant records a
+cheque for two invoices; the cheque is marked
+bounced; allocations reverse, invoices reopen,
+the receipt shows cancelled, the audit log shows
+each step.
+A resident pays 40% of an invoice, then overpays
+the rest by INR 500; the invoice is paid, INR 500
+sits as advance, and the next invoice run applies
+it.
+Page 54 of 66
+
+=== PAGE 55 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Journey P asses when
+E2E-
+06
+E2E-07 E2E-
+08
+P aid amenity booking Booking concurrency Club without units Resident books a party hall with fee and deposit,
+pays within the hold, gets confirmation and
+reminders; a second resident sees the slot as
+unavailable; cancellation 3 days ahead refunds
+per policy as account credit.
+50 parallel requests for the same exclusive slot
+produce exactly 1 held or confirmed booking and
+49 BOOKING
+SLOT
+TAKEN errors.
+_
+_
+A Clubhouse/Gym property with members and
+no units invoices members directly , takes
+payment and lets a member book a shared pool
+slot up to capacity and no further .
+Journeys added in v0.0.2:
+ID Journey P asses when
+E2E-
+09
+No-browser client E2E-10 High-rise setup and parking
+draw
+A script using only the generated API client
+signs in by O TP , lists dues, creates a payment
+order , books an amenity and downloads a
+receipt. Nothing in the journey needs the web
+app.
+A manager bulk-generates T ower A and T ower Z
+(floors B2 to 20, 4 flats per floor) and their
+basement spaces, locks 5 spaces, sets
+entitlements and runs the draw . Every T ower A
+flat gets only T ower A spaces, locked spaces
+stay untouched, a deliberate shortf all in T ower Z
+is reported and blocks confirmation, and re-
+running with the same seed gives the same
+result.
+Sample acceptance criteria (pattern for all requirements)
+Each requirement gets criteria in this Given / When / Then form, written into the test suite
+before implementation.
+Page 55 of 66
+
+=== PAGE 56 ===
+PropSquare — Business Requirements Document v0.0.2
+BIL -05: Given a property with 3 units where 1 has no fee plan, when the accountant
+previews the run for April, then the preview lists 2 invoices with totals and 1 exception,
+and nothing is posted.
+BKG-04: Given a held paid booking, when 10 minutes pass without payment, then the
+booking is expired and the slot shows as available.
+PAY-03: Given a client redirect reporting success but no verified webhook, when the
+invoice is fetched, then it is still unpaid.
+RCT-02: Given 20 payments posted concurrently in one property , when receipts are
+listed, then their numbers are 20 consecutive integers with no gaps or duplicates.
+COM-03: Given an invoice paid 1 day before a scheduled reminder , when the reminder
+job runs, then no reminder is sent for it.
+BR-ACC-01: Given a manager of property A, when they request any record of
+property B or of another tenant, then the API returns 404 and the attempt is logged.
+Test layers
+Layer Scope T ooling (def ault) Gate
+Unit Domain logic: pricing, tax,
+allocation, pro-rata, policy
+tiers, state machines
+Vitest 80% coverage on
+domain packages
+Integration API with real PostgreSQL
+and Redis in containers;
+provider f akes
+Vitest,
+T estcontainers,
+Supertest
+OpenAPI diff in CI Every endpoint: happy
+path, validation,
+permission, tenant
+isolation
+No breaking change
+without a version
+bump
+Playwright All pass before release
+Contract OpenAPI document
+matches implementation;
+client generated from it
+End to end The browser journeys
+against staging, plus E2E-
+09 with no browser
+Concurrency Bookings, number series,
+webhooks, invoice runs
+under parallel load
+k6 or custom
+harness
+Zero rule violations
+Page 56 of 66
+
+=== PAGE 57 ===
+PropSquare — Business Requirements Document v0.0.2
+Layer Scope T ooling (def ault) Gate
+Performance NFR-01 and NFR-02 at
+target volumes with
+seeded data
+Security Dependency scan, static
+analysis, auth and access
+tests, OW ASP ZAP
+baseline
+Accessibility Automated checks on key
+screens plus manual
+keyboard pass
+k6 T argets met
+CI scanners No high or critical
+findings
+axe No serious violations
+Test data
+A seed script creates: tenant "Demo Estates" with property "Green Meadows"
+(Residential, 2 towers, 200 flats) and property "Meadows Club" (Clubhouse/Gym, 150
+members), 6 amenities, 2 fee plans, and one user per role. All tests start from this seed.
+13. Build plan for Claude Code
+MVP is built in nine iterations, each ending in a working, tested, deployable increment; an
+iteration is not started until the previous one meets its exit criteria.
+Iterations to MVP
+Iteration Delivers Requirements Exit criteria
+I0 Foundation Monorepo, API and
+web skeletons, Docker
+Compose, PostgreSQL
+with migrations, CI
+pipeline, lint and test
+setup, OpenAPI
+generation, seed script,
+design system base,
+provider interf aces
+with f akes
+NFR-17 to NFR-19 pnpm dev runs
+the stack; CI
+green; health
+endpoint
+deployed to
+staging
+Page 57 of 66
+
+=== PAGE 58 ===
+PropSquare — Business Requirements Document v0.0.2
+Iteration Delivers Requirements Exit criteria
+I1 T enancy and
+access
+T enants, plans,
+templates, properties,
+modules, auth (O TP ,
+password), invitations,
+roles, context
+switching, row-level
+security , audit log
+I2 Property and
+people
+Structure, unit types,
+units, members,
+occupancies, CSV
+imports, join requests,
+search, unit detail
+I3 Amenities and
+free booking
+Amenity catalogue,
+schedules, blackouts,
+limits, eligibility ,
+availability API, free
+bookings, approvals,
+cancellation, calendars
+I4 Billing Charge heads, fee
+plans, assignments,
+number series, invoice
+runs, ad-hoc invoices,
+opening balances,
+ledger , statements,
+invoice PDF
+I5 P ayments and
+receipts
+Gateway adapter with
+sandbox, webhooks,
+offline payments,
+cheque lifecycle,
+allocation, advance,
+reversal, receipts and
+PDFs, daily collection,
+settlement import
+ORG-01 to 08, IAM-01
+to 09, ADM-01, 02, 05,
+API-01 to 08
+PRP-01 to 07, PRP-09
+to 14, PRK-01 to 08,
+PRK-10, MEM-01 to
+09
+AMN-01 to 09
+(pricing stored, not
+charged), AMN-13,
+BK G-01 to 03, 05 to 11
+BIL -01 to 14, ADM-04,
+RW A-01, PRK-09
+P A Y -01 to 11, RCT -01 to
+07
+Cross-tenant test
+suite passes; BR-
+ACC rules tested
+E2E-01 and E2E-10
+pass; BR-PRK
+rules tested
+E2E-07 passes;
+BR-BK G-01, 02,
+04, 07, 08 tested
+E2E-02 passes;
+BR-MNY and BR-
+BIL rules tested
+E2E-03, 04, 05
+pass; BR-P A Y
+rules tested
+Page 58 of 66
+
+=== PAGE 59 ===
+PropSquare — Business Requirements Document v0.0.2
+Iteration Delivers Requirements Exit criteria
+I6 P aid booking Holds, booking
+payment, deposits,
+policy refunds as
+credit, staff booking
+with offline pay or add-
+to-invoice
+I7 Communications Outbox, email and
+WhatsApp (T ouchbaze
+Engage) adapters, in-
+app centre, templates,
+rules, dues reminders,
+announcements,
+preferences, delivery
+log, quiet hours
+I8 Reports and
+hardening
+Dashboards, reports,
+exports, settings
+screen, support
+access, PW A install,
+accessibility pass,
+performance and
+security tests,
+runbooks
+BK G-04, 12, AMN-04,
+08 charged
+COM-01 to 09, COM-
+15
+RPT -01 to 08, ADM-
+03, 06, ORG-05 to 07,
+IAM-08, all NFRs
+E2E-06 and E2E-
+08 pass; BR-BK G-
+03, 05, 06, 09
+tested
+BR-COM rules
+tested; reminders
+verified with a
+simulated clock
+All E2E journeys
+pass on staging;
+NFR targets met;
+no high-severity
+findings
+After MVP
+Release Iterations
+R1 R2 Native mobile shell and push; SMS notifications;
+GraphQL read layer; association roles, approvals
+and handover; parking overflow; membership plans
+and passes; late fees and credit notes; gateway
+refunds; waitlist, recurring bookings, QR check-in;
+three new templates
+Helpdesk; visitor management; staff and vendor
+directory; documents; polls; desktop apps;
+accounting export; subscription billing; languages
+Page 59 of 66
+
+=== PAGE 60 ===
+PropSquare — Business Requirements Document v0.0.2
+Release Iterations
+R3 Assets and preventive maintenance; access-
+control and IoT ; public API and webhooks; white-
+label; analytics and AI assistance
+Repository layout
+apps/api NestJS API (modules mirror section 6)
+apps/worker background jobs
+apps/web Next.js web app (staff console and consumer)
+apps/mobile Expo app (R1)
+apps/desktop Tauri shell (R2)
+packages/domain pure business logic, no I/O
+packages/contracts OpenAPI document, generated client, shared schemas
+packages/ui design system components
+packages/config lint, tsconfig, test presets
+infra/ Terraform, Docker, CI
+docs/ this BRD, ADRs, OPEN
+_QUESTIONS.md, runbooks
+W orking rules for Claude Code
+1. Start each iteration by writing its plan to docs/iterations/I<n>.md: requirements
+covered, schema changes, endpoints, tests.
+2. Write tests from the acceptance criteria first, then the implementation.
+3. Put money , tax, allocation, pricing and state-machine logic in packages/domain as
+pure functions.
+4. One migration per change, forward-only , backward compatible with the previous
+release.
+5. Record every significant technical choice as an ADR in docs/adr/.
+6. Never use real provider credentials or real personal data in code, tests or seeds.
+7. Keep CHANGELOG.md current and tag each completed iteration ( v0.1.0-i3).
+Definition of done (every requirement)
+Acceptance criteria automated and passing
+Permission and tenant-isolation tests included
+Endpoint documented in OpenAPI with examples
+Page 60 of 66
+
+=== PAGE 61 ===
+PropSquare — Business Requirements Document v0.0.2
+Audit events emitted for writes
+UI responsive at 360 px and 1280 px, keyboard accessible, strings externalised
+Empty , loading and error states implemented
+No lint, type or security-scan errors
+Changelog updated with the requirement ID
+14. Assumptions, open questions, risks and glossary
+Eight of the twelve original questions now have an owner answer or a recommendation;
+the status table below shows what is still open.
+Assumptions
+ID Assumption
+A-01 A-02 A-03 A-04 Confirmed: PropSquare is owned and contracted
+by OMHOME Services Private Limited, built by
+BlueMount Software Private Limited, marketed by
+ZenStudios (a trademark of OMHOME Services),
+and sold as SaaS to developers and management
+companies.
+India is the launch market: INR, GST , UPI, IST .
+Currency , tax and timezone are still per-property
+settings so other markets can follow .
+MVP ships as a responsive web app and PW A;
+native Android and iOS follow in R1, desktop
+installers in R2. Confirmed, on condition that the
+backend is platform agnostic (section 6.15).
+MVP property types are Residential Community
+and Clubhouse/Gym; commercial, mall and
+entertainment templates follow in R1. Pilots are
+high-rise residential communities (Candeur group,
+for example Candeur Crescent and Candeur
+Lakeskape), so high-rise structure and parking are
+in MVP .
+Page 61 of 66
+
+=== PAGE 62 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Assumption
+A-05 A-06 A-07 A-08 A-09 A-10 Recommended and awaiting confirmation: each
+property's collecting entity brings its own
+Razorpay merchant account and collects into its
+own bank account; OMHOME never holds
+customer funds.
+The platform is a billing and collection tool, not a
+full accounting system. Books of account stay in
+the customer's accounting software.
+English only in MVP .
+Confirmed: MVP channels are email, in-app and
+WhatsApp through T ouchbaze Engage; SMS is
+used only for O TP . SMS notifications and push
+arrive in R1.
+Pricing is a subscription per tenant by active units
+or members; tenant invoicing is manual until R2.
+The T ypeScript stack in section 10 is acceptable.
+Open questions
+ID Question Blocks
+Q-01 Q-02 Q-03 Q-
+04
+Q-05 What is the product's brand name, and is it a
+BlueMount product or a ZenStudios product?
+What is the pricing model and what are the plan
+tiers and limits?
+Must native mobile apps be in MVP , or is web/PW A
+first acceptable?
+Which payment gateway , and will each customer
+bring their own merchant account?
+Should WhatsApp go through T ouchbaze Engage,
+and should it move into MVP?
+I5
+COM-11
+Naming, domains, store
+listings
+ORG-06, plan seed data
+Iteration plan, timeline
+Page 62 of 66
+
+=== PAGE 63 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Question Blocks
+Q-06 Which property types do the first 3 to 5 pilot
+customers manage?
+T emplate priority
+Q-07 Is GST applied on maintenance charges for the
+pilot properties, and at what rates and thresholds?
+A chartered accountant should confirm.
+BIL -01, invoice format
+Q-08 What consent, retention and data-protection
+obligations apply? Legal counsel should confirm.
+NFR-10, ADM-08
+Q-09 How long must financial records be retained? NFR-12
+Q-10 Which cloud provider and region? I0 infrastructure
+Q-11 Do residential pilots need committee or
+association roles (treasurer , secretary) with
+approval powers?
+Roles in section 4
+Q-12 Is a hard launch date driving the MVP scope? Scope trade-offs
+Status of questions (v0.0.2)
+ID Status Q-01 Answered Answer or next step
+PropSquare. Owned by OMHOME Services,
+built by BlueMount Software, marketed by
+ZenStudios.
+Pricing model and plan tiers.
+Q-
+02
+Q-
+03
+Q-
+04
+Q-
+05
+Q-
+06
+Open Answered Recommended, awaiting
+confirmation
+Answered W eb/PW A for MVP; backend platform
+agnostic (section 6.15).
+Razorpay first; each collecting entity brings
+its own merchant account.
+Y es: WhatsApp through T ouchbaze Engage, in
+MVP .
+Answered High-rise residential communities; Candeur
+group as the reference pilot.
+Page 63 of 66
+
+=== PAGE 64 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Status Q-07 Answered Q-
+08
+Q-
+09
+Open Open Answer or next step
+GST applies per Indian norms by type of
+service and entity . T ax stays configurable per
+charge head and property; the customer's
+accountant sets the values.
+Data-protection obligations; legal counsel to
+confirm.
+Retention period for financial records.
+Q-10 Recommended, awaiting
+confirmation
+Q-11 Answered Q-12 Open Q-13 New , open Q-14 New , open Akamai Cloud (Linode), Mumbai; A WS Mumbai
+if procurement requires.
+Y es, in R1. The management company stays
+the customer; the association is its client
+(section 6.16).
+Is a launch date driving MVP scope?
+Legal confirmation that the own-merchant-
+account model keeps OMHOME outside
+payment-aggregator regulation.
+Does the Candeur pilot bill parking separately
+or include it in maintenance? Def ault is
+configurable (PRK-09).
+Risks
+ID Risk Mitigation
+R-01 R-
+02
+Financial errors (wrong totals, duplicate
+invoices or receipts) destroy trust
+quickly .
+Scope creep from supporting six
+property types at once.
+Ledger-first design, database
+constraints, idempotency , reconciliation
+check job, rule-level tests.
+T emplates as configuration; two types in
+MVP; new types need no new code
+paths.
+Page 64 of 66
+
+=== PAGE 65 ===
+PropSquare — Business Requirements Document v0.0.2
+ID Risk Mitigation
+R-
+03
+R-
+04
+R-
+05
+R-
+06
+R-
+07
+R-
+08
+P ayment gateway onboarding for each
+property is slow .
+WhatsApp template approval by Meta
+delays MVP; SMS registration delays R1.
+Data migration from spreadsheets is
+messy .
+A PW A f alls short of user expectations
+on phones.
+A tenant-isolation defect leaks data. Low consumer adoption limits online
+collection.
+Offline payments are fully supported
+from day one; start merchant
+onboarding during I1.
+Start WhatsApp template approval
+during I1 and SMS registration during
+MVP build; email and in-app do not
+depend on either .
+Dry-run imports with row-level errors,
+opening-balance import, onboarding
+checklist.
+Mobile-first design in MVP; native shell
+in R1 reuses the same code.
+Row-level security plus automated
+cross-tenant tests on every build.
+Login-free payment links (R1), invitation
+flows, staff can do everything on a
+consumer's behalf .
+Glossary
+T erm Meaning
+T enant The customer organisation (developer or
+management company) using the platform. Not a
+person renting a home.
+T enant-occupant A person renting a unit from its owner .
+Property One managed site.
+Unit A flat, villa, shop or office inside a property .
+Member A person known to a property: resident, club
+member , lessee or guest.
+Billable account The ledger an invoice is raised against; belongs to a
+unit or a member .
+Page 65 of 66
+
+=== PAGE 66 ===
+PropSquare — Business Requirements Document v0.0.2
+T erm Meaning
+Charge head Fee plan CAM Hold Advance PW A A named type of charge, such as Maintenance or
+Sinking Fund.
+A set of charge lines billed on a cycle.
+Common area maintenance charges in commercial
+property .
+A temporary reservation of a slot while payment
+completes.
+Money paid beyond what is due, held as credit.
+Progressive web app: a website that installs and
+behaves like an app.
+ADR Architecture decision record.
+Page 66 of 66

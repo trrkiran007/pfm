@@ -1,0 +1,14 @@
+packages:
+  - apps/*
+  - packages/*
+  - packages/domain/*
+  - packages/application/*
+  - packages/infrastructure/*
+
+# Install scripts are denied unless listed true here (supply-chain hygiene).
+allowBuilds:
+  esbuild: true # native binary for tsx / vitest
+  msgpackr-extract: true # optional native speed-up used by bullmq
+  cpu-features: false # optional ssh2 add-on (docker over ssh) — not needed
+  ssh2: false
+  protobufjs: false # postinstall only prints a version notice
