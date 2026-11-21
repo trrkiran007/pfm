@@ -212,4 +212,14 @@ export interface IdentityDeps {
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
   readonly tenancy: TenancyLookup;
+  /**
+   * Optional caller-owned hook (ADR-0005): links the member created from a consumer invitation once it
+   * is accepted (IAM-04). Bound in the composition root; identity never imports residency. Failures are
+   * tolerated: the acceptance stands and the link is retried by the consumer side.
+   */
+  readonly consumerLinker?: ConsumerLinker;
+}
+
+export interface ConsumerLinker {
+  linkInvitedMember(input: { tenantId: string; invitationId: string; userId: string; requestId: string }): Promise<unknown>;
 }

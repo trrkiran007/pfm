@@ -161,6 +161,40 @@ export class AccessService {
     return r.ok ? ok({ invitationId: r.value.id }) : r;
   }
 
+  /**
+   * IAM-04 / MEM-05: invite a resident (CONSUMER) to one property by email or mobile. Idempotent for a
+   * pending invitation to the same target and property, so an import retry does not send a second one.
+   */
+  async inviteConsumer(input: {
+    tenantId: string;
+    propertyId: string;
+    email: string | null;
+    mobile: string | null;
+    invitedByUserId: string;
+    requestId: string;
+  }): R<{ invitationId: string }> {
+    const target = parseIdentifier(input);
+    if (!target.ok) return target;
+    const meta = { requestId: input.requestId, ip: null, userAgent: null };
+    const active = await this.d.tenancy.existingPropertyIds(input.tenantId, [input.propertyId]);
+    if (active.length === 0) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+    const now = this.now();
+    const existing = await this.d.uow.run({ tenantId: input.tenantId }, (tx) =>
+      tx.invitations.findPending(target.value, 'CONSUMER', now),
+    );
+    if (existing && existing.propertyIds.includes(input.propertyId)) return ok({ invitationId: existing.id });
+    const r = await this.createInvitation(
+      input.tenantId,
+      input.invitedByUserId,
+      target.value,
+      'CONSUMER',
+      [input.propertyId],
+      meta,
+      { actorUserId: input.invitedByUserId, actorKind: 'user', meta },
+    );
+    return r.ok ? ok({ invitationId: r.value.id }) : r;
+  }
+
   private async createInvitation(
     tenantId: string,
     invitedBy: string,
@@ -431,6 +465,17 @@ export class AccessService {
       }),
     );
     if (!accepted.ok) return accepted;
+    if (inv.role === 'CONSUMER' && this.d.consumerLinker) {
+      // Tolerated failure (ADR-0005): the acceptance stands; the link is retried by the residency side.
+      await this.d.consumerLinker
+        .linkInvitedMember({
+          tenantId: inv.tenantId,
+          invitationId: inv.id,
+          userId: user.value.id,
+          requestId: meta.requestId,
+        })
+        .catch(() => undefined);
+    }
     return ok(
       await this.d.uow.run({ tenantId: null }, (tx) =>
         this.auth.startSession(tx, user.value, input.device, 'invitation', meta),
