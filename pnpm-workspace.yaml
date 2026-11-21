@@ -12,3 +12,8 @@ allowBuilds:
   cpu-features: false # optional ssh2 add-on (docker over ssh) — not needed
   ssh2: false
   protobufjs: false # postinstall only prints a version notice
+
+# One OpenTelemetry API across the workspace: Sentry 9 pulls OTel 1.x packages that require
+# @opentelemetry/api <1.10, and two copies would also split drizzle-orm into two instances.
+overrides:
+  '@opentelemetry/api': 1.9.1

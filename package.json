@@ -16,7 +16,7 @@
     "openapi:generate": "turbo run openapi:generate --filter=@propsquare/contracts",
     "openapi:check": "pnpm openapi:generate && git diff --exit-code -- packages/contracts/openapi packages/contracts/src/generated",
     "db:migrate": "pnpm --filter @propsquare/platform run migrate",
-    "db:seed": "pnpm --filter @propsquare/platform run seed",
+    "db:seed": "pnpm --filter @propsquare/api run seed",
     "db:reset": "docker compose down -v postgres && docker compose up -d --wait postgres && pnpm db:migrate && pnpm db:seed",
     "format": "prettier --write .",
     "format:check": "prettier --check ."

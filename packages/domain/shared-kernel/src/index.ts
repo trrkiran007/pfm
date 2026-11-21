@@ -6,3 +6,4 @@ export * from './clock';
 export * from './state-machine';
 export * from './local-date';
 export * from './financial-year';
+export * from './access';

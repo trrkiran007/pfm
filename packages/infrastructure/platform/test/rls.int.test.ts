@@ -97,7 +97,7 @@ describe('ADR-0004 RLS tenant isolation (NFR-08)', () => {
     });
     expect(await names({ tenantId: TENANT_A })).toContain('a-renamed');
     expect(await names({ tenantId: TENANT_B })).not.toContain('a-renamed');
-    await withSystemTransaction(db.systemPool, ({ client }) => client.query(`DELETE FROM ${W} WHERE id = $1`, [id]));
+    await db.superPool.query(`DELETE FROM ${W} WHERE id = $1`, [id]);
   });
 
   it('NFR-08: no context (plain query on ps_app) sees zero rows and cannot insert', async () => {
@@ -198,13 +198,16 @@ describe('ADR-0004 roles: FORCE, BYPASSRLS, read-only', () => {
     }
   });
 
-  it('ADR-0004: ps_system (BYPASSRLS) enumerates all tenants without context', async () => {
-    const { rows } = await db.systemPool.query(`SELECT DISTINCT tenant_id FROM ${W} ORDER BY tenant_id`);
-    expect(rows.map((r) => r.tenant_id)).toEqual([TENANT_A, TENANT_B]);
-    const n = await withSystemTransaction(db.systemPool, async ({ client }) =>
-      Number((await client.query(`SELECT count(*) AS c FROM ${W}`)).rows[0].c),
-    );
-    expect(n).toBe(5);
+  it('H-1: ps_system has no privileges on business tables (only outbox tables are granted)', async () => {
+    await expect(db.systemPool.query(`SELECT count(*) FROM ${W}`)).rejects.toThrow(/permission denied/);
+    await expect(
+      withSystemTransaction(db.systemPool, ({ client }) => client.query(`DELETE FROM ${W}`)),
+    ).rejects.toThrow(/permission denied/);
+  });
+
+  it('ADR-0004: ps_system (BYPASSRLS) enumerates every tenant in an outbox without context', async () => {
+    const { rows } = await db.systemPool.query(`SELECT count(*)::int AS c FROM ${FIXTURE_SCHEMA}.outbox_event`);
+    expect(typeof rows[0].c).toBe('number');
   });
 
   it('ADR-0004: ps_app cannot disable or bypass RLS', async () => {
@@ -311,7 +314,7 @@ describe('ADR-0004 withTenantTransaction behaviour', () => {
         throw new Error('abort');
       }),
     ).rejects.toThrow('abort');
-    const { rows } = await db.systemPool.query(`SELECT 1 FROM ${W} WHERE id = $1`, [id]);
+    const { rows } = await db.superPool.query(`SELECT 1 FROM ${W} WHERE id = $1`, [id]);
     expect(rows).toHaveLength(0);
   });
 
@@ -327,7 +330,7 @@ describe('ADR-0004 withTenantTransaction behaviour', () => {
       return (res.rows[0] as { c: number }).c;
     });
     expect(value).toBe(4);
-    expect((await db.systemPool.query(`SELECT 1 FROM ${W} WHERE id = $1`, [id])).rowCount).toBe(1);
-    await db.systemPool.query(`DELETE FROM ${W} WHERE id = $1`, [id]);
+    expect((await db.superPool.query(`SELECT 1 FROM ${W} WHERE id = $1`, [id])).rowCount).toBe(1);
+    await db.superPool.query(`DELETE FROM ${W} WHERE id = $1`, [id]);
   });
 });

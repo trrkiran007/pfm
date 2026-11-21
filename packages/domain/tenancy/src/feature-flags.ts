@@ -1,0 +1,28 @@
+/**
+ * Feature flags for P1 MVP slices (Q-12 ruling: P1 items are feature-flagged so they never block P0).
+ * Platform default + optional per-tenant override (ADM-05).
+ */
+export const FeatureFlagKeys = ['org.terminology', 'org.property_archive', 'iam.mfa'] as const;
+export type FeatureFlagKey = (typeof FeatureFlagKeys)[number];
+
+export const isFeatureFlagKey = (v: unknown): v is FeatureFlagKey =>
+  typeof v === 'string' && (FeatureFlagKeys as readonly string[]).includes(v);
+
+/** Built-in defaults used when no platform row exists (all P1 MVP features ship enabled). */
+export const DEFAULT_FLAGS: Readonly<Record<FeatureFlagKey, boolean>> = {
+  'org.terminology': true,
+  'org.property_archive': true,
+  'iam.mfa': true,
+};
+
+export type FlagState = Readonly<Record<FeatureFlagKey, boolean>>;
+
+/** Effective flags: tenant override > platform default > built-in default. */
+export function resolveFlags(
+  platform: Readonly<Partial<Record<FeatureFlagKey, boolean>>>,
+  tenant: Readonly<Partial<Record<FeatureFlagKey, boolean>>>,
+): FlagState {
+  return Object.fromEntries(FeatureFlagKeys.map((k) => [k, tenant[k] ?? platform[k] ?? DEFAULT_FLAGS[k]])) as FlagState;
+}
+
+export const FEATURE_DISABLED = 'FEATURE_DISABLED';

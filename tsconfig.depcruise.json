@@ -6,8 +6,19 @@
     "paths": {
       "@propsquare/shared-kernel": ["packages/domain/shared-kernel/src/index.ts"],
       "@propsquare/platform": ["packages/infrastructure/platform/src/index.ts"],
+      "@propsquare/application-kernel": ["packages/application/kernel/src/index.ts"],
       "@propsquare/contracts": ["packages/contracts/src/index.ts"],
-      "@propsquare/contracts/*": ["packages/contracts/src/*"]
+      "@propsquare/contracts/*": ["packages/contracts/src/*"],
+      "@propsquare/domain-tenancy": ["packages/domain/tenancy/src/index.ts"],
+      "@propsquare/application-tenancy": ["packages/application/tenancy/src/index.ts"],
+      "@propsquare/application-tenancy/public": ["packages/application/tenancy/src/public.ts"],
+      "@propsquare/infrastructure-tenancy": ["packages/infrastructure/tenancy/src/index.ts"],
+      "@propsquare/domain-identity": ["packages/domain/identity/src/index.ts"],
+      "@propsquare/application-identity": ["packages/application/identity/src/index.ts"],
+      "@propsquare/application-identity/public": ["packages/application/identity/src/public.ts"],
+      "@propsquare/infrastructure-identity": ["packages/infrastructure/identity/src/index.ts"],
+      "@propsquare/infrastructure-audit": ["packages/infrastructure/audit/src/index.ts"],
+      "@propsquare/application-audit": ["packages/application/audit/src/index.ts"]
     }
   },
   "include": ["apps/*/src/**/*", "packages/**/src/**/*"]

@@ -3,7 +3,10 @@ import type { NextFunction, Request, Response } from 'express';
 import { requestIdOf } from './request-id';
 import { parseSemver, satisfiesMinimum } from './semver';
 
-/** Paths that must answer every client, however old (load balancer probes, inbound webhooks). */
+/**
+ * Paths that must answer every client, however old: load balancer probes and inbound webhooks
+ * (H-4). Webhooks live at the root (`/webhooks/...`, section 11), outside the `/api` prefix.
+ */
 const EXEMPT = [`${API_BASE_PATH}/health`, '/webhooks/'];
 
 /**

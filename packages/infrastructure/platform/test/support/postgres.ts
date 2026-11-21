@@ -115,13 +115,13 @@ export async function createFixtureContext(db: TestDb, schema = FIXTURE_SCHEMA):
   }
 }
 
-/** Seed rows through the ps_system pool (BYPASSRLS) so fixtures do not depend on the policies under test. */
+/** Seed rows as the superuser so fixtures depend neither on the policies nor on the role grants under test. */
 export async function seedWidgets(
   db: TestDb,
   rows: ReadonlyArray<{ id: string; tenantId: string; propertyId: string; name: string }>,
   schema = FIXTURE_SCHEMA,
 ): Promise<void> {
-  await withSystemTransaction(db.systemPool, async ({ client }) => {
+  await withSystemTransaction(db.superPool, async ({ client }) => {
     for (const r of rows) {
       await client.query(`INSERT INTO ${schema}.widget (id, tenant_id, property_id, name) VALUES ($1,$2,$3,$4)`, [
         r.id,

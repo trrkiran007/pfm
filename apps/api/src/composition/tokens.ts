@@ -1,8 +1,15 @@
+import type { AuditService } from '@propsquare/application-audit';
+import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
+import type { IdentityQueries } from '@propsquare/application-identity/public';
+import type { TenancyQueries, TenancyService, UploadSigner } from '@propsquare/application-tenancy';
+
 // DI tokens. NestJS code always uses @Inject(TOKEN): no reliance on emitted decorator metadata,
 // so tsx and Vitest (esbuild) run the app unchanged (docs/iterations/I0.md).
 export const READINESS_PROBE = Symbol('READINESS_PROBE');
 export const APP_INFO = Symbol('APP_INFO');
 export const CLOCK = Symbol('CLOCK');
+export const SERVICES = Symbol('SERVICES');
+export const IDENTITY_QUERIES = Symbol('IDENTITY_QUERIES');
 
 export interface ReadinessProbe {
   database(): Promise<boolean>;
@@ -13,4 +20,15 @@ export interface AppInfo {
   service: string;
   version: string;
   minClientVersion: string;
+}
+
+/** Application services the controllers call (built in the composition root). */
+export interface AppServices {
+  readonly tenancy: TenancyService;
+  readonly tenancyQueries: TenancyQueries;
+  readonly auth: AuthService;
+  readonly access: AccessService;
+  readonly identityQueries: IdentityQueries & { profile(userId: string): Promise<UserProfile | null> };
+  readonly audit: AuditService;
+  readonly uploads: UploadSigner;
 }

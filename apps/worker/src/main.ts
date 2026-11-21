@@ -6,8 +6,11 @@ import {
   createPool,
   initTelemetry,
   loadEnv,
+  LoggingAlertSink,
+  recordDeadLetter,
   redisConnectionFromUrl,
   startOutboxRelay,
+  UuidV7Generator,
 } from '@propsquare/platform';
 import { Worker } from 'bullmq';
 import { EventDispatcher } from './dispatcher';
@@ -57,17 +60,47 @@ async function main(): Promise<void> {
     },
     { connection, concurrency: 8 },
   );
-  worker.on('failed', (job, err) =>
+  const alerts = new LoggingAlertSink(logger);
+  const ids = new UuidV7Generator();
+  worker.on('failed', (job, err) => {
     logger.error(
       { jobId: job?.id, type: job?.name, attempts: job?.attemptsMade, error: err.message },
       'event job failed',
-    ),
-  );
+    );
+    // H-3: retries exhausted → dead letter + alert. No silent drops (ADR-0006).
+    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
+      void recordDeadLetter(
+        systemPool,
+        {
+          queue: DOMAIN_EVENTS_QUEUE,
+          jobId: String(job.id),
+          jobName: job.name,
+          tenantId: typeof job.data?.tenantId === 'string' ? job.data.tenantId : null,
+          payload: job.data,
+          error: err.message,
+          attempts: job.attemptsMade,
+        },
+        { ids, alerts },
+      );
+    }
+  });
+
+  // ADR-0014: keep monthly audit partitions created ahead (daily, and once at start).
+  const ensurePartitions = () =>
+    systemPool
+      .query<{ created: number }>('SELECT audit.ensure_partitions(3) AS created')
+      .then((r) => r.rows[0]?.created && logger.info({ created: r.rows[0].created }, 'audit partitions created'))
+      .catch((e: unknown) =>
+        alerts.alert('audit_partition_maintenance_failed', { error: e instanceof Error ? e.message : String(e) }),
+      );
+  void ensurePartitions();
+  const partitionTimer = setInterval(() => void ensurePartitions(), 24 * 3600 * 1000);
 
   logger.info({ schemas: env.OUTBOX_SCHEMAS, consumers: dispatcher.eventTypes }, 'worker started');
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'shutting down');
+    clearInterval(partitionTimer);
     await stopRelay();
     await Promise.allSettled([worker.close(), publisher.close()]);
     await systemPool.end();

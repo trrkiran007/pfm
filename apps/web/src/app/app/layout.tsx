@@ -1,0 +1,106 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, type ReactNode } from 'react';
+import { t } from '../../lib/i18n';
+import { useSession } from '../../lib/session';
+
+/** Shell: context switcher (IAM-06, ORG-08) + navigation. The selected property scopes all screens. */
+export default function AppLayout({ children }: { children: ReactNode }) {
+  const { status, me, contexts, switchTo, signOut } = useSession();
+  const router = useRouter();
+  const path = usePathname();
+  useEffect(() => {
+    if (status === 'signed-out') router.replace('/sign-in');
+  }, [status, router]);
+  if (status !== 'signed-in' || !me || !contexts)
+    return (
+      <main className="p-6" aria-busy="true">
+        {t('common.loading')}
+      </main>
+    );
+
+  const current = `${me.context.scope}|${me.context.tenantId ?? ''}|${me.context.propertyId ?? ''}`;
+  const options = [
+    ...(contexts.platformAdmin ? [{ value: 'platform||', label: t('context.platform') }] : []),
+    ...contexts.contexts.flatMap((c) => [
+      ...(c.tenantWide || c.properties.length > 1
+        ? [{ value: `tenant|${c.tenant.id}|`, label: `${c.tenant.name} — ${t('context.allProperties')}` }]
+        : []),
+      ...c.properties.map((p) => ({ value: `tenant|${c.tenant.id}|${p.id}`, label: `${c.tenant.name} — ${p.name}` })),
+    ]),
+  ];
+  const roles = new Set(me.grants.map((g) => g.role));
+  const nav =
+    me.context.scope === 'platform'
+      ? [{ href: '/app/platform', label: t('nav.platform') }]
+      : [
+          { href: '/app/properties', label: t('nav.properties') },
+          ...(roles.has('TENANT_ADMIN') ||
+          roles.has('PROPERTY_MANAGER') ||
+          roles.has('AUDITOR') ||
+          roles.has('ACCOUNTANT')
+            ? [{ href: '/app/staff', label: t('nav.staff') }]
+            : []),
+          ...(roles.has('TENANT_ADMIN') || roles.has('PROPERTY_MANAGER') || roles.has('ACCOUNTANT')
+            ? [{ href: '/app/settings', label: t('nav.settings') }]
+            : []),
+          ...(roles.has('TENANT_ADMIN') ||
+          roles.has('PROPERTY_MANAGER') ||
+          roles.has('ACCOUNTANT') ||
+          roles.has('AUDITOR')
+            ? [{ href: '/app/audit', label: t('nav.audit') }]
+            : []),
+        ];
+
+  return (
+    <div className="flex min-h-screen flex-col">
+      <header className="flex flex-wrap items-center gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <span className="font-semibold text-teal-800 dark:text-teal-300">{t('app.name')}</span>
+        <label className="flex items-center gap-2 text-sm">
+          <span className="sr-only">{t('nav.switch')}</span>
+          <select
+            className="max-w-[16rem] rounded-md border border-slate-300 px-2 py-1 dark:border-slate-700 dark:bg-slate-900"
+            value={options.some((o) => o.value === current) ? current : ''}
+            onChange={async (e) => {
+              const [scope, tenantId, propertyId] = e.target.value.split('|');
+              await switchTo(
+                scope === 'platform'
+                  ? { scope: 'platform' }
+                  : { tenantId: tenantId as string, propertyId: propertyId || null },
+              );
+              router.push(scope === 'platform' ? '/app/platform' : '/app/properties');
+            }}
+          >
+            {!options.some((o) => o.value === current) && <option value="">{t('context.title')}</option>}
+            {options.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <nav aria-label="Main" className="flex flex-wrap gap-1">
+          {nav.map((n) => (
+            <Link
+              key={n.href}
+              href={n.href}
+              aria-current={path === n.href ? 'page' : undefined}
+              className={`rounded-md px-3 py-1 text-sm ${path === n.href ? 'bg-teal-50 font-medium text-teal-900 dark:bg-teal-950 dark:text-teal-100' : 'hover:bg-slate-100 dark:hover:bg-slate-800'}`}
+            >
+              {n.label}
+            </Link>
+          ))}
+        </nav>
+        <span className="ml-auto truncate text-sm text-slate-600 dark:text-slate-400">
+          {me.user.displayName ?? me.user.email ?? me.user.mobile}
+        </span>
+        <button className="text-sm underline" onClick={() => void signOut().then(() => router.replace('/sign-in'))}>
+          {t('common.signOut')}
+        </button>
+      </header>
+      <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-6">{children}</main>
+    </div>
+  );
+}

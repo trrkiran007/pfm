@@ -1,13 +1,14 @@
-// Composition root for the API process: the only place ports are bound to adapters (CLAUDE.md §4).
+// Process bootstrap for the API. Ports are bound to adapters in ./composition/build (CLAUDE.md §4).
 import {
   createLogger,
-  createPool,
   createRedis,
   initTelemetry,
   loadEnv,
   pingDatabase,
   pingRedis,
+  RedisRateLimiter,
   SystemClock,
+  waitForRedisReady,
 } from '@propsquare/platform';
 
 async function main(): Promise<void> {
@@ -23,27 +24,38 @@ async function main(): Promise<void> {
 
   // Imported after telemetry so instrumentation can patch http/express/pg.
   const { createApp } = await import('./create-app.js');
+  const { buildServices } = await import('./composition/build.js');
 
-  const pool = createPool({
-    connectionString: env.DATABASE_URL,
-    max: env.DATABASE_POOL_MAX,
-    applicationName: 'propsquare-api',
-  });
+  const clock = new SystemClock();
+  const built = await buildServices({ env, logger, clock });
   const redis = createRedis(env.REDIS_URL);
+  // H-5: give Redis a grace period before serving, so early readiness probes do not flap.
+  if (!(await waitForRedisReady(redis, env.REDIS_READY_TIMEOUT_MS))) {
+    logger.warn(
+      { timeoutMs: env.REDIS_READY_TIMEOUT_MS },
+      'redis not ready at startup; serving and reporting not_ready',
+    );
+  }
 
   const app = await createApp(
     {
-      readiness: { database: () => pingDatabase(pool), redis: () => pingRedis(redis) },
+      readiness: { database: () => pingDatabase(built.pool), redis: () => pingRedis(redis) },
       info: { service: 'propsquare-api', version: env.SERVICE_VERSION, minClientVersion: env.MIN_CLIENT_VERSION },
-      clock: new SystemClock(),
+      clock,
+      services: built.services,
     },
-    { logger },
+    {
+      logger,
+      rateLimiter: new RedisRateLimiter(redis),
+      trustProxy: env.NODE_ENV === 'production' || env.NODE_ENV === 'staging' ? 1 : false,
+      corsOrigins: env.CORS_ORIGINS,
+    },
   );
 
   const shutdown = async (signal: string) => {
     logger.info({ signal }, 'shutting down');
     await app.close();
-    await Promise.allSettled([pool.end(), redis.quit()]);
+    await Promise.allSettled([built.pool.end(), redis.quit()]);
     await stopTelemetry();
     process.exit(0);
   };

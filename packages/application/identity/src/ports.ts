@@ -1,0 +1,215 @@
+import type {
+  AccessDenialLog,
+  AuditRecorder,
+  DbScope,
+  EventOutbox,
+  Page,
+  PageRequest,
+} from '@propsquare/application-kernel';
+import type {
+  Identifier,
+  Invitation,
+  InvitationStatus,
+  OtpChallenge,
+  OtpPurpose,
+  RefreshTokenRecord,
+  RevokeReason,
+  RoleAssignment,
+  Session,
+  User,
+} from '@propsquare/domain-identity';
+import type { Clock, IdGenerator, TenantRole } from '@propsquare/shared-kernel';
+
+export interface UserRepository {
+  get(id: string): Promise<User | null>;
+  getMany(ids: readonly string[]): Promise<User[]>;
+  findByIdentifier(id: Identifier): Promise<User | null>;
+  /** Row lock (M5): lockout counters are read-modify-write under FOR UPDATE. */
+  lockByIdentifier(id: Identifier): Promise<User | null>;
+  insert(u: User): Promise<void>;
+  update(u: User, expectedVersion: number): Promise<boolean>;
+}
+
+export interface PlatformAdminRepository {
+  isPlatformAdmin(userId: string): Promise<boolean>;
+  add(userId: string): Promise<void>;
+}
+
+export interface OtpRepository {
+  countSince(identifierHash: string, since: Date): Promise<number>;
+  insert(ch: OtpChallenge): Promise<void>;
+  get(id: string): Promise<OtpChallenge | null>;
+  /** Row lock: concurrent attempts on one challenge are serialised (BR-ACC-03 attempt counting). */
+  lock(id: string): Promise<OtpChallenge | null>;
+  update(ch: OtpChallenge): Promise<void>;
+}
+
+export interface Device {
+  readonly id: string;
+  readonly userId: string;
+  readonly platform: string;
+  readonly appVersion: string | null;
+  readonly name: string | null;
+  readonly createdAt: Date;
+  readonly lastSeenAt: Date;
+  readonly revokedAt: Date | null;
+}
+
+export interface SessionRepository {
+  insert(s: Session): Promise<void>;
+  get(id: string): Promise<Session | null>;
+  lock(id: string): Promise<Session | null>;
+  update(s: Session): Promise<void>;
+  listActiveForUser(userId: string, now: Date): Promise<Session[]>;
+  /** Revoke matching active sessions; returns how many. */
+  revokeForUser(
+    userId: string,
+    reason: RevokeReason,
+    opts?: { exceptSessionId?: string; tenantId?: string; deviceId?: string },
+  ): Promise<number>;
+  insertRefreshToken(r: RefreshTokenRecord): Promise<void>;
+  /** Row lock on the token so two concurrent refreshes cannot both rotate it. */
+  lockRefreshToken(hash: string): Promise<RefreshTokenRecord | null>;
+  markRotated(hash: string, at: Date): Promise<void>;
+}
+
+export interface DeviceRepository {
+  insert(d: Device): Promise<void>;
+  get(id: string): Promise<Device | null>;
+  listForUser(userId: string): Promise<Device[]>;
+  revoke(id: string, at: Date): Promise<void>;
+  touch(id: string, at: Date, appVersion: string | null): Promise<void>;
+}
+
+export interface StaffListItem {
+  readonly userId: string;
+  readonly displayName: string | null;
+  readonly email: string | null;
+  readonly mobile: string | null;
+  readonly assignments: readonly RoleAssignment[];
+}
+
+export interface RoleAssignmentRepository {
+  /** All of a user's active grants across tenants (policy user_id = app.user_id). */
+  listActiveForUser(userId: string): Promise<RoleAssignment[]>;
+  listActiveForUserInTenant(userId: string, tenantId: string): Promise<RoleAssignment[]>;
+  insert(a: RoleAssignment): Promise<void>;
+  revokeForUserInTenant(userId: string, tenantId: string, by: string): Promise<RoleAssignment[]>;
+  /** Users with at least one active staff role in the tenant in context. */
+  countActiveStaffUsers(): Promise<number>;
+  listUsersInTenant(
+    filter: { readonly staffOnly: boolean; readonly propertyIds: readonly string[] | null },
+    page: PageRequest,
+  ): Promise<Page<{ userId: string; assignments: RoleAssignment[] }>>;
+  /** Serialise staff-limit checks per tenant (ORG-06 under concurrency). */
+  lockTenantStaff(tenantId: string): Promise<void>;
+}
+
+export interface InvitationRepository {
+  insert(inv: Invitation, tokenHash: string): Promise<void>;
+  get(id: string): Promise<Invitation | null>;
+  /** Global hash lookup → tenant (ADR-0004 narrow lookup for an unauthenticated entry point). */
+  resolveToken(tokenHash: string): Promise<{ invitationId: string; tenantId: string } | null>;
+  /** Optimistic: false when the stored version is not `expectedVersion` (M7). */
+  update(inv: Invitation, expectedVersion: number): Promise<boolean>;
+  list(filter: { readonly status?: InvitationStatus }, page: PageRequest): Promise<Page<Invitation>>;
+  countPendingStaff(now: Date): Promise<number>;
+  findPending(target: Identifier, role: TenantRole, now: Date): Promise<Invitation | null>;
+}
+
+export interface IdentityTx {
+  readonly users: UserRepository;
+  readonly platformAdmins: PlatformAdminRepository;
+  readonly otps: OtpRepository;
+  readonly sessions: SessionRepository;
+  readonly devices: DeviceRepository;
+  readonly assignments: RoleAssignmentRepository;
+  readonly invitations: InvitationRepository;
+  readonly audit: AuditRecorder;
+  readonly outbox: EventOutbox;
+}
+
+export interface IdentityUnitOfWork {
+  run<T>(scope: DbScope, fn: (tx: IdentityTx) => Promise<T>): Promise<T>;
+}
+
+// ---- Security primitives (infrastructure adapters, ADR-0013) ----
+
+export interface PasswordHasher {
+  hash(password: string): Promise<string>;
+  verify(hash: string, password: string): Promise<boolean>;
+}
+
+export interface SecretHasher {
+  /** Keyed HMAC-SHA-256 (server pepper), hex. Used for OTP codes and identifiers. */
+  hmac(value: string): string;
+  /** SHA-256 hex (refresh and invitation tokens: high-entropy, no pepper needed). */
+  sha256(value: string): string;
+  /** Constant-time equality of two hex digests. */
+  equals(a: string, b: string): boolean;
+}
+
+export interface RandomSource {
+  otpCode(digits: number): string;
+  /** URL-safe random token with `bytes` of entropy. */
+  token(bytes?: number): string;
+}
+
+export interface AccessTokenClaims {
+  readonly sub: string;
+  readonly sid: string;
+  readonly tid: string | null;
+  readonly pid: string | null;
+  readonly scp: 'tenant' | 'platform';
+}
+
+export interface AccessTokenIssuer {
+  issue(claims: AccessTokenClaims): Promise<{ token: string; expiresAt: Date }>;
+  verify(token: string): Promise<AccessTokenClaims | null>;
+}
+
+export interface TotpService {
+  newSecret(): string;
+  otpauthUri(secret: string, label: string): string;
+  verify(secret: string, code: string, now: Date): boolean;
+  seal(secret: string): Uint8Array;
+  open(sealed: Uint8Array): string;
+}
+
+export interface OtpSender {
+  send(to: Identifier, code: string, purpose: OtpPurpose): Promise<void>;
+}
+
+export interface InvitationSender {
+  send(input: { to: Identifier; token: string; tenantName: string; role: TenantRole; expiresAt: Date }): Promise<void>;
+}
+
+// ---- Port to the tenancy context (bound to its public.ts in the composition root) ----
+
+export interface TenancyLookup {
+  staffUserLimit(tenantId: string): Promise<number | null>;
+  tenantSettings(tenantId: string): Promise<{ invitationExpiryDays: number; mfaRequiredForStaff: boolean } | null>;
+  tenantName(tenantId: string): Promise<string | null>;
+  /** Existing property ids of the tenant (filters requested ids). */
+  existingPropertyIds(tenantId: string, ids: readonly string[]): Promise<string[]>;
+  properties(
+    tenantId: string,
+    ids: readonly string[] | null,
+  ): Promise<Array<{ id: string; name: string; status: string }>>;
+  flagEnabled(tenantId: string, key: string): Promise<boolean>;
+}
+
+export interface IdentityDeps {
+  readonly uow: IdentityUnitOfWork;
+  readonly denials: AccessDenialLog;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly passwords: PasswordHasher;
+  readonly hasher: SecretHasher;
+  readonly random: RandomSource;
+  readonly tokens: AccessTokenIssuer;
+  readonly totp: TotpService;
+  readonly otpSender: OtpSender;
+  readonly invitationSender: InvitationSender;
+  readonly tenancy: TenancyLookup;
+}

@@ -47,7 +47,7 @@ afterAll(async () => {
   await db?.stop();
 });
 beforeEach(async () => {
-  await db.systemPool.query(`DELETE FROM ${OUTBOX}`);
+  await db.superPool.query(`DELETE FROM ${OUTBOX}`);
 });
 
 const count = async (where = 'true') =>
@@ -95,8 +95,8 @@ describe('ADR-0006 outbox append', () => {
       await appendOutboxEvent(client, FIXTURE_SCHEMA, evt({ aggregateId: id }), deps);
     });
     expect(await count(`aggregate_id = '${id}'`)).toBe(1);
-    expect((await db.systemPool.query(`SELECT 1 FROM ${FIXTURE_SCHEMA}.widget WHERE id = $1`, [id])).rowCount).toBe(1);
-    await db.systemPool.query(`DELETE FROM ${FIXTURE_SCHEMA}.widget WHERE id = $1`, [id]);
+    expect((await db.superPool.query(`SELECT 1 FROM ${FIXTURE_SCHEMA}.widget WHERE id = $1`, [id])).rowCount).toBe(1);
+    await db.superPool.query(`DELETE FROM ${FIXTURE_SCHEMA}.widget WHERE id = $1`, [id]);
   });
 
   it('NFR-08: outbox RLS blocks appending an event for a different tenant than the context', async () => {
@@ -139,7 +139,7 @@ describe('ADR-0006 outbox append', () => {
 
 describe('ADR-0006 outbox relay', () => {
   const seed = async (n: number) => {
-    await withSystemTransaction(db.systemPool, async ({ client }) => {
+    await withSystemTransaction(db.superPool, async ({ client }) => {
       for (let i = 0; i < n; i++) {
         const tenant = i % 2 === 0 ? TENANT_A : TENANT_B;
         await appendOutboxEvent(

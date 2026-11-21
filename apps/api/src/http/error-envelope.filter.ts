@@ -51,6 +51,8 @@ export class ErrorEnvelopeFilter implements ExceptionFilter {
     }
 
     const body: ErrorEnvelope = { error: { code, message, details, requestId } };
-    res.status(status).json(body);
+    // Handlers such as the CSV export set content-type/disposition before they fail; errors are always JSON.
+    res.removeHeader('content-disposition');
+    res.status(status).type('application/json').json(body);
   }
 }

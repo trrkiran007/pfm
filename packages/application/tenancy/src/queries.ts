@@ -1,0 +1,48 @@
+import { resolveFlags } from '@propsquare/domain-tenancy';
+import type { TenancyUnitOfWork } from './ports';
+import type { TenancyQueries } from './public';
+
+/** Implementation of the published queries over the tenancy unit of work (each call: own transaction). */
+export function createTenancyQueries(uow: TenancyUnitOfWork): TenancyQueries {
+  return {
+    async getPlanLimits(tenantId) {
+      return uow.run({ tenantId }, async (tx) => {
+        const t = await tx.tenants.get(tenantId);
+        return t ? ((await tx.catalog.plan(t.planId))?.limits ?? null) : null;
+      });
+    },
+    async getTenantSettings(tenantId) {
+      return uow.run({ tenantId }, async (tx) => (await tx.tenants.get(tenantId))?.settings ?? null);
+    },
+    async getTenantBrief(tenantId) {
+      return uow.run({ tenantId }, async (tx) => {
+        const t = await tx.tenants.get(tenantId);
+        return t ? { id: t.id, legalName: t.legalName, status: t.status, brandColour: t.brandColour } : null;
+      });
+    },
+    async getProperties(tenantId, propertyIds) {
+      return uow.run({ tenantId }, async (tx) => {
+        const page = await tx.properties.list({ ids: propertyIds }, { limit: 500 });
+        return page.items.map((p) => ({
+          id: p.id,
+          tenantId: p.tenantId,
+          name: p.name,
+          type: p.type,
+          status: p.status,
+          timezone: p.timezone,
+        }));
+      });
+    },
+    async isModuleEnabled(tenantId, propertyId, module) {
+      return uow.run(
+        { tenantId, propertyId },
+        async (tx) => (await tx.properties.get(propertyId))?.modules[module] === true,
+      );
+    },
+    async getFlags(tenantId) {
+      return uow.run({ tenantId }, async (tx) =>
+        resolveFlags(await tx.flags.platformDefaults(), await tx.flags.tenantOverrides(tenantId)),
+      );
+    },
+  };
+}

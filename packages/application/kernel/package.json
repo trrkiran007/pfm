@@ -1,0 +1,30 @@
+{
+  "name": "@propsquare/application-kernel",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Ports and types shared by every context's application layer: actor, audit, outbox, errors. No frameworks.",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@propsquare/shared-kernel": "workspace:*"
+  },
+  "devDependencies": {
+    "@propsquare/config": "workspace:*",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.0"
+  }
+}

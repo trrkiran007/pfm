@@ -37,3 +37,14 @@ export function createPropSquareClient(opts: PropSquareClientOptions): Client<pa
 }
 
 export type PropSquareClient = Client<paths>;
+
+type JsonOf<R> = R extends { content: { 'application/json': infer J } } ? J : never;
+
+/** Success body type of an operation, from the generated OpenAPI types (200 or 201). */
+export type ResponseOf<P extends keyof paths, M extends keyof paths[P]> = paths[P][M] extends { responses: infer Rs }
+  ? Rs extends { 200: infer R }
+    ? JsonOf<R>
+    : Rs extends { 201: infer R }
+      ? JsonOf<R>
+      : never
+  : never;

@@ -6,16 +6,29 @@ import { ErrorEnvelopeFilter } from './error-envelope.filter';
 
 function run(filter: ErrorEnvelopeFilter, exception: unknown) {
   const json = vi.fn();
-  const status = vi.fn().mockReturnValue({ json });
+  const type = vi.fn().mockReturnValue({ json });
+  const status = vi.fn().mockReturnValue({ type });
+  const removeHeader = vi.fn();
   const req = { [Symbol.for('propsquare.requestId')]: 'req-123' };
   const host = {
-    switchToHttp: () => ({ getRequest: () => req, getResponse: () => ({ status }) }),
+    switchToHttp: () => ({ getRequest: () => req, getResponse: () => ({ status, removeHeader }) }),
   } as unknown as ArgumentsHost;
   filter.catch(exception, host);
-  return { status: status.mock.calls[0]?.[0] as number, body: json.mock.calls[0]?.[0] as unknown };
+  return {
+    status: status.mock.calls[0]?.[0] as number,
+    body: json.mock.calls[0]?.[0] as unknown,
+    contentType: type.mock.calls[0]?.[0] as string | undefined,
+    removed: removeHeader.mock.calls.map((c) => c[0] as string),
+  };
 }
 
 describe('Section 11 error envelope filter', () => {
+  it('API-01: errors are always JSON, even when the handler had set a CSV content type or attachment header (audit export)', () => {
+    const { contentType, removed } = run(new ErrorEnvelopeFilter(), new ApiError(403, 'FORBIDDEN', 'no'));
+    expect(contentType).toBe('application/json');
+    expect(removed).toContain('content-disposition');
+  });
+
   it('Section 11: unexpected Error becomes 500 INTERNAL with a generic message and no stack', () => {
     const seen: unknown[] = [];
     const filter = new ErrorEnvelopeFilter((e, id) => seen.push([e, id]));

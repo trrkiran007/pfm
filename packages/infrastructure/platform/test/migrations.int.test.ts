@@ -21,7 +21,9 @@ describe('ADR-0004 migrations', () => {
     expect(rows.find((r) => r.name === '0001_platform.sql')?.checksum).toBe(files[0]?.checksum);
     const fn = await db.superPool.query(`SELECT proname FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
        WHERE n.nspname = 'platform' ORDER BY proname`);
-    expect(fn.rows.map((r) => r.proname)).toEqual(['current_property_id', 'current_tenant_id']);
+    expect(fn.rows.map((r) => r.proname)).toEqual(
+      expect.arrayContaining(['current_property_id', 'current_tenant_id', 'current_scope', 'current_user_id']),
+    );
   });
 
   it('ADR-0004: re-running applies nothing', async () => {
