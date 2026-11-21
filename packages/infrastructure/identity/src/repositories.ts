@@ -1,0 +1,436 @@
+import type { Page, PageRequest } from '@propsquare/application-kernel';
+import type {
+  Device,
+  DeviceRepository,
+  InvitationRepository,
+  OtpRepository,
+  PlatformAdminRepository,
+  RoleAssignmentRepository,
+  SessionRepository,
+  UserRepository,
+} from '@propsquare/application-identity';
+import type {
+  Identifier,
+  Invitation,
+  InvitationStatus,
+  OtpChallenge,
+  OtpPurpose,
+  RefreshTokenRecord,
+  RevokeReason,
+  RoleAssignment,
+  Session,
+  User,
+} from '@propsquare/domain-identity';
+import type { TenantRole } from '@propsquare/shared-kernel';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lt, ne, sql, type SQL } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import * as s from './schema';
+
+type Db = NodePgDatabase;
+const clamp = (n: number) => Math.min(Math.max(Math.trunc(n) || 50, 1), 200);
+
+const toUser = (r: typeof s.user.$inferSelect): User => ({
+  id: r.id,
+  email: r.email,
+  mobile: r.mobile,
+  emailVerifiedAt: r.emailVerifiedAt,
+  mobileVerifiedAt: r.mobileVerifiedAt,
+  passwordHash: r.passwordHash,
+  displayName: r.displayName,
+  status: r.status as User['status'],
+  failedLoginCount: r.failedLoginCount,
+  failedLoginWindowStart: r.failedLoginWindowStart,
+  lockedUntil: r.lockedUntil,
+  mfaEnabled: r.mfaEnabled,
+  mfaSecretEnc: r.mfaSecretEnc,
+  version: r.version,
+});
+
+const userRow = (u: User) => ({
+  email: u.email,
+  mobile: u.mobile,
+  emailVerifiedAt: u.emailVerifiedAt,
+  mobileVerifiedAt: u.mobileVerifiedAt,
+  passwordHash: u.passwordHash,
+  displayName: u.displayName,
+  status: u.status,
+  failedLoginCount: u.failedLoginCount,
+  failedLoginWindowStart: u.failedLoginWindowStart,
+  lockedUntil: u.lockedUntil,
+  mfaEnabled: u.mfaEnabled,
+  mfaSecretEnc: u.mfaSecretEnc ? Buffer.from(u.mfaSecretEnc) : null,
+  version: u.version,
+});
+
+export class DrizzleUserRepository implements UserRepository {
+  constructor(private readonly db: Db) {}
+  async get(id: string) {
+    const [r] = await this.db
+      .select()
+      .from(s.user)
+      .where(and(eq(s.user.id, id), isNull(s.user.deletedAt)));
+    return r ? toUser(r) : null;
+  }
+  async getMany(ids: readonly string[]) {
+    if (ids.length === 0) return [];
+    return (
+      await this.db
+        .select()
+        .from(s.user)
+        .where(inArray(s.user.id, [...ids]))
+    ).map(toUser);
+  }
+  async findByIdentifier(id: Identifier) {
+    // citext makes the email comparison case-insensitive.
+    const col = id.kind === 'email' ? s.user.email : s.user.mobile;
+    const [r] = await this.db
+      .select()
+      .from(s.user)
+      .where(and(eq(col, id.value), isNull(s.user.deletedAt)));
+    return r ? toUser(r) : null;
+  }
+  async insert(u: User) {
+    await this.db.insert(s.user).values({ id: u.id, ...userRow(u) });
+  }
+  async update(u: User, expectedVersion: number) {
+    const res = await this.db
+      .update(s.user)
+      .set({ ...userRow(u), updatedAt: new Date() })
+      .where(and(eq(s.user.id, u.id), eq(s.user.version, expectedVersion)))
+      .returning({ id: s.user.id });
+    return res.length === 1;
+  }
+}
+
+export class DrizzlePlatformAdminRepository implements PlatformAdminRepository {
+  constructor(private readonly db: Db) {}
+  async isPlatformAdmin(userId: string) {
+    return (await this.db.select().from(s.platformAdmin).where(eq(s.platformAdmin.userId, userId))).length === 1;
+  }
+  async add(userId: string) {
+    await this.db.insert(s.platformAdmin).values({ userId }).onConflictDoNothing();
+  }
+}
+
+const toOtp = (r: typeof s.otpChallenge.$inferSelect): OtpChallenge => ({ ...r, purpose: r.purpose as OtpPurpose });
+
+export class DrizzleOtpRepository implements OtpRepository {
+  constructor(private readonly db: Db) {}
+  async countSince(identifierHash: string, since: Date) {
+    const [r] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.otpChallenge)
+      .where(and(eq(s.otpChallenge.identifierHash, identifierHash), gte(s.otpChallenge.createdAt, since)));
+    return r?.n ?? 0;
+  }
+  async insert(ch: OtpChallenge) {
+    await this.db.insert(s.otpChallenge).values(ch);
+  }
+  async get(id: string) {
+    const [r] = await this.db.select().from(s.otpChallenge).where(eq(s.otpChallenge.id, id));
+    return r ? toOtp(r) : null;
+  }
+  async lock(id: string) {
+    const [r] = await this.db.select().from(s.otpChallenge).where(eq(s.otpChallenge.id, id)).for('update');
+    return r ? toOtp(r) : null;
+  }
+  async update(ch: OtpChallenge) {
+    await this.db
+      .update(s.otpChallenge)
+      .set({ attempts: ch.attempts, consumedAt: ch.consumedAt })
+      .where(eq(s.otpChallenge.id, ch.id));
+  }
+}
+
+const toSession = (r: typeof s.session.$inferSelect): Session => ({
+  ...r,
+  scope: r.scope as Session['scope'],
+  status: r.status as Session['status'],
+  revokedReason: r.revokedReason as RevokeReason | null,
+});
+
+export class DrizzleSessionRepository implements SessionRepository {
+  constructor(private readonly db: Db) {}
+  async insert(x: Session) {
+    await this.db.insert(s.session).values(x);
+  }
+  async get(id: string) {
+    const [r] = await this.db.select().from(s.session).where(eq(s.session.id, id));
+    return r ? toSession(r) : null;
+  }
+  async lock(id: string) {
+    const [r] = await this.db.select().from(s.session).where(eq(s.session.id, id)).for('update');
+    return r ? toSession(r) : null;
+  }
+  async update(x: Session) {
+    const { id, ...rest } = x;
+    await this.db.update(s.session).set(rest).where(eq(s.session.id, id));
+  }
+  async listActiveForUser(userId: string, now: Date) {
+    return (
+      await this.db
+        .select()
+        .from(s.session)
+        .where(
+          and(
+            eq(s.session.userId, userId),
+            eq(s.session.status, 'active'),
+            gt(s.session.expiresAt, now),
+            gt(s.session.absoluteExpiresAt, now),
+          ),
+        )
+        .orderBy(desc(s.session.lastUsedAt))
+    ).map(toSession);
+  }
+  async revokeForUser(
+    userId: string,
+    reason: RevokeReason,
+    opts: { exceptSessionId?: string; tenantId?: string; deviceId?: string } = {},
+  ) {
+    const conds: SQL[] = [eq(s.session.userId, userId), eq(s.session.status, 'active')];
+    if (opts.exceptSessionId) conds.push(ne(s.session.id, opts.exceptSessionId));
+    if (opts.tenantId) conds.push(eq(s.session.tenantId, opts.tenantId));
+    if (opts.deviceId) conds.push(eq(s.session.deviceId, opts.deviceId));
+    const res = await this.db
+      .update(s.session)
+      .set({ status: 'revoked', revokedReason: reason })
+      .where(and(...conds))
+      .returning({ id: s.session.id });
+    return res.length;
+  }
+  async insertRefreshToken(r: RefreshTokenRecord) {
+    await this.db.insert(s.refreshToken).values(r);
+  }
+  async lockRefreshToken(hash: string) {
+    const [r] = await this.db.select().from(s.refreshToken).where(eq(s.refreshToken.hash, hash)).for('update');
+    return r ?? null;
+  }
+  async markRotated(hash: string, at: Date) {
+    await this.db
+      .update(s.refreshToken)
+      .set({ rotatedAt: at })
+      .where(and(eq(s.refreshToken.hash, hash), isNull(s.refreshToken.rotatedAt)));
+  }
+}
+
+export class DrizzleDeviceRepository implements DeviceRepository {
+  constructor(private readonly db: Db) {}
+  async insert(d: Device) {
+    await this.db.insert(s.device).values(d);
+  }
+  async get(id: string) {
+    const [r] = await this.db.select().from(s.device).where(eq(s.device.id, id));
+    return r ?? null;
+  }
+  async listForUser(userId: string) {
+    return this.db.select().from(s.device).where(eq(s.device.userId, userId)).orderBy(desc(s.device.lastSeenAt));
+  }
+  async revoke(id: string, at: Date) {
+    await this.db
+      .update(s.device)
+      .set({ revokedAt: at })
+      .where(and(eq(s.device.id, id), isNull(s.device.revokedAt)));
+  }
+  async touch(id: string, at: Date, appVersion: string | null) {
+    await this.db
+      .update(s.device)
+      .set({ lastSeenAt: at, ...(appVersion ? { appVersion } : {}) })
+      .where(eq(s.device.id, id));
+  }
+}
+
+const toAssignment = (r: typeof s.roleAssignment.$inferSelect): RoleAssignment => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  userId: r.userId,
+  role: r.role as TenantRole,
+  propertyId: r.propertyId,
+  status: r.status as RoleAssignment['status'],
+  grantedBy: r.grantedBy,
+});
+
+export class DrizzleRoleAssignmentRepository implements RoleAssignmentRepository {
+  constructor(private readonly db: Db) {}
+  async listActiveForUser(userId: string) {
+    return (
+      await this.db
+        .select()
+        .from(s.roleAssignment)
+        .where(and(eq(s.roleAssignment.userId, userId), eq(s.roleAssignment.status, 'active')))
+    ).map(toAssignment);
+  }
+  async listActiveForUserInTenant(userId: string, tenantId: string) {
+    return (
+      await this.db
+        .select()
+        .from(s.roleAssignment)
+        .where(
+          and(
+            eq(s.roleAssignment.userId, userId),
+            eq(s.roleAssignment.tenantId, tenantId),
+            eq(s.roleAssignment.status, 'active'),
+          ),
+        )
+    ).map(toAssignment);
+  }
+  async insert(a: RoleAssignment) {
+    await this.db
+      .insert(s.roleAssignment)
+      .values({
+        id: a.id,
+        tenantId: a.tenantId,
+        userId: a.userId,
+        role: a.role,
+        propertyId: a.propertyId,
+        status: a.status,
+        grantedBy: a.grantedBy,
+      });
+  }
+  async revokeForUserInTenant(userId: string, tenantId: string, by: string) {
+    const rows = await this.db
+      .update(s.roleAssignment)
+      .set({ status: 'revoked', revokedAt: new Date(), revokedBy: by })
+      .where(
+        and(
+          eq(s.roleAssignment.userId, userId),
+          eq(s.roleAssignment.tenantId, tenantId),
+          eq(s.roleAssignment.status, 'active'),
+        ),
+      )
+      .returning();
+    return rows.map(toAssignment);
+  }
+  async countActiveStaffUsers() {
+    const [r] = await this.db
+      .select({ n: sql<number>`count(DISTINCT ${s.roleAssignment.userId})::int` })
+      .from(s.roleAssignment)
+      .where(
+        and(
+          eq(s.roleAssignment.status, 'active'),
+          ne(s.roleAssignment.role, 'CONSUMER'),
+          sql`${s.roleAssignment.tenantId} = platform.current_tenant_id()`,
+        ),
+      );
+    return r?.n ?? 0;
+  }
+  async listUsersInTenant(
+    filter: { staffOnly: boolean; propertyIds: readonly string[] | null },
+    page: PageRequest,
+  ): Promise<Page<{ userId: string; assignments: RoleAssignment[] }>> {
+    const limit = clamp(page.limit);
+    const conds: SQL[] = [
+      eq(s.roleAssignment.status, 'active'),
+      sql`${s.roleAssignment.tenantId} = platform.current_tenant_id()`,
+    ];
+    if (filter.staffOnly) conds.push(ne(s.roleAssignment.role, 'CONSUMER'));
+    if (filter.propertyIds !== null) {
+      if (filter.propertyIds.length === 0) return { items: [], nextCursor: null };
+      conds.push(inArray(s.roleAssignment.propertyId, [...filter.propertyIds]));
+    }
+    if (page.cursor) conds.push(gt(s.roleAssignment.userId, Buffer.from(page.cursor, 'base64url').toString('utf8')));
+    const userIds = (
+      await this.db
+        .selectDistinct({ userId: s.roleAssignment.userId })
+        .from(s.roleAssignment)
+        .where(and(...conds))
+        .orderBy(asc(s.roleAssignment.userId))
+        .limit(limit + 1)
+    ).map((r) => r.userId);
+    const pageIds = userIds.slice(0, limit);
+    if (pageIds.length === 0) return { items: [], nextCursor: null };
+    const rows = (
+      await this.db
+        .select()
+        .from(s.roleAssignment)
+        .where(
+          and(
+            inArray(s.roleAssignment.userId, pageIds),
+            eq(s.roleAssignment.status, 'active'),
+            sql`${s.roleAssignment.tenantId} = platform.current_tenant_id()`,
+          ),
+        )
+    ).map(toAssignment);
+    const last = pageIds[pageIds.length - 1];
+    return {
+      items: pageIds.map((userId) => ({ userId, assignments: rows.filter((a) => a.userId === userId) })),
+      nextCursor: userIds.length > limit && last ? Buffer.from(last).toString('base64url') : null,
+    };
+  }
+  async lockTenantStaff(tenantId: string) {
+    await this.db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`staff:${tenantId}`}, 0))`);
+  }
+}
+
+const toInvitation = (r: typeof s.invitation.$inferSelect): Invitation => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  target: { kind: r.targetKind as 'email' | 'mobile', value: r.targetValue },
+  role: r.role as TenantRole,
+  propertyIds: r.propertyIds,
+  status: r.status as InvitationStatus,
+  expiresAt: r.expiresAt,
+  invitedBy: r.invitedBy,
+  acceptedBy: r.acceptedBy,
+  version: r.version,
+});
+
+export class DrizzleInvitationRepository implements InvitationRepository {
+  constructor(private readonly db: Db) {}
+  async insert(inv: Invitation, tokenHash: string) {
+    await this.db.insert(s.invitation).values({
+      id: inv.id,
+      tenantId: inv.tenantId,
+      targetKind: inv.target.kind,
+      targetValue: inv.target.value,
+      role: inv.role,
+      propertyIds: [...inv.propertyIds],
+      status: inv.status,
+      expiresAt: inv.expiresAt,
+      invitedBy: inv.invitedBy,
+      version: inv.version,
+    });
+    await this.db.insert(s.invitationToken).values({ tokenHash, invitationId: inv.id, tenantId: inv.tenantId });
+  }
+  async get(id: string) {
+    const [r] = await this.db.select().from(s.invitation).where(eq(s.invitation.id, id));
+    return r ? toInvitation(r) : null;
+  }
+  async resolveToken(tokenHash: string) {
+    const [r] = await this.db.select().from(s.invitationToken).where(eq(s.invitationToken.tokenHash, tokenHash));
+    return r ? { invitationId: r.invitationId, tenantId: r.tenantId } : null;
+  }
+  async update(inv: Invitation) {
+    await this.db
+      .update(s.invitation)
+      .set({ status: inv.status, acceptedBy: inv.acceptedBy, version: inv.version, updatedAt: new Date() })
+      .where(eq(s.invitation.id, inv.id));
+  }
+  async list(filter: { status?: InvitationStatus }, page: PageRequest): Promise<Page<Invitation>> {
+    const limit = clamp(page.limit);
+    const conds: SQL[] = [];
+    const now = new Date();
+    if (filter.status === 'expired') conds.push(eq(s.invitation.status, 'pending'), lt(s.invitation.expiresAt, now));
+    else if (filter.status === 'pending')
+      conds.push(eq(s.invitation.status, 'pending'), gt(s.invitation.expiresAt, now));
+    else if (filter.status) conds.push(eq(s.invitation.status, filter.status));
+    if (page.cursor) conds.push(lt(s.invitation.id, Buffer.from(page.cursor, 'base64url').toString('utf8')));
+    const rows = await this.db
+      .select()
+      .from(s.invitation)
+      .where(and(...conds))
+      .orderBy(desc(s.invitation.id))
+      .limit(limit + 1);
+    const items = rows.slice(0, limit).map(toInvitation);
+    const last = items[items.length - 1];
+    return { items, nextCursor: rows.length > limit && last ? Buffer.from(last.id).toString('base64url') : null };
+  }
+  async countPendingStaff(now: Date) {
+    const [r] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.invitation)
+      .where(
+        and(eq(s.invitation.status, 'pending'), gt(s.invitation.expiresAt, now), ne(s.invitation.role, 'CONSUMER')),
+      );
+    return r?.n ?? 0;
+  }
+}

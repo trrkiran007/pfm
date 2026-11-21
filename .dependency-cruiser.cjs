@@ -82,7 +82,11 @@ module.exports = {
       from: { path: '^packages/application/([^/]+)/' },
       to: {
         path: '^packages/application/[^/]+/',
-        pathNot: ['^packages/application/$1/', '^packages/application/[^/]+/(src|dist)/public\\.(ts|js|d\\.ts)$'],
+        pathNot: [
+          '^packages/application/$1/',
+          '^packages/application/kernel/', // shared ports/types (ADR-0012)
+          '^packages/application/[^/]+/(src|dist)/public\\.(ts|js|d\\.ts)$',
+        ],
       },
     },
     {
@@ -98,7 +102,11 @@ module.exports = {
       from: { path: '^packages/infrastructure/([^/]+)/' },
       to: {
         path: '^packages/infrastructure/',
-        pathNot: ['^packages/infrastructure/$1/', '^packages/infrastructure/platform/'],
+        pathNot: [
+          '^packages/infrastructure/$1/',
+          '^packages/infrastructure/platform/',
+          '^packages/infrastructure/audit/', // shared audit module (ADR-0002, ADR-0014)
+        ],
       },
     },
     {

@@ -1,0 +1,43 @@
+{
+  "name": "@propsquare/infrastructure-tenancy",
+  "version": "0.0.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:int": "vitest run --config vitest.int.config.mjs"
+  },
+  "dependencies": {
+    "@aws-sdk/client-s3": "^3.830.0",
+    "@aws-sdk/s3-presigned-post": "^3.830.0",
+    "@aws-sdk/s3-request-presigner": "^3.830.0",
+    "@propsquare/application-kernel": "workspace:*",
+    "@propsquare/application-tenancy": "workspace:*",
+    "@propsquare/domain-tenancy": "workspace:*",
+    "@propsquare/infrastructure-audit": "workspace:*",
+    "@propsquare/platform": "workspace:*",
+    "@propsquare/shared-kernel": "workspace:*",
+    "drizzle-orm": "^0.44.0",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@propsquare/config": "workspace:*",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.0",
+    "@testcontainers/postgresql": "^11.0.0",
+    "testcontainers": "^11.0.0",
+    "@types/pg": "^8.15.0"
+  }
+}

@@ -1,0 +1,526 @@
+import {
+  abortable,
+  activeTenant,
+  AppErrorCodes,
+  auditBy,
+  guard,
+  must,
+  type Page,
+  type PageRequest,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
+import {
+  acceptInvitation,
+  canDeactivate,
+  canGrant,
+  effectiveStatus,
+  INVITATION_INVALID,
+  invitationMatches,
+  isStaffRole,
+  newInvitation,
+  newUser,
+  parseIdentifier,
+  revokeInvitation,
+  USER_PII_FIELDS,
+  validatePassword,
+  validateRoleTarget,
+  type Identifier,
+  type Invitation,
+  type InvitationStatus,
+  type RoleAssignment,
+  type User,
+} from '@propsquare/domain-identity';
+import {
+  coveringGrants,
+  domainError,
+  err,
+  isTenantWideRole,
+  ok,
+  type Actor,
+  type DomainError,
+  type Result,
+  type TenantRole,
+} from '@propsquare/shared-kernel';
+import type { AuthService, AuthTokens, DeviceInput } from './auth-service';
+import { IdentityEvents } from './events';
+import type { IdentityDeps, StaffListItem } from './ports';
+
+type R<T> = Promise<Result<T, DomainError>>;
+
+export interface InviteInput {
+  readonly email?: string | null;
+  readonly mobile?: string | null;
+  readonly role: string;
+  readonly propertyIds: readonly string[];
+}
+
+export interface InvitationView {
+  readonly id: string;
+  readonly targetKind: 'email' | 'mobile';
+  readonly target: string;
+  readonly role: TenantRole;
+  readonly propertyIds: readonly string[];
+  readonly status: InvitationStatus;
+  readonly expiresAt: string;
+}
+
+const PLAN_LIMIT_REACHED = 'PLAN_LIMIT_REACHED';
+const invalidInvitation = () => domainError(INVITATION_INVALID, 'This invitation is no longer valid');
+
+/**
+ * Staff and consumer access (IAM-03, IAM-04 partial, IAM-05, IAM-09, ORG-06 staff limit).
+ * Granting follows section 4: tenant admins grant any tenant role; property managers grant roles
+ * below their own level in properties they manage.
+ */
+export class AccessService {
+  constructor(
+    private readonly d: IdentityDeps,
+    private readonly auth: AuthService,
+  ) {}
+
+  private now() {
+    return this.d.clock.now();
+  }
+
+  /** IAM-03 / IAM-04: invite by email or mobile with a role and property list. */
+  async invite(actor: Actor, input: InviteInput, meta: RequestMeta): R<InvitationView> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const target = parseIdentifier(input);
+    if (!target.ok) return target;
+    const role = validateRoleTarget(input.role, input.propertyIds);
+    if (!role.ok) return role;
+    const permission = role.value === 'CONSUMER' ? 'member:create' : 'staff:create';
+    for (const propertyId of input.propertyIds.length ? input.propertyIds : [null]) {
+      const g = await guard(
+        this.d.denials,
+        actor,
+        permission,
+        { tenantId: tid.value, propertyId, entityType: 'invitation' },
+        meta,
+      );
+      if (!g.ok) return g;
+    }
+    const grantable = canGrant(actor.grants, tid.value, role.value, input.propertyIds);
+    if (!grantable.ok) return grantable;
+    const existing = await this.d.tenancy.existingPropertyIds(tid.value, input.propertyIds);
+    if (existing.length !== input.propertyIds.length) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+    return this.createInvitation(
+      tid.value,
+      actor.userId,
+      target.value,
+      role.value,
+      input.propertyIds,
+      meta,
+      auditBy(actor, meta),
+    );
+  }
+
+  /** ORG-01: the provisioning flow invites the first tenant admin (system call from tenancy). */
+  async inviteFirstTenantAdmin(input: {
+    tenantId: string;
+    email: string | null;
+    mobile: string | null;
+    invitedByUserId: string;
+    requestId: string;
+  }): R<{ invitationId: string }> {
+    const target = parseIdentifier(input);
+    if (!target.ok) return target;
+    const meta = { requestId: input.requestId, ip: null, userAgent: null };
+    const r = await this.createInvitation(
+      input.tenantId,
+      input.invitedByUserId,
+      target.value,
+      'TENANT_ADMIN',
+      [],
+      meta,
+      {
+        actorUserId: input.invitedByUserId,
+        actorKind: 'platform_admin',
+        meta,
+      },
+    );
+    return r.ok ? ok({ invitationId: r.value.id }) : r;
+  }
+
+  private async createInvitation(
+    tenantId: string,
+    invitedBy: string,
+    target: Identifier,
+    role: TenantRole,
+    propertyIds: readonly string[],
+    meta: RequestMeta,
+    by: {
+      actorUserId: string | null;
+      actorKind: 'user' | 'platform_admin' | 'system' | 'anonymous';
+      meta: RequestMeta;
+    },
+  ): R<InvitationView> {
+    const now = this.now();
+    const settings = await this.d.tenancy.tenantSettings(tenantId);
+    if (!settings) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+    const limit = isStaffRole(role) ? await this.d.tenancy.staffUserLimit(tenantId) : null;
+    const token = this.d.random.token(32);
+    const created = await abortable(() =>
+      this.d.uow.run({ tenantId, userId: invitedBy }, async (tx) => {
+        if (limit !== null) {
+          await tx.assignments.lockTenantStaff(tenantId);
+          const used = (await tx.assignments.countActiveStaffUsers()) + (await tx.invitations.countPendingStaff(now));
+          if (used + 1 > limit) {
+            return err(
+              domainError(PLAN_LIMIT_REACHED, `Your plan allows ${limit} staff users; upgrade the plan to add more`, [
+                { limit: 'staffUsers', max: limit, current: used },
+              ]),
+            );
+          }
+        }
+        const inv = newInvitation(
+          this.d.ids.next(),
+          tenantId,
+          target,
+          role,
+          propertyIds,
+          invitedBy,
+          now,
+          settings.invitationExpiryDays,
+        );
+        await tx.invitations.insert(inv, this.d.hasher.sha256(token));
+        await tx.audit.record({
+          ...by,
+          action: 'identity.invitation.created',
+          entityType: 'invitation',
+          entityId: inv.id,
+          tenantId,
+          propertyId: propertyIds.length === 1 ? (propertyIds[0] ?? null) : null,
+          after: {
+            target: target.value,
+            targetKind: target.kind,
+            role,
+            propertyIds,
+            expiresAt: inv.expiresAt.toISOString(),
+          },
+          pii: { subjectId: inv.id, fields: ['target'] },
+        });
+        await tx.outbox.append({
+          type: IdentityEvents.InvitationCreated,
+          tenantId,
+          propertyId: null,
+          aggregateId: inv.id,
+          payload: { role, propertyIds },
+        });
+        return ok(inv);
+      }),
+    );
+    if (!created.ok) return created;
+    await this.d.invitationSender.send({
+      to: target,
+      token,
+      tenantName: (await this.d.tenancy.tenantName(tenantId)) ?? '',
+      role,
+      expiresAt: created.value.expiresAt,
+    });
+    return ok(view(created.value, now));
+  }
+
+  async listInvitations(
+    actor: Actor,
+    page: PageRequest,
+    status: InvitationStatus | undefined,
+    meta: RequestMeta,
+  ): R<Page<InvitationView>> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const g = await guard(this.d.denials, actor, 'staff:read', { tenantId: tid.value, entityType: 'invitation' }, meta);
+    if (!g.ok) return g;
+    const now = this.now();
+    const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, (tx) =>
+      tx.invitations.list(status ? { status } : {}, page),
+    );
+    const visible = this.visiblePropertyIds(actor, tid.value);
+    return ok({
+      items: p.items
+        .filter((i) => visible === null || i.propertyIds.some((x) => visible.includes(x)))
+        .map((i) => view(i, now)),
+      nextCursor: p.nextCursor,
+    });
+  }
+
+  async revoke(actor: Actor, invitationId: string, meta: RequestMeta): R<InvitationView> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const now = this.now();
+    return abortable(() =>
+      this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
+        const inv = await tx.invitations.get(invitationId);
+        if (!inv) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+        must(canGrant(actor.grants, tid.value, inv.role, inv.propertyIds));
+        const next = must(revokeInvitation(inv, now));
+        await tx.invitations.update(next);
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          action: 'identity.invitation.revoked',
+          entityType: 'invitation',
+          entityId: inv.id,
+          tenantId: tid.value,
+          propertyId: null,
+          after: { status: 'revoked' },
+        });
+        await tx.outbox.append({
+          type: IdentityEvents.InvitationRevoked,
+          tenantId: tid.value,
+          propertyId: null,
+          aggregateId: inv.id,
+          payload: {},
+        });
+        return ok(view(next, now));
+      }),
+    );
+  }
+
+  /** The invitee asks for a code to the invited identifier (no identifier is taken from the client). */
+  async requestInvitationOtp(
+    token: string,
+    meta: RequestMeta,
+  ): R<{ challengeId: string; expiresAt: string; targetKind: 'email' | 'mobile'; maskedTarget: string }> {
+    const inv = await this.findByToken(token);
+    if (!inv) return err(invalidInvitation());
+    const issued = await this.auth.issueChallenge(inv.target, 'invitation', meta, async () => true);
+    if (!issued.ok) return issued;
+    return ok({ ...issued.value, targetKind: inv.target.kind, maskedTarget: mask(inv.target.value) });
+  }
+
+  /**
+   * Accept: the invitee proves possession of the invited identifier with an OTP (IAM-01 verified
+   * before first use), optionally sets a password and name, and is signed in with the new grants.
+   */
+  async accept(
+    input: {
+      token: string;
+      challengeId: string;
+      code: string;
+      displayName?: string | null;
+      password?: string | null;
+      device: DeviceInput;
+    },
+    meta: RequestMeta,
+  ): R<AuthTokens> {
+    const inv = await this.findByToken(input.token);
+    if (!inv) return err(invalidInvitation());
+    const verified = await this.auth.verifyChallenge(input.challengeId, inv.target, 'invitation', input.code);
+    if (!verified.ok) return verified;
+    const now = this.now();
+    if (input.password) {
+      const pw = validatePassword(input.password, [inv.target.value]);
+      if (!pw.ok) return pw;
+    }
+    const passwordHash = input.password ? await this.d.passwords.hash(input.password) : null;
+    const user = await abortable(() =>
+      this.d.uow.run({ tenantId: null }, async (tx) => {
+        const existing = await tx.users.findByIdentifier(inv.target);
+        if (existing) {
+          if (existing.status !== 'active') return err(invalidInvitation());
+          const verifiedUser: User = {
+            ...existing,
+            emailVerifiedAt: inv.target.kind === 'email' ? (existing.emailVerifiedAt ?? now) : existing.emailVerifiedAt,
+            mobileVerifiedAt:
+              inv.target.kind === 'mobile' ? (existing.mobileVerifiedAt ?? now) : existing.mobileVerifiedAt,
+            displayName: existing.displayName ?? input.displayName?.trim() ?? null,
+            passwordHash: existing.passwordHash ?? passwordHash,
+            version: existing.version + 1,
+          };
+          await tx.users.update(verifiedUser, existing.version);
+          return ok(verifiedUser);
+        }
+        const u: User = { ...newUser(this.d.ids.next(), inv.target, input.displayName ?? null, now), passwordHash };
+        await tx.users.insert(u);
+        await tx.audit.record({
+          action: 'identity.user.created',
+          entityType: 'user',
+          entityId: u.id,
+          tenantId: null,
+          propertyId: null,
+          actorUserId: u.id,
+          actorKind: 'user',
+          meta,
+          after: { email: u.email, mobile: u.mobile, displayName: u.displayName, via: 'invitation' },
+          pii: { subjectId: u.id, fields: [...USER_PII_FIELDS] },
+        });
+        return ok(u);
+      }),
+    );
+    if (!user.ok) return user;
+    const accepted = await abortable(() =>
+      this.d.uow.run({ tenantId: inv.tenantId, userId: user.value.id }, async (tx) => {
+        const fresh = await tx.invitations.get(inv.id);
+        if (!fresh || !invitationMatches(fresh, inv.target)) return err(invalidInvitation());
+        const next = must(acceptInvitation(fresh, user.value.id, now));
+        await tx.invitations.update(next);
+        const have = await tx.assignments.listActiveForUserInTenant(user.value.id, inv.tenantId);
+        for (const propertyId of fresh.propertyIds.length ? fresh.propertyIds : [null]) {
+          if (have.some((a) => a.role === fresh.role && a.propertyId === propertyId)) continue;
+          const a: RoleAssignment = {
+            id: this.d.ids.next(),
+            tenantId: inv.tenantId,
+            userId: user.value.id,
+            role: fresh.role,
+            propertyId,
+            status: 'active',
+            grantedBy: fresh.invitedBy,
+          };
+          await tx.assignments.insert(a);
+        }
+        await tx.audit.record({
+          action: 'identity.invitation.accepted',
+          entityType: 'invitation',
+          entityId: inv.id,
+          tenantId: inv.tenantId,
+          propertyId: null,
+          actorUserId: user.value.id,
+          actorKind: 'user',
+          meta,
+          after: { role: fresh.role, propertyIds: fresh.propertyIds, userId: user.value.id },
+        });
+        await tx.outbox.append({
+          type: IdentityEvents.InvitationAccepted,
+          tenantId: inv.tenantId,
+          propertyId: null,
+          aggregateId: inv.id,
+          payload: { userId: user.value.id, role: fresh.role },
+        });
+        return ok(true);
+      }),
+    );
+    if (!accepted.ok) return accepted;
+    return ok(
+      await this.d.uow.run({ tenantId: null }, (tx) =>
+        this.auth.startSession(tx, user.value, input.device, 'invitation', meta),
+      ),
+    );
+  }
+
+  /** Staff (and optionally consumers) in the tenant, limited to the properties the actor can see. */
+  async listUsers(
+    actor: Actor,
+    page: PageRequest,
+    opts: { staffOnly: boolean },
+    meta: RequestMeta,
+  ): R<Page<StaffListItem>> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const g = await guard(
+      this.d.denials,
+      actor,
+      opts.staffOnly ? 'staff:read' : 'member:read',
+      { tenantId: tid.value, entityType: 'user' },
+      meta,
+    );
+    if (!g.ok) return g;
+    const visible = this.visiblePropertyIds(actor, tid.value);
+    const p = await this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, (tx) =>
+      tx.assignments.listUsersInTenant({ staffOnly: opts.staffOnly, propertyIds: visible }, page),
+    );
+    const users = await this.d.uow.run({ tenantId: null }, (tx) => tx.users.getMany(p.items.map((i) => i.userId)));
+    return ok({
+      items: p.items.map((i) => {
+        const u = users.find((x) => x.id === i.userId);
+        return {
+          userId: i.userId,
+          displayName: u?.displayName ?? null,
+          email: u?.email ?? null,
+          mobile: u?.mobile ?? null,
+          assignments: i.assignments,
+        };
+      }),
+      nextCursor: p.nextCursor,
+    });
+  }
+
+  /** IAM-09: deactivate a staff user in this tenant — revokes grants and sessions at once, keeps history. */
+  async deactivate(
+    actor: Actor,
+    userId: string,
+    meta: RequestMeta,
+  ): R<{ revokedAssignments: number; revokedSessions: number }> {
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    // Deactivation is a staff update: tenant admins, and property managers for staff below their level.
+    const g = await guard(
+      this.d.denials,
+      actor,
+      'staff:update',
+      { tenantId: tid.value, entityType: 'user', entityId: userId },
+      meta,
+    );
+    if (!g.ok) return g;
+    if (userId === actor.userId) return err(domainError(AppErrorCodes.INVALID_STATE, 'You cannot deactivate yourself'));
+    const revoked = await abortable(() =>
+      this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
+        const current = await tx.assignments.listActiveForUserInTenant(userId, tid.value);
+        if (current.length === 0) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+        must(canDeactivate(actor.grants, tid.value, current));
+        const list = await tx.assignments.revokeForUserInTenant(userId, tid.value, actor.userId);
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          action: 'identity.user.deactivated',
+          entityType: 'user',
+          entityId: userId,
+          tenantId: tid.value,
+          propertyId: null,
+          before: { assignments: current.map((a) => ({ role: a.role, propertyId: a.propertyId })) },
+          after: { assignments: [] },
+        });
+        await tx.outbox.append({
+          type: IdentityEvents.UserDeactivated,
+          tenantId: tid.value,
+          propertyId: null,
+          aggregateId: userId,
+          payload: { revoked: list.length },
+        });
+        return ok(list.length);
+      }),
+    );
+    if (!revoked.ok) return revoked;
+    const revokedSessions = await this.d.uow.run({ tenantId: null }, (tx) =>
+      tx.sessions.revokeForUser(userId, 'deactivated', { tenantId: tid.value }),
+    );
+    return ok({ revokedAssignments: revoked.value, revokedSessions });
+  }
+
+  private visiblePropertyIds(actor: Actor, tenantId: string): string[] | null {
+    const grants = coveringGrants(actor, { tenantId });
+    return grants.some((g) => isTenantWideRole(g.role))
+      ? null
+      : [...new Set(grants.map((g) => g.propertyId).filter((x): x is string => !!x))];
+  }
+
+  private async findByToken(token: string): Promise<Invitation | null> {
+    if (typeof token !== 'string' || token.length < 20 || token.length > 200) return null;
+    const ref = await this.d.uow.run({ tenantId: null }, (tx) =>
+      tx.invitations.resolveToken(this.d.hasher.sha256(token)),
+    );
+    if (!ref) return null;
+    const inv = await this.d.uow.run({ tenantId: ref.tenantId }, (tx) => tx.invitations.get(ref.invitationId));
+    return inv && effectiveStatus(inv, this.now()) === 'pending' ? inv : null;
+  }
+}
+
+function view(i: Invitation, now: Date): InvitationView {
+  return {
+    id: i.id,
+    targetKind: i.target.kind,
+    target: i.target.value,
+    role: i.role,
+    propertyIds: i.propertyIds,
+    status: effectiveStatus(i, now),
+    expiresAt: i.expiresAt.toISOString(),
+  };
+}
+
+/** "+91******3210", "j***@example.com" — enough for the invitee to recognise, nothing more. */
+export function mask(value: string): string {
+  if (value.includes('@')) {
+    const [local = '', domain = ''] = value.split('@');
+    return `${local.slice(0, 1)}***@${domain}`;
+  }
+  return `${value.slice(0, 3)}${'*'.repeat(Math.max(0, value.length - 7))}${value.slice(-4)}`;
+}
