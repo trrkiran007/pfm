@@ -20,6 +20,7 @@
     "@propsquare/application-kernel": "workspace:*",
     "@propsquare/application-tenancy": "workspace:*",
     "@propsquare/contracts": "workspace:*",
+    "@propsquare/domain-identity": "workspace:*",
     "@propsquare/domain-tenancy": "workspace:*",
     "@propsquare/infrastructure-audit": "workspace:*",
     "@propsquare/infrastructure-identity": "workspace:*",

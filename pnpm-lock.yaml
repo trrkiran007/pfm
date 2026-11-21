@@ -65,6 +65,9 @@ importers:
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@propsquare/domain-identity':
+        specifier: workspace:*
+        version: link:../../packages/domain/identity
       '@propsquare/domain-tenancy':
         specifier: workspace:*
         version: link:../../packages/domain/tenancy

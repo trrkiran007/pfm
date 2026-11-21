@@ -5,7 +5,7 @@
  *
  * DEVELOPMENT CREDENTIALS ONLY — every account below uses DEV_PASSWORD on the reserved .test domain.
  */
-import { newUser } from '@propsquare/domain-identity';
+import { newUser, type User } from '@propsquare/domain-identity';
 import {
   FakeInvitationSender,
   FakeOtpSender,
@@ -63,7 +63,7 @@ async function main() {
   try {
     // 1. Platform admin (operator-seeded, ADR-0012).
     const adminEmail = 'platform.admin@propsquare.test';
-    let admin = await identityUow.run({ tenantId: null }, (tx) =>
+    let admin: User | null = await identityUow.run({ tenantId: null }, (tx) =>
       tx.users.findByIdentifier({ kind: 'email', value: adminEmail }),
     );
     if (!admin) {
