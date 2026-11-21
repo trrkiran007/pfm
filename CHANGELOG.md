@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## [Unreleased] — I1 Tenancy, Identity & Access, Audit
+## v0.1.0-i1 — I1 Tenancy, Identity & Access, Audit (2026-11-22)
 
 ### Added
 - Tenancy context (ORG-01..08, ADM-05): tenant provisioning with first-admin invitation, profile and

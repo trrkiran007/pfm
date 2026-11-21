@@ -56,6 +56,14 @@ Last updated: 2026-11-21 (second owner ruling batch applied)
 | R-N | OQ-19: SMS built against the provider interface with a fake adapter; DLT registration is a launch gate starting in I1 | this file |
 | R-O | Pre-I0 gate: local I0 scaffolding is not blocked on cloud provisioning. I0 runs on Docker Compose (PostgreSQL 16 with `btree_gist`, roles `ps_migrator`, `ps_app`, `ps_system`, `ps_readonly`, Redis, MinIO). PI-01 to PI-14 become the **staging deployment gate** that must pass before I0 staging sign-off | this file, docs/iterations/I0.md |
 
+## 2b. Owner rulings, third batch (2026-11-22)
+
+| Ref | Ruling | Recorded in |
+|---|---|---|
+| R-P | Access matrix confirmed as implemented: TENANT_ADMIN has full CRUD on tenant settings; CONSUMER has `C own (online)` on payments and reads its financial history through invoices and receipts (BRD section 4) | shared-kernel `access/permissions.ts` |
+| R-Q | OQ-23 to OQ-29 accepted with their proposed defaults | this file |
+| R-R | I1 signed off; merged to main and tagged `v0.1.0-i1` | CHANGELOG |
+
 ### Launch gates (must be closed before production launch, never block the build)
 
 | Gate | Item |
@@ -90,13 +98,13 @@ Last updated: 2026-11-21 (second owner ruling batch applied)
 | OQ-19 | IAM-01, section 10 integrations, R-04 | SMS is required for OTP in MVP; no provider is named and DLT registration has lead time | Build against the provider interface with a fake; owner to choose the provider and start DLT registration during I1 | Launch (not build) | Launch gate |
 | OQ-20 | BR-BKG-06, AMN-05 | "A consumer whose account has dues overdue" is ambiguous when a consumer has several units or is both resident and club member | Evaluate the billable account the booking is made against | I6 | Accepted |
 | OQ-21 | BR-ACC-01, section 5, ADR-0004 | Tenant admins and multi-property staff need queries across properties, so property-level RLS cannot always be set. Property scoping for those requests rests on application authorisation | Accept as designed in ADR-0004, with isolation tests per role covering property-to-property access inside one tenant | I1 | Accepted |
-| OQ-23 | IAM-04, MEM-05, section 11 `/join-requests` | Consumer bulk import and property-code self-registration need member records (MEM-01) that arrive in I2 | I1 ships staff invitations for consumers; import and self-registration land with I2 | I2 | Proposed |
-| OQ-24 | Q-02, ORG-06 | Plan tiers and limits are still open, but ORG-06 needs seeded plans | Seed placeholder plans Starter / Growth / Enterprise with editable limits; real values replace them when Q-02 is answered | Launch | Proposed |
-| OQ-25 | ADR-0012, NFR-08 | `identity.session` and `identity.invitation_token` carry a `tenant_id` but are global lookup tables without RLS (they must be readable before a tenant context exists). Isolation relies on the identity repositories; the NFR-08 suite lists them as known global lookups | Accept as designed; revisit if another context ever needs them | — | Proposed |
-| OQ-26 | NFR-07, ADR-0013 | Password lockout answers 423 ACCOUNT_LOCKED, which reveals that an account exists once someone has made 10 failed attempts against it. A uniform 401 would hide this but give real users no hint that OTP sign-in still works | Keep 423 (usability); OTP sign-in remains available; review with the security baseline (I8) | I8 | Proposed |
-| OQ-27 | IAM-08 | (a) Accepting an invitation for an existing user who has 2FA on does not ask for the authenticator code (the OTP proves possession of the identifier). (b) An OTP sign-in consumes the code before answering MFA_REQUIRED, so the user requests a new code | (a) Add optional `totp` to invitation acceptance in I2; (b) accept | I2 | Proposed |
-| OQ-28 | ORG-01, IAM-06 | Tenant status `suspended` exists but nothing enforces it at sign-in, refresh or context switch | Enforce in `resolveActor` and `switchContext` when a suspend endpoint is added (platform console) | I8 | Proposed |
-| OQ-29 | Web, ADR-0013 | The web CSP allows inline scripts because Next.js hydration needs them | Move to a nonce-based CSP via middleware before launch | I8 | Proposed |
+| OQ-23 | IAM-04, MEM-05, section 11 `/join-requests` | Consumer bulk import and property-code self-registration need member records (MEM-01) that arrive in I2 | I1 ships staff invitations for consumers; import and self-registration land with I2 | I2 | Accepted |
+| OQ-24 | Q-02, ORG-06 | Plan tiers and limits are still open, but ORG-06 needs seeded plans | Seed placeholder plans Starter / Growth / Enterprise with editable limits; real values replace them when Q-02 is answered | Launch | Accepted |
+| OQ-25 | ADR-0012, NFR-08 | `identity.session` and `identity.invitation_token` carry a `tenant_id` but are global lookup tables without RLS (they must be readable before a tenant context exists). Isolation relies on the identity repositories; the NFR-08 suite lists them as known global lookups | Accept as designed; revisit if another context ever needs them | — | Accepted |
+| OQ-26 | NFR-07, ADR-0013 | Password lockout answers 423 ACCOUNT_LOCKED, which reveals that an account exists once someone has made 10 failed attempts against it. A uniform 401 would hide this but give real users no hint that OTP sign-in still works | Keep 423 (usability); OTP sign-in remains available; review with the security baseline (I8) | I8 | Accepted |
+| OQ-27 | IAM-08 | (a) Accepting an invitation for an existing user who has 2FA on does not ask for the authenticator code (the OTP proves possession of the identifier). (b) An OTP sign-in consumes the code before answering MFA_REQUIRED, so the user requests a new code | (a) Add optional `totp` to invitation acceptance in I2; (b) accept | I2 | Accepted |
+| OQ-28 | ORG-01, IAM-06 | Tenant status `suspended` exists but nothing enforces it at sign-in, refresh or context switch | Enforce in `resolveActor` and `switchContext` when a suspend endpoint is added (platform console) | I8 | Accepted |
+| OQ-29 | Web, ADR-0013 | The web CSP allows inline scripts because Next.js hydration needs them | Move to a nonce-based CSP via middleware before launch | I8 | Accepted |
 | OQ-22 | Section 13 repository layout | The BRD layout has no home for application and infrastructure layers shared by `apps/api` and `apps/worker` | `packages/application/<context>` and `packages/infrastructure/<context>` (ADR-0001, ADR-0003) | I0 | Accepted |
 
 ## 4. Staging deployment gate (formerly pre-I0 gate; Akamai Cloud, Mumbai)
