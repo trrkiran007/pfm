@@ -22,7 +22,11 @@
       "@propsquare/domain-property-registry": ["packages/domain/property-registry/src/index.ts"],
       "@propsquare/application-property-registry": ["packages/application/property-registry/src/index.ts"],
       "@propsquare/application-property-registry/public": ["packages/application/property-registry/src/public.ts"],
-      "@propsquare/infrastructure-property-registry": ["packages/infrastructure/property-registry/src/index.ts"]
+      "@propsquare/infrastructure-property-registry": ["packages/infrastructure/property-registry/src/index.ts"],
+      "@propsquare/domain-residency": ["packages/domain/residency/src/index.ts"],
+      "@propsquare/application-residency": ["packages/application/residency/src/index.ts"],
+      "@propsquare/application-residency/public": ["packages/application/residency/src/public.ts"],
+      "@propsquare/infrastructure-residency": ["packages/infrastructure/residency/src/index.ts"]
     }
   },
   "include": ["apps/*/src/**/*", "packages/**/src/**/*"]
