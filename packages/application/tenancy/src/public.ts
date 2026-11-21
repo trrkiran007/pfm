@@ -18,6 +18,8 @@ export interface PropertyBrief {
   readonly type: TemplateCode;
   readonly status: PropertyStatus;
   readonly timezone: string;
+  /** The property template has units (flats, parking); residency uses it for member numbers (MEM-04). */
+  readonly hasUnits: boolean;
 }
 
 export interface TenantBrief {

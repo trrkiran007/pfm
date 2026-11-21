@@ -23,6 +23,7 @@ export function createTenancyQueries(uow: TenancyUnitOfWork): TenancyQueries {
     async getProperties(tenantId, propertyIds) {
       return uow.run({ tenantId }, async (tx) => {
         const page = await tx.properties.list({ ids: propertyIds }, { limit: 500 });
+        const hasUnits = new Map((await tx.catalog.templates()).map((t) => [t.code, t.settings.hasUnits]));
         return page.items.map((p) => ({
           id: p.id,
           tenantId: p.tenantId,
@@ -30,6 +31,7 @@ export function createTenancyQueries(uow: TenancyUnitOfWork): TenancyQueries {
           type: p.type,
           status: p.status,
           timezone: p.timezone,
+          hasUnits: hasUnits.get(p.type) ?? false,
         }));
       });
     },

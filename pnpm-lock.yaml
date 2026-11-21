@@ -62,6 +62,9 @@ importers:
       '@propsquare/application-property-registry':
         specifier: workspace:*
         version: link:../../packages/application/property-registry
+      '@propsquare/application-residency':
+        specifier: workspace:*
+        version: link:../../packages/application/residency
       '@propsquare/application-tenancy':
         specifier: workspace:*
         version: link:../../packages/application/tenancy
@@ -74,6 +77,9 @@ importers:
       '@propsquare/domain-property-registry':
         specifier: workspace:*
         version: link:../../packages/domain/property-registry
+      '@propsquare/domain-residency':
+        specifier: workspace:*
+        version: link:../../packages/domain/residency
       '@propsquare/domain-tenancy':
         specifier: workspace:*
         version: link:../../packages/domain/tenancy
@@ -86,6 +92,9 @@ importers:
       '@propsquare/infrastructure-property-registry':
         specifier: workspace:*
         version: link:../../packages/infrastructure/property-registry
+      '@propsquare/infrastructure-residency':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/residency
       '@propsquare/infrastructure-tenancy':
         specifier: workspace:*
         version: link:../../packages/infrastructure/tenancy
