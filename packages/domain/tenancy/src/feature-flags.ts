@@ -2,7 +2,7 @@
  * Feature flags for P1 MVP slices (Q-12 ruling: P1 items are feature-flagged so they never block P0).
  * Platform default + optional per-tenant override (ADM-05).
  */
-export const FeatureFlagKeys = ['org.terminology', 'org.property_archive', 'iam.mfa'] as const;
+export const FeatureFlagKeys = ['org.terminology', 'org.property_archive', 'iam.mfa', 'prk.bulk_generation'] as const;
 export type FeatureFlagKey = (typeof FeatureFlagKeys)[number];
 
 export const isFeatureFlagKey = (v: unknown): v is FeatureFlagKey =>
@@ -13,6 +13,7 @@ export const DEFAULT_FLAGS: Readonly<Record<FeatureFlagKey, boolean>> = {
   'org.terminology': true,
   'org.property_archive': true,
   'iam.mfa': true,
+  'prk.bulk_generation': true,
 };
 
 export type FlagState = Readonly<Record<FeatureFlagKey, boolean>>;

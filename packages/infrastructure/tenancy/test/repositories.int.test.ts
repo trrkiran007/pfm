@@ -297,6 +297,7 @@ describe('ADM-05 feature flags', () => {
       'org.terminology': true,
       'org.property_archive': true,
       'iam.mfa': true,
+      'prk.bulk_generation': true,
     });
     expect(await in_(t.id, (tx) => tx.flags.tenantOverrides(t.id))).toEqual({});
     await in_(t.id, (tx) => tx.flags.set('iam.mfa', t.id, false));
