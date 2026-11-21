@@ -74,7 +74,7 @@ import {
   type Result,
 } from '@propsquare/shared-kernel';
 import { PropertyRegistryEvents } from './events';
-import type { DrawRunRecord, ParkingSpaceRecord, RegistryDeps, RegistryTx } from './ports';
+import type { DrawRunRecord, OccupantRef, ParkingSpaceRecord, RegistryDeps, RegistryTx } from './ports';
 
 type R<T> = Promise<Result<T, DomainError>>;
 
@@ -474,12 +474,17 @@ export class PropertyRegistryService {
   async listUnits(
     actor: Actor,
     propertyId: string,
-    filter: { code?: string; structureNodeId?: string; unitTypeId?: string; status?: UnitStatus },
+    filter: { code?: string; structureNodeId?: string; unitTypeId?: string; status?: UnitStatus; occupantName?: string },
     page: PageRequest,
     meta: RequestMeta,
   ): R<Page<Unit>> {
     const t = await this.access(actor, propertyId, 'structure:read', meta, 'unit');
     if (!t.ok) return t;
+    // PRP-06 occupant-name filter: unit ids come from residency (another context) through a port.
+    const occupantName = filter.occupantName?.trim() ?? '';
+    const unitIds = occupantName
+      ? await this.d.occupants.unitIdsByOccupantName(t.value, propertyId, occupantName)
+      : null;
     return ok(
       await this.read(t.value, propertyId, actor, async (tx) => {
         let pathPrefix: string | undefined;
@@ -495,6 +500,7 @@ export class PropertyRegistryService {
             ...(pathPrefix ? { pathPrefix } : {}),
             ...(filter.unitTypeId ? { unitTypeId: filter.unitTypeId } : {}),
             ...(filter.status ? { status: filter.status } : {}),
+            ...(unitIds !== null ? { unitIds } : {}),
           },
           page,
         );
@@ -507,6 +513,19 @@ export class PropertyRegistryService {
     if (!t.ok) return t;
     const u = await this.read(t.value, propertyId, actor, (tx) => tx.units.get(unitId));
     return u ? ok(u) : this.notFoundFor(actor, 'structure:read', t.value, propertyId, 'unit', unitId, meta);
+  }
+
+  /** PRP-07: the unit with its occupants and history (residency); dues and activity sections arrive in I4-I7. */
+  async getUnitDetail(
+    actor: Actor,
+    propertyId: string,
+    unitId: string,
+    meta: RequestMeta,
+  ): R<{ unit: Unit; occupants: OccupantRef[] }> {
+    const unit = await this.getUnit(actor, propertyId, unitId, meta);
+    if (!unit.ok) return unit;
+    const occupants = await this.d.occupants.occupantsOfUnit(unit.value.tenantId, propertyId, unitId);
+    return ok({ unit: unit.value, occupants });
   }
 
   async createUnitRecord(

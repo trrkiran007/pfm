@@ -52,4 +52,6 @@ export interface PropertyRegistryQueries {
   countUnits(tenantId: string): Promise<number>;
   /** Which of the given unit ids exist in this property (residency validates unit links through this). */
   unitsExist(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<string[]>;
+  /** Batch lookup for CSV imports: unit id keyed by lower-case code; unknown codes are omitted. */
+  unitIdsByCodes(tenantId: string, propertyId: string, codes: readonly string[]): Promise<Record<string, string>>;
 }

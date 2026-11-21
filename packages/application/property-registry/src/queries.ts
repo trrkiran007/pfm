@@ -77,6 +77,16 @@ export function createPropertyRegistryQueries(uow: RegistryUnitOfWork): Property
       if (unitIds.length === 0) return [];
       return uow.run({ tenantId, propertyId }, (tx) => tx.units.existingIds(unitIds));
     },
+
+    async unitIdsByCodes(tenantId, propertyId, codes) {
+      const wanted = [...new Set(codes.map((c) => c.trim().toLowerCase()).filter((c) => c !== ''))];
+      if (wanted.length === 0) return {};
+      return uow.run({ tenantId, propertyId }, async (tx) => {
+        const out: Record<string, string> = {};
+        for (const r of await tx.units.idsByCodes(wanted)) out[r.code.toLowerCase()] = r.id;
+        return out;
+      });
+    },
   };
 }
 

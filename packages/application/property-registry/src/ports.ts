@@ -70,6 +70,8 @@ export interface UnitFilter {
   readonly status?: string;
   /** Exclude parking spaces (flats list) when true. */
   readonly excludeParking?: boolean;
+  /** Only these unit ids (occupant-name filter, PRP-06); an empty list matches nothing. */
+  readonly unitIds?: readonly string[];
 }
 
 export interface UnitRepository {
@@ -86,6 +88,8 @@ export interface UnitRepository {
   lockTenantForLimits(): Promise<void>;
   /** Ids of the given units that exist in this property (residency validation). */
   existingIds(ids: readonly string[]): Promise<string[]>;
+  /** Units whose code matches one of the given codes (case-insensitive), with their ids. */
+  idsByCodes(codes: readonly string[]): Promise<Array<{ readonly id: string; readonly code: string }>>;
 }
 
 export interface ParkingSpaceRecord {
@@ -168,6 +172,23 @@ export interface RegistryUnitOfWork {
   run<T>(scope: RegistryScope, fn: (tx: RegistryTx) => Promise<T>): Promise<T>;
 }
 
+/** One occupancy of a unit with the occupant's name (PRP-07), as read from residency. */
+export interface OccupantRef {
+  readonly occupancyId: string;
+  readonly memberId: string;
+  readonly memberName: string;
+  readonly type: string;
+  readonly isPrimary: boolean;
+  readonly startDate: string;
+  readonly endDate: string | null;
+}
+
+/** Occupant lookups through the residency published queries (ADR-0005). */
+export interface OccupantDirectory {
+  unitIdsByOccupantName(tenantId: string, propertyId: string, query: string): Promise<string[]>;
+  occupantsOfUnit(tenantId: string, propertyId: string, unitId: string): Promise<OccupantRef[]>;
+}
+
 /** Seed for a system draw when staff do not give one (BR-PRK-06). Injected: no Math.random in the app. */
 export interface SeedSource {
   next(): number;
@@ -183,6 +204,7 @@ export interface RegistryDeps {
   readonly properties: PropertyDirectory;
   readonly modules: ModuleReader;
   readonly seeds: SeedSource;
+  readonly occupants: OccupantDirectory;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;

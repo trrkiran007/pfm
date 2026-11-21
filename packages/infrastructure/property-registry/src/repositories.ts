@@ -307,6 +307,10 @@ export class DrizzleUnitRepository implements UnitRepository {
           this.db.select({ x: s.parkingSpace.unitId }).from(s.parkingSpace).where(eq(s.parkingSpace.unitId, s.unit.id)),
         ),
       );
+    if (filter.unitIds) {
+      if (filter.unitIds.length === 0) conds.push(sql`false`);
+      else conds.push(inArray(s.unit.id, [...filter.unitIds]));
+    }
     if (filter.code) conds.push(startsWith(s.unit.code, filter.code));
     if (filter.unitTypeId) conds.push(eq(s.unit.unitTypeId, filter.unitTypeId));
     if (filter.status) conds.push(eq(s.unit.status, filter.status));
@@ -392,6 +396,15 @@ export class DrizzleUnitRepository implements UnitRepository {
   /** ORG-06 serialisation: one advisory lock per tenant, held until the transaction ends. */
   async lockTenantForLimits(): Promise<void> {
     await this.db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`units:${this.tenantId}`}, 0))`);
+  }
+
+  async idsByCodes(codes: readonly string[]): Promise<Array<{ id: string; code: string }>> {
+    if (codes.length === 0) return [];
+    const rows = await this.db
+      .select({ id: s.unit.id, code: s.unit.code })
+      .from(s.unit)
+      .where(and(eq(s.unit.propertyId, this.propertyId), inArray(sql`lower(${s.unit.code})`, [...codes])));
+    return rows;
   }
 
   async existingIds(ids: readonly string[]): Promise<string[]> {
