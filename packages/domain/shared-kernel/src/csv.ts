@@ -1,4 +1,5 @@
-import { domainError, err, ErrorCodes, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { domainError, ErrorCodes, type DomainError } from './domain-error';
+import { err, ok, type Result } from './result';
 
 /** One data row with its 1-based physical line number (the header is line 1). */
 export interface CsvRow {
