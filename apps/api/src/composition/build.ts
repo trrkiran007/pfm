@@ -24,7 +24,9 @@ import {
 import { FakeUploadSigner, PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
 import { createPool, SystemClock, UuidV7Generator, type Env, type Logger, type Pool } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
-import { createPublicKey } from 'node:crypto';
+import { createPublicKey, randomInt } from 'node:crypto';
+import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
+import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
@@ -150,16 +152,29 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     ids,
     clock,
     staffCounter: { countActiveStaff: (t) => identityQueries.countActiveStaff(t) },
-    // Units and members arrive with I2 (property registry, residency).
-    peopleCounter: { countUnits: async () => 0, countMembers: async () => 0 },
+    peopleCounter: { countUnits: (t) => registryQueries.countUnits(t), countMembers: async () => 0 },
     inviter: { inviteFirstTenantAdmin: (i) => access.inviteFirstTenantAdmin(i) },
     uploads,
+  });
+
+  const registryUow = new PgPropertyRegistryUnitOfWork({ pool, ...auditDeps });
+  const registryQueries = createPropertyRegistryQueries(registryUow);
+  const registry = new PropertyRegistryService({
+    uow: registryUow,
+    denials,
+    ids,
+    clock,
+    limits: { unitLimit: async (t) => (await tenancyQueries.getPlanLimits(t))?.units ?? null },
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    properties: { exists: async (t, p) => (await tenancyQueries.getProperties(t, [p])).length > 0 },
+    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    seeds: { next: () => randomInt(0, 4294967296) },
   });
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
   return {
-    services: { tenancy, tenancyQueries, auth, access, identityQueries, audit, uploads },
+    services: { tenancy, tenancyQueries, auth, access, identityQueries, audit, uploads, registry, registryQueries },
     pool,
     otpSender,
     invitationSender,

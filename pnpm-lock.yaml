@@ -59,6 +59,9 @@ importers:
       '@propsquare/application-kernel':
         specifier: workspace:*
         version: link:../../packages/application/kernel
+      '@propsquare/application-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/application/property-registry
       '@propsquare/application-tenancy':
         specifier: workspace:*
         version: link:../../packages/application/tenancy
@@ -68,6 +71,9 @@ importers:
       '@propsquare/domain-identity':
         specifier: workspace:*
         version: link:../../packages/domain/identity
+      '@propsquare/domain-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/domain/property-registry
       '@propsquare/domain-tenancy':
         specifier: workspace:*
         version: link:../../packages/domain/tenancy
@@ -77,6 +83,9 @@ importers:
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity
+      '@propsquare/infrastructure-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/property-registry
       '@propsquare/infrastructure-tenancy':
         specifier: workspace:*
         version: link:../../packages/infrastructure/tenancy
@@ -582,9 +591,15 @@ importers:
       '@propsquare/config':
         specifier: workspace:*
         version: link:../../config
+      '@testcontainers/postgresql':
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@types/pg':
         specifier: ^8.15.0
         version: 8.23.1
+      testcontainers:
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       typescript:
         specifier: ^5.8.3
         version: 5.9.3

@@ -1,6 +1,7 @@
 import type { AuditService } from '@propsquare/application-audit';
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
 import type { IdentityQueries } from '@propsquare/application-identity/public';
+import type { PropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
 import type { TenancyQueries, TenancyService, UploadSigner } from '@propsquare/application-tenancy';
 
 // DI tokens. NestJS code always uses @Inject(TOKEN): no reliance on emitted decorator metadata,
@@ -31,4 +32,6 @@ export interface AppServices {
   readonly identityQueries: IdentityQueries & { profile(userId: string): Promise<UserProfile | null> };
   readonly audit: AuditService;
   readonly uploads: UploadSigner;
+  readonly registry: PropertyRegistryService;
+  readonly registryQueries: PropertyRegistryQueries;
 }

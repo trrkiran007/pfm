@@ -2,6 +2,7 @@ import type { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import { API_BASE_PATH, CLIENT_VERSION_HEADER, ErrorEnvelopeSchema, UuidV7Schema } from '../common';
 import { z } from '../zod';
 import * as A from './auth';
+import * as G from './registry';
 import * as R from './resources';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
@@ -14,15 +15,26 @@ export interface RouteDef {
   readonly operationId: string;
   readonly tag: string;
   readonly summary: string;
+  /** Optional long description (OpenAPI). */
+  readonly description?: string;
   readonly requirements: readonly string[];
   readonly auth: boolean;
   readonly params?: z.AnyZodObject;
   readonly query?: z.AnyZodObject;
   readonly body?: z.ZodTypeAny;
+  /** `text/csv` request body (CSV import); default is JSON. */
+  readonly bodyType?: 'text/csv';
   readonly response: z.ZodTypeAny;
+  /** `text/csv` response body (CSV template); default is JSON. */
+  readonly responseType?: 'text/csv';
   readonly status?: 200 | 201;
   /** Error statuses this operation documents (401/429 are added for authenticated/auth routes). */
   readonly errors: readonly number[];
+}
+
+/** Property-registry routes: authenticated, tagged `property-registry`, 403/404 always documented. */
+function REG(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): RouteDef {
+  return { auth: true, tag: 'property-registry', ...d };
 }
 
 const propertyId = z.object({ propertyId: UuidV7Schema });
@@ -627,6 +639,324 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: z.string().openapi({ description: 'text/csv' }),
     errors: [400, 403, 404],
   },
+  // ---- Property registry: structure (PRP-01, PRP-09..13). Module: structure ----
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/structure-levels',
+    operationId: 'getStructureLevels',
+    summary: 'List the level names of a property',
+    requirements: ['PRP-01', 'PRP-09'],
+    params: G.RegistryParams,
+    response: G.StructureLevelsResponse,
+    errors: [403, 404],
+  }),
+  REG({
+    method: 'put',
+    path: '/properties/{propertyId}/structure-levels',
+    operationId: 'setStructureLevels',
+    summary: 'Set the level names (up to six, contiguous from 1)',
+    requirements: ['PRP-01', 'PRP-09'],
+    params: G.RegistryParams,
+    body: G.StructureLevelsBody,
+    response: G.StructureLevelsResponse,
+    errors: [400, 403, 404, 422],
+  }),
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/structure-nodes',
+    operationId: 'listStructureNodes',
+    summary: 'List structure nodes in physical order',
+    requirements: ['PRP-01', 'PRP-10', 'PRP-13'],
+    params: G.RegistryParams,
+    query: G.StructureNodeQuery,
+    response: G.StructureNodesResponse,
+    errors: [400, 403, 404],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/structure-nodes',
+    operationId: 'createStructureNode',
+    summary: 'Create a structure node under a parent',
+    requirements: ['PRP-01', 'PRP-09', 'PRP-10', 'PRP-11'],
+    params: G.RegistryParams,
+    body: G.CreateStructureNodeBody,
+    response: G.StructureNodeSchema,
+    status: 201,
+    errors: [400, 403, 404, 422],
+  }),
+  REG({
+    method: 'patch',
+    path: '/properties/{propertyId}/structure-nodes/{nodeId}',
+    operationId: 'updateStructureNode',
+    summary: 'Rename, re-kind or re-measure a structure node',
+    requirements: ['PRP-01', 'PRP-11', 'PRP-13'],
+    params: G.NodeParams,
+    body: G.PatchStructureNodeBody,
+    response: G.StructureNodeSchema,
+    errors: [400, 403, 404, 409],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/structure-nodes/generate',
+    operationId: 'generateStructure',
+    summary: 'Preview or apply floors and units from a numbering pattern',
+    description:
+      'PRP-12. `mode: preview` writes nothing and returns every code and collision. `mode: apply` creates the floors and units in one transaction; flats are never created on basement floors (PRP-11).',
+    requirements: ['PRP-11', 'PRP-12'],
+    params: G.RegistryParams,
+    body: G.GenerateStructureBody,
+    response: G.GenerateStructureResponse,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  // ---- Property registry: units (PRP-02, PRP-03, PRP-04, PRP-05, PRP-06, PRP-07, PRP-14). Module: structure ----
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/unit-types',
+    operationId: 'listUnitTypes',
+    summary: 'List unit types of a property',
+    requirements: ['PRP-03'],
+    params: G.RegistryParams,
+    response: G.UnitTypesResponse,
+    errors: [403, 404],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/unit-types',
+    operationId: 'createUnitType',
+    summary: 'Create a unit type',
+    requirements: ['PRP-03'],
+    params: G.RegistryParams,
+    body: G.CreateUnitTypeBody,
+    response: G.UnitTypeSchema,
+    status: 201,
+    errors: [400, 403, 404],
+  }),
+  REG({
+    method: 'patch',
+    path: '/properties/{propertyId}/unit-types/{unitTypeId}',
+    operationId: 'updateUnitType',
+    summary: 'Update a unit type',
+    requirements: ['PRP-03'],
+    params: G.UnitTypeParams,
+    body: G.PatchUnitTypeBody,
+    response: G.UnitTypeSchema,
+    errors: [400, 403, 404, 409],
+  }),
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/units',
+    operationId: 'listUnits',
+    summary: 'Search and filter flats and other units',
+    requirements: ['PRP-06'],
+    params: G.RegistryParams,
+    query: G.ListUnitsQuery,
+    response: G.UnitsResponse,
+    errors: [400, 403, 404],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/units',
+    operationId: 'createUnit',
+    summary: 'Create a unit',
+    requirements: ['PRP-02', 'PRP-05', 'PRP-14', 'ORG-06'],
+    params: G.RegistryParams,
+    body: G.CreateUnitBody,
+    response: G.UnitSchema,
+    status: 201,
+    errors: [400, 403, 404, 422],
+  }),
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/units/import-template',
+    operationId: 'getUnitImportTemplate',
+    summary: 'Download the unit import template (CSV)',
+    description: 'PRP-04. Formula-safe CSV with a header and one example row.',
+    requirements: ['PRP-04'],
+    params: G.RegistryParams,
+    response: z.string(),
+    responseType: 'text/csv',
+    errors: [403, 404],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/units/import',
+    operationId: 'importUnits',
+    summary: 'Import units from CSV (dry run or load)',
+    description:
+      'PRP-04. Request body is `text/csv` (up to 2 MB), not JSON. `dryRun=true` validates every row and writes nothing; otherwise valid rows load and invalid rows are reported with their line number. Plan limits apply to the valid rows as a whole (ORG-06).',
+    requirements: ['PRP-04', 'ORG-06'],
+    params: G.RegistryParams,
+    query: G.ImportQuery,
+    body: z.string().max(2_000_000),
+    bodyType: 'text/csv',
+    response: G.ImportResultSchema,
+    errors: [400, 403, 404, 422],
+  }),
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/units/{unitId}',
+    operationId: 'getUnit',
+    summary: 'Unit detail',
+    description:
+      'PRP-07. Occupants, invoices, payments, bookings and communications are empty until residency and later iterations fill them.',
+    requirements: ['PRP-07'],
+    params: G.UnitParams,
+    response: G.UnitDetailSchema,
+    errors: [403, 404],
+  }),
+  REG({
+    method: 'patch',
+    path: '/properties/{propertyId}/units/{unitId}',
+    operationId: 'updateUnit',
+    summary: 'Update a unit',
+    requirements: ['PRP-02', 'PRP-05', 'PRP-14'],
+    params: G.UnitParams,
+    body: G.PatchUnitBody,
+    response: G.UnitSchema,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  // ---- Property registry: parking (PRK-01..08, PRK-10). Module: parking ----
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/parking/spaces',
+    operationId: 'listParkingSpaces',
+    summary: 'List parking spaces',
+    requirements: ['PRK-01', 'PRK-02', 'PRK-03'],
+    params: G.RegistryParams,
+    query: G.ListSpacesQuery,
+    response: G.ParkingSpacesResponse,
+    errors: [400, 403, 404],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/parking/spaces/generate',
+    operationId: 'generateParkingSpaces',
+    summary: 'Preview or apply parking spaces per basement level',
+    description: 'PRK-10, feature flag `prk.bulk_generation` (404 FEATURE_DISABLED when off).',
+    requirements: ['PRK-10', 'PRK-02'],
+    params: G.RegistryParams,
+    body: G.GenerateSpacesBody,
+    response: G.GenerateSpacesResponse,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  REG({
+    method: 'patch',
+    path: '/properties/{propertyId}/parking/spaces/{unitId}',
+    operationId: 'updateParkingSpace',
+    summary: 'Lock, unlock, edit attributes or serving towers of a space',
+    requirements: ['PRK-01', 'PRK-02', 'PRK-03'],
+    params: G.UnitParams,
+    body: G.PatchSpaceBody,
+    response: G.ParkingSpaceSchema,
+    errors: [400, 403, 404, 409],
+  }),
+  REG({
+    method: 'put',
+    path: '/properties/{propertyId}/parking/entitlements',
+    operationId: 'setParkingEntitlements',
+    summary: 'Set parking entitlements per unit type and per flat',
+    requirements: ['PRK-04'],
+    params: G.RegistryParams,
+    body: G.EntitlementsBody,
+    response: G.EntitlementsResponse,
+    errors: [400, 403, 404],
+  }),
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/parking/allotments',
+    operationId: 'listParkingAllotments',
+    summary: 'List parking allotments',
+    requirements: ['PRK-05', 'PRK-08'],
+    params: G.RegistryParams,
+    query: G.ListAllotmentsQuery,
+    response: G.AllotmentsResponse,
+    errors: [400, 403, 404],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/parking/allotments',
+    operationId: 'createParkingAllotment',
+    summary: 'Allot one space to one flat (manual)',
+    requirements: ['PRK-05', 'BR-PRK-01', 'BR-PRK-03'],
+    params: G.RegistryParams,
+    body: G.CreateAllotmentBody,
+    response: G.AllotmentSchema,
+    status: 201,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/parking/allotments/swap',
+    operationId: 'swapParkingAllotments',
+    summary: 'Swap the flats of two allotments',
+    requirements: ['PRK-08', 'BR-PRK-03'],
+    params: G.RegistryParams,
+    body: G.SwapAllotmentsBody,
+    response: G.SwapAllotmentsResponse,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/parking/allotments/{allotmentId}/release',
+    operationId: 'releaseParkingAllotment',
+    summary: 'Release an allotment, or transfer the space to another flat',
+    requirements: ['PRK-08'],
+    params: G.AllotmentParams,
+    body: G.ReleaseAllotmentBody,
+    response: G.AllotmentSchema,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/parking/allotments/import',
+    operationId: 'importParkingAllotments',
+    summary: 'Import an offline allotment from CSV',
+    description:
+      'PRK-06. Request body is `text/csv` with columns spaceCode, flatCode. Rows that break BR-PRK-01 or BR-PRK-03 are reported with their line number.',
+    requirements: ['PRK-06', 'BR-PRK-01', 'BR-PRK-03', 'BR-PRK-09'],
+    params: G.RegistryParams,
+    query: G.ImportQuery,
+    body: z.string().max(2_000_000),
+    bodyType: 'text/csv',
+    response: G.ImportResultSchema,
+    errors: [400, 403, 404],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/parking/draws',
+    operationId: 'previewParkingDraw',
+    summary: 'Preview a system draw',
+    description: 'PRK-07. Stores the seed, rules and snapshot; nothing is allotted until confirmation.',
+    requirements: ['PRK-07', 'BR-PRK-02', 'BR-PRK-06'],
+    params: G.RegistryParams,
+    body: G.PreviewDrawBody,
+    response: G.DrawRunSchema,
+    status: 201,
+    errors: [400, 403, 404],
+  }),
+  REG({
+    method: 'get',
+    path: '/properties/{propertyId}/parking/draws/{runId}',
+    operationId: 'getParkingDraw',
+    summary: 'Read a draw run',
+    requirements: ['PRK-07', 'BR-PRK-06'],
+    params: G.DrawParams,
+    response: G.DrawRunSchema,
+    errors: [403, 404],
+  }),
+  REG({
+    method: 'post',
+    path: '/properties/{propertyId}/parking/draws/{runId}/confirm',
+    operationId: 'confirmParkingDraw',
+    summary: 'Confirm a previewed draw',
+    description:
+      'PRK-07 and BR-PRK-05: blocked while a tower is short of spaces; a confirmed draw is immutable (BR-PRK-07).',
+    requirements: ['PRK-07', 'BR-PRK-05', 'BR-PRK-07'],
+    params: G.DrawParams,
+    body: G.ConfirmDrawBody,
+    response: G.DrawRunSchema,
+    errors: [400, 403, 404, 409, 422],
+  }),
 ];
 
 const ERROR_TEXT: Record<number, string> = {
@@ -654,7 +984,7 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
     ]);
     const responses: Record<string, unknown> = {
       [r.status ?? 200]:
-        r.operationId === 'exportAuditLog'
+        r.operationId === 'exportAuditLog' || r.responseType === 'text/csv'
           ? { description: 'CSV export', content: { 'text/csv': { schema: r.response } } }
           : { description: r.summary, content: { 'application/json': { schema: r.response } } },
     };
@@ -669,13 +999,20 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       operationId: r.operationId,
       tags: [r.tag],
       summary: r.summary,
-      description: `Requirements: ${r.requirements.join(', ')}`,
+      description: [r.description, `Requirements: ${r.requirements.join(', ')}`].filter(Boolean).join('\n\n'),
       ...(r.auth ? { security: [{ bearerAuth: [] }] } : {}),
       request: {
         headers,
         ...(r.params ? { params: r.params } : {}),
         ...(r.query ? { query: r.query } : {}),
-        ...(r.body ? { body: { content: { 'application/json': { schema: r.body } }, required: true } } : {}),
+        ...(r.body
+          ? {
+              body: {
+                content: { [r.bodyType ?? 'application/json']: { schema: r.body } },
+                required: true,
+              },
+            }
+          : {}),
       },
       responses: responses as never,
     });

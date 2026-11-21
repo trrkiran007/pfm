@@ -2,6 +2,34 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## Unreleased — I2 property registry and parking (slice 1 of 2)
+
+### Added
+- Property registry context (PRP-01..14, PRK-01..08, PRK-10): structure levels (up to six, PRP-01,
+  PRP-09), floor nodes with sort index and labels (PRP-10), node kinds with basement defaults
+  (PRP-11), numbering patterns with skip lists and collision preview (PRP-12), area roll-up (PRP-13),
+  units and unit types with custom attributes and parent units (PRP-02, PRP-03, PRP-05, PRP-14),
+  search and filters (PRP-06), unit detail (PRP-07), CSV import with dry run and row-level report and
+  formula-safe template (PRP-04).
+- Parking: spaces with attributes and serving towers (PRK-01, PRK-02), assignable, locked and
+  allotted status (PRK-03), entitlements per unit type with per-flat override (PRK-04), manual
+  allotment (PRK-05), CSV allotment import validated like the draw (PRK-06), system draw with seeded
+  reproducible result, shortfall blocking and immutable confirmation (PRK-07, BR-PRK-02..07), release,
+  transfer and swap with reason (PRK-08), spaces per basement level behind flag `prk.bulk_generation`
+  (PRK-10).
+- Database: one active allotment per space (BR-PRK-01), case-insensitive unit codes per property
+  (PRP-05), structure level CHECK at most six, RLS on every table, confirmed draws immutable by trigger.
+- Events: `property-registry.unit.created.v1`, `.unit.updated.v1`,
+  `property-registry.parking-allotment.changed.v1`, `property-registry.parking-draw.confirmed.v1`.
+- Published read-only queries: `getUnitFacts`, `getStructureAncestry`, `getParkingAllotments`,
+  `countUnits` (ORG-06 usage), `unitsExist`.
+- API: 27 endpoints of the Structure, Units and Parking groups under `/api/v1/properties/{propertyId}`;
+  CSV request bodies are `text/csv` (2 MB).
+
+### Not in this slice
+- Residency (MEM-01..09, join requests, `/me/units`), CSV import of structure nodes (PRP-04 partial),
+  visitor parking (PRK-12), overflow to a neighbouring tower (PRK-11), web screens.
+
 ## v0.1.0-i1 — I1 Tenancy, Identity & Access, Audit (2026-11-22)
 
 ### Added
