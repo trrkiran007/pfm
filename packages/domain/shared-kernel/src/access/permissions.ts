@@ -1,0 +1,209 @@
+import type { TenantRole } from './roles';
+
+/**
+ * Permission matrix (BRD section 4, MVP). C = create, R = read, U = update, D = delete/cancel.
+ * Qualifiers narrow a grant and are enforced by the owning use case:
+ *  - own:                only records linked to the user's units or memberships
+ *  - below_own_level:    only staff roles ranked below the actor's (RoleRank)
+ *  - cash_within_limit:  front-desk cash entries within the property limit (BR-PAY-07)
+ *  - finance_events_only / bookings_only: read subset
+ *  - own_profile:        the consumer's own member profile
+ */
+export const Resources = [
+  'tenant.settings',
+  'property',
+  'staff',
+  'structure',
+  'member',
+  'amenity',
+  'booking',
+  'fee_plan',
+  'invoice',
+  'payment',
+  'payment.reversal',
+  'receipt',
+  'announcement',
+  'report',
+  'audit',
+] as const;
+export type Resource = (typeof Resources)[number];
+
+export type Action = 'create' | 'read' | 'update' | 'delete' | 'approve' | 'request';
+export type Permission = `${Resource}:${Action}`;
+export type Qualifier =
+  'own' | 'below_own_level' | 'cash_within_limit' | 'finance_events_only' | 'bookings_only' | 'own_profile';
+
+/** Platform-level permissions held only by PLATFORM_ADMIN (no tenant data, ADR-0012). */
+export const PlatformPermissions = [
+  'platform.tenant:create',
+  'platform.tenant:read',
+  'platform.tenant:update',
+  'platform.plan:read',
+  'platform.template:read',
+  'platform.feature_flag:read',
+  'platform.feature_flag:update',
+  'platform.health:read',
+] as const;
+export type PlatformPermission = (typeof PlatformPermissions)[number];
+
+type Cell = string; // e.g. 'CRUD', 'RU', 'R own', 'C cash_within_limit', '' (none)
+type Row = Readonly<Record<TenantRole, Cell>>;
+
+const LETTER: Record<string, Action> = { C: 'create', R: 'read', U: 'update', D: 'delete' };
+
+// Columns: TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER.
+const MATRIX: Readonly<Record<Resource, Row>> = {
+  'tenant.settings': {
+    TENANT_ADMIN: 'RU',
+    PROPERTY_MANAGER: 'R',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: '',
+    AUDITOR: '',
+    CONSUMER: '',
+  },
+  property: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'RU',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
+    CONSUMER: 'R own',
+  },
+  staff: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'CRU below_own_level',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: '',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  },
+  structure: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'CRUD',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
+    CONSUMER: 'R own',
+  },
+  member: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'CRUD',
+    ACCOUNTANT: 'RU',
+    FRONT_DESK: 'CRU',
+    AUDITOR: 'R',
+    CONSUMER: 'RU own_profile',
+  },
+  amenity: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'CRUD',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
+    CONSUMER: 'R',
+  },
+  booking: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'CRUD',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'CRUD',
+    AUDITOR: 'R',
+    CONSUMER: 'CRD own',
+  },
+  fee_plan: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'CRUD',
+    ACCOUNTANT: 'CRUD',
+    FRONT_DESK: '',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  },
+  invoice: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'CRU',
+    ACCOUNTANT: 'CRUD',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
+    CONSUMER: 'R own',
+  },
+  payment: {
+    TENANT_ADMIN: 'CRU',
+    PROPERTY_MANAGER: 'CRU',
+    ACCOUNTANT: 'CRU',
+    FRONT_DESK: 'C cash_within_limit',
+    AUDITOR: 'R',
+    CONSUMER: 'CR own',
+  },
+  'payment.reversal': {
+    TENANT_ADMIN: 'CRU',
+    PROPERTY_MANAGER: 'approve',
+    ACCOUNTANT: 'request',
+    FRONT_DESK: '',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  },
+  receipt: {
+    TENANT_ADMIN: 'R',
+    PROPERTY_MANAGER: 'R',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
+    CONSUMER: 'R own',
+  },
+  announcement: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'CRUD',
+    ACCOUNTANT: 'CR',
+    FRONT_DESK: 'CR',
+    AUDITOR: 'R',
+    CONSUMER: 'R',
+  },
+  report: {
+    TENANT_ADMIN: 'R',
+    PROPERTY_MANAGER: 'R',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R bookings_only',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  },
+  audit: {
+    TENANT_ADMIN: 'R',
+    PROPERTY_MANAGER: 'R',
+    ACCOUNTANT: 'R finance_events_only',
+    FRONT_DESK: '',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  },
+};
+
+export interface PermissionGrant {
+  readonly permission: Permission;
+  readonly qualifier: Qualifier | null;
+}
+
+function parseCell(resource: Resource, cell: Cell): PermissionGrant[] {
+  const [letters = '', qualifier] = cell.trim().split(/\s+/, 2);
+  if (!letters) return [];
+  const q = (qualifier ?? null) as Qualifier | null;
+  if (letters === 'approve' || letters === 'request') return [{ permission: `${resource}:${letters}`, qualifier: q }];
+  return [...letters].map((ch) => {
+    const action = LETTER[ch];
+    if (!action) throw new Error(`bad matrix cell ${resource}: ${cell}`);
+    return { permission: `${resource}:${action}` as Permission, qualifier: q };
+  });
+}
+
+const BY_ROLE: ReadonlyMap<TenantRole, readonly PermissionGrant[]> = new Map(
+  (['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'] as const).map((role) => [
+    role,
+    Object.freeze((Object.keys(MATRIX) as Resource[]).flatMap((res) => parseCell(res, MATRIX[res][role]))),
+  ]),
+);
+
+/** Every permission (with qualifier) a tenant role carries. */
+export function permissionsOf(role: TenantRole): readonly PermissionGrant[] {
+  return BY_ROLE.get(role) ?? [];
+}
+
+export function roleHasPermission(role: TenantRole, permission: Permission): PermissionGrant | undefined {
+  return permissionsOf(role).find((g) => g.permission === permission);
+}

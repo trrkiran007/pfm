@@ -15,6 +15,13 @@ export const UuidSchema = z
   .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/, 'must be a lower-case UUID')
   .openapi({ format: 'uuid', example: '0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f' });
 
+/** H-2: every id the API accepts is a UUID v7 (ADR-0004, ADR-0008). */
+export const UUID_V7_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+export const UuidV7Schema = z
+  .string()
+  .regex(UUID_V7_RE, 'must be a lower-case UUID v7')
+  .openapi({ format: 'uuid', example: '0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f' });
+
 /** Money on the wire: integer minor units as a string (safe beyond 2^53) + ISO currency (section 11). */
 export const MoneySchema = z
   .object({

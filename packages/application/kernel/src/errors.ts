@@ -1,0 +1,53 @@
+import { domainError, type DomainError } from '@propsquare/shared-kernel';
+
+/** Stable application error codes (section 11). Presentation maps them to HTTP statuses. */
+export const AppErrorCodes = {
+  NOT_FOUND: 'NOT_FOUND',
+  FORBIDDEN: 'FORBIDDEN',
+  UNAUTHENTICATED: 'UNAUTHENTICATED',
+  VALIDATION_FAILED: 'VALIDATION_FAILED',
+  CONFLICT: 'CONFLICT',
+  VERSION_CONFLICT: 'VERSION_CONFLICT',
+  INVALID_STATE: 'INVALID_STATE',
+  MODULE_DISABLED: 'MODULE_DISABLED',
+  FEATURE_DISABLED: 'FEATURE_DISABLED',
+  PLAN_LIMIT_REACHED: 'PLAN_LIMIT_REACHED',
+  PROPERTY_ARCHIVED: 'PROPERTY_ARCHIVED',
+  RATE_LIMITED: 'RATE_LIMITED',
+  OTP_INVALID: 'OTP_INVALID',
+  OTP_EXPIRED: 'OTP_EXPIRED',
+  OTP_ATTEMPTS_EXCEEDED: 'OTP_ATTEMPTS_EXCEEDED',
+  INVALID_CREDENTIALS: 'INVALID_CREDENTIALS',
+  ACCOUNT_LOCKED: 'ACCOUNT_LOCKED',
+  MFA_REQUIRED: 'MFA_REQUIRED',
+  UNVERIFIED_IDENTIFIER: 'UNVERIFIED_IDENTIFIER',
+  INVITATION_INVALID: 'INVITATION_INVALID',
+  SESSION_REVOKED: 'SESSION_REVOKED',
+} as const;
+export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
+
+export const appError = (
+  code: AppErrorCode,
+  message: string,
+  details?: ReadonlyArray<Record<string, unknown>>,
+): DomainError => domainError(code, message, details);
+
+/** HTTP status for each code; anything unlisted is a 422 business-rule violation. */
+export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
+  NOT_FOUND: 404,
+  FORBIDDEN: 403,
+  MODULE_DISABLED: 403,
+  FEATURE_DISABLED: 404,
+  UNAUTHENTICATED: 401,
+  SESSION_REVOKED: 401,
+  INVALID_CREDENTIALS: 401,
+  MFA_REQUIRED: 401,
+  VALIDATION_FAILED: 400,
+  CONFLICT: 409,
+  VERSION_CONFLICT: 409,
+  INVALID_STATE: 409,
+  RATE_LIMITED: 429,
+  OTP_ATTEMPTS_EXCEEDED: 429,
+  ACCOUNT_LOCKED: 423,
+};
+export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

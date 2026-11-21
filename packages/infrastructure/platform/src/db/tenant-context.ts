@@ -44,15 +44,40 @@ async function inTransaction<T>(
  */
 export function withTenantTransaction<T>(pool: Pool, ctx: TenantContext, fn: (tx: Tx) => Promise<T>): Promise<T> {
   if (!isUuid(ctx.tenantId)) throw new TenantContextError('tenantId must be a lower-case UUID');
-  if (ctx.propertyId != null && !isUuid(ctx.propertyId))
-    throw new TenantContextError('propertyId must be a lower-case UUID');
+  return withRequestTransaction(pool, { tenantId: ctx.tenantId, propertyId: ctx.propertyId ?? null }, fn);
+}
+
+/**
+ * Full request context for RLS (ADR-0004, ADR-0012):
+ * - tenantId / propertyId: tenant and property policies (null = unset, fails closed for tenant tables)
+ * - userId: lets a user read their own grants across tenants (identity.role_assignment)
+ * - scope 'platform': read-only platform console access; set ONLY after verifying a platform admin
+ */
+export interface RequestDbContext {
+  readonly tenantId: string | null;
+  readonly propertyId?: string | null;
+  readonly userId?: string | null;
+  readonly scope?: 'tenant' | 'platform';
+}
+
+export function withRequestTransaction<T>(pool: Pool, ctx: RequestDbContext, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  for (const [name, value] of [
+    ['tenantId', ctx.tenantId],
+    ['propertyId', ctx.propertyId],
+    ['userId', ctx.userId],
+  ] as const) {
+    if (value != null && !isUuid(value)) throw new TenantContextError(`${name} must be a lower-case UUID`);
+  }
+  if (ctx.scope !== undefined && ctx.scope !== 'tenant' && ctx.scope !== 'platform')
+    throw new TenantContextError('invalid scope');
   return inTransaction(
     pool,
     async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)", [
-        ctx.tenantId,
-        ctx.propertyId ?? '',
-      ]);
+      await client.query(
+        `SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true),
+                set_config('app.user_id', $3, true), set_config('app.scope', $4, true)`,
+        [ctx.tenantId ?? '', ctx.propertyId ?? '', ctx.userId ?? '', ctx.scope ?? 'tenant'],
+      );
     },
     fn,
   );

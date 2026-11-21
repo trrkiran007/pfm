@@ -8,6 +8,7 @@ import {
   pingDatabase,
   pingRedis,
   SystemClock,
+  waitForRedisReady,
 } from '@propsquare/platform';
 
 async function main(): Promise<void> {
@@ -30,6 +31,13 @@ async function main(): Promise<void> {
     applicationName: 'propsquare-api',
   });
   const redis = createRedis(env.REDIS_URL);
+  // H-5: give Redis a grace period before serving, so early readiness probes do not flap.
+  if (!(await waitForRedisReady(redis, env.REDIS_READY_TIMEOUT_MS))) {
+    logger.warn(
+      { timeoutMs: env.REDIS_READY_TIMEOUT_MS },
+      'redis not ready at startup; serving and reporting not_ready',
+    );
+  }
 
   const app = await createApp(
     {

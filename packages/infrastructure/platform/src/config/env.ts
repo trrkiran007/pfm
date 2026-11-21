@@ -25,6 +25,21 @@ export const EnvSchema = z.object({
     .url()
     .optional()
     .or(z.literal('').transform(() => undefined)),
+  REDIS_READY_TIMEOUT_MS: z.coerce.number().int().min(0).default(5_000),
+  /** Ed25519 PKCS8 PEM for access tokens (ADR-0013). Vault in staging/production. */
+  AUTH_JWT_PRIVATE_KEY: z.string().optional(),
+  AUTH_JWT_KEY_ID: z.string().default('dev-1'),
+  /** HMAC pepper for OTP codes and identifiers (ADR-0013). */
+  AUTH_OTP_PEPPER: z.string().min(16).optional(),
+  /** Base64 32-byte key-encryption key for audit PII (ADR-0014). */
+  AUDIT_KEK: z.string().optional(),
+  /** Base64 32-byte key for encrypting TOTP secrets at rest (IAM-08). */
+  MFA_SECRET_KEY: z.string().optional(),
+  S3_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().default('ap-south-1'),
+  S3_BUCKET: z.string().default('propsquare-local'),
+  S3_ACCESS_KEY_ID: z.string().optional(),
+  S3_SECRET_ACCESS_KEY: z.string().optional(),
   OUTBOX_RELAY_INTERVAL_MS: z.coerce.number().int().min(50).default(500),
   OUTBOX_RELAY_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(100),
   /** Comma-separated context schemas whose outbox the relay drains. Empty until I1 adds contexts. */

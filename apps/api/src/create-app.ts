@@ -32,7 +32,8 @@ export async function createApp(deps: AppDependencies, opts: { logger?: Logger }
   }
   app.use(clientVersionMiddleware(deps.info.minClientVersion));
 
-  app.setGlobalPrefix('api');
+  // Webhooks stay at the root (section 11) and are not versioned by the client's API version.
+  app.setGlobalPrefix('api', { exclude: ['webhooks/{*path}'] });
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   app.useGlobalFilters(
     new ErrorEnvelopeFilter((error, requestId) => opts.logger?.error({ err: error, requestId }, 'unhandled error')),

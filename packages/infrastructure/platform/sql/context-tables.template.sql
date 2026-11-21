@@ -19,6 +19,8 @@ CREATE TABLE __schema__.outbox_event (
   last_error    text
 );
 CREATE INDEX outbox_event_unpublished_idx ON __schema__.outbox_event (id) WHERE published_at IS NULL;
+-- H-1: the relay (ps_system) gets exactly what it needs, nothing else in this schema.
+GRANT SELECT, UPDATE ON __schema__.outbox_event TO ps_system;
 
 -- Consumer dedupe: insert in the same transaction as the consumer's effect.
 CREATE TABLE __schema__.inbox_event (
