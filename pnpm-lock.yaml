@@ -181,12 +181,24 @@ importers:
 
   apps/worker:
     dependencies:
+      '@propsquare/application-residency':
+        specifier: workspace:*
+        version: link:../../packages/application/residency
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@propsquare/infrastructure-audit':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/audit
+      '@propsquare/infrastructure-residency':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/residency
       '@propsquare/platform':
         specifier: workspace:*
         version: link:../../packages/infrastructure/platform
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../packages/domain/shared-kernel
       bullmq:
         specifier: ^5.53.0
         version: 5.81.5(supports-color@10.2.2)
@@ -194,6 +206,9 @@ importers:
       '@propsquare/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@testcontainers/postgresql':
+        specifier: ^11.14.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       tsx:
         specifier: ^4.20.0
         version: 4.23.15

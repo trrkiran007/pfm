@@ -1,9 +1,23 @@
 import { abort, appError, AppErrorCodes, type EventOutbox, type OutboxEvent } from '@propsquare/application-kernel';
-import type { ResidencyScope, ResidencyTx, ResidencyUnitOfWork } from '@propsquare/application-residency';
+import type {
+  JoinCodeTarget,
+  ResidencyScope,
+  ResidencyTx,
+  ResidencyUnitOfWork,
+} from '@propsquare/application-residency';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import { appendOutboxEvent, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
-import { DrizzleMemberRepository, DrizzleOccupancyRepository } from './repositories';
+import { sql } from 'drizzle-orm';
+import {
+  DrizzleFamilyInvitationRepository,
+  DrizzleInboxRepository,
+  DrizzleJoinCodeRepository,
+  DrizzleJoinRequestRepository,
+  DrizzleMemberRepository,
+  DrizzleOccupancyRepository,
+  DrizzlePropertySettingRepository,
+} from './repositories';
 
 export const RESIDENCY_SCHEMA = 'residency';
 
@@ -50,6 +64,11 @@ export class PgResidencyUnitOfWork implements ResidencyUnitOfWork {
           return await fn({
             members: new DrizzleMemberRepository(db, tenantId, dataPropertyId, actor),
             occupancies: new DrizzleOccupancyRepository(db, tenantId, dataPropertyId, actor),
+            joinCodes: new DrizzleJoinCodeRepository(db, tenantId, dataPropertyId),
+            joinRequests: new DrizzleJoinRequestRepository(db, tenantId, dataPropertyId, actor),
+            familyInvitations: new DrizzleFamilyInvitationRepository(db, tenantId, dataPropertyId, actor),
+            settings: new DrizzlePropertySettingRepository(db, tenantId, dataPropertyId),
+            inbox: new DrizzleInboxRepository(db),
             audit: new PgAuditRecorder(client, this.d),
             outbox: new SchemaOutbox(client, RESIDENCY_SCHEMA, this.d),
           });
@@ -65,5 +84,19 @@ export class PgResidencyUnitOfWork implements ResidencyUnitOfWork {
         }
       },
     );
+  }
+
+  /**
+   * IAM-04: resolves a submitted code through the SECURITY DEFINER lookup (migration 0014). The narrow lookup
+   * is the only global read, and it returns one row for one code. Runs without a tenant context.
+   */
+  resolveJoinCode(code: string, userId: string): Promise<JoinCodeTarget | null> {
+    return withRequestTransaction(this.d.pool, { tenantId: null, propertyId: null, userId }, async ({ db }) => {
+      const res = await db.execute(
+        sql`SELECT tenant_id, property_id, join_code_id FROM residency.resolve_join_code(${code})`,
+      );
+      const row = res.rows[0] as { tenant_id: string; property_id: string; join_code_id: string } | undefined;
+      return row ? { tenantId: row.tenant_id, propertyId: row.property_id, joinCodeId: row.join_code_id } : null;
+    });
   }
 }

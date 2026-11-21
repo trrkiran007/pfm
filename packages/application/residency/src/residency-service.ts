@@ -1,16 +1,4 @@
-import {
-  abortable,
-  activeTenant,
-  appError,
-  AppErrorCodes,
-  auditBy,
-  guard,
-  must,
-  notFoundLogged,
-  type Page,
-  type PageRequest,
-  type RequestMeta,
-} from '@propsquare/application-kernel';
+import { abortable, auditBy, type Page, type PageRequest, type RequestMeta } from '@propsquare/application-kernel';
 import {
   assertSinglePrimaryPerUnit,
   changePrimaryContact,
@@ -29,8 +17,8 @@ import {
   type OccupancyType,
   type RowIssue,
 } from '@propsquare/domain-residency';
+import { AppErrorCodes, must } from '@propsquare/application-kernel';
 import {
-  domainError,
   err,
   ok,
   parseCsv,
@@ -42,14 +30,16 @@ import {
 import { ResidencyEvents } from './events';
 import type { MemberFilter, OccupancyWithMember, ResidencyDeps, ResidencyTx, R } from './ports';
 import { residencyToday } from './dates';
-
-const versionConflict = () =>
-  appError(AppErrorCodes.VERSION_CONFLICT, 'The record was changed by someone else; reload and retry');
-const invalid = (field: string, message: string) =>
-  domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
-const notFound = () => domainError(AppErrorCodes.NOT_FOUND, 'Not found');
-const PLAN_LIMIT = (limit: number) =>
-  appError(AppErrorCodes.PLAN_LIMIT_REACHED, `The plan allows at most ${limit} members`, [{ limit }]);
+import { consumerAccess, notFoundFor, readIn, staffAccess, writeIn } from './context';
+import {
+  duplicateContact,
+  linkInvitedMemberTx,
+  memberCreatedEffects,
+  memberUpdatedAudit,
+  occupancyEffects,
+  type LinkInvitedMemberInput,
+} from './effects';
+import { invalid, notFound, planLimit, versionConflict } from './errors';
 
 export interface MemberImportOptions {
   readonly dryRun: boolean;
@@ -92,13 +82,6 @@ export interface MyUnit {
   readonly isPrimary: boolean;
   readonly startDate: string;
   readonly endDate: string | null;
-}
-
-export interface LinkInvitedMemberInput {
-  readonly tenantId: string;
-  readonly invitationId: string;
-  readonly userId: string;
-  readonly requestId: string;
 }
 
 /**
@@ -145,7 +128,7 @@ export class ResidencyService {
           await tx.members.lockPropertyForNumbers();
           if (limit !== null) {
             await tx.members.lockTenantForLimits();
-            if ((await tx.members.countForTenant()) + 1 > limit) return err(PLAN_LIMIT(limit));
+            if ((await tx.members.countForTenant()) + 1 > limit) return err(planLimit(limit));
           }
           const index = await tx.members.contactIndex();
           const mobile = input.mobile ? input.mobile.replace(/[\s-]/g, '') : null;
@@ -318,7 +301,7 @@ export class ResidencyService {
     const base = { dryRun: opts.dryRun, total, valid: finalRows.length, invitesSent: 0, inviteFailures: 0 };
     const sortedErrors = [...errors].sort((a, b) => a.line - b.line);
 
-    if (limit !== null && plan.existingCount + finalRows.length > limit) return err(PLAN_LIMIT(limit));
+    if (limit !== null && plan.existingCount + finalRows.length > limit) return err(planLimit(limit));
     if (opts.dryRun) return ok({ ...base, created: 0, errors: sortedErrors });
 
     const created = await abortable(() =>
@@ -623,66 +606,16 @@ export class ResidencyService {
    */
   async linkInvitedMember(input: LinkInvitedMemberInput): R<{ memberId: string } | null> {
     const scope = { tenantId: input.tenantId, propertyId: null, userId: input.userId, tenantWide: true };
-    const actor = { userId: input.userId } as Actor;
-    const meta = { requestId: input.requestId, ip: null, userAgent: null };
-    return abortable(() =>
-      this.d.uow.run(scope, async (tx) => {
-        const m = await tx.members.byInvitation(input.invitationId);
-        if (!m) return ok(null);
-        if (m.userId === input.userId) return ok({ memberId: m.id });
-        if (m.userId !== null)
-          return err(domainError(AppErrorCodes.CONFLICT, 'The member is already linked to another user'));
-        const next: Member = {
-          ...m,
-          userId: input.userId,
-          status: m.status === 'invited' ? 'active' : m.status,
-          version: m.version + 1,
-        };
-        if (!(await tx.members.update(next, m.version))) return err(versionConflict());
-        await tx.audit.record({
-          ...auditBy(actor, meta),
-          action: 'residency.member.linked',
-          entityType: 'member',
-          entityId: m.id,
-          tenantId: input.tenantId,
-          propertyId: m.propertyId,
-          before: { userId: null, status: m.status },
-          after: { userId: input.userId, status: next.status },
-        });
-        return ok({ memberId: m.id });
-      }),
-    );
+    return abortable(() => this.d.uow.run(scope, (tx) => linkInvitedMemberTx(tx, input)));
   }
 
   // ---------------- internals ----------------
 
-  private async memberCreatedEffects(tx: ResidencyTx, member: Member, actor: Actor, meta: RequestMeta): Promise<void> {
-    await tx.audit.record({
-      ...auditBy(actor, meta),
-      action: 'residency.member.created',
-      entityType: 'member',
-      entityId: member.id,
-      tenantId: member.tenantId,
-      propertyId: member.propertyId,
-      after: {
-        name: member.name,
-        mobile: member.mobile,
-        email: member.email,
-        memberNo: member.memberNo,
-        status: member.status,
-      },
-      pii: { subjectId: member.id, fields: ['name', 'mobile', 'email'] },
-    });
-    await tx.outbox.append({
-      type: ResidencyEvents.MemberCreated,
-      tenantId: member.tenantId,
-      propertyId: member.propertyId,
-      aggregateId: member.id,
-      payload: { memberNo: member.memberNo, status: member.status },
-    });
+  private memberCreatedEffects(tx: ResidencyTx, member: Member, actor: Actor, meta: RequestMeta): Promise<void> {
+    return memberCreatedEffects(tx, member, auditBy(actor, meta));
   }
 
-  private async memberUpdatedAudit(
+  private memberUpdatedAudit(
     tx: ResidencyTx,
     before: Member,
     after: Member,
@@ -690,75 +623,21 @@ export class ResidencyService {
     meta: RequestMeta,
     action: string,
   ): Promise<void> {
-    const pick = (m: Member) => ({
-      name: m.name,
-      mobile: m.mobile,
-      email: m.email,
-      preferredLanguage: m.preferredLanguage,
-      notificationPrefs: m.notificationPrefs,
-    });
-    await tx.audit.record({
-      ...auditBy(actor, meta),
-      action,
-      entityType: 'member',
-      entityId: after.id,
-      tenantId: after.tenantId,
-      propertyId: after.propertyId,
-      before: pick(before),
-      after: pick(after),
-      pii: { subjectId: after.id, fields: ['name', 'mobile', 'email'] },
-    });
+    return memberUpdatedAudit(tx, before, after, auditBy(actor, meta), action);
   }
 
-  private async occupancyEffects(
+  private occupancyEffects(
     tx: ResidencyTx,
     o: Occupancy,
     action: 'created' | 'ended' | 'changed',
     actor: Actor,
     meta: RequestMeta,
   ): Promise<void> {
-    await tx.audit.record({
-      ...auditBy(actor, meta),
-      action: `residency.occupancy.${action}`,
-      entityType: 'occupancy',
-      entityId: o.id,
-      tenantId: o.tenantId,
-      propertyId: o.propertyId,
-      after: {
-        unitId: o.unitId,
-        memberId: o.memberId,
-        type: o.type,
-        startDate: o.startDate,
-        endDate: o.endDate,
-        isPrimary: o.isPrimary,
-      },
-    });
-    await tx.outbox.append({
-      type: ResidencyEvents.OccupancyChanged,
-      tenantId: o.tenantId,
-      propertyId: o.propertyId,
-      aggregateId: o.id,
-      payload: {
-        action,
-        unitId: o.unitId,
-        memberId: o.memberId,
-        isPrimary: o.isPrimary,
-        startDate: o.startDate,
-        endDate: o.endDate,
-      },
-    });
+    return occupancyEffects(tx, o, action, auditBy(actor, meta));
   }
 
-  /** Email or mobile already held by another member of the property (MEM-01 uniqueness). */
-  private async duplicateContact(tx: ResidencyTx, before: Member, after: Member): Promise<DomainError | null> {
-    if (after.mobile === null && after.email === null)
-      return invalid('mobile', 'a mobile number or an email is required');
-    const index = await tx.members.contactIndex();
-    if (after.mobile !== null && after.mobile !== before.mobile && index.mobiles.includes(after.mobile))
-      return invalid('mobile', 'is already held by a member of this property');
-    if (after.email !== null && after.email !== before.email && index.emails.includes(after.email))
-      return invalid('email', 'is already held by a member of this property');
-    return null;
+  private duplicateContact(tx: ResidencyTx, before: Member, after: Member): Promise<DomainError | null> {
+    return duplicateContact(tx, before, after);
   }
 
   private async tenantCount(tx: ResidencyTx): Promise<number> {
@@ -773,8 +652,7 @@ export class ResidencyService {
     return live.find((m) => m.propertyId === actor.activePropertyId) ?? live[0] ?? null;
   }
 
-  /** Staff authorisation: property-scoped grant, property exists, ORG-04 module enabled. */
-  private async access(
+  private access(
     actor: Actor,
     propertyId: string,
     permission: Permission,
@@ -782,36 +660,15 @@ export class ResidencyService {
     entityType: string,
     entityId: string | null = null,
   ): R<string> {
-    const tid = activeTenant(actor);
-    if (!tid.ok) return tid;
-    const target = { tenantId: tid.value, propertyId, entityType, entityId };
-    const g = await guard(this.d.denials, actor, permission, target, meta);
-    if (!g.ok) return g;
-    // Qualified grants (CONSUMER `RU own_profile`) never reach staff member records.
-    if (!g.value.unrestricted)
-      return err(domainError(AppErrorCodes.FORBIDDEN, 'You do not have permission for this action', [{ permission }]));
-    if (!(await this.d.properties.find(tid.value, propertyId)))
-      return notFoundLogged(this.d.denials, actor, permission, target, meta);
-    if (!(await this.d.modules.isEnabled(tid.value, propertyId, 'members')))
-      return err(
-        domainError(AppErrorCodes.MODULE_DISABLED, 'The members module is not enabled for this property', [
-          { module: 'members' },
-        ]),
-      );
-    return ok(tid.value);
+    return staffAccess(this.d, actor, propertyId, permission, meta, entityType, entityId);
   }
 
-  /** Consumer authorisation: the user's own profile or own units in the active tenant (IAM-05, BR-ACC-02). */
-  private async meAccess(actor: Actor, permission: Permission, meta: RequestMeta): R<string> {
-    const tid = activeTenant(actor);
-    if (!tid.ok) return tid;
-    const g = await guard(this.d.denials, actor, permission, { tenantId: tid.value, entityType: 'member' }, meta);
-    if (!g.ok) return g;
-    return ok(tid.value);
+  private meAccess(actor: Actor, permission: Permission, meta: RequestMeta): R<string> {
+    return consumerAccess(this.d, actor, permission, meta);
   }
 
   private read<T>(tenantId: string, propertyId: string, actor: Actor, fn: (tx: ResidencyTx) => Promise<T>): Promise<T> {
-    return this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, fn);
+    return readIn(this.d, tenantId, propertyId, actor, fn);
   }
 
   private write<T>(
@@ -821,10 +678,10 @@ export class ResidencyService {
     fn: (tx: ResidencyTx) => Promise<Result<T, DomainError>>,
     tenantWide = false,
   ) {
-    return this.d.uow.run({ tenantId, propertyId, userId: actor.userId, tenantWide }, fn);
+    return writeIn(this.d, tenantId, propertyId, actor, fn, tenantWide);
   }
 
-  private async notFoundFor(
+  private notFoundFor(
     actor: Actor,
     permission: Permission,
     tenantId: string,
@@ -833,13 +690,7 @@ export class ResidencyService {
     entityId: string,
     meta: RequestMeta,
   ): R<never> {
-    return notFoundLogged(
-      this.d.denials,
-      actor,
-      permission,
-      { tenantId, propertyId, entityType, entityId: entityId || null },
-      meta,
-    );
+    return notFoundFor(this.d, actor, permission, tenantId, propertyId, entityType, entityId, meta);
   }
 }
 

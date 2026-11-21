@@ -44,3 +44,55 @@ export const unitOccupantView = (o: {
   startDate: o.startDate,
   endDate: o.endDate,
 });
+
+/** IAM-04 join code as staff see it (not a secret: a lookup value that staff rotate or disable). */
+export const joinCodeView = (c: { id: string; code: string; status: string; version: number }) => ({
+  id: c.id,
+  code: c.code,
+  status: c.status,
+  version: c.version,
+});
+
+/** IAM-04 join request; the requester's user id is not exposed. */
+export const joinRequestView = (r: {
+  id: string;
+  propertyId: string;
+  unitCode: string | null;
+  name: string;
+  mobile: string | null;
+  email: string | null;
+  status: string;
+  rejectionReason: string | null;
+  version: number;
+}) => ({
+  id: r.id,
+  propertyId: r.propertyId,
+  unitCode: r.unitCode,
+  name: r.name,
+  mobile: r.mobile,
+  email: r.email,
+  status: r.status,
+  rejectionReason: r.rejectionReason,
+  version: r.version,
+});
+
+/** MEM-07 family invitation. */
+export const familyInvitationView = (f: {
+  id: string;
+  propertyId: string;
+  unitId: string;
+  inviteeName: string;
+  inviteeMobile: string | null;
+  inviteeEmail: string | null;
+  status: string;
+  version: number;
+}) => ({
+  id: f.id,
+  propertyId: f.propertyId,
+  unitId: f.unitId,
+  inviteeName: f.inviteeName,
+  inviteeMobile: f.inviteeMobile,
+  inviteeEmail: f.inviteeEmail,
+  status: f.status,
+  version: f.version,
+});

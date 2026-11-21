@@ -10,10 +10,20 @@ import {
   recordDeadLetter,
   redisConnectionFromUrl,
   startOutboxRelay,
+  SystemClock,
   UuidV7Generator,
 } from '@propsquare/platform';
+import { parseKek } from '@propsquare/infrastructure-audit';
 import { Worker } from 'bullmq';
-import { EventDispatcher } from './dispatcher';
+import { buildDispatcher } from './composition/build';
+
+/** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
+const DEV_KEK = Buffer.alloc(32, 7);
+function auditKek(configured: string | undefined, nodeEnv: string): Buffer {
+  if (configured) return parseKek(configured);
+  if (nodeEnv === 'development' || nodeEnv === 'test') return DEV_KEK;
+  throw new Error('AUDIT_KEK must be configured outside development/test');
+}
 
 async function main(): Promise<void> {
   const env = loadEnv();
@@ -48,7 +58,18 @@ async function main(): Promise<void> {
     },
   });
 
-  const dispatcher = new EventDispatcher();
+  // Consumers run as the runtime role (RLS enforced), not as the relay's cross-tenant role (ADR-0004).
+  const appPool = createPool({
+    connectionString: env.DATABASE_URL,
+    max: env.DATABASE_POOL_MAX,
+    applicationName: 'propsquare-worker',
+  });
+  const dispatcher = buildDispatcher({
+    pool: appPool,
+    kek: auditKek(env.AUDIT_KEK, env.NODE_ENV),
+    ids: new UuidV7Generator(),
+    clock: new SystemClock(),
+  });
   const worker = new Worker<EventEnvelope>(
     DOMAIN_EVENTS_QUEUE,
     async (job) => {
@@ -104,6 +125,7 @@ async function main(): Promise<void> {
     await stopRelay();
     await Promise.allSettled([worker.close(), publisher.close()]);
     await systemPool.end();
+    await appPool.end();
     await stopTelemetry();
     process.exit(0);
   };

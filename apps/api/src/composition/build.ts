@@ -24,9 +24,14 @@ import {
 import { FakeUploadSigner, PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
 import { createPool, SystemClock, UuidV7Generator, type Env, type Logger, type Pool } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
-import { createPublicKey, randomInt } from 'node:crypto';
+import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
 import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
-import { createResidencyQueries, ResidencyService } from '@propsquare/application-residency';
+import {
+  createResidencyQueries,
+  RegistrationService,
+  ResidencyService,
+  type ResidencyDeps,
+} from '@propsquare/application-residency';
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import type { AppServices } from './tokens';
@@ -185,7 +190,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
 
   const residencyUow = new PgResidencyUnitOfWork({ pool, ...auditDeps });
   const residencyQueries = createResidencyQueries(residencyUow, clock);
-  const residency = new ResidencyService({
+  const residencyDeps: ResidencyDeps = {
     uow: residencyUow,
     denials,
     ids,
@@ -205,7 +210,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
         (await registryQueries.getUnitFacts(t, p, ids2)).map((u) => ({ id: u.id, code: u.code })),
     },
     consumers: { inviteConsumer: (i) => access.inviteConsumer(i) },
-  });
+    grants: { grantConsumer: (i) => access.grantConsumer(i) },
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    random: { bytes: (n) => new Uint8Array(randomBytes(n)) },
+  };
+  const residency = new ResidencyService(residencyDeps);
+  const registration = new RegistrationService(residencyDeps);
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
@@ -222,6 +232,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       registryQueries,
       residency,
       residencyQueries,
+      registration,
     },
     pool,
     otpSender,

@@ -148,3 +148,143 @@ export const MyUnitSchema = z
   })
   .openapi('MyUnit');
 export const MyUnitsResponse = z.object({ items: z.array(MyUnitSchema) }).openapi('MyUnits');
+
+// ---------------- Self-registration: join codes and join requests (IAM-04, OQ-23) ----------------
+
+export const JoinCodeStatusSchema = z.enum(['active', 'disabled']).openapi('JoinCodeStatus');
+
+export const JoinCodeSchema = z
+  .object({
+    id: UuidV7Schema,
+    code: z.string().openapi({ example: 'K7QH2M9PXD4T' }),
+    status: JoinCodeStatusSchema,
+    version: z.number().int(),
+  })
+  .openapi('JoinCode', {
+    description:
+      'IAM-04: the property join code. It is a lookup value for self-registration, not a secret; rotating it stops the previous code.',
+  });
+
+export const JoinCodeDisableBody = z.object({ version: VersionSchema }).openapi('JoinCodeDisable');
+
+export const JoinRequestStatusSchema = z.enum(['pending', 'approved', 'rejected']).openapi('JoinRequestStatus');
+
+export const JoinRequestSchema = z
+  .object({
+    id: UuidV7Schema,
+    propertyId: UuidV7Schema,
+    unitCode: z.string().nullable(),
+    name: z.string(),
+    mobile: E164Schema.nullable(),
+    email: EmailSchema.nullable(),
+    status: JoinRequestStatusSchema,
+    rejectionReason: z.string().nullable(),
+    version: z.number().int(),
+  })
+  .openapi('JoinRequest');
+export const JoinRequestsResponse = paginated('JoinRequests', JoinRequestSchema);
+
+export const JoinRequestsQuery = ListParamsSchema.omit({ include: true, fields: true }).extend({
+  status: JoinRequestStatusSchema.optional(),
+});
+
+export const CreateJoinRequestBody = z
+  .object({
+    code: z.string().min(10).max(32).openapi({ description: 'IAM-04: the property join code (case-insensitive).' }),
+    unitCode: z
+      .string()
+      .min(1)
+      .max(40)
+      .optional()
+      .openapi({ description: 'The unit the requester claims; optional, staff link it on approval.' }),
+    name: z.string().min(1).max(120),
+    mobile: E164Schema.nullable().optional(),
+    email: EmailSchema.nullable().optional(),
+  })
+  .openapi('CreateJoinRequest', {
+    description:
+      'Signed-in user; no tenant context is needed. An unknown or disabled code answers a uniform 404 NOT_FOUND. At most five requests per user per property per hour.',
+  });
+
+export const JoinRequestParams = RegistryParams.extend({ requestId: UuidV7Schema });
+
+export const ApproveJoinRequestBody = z
+  .object({
+    version: VersionSchema,
+    occupancyType: z
+      .enum(['owner', 'tenant_occupant', 'lessee'])
+      .default('owner')
+      .openapi({ description: 'Occupancy created when the request names a unit.' }),
+    startDate: IsoDateSchema.optional().openapi({ description: 'Defaults to the property date today.' }),
+  })
+  .openapi('ApproveJoinRequest', {
+    description:
+      'Creates the member linked to the requester, grants the CONSUMER role in the property and, when the request names a unit, the occupancy (primary when the unit has no primary on the start date).',
+  });
+
+export const RejectJoinRequestBody = z
+  .object({ version: VersionSchema, reason: z.string().min(1).max(500) })
+  .openapi('RejectJoinRequest');
+
+export const JoinApprovalResponse = z
+  .object({
+    joinRequest: JoinRequestSchema,
+    memberId: UuidV7Schema,
+    occupancyId: UuidV7Schema.nullable(),
+  })
+  .openapi('JoinApproval');
+
+// ---------------- Family invitations (MEM-07) and residency settings ----------------
+
+export const FamilyInvitationStatusSchema = z
+  .enum(['pending', 'approved', 'rejected'])
+  .openapi('FamilyInvitationStatus');
+
+export const FamilyInvitationSchema = z
+  .object({
+    id: UuidV7Schema,
+    propertyId: UuidV7Schema,
+    unitId: UuidV7Schema,
+    inviteeName: z.string(),
+    inviteeMobile: E164Schema.nullable(),
+    inviteeEmail: EmailSchema.nullable(),
+    status: FamilyInvitationStatusSchema,
+    version: z.number().int(),
+  })
+  .openapi('FamilyInvitation');
+export const FamilyInvitationsResponse = paginated('FamilyInvitations', FamilyInvitationSchema);
+
+export const FamilyInvitationsQuery = ListParamsSchema.omit({ include: true, fields: true }).extend({
+  status: FamilyInvitationStatusSchema.optional(),
+});
+
+export const CreateFamilyInvitationBody = z
+  .object({
+    name: z.string().min(1).max(120),
+    mobile: E164Schema.nullable().optional(),
+    email: EmailSchema.nullable().optional(),
+  })
+  .openapi('CreateFamilyInvitation', {
+    description:
+      'MEM-07: only the unit’s current primary occupant. Flag mem.family_invites; approval follows the property setting.',
+  });
+
+export const FamilyInvitationParams = RegistryParams.extend({ invitationId: UuidV7Schema });
+export const MyUnitParams = z.object({ unitId: UuidV7Schema });
+
+export const DecideFamilyInvitationBody = z.object({ version: VersionSchema }).openapi('DecideFamilyInvitation');
+
+export const FamilyApprovalResponse = z
+  .object({
+    invitation: FamilyInvitationSchema,
+    memberId: UuidV7Schema.nullable(),
+    occupancyId: UuidV7Schema.nullable(),
+  })
+  .openapi('FamilyApproval');
+
+export const ResidencySettingsSchema = z
+  .object({ familyInvitesRequireApproval: z.boolean() })
+  .openapi('ResidencySettings', {
+    description: 'MEM-07: property setting family_invites_require_approval (default true).',
+  });
+export const PatchResidencySettingsBody = ResidencySettingsSchema.openapi('PatchResidencySettings');

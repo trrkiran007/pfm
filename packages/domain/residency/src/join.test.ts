@@ -69,6 +69,17 @@ describe('IAM-04 join requests', () => {
     expect(createJoinRequest({ ...scope, id: id(20) }, { ...input, name: '' }).ok).toBe(false);
   });
 
+  it('IAM-04: a request may name no unit; a unit that is given must not be blank', () => {
+    const none = createJoinRequest({ ...scope, id: id(20) }, { ...input, unitCode: null });
+    expect(none.ok && none.value.unitCode).toBe(null);
+    const omitted = createJoinRequest({ ...scope, id: id(20) }, { ...input, unitCode: undefined });
+    expect(omitted.ok && omitted.value.unitCode).toBe(null);
+    expect(createJoinRequest({ ...scope, id: id(20) }, { ...input, unitCode: ' A-101 ' })).toMatchObject({
+      ok: true,
+      value: { unitCode: 'A-101' },
+    });
+  });
+
   it('IAM-04: a new request is pending and must have a contact channel', () => {
     const r = createJoinRequest({ ...scope, id: id(20) }, input);
     expect(r.ok && r.value.status).toBe('pending');

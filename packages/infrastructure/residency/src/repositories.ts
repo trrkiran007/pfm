@@ -1,11 +1,18 @@
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
+  FamilyInvitationFilter,
+  FamilyInvitationRepository,
+  InboxRepository,
+  JoinCodeRepository,
+  JoinRequestFilter,
+  JoinRequestRepository,
   MemberFilter,
   MemberRepository,
   OccupancyRepository,
   OccupancyWithMember,
+  PropertySettingRepository,
 } from '@propsquare/application-residency';
-import type { Member, Occupancy } from '@propsquare/domain-residency';
+import type { FamilyInvitation, JoinCode, JoinRequest, Member, Occupancy } from '@propsquare/domain-residency';
 import { and, asc, desc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
@@ -348,5 +355,305 @@ export class DrizzleOccupancyRepository implements OccupancyRepository {
       .where(and(eq(s.occupancy.memberId, memberId), this.scope()))
       .orderBy(asc(s.occupancy.startDate));
     return rows.map(toOccupancy);
+  }
+}
+
+const toJoinCode = (r: typeof s.joinCode.$inferSelect): JoinCode => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  propertyId: r.propertyId,
+  code: r.code,
+  status: r.status as JoinCode['status'],
+  version: r.version,
+});
+
+const toJoinRequest = (r: typeof s.joinRequest.$inferSelect): JoinRequest => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  propertyId: r.propertyId,
+  userId: r.userId,
+  joinCodeId: r.joinCodeId,
+  unitCode: r.unitCode,
+  name: r.name,
+  mobile: r.mobile,
+  email: r.email,
+  status: r.status as JoinRequest['status'],
+  rejectionReason: r.rejectionReason,
+  version: r.version,
+});
+
+const toFamilyInvitation = (r: typeof s.familyInvitation.$inferSelect): FamilyInvitation => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  propertyId: r.propertyId,
+  unitId: r.unitId,
+  invitedByMemberId: r.invitedByMemberId,
+  inviteeName: r.inviteeName,
+  inviteeMobile: r.inviteeMobile,
+  inviteeEmail: r.inviteeEmail,
+  status: r.status as FamilyInvitation['status'],
+  version: r.version,
+});
+
+/** Join code of the property (IAM-04): one row per property; the lookup row follows it by trigger (0011). */
+export class DrizzleJoinCodeRepository implements JoinCodeRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string | null,
+  ) {}
+
+  private scope(): SQL | undefined {
+    return this.propertyId ? eq(s.joinCode.propertyId, this.propertyId) : undefined;
+  }
+
+  async forProperty(): Promise<JoinCode | null> {
+    const [r] = await this.db.select().from(s.joinCode).where(this.scope()).limit(1);
+    return r ? toJoinCode(r) : null;
+  }
+
+  async insert(c: JoinCode): Promise<void> {
+    await this.db.insert(s.joinCode).values({
+      id: c.id,
+      tenantId: this.tenantId,
+      propertyId: c.propertyId,
+      code: c.code,
+      status: c.status,
+      version: c.version,
+    });
+  }
+
+  async update(c: JoinCode, expectedVersion: number): Promise<boolean> {
+    const rows = await this.db
+      .update(s.joinCode)
+      .set({ code: c.code, status: c.status, version: c.version, updatedAt: new Date() })
+      .where(and(eq(s.joinCode.id, c.id), eq(s.joinCode.version, expectedVersion), this.scope()))
+      .returning({ id: s.joinCode.id });
+    return rows.length === 1;
+  }
+}
+
+/** Join requests (IAM-04): decisions lock the row; pagination is by id, which is time-ordered (UUID v7). */
+export class DrizzleJoinRequestRepository implements JoinRequestRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string | null,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  private scope(): SQL | undefined {
+    return this.propertyId ? eq(s.joinRequest.propertyId, this.propertyId) : undefined;
+  }
+
+  async get(id: string): Promise<JoinRequest | null> {
+    const [r] = await this.db
+      .select()
+      .from(s.joinRequest)
+      .where(and(eq(s.joinRequest.id, id), this.scope()));
+    return r ? toJoinRequest(r) : null;
+  }
+
+  async getForUpdate(id: string): Promise<JoinRequest | null> {
+    const [r] = await this.db
+      .select()
+      .from(s.joinRequest)
+      .where(and(eq(s.joinRequest.id, id), this.scope()))
+      .for('update');
+    return r ? toJoinRequest(r) : null;
+  }
+
+  async pendingForUser(userId: string): Promise<JoinRequest | null> {
+    const [r] = await this.db
+      .select()
+      .from(s.joinRequest)
+      .where(and(eq(s.joinRequest.userId, userId), eq(s.joinRequest.status, 'pending'), this.scope()))
+      .limit(1);
+    return r ? toJoinRequest(r) : null;
+  }
+
+  async countSince(userId: string, since: Date): Promise<number> {
+    const [r] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.joinRequest)
+      .where(and(eq(s.joinRequest.userId, userId), gt(s.joinRequest.createdAt, since), this.scope()));
+    return r?.n ?? 0;
+  }
+
+  async list(filter: JoinRequestFilter, page: PageRequest): Promise<Page<JoinRequest>> {
+    const limit = clampLimit(page.limit);
+    const c = decodeCursor(page.cursor, 1);
+    const conds: SQL[] = [];
+    const scope = this.scope();
+    if (scope) conds.push(scope);
+    if (filter.status) conds.push(eq(s.joinRequest.status, filter.status));
+    if (c) conds.push(gt(s.joinRequest.id, c[0] as string));
+    const rows = await this.db
+      .select()
+      .from(s.joinRequest)
+      .where(conds.length ? and(...conds) : undefined)
+      .orderBy(asc(s.joinRequest.id))
+      .limit(limit + 1);
+    const items = rows.slice(0, limit).map(toJoinRequest);
+    const last = rows[Math.min(rows.length, limit) - 1];
+    return { items, nextCursor: rows.length > limit && last ? encodeCursor([last.id]) : null };
+  }
+
+  async insert(r: JoinRequest): Promise<void> {
+    await this.db.insert(s.joinRequest).values({
+      id: r.id,
+      tenantId: this.tenantId,
+      propertyId: r.propertyId,
+      userId: r.userId,
+      joinCodeId: r.joinCodeId,
+      unitCode: r.unitCode,
+      name: r.name,
+      mobile: r.mobile,
+      email: r.email,
+      status: r.status,
+      rejectionReason: r.rejectionReason,
+      version: r.version,
+    });
+  }
+
+  async update(r: JoinRequest, expectedVersion: number): Promise<boolean> {
+    const rows = await this.db
+      .update(s.joinRequest)
+      .set({
+        status: r.status,
+        rejectionReason: r.rejectionReason,
+        decidedBy: this.actorUserId,
+        version: r.version,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(s.joinRequest.id, r.id), eq(s.joinRequest.version, expectedVersion), this.scope()))
+      .returning({ id: s.joinRequest.id });
+    return rows.length === 1;
+  }
+}
+
+/** Family invitations (MEM-07). */
+export class DrizzleFamilyInvitationRepository implements FamilyInvitationRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string | null,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  private scope(): SQL | undefined {
+    return this.propertyId ? eq(s.familyInvitation.propertyId, this.propertyId) : undefined;
+  }
+
+  async get(id: string): Promise<FamilyInvitation | null> {
+    const [r] = await this.db
+      .select()
+      .from(s.familyInvitation)
+      .where(and(eq(s.familyInvitation.id, id), this.scope()));
+    return r ? toFamilyInvitation(r) : null;
+  }
+
+  async getForUpdate(id: string): Promise<FamilyInvitation | null> {
+    const [r] = await this.db
+      .select()
+      .from(s.familyInvitation)
+      .where(and(eq(s.familyInvitation.id, id), this.scope()))
+      .for('update');
+    return r ? toFamilyInvitation(r) : null;
+  }
+
+  async list(filter: FamilyInvitationFilter, page: PageRequest): Promise<Page<FamilyInvitation>> {
+    const limit = clampLimit(page.limit);
+    const c = decodeCursor(page.cursor, 1);
+    const conds: SQL[] = [];
+    const scope = this.scope();
+    if (scope) conds.push(scope);
+    if (filter.status) conds.push(eq(s.familyInvitation.status, filter.status));
+    if (c) conds.push(gt(s.familyInvitation.id, c[0] as string));
+    const rows = await this.db
+      .select()
+      .from(s.familyInvitation)
+      .where(conds.length ? and(...conds) : undefined)
+      .orderBy(asc(s.familyInvitation.id))
+      .limit(limit + 1);
+    const items = rows.slice(0, limit).map(toFamilyInvitation);
+    const last = rows[Math.min(rows.length, limit) - 1];
+    return { items, nextCursor: rows.length > limit && last ? encodeCursor([last.id]) : null };
+  }
+
+  async insert(f: FamilyInvitation): Promise<void> {
+    await this.db.insert(s.familyInvitation).values({
+      id: f.id,
+      tenantId: this.tenantId,
+      propertyId: f.propertyId,
+      unitId: f.unitId,
+      invitedByMemberId: f.invitedByMemberId,
+      inviteeName: f.inviteeName,
+      inviteeMobile: f.inviteeMobile,
+      inviteeEmail: f.inviteeEmail,
+      status: f.status,
+      version: f.version,
+    });
+  }
+
+  async update(f: FamilyInvitation, expectedVersion: number): Promise<boolean> {
+    const rows = await this.db
+      .update(s.familyInvitation)
+      .set({ status: f.status, version: f.version, decidedBy: this.actorUserId, updatedAt: new Date() })
+      .where(and(eq(s.familyInvitation.id, f.id), eq(s.familyInvitation.version, expectedVersion), this.scope()))
+      .returning({ id: s.familyInvitation.id });
+    return rows.length === 1;
+  }
+}
+
+/** MEM-07 property settings (`residency.property_setting`, one row per property and key). */
+export class DrizzlePropertySettingRepository implements PropertySettingRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string | null,
+  ) {}
+
+  async getBoolean(key: 'family_invites_require_approval'): Promise<boolean | null> {
+    if (!this.propertyId) return null;
+    const [r] = await this.db
+      .select({ value: s.propertySetting.value })
+      .from(s.propertySetting)
+      .where(and(eq(s.propertySetting.propertyId, this.propertyId), eq(s.propertySetting.key, key)));
+    return typeof r?.value === 'boolean' ? r.value : null;
+  }
+
+  async setBoolean(key: 'family_invites_require_approval', value: boolean, updatedByUserId: string): Promise<void> {
+    if (!this.propertyId) return;
+    await this.db
+      .insert(s.propertySetting)
+      .values({
+        tenantId: this.tenantId,
+        propertyId: this.propertyId,
+        key,
+        value,
+        updatedBy: updatedByUserId,
+      })
+      .onConflictDoUpdate({
+        target: [s.propertySetting.propertyId, s.propertySetting.key],
+        set: { value, updatedBy: updatedByUserId, updatedAt: new Date() },
+      });
+  }
+}
+
+/** Inbox of the residency consumers (ADR-0006). The primary key (consumer, event) makes a redelivery a no-op. */
+export class DrizzleInboxRepository implements InboxRepository {
+  constructor(private readonly db: Db) {}
+
+  async seen(consumer: string, eventId: string): Promise<boolean> {
+    const [r] = await this.db
+      .select({ eventId: s.inboxEvent.eventId })
+      .from(s.inboxEvent)
+      .where(and(eq(s.inboxEvent.consumer, consumer), eq(s.inboxEvent.eventId, eventId)));
+    return r !== undefined;
+  }
+
+  async record(consumer: string, eventId: string, tenantId: string): Promise<void> {
+    await this.db.insert(s.inboxEvent).values({ consumer, eventId, tenantId });
   }
 }

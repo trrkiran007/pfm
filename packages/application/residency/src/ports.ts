@@ -1,5 +1,12 @@
 import type { AccessDenialLog, AuditRecorder, EventOutbox, Page, PageRequest } from '@propsquare/application-kernel';
-import type { Member, MemberStatus, Occupancy } from '@propsquare/domain-residency';
+import type {
+  FamilyInvitation,
+  JoinCode,
+  JoinRequest,
+  Member,
+  MemberStatus,
+  Occupancy,
+} from '@propsquare/domain-residency';
 import type { Clock, DomainError, IdGenerator, Result } from '@propsquare/shared-kernel';
 
 /**
@@ -37,6 +44,27 @@ export interface UnitDirectory {
   unitRefs(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]>;
 }
 
+/** Identity published command: CONSUMER role in one property for an approved join request (IAM-04). */
+export interface ConsumerGranter {
+  grantConsumer(input: {
+    tenantId: string;
+    propertyId: string;
+    userId: string;
+    grantedByUserId: string;
+    requestId: string;
+  }): Promise<Result<{ created: boolean }, DomainError>>;
+}
+
+/** Tenant feature flags from tenancy (ADR-0010): `mem.family_invites` gates MEM-07. */
+export interface FeatureFlagReader {
+  isEnabled(tenantId: string, key: 'mem.family_invites'): Promise<boolean>;
+}
+
+/** Caller-supplied randomness for join codes (the domain never draws random numbers). */
+export interface RandomBytes {
+  bytes(n: number): Uint8Array;
+}
+
 /** Identity published command used to invite a consumer (IAM-04, MEM-05 invite option). */
 export interface ConsumerInviter {
   inviteConsumer(input: {
@@ -47,6 +75,57 @@ export interface ConsumerInviter {
     invitedByUserId: string;
     requestId: string;
   }): Promise<Result<{ invitationId: string }, DomainError>>;
+}
+
+export interface JoinCodeRepository {
+  /** The property's join code in any status, or null when none has been issued. */
+  forProperty(): Promise<JoinCode | null>;
+  insert(c: JoinCode): Promise<void>;
+  /** Optimistic update; false when the version is stale. */
+  update(c: JoinCode, expectedVersion: number): Promise<boolean>;
+}
+
+export interface JoinRequestFilter {
+  readonly status?: JoinRequest['status'];
+}
+
+export interface JoinRequestRepository {
+  get(id: string): Promise<JoinRequest | null>;
+  /** Same as `get`, locking the row until the transaction ends (decisions are serialised). */
+  getForUpdate(id: string): Promise<JoinRequest | null>;
+  /** The user's pending request in this property, if any (IAM-04: one pending per user per property). */
+  pendingForUser(userId: string): Promise<JoinRequest | null>;
+  /** Requests the user has made in this property since `since`, any status (rate limit). */
+  countSince(userId: string, since: Date): Promise<number>;
+  list(filter: JoinRequestFilter, page: PageRequest): Promise<Page<JoinRequest>>;
+  insert(r: JoinRequest): Promise<void>;
+  /** Optimistic update; false when the version is stale. */
+  update(r: JoinRequest, expectedVersion: number): Promise<boolean>;
+}
+
+export interface FamilyInvitationFilter {
+  readonly status?: FamilyInvitation['status'];
+}
+
+export interface FamilyInvitationRepository {
+  get(id: string): Promise<FamilyInvitation | null>;
+  getForUpdate(id: string): Promise<FamilyInvitation | null>;
+  list(filter: FamilyInvitationFilter, page: PageRequest): Promise<Page<FamilyInvitation>>;
+  insert(f: FamilyInvitation): Promise<void>;
+  /** Optimistic update; false when the version is stale. */
+  update(f: FamilyInvitation, expectedVersion: number): Promise<boolean>;
+}
+
+/** Property-scoped residency settings (`residency.property_setting`). */
+export interface PropertySettingRepository {
+  getBoolean(key: 'family_invites_require_approval'): Promise<boolean | null>;
+  setBoolean(key: 'family_invites_require_approval', value: boolean, updatedByUserId: string): Promise<void>;
+}
+
+/** Inbox of the residency consumers (ADR-0006): one row per (consumer, event). */
+export interface InboxRepository {
+  seen(consumer: string, eventId: string): Promise<boolean>;
+  record(consumer: string, eventId: string, tenantId: string): Promise<void>;
 }
 
 export interface MemberFilter {
@@ -109,8 +188,20 @@ export interface OccupancyRepository {
 export interface ResidencyTx {
   readonly members: MemberRepository;
   readonly occupancies: OccupancyRepository;
+  readonly joinCodes: JoinCodeRepository;
+  readonly joinRequests: JoinRequestRepository;
+  readonly familyInvitations: FamilyInvitationRepository;
+  readonly settings: PropertySettingRepository;
+  readonly inbox: InboxRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
+}
+
+/** Tenant and property a submitted join code belongs to (resolved before any tenant context exists). */
+export interface JoinCodeTarget {
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly joinCodeId: string;
 }
 
 /**
@@ -126,6 +217,8 @@ export interface ResidencyScope {
 
 export interface ResidencyUnitOfWork {
   run<T>(scope: ResidencyScope, fn: (tx: ResidencyTx) => Promise<T>): Promise<T>;
+  /** IAM-04: code → tenant and property, through the narrow lookup only; null for unknown codes. */
+  resolveJoinCode(code: string, userId: string): Promise<JoinCodeTarget | null>;
 }
 
 export interface ResidencyDeps {
@@ -138,6 +231,9 @@ export interface ResidencyDeps {
   readonly modules: ModuleReader;
   readonly units: UnitDirectory;
   readonly consumers: ConsumerInviter;
+  readonly grants: ConsumerGranter;
+  readonly flags: FeatureFlagReader;
+  readonly random: RandomBytes;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;

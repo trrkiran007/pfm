@@ -80,7 +80,8 @@ export interface JoinRequest extends JoinCodeScope {
   readonly id: string;
   readonly userId: string;
   readonly joinCodeId: string;
-  readonly unitCode: string;
+  /** Unit the requester claims; null when the request names no unit (staff link one on approval). */
+  readonly unitCode: string | null;
   readonly name: string;
   readonly mobile: string | null;
   readonly email: string | null;
@@ -92,7 +93,7 @@ export interface JoinRequest extends JoinCodeScope {
 export interface JoinRequestInput {
   readonly userId: string;
   readonly joinCodeId: string;
-  readonly unitCode: string;
+  readonly unitCode?: string | null;
   readonly name: string;
   readonly mobile: string | null;
   readonly email: string | null;
@@ -100,9 +101,11 @@ export interface JoinRequestInput {
 
 export function createJoinRequest(scope: JoinRequestScope, input: JoinRequestInput): Result<JoinRequest, DomainError> {
   const issues = new Issues();
-  const unitCode = input.unitCode.trim();
+  // A claimed unit is optional; one that is given must not be blank (IAM-04).
+  const unitCode = input.unitCode == null ? null : input.unitCode.trim();
   const name = input.name.trim();
-  if (unitCode === '' || unitCode.length > 40) issues.add('unitCode', 'is required and at most 40 characters');
+  if (unitCode !== null && (unitCode === '' || unitCode.length > 40))
+    issues.add('unitCode', 'must be 1 to 40 characters when given');
   if (name === '' || name.length > 120) issues.add('name', 'is required and at most 120 characters');
   if ((input.mobile ?? '') === '' && (input.email ?? '') === '')
     issues.add('mobile', 'a mobile number or an email is required');

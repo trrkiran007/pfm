@@ -25,6 +25,14 @@ export interface IdentityCommands {
     invitedByUserId: string;
     requestId: string;
   }): Promise<Result<{ invitationId: string }, DomainError>>;
+  /** IAM-04 / OQ-23: grant the CONSUMER role in one property (approved join request). Idempotent. */
+  grantConsumer(input: {
+    tenantId: string;
+    propertyId: string;
+    userId: string;
+    grantedByUserId: string;
+    requestId: string;
+  }): Promise<Result<{ created: boolean }, DomainError>>;
   /** IAM-04 / MEM-05: invite a resident to one property; idempotent per pending target and property. */
   inviteConsumer(input: {
     tenantId: string;

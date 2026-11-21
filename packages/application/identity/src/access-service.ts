@@ -18,7 +18,9 @@ import {
   INVITATION_INVALID,
   identifierKey,
   invitationMatches,
+  isLocked,
   isStaffRole,
+  recordFailedLogin,
   newInvitation,
   newUser,
   parseIdentifier,
@@ -193,6 +195,51 @@ export class AccessService {
       { actorUserId: input.invitedByUserId, actorKind: 'user', meta },
     );
     return r.ok ? ok({ invitationId: r.value.id }) : r;
+  }
+
+  /**
+   * IAM-04 / OQ-23: grant the CONSUMER role in one property to a user who was approved to join it. Idempotent:
+   * an existing CONSUMER grant in that property is returned unchanged. Property must exist and be active.
+   */
+  async grantConsumer(input: {
+    tenantId: string;
+    propertyId: string;
+    userId: string;
+    grantedByUserId: string;
+    requestId: string;
+  }): R<{ created: boolean }> {
+    const active = await this.d.tenancy.existingPropertyIds(input.tenantId, [input.propertyId]);
+    if (active.length === 0) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+    const meta = { requestId: input.requestId, ip: null, userAgent: null };
+    return abortable(() =>
+      this.d.uow.run({ tenantId: input.tenantId, userId: input.grantedByUserId }, async (tx) => {
+        const have = await tx.assignments.listActiveForUserInTenant(input.userId, input.tenantId);
+        if (have.some((a) => a.role === 'CONSUMER' && a.propertyId === input.propertyId))
+          return ok<{ created: boolean }>({ created: false });
+        const assignment: RoleAssignment = {
+          id: this.d.ids.next(),
+          tenantId: input.tenantId,
+          userId: input.userId,
+          role: 'CONSUMER',
+          propertyId: input.propertyId,
+          status: 'active',
+          grantedBy: input.grantedByUserId,
+        };
+        await tx.assignments.insert(assignment);
+        await tx.audit.record({
+          action: 'identity.role-assignment.created',
+          entityType: 'role_assignment',
+          entityId: assignment.id,
+          tenantId: input.tenantId,
+          propertyId: input.propertyId,
+          actorUserId: input.grantedByUserId,
+          actorKind: 'user',
+          meta,
+          after: { role: 'CONSUMER', userId: input.userId, propertyId: input.propertyId },
+        });
+        return ok<{ created: boolean }>({ created: true });
+      }),
+    );
   }
 
   private async createInvitation(
@@ -372,6 +419,8 @@ export class AccessService {
       token: string;
       challengeId: string;
       code: string;
+      /** OQ-27: authenticator code, required when the accepting existing user has 2FA on. */
+      totp?: string | null;
       displayName?: string | null;
       password?: string | null;
       device: DeviceInput;
@@ -393,6 +442,25 @@ export class AccessService {
         const existing = await tx.users.findByIdentifier(inv.target);
         if (existing) {
           if (existing.status !== 'active') return err(invalidInvitation());
+          // OQ-27 (IAM-08): the OTP already proves the identifier; 2FA on the account still needs its code.
+          const mfa = this.checkAcceptMfa(existing, input.totp, now);
+          if (!mfa.ok) {
+            if (input.totp && mfa.error.code !== AppErrorCodes.ACCOUNT_LOCKED) {
+              await tx.users.update(recordFailedLogin(existing, now), existing.version);
+              await tx.audit.record({
+                action: 'identity.login.failed',
+                entityType: 'user',
+                entityId: existing.id,
+                tenantId: null,
+                propertyId: null,
+                actorUserId: existing.id,
+                actorKind: 'user',
+                meta,
+                after: { method: 'bad_totp', via: 'invitation' },
+              });
+            }
+            return mfa;
+          }
           const verifiedUser: User = {
             ...existing,
             emailVerifiedAt: inv.target.kind === 'email' ? (existing.emailVerifiedAt ?? now) : existing.emailVerifiedAt,
@@ -481,6 +549,17 @@ export class AccessService {
         this.auth.startSession(tx, user.value, input.device, 'invitation', meta),
       ),
     );
+  }
+
+  /** OQ-27: a 2FA user accepting an invitation must give a current code; lockout applies as at password sign-in. */
+  private checkAcceptMfa(user: User, totp: string | null | undefined, now: Date): Result<true, DomainError> {
+    if (!user.mfaEnabled) return ok(true);
+    if (isLocked(user, now))
+      return err(domainError(AppErrorCodes.ACCOUNT_LOCKED, 'Too many failed attempts; try again later'));
+    if (!totp) return err(domainError(AppErrorCodes.MFA_REQUIRED, 'Enter the code from your authenticator app'));
+    if (!user.mfaSecretEnc || !this.d.totp.verify(this.d.totp.open(user.mfaSecretEnc), totp, now))
+      return err(domainError(AppErrorCodes.INVALID_CREDENTIALS, 'Invalid credentials'));
+    return ok(true);
   }
 
   /** Staff (and optionally consumers) in the tenant, limited to the properties the actor can see. */
