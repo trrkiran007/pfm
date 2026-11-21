@@ -18,7 +18,11 @@
       "@propsquare/application-identity/public": ["packages/application/identity/src/public.ts"],
       "@propsquare/infrastructure-identity": ["packages/infrastructure/identity/src/index.ts"],
       "@propsquare/infrastructure-audit": ["packages/infrastructure/audit/src/index.ts"],
-      "@propsquare/application-audit": ["packages/application/audit/src/index.ts"]
+      "@propsquare/application-audit": ["packages/application/audit/src/index.ts"],
+      "@propsquare/domain-property-registry": ["packages/domain/property-registry/src/index.ts"],
+      "@propsquare/application-property-registry": ["packages/application/property-registry/src/index.ts"],
+      "@propsquare/application-property-registry/public": ["packages/application/property-registry/src/public.ts"],
+      "@propsquare/infrastructure-property-registry": ["packages/infrastructure/property-registry/src/index.ts"]
     }
   },
   "include": ["apps/*/src/**/*", "packages/**/src/**/*"]
