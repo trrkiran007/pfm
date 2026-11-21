@@ -221,5 +221,10 @@ export interface IdentityDeps {
 }
 
 export interface ConsumerLinker {
-  linkInvitedMember(input: { tenantId: string; invitationId: string; userId: string; requestId: string }): Promise<unknown>;
+  linkInvitedMember(input: {
+    tenantId: string;
+    invitationId: string;
+    userId: string;
+    requestId: string;
+  }): Promise<unknown>;
 }

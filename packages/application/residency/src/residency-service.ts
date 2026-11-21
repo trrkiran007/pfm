@@ -150,8 +150,10 @@ export class ResidencyService {
           const index = await tx.members.contactIndex();
           const mobile = input.mobile ? input.mobile.replace(/[\s-]/g, '') : null;
           const email = input.email ? input.email.trim().toLowerCase() : null;
-          if (mobile && index.mobiles.includes(mobile)) return err(invalid('mobile', 'is already held by a member of this property'));
-          if (email && index.emails.includes(email)) return err(invalid('email', 'is already held by a member of this property'));
+          if (mobile && index.mobiles.includes(mobile))
+            return err(invalid('mobile', 'is already held by a member of this property'));
+          if (email && index.emails.includes(email))
+            return err(invalid('email', 'is already held by a member of this property'));
           if (input.memberNo && index.memberNos.includes(input.memberNo))
             return err(invalid('memberNo', 'is already used in this property'));
           const memberNo = input.memberNo ?? (prop.hasUnits ? null : await tx.members.nextMemberNo());
@@ -255,7 +257,9 @@ export class ResidencyService {
     const prop = await this.d.properties.find(tenantId, propertyId);
     if (!prop) return this.notFoundFor(actor, 'member:create', tenantId, propertyId, 'member', '', meta);
 
-    const codes = [...new Set(parsed.value.rows.map((r) => (r.cells.unit_code ?? '').trim().toLowerCase()).filter((c) => c !== ''))];
+    const codes = [
+      ...new Set(parsed.value.rows.map((r) => (r.cells.unit_code ?? '').trim().toLowerCase()).filter((c) => c !== '')),
+    ];
     const unitIds = codes.length ? await this.d.units.unitIdsByCodes(tenantId, propertyId, codes) : {};
     const limit = await this.d.limits.memberLimit(tenantId);
 
@@ -287,7 +291,9 @@ export class ResidencyService {
     // Primary clashes against current data (MEM-03): the same rule as the database constraint, checked first.
     const primaryUnitIds = [
       ...new Set(
-        rowsOk.flatMap((r) => (r.occupancy?.isPrimary && r.unitCode !== null ? [unitIds[r.unitCode.toLowerCase()] ?? ''] : [])),
+        rowsOk.flatMap((r) =>
+          r.occupancy?.isPrimary && r.unitCode !== null ? [unitIds[r.unitCode.toLowerCase()] ?? ''] : [],
+        ),
       ),
     ].filter((id) => id !== '');
     if (primaryUnitIds.length) {
@@ -296,9 +302,15 @@ export class ResidencyService {
         const occ = r.occupancy;
         if (!occ?.isPrimary || r.unitCode === null) continue;
         const unitId = unitIds[r.unitCode.toLowerCase()];
-        const clash = existing.some((o) => o.unitId === unitId && o.isPrimary && overlapsRow(o, occ.startDate, occ.endDate));
+        const clash = existing.some(
+          (o) => o.unitId === unitId && o.isPrimary && overlapsRow(o, occ.startDate, occ.endDate),
+        );
         if (clash)
-          errors.push({ line: r.line, field: 'primary', message: 'a primary billing contact for this unit already overlaps this period' });
+          errors.push({
+            line: r.line,
+            field: 'primary',
+            message: 'a primary billing contact for this unit already overlaps this period',
+          });
       }
     }
     const finalRows = rowsOk.filter((r) => !errors.some((e) => e.line === r.line));
@@ -337,7 +349,13 @@ export class ResidencyService {
             const occ = must(
               createOccupancy(
                 { id: this.d.ids.next(), tenantId, propertyId, unitId },
-                { memberId: member.id, type: r.occupancy.type, startDate: r.occupancy.startDate, endDate: r.occupancy.endDate, isPrimary: r.occupancy.isPrimary },
+                {
+                  memberId: member.id,
+                  type: r.occupancy.type,
+                  startDate: r.occupancy.startDate,
+                  endDate: r.occupancy.endDate,
+                  isPrimary: r.occupancy.isPrimary,
+                },
               ),
             );
             const current = await tx.occupancies.forUnit(unitId);
@@ -366,7 +384,9 @@ export class ResidencyService {
         });
         if (sent.ok) {
           invitesSent++;
-          await this.write(tenantId, propertyId, actor, (tx) => tx.members.setInvitation(m.id, sent.value.invitationId).then(() => ok(true)));
+          await this.write(tenantId, propertyId, actor, (tx) =>
+            tx.members.setInvitation(m.id, sent.value.invitationId).then(() => ok(true)),
+          );
         } else {
           inviteFailures++;
         }
@@ -381,7 +401,8 @@ export class ResidencyService {
     const t = await this.access(actor, propertyId, 'member:read', meta, 'occupancy', unitId);
     if (!t.ok) return t;
     const exists = await this.d.units.existingUnitIds(t.value, propertyId, [unitId]);
-    if (exists.length === 0) return this.notFoundFor(actor, 'member:read', t.value, propertyId, 'occupancy', unitId, meta);
+    if (exists.length === 0)
+      return this.notFoundFor(actor, 'member:read', t.value, propertyId, 'occupancy', unitId, meta);
     return ok(await this.read(t.value, propertyId, actor, (tx) => tx.occupancies.forUnit(unitId)));
   }
 
@@ -395,16 +416,16 @@ export class ResidencyService {
     const t = await this.access(actor, propertyId, 'member:create', meta, 'occupancy', unitId);
     if (!t.ok) return t;
     const exists = await this.d.units.existingUnitIds(t.value, propertyId, [unitId]);
-    if (exists.length === 0) return this.notFoundFor(actor, 'member:create', t.value, propertyId, 'occupancy', unitId, meta);
+    if (exists.length === 0)
+      return this.notFoundFor(actor, 'member:create', t.value, propertyId, 'occupancy', unitId, meta);
     return abortable(() =>
       this.write(t.value, propertyId, actor, async (tx) => {
         const member = await tx.members.get(input.memberId);
         if (!member) return err(invalid('memberId', 'is not a member of this property'));
-        if (member.status === 'archived') return err(invalid('memberId', 'an archived member cannot be linked to a unit'));
+        if (member.status === 'archived')
+          return err(invalid('memberId', 'an archived member cannot be linked to a unit'));
         await tx.occupancies.lockUnit(unitId);
-        const occ = must(
-          createOccupancy({ id: this.d.ids.next(), tenantId: t.value, propertyId, unitId }, input),
-        );
+        const occ = must(createOccupancy({ id: this.d.ids.next(), tenantId: t.value, propertyId, unitId }, input));
         const current = await tx.occupancies.forUnit(unitId);
         const check = assertSinglePrimaryPerUnit([...current, occ]);
         if (!check.ok) return check;
@@ -457,13 +478,16 @@ export class ResidencyService {
     const t = await this.access(actor, propertyId, 'member:update', meta, 'occupancy', unitId);
     if (!t.ok) return t;
     const exists = await this.d.units.existingUnitIds(t.value, propertyId, [unitId]);
-    if (exists.length === 0) return this.notFoundFor(actor, 'member:update', t.value, propertyId, 'occupancy', unitId, meta);
-    if (!isIsoDate(input.effectiveDate)) return err(invalid('effectiveDate', 'must be a calendar date in YYYY-MM-DD form'));
+    if (exists.length === 0)
+      return this.notFoundFor(actor, 'member:update', t.value, propertyId, 'occupancy', unitId, meta);
+    if (!isIsoDate(input.effectiveDate))
+      return err(invalid('effectiveDate', 'must be a calendar date in YYYY-MM-DD form'));
     return abortable(() =>
       this.write(t.value, propertyId, actor, async (tx) => {
         const member = await tx.members.get(input.memberId);
         if (!member) return err(invalid('memberId', 'is not a member of this property'));
-        if (member.status === 'archived') return err(invalid('memberId', 'an archived member cannot be the primary contact'));
+        if (member.status === 'archived')
+          return err(invalid('memberId', 'an archived member cannot be the primary contact'));
         await tx.occupancies.lockUnit(unitId);
         const before = await tx.occupancies.forUnit(unitId);
         const next = must(
@@ -489,7 +513,12 @@ export class ResidencyService {
             changed.push(o);
           }
         }
-        const previousPrimary = before.find((o) => o.isPrimary && o.startDate <= input.effectiveDate && (o.endDate === null || input.effectiveDate < o.endDate));
+        const previousPrimary = before.find(
+          (o) =>
+            o.isPrimary &&
+            o.startDate <= input.effectiveDate &&
+            (o.endDate === null || input.effectiveDate < o.endDate),
+        );
         const previousMemberId = previousPrimary?.memberId ?? null;
         for (const o of changed) await this.occupancyEffects(tx, o, 'changed', actor, meta);
         await tx.audit.record({
@@ -521,16 +550,20 @@ export class ResidencyService {
     const t = await this.meAccess(actor, 'member:read', meta);
     if (!t.ok) return t;
     const today = residencyToday(this.d.clock.now());
-    const rows = await this.d.uow.run({ tenantId: t.value, propertyId: null, userId: actor.userId, tenantWide: true }, async (tx) => {
-      const members = (await tx.members.byUserInTenant(actor.userId)).filter((m) => m.status !== 'archived');
-      if (members.length === 0) return [] as OccupancyWithMember[];
-      return tx.occupancies.activeForMembers(
-        members.map((m) => m.id),
-        today,
-      );
-    });
+    const rows = await this.d.uow.run(
+      { tenantId: t.value, propertyId: null, userId: actor.userId, tenantWide: true },
+      async (tx) => {
+        const members = (await tx.members.byUserInTenant(actor.userId)).filter((m) => m.status !== 'archived');
+        if (members.length === 0) return [] as OccupancyWithMember[];
+        return tx.occupancies.activeForMembers(
+          members.map((m) => m.id),
+          today,
+        );
+      },
+    );
     const byProperty = new Map<string, string[]>();
-    for (const r of rows) byProperty.set(r.occupancy.propertyId, [...(byProperty.get(r.occupancy.propertyId) ?? []), r.occupancy.unitId]);
+    for (const r of rows)
+      byProperty.set(r.occupancy.propertyId, [...(byProperty.get(r.occupancy.propertyId) ?? []), r.occupancy.unitId]);
     const codes = new Map<string, string>();
     for (const [propertyId, unitIds] of byProperty) {
       for (const u of await this.d.units.unitRefs(t.value, propertyId, unitIds)) codes.set(u.id, u.code);
@@ -556,7 +589,12 @@ export class ResidencyService {
     return m ? ok(m) : err(notFound());
   }
 
-  async updateMyProfile(actor: Actor, patch: MemberProfilePatch, expectedVersion: number, meta: RequestMeta): R<Member> {
+  async updateMyProfile(
+    actor: Actor,
+    patch: MemberProfilePatch,
+    expectedVersion: number,
+    meta: RequestMeta,
+  ): R<Member> {
     const t = await this.meAccess(actor, 'member:update', meta);
     if (!t.ok) return t;
     const current = await this.ownMember(t.value, actor);
@@ -592,8 +630,14 @@ export class ResidencyService {
         const m = await tx.members.byInvitation(input.invitationId);
         if (!m) return ok(null);
         if (m.userId === input.userId) return ok({ memberId: m.id });
-        if (m.userId !== null) return err(domainError(AppErrorCodes.CONFLICT, 'The member is already linked to another user'));
-        const next: Member = { ...m, userId: input.userId, status: m.status === 'invited' ? 'active' : m.status, version: m.version + 1 };
+        if (m.userId !== null)
+          return err(domainError(AppErrorCodes.CONFLICT, 'The member is already linked to another user'));
+        const next: Member = {
+          ...m,
+          userId: input.userId,
+          status: m.status === 'invited' ? 'active' : m.status,
+          version: m.version + 1,
+        };
         if (!(await tx.members.update(next, m.version))) return err(versionConflict());
         await tx.audit.record({
           ...auditBy(actor, meta),
@@ -620,7 +664,13 @@ export class ResidencyService {
       entityId: member.id,
       tenantId: member.tenantId,
       propertyId: member.propertyId,
-      after: { name: member.name, mobile: member.mobile, email: member.email, memberNo: member.memberNo, status: member.status },
+      after: {
+        name: member.name,
+        mobile: member.mobile,
+        email: member.email,
+        memberNo: member.memberNo,
+        status: member.status,
+      },
       pii: { subjectId: member.id, fields: ['name', 'mobile', 'email'] },
     });
     await tx.outbox.append({
@@ -640,7 +690,13 @@ export class ResidencyService {
     meta: RequestMeta,
     action: string,
   ): Promise<void> {
-    const pick = (m: Member) => ({ name: m.name, mobile: m.mobile, email: m.email, preferredLanguage: m.preferredLanguage, notificationPrefs: m.notificationPrefs });
+    const pick = (m: Member) => ({
+      name: m.name,
+      mobile: m.mobile,
+      email: m.email,
+      preferredLanguage: m.preferredLanguage,
+      notificationPrefs: m.notificationPrefs,
+    });
     await tx.audit.record({
       ...auditBy(actor, meta),
       action,
@@ -668,20 +724,35 @@ export class ResidencyService {
       entityId: o.id,
       tenantId: o.tenantId,
       propertyId: o.propertyId,
-      after: { unitId: o.unitId, memberId: o.memberId, type: o.type, startDate: o.startDate, endDate: o.endDate, isPrimary: o.isPrimary },
+      after: {
+        unitId: o.unitId,
+        memberId: o.memberId,
+        type: o.type,
+        startDate: o.startDate,
+        endDate: o.endDate,
+        isPrimary: o.isPrimary,
+      },
     });
     await tx.outbox.append({
       type: ResidencyEvents.OccupancyChanged,
       tenantId: o.tenantId,
       propertyId: o.propertyId,
       aggregateId: o.id,
-      payload: { action, unitId: o.unitId, memberId: o.memberId, isPrimary: o.isPrimary, startDate: o.startDate, endDate: o.endDate },
+      payload: {
+        action,
+        unitId: o.unitId,
+        memberId: o.memberId,
+        isPrimary: o.isPrimary,
+        startDate: o.startDate,
+        endDate: o.endDate,
+      },
     });
   }
 
   /** Email or mobile already held by another member of the property (MEM-01 uniqueness). */
   private async duplicateContact(tx: ResidencyTx, before: Member, after: Member): Promise<DomainError | null> {
-    if (after.mobile === null && after.email === null) return invalid('mobile', 'a mobile number or an email is required');
+    if (after.mobile === null && after.email === null)
+      return invalid('mobile', 'a mobile number or an email is required');
     const index = await tx.members.contactIndex();
     if (after.mobile !== null && after.mobile !== before.mobile && index.mobiles.includes(after.mobile))
       return invalid('mobile', 'is already held by a member of this property');
@@ -722,7 +793,11 @@ export class ResidencyService {
     if (!(await this.d.properties.find(tid.value, propertyId)))
       return notFoundLogged(this.d.denials, actor, permission, target, meta);
     if (!(await this.d.modules.isEnabled(tid.value, propertyId, 'members')))
-      return err(domainError(AppErrorCodes.MODULE_DISABLED, 'The members module is not enabled for this property', [{ module: 'members' }]));
+      return err(
+        domainError(AppErrorCodes.MODULE_DISABLED, 'The members module is not enabled for this property', [
+          { module: 'members' },
+        ]),
+      );
     return ok(tid.value);
   }
 
@@ -758,7 +833,13 @@ export class ResidencyService {
     entityId: string,
     meta: RequestMeta,
   ): R<never> {
-    return notFoundLogged(this.d.denials, actor, permission, { tenantId, propertyId, entityType, entityId: entityId || null }, meta);
+    return notFoundLogged(
+      this.d.denials,
+      actor,
+      permission,
+      { tenantId, propertyId, entityType, entityId: entityId || null },
+      meta,
+    );
   }
 }
 

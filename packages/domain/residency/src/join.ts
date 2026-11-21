@@ -31,7 +31,8 @@ export function isValidJoinCode(raw: string): boolean {
  */
 export function generateJoinCode(bytes: Uint8Array, length = 12): Result<string, DomainError> {
   const n = JOIN_CODE_ALPHABET.length;
-  if (length < 10 || length > 32) return err(domainError('VALIDATION_FAILED', 'Join code length must be 10 to 32', [{ field: 'length' }]));
+  if (length < 10 || length > 32)
+    return err(domainError('VALIDATION_FAILED', 'Join code length must be 10 to 32', [{ field: 'length' }]));
   const limit = 256 - (256 % n);
   let out = '';
   for (const b of bytes) {
@@ -46,7 +47,14 @@ export function createJoinCode(scope: JoinCodeScope, code: string, id: string): 
   const issues = new Issues();
   const normal = code.trim().toUpperCase();
   if (!isValidJoinCode(normal)) issues.add('code', 'must be 10 to 32 letters or digits (no I, L, O, 0 or 1)');
-  return issues.result({ id, tenantId: scope.tenantId, propertyId: scope.propertyId, code: normal, status: 'active', version: 1 });
+  return issues.result({
+    id,
+    tenantId: scope.tenantId,
+    propertyId: scope.propertyId,
+    code: normal,
+    status: 'active',
+    version: 1,
+  });
 }
 
 /** Rotation replaces the code value and re-enables the join; the previous code stops working. */
@@ -96,7 +104,8 @@ export function createJoinRequest(scope: JoinRequestScope, input: JoinRequestInp
   const name = input.name.trim();
   if (unitCode === '' || unitCode.length > 40) issues.add('unitCode', 'is required and at most 40 characters');
   if (name === '' || name.length > 120) issues.add('name', 'is required and at most 120 characters');
-  if ((input.mobile ?? '') === '' && (input.email ?? '') === '') issues.add('mobile', 'a mobile number or an email is required');
+  if ((input.mobile ?? '') === '' && (input.email ?? '') === '')
+    issues.add('mobile', 'a mobile number or an email is required');
   return issues.result({
     id: scope.id,
     tenantId: scope.tenantId,
@@ -124,6 +133,7 @@ export function rejectJoinRequest(r: JoinRequest, reason: string): Result<JoinRe
   const guard = pendingOnly(r);
   if (guard) return guard;
   const trimmed = reason.trim();
-  if (trimmed === '' || trimmed.length > 500) return err(domainError('VALIDATION_FAILED', 'Reason is required', [{ field: 'reason' }]));
+  if (trimmed === '' || trimmed.length > 500)
+    return err(domainError('VALIDATION_FAILED', 'Reason is required', [{ field: 'reason' }]));
   return ok({ ...r, status: 'rejected', rejectionReason: trimmed, version: r.version + 1 });
 }

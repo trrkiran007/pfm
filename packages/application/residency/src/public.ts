@@ -32,7 +32,12 @@ export interface UnitOccupantFact {
 
 export interface ResidencyQueries {
   /** Primary member per unit active on `asOf` (billing parties in I4). */
-  getPrimaryOccupants(tenantId: string, propertyId: string, unitIds: readonly string[], asOf: Date): Promise<PrimaryOccupantFact[]>;
+  getPrimaryOccupants(
+    tenantId: string,
+    propertyId: string,
+    unitIds: readonly string[],
+    asOf: Date,
+  ): Promise<PrimaryOccupantFact[]>;
   /** Display data for billing parties and lists. Unknown or foreign ids are omitted. */
   getMembers(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberFact[]>;
   /** BR-ACC-02: unit ids where the user's member holds an active occupancy on `asOf`. */

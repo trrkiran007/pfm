@@ -87,10 +87,9 @@ describe('E2E-01 residency journey (tenant admin → CSV → invitation → OTP 
       DEFECTS.unknownUnitRow + 1,
       DEFECTS.badEmailRow + 1,
     ]);
-    const count = await h.db.superPool.query(
-      `SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1`,
-      [propertyId],
-    );
+    const count = await h.db.superPool.query(`SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1`, [
+      propertyId,
+    ]);
     expect(count.rows[0].n).toBe(0);
   });
 

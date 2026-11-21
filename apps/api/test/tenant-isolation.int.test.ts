@@ -35,9 +35,16 @@ beforeAll(async () => {
     await h.put(`/properties/${t.p1}/structure-levels`, tok, { levels: [{ level: 1, name: 'Tower' }] });
     await h.post(`/properties/${t.p1}/structure-nodes`, tok, { name: 'Tower A', parentId: null });
     const type = await h.post(`/properties/${t.p1}/unit-types`, tok, { name: 'Flat', kind: 'flat' });
-    const unit = await h.post(`/properties/${t.p1}/units`, tok, { code: 'A-101', unitTypeId: type.body.id, structureNodeId: null });
+    const unit = await h.post(`/properties/${t.p1}/units`, tok, {
+      code: 'A-101',
+      unitTypeId: type.body.id,
+      structureNodeId: null,
+    });
     // I2 residency: a member linked to that unit as primary owner, so both tenants hold member and occupancy rows.
-    const member = await h.post(`/properties/${t.p1}/members`, tok, { name: 'Isolation Owner', mobile: t === w.alpha ? '+919711000001' : '+919722000001' });
+    const member = await h.post(`/properties/${t.p1}/members`, tok, {
+      name: 'Isolation Owner',
+      mobile: t === w.alpha ? '+919711000001' : '+919722000001',
+    });
     await h.post(`/properties/${t.p1}/units/${unit.body.id}/occupancies`, tok, {
       memberId: member.body.id,
       type: 'owner',

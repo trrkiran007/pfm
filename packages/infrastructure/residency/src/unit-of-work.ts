@@ -42,22 +42,28 @@ export class PgResidencyUnitOfWork implements ResidencyUnitOfWork {
     const rlsPropertyId = scope.tenantWide ? null : (scope.propertyId ?? null);
     const dataPropertyId = scope.propertyId ?? null;
     const actor = scope.userId ?? null;
-    return withRequestTransaction(this.d.pool, { tenantId, propertyId: rlsPropertyId, userId: actor }, async ({ client, db }) => {
-      try {
-        return await fn({
-          members: new DrizzleMemberRepository(db, tenantId, dataPropertyId, actor),
-          occupancies: new DrizzleOccupancyRepository(db, tenantId, dataPropertyId, actor),
-          audit: new PgAuditRecorder(client, this.d),
-          outbox: new SchemaOutbox(client, RESIDENCY_SCHEMA, this.d),
-        });
-      } catch (e) {
-        const code = (e as { code?: string }).code;
-        if (code === EXCLUSION_VIOLATION)
-          abort(appError(AppErrorCodes.INVALID_STATE, 'A unit can have only one primary billing contact at a time'));
-        if (code === UNIQUE_VIOLATION)
-          abort(appError(AppErrorCodes.CONFLICT, 'A member with the same mobile, email or member number already exists'));
-        throw e;
-      }
-    });
+    return withRequestTransaction(
+      this.d.pool,
+      { tenantId, propertyId: rlsPropertyId, userId: actor },
+      async ({ client, db }) => {
+        try {
+          return await fn({
+            members: new DrizzleMemberRepository(db, tenantId, dataPropertyId, actor),
+            occupancies: new DrizzleOccupancyRepository(db, tenantId, dataPropertyId, actor),
+            audit: new PgAuditRecorder(client, this.d),
+            outbox: new SchemaOutbox(client, RESIDENCY_SCHEMA, this.d),
+          });
+        } catch (e) {
+          const code = (e as { code?: string }).code;
+          if (code === EXCLUSION_VIOLATION)
+            abort(appError(AppErrorCodes.INVALID_STATE, 'A unit can have only one primary billing contact at a time'));
+          if (code === UNIQUE_VIOLATION)
+            abort(
+              appError(AppErrorCodes.CONFLICT, 'A member with the same mobile, email or member number already exists'),
+            );
+          throw e;
+        }
+      },
+    );
   }
 }

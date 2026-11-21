@@ -41,8 +41,10 @@ export function createFamilyInvitation(
   scope: FamilyInvitationScope,
   input: FamilyInvitationInput,
 ): Result<FamilyInvitation, DomainError> {
-  if (!input.flagEnabled) return err(domainError('FEATURE_DISABLED', 'Family invitations are not enabled for this tenant'));
-  if (!input.inviterIsPrimary) return err(domainError('FORBIDDEN', 'Only the primary occupant can invite family members'));
+  if (!input.flagEnabled)
+    return err(domainError('FEATURE_DISABLED', 'Family invitations are not enabled for this tenant'));
+  if (!input.inviterIsPrimary)
+    return err(domainError('FORBIDDEN', 'Only the primary occupant can invite family members'));
   const issues = new Issues();
   const name = input.inviteeName.trim();
   if (name === '' || name.length > 120) issues.add('inviteeName', 'is required and at most 120 characters');

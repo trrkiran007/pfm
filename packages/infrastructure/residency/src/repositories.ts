@@ -158,7 +158,9 @@ export class DrizzleMemberRepository implements MemberRepository {
   }
 
   async lockPropertyForNumbers(): Promise<void> {
-    await this.db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`member-no:${this.propertyId ?? ''}`}, 0))`);
+    await this.db.execute(
+      sql`select pg_advisory_xact_lock(hashtextextended(${`member-no:${this.propertyId ?? ''}`}, 0))`,
+    );
   }
 
   /** MEM-04: generated member numbers are M + six digits; the next one follows the highest in the property. */

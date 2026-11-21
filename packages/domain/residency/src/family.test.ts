@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { approveFamilyInvitation, createFamilyInvitation, rejectFamilyInvitation, resolveApprovalRequired } from './family';
+import {
+  approveFamilyInvitation,
+  createFamilyInvitation,
+  rejectFamilyInvitation,
+  resolveApprovalRequired,
+} from './family';
 
 const id = (n: number) => `0193a1c2-7b4e-7000-8000-${n.toString(16).padStart(12, '0')}`;
 const scope = { id: id(1), tenantId: id(2), propertyId: id(3), unitId: id(4) };

@@ -1076,7 +1076,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     path: '/properties/{propertyId}/units/{unitId}/primary-contact',
     operationId: 'changePrimaryContact',
     summary: 'Change the primary billing contact of a unit',
-    description: 'MEM-03: exactly one primary contact per unit at any date. The change is audited and returns the affected occupancies.',
+    description:
+      'MEM-03: exactly one primary contact per unit at any date. The change is audited and returns the affected occupancies.',
     requirements: ['MEM-03', 'MEM-06'],
     params: G.UnitParams,
     body: RS.PrimaryContactBody,

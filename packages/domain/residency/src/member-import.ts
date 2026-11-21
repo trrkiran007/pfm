@@ -74,13 +74,15 @@ export function validateMemberImport(rows: readonly MemberCsvRow[], opts: Member
       fail('email', 'duplicates an email already in the file or held by a member of this property');
 
     const lang = cell(r, 'preferred_language') || 'en';
-    if (!/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(lang)) fail('preferred_language', 'must be a language tag such as en or hi-IN');
+    if (!/^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(lang))
+      fail('preferred_language', 'must be a language tag such as en or hi-IN');
 
     const memberNo = cell(r, 'member_no') || null;
     if (!opts.propertyHasUnits && memberNo === null) fail('member_no', 'is required when the property has no units');
     if (memberNo !== null && (memberNo.length > 20 || !MEMBER_NO.test(memberNo)))
       fail('member_no', 'must be at most 20 characters: letters, digits, dash or slash');
-    if (memberNo !== null && seenMemberNos.has(memberNo)) fail('member_no', 'duplicates a member_no earlier in the file');
+    if (memberNo !== null && seenMemberNos.has(memberNo))
+      fail('member_no', 'duplicates a member_no earlier in the file');
 
     const unitCode = cell(r, 'unit_code') || null;
     let occupancy: MemberImportOccupancy | null = null;
@@ -90,18 +92,23 @@ export function validateMemberImport(rows: readonly MemberCsvRow[], opts: Member
       const end = cell(r, 'end_date') || null;
       const primaryRaw = cell(r, 'primary').toLowerCase();
       const isPrimary = primaryRaw === 'yes';
-      if (!(OCCUPANCY_TYPES as readonly string[]).includes(type)) fail('occupancy_type', 'must be owner, tenant_occupant, family or lessee');
+      if (!(OCCUPANCY_TYPES as readonly string[]).includes(type))
+        fail('occupancy_type', 'must be owner, tenant_occupant, family or lessee');
       if (!isIsoDate(start)) fail('start_date', 'must be a calendar date in YYYY-MM-DD form');
       if (end !== null && !isIsoDate(end)) fail('end_date', 'must be a calendar date in YYYY-MM-DD form');
-      if (isIsoDate(start) && end !== null && isIsoDate(end) && end <= start) fail('end_date', 'must be after the start date');
+      if (isIsoDate(start) && end !== null && isIsoDate(end) && end <= start)
+        fail('end_date', 'must be after the start date');
       if (primaryRaw !== '' && primaryRaw !== 'yes' && primaryRaw !== 'no') fail('primary', 'must be yes or no');
       if (isPrimary && type === 'family') fail('primary', 'a family member cannot be the primary billing contact');
       if (isPrimary && isIsoDate(start)) {
         const clash = occupied.some(
-          (o) => o.unit === unitCode && o.primary && periodsOverlap(
-            { startDate: o.start, endDate: o.end },
-            { startDate: start, endDate: end !== null && isIsoDate(end) ? end : null },
-          ),
+          (o) =>
+            o.unit === unitCode &&
+            o.primary &&
+            periodsOverlap(
+              { startDate: o.start, endDate: o.end },
+              { startDate: start, endDate: end !== null && isIsoDate(end) ? end : null },
+            ),
         );
         if (clash) fail('primary', 'a primary billing contact for this unit already overlaps this period');
       }

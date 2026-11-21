@@ -50,7 +50,10 @@ async function flat(propertyId: string, token: string, code: string): Promise<st
   let typeId = (types.body.items as Array<{ id: string; kind: string }>).find((t) => t.kind === 'flat')?.id;
   if (!typeId) {
     typeId = (
-      await expectStatus(await h.post(`/properties/${propertyId}/unit-types`, token, { name: 'Flat', kind: 'flat' }), 201)
+      await expectStatus(
+        await h.post(`/properties/${propertyId}/unit-types`, token, { name: 'Flat', kind: 'flat' }),
+        201,
+      )
     ).id as string;
   }
   const u = await expectStatus(
@@ -70,10 +73,7 @@ describe('MEM-01 / MEM-04 members: create, read, list', () => {
   });
 
   it('MEM-01: a member needs a mobile or an email (400 VALIDATION_FAILED)', async () => {
-    const res = await expectStatus(
-      await h.post(`/properties/${p1()}/members`, tok(), { name: 'No Contact' }),
-      400,
-    );
+    const res = await expectStatus(await h.post(`/properties/${p1()}/members`, tok(), { name: 'No Contact' }), 400);
     expect(res.error.code).toBe('VALIDATION_FAILED');
     expect(res.error.details.some((d: { field: string }) => d.field === 'mobile')).toBe(true);
   });
@@ -100,12 +100,20 @@ describe('MEM-01 / MEM-04 members: create, read, list', () => {
 
   it('MEM-04: a given member number is kept and must be unique per property (400)', async () => {
     const m = await expectStatus(
-      await h.post(`/properties/${p2()}/members`, tok(), { name: 'Club One', mobile: newMobile(), memberNo: 'CL-7001' }),
+      await h.post(`/properties/${p2()}/members`, tok(), {
+        name: 'Club One',
+        mobile: newMobile(),
+        memberNo: 'CL-7001',
+      }),
       201,
     );
     expect(m.memberNo).toBe('CL-7001');
     const dup = await expectStatus(
-      await h.post(`/properties/${p2()}/members`, tok(), { name: 'Club Two', mobile: newMobile(), memberNo: 'CL-7001' }),
+      await h.post(`/properties/${p2()}/members`, tok(), {
+        name: 'Club Two',
+        mobile: newMobile(),
+        memberNo: 'CL-7001',
+      }),
       400,
     );
     expect(dup.error.details[0]).toMatchObject({ field: 'memberNo' });
@@ -192,12 +200,18 @@ describe('MEM-01 / MEM-09 / BR-ACC-04 members: update, status, archive', () => {
     );
     expect(active.status).toBe('active');
     const suspended = await expectStatus(
-      await h.post(`/properties/${p1()}/members/${m.id}/status`, tok(), { status: 'suspended', version: active.version }),
+      await h.post(`/properties/${p1()}/members/${m.id}/status`, tok(), {
+        status: 'suspended',
+        version: active.version,
+      }),
       200,
     );
     expect(suspended.status).toBe('suspended');
     const illegal = await expectStatus(
-      await h.post(`/properties/${p1()}/members/${m.id}/status`, tok(), { status: 'invited', version: suspended.version }),
+      await h.post(`/properties/${p1()}/members/${m.id}/status`, tok(), {
+        status: 'invited',
+        version: suspended.version,
+      }),
       409,
     );
     expect(illegal.error.code).toBe('INVALID_STATE');
@@ -296,12 +310,18 @@ describe('MEM-02 / MEM-03 / MEM-06 occupancy and primary contact', () => {
       201,
     );
     const ended = await expectStatus(
-      await h.post(`/properties/${p1()}/occupancies/${occ.id}/end`, tok(), { endDate: '2026-06-30', version: occ.version }),
+      await h.post(`/properties/${p1()}/occupancies/${occ.id}/end`, tok(), {
+        endDate: '2026-06-30',
+        version: occ.version,
+      }),
       200,
     );
     expect(ended).toMatchObject({ endDate: '2026-06-30', isPrimary: false, version: occ.version + 1 });
     const again = await expectStatus(
-      await h.post(`/properties/${p1()}/occupancies/${occ.id}/end`, tok(), { endDate: '2026-07-01', version: ended.version }),
+      await h.post(`/properties/${p1()}/occupancies/${occ.id}/end`, tok(), {
+        endDate: '2026-07-01',
+        version: ended.version,
+      }),
       409,
     );
     expect(again.error.code).toBe('INVALID_STATE');
@@ -402,7 +422,10 @@ describe('MEM-02 / MEM-03 / MEM-06 occupancy and primary contact', () => {
 
 describe('MEM-05 members CSV import', () => {
   const csv = (rows: string[]) =>
-    ['name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary', ...rows].join('\r\n') + '\r\n';
+    [
+      'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary',
+      ...rows,
+    ].join('\r\n') + '\r\n';
   const csvPost = (path: string, token: string, text: string) =>
     h.req('post', path, { token, headers: { 'content-type': 'text/csv' } }).send(text);
 
@@ -415,7 +438,10 @@ describe('MEM-05 members CSV import', () => {
   });
 
   it('MEM-05: a dry run reports row errors with line numbers and writes nothing', async () => {
-    const before = await h.db.superPool.query(`SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1`, [p2()]);
+    const before = await h.db.superPool.query(
+      `SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1`,
+      [p2()],
+    );
     const res = await expectStatus(
       await csvPost(
         `/properties/${p2()}/members/import?dryRun=true`,
@@ -426,7 +452,9 @@ describe('MEM-05 members CSV import', () => {
     );
     expect(res).toMatchObject({ dryRun: true, total: 2, valid: 1, created: 0 });
     expect(res.errors).toEqual([expect.objectContaining({ line: 3, field: 'mobile' })]);
-    const after = await h.db.superPool.query(`SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1`, [p2()]);
+    const after = await h.db.superPool.query(`SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1`, [
+      p2(),
+    ]);
     expect(after.rows[0].n).toBe(before.rows[0].n);
   });
 
@@ -447,7 +475,10 @@ describe('MEM-05 members CSV import', () => {
     await h.db.superPool.query(
       `INSERT INTO tenancy.plan (id, code, name, limits, enabled_channels)
        VALUES ($1, 'TEST_TINY', 'Tiny test plan', $2::jsonb, '{in_app}')`,
-      [h.ids.next(), JSON.stringify({ properties: 10, units: null, members: 2, staffUsers: 10, monthlyNotifications: 100 })],
+      [
+        h.ids.next(),
+        JSON.stringify({ properties: 10, units: null, members: 2, staffUsers: 10, monthlyNotifications: 100 }),
+      ],
     );
     const tiny = await provisionTenant(h, w.platformToken, { name: 'Tiny Estates', plan: 'TEST_TINY' });
     const pid = await createProperty(h, tiny.admin.accessToken, 'Tiny Club', 'CLUBHOUSE_GYM');
@@ -464,10 +495,15 @@ describe('MEM-05 members CSV import', () => {
       422,
     );
     expect(res.error.code).toBe('PLAN_LIMIT_REACHED');
-    const count = await h.db.superPool.query(`SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1`, [pid]);
+    const count = await h.db.superPool.query(`SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1`, [
+      pid,
+    ]);
     expect(count.rows[0].n).toBe(1);
     // The limit counts tenant-wide: one more member fills the plan (2 of 2); the next one is refused.
-    await expectStatus(await h.post(`/properties/${pid}/members`, tiny.admin.accessToken, { name: 'Two', mobile: newMobile() }), 201);
+    await expectStatus(
+      await h.post(`/properties/${pid}/members`, tiny.admin.accessToken, { name: 'Two', mobile: newMobile() }),
+      201,
+    );
     const over = await expectStatus(
       await h.post(`/properties/${pid}/members`, tiny.admin.accessToken, { name: 'Three', mobile: newMobile() }),
       422,
@@ -489,19 +525,26 @@ describe('BR-ACC-02 / MEM-08 consumer self-service', () => {
 
   it('MEM-08: an invited resident edits their own profile; a stale version is 409 VERSION_CONFLICT', async () => {
     const mobile = newMobile();
-    const csv = [
-      'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary',
-      `Profile Person,${mobile},,en,,,,,,`,
-    ].join('\r\n') + '\r\n';
+    const csv =
+      [
+        'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary',
+        `Profile Person,${mobile},,en,,,,,,`,
+      ].join('\r\n') + '\r\n';
     await expectStatus(
       await h
-        .req('post', `/properties/${p1()}/members/import?invite=true`, { token: tok(), headers: { 'content-type': 'text/csv' } })
+        .req('post', `/properties/${p1()}/members/import?invite=true`, {
+          token: tok(),
+          headers: { 'content-type': 'text/csv' },
+        })
         .send(csv),
       200,
     );
     const accepted = await acceptInviteRaw(h, mobile, { displayName: 'Profile Person' });
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
-    const token = await switchTo(h, accepted.body.accessToken as string, { tenantId: w.alpha.tenantId, propertyId: p1() });
+    const token = await switchTo(h, accepted.body.accessToken as string, {
+      tenantId: w.alpha.tenantId,
+      propertyId: p1(),
+    });
     const profile = await expectStatus(await h.get('/me/profile', token), 200);
     expect(profile).toMatchObject({ name: 'Profile Person', status: 'active', mobile });
     const edited = await expectStatus(
@@ -512,7 +555,10 @@ describe('BR-ACC-02 / MEM-08 consumer self-service', () => {
       }),
       200,
     );
-    expect(edited).toMatchObject({ preferredLanguage: 'hi-IN', notificationPrefs: { email: false, sms: true, push: true } });
+    expect(edited).toMatchObject({
+      preferredLanguage: 'hi-IN',
+      notificationPrefs: { email: false, sms: true, push: true },
+    });
     const stale = await expectStatus(
       await h.patch('/me/profile', token, { name: 'Stale', version: profile.version }),
       409,

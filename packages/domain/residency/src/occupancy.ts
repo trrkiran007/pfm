@@ -57,7 +57,8 @@ export function createOccupancy(
   if (end !== null && !isIsoDate(end)) issues.add('endDate', 'must be a calendar date in YYYY-MM-DD form');
   if (isIsoDate(input.startDate) && end !== null && isIsoDate(end) && end <= input.startDate)
     issues.add('endDate', 'must be after the start date');
-  if (input.isPrimary && input.type === 'family') issues.add('isPrimary', 'a family member cannot be the primary billing contact');
+  if (input.isPrimary && input.type === 'family')
+    issues.add('isPrimary', 'a family member cannot be the primary billing contact');
   return issues.result({
     id: scope.id,
     tenantId: scope.tenantId,
@@ -162,8 +163,10 @@ export function changePrimaryContact(
   const target = list.find((o) => o.id === input.targetOccupancyId);
   if (!target) return err(domainError('NOT_FOUND', 'Occupancy not found'));
   if (target.type === 'family') return invalid('type', 'a family member cannot be the primary billing contact');
-  if (target.isPrimary && current?.id === target.id) return invalid('targetOccupancyId', 'is already the primary contact');
-  if (!isActiveOn(target, date)) return invalid('effectiveDate', 'the new primary must be active on the effective date');
+  if (target.isPrimary && current?.id === target.id)
+    return invalid('targetOccupancyId', 'is already the primary contact');
+  if (!isActiveOn(target, date))
+    return invalid('effectiveDate', 'the new primary must be active on the effective date');
 
   let next = list.map((o) => (current && o.id === current.id ? closeAt(o, date) : o));
   if (target.startDate < date) {

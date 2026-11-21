@@ -25,7 +25,14 @@ async function fixture(): Promise<Fixture> {
   await db.superPool.query(
     `INSERT INTO residency.member (id, tenant_id, property_id, name, mobile, email, preferred_language, member_no, status, version)
      VALUES ($1, $2, $3, 'Fixture Member', $4, NULL, 'en', NULL, 'invited', 1)`,
-    [f.member, f.tenant, f.property, `+9199${Math.floor(Math.random() * 1e8).toString().padStart(8, '0')}`],
+    [
+      f.member,
+      f.tenant,
+      f.property,
+      `+9199${Math.floor(Math.random() * 1e8)
+        .toString()
+        .padStart(8, '0')}`,
+    ],
   );
   return f;
 }
@@ -37,7 +44,17 @@ const insertOccupancy = (
   db.superPool.query(
     `INSERT INTO residency.occupancy (id, tenant_id, property_id, unit_id, member_id, type, start_date, end_date, is_primary, version)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 1)`,
-    [ids.next(), f.tenant, f.property, o.unit ?? f.unit, o.member ?? f.member, o.type ?? 'owner', o.start, o.end ?? null, o.primary],
+    [
+      ids.next(),
+      f.tenant,
+      f.property,
+      o.unit ?? f.unit,
+      o.member ?? f.member,
+      o.type ?? 'owner',
+      o.start,
+      o.end ?? null,
+      o.primary,
+    ],
   );
 
 const code = (e: unknown) => (e as { code?: string }).code;
@@ -46,7 +63,9 @@ describe('MEM-03 exactly one primary billing contact per unit at any date', () =
   it('MEM-03: two overlapping primaries on one unit are refused by the exclusion constraint (23P01)', async () => {
     const f = await fixture();
     await insertOccupancy(f, { start: '2026-01-01', end: '2026-06-01', primary: true });
-    await expect(insertOccupancy(f, { start: '2026-03-01', primary: true })).rejects.toSatisfy((e) => code(e) === '23P01');
+    await expect(insertOccupancy(f, { start: '2026-03-01', primary: true })).rejects.toSatisfy(
+      (e) => code(e) === '23P01',
+    );
   });
 
   it('MEM-03: periods are half-open, so a primary may start on the day the previous one ends', async () => {
@@ -58,7 +77,9 @@ describe('MEM-03 exactly one primary billing contact per unit at any date', () =
   it('MEM-03: non-primary occupancies may overlap freely (co-residents, family)', async () => {
     const f = await fixture();
     await insertOccupancy(f, { start: '2026-01-01', primary: true });
-    await expect(insertOccupancy(f, { start: '2026-01-01', primary: false, type: 'tenant_occupant' })).resolves.toBeDefined();
+    await expect(
+      insertOccupancy(f, { start: '2026-01-01', primary: false, type: 'tenant_occupant' }),
+    ).resolves.toBeDefined();
     await expect(insertOccupancy(f, { start: '2026-01-01', primary: false, type: 'family' })).resolves.toBeDefined();
   });
 
@@ -104,7 +125,15 @@ describe('MEM-01 / MEM-04 per-property uniqueness of contacts and member numbers
       db.superPool.query(
         `INSERT INTO residency.member (id, tenant_id, property_id, name, mobile, preferred_language, member_no, status, version)
          VALUES ($1, $2, $3, 'No', $4, 'en', $5, 'invited', 1)`,
-        [ids.next(), f.tenant, f.property, `+9188${Math.floor(Math.random() * 1e8).toString().padStart(8, '0')}`, no],
+        [
+          ids.next(),
+          f.tenant,
+          f.property,
+          `+9188${Math.floor(Math.random() * 1e8)
+            .toString()
+            .padStart(8, '0')}`,
+          no,
+        ],
       );
     await insert('M000900');
     await expect(insert('M000900')).rejects.toSatisfy((e) => code(e) === '23505');

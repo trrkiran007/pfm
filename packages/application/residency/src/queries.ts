@@ -21,16 +21,14 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
     async getMembers(tenantId, propertyId, memberIds) {
       if (memberIds.length === 0) return [];
       return uow.run({ tenantId, propertyId }, async (tx) =>
-        (await tx.members.getMany(memberIds)).map(
-          (m): MemberFact => ({
-            id: m.id,
-            name: m.name,
-            mobile: m.mobile,
-            email: m.email,
-            memberNo: m.memberNo,
-            status: m.status,
-          }),
-        ),
+        (await tx.members.getMany(memberIds)).map((m): MemberFact => ({
+          id: m.id,
+          name: m.name,
+          mobile: m.mobile,
+          email: m.email,
+          memberNo: m.memberNo,
+          status: m.status,
+        })),
       );
     },
 
@@ -50,22 +48,22 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
     async unitIdsByOccupantName(tenantId, propertyId, query) {
       const q = query.trim();
       if (q === '') return [];
-      return uow.run({ tenantId, propertyId }, (tx) => tx.occupancies.unitIdsByOccupantName(q, residencyToday(clock.now())));
+      return uow.run({ tenantId, propertyId }, (tx) =>
+        tx.occupancies.unitIdsByOccupantName(q, residencyToday(clock.now())),
+      );
     },
 
     async occupantsOfUnit(tenantId, propertyId, unitId) {
       return uow.run({ tenantId, propertyId }, async (tx) =>
-        (await tx.occupancies.listWithNamesForUnit(unitId)).map(
-          (r): UnitOccupantFact => ({
-            occupancyId: r.occupancy.id,
-            memberId: r.occupancy.memberId,
-            memberName: r.memberName,
-            type: r.occupancy.type,
-            isPrimary: r.occupancy.isPrimary,
-            startDate: r.occupancy.startDate,
-            endDate: r.occupancy.endDate,
-          }),
-        ),
+        (await tx.occupancies.listWithNamesForUnit(unitId)).map((r): UnitOccupantFact => ({
+          occupancyId: r.occupancy.id,
+          memberId: r.occupancy.memberId,
+          memberName: r.memberName,
+          type: r.occupancy.type,
+          isPrimary: r.occupancy.isPrimary,
+          startDate: r.occupancy.startDate,
+          endDate: r.occupancy.endDate,
+        })),
       );
     },
 

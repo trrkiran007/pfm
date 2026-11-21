@@ -1,4 +1,9 @@
-import type { DrawRunRecord, NodeView, OccupantRef, ParkingSpaceRecord } from '@propsquare/application-property-registry';
+import type {
+  DrawRunRecord,
+  NodeView,
+  OccupantRef,
+  ParkingSpaceRecord,
+} from '@propsquare/application-property-registry';
 import { unitOccupantView } from './residency-views';
 import {
   formatArea,

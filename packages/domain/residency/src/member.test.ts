@@ -3,7 +3,13 @@ import { createMember, MEMBER_STATUS, transitionMemberStatus, updateMemberProfil
 
 const id = (n: number) => `0193a1c2-7b4e-7000-8000-${n.toString(16).padStart(12, '0')}`;
 const scope = { id: id(1), tenantId: id(2), propertyId: id(3) };
-const base = { name: 'Asha Rao', mobile: '+919812345678', email: null, preferredLanguage: 'en', notificationPrefs: { email: true, sms: false, push: true } };
+const base = {
+  name: 'Asha Rao',
+  mobile: '+919812345678',
+  email: null,
+  preferredLanguage: 'en',
+  notificationPrefs: { email: true, sms: false, push: true },
+};
 
 function member(overrides: Partial<Member> = {}): Member {
   const r = createMember(scope, { ...base, memberNo: null }, { propertyHasUnits: true });
@@ -31,7 +37,9 @@ describe('MEM-01 member fields', () => {
     expect(createMember(scope, { ...base, mobile: '98123' }, { propertyHasUnits: true }).ok).toBe(false);
     const r = createMember(scope, { ...base, mobile: null, email: '  Asha@Example.COM ' }, { propertyHasUnits: true });
     expect(r.ok && r.value.email).toBe('asha@example.com');
-    expect(createMember(scope, { ...base, mobile: null, email: 'not-an-email' }, { propertyHasUnits: true }).ok).toBe(false);
+    expect(createMember(scope, { ...base, mobile: null, email: 'not-an-email' }, { propertyHasUnits: true }).ok).toBe(
+      false,
+    );
   });
 
   it('MEM-01: name is required, and the language must be a short language tag', () => {

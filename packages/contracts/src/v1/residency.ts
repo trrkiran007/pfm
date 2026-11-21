@@ -66,7 +66,11 @@ export const MemberStatusBody = z
   .openapi('MemberStatusChange', { description: 'MEM-09 transition. Archiving never deletes (BR-ACC-04).' });
 
 export const ListMembersQuery = ListParamsSchema.omit({ include: true }).extend({
-  q: z.string().max(120).optional().openapi({ description: 'Case-insensitive match on name, mobile, email or member number.' }),
+  q: z
+    .string()
+    .max(120)
+    .optional()
+    .openapi({ description: 'Case-insensitive match on name, mobile, email or member number.' }),
   status: MemberStatusSchema.optional(),
 });
 

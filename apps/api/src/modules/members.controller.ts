@@ -118,9 +118,7 @@ export class MembersController {
   ) {
     parse(MemberParams, { propertyId: id, memberId });
     const { version, ...patch } = parse(PatchMemberBody, body);
-    return memberView(
-      unwrap(await this.s.residency.updateMember(actor, id, memberId, patch, version, meta)),
-    );
+    return memberView(unwrap(await this.s.residency.updateMember(actor, id, memberId, patch, version, meta)));
   }
 
   @Post(':propertyId/members/:memberId/status')
@@ -166,7 +164,13 @@ export class MembersController {
         actor,
         id,
         unitId,
-        { memberId: b.memberId, type: b.type, startDate: b.startDate, endDate: b.endDate ?? null, isPrimary: b.isPrimary },
+        {
+          memberId: b.memberId,
+          type: b.type,
+          startDate: b.startDate,
+          endDate: b.endDate ?? null,
+          isPrimary: b.isPrimary,
+        },
         meta,
       ),
     );

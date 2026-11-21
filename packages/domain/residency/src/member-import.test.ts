@@ -1,13 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { validateMemberImport, type MemberImportRow } from './member-import';
 
-const row = (line: number, cells: Record<string, string>) => ({ line, cells: { name: '', mobile: '', email: '', ...cells } });
+const row = (line: number, cells: Record<string, string>) => ({
+  line,
+  cells: { name: '', mobile: '', email: '', ...cells },
+});
 const base = { existingMobiles: new Set<string>(), existingEmails: new Set<string>(), propertyHasUnits: true };
 
 describe('MEM-05 member CSV validation', () => {
   it('MEM-05: valid rows are returned and invalid rows are reported with their line number', () => {
     const rows = [
-      row(2, { name: 'Asha', mobile: '+919812345678', unit_code: 'A-101', occupancy_type: 'owner', start_date: '2026-01-01' }),
+      row(2, {
+        name: 'Asha',
+        mobile: '+919812345678',
+        unit_code: 'A-101',
+        occupancy_type: 'owner',
+        start_date: '2026-01-01',
+      }),
       row(3, { name: 'Ben', mobile: '12345', unit_code: 'A-102', occupancy_type: 'owner', start_date: '2026-01-01' }),
     ];
     const r = validateMemberImport(rows, base);
@@ -55,8 +64,20 @@ describe('MEM-05 member CSV validation', () => {
   it('MEM-05: occupancy type must be valid when a unit is given, and dates must be real dates', () => {
     const r = validateMemberImport(
       [
-        row(2, { name: 'A', mobile: '+919812345670', unit_code: 'A-1', occupancy_type: 'guest', start_date: '2026-01-01' }),
-        row(3, { name: 'B', mobile: '+919812345671', unit_code: 'A-2', occupancy_type: 'owner', start_date: '2026-02-30' }),
+        row(2, {
+          name: 'A',
+          mobile: '+919812345670',
+          unit_code: 'A-1',
+          occupancy_type: 'guest',
+          start_date: '2026-01-01',
+        }),
+        row(3, {
+          name: 'B',
+          mobile: '+919812345671',
+          unit_code: 'A-2',
+          occupancy_type: 'owner',
+          start_date: '2026-02-30',
+        }),
       ],
       base,
     );
@@ -80,7 +101,16 @@ describe('MEM-05 member CSV validation', () => {
 
   it('MEM-05: the primary flag accepts yes/no and blank (no), anything else is an error', () => {
     const r = validateMemberImport(
-      [row(2, { name: 'A', mobile: '+919812345670', unit_code: 'A-1', occupancy_type: 'owner', start_date: '2026-01-01', primary: 'maybe' })],
+      [
+        row(2, {
+          name: 'A',
+          mobile: '+919812345670',
+          unit_code: 'A-1',
+          occupancy_type: 'owner',
+          start_date: '2026-01-01',
+          primary: 'maybe',
+        }),
+      ],
       base,
     );
     expect(r.errors[0]).toMatchObject({ line: 2, field: 'primary' });
@@ -107,8 +137,17 @@ describe('MEM-05 member CSV validation', () => {
   });
 
   it('MEM-05: valid rows carry normalised contact values for insert', () => {
-    const r = validateMemberImport([row(2, { name: '  Asha ', mobile: '+91 98123 45678', email: ' ASHA@X.COM ' })], base);
+    const r = validateMemberImport(
+      [row(2, { name: '  Asha ', mobile: '+91 98123 45678', email: ' ASHA@X.COM ' })],
+      base,
+    );
     const v: MemberImportRow | undefined = r.valid[0];
-    expect(v).toMatchObject({ name: 'Asha', mobile: '+919812345678', email: 'asha@x.com', unitCode: null, occupancy: null });
+    expect(v).toMatchObject({
+      name: 'Asha',
+      mobile: '+919812345678',
+      email: 'asha@x.com',
+      unitCode: null,
+      occupancy: null,
+    });
   });
 });

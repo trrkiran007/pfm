@@ -1,4 +1,12 @@
-import { defineStateMachine, err, domainError, ErrorCodes, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import {
+  defineStateMachine,
+  err,
+  domainError,
+  ErrorCodes,
+  ok,
+  type DomainError,
+  type Result,
+} from '@propsquare/shared-kernel';
 import { Issues } from './issues';
 
 /** MEM-09: invited → active ↔ suspended; any non-archived state → archived (BR-ACC-04: never deleted). */
@@ -82,7 +90,8 @@ export const normaliseEmail = (raw: string | null | undefined): string | null =>
 function checkContact(issues: Issues, mobile: string | null, email: string | null): void {
   if (mobile === null && email === null) issues.add('mobile', 'a mobile number or an email is required');
   if (mobile !== null && !E164.test(mobile)) issues.add('mobile', 'must be an E.164 number, for example +919812345678');
-  if (email !== null && (email.length > 254 || !EMAIL.test(email))) issues.add('email', 'must be a valid email address');
+  if (email !== null && (email.length > 254 || !EMAIL.test(email)))
+    issues.add('email', 'must be a valid email address');
 }
 
 function checkName(issues: Issues, name: string): void {
@@ -93,11 +102,7 @@ function checkLanguage(issues: Issues, lang: string): void {
   if (!LANGUAGE.test(lang)) issues.add('preferredLanguage', 'must be a language tag such as en or hi-IN');
 }
 
-export function createMember(
-  scope: MemberScope,
-  input: MemberInput,
-  ctx: MemberContext,
-): Result<Member, DomainError> {
+export function createMember(scope: MemberScope, input: MemberInput, ctx: MemberContext): Result<Member, DomainError> {
   const issues = new Issues();
   const name = typeof input.name === 'string' ? input.name.trim() : '';
   const mobile = normaliseMobile(input.mobile);
@@ -153,4 +158,3 @@ export function updateMemberProfile(m: Member, patch: MemberProfilePatch): Resul
     version: m.version + 1,
   });
 }
-

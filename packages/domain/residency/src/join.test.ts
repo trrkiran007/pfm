@@ -55,7 +55,14 @@ describe('IAM-04 join code format', () => {
 });
 
 describe('IAM-04 join requests', () => {
-  const input = { userId: id(5), joinCodeId: id(9), unitCode: 'A-101', name: 'Asha Rao', mobile: '+919812345678', email: null };
+  const input = {
+    userId: id(5),
+    joinCodeId: id(9),
+    unitCode: 'A-101',
+    name: 'Asha Rao',
+    mobile: '+919812345678',
+    email: null,
+  };
 
   it('IAM-04: a request needs a claimed unit code and a name', () => {
     expect(createJoinRequest({ ...scope, id: id(20) }, { ...input, unitCode: '  ' }).ok).toBe(false);

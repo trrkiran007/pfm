@@ -474,7 +474,13 @@ export class PropertyRegistryService {
   async listUnits(
     actor: Actor,
     propertyId: string,
-    filter: { code?: string; structureNodeId?: string; unitTypeId?: string; status?: UnitStatus; occupantName?: string },
+    filter: {
+      code?: string;
+      structureNodeId?: string;
+      unitTypeId?: string;
+      status?: UnitStatus;
+      occupantName?: string;
+    },
     page: PageRequest,
     meta: RequestMeta,
   ): R<Page<Unit>> {
