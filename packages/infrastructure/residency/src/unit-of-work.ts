@@ -1,0 +1,63 @@
+import { abort, appError, AppErrorCodes, type EventOutbox, type OutboxEvent } from '@propsquare/application-kernel';
+import type { ResidencyScope, ResidencyTx, ResidencyUnitOfWork } from '@propsquare/application-residency';
+import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
+import { appendOutboxEvent, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
+import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import { DrizzleMemberRepository, DrizzleOccupancyRepository } from './repositories';
+
+export const RESIDENCY_SCHEMA = 'residency';
+
+export interface ResidencyInfraDeps {
+  readonly pool: Pool;
+  readonly kek: Buffer;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+}
+
+/** Outbox adapter for one transaction (ADR-0006): the event row is written with the change. */
+export class SchemaOutbox implements EventOutbox {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly schema: string,
+    private readonly deps: { ids: IdGenerator; clock: Clock },
+  ) {}
+  async append(event: OutboxEvent): Promise<void> {
+    await appendOutboxEvent(this.client, this.schema, event, this.deps);
+  }
+}
+
+/** PostgreSQL error codes that a residency write maps to a domain answer instead of a 500. */
+const EXCLUSION_VIOLATION = '23P01';
+const UNIQUE_VIOLATION = '23505';
+
+/**
+ * Every residency unit of work is one PostgreSQL transaction with the RLS context of its scope. The
+ * MEM-03 exclusion constraint and the per-property unique indexes turn races into 409s.
+ */
+export class PgResidencyUnitOfWork implements ResidencyUnitOfWork {
+  constructor(private readonly d: ResidencyInfraDeps) {}
+
+  run<T>(scope: ResidencyScope, fn: (tx: ResidencyTx) => Promise<T>): Promise<T> {
+    const tenantId = scope.tenantId;
+    const rlsPropertyId = scope.tenantWide ? null : (scope.propertyId ?? null);
+    const dataPropertyId = scope.propertyId ?? null;
+    const actor = scope.userId ?? null;
+    return withRequestTransaction(this.d.pool, { tenantId, propertyId: rlsPropertyId, userId: actor }, async ({ client, db }) => {
+      try {
+        return await fn({
+          members: new DrizzleMemberRepository(db, tenantId, dataPropertyId, actor),
+          occupancies: new DrizzleOccupancyRepository(db, tenantId, dataPropertyId, actor),
+          audit: new PgAuditRecorder(client, this.d),
+          outbox: new SchemaOutbox(client, RESIDENCY_SCHEMA, this.d),
+        });
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        if (code === EXCLUSION_VIOLATION)
+          abort(appError(AppErrorCodes.INVALID_STATE, 'A unit can have only one primary billing contact at a time'));
+        if (code === UNIQUE_VIOLATION)
+          abort(appError(AppErrorCodes.CONFLICT, 'A member with the same mobile, email or member number already exists'));
+        throw e;
+      }
+    });
+  }
+}

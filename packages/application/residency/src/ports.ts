@@ -1,0 +1,143 @@
+import type { AccessDenialLog, AuditRecorder, EventOutbox, Page, PageRequest } from '@propsquare/application-kernel';
+import type { Member, MemberStatus, Occupancy } from '@propsquare/domain-residency';
+import type { Clock, DomainError, IdGenerator, Result } from '@propsquare/shared-kernel';
+
+/**
+ * Caller-owned ports (ADR-0005). Residency never imports another context; the composition root binds
+ * these to the published interfaces of tenancy, property-registry and identity.
+ */
+
+/** ORG-06 member limit from the tenancy plan (null = unlimited). */
+export interface MemberLimitReader {
+  memberLimit(tenantId: string): Promise<number | null>;
+}
+
+/** Property facts from tenancy: existence and whether the template has units (MEM-04). */
+export interface PropertyDirectory {
+  find(tenantId: string, propertyId: string): Promise<{ readonly hasUnits: boolean } | null>;
+}
+
+/** ORG-04 module state from tenancy; checked after authorisation so attempts stay audited 404s. */
+export interface ModuleReader {
+  isEnabled(tenantId: string, propertyId: string, module: 'members'): Promise<boolean>;
+}
+
+export interface UnitRef {
+  readonly id: string;
+  readonly code: string;
+}
+
+/** Unit validation and display through the property-registry published queries (ADR-0005). */
+export interface UnitDirectory {
+  /** Unit ids keyed by lower-case code, for the codes that exist in this property. */
+  unitIdsByCodes(tenantId: string, propertyId: string, codes: readonly string[]): Promise<Record<string, string>>;
+  /** Which of the given unit ids exist in this property. */
+  existingUnitIds(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<string[]>;
+  /** Code of each unit id (display only; unknown ids are omitted). */
+  unitRefs(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]>;
+}
+
+/** Identity published command used to invite a consumer (IAM-04, MEM-05 invite option). */
+export interface ConsumerInviter {
+  inviteConsumer(input: {
+    tenantId: string;
+    propertyId: string;
+    email: string | null;
+    mobile: string | null;
+    invitedByUserId: string;
+    requestId: string;
+  }): Promise<Result<{ invitationId: string }, DomainError>>;
+}
+
+export interface MemberFilter {
+  /** Case-insensitive match on name, mobile, email or member number. */
+  readonly q?: string;
+  readonly status?: MemberStatus;
+}
+
+export interface MemberRepository {
+  get(id: string): Promise<Member | null>;
+  getMany(ids: readonly string[]): Promise<Member[]>;
+  /** Members of the tenant linked to a user (consumer own profile, BR-ACC-02). */
+  byUserInTenant(userId: string): Promise<Member[]>;
+  /** The member created from a consumer invitation, if any. */
+  byInvitation(invitationId: string): Promise<Member | null>;
+  list(filter: MemberFilter, page: PageRequest): Promise<Page<Member>>;
+  /** Mobiles, emails and member numbers of every member of the property (MEM-01, MEM-05 duplicates). */
+  contactIndex(): Promise<{ readonly mobiles: string[]; readonly emails: string[]; readonly memberNos: string[] }>;
+  /** Members of the tenant, all properties (ORG-06). */
+  countForTenant(): Promise<number>;
+  /** Plan-limit serialisation: transaction-scoped advisory lock per tenant. */
+  lockTenantForLimits(): Promise<void>;
+  /** Next free member number of the property (MEM-04); called under the property's lock. */
+  nextMemberNo(): Promise<string>;
+  /** Serialises member-number allocation for the property. */
+  lockPropertyForNumbers(): Promise<void>;
+  insert(m: Member): Promise<void>;
+  /** Optimistic update; false when the version is stale. */
+  update(m: Member, expectedVersion: number): Promise<boolean>;
+  setInvitation(memberId: string, invitationId: string): Promise<void>;
+}
+
+export interface OccupancyWithMember {
+  readonly occupancy: Occupancy;
+  readonly memberName: string;
+}
+
+export interface OccupancyRepository {
+  get(id: string): Promise<Occupancy | null>;
+  /** Every occupancy of the unit, current and past, earliest first. */
+  forUnit(unitId: string): Promise<Occupancy[]>;
+  /** Occupancies of several units (listing and primary lookups). */
+  forUnits(unitIds: readonly string[]): Promise<Occupancy[]>;
+  /** Active occupancies on a date for a member set, with the member's name. */
+  activeForMembers(memberIds: readonly string[], asOf: string): Promise<OccupancyWithMember[]>;
+  /** Unit ids where an active occupant's name matches the query (PRP-06). */
+  unitIdsByOccupantName(query: string, asOf: string): Promise<string[]>;
+  /** Occupancies with the names of their members (PRP-07 unit detail). */
+  listWithNamesForUnit(unitId: string): Promise<OccupancyWithMember[]>;
+  insert(o: Occupancy): Promise<void>;
+  /** Optimistic update; false when the version is stale. */
+  update(o: Occupancy, expectedVersion: number): Promise<boolean>;
+  /** Serialises primary-contact changes and occupancy writes for one unit (MEM-03). */
+  lockUnit(unitId: string): Promise<void>;
+  /** Occupancies of a member (history and current). */
+  ofMember(memberId: string): Promise<Occupancy[]>;
+}
+
+/** Everything one residency transaction can touch (its own schema only). */
+export interface ResidencyTx {
+  readonly members: MemberRepository;
+  readonly occupancies: OccupancyRepository;
+  readonly audit: AuditRecorder;
+  readonly outbox: EventOutbox;
+}
+
+/**
+ * Transaction scope. `propertyId` is the property every repository query filters by; row-level
+ * security is property-scoped unless the work is `tenantWide` (plan-limit counts, consumer views).
+ */
+export interface ResidencyScope {
+  readonly tenantId: string;
+  readonly propertyId: string | null;
+  readonly userId?: string | null;
+  readonly tenantWide?: boolean;
+}
+
+export interface ResidencyUnitOfWork {
+  run<T>(scope: ResidencyScope, fn: (tx: ResidencyTx) => Promise<T>): Promise<T>;
+}
+
+export interface ResidencyDeps {
+  readonly uow: ResidencyUnitOfWork;
+  readonly denials: AccessDenialLog;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly limits: MemberLimitReader;
+  readonly properties: PropertyDirectory;
+  readonly modules: ModuleReader;
+  readonly units: UnitDirectory;
+  readonly consumers: ConsumerInviter;
+}
+
+export type R<T> = Promise<Result<T, DomainError>>;
