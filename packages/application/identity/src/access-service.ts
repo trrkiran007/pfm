@@ -5,6 +5,7 @@ import {
   auditBy,
   guard,
   must,
+  notFoundLogged,
   type Page,
   type PageRequest,
   type RequestMeta,
@@ -31,6 +32,7 @@ import {
   type User,
 } from '@propsquare/domain-identity';
 import {
+  canSeeProperty,
   coveringGrants,
   domainError,
   err,
@@ -104,7 +106,17 @@ export class AccessService {
     const grantable = canGrant(actor.grants, tid.value, role.value, input.propertyIds);
     if (!grantable.ok) return grantable;
     const existing = await this.d.tenancy.existingPropertyIds(tid.value, input.propertyIds);
-    if (existing.length !== input.propertyIds.length) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+    if (existing.length !== input.propertyIds.length) {
+      // BR-ACC-01: a property that is not in this tenant (or not active) is "not found", and the attempt is audited.
+      const missing = input.propertyIds.find((p) => !existing.includes(p)) ?? null;
+      return notFoundLogged(
+        this.d.denials,
+        actor,
+        permission,
+        { tenantId: tid.value, propertyId: missing, entityType: 'invitation' },
+        meta,
+      );
+    }
     return this.createInvitation(
       tid.value,
       actor.userId,
@@ -248,11 +260,22 @@ export class AccessService {
   async revoke(actor: Actor, invitationId: string, meta: RequestMeta): R<InvitationView> {
     const tid = activeTenant(actor);
     if (!tid.ok) return tid;
+    // Revoking is a staff update (same people who may invite): no right at all is 403 whatever the id.
+    const g = await guard(
+      this.d.denials,
+      actor,
+      'staff:update',
+      { tenantId: tid.value, entityType: 'invitation', entityId: invitationId },
+      meta,
+    );
+    if (!g.ok) return g;
     const now = this.now();
-    return abortable(() =>
+    const result = await abortable(() =>
       this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
         const inv = await tx.invitations.get(invitationId);
-        if (!inv) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+        // Missing, other-tenant, or for properties outside the actor's scope: all "not found" (BR-ACC-01).
+        if (!inv || !this.inScope(actor, tid.value, inv.propertyIds))
+          return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
         must(canGrant(actor.grants, tid.value, inv.role, inv.propertyIds));
         const next = must(revokeInvitation(inv, now));
         await tx.invitations.update(next);
@@ -275,6 +298,15 @@ export class AccessService {
         return ok(view(next, now));
       }),
     );
+    if (!result.ok && result.error.code === 'NOT_FOUND')
+      return notFoundLogged(
+        this.d.denials,
+        actor,
+        'staff:update',
+        { tenantId: tid.value, entityType: 'invitation', entityId: invitationId },
+        meta,
+      );
+    return result;
   }
 
   /** The invitee asks for a code to the invited identifier (no identifier is taken from the client). */
@@ -456,7 +488,12 @@ export class AccessService {
     const revoked = await abortable(() =>
       this.d.uow.run({ tenantId: tid.value, userId: actor.userId }, async (tx) => {
         const current = await tx.assignments.listActiveForUserInTenant(userId, tid.value);
-        if (current.length === 0) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
+        // No grants here, or none in the actor's scope: "not found" (BR-ACC-01), audited below.
+        if (
+          current.length === 0 ||
+          !current.some((a) => this.inScope(actor, tid.value, a.propertyId ? [a.propertyId] : []))
+        )
+          return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
         must(canDeactivate(actor.grants, tid.value, current));
         const list = await tx.assignments.revokeForUserInTenant(userId, tid.value, actor.userId);
         await tx.audit.record({
@@ -479,11 +516,24 @@ export class AccessService {
         return ok(list.length);
       }),
     );
+    if (!revoked.ok && revoked.error.code === 'NOT_FOUND')
+      return notFoundLogged(
+        this.d.denials,
+        actor,
+        'staff:update',
+        { tenantId: tid.value, entityType: 'user', entityId: userId },
+        meta,
+      );
     if (!revoked.ok) return revoked;
     const revokedSessions = await this.d.uow.run({ tenantId: null }, (tx) =>
       tx.sessions.revokeForUser(userId, 'deactivated', { tenantId: tid.value }),
     );
     return ok({ revokedAssignments: revoked.value, revokedSessions });
+  }
+
+  /** Is at least one of the (property) ids within the actor's grants? Tenant-level targets (no ids) are always in scope. */
+  private inScope(actor: Actor, tenantId: string, propertyIds: readonly string[]): boolean {
+    return propertyIds.length === 0 || propertyIds.some((p) => canSeeProperty(actor, tenantId, p));
   }
 
   private visiblePropertyIds(actor: Actor, tenantId: string): string[] | null {

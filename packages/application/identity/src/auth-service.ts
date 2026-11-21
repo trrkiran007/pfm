@@ -358,24 +358,15 @@ export class AuthService {
     });
     if (!allowed) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
     if (tenantId) {
-      const settings = await this.d.tenancy.tenantSettings(tenantId);
-      const mfaOn = await this.d.tenancy.flagEnabled(tenantId, 'iam.mfa');
-      if (mfaOn && settings?.mfaRequiredForStaff) {
-        const user = await this.d.uow.run({ tenantId: null }, (tx) => tx.users.get(actor.userId));
-        const isStaff = (
-          await this.d.uow.run({ tenantId, userId: actor.userId }, (tx) =>
-            tx.assignments.listActiveForUserInTenant(actor.userId, tenantId),
-          )
-        ).some((a) => a.role !== 'CONSUMER');
-        if (isStaff && !user?.mfaEnabled)
-          return err(
-            appError(
-              AppErrorCodes.MFA_REQUIRED,
-              'This organisation requires two-factor authentication; set it up first',
-              [{ enrollmentRequired: true }],
-            ),
-          );
-      }
+      const user = await this.d.uow.run({ tenantId: null }, (tx) => tx.users.get(actor.userId));
+      if (await this.mfaEnrolmentRequired(user, actor.userId, tenantId))
+        return err(
+          appError(
+            AppErrorCodes.MFA_REQUIRED,
+            'This organisation requires two-factor authentication; set it up first',
+            [{ enrollmentRequired: true }],
+          ),
+        );
     }
     return this.d.uow.run({ tenantId, userId: actor.userId }, async (tx) => {
       const s = await tx.sessions.lock(actor.sessionId);
@@ -506,6 +497,17 @@ export class AuthService {
 
   // ---------------- internals ----------------
 
+  /** IAM-08: does this tenant require 2FA for staff (flag on, setting on) that this staff user has not set up? */
+  private async mfaEnrolmentRequired(user: User | null, userId: string, tenantId: string): Promise<boolean> {
+    if (user?.mfaEnabled) return false;
+    const settings = await this.d.tenancy.tenantSettings(tenantId);
+    if (!settings?.mfaRequiredForStaff || !(await this.d.tenancy.flagEnabled(tenantId, 'iam.mfa'))) return false;
+    const grants = await this.d.uow.run({ tenantId, userId }, (tx) =>
+      tx.assignments.listActiveForUserInTenant(userId, tenantId),
+    );
+    return grants.some((a) => a.role !== 'CONSUMER');
+  }
+
   private checkMfa(user: User, totp: string | null | undefined): Result<true, DomainError> {
     if (!user.mfaEnabled) return ok(true);
     if (!totp) return err(appError(AppErrorCodes.MFA_REQUIRED, 'Enter the code from your authenticator app'));
@@ -536,7 +538,9 @@ export class AuthService {
     await tx.devices.insert(dev);
     let session = newSession(this.d.ids.next(), user.id, dev.id, now);
     const options = contextsFrom(await this.assignmentsOf(user.id));
-    if (options.length === 1 && options[0]) {
+    // IAM-08: a tenant that requires 2FA for staff is never auto-entered by a user without it; they
+    // must enrol first (the switch endpoint explains how).
+    if (options.length === 1 && options[0] && !(await this.mfaEnrolmentRequired(user, user.id, options[0].tenantId))) {
       const only = options[0];
       session = withContext(
         session,

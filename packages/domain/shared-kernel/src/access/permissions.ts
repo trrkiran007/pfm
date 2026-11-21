@@ -54,7 +54,7 @@ const LETTER: Record<string, Action> = { C: 'create', R: 'read', U: 'update', D:
 // Columns: TENANT_ADMIN, PROPERTY_MANAGER, ACCOUNTANT, FRONT_DESK, AUDITOR, CONSUMER.
 const MATRIX: Readonly<Record<Resource, Row>> = {
   'tenant.settings': {
-    TENANT_ADMIN: 'RU',
+    TENANT_ADMIN: 'CRUD',
     PROPERTY_MANAGER: 'R',
     ACCOUNTANT: 'R',
     FRONT_DESK: '',
@@ -131,7 +131,7 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     ACCOUNTANT: 'CRU',
     FRONT_DESK: 'C cash_within_limit',
     AUDITOR: 'R',
-    CONSUMER: 'CR own',
+    CONSUMER: 'C own',
   },
   'payment.reversal': {
     TENANT_ADMIN: 'CRU',
