@@ -41,6 +41,842 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/auth/otp/request': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Request a one-time code
+     * @description Requirements: IAM-01, IAM-02, BR-ACC-03
+     */
+    post: operations['requestOtp'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/otp/verify': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Sign in with a one-time code
+     * @description Requirements: IAM-01, BR-ACC-03, API-02
+     */
+    post: operations['loginWithOtp'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/login': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Sign in with email and password
+     * @description Requirements: IAM-01, NFR-07, API-02
+     */
+    post: operations['loginWithPassword'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/refresh': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Rotate the refresh token
+     * @description Requirements: IAM-07
+     */
+    post: operations['refreshSession'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/password/reset/request': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Request a password reset code
+     * @description Requirements: IAM-02, BR-ACC-03
+     */
+    post: operations['requestPasswordReset'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/password/reset/confirm': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Set a new password with a reset code
+     * @description Requirements: IAM-02
+     */
+    post: operations['confirmPasswordReset'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/invitations/otp': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Send a code to the invited mobile or email
+     * @description Requirements: IAM-03, IAM-01
+     */
+    post: operations['requestInvitationOtp'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/invitations/accept': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Accept an invitation and sign in
+     * @description Requirements: IAM-03, IAM-04, IAM-01
+     */
+    post: operations['acceptInvitation'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/logout': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Sign out this session
+     * @description Requirements: IAM-07
+     */
+    post: operations['logout'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/logout-all': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Sign out of all devices
+     * @description Requirements: IAM-07
+     */
+    post: operations['logoutAll'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/context': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Switch tenant, property or platform console
+     * @description Requirements: IAM-06, ORG-08
+     */
+    post: operations['switchContext'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/mfa/enroll': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Start TOTP enrolment
+     * @description Requirements: IAM-08
+     */
+    post: operations['enrollMfa'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/auth/mfa/activate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Confirm TOTP enrolment
+     * @description Requirements: IAM-08
+     */
+    post: operations['activateMfa'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Current user and context
+     * @description Requirements: IAM-06
+     */
+    get: operations['getMe'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/contexts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Contexts the user can switch to
+     * @description Requirements: IAM-06, ORG-08
+     */
+    get: operations['getMyContexts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/sessions': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Active sessions
+     * @description Requirements: IAM-07
+     */
+    get: operations['listMySessions'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/sessions/{sessionId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Sign out one session
+     * @description Requirements: IAM-07
+     */
+    delete: operations['revokeMySession'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/devices': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Registered devices
+     * @description Requirements: API-02
+     */
+    get: operations['listMyDevices'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/devices/{deviceId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Sign out a device
+     * @description Requirements: API-02
+     */
+    delete: operations['revokeMyDevice'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/password': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Set or change password
+     * @description Requirements: IAM-01, NFR-07
+     */
+    put: operations['changeMyPassword'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/tenants': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List tenants
+     * @description Requirements: ADM-05
+     */
+    get: operations['listTenants'];
+    put?: never;
+    /**
+     * Create a tenant and invite its admin
+     * @description Requirements: ORG-01, ADM-05
+     */
+    post: operations['provisionTenant'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/tenants/{tenantId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Tenant with usage against plan
+     * @description Requirements: ADM-05, ORG-06
+     */
+    get: operations['getPlatformTenant'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/plans': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Plans and limits
+     * @description Requirements: ADM-05, ORG-06
+     */
+    get: operations['listPlans'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/templates': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Organisation-type templates
+     * @description Requirements: ORG-03
+     */
+    get: operations['listTemplates'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/platform/feature-flags': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Platform feature-flag defaults
+     * @description Requirements: ADM-05
+     */
+    get: operations['getPlatformFlags'];
+    /**
+     * Set a flag default or tenant override
+     * @description Requirements: ADM-05
+     */
+    put: operations['setFeatureFlag'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/tenant': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Tenant profile
+     * @description Requirements: ORG-02
+     */
+    get: operations['getTenant'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Edit tenant profile
+     * @description Requirements: ORG-02
+     */
+    patch: operations['updateTenant'];
+    trace?: never;
+  };
+  '/api/v1/tenant/logo-upload-url': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Signed upload for the tenant logo
+     * @description Requirements: ORG-02, API-07
+     */
+    post: operations['requestLogoUpload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/tenant/usage': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Plan limits and current usage
+     * @description Requirements: ORG-06
+     */
+    get: operations['getTenantUsage'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/tenant/users': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Staff users and their roles
+     * @description Requirements: IAM-05
+     */
+    get: operations['listTenantUsers'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/tenant/users/{userId}/deactivate': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Deactivate a staff user in this tenant
+     * @description Requirements: IAM-09
+     */
+    post: operations['deactivateUser'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/tenant/invitations': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Invitations
+     * @description Requirements: IAM-03
+     */
+    get: operations['listInvitations'];
+    put?: never;
+    /**
+     * Invite a staff user or consumer
+     * @description Requirements: IAM-03, IAM-04, ORG-06
+     */
+    post: operations['createInvitation'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/tenant/invitations/{invitationId}/revoke': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Revoke an invitation
+     * @description Requirements: IAM-03
+     */
+    post: operations['revokeInvitation'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Properties visible to the user
+     * @description Requirements: ORG-08, API-08
+     */
+    get: operations['listProperties'];
+    put?: never;
+    /**
+     * Create a property from a template
+     * @description Requirements: ORG-03, ORG-06
+     */
+    post: operations['createProperty'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Property
+     * @description Requirements: ORG-03, API-08
+     */
+    get: operations['getProperty'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Edit property
+     * @description Requirements: ORG-03
+     */
+    patch: operations['updateProperty'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Property settings
+     * @description Requirements: ORG-03, ADM-03
+     */
+    get: operations['getPropertySettings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Edit property settings
+     * @description Requirements: ORG-03
+     */
+    patch: operations['updatePropertySettings'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/modules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Enabled modules
+     * @description Requirements: ORG-04
+     */
+    get: operations['getPropertyModules'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Enable or disable modules
+     * @description Requirements: ORG-04
+     */
+    patch: operations['updatePropertyModules'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/terminology': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Terminology dictionary
+     * @description Requirements: ORG-05
+     */
+    get: operations['getPropertyTerminology'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Edit terminology (flag org.terminology)
+     * @description Requirements: ORG-05
+     */
+    patch: operations['updatePropertyTerminology'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/archive': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Archive a property (flag org.property_archive)
+     * @description Requirements: ORG-07
+     */
+    post: operations['archiveProperty'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/audit-logs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Search the audit log
+     * @description Requirements: ADM-01, ADM-02
+     */
+    get: operations['searchAuditLog'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/audit-logs/export': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Export the audit log as CSV (up to 10,000 rows)
+     * @description Requirements: ADM-02
+     */
+    get: operations['exportAuditLog'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -79,6 +915,694 @@ export interface components {
         database: components['schemas']['DependencyStatus'];
         redis: components['schemas']['DependencyStatus'];
       };
+    };
+    OtpChallenge: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      challengeId: string;
+      /** Format: date-time */
+      expiresAt: string;
+    };
+    /** @description BR-ACC-03: 5 codes per hour per identifier. The response is the same whether or not an account exists. */
+    OtpRequest: {
+      /** @example +919876543210 */
+      mobile?: string;
+      /**
+       * Format: email
+       * @example manager@example.com
+       */
+      email?: string;
+      /**
+       * @default login
+       * @enum {string}
+       */
+      purpose: 'login' | 'password_reset';
+    };
+    SessionContext: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      tenantId: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string | null;
+      /** @enum {string} */
+      scope: 'tenant' | 'platform';
+    };
+    AuthTokens: {
+      accessToken: string;
+      /** Format: date-time */
+      accessTokenExpiresAt: string;
+      /** @description IAM-07: rotated on every refresh; reuse revokes the session. */
+      refreshToken: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      sessionId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      userId: string;
+      context: components['schemas']['SessionContext'];
+    };
+    /** @description API-02: the client device, for the device list and per-device sign-out. */
+    DeviceInput: {
+      /** @enum {string} */
+      platform: 'web' | 'android' | 'ios' | 'desktop' | 'script';
+      appVersion?: string;
+      name?: string;
+    };
+    OtpLogin: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      challengeId: string;
+      /** @example +919876543210 */
+      mobile?: string;
+      /**
+       * Format: email
+       * @example manager@example.com
+       */
+      email?: string;
+      code: string;
+      /** @description IAM-08: authenticator code when 2FA is on. */
+      totp?: string;
+      device: components['schemas']['DeviceInput'];
+    };
+    PasswordLogin: {
+      /**
+       * Format: email
+       * @example manager@example.com
+       */
+      email: string;
+      password: string;
+      /** @description IAM-08: authenticator code when 2FA is on. */
+      totp?: string;
+      device: components['schemas']['DeviceInput'];
+    };
+    RefreshRequest: {
+      refreshToken: string;
+    };
+    Ok: {
+      /** @enum {boolean} */
+      ok: true;
+    };
+    PasswordResetConfirm: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      challengeId: string;
+      /** @example +919876543210 */
+      mobile?: string;
+      /**
+       * Format: email
+       * @example manager@example.com
+       */
+      email?: string;
+      code: string;
+      newPassword: string;
+    };
+    InvitationOtp: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      challengeId: string;
+      /** Format: date-time */
+      expiresAt: string;
+      /** @enum {string} */
+      targetKind: 'email' | 'mobile';
+      maskedTarget: string;
+    };
+    InvitationToken: {
+      token: string;
+    };
+    InvitationAccept: {
+      token: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      challengeId: string;
+      code: string;
+      displayName?: string;
+      password?: string;
+      device: components['schemas']['DeviceInput'];
+    };
+    LogoutAll: {
+      revoked: number;
+    };
+    AccessToken: {
+      accessToken: string;
+      /** Format: date-time */
+      accessTokenExpiresAt: string;
+      context: components['schemas']['SessionContext'];
+    };
+    ContextSwitch: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      tenantId?: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId?: string | null;
+      /**
+       * @default tenant
+       * @enum {string}
+       */
+      scope: 'tenant' | 'platform';
+    };
+    MfaEnrollment: {
+      secret: string;
+      otpauthUri: string;
+    };
+    MfaActivate: {
+      code: string;
+    };
+    /** @enum {string} */
+    TenantRole: 'TENANT_ADMIN' | 'PROPERTY_MANAGER' | 'ACCOUNTANT' | 'FRONT_DESK' | 'AUDITOR' | 'CONSUMER';
+    Grant: {
+      role: components['schemas']['TenantRole'];
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      tenantId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string | null;
+    };
+    Me: {
+      user: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        id: string;
+        displayName: string | null;
+        email: string | null;
+        mobile: string | null;
+        emailVerified: boolean;
+        mobileVerified: boolean;
+        hasPassword: boolean;
+        mfaEnabled: boolean;
+      };
+      context: components['schemas']['SessionContext'];
+      grants: components['schemas']['Grant'][];
+      isPlatformAdmin: boolean;
+    };
+    Contexts: {
+      contexts: {
+        tenant: {
+          /**
+           * Format: uuid
+           * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+           */
+          id: string;
+          name: string;
+        };
+        tenantWide: boolean;
+        roles: components['schemas']['TenantRole'][];
+        properties: {
+          /**
+           * Format: uuid
+           * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+           */
+          id: string;
+          name: string;
+          status: string;
+        }[];
+      }[];
+      platformAdmin: boolean;
+    };
+    Session: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      deviceId: string;
+      current: boolean;
+      createdAt: string;
+      lastUsedAt: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      tenantId: string | null;
+    };
+    Sessions: {
+      items: components['schemas']['Session'][];
+    };
+    Device: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      platform: string;
+      appVersion: string | null;
+      name: string | null;
+      createdAt: string;
+      lastSeenAt: string;
+    };
+    Devices: {
+      items: components['schemas']['Device'][];
+    };
+    DeviceSignOut: {
+      revoked: number;
+    };
+    ChangePassword: {
+      currentPassword?: string;
+      newPassword: string;
+    };
+    TenantSummary: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      legalName: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      planId: string;
+      status: string;
+      country: string;
+      createdAt: string;
+    };
+    PageInfo: {
+      nextCursor: string | null;
+      hasNextPage: boolean;
+    };
+    TenantSummaries: {
+      items: components['schemas']['TenantSummary'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    ProvisionTenantResult: {
+      tenant: components['schemas']['TenantSummary'];
+      invitation: {
+        ok: boolean;
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        invitationId: string | null;
+        errorCode: string | null;
+      };
+    };
+    BillingContact: {
+      name: string;
+      /**
+       * Format: email
+       * @example manager@example.com
+       */
+      email: string;
+      /** @example +919876543210 */
+      phone?: string | null;
+    };
+    ProvisionTenant: {
+      legalName: string;
+      planCode: string;
+      country: string;
+      defaultCurrency: string;
+      defaultTimezone: string;
+      billingContact: components['schemas']['BillingContact'];
+      firstAdmin: {
+        /**
+         * Format: email
+         * @example manager@example.com
+         */
+        email?: string;
+        /** @example +919876543210 */
+        mobile?: string;
+      };
+    };
+    /** @description null = unlimited */
+    PlanLimits: {
+      properties: number | null;
+      units: number | null;
+      members: number | null;
+      staffUsers: number | null;
+      monthlyNotifications: number | null;
+    };
+    Plan: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      code: string;
+      name: string;
+      limits: components['schemas']['PlanLimits'];
+      enabledChannels: string[];
+    } | null;
+    Usage: {
+      properties: number;
+      units: number;
+      members: number;
+      staffUsers: number;
+      monthlyNotifications: number;
+    };
+    PlatformTenantDetail: {
+      tenant: components['schemas']['TenantSummary'];
+      plan: components['schemas']['Plan'];
+      limits: components['schemas']['PlanLimits'] & (Record<string, never> | null);
+      usage: components['schemas']['Usage'];
+    };
+    Plans: {
+      items: (components['schemas']['Plan'] & Record<string, never>)[];
+    };
+    PropertyTemplate: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      code: string;
+      version: number;
+      name: string;
+      /** @enum {string} */
+      release: 'MVP' | 'R1';
+      settings: {
+        [key: string]: unknown;
+      };
+    };
+    PropertyTemplates: {
+      items: components['schemas']['PropertyTemplate'][];
+    };
+    FeatureFlags: {
+      flags: {
+        [key: string]: boolean;
+      };
+    };
+    /** @description tenantId set = tenant override (enabled null removes it); absent = platform default. */
+    SetFeatureFlag: {
+      key: string;
+      enabled: boolean | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      tenantId?: string | null;
+    };
+    Address: {
+      line1: string;
+      line2?: string | null;
+      city: string;
+      state: string;
+      postalCode: string;
+      country: string;
+    } | null;
+    TenantSettings: {
+      invitationExpiryDays: number;
+      mfaRequiredForStaff: boolean;
+    };
+    Tenant: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      legalName: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      planId: string;
+      status: string;
+      country: string;
+      defaultCurrency: string;
+      defaultTimezone: string;
+      billingContact: components['schemas']['BillingContact'];
+      brandColour: string | null;
+      logoKey: string | null;
+      /** @description API-07: short-lived signed download link. */
+      logoUrl: string | null;
+      supportEmail: string | null;
+      supportPhone: string | null;
+      legalAddress: components['schemas']['Address'];
+      taxNumber: string | null;
+      settings: components['schemas']['TenantSettings'];
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
+    PatchTenant: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      legalName?: string;
+      brandColour?: string | null;
+      logoKey?: string | null;
+      /**
+       * Format: email
+       * @example manager@example.com
+       */
+      supportEmail?: string | null;
+      /** @example +919876543210 */
+      supportPhone?: string | null;
+      legalAddress?: components['schemas']['Address'];
+      taxNumber?: string | null;
+      billingContact?: components['schemas']['BillingContact'];
+      settings?: components['schemas']['TenantSettings'];
+    };
+    /** @description API-07: POST the file as multipart form-data to `url` with `fields`, then PATCH /tenant with `logoKey`. */
+    SignedUpload: {
+      key: string;
+      url: string;
+      fields: {
+        [key: string]: string;
+      };
+      expiresAt: string;
+      maxBytes: number;
+    };
+    LogoUploadRequest: {
+      /** @enum {string} */
+      contentType: 'image/png' | 'image/jpeg' | 'image/webp';
+    };
+    TenantUsage: {
+      plan: components['schemas']['Plan'] & Record<string, never>;
+      limits: components['schemas']['PlanLimits'];
+      usage: components['schemas']['Usage'];
+    };
+    RoleAssignment: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      role: components['schemas']['TenantRole'];
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string | null;
+      status: string;
+    };
+    TenantUser: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      userId: string;
+      displayName: string | null;
+      email: string | null;
+      mobile: string | null;
+      assignments: components['schemas']['RoleAssignment'][];
+    };
+    TenantUsers: {
+      items: components['schemas']['TenantUser'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    DeactivateResult: {
+      revokedAssignments: number;
+      revokedSessions: number;
+    };
+    Invitation: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /** @enum {string} */
+      targetKind: 'email' | 'mobile';
+      target: string;
+      role: components['schemas']['TenantRole'];
+      propertyIds: string[];
+      /** @enum {string} */
+      status: 'pending' | 'accepted' | 'revoked' | 'expired';
+      /** Format: date-time */
+      expiresAt: string;
+    };
+    Invitations: {
+      items: components['schemas']['Invitation'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    InviteUser: {
+      /**
+       * Format: email
+       * @example manager@example.com
+       */
+      email?: string;
+      /** @example +919876543210 */
+      mobile?: string;
+      role: components['schemas']['TenantRole'];
+      /** @default [] */
+      propertyIds: string[];
+    };
+    /** @description Embedded with include=modules. */
+    PropertyModules: {
+      [key: string]: boolean;
+    };
+    Property: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      name: string;
+      type: string;
+      templateVersion: number;
+      address: components['schemas']['Address'] & Record<string, never>;
+      timezone: string;
+      currency: string;
+      taxNumber: string | null;
+      /** @enum {string} */
+      status: 'active' | 'archived';
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      modules?: components['schemas']['PropertyModules'];
+      /** @description Embedded with include=settings. */
+      settings?: {
+        [key: string]: unknown;
+      };
+      /** @description Embedded with include=terminology. */
+      terminology?: {
+        [key: string]: string;
+      };
+    };
+    Properties: {
+      items: components['schemas']['Property'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    CreateProperty: {
+      /** @enum {string} */
+      templateCode: 'RESIDENTIAL_COMMUNITY' | 'CLUBHOUSE_GYM';
+      name: string;
+      address: components['schemas']['Address'] & Record<string, never>;
+      timezone: string;
+      currency: string;
+      taxNumber?: string | null;
+    };
+    PatchProperty: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      name?: string;
+      address?: components['schemas']['Address'] & Record<string, never>;
+      timezone?: string;
+      currency?: string;
+      taxNumber?: string | null;
+    };
+    PropertySettings: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      settings: {
+        [key: string]: unknown;
+      };
+    };
+    PatchPropertySettings: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      settings: {
+        [key: string]: unknown;
+      };
+    };
+    PropertyModulesState: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      modules: components['schemas']['PropertyModules'];
+    };
+    PatchPropertyModules: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      modules: {
+        [key: string]: boolean;
+      };
+    };
+    PropertyTerminology: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      terminology: {
+        [key: string]: string;
+      };
+    };
+    PatchTerminology: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      terminology: {
+        [key: string]: string | null;
+      };
+    };
+    ArchiveProperty: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
+    AuditRecord: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      actorUserId: string | null;
+      actorKind: string;
+      action: string;
+      entityType: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      entityId: string | null;
+      requestId: string | null;
+      ip: string | null;
+      before: {
+        [key: string]: unknown;
+      } | null;
+      after: {
+        [key: string]: unknown;
+      } | null;
+      /** Format: date-time */
+      occurredAt: string;
+    };
+    AuditRecords: {
+      items: components['schemas']['AuditRecord'][];
+      pageInfo: components['schemas']['PageInfo'];
     };
   };
   responses: never;
@@ -141,6 +1665,3118 @@ export interface operations {
       };
       /** @description A dependency is unavailable (NOT_READY). */
       503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  requestOtp: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OtpRequest'];
+      };
+    };
+    responses: {
+      /** @description Request a one-time code */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OtpChallenge'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  loginWithOtp: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['OtpLogin'];
+      };
+    };
+    responses: {
+      /** @description Sign in with a one-time code */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuthTokens'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  loginWithPassword: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PasswordLogin'];
+      };
+    };
+    responses: {
+      /** @description Sign in with email and password */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuthTokens'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Account locked after repeated failures (ACCOUNT_LOCKED) */
+      423: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  refreshSession: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['RefreshRequest'];
+      };
+    };
+    responses: {
+      /** @description Rotate the refresh token */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuthTokens'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  requestPasswordReset: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': {
+          /** @example +919876543210 */
+          mobile?: string;
+          /**
+           * Format: email
+           * @example manager@example.com
+           */
+          email?: string;
+        };
+      };
+    };
+    responses: {
+      /** @description Request a password reset code */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['OtpChallenge'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  confirmPasswordReset: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PasswordResetConfirm'];
+      };
+    };
+    responses: {
+      /** @description Set a new password with a reset code */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Ok'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  requestInvitationOtp: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['InvitationToken'];
+      };
+    };
+    responses: {
+      /** @description Send a code to the invited mobile or email */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['InvitationOtp'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  acceptInvitation: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['InvitationAccept'];
+      };
+    };
+    responses: {
+      /** @description Accept an invitation and sign in */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuthTokens'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  logout: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Sign out this session */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Ok'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  logoutAll: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Sign out of all devices */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['LogoutAll'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  switchContext: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ContextSwitch'];
+      };
+    };
+    responses: {
+      /** @description Switch tenant, property or platform console */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AccessToken'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  enrollMfa: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Start TOTP enrolment */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['MfaEnrollment'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  activateMfa: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['MfaActivate'];
+      };
+    };
+    responses: {
+      /** @description Confirm TOTP enrolment */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Ok'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED) */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getMe: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Current user and context */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Me'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getMyContexts: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Contexts the user can switch to */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Contexts'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listMySessions: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Active sessions */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Sessions'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  revokeMySession: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        sessionId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Sign out one session */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Ok'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listMyDevices: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Registered devices */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Devices'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  revokeMyDevice: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        deviceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Sign out a device */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DeviceSignOut'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  changeMyPassword: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ChangePassword'];
+      };
+    };
+    responses: {
+      /** @description Set or change password */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Ok'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listTenants: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List tenants */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TenantSummaries'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  provisionTenant: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ProvisionTenant'];
+      };
+    };
+    responses: {
+      /** @description Create a tenant and invite its admin */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ProvisionTenantResult'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getPlatformTenant: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        tenantId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Tenant with usage against plan */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PlatformTenantDetail'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listPlans: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Plans and limits */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Plans'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listTemplates: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Organisation-type templates */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PropertyTemplates'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getPlatformFlags: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Platform feature-flag defaults */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FeatureFlags'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  setFeatureFlag: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['SetFeatureFlag'];
+      };
+    };
+    responses: {
+      /** @description Set a flag default or tenant override */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['FeatureFlags'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getTenant: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Tenant profile */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Tenant'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateTenant: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PatchTenant'];
+      };
+    };
+    responses: {
+      /** @description Edit tenant profile */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Tenant'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  requestLogoUpload: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['LogoUploadRequest'];
+      };
+    };
+    responses: {
+      /** @description Signed upload for the tenant logo */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['SignedUpload'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getTenantUsage: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Plan limits and current usage */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TenantUsage'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listTenantUsers: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        includeConsumers?: boolean | null;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Staff users and their roles */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['TenantUsers'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  deactivateUser: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        userId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Deactivate a staff user in this tenant */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['DeactivateResult'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listInvitations: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        status?: 'pending' | 'accepted' | 'revoked' | 'expired';
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Invitations */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Invitations'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createInvitation: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['InviteUser'];
+      };
+    };
+    responses: {
+      /** @description Invite a staff user or consumer */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Invitation'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  revokeInvitation: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        invitationId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Revoke an invitation */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Invitation'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listProperties: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        status?: 'active' | 'archived';
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Properties visible to the user */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Properties'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createProperty: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateProperty'];
+      };
+    };
+    responses: {
+      /** @description Create a property from a template */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Property'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getProperty: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Property'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateProperty: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PatchProperty'];
+      };
+    };
+    responses: {
+      /** @description Edit property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Property'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getPropertySettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Property settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PropertySettings'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updatePropertySettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PatchPropertySettings'];
+      };
+    };
+    responses: {
+      /** @description Edit property settings */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PropertySettings'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getPropertyModules: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Enabled modules */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PropertyModulesState'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updatePropertyModules: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PatchPropertyModules'];
+      };
+    };
+    responses: {
+      /** @description Enable or disable modules */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PropertyModulesState'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getPropertyTerminology: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Terminology dictionary */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PropertyTerminology'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updatePropertyTerminology: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PatchTerminology'];
+      };
+    };
+    responses: {
+      /** @description Edit terminology (flag org.terminology) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['PropertyTerminology'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  archiveProperty: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['ArchiveProperty'];
+      };
+    };
+    responses: {
+      /** @description Archive a property (flag org.property_archive) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Property'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  searchAuditLog: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        actorUserId?: string;
+        entityType?: string;
+        entityId?: string;
+        action?: string;
+        propertyId?: string;
+        from?: string;
+        to?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Search the audit log */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AuditRecords'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  exportAuditLog: {
+    parameters: {
+      query?: {
+        actorUserId?: string;
+        entityType?: string;
+        entityId?: string;
+        action?: string;
+        propertyId?: string;
+        from?: string;
+        to?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description CSV export */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'text/csv': string;
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
         headers: {
           [name: string]: unknown;
         };

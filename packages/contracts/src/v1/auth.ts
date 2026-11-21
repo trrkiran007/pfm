@@ -1,0 +1,96 @@
+import { UuidV7Schema } from '../common';
+import { z } from '../zod';
+import { ContextSchema, DeviceSchema, EmailSchema, E164Schema, RoleSchema } from './shared';
+
+const identifier = { mobile: E164Schema.optional(), email: EmailSchema.optional() };
+const OtpCode = z.string().regex(/^\d{6}$/, 'must be 6 digits');
+const Totp = z
+  .string()
+  .regex(/^\d{6}$/)
+  .optional()
+  .openapi({ description: 'IAM-08: authenticator code when 2FA is on.' });
+
+export const OtpRequestBody = z
+  .object({ ...identifier, purpose: z.enum(['login', 'password_reset']).default('login') })
+  .openapi('OtpRequest', {
+    description:
+      'BR-ACC-03: 5 codes per hour per identifier. The response is the same whether or not an account exists.',
+  });
+
+export const OtpChallengeResponse = z
+  .object({ challengeId: UuidV7Schema, expiresAt: z.string().datetime() })
+  .openapi('OtpChallenge');
+
+export const OtpLoginBody = z
+  .object({ challengeId: UuidV7Schema, ...identifier, code: OtpCode, totp: Totp, device: DeviceSchema })
+  .openapi('OtpLogin');
+
+export const PasswordLoginBody = z
+  .object({ email: EmailSchema, password: z.string().min(1).max(128), totp: Totp, device: DeviceSchema })
+  .openapi('PasswordLogin');
+
+export const AuthTokensResponse = z
+  .object({
+    accessToken: z.string(),
+    accessTokenExpiresAt: z.string().datetime(),
+    refreshToken: z.string().openapi({ description: 'IAM-07: rotated on every refresh; reuse revokes the session.' }),
+    sessionId: UuidV7Schema,
+    userId: UuidV7Schema,
+    context: ContextSchema,
+  })
+  .openapi('AuthTokens');
+
+export const RefreshBody = z.object({ refreshToken: z.string().min(20).max(200) }).openapi('RefreshRequest');
+
+export const PasswordResetConfirmBody = z
+  .object({ challengeId: UuidV7Schema, ...identifier, code: OtpCode, newPassword: z.string().min(10).max(128) })
+  .openapi('PasswordResetConfirm');
+
+export const ContextSwitchBody = z
+  .object({
+    tenantId: UuidV7Schema.nullish(),
+    propertyId: UuidV7Schema.nullish(),
+    scope: z.enum(['tenant', 'platform']).default('tenant'),
+  })
+  .openapi('ContextSwitch');
+
+export const AccessTokenResponse = z
+  .object({ accessToken: z.string(), accessTokenExpiresAt: z.string().datetime(), context: ContextSchema })
+  .openapi('AccessToken');
+
+export const InvitationTokenBody = z.object({ token: z.string().min(20).max(200) }).openapi('InvitationToken');
+
+export const InvitationOtpResponse = z
+  .object({
+    challengeId: UuidV7Schema,
+    expiresAt: z.string().datetime(),
+    targetKind: z.enum(['email', 'mobile']),
+    maskedTarget: z.string(),
+  })
+  .openapi('InvitationOtp');
+
+export const InvitationAcceptBody = z
+  .object({
+    token: z.string().min(20).max(200),
+    challengeId: UuidV7Schema,
+    code: OtpCode,
+    displayName: z.string().min(1).max(120).optional(),
+    password: z.string().min(10).max(128).optional(),
+    device: DeviceSchema,
+  })
+  .openapi('InvitationAccept');
+
+export const MfaEnrollResponse = z.object({ secret: z.string(), otpauthUri: z.string() }).openapi('MfaEnrollment');
+export const MfaActivateBody = z.object({ code: OtpCode }).openapi('MfaActivate');
+
+export const InvitationResponse = z
+  .object({
+    id: UuidV7Schema,
+    targetKind: z.enum(['email', 'mobile']),
+    target: z.string(),
+    role: RoleSchema,
+    propertyIds: z.array(UuidV7Schema),
+    status: z.enum(['pending', 'accepted', 'revoked', 'expired']),
+    expiresAt: z.string().datetime(),
+  })
+  .openapi('Invitation');

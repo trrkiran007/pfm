@@ -1,7 +1,9 @@
 import 'reflect-metadata';
 import { VersioningType, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import type { Logger } from '@propsquare/platform';
+import type { Logger, RateLimiter } from '@propsquare/platform';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import { authRateLimit } from './http/rate-limit.middleware';
 import { pinoHttp } from 'pino-http';
 import { AppModule, type AppDependencies } from './app.module';
 import { clientVersionMiddleware } from './http/client-version';
@@ -12,8 +14,16 @@ import { requestIdMiddleware, requestIdOf } from './http/request-id';
  * Build the HTTP app with all cross-cutting concerns. Used by main.ts and by Supertest tests, so tests
  * exercise exactly the production pipeline with injected dependencies.
  */
-export async function createApp(deps: AppDependencies, opts: { logger?: Logger } = {}): Promise<INestApplication> {
-  const app = await NestFactory.create(AppModule.forRoot(deps), { logger: false, bufferLogs: false });
+export async function createApp(
+  deps: AppDependencies,
+  opts: { logger?: Logger; rateLimiter?: RateLimiter; trustProxy?: boolean | number } = {},
+): Promise<INestApplication> {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(deps), {
+    logger: false,
+    bufferLogs: false,
+  });
+  // Client IPs for audit and rate limits come from the ingress (one proxy hop in LKE).
+  app.set('trust proxy', opts.trustProxy ?? false);
 
   app.use(requestIdMiddleware);
   if (opts.logger) {
@@ -31,6 +41,7 @@ export async function createApp(deps: AppDependencies, opts: { logger?: Logger }
     );
   }
   app.use(clientVersionMiddleware(deps.info.minClientVersion));
+  if (opts.rateLimiter) app.use(authRateLimit(opts.rateLimiter));
 
   // Webhooks stay at the root (section 11) and are not versioned by the client's API version.
   app.setGlobalPrefix('api', { exclude: ['webhooks/{*path}'] });

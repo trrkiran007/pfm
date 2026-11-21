@@ -66,7 +66,7 @@ const versionConflict = () =>
 const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
 const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 
-export interface ProvisionTenantInput extends NewTenantInput {
+export interface ProvisionTenantInput extends Omit<NewTenantInput, 'planId'> {
   readonly planCode: string;
   readonly firstAdmin: { readonly email?: string | null; readonly mobile?: string | null };
 }

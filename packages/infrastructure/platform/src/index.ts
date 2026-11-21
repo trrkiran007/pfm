@@ -13,3 +13,4 @@ export * from './logging/logger';
 export * from './telemetry/telemetry';
 export * from './redis';
 export * from './alerts';
+export * from './rate-limit';

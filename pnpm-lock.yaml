@@ -50,9 +50,33 @@ importers:
       '@nestjs/platform-express':
         specifier: ^11.1.0
         version: 11.2.11(@nestjs/common@11.2.11(reflect-metadata@0.2.2)(rxjs@7.8.2)(supports-color@10.2.2))(@nestjs/core@11.2.11)(supports-color@10.2.2)
+      '@propsquare/application-audit':
+        specifier: workspace:*
+        version: link:../../packages/application/audit
+      '@propsquare/application-identity':
+        specifier: workspace:*
+        version: link:../../packages/application/identity
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../packages/application/kernel
+      '@propsquare/application-tenancy':
+        specifier: workspace:*
+        version: link:../../packages/application/tenancy
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@propsquare/domain-tenancy':
+        specifier: workspace:*
+        version: link:../../packages/domain/tenancy
+      '@propsquare/infrastructure-audit':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/audit
+      '@propsquare/infrastructure-identity':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/identity
+      '@propsquare/infrastructure-tenancy':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/tenancy
       '@propsquare/platform':
         specifier: workspace:*
         version: link:../../packages/infrastructure/platform
@@ -68,6 +92,9 @@ importers:
       rxjs:
         specifier: ^7.8.2
         version: 7.8.2
+      zod:
+        specifier: ^3.25.0
+        version: 3.25.76
     devDependencies:
       '@propsquare/config':
         specifier: workspace:*
@@ -149,6 +176,25 @@ importers:
       tsx:
         specifier: ^4.20.0
         version: 4.23.15
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/application/audit:
+    dependencies:
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
@@ -308,6 +354,9 @@ importers:
 
   packages/infrastructure/audit:
     dependencies:
+      '@propsquare/application-audit':
+        specifier: workspace:*
+        version: link:../../application/audit
       '@propsquare/application-kernel':
         specifier: workspace:*
         version: link:../../application/kernel

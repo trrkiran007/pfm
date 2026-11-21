@@ -1,6 +1,7 @@
 import { OpenAPIRegistry, OpenApiGeneratorV31 } from '@asteasolutions/zod-to-openapi';
 import { API_BASE_PATH, CLIENT_VERSION_HEADER, ErrorEnvelopeSchema, REQUEST_ID_HEADER } from './common';
 import { HealthResponseSchema, ReadinessResponseSchema } from './health';
+import { registerV1Routes } from './v1/routes';
 import { z } from './zod';
 
 /**
@@ -53,6 +54,7 @@ export function buildRegistry(): OpenAPIRegistry {
     },
   });
 
+  registerV1Routes(registry);
   return registry;
 }
 

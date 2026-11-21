@@ -17,7 +17,8 @@
       "@propsquare/application-identity": ["packages/application/identity/src/index.ts"],
       "@propsquare/application-identity/public": ["packages/application/identity/src/public.ts"],
       "@propsquare/infrastructure-identity": ["packages/infrastructure/identity/src/index.ts"],
-      "@propsquare/infrastructure-audit": ["packages/infrastructure/audit/src/index.ts"]
+      "@propsquare/infrastructure-audit": ["packages/infrastructure/audit/src/index.ts"],
+      "@propsquare/application-audit": ["packages/application/audit/src/index.ts"]
     }
   },
   "include": ["apps/*/src/**/*", "packages/**/src/**/*"]

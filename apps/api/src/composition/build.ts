@@ -1,0 +1,167 @@
+// Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
+import { AuditService } from '@propsquare/application-audit';
+import {
+  AccessService,
+  AuthService,
+  createIdentityQueries,
+  type IdentityDeps,
+  type InvitationSender,
+  type OtpSender,
+  type TenancyLookup,
+} from '@propsquare/application-identity';
+import { createTenancyQueries, TenancyService, type UploadSigner } from '@propsquare/application-tenancy';
+import { parseKek, PgAccessDenialLog, PgAuditReader } from '@propsquare/infrastructure-audit';
+import {
+  Argon2PasswordHasher,
+  CryptoRandomSource,
+  FakeInvitationSender,
+  FakeOtpSender,
+  HmacSecretHasher,
+  JoseAccessTokenIssuer,
+  PgIdentityUnitOfWork,
+  RfcTotpService,
+} from '@propsquare/infrastructure-identity';
+import { FakeUploadSigner, PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
+import { createPool, SystemClock, UuidV7Generator, type Env, type Logger, type Pool } from '@propsquare/platform';
+import type { Clock } from '@propsquare/shared-kernel';
+import { createPublicKey } from 'node:crypto';
+import type { AppServices } from './tokens';
+
+// Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
+const DEV_KEK = Buffer.alloc(32, 7).toString('base64');
+const DEV_MFA_KEY = Buffer.alloc(32, 9).toString('base64');
+const DEV_PEPPER = 'dev-only-pepper-not-a-secret';
+
+export interface BuildOptions {
+  readonly env: Env;
+  readonly logger?: Logger;
+  readonly clock?: Clock;
+  /** Tests inject fakes to read delivered codes and invitation tokens. */
+  readonly otpSender?: OtpSender;
+  readonly invitationSender?: InvitationSender;
+  readonly uploads?: UploadSigner;
+  readonly pool?: Pool;
+}
+
+export interface Built {
+  readonly services: AppServices;
+  readonly pool: Pool;
+  readonly otpSender: OtpSender;
+  readonly invitationSender: InvitationSender;
+}
+
+const isLocal = (env: Env) => env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+
+function secret(env: Env, name: string, value: string | undefined, devValue: string): string {
+  if (value) return value;
+  if (isLocal(env)) return devValue;
+  throw new Error(`${name} must be configured outside development/test`);
+}
+
+export async function buildServices(opts: BuildOptions): Promise<Built> {
+  const { env } = opts;
+  const pool =
+    opts.pool ??
+    createPool({ connectionString: env.DATABASE_URL, max: env.DATABASE_POOL_MAX, applicationName: 'propsquare-api' });
+  const ids = new UuidV7Generator();
+  const clock = opts.clock ?? new SystemClock();
+  const kek = parseKek(secret(env, 'AUDIT_KEK', env.AUDIT_KEK, DEV_KEK));
+  const auditDeps = { kek, ids, clock };
+
+  const tenancyUow = new PgTenancyUnitOfWork({ pool, ...auditDeps });
+  const identityUow = new PgIdentityUnitOfWork({ pool, ...auditDeps });
+  const denials = new PgAccessDenialLog(pool, auditDeps);
+  const tenancyQueries = createTenancyQueries(tenancyUow);
+
+  const tokens = env.AUTH_JWT_PRIVATE_KEY
+    ? await JoseAccessTokenIssuer.fromPem(
+        env.AUTH_JWT_PRIVATE_KEY,
+        createPublicKey(env.AUTH_JWT_PRIVATE_KEY).export({ type: 'spki', format: 'pem' }).toString(),
+        env.AUTH_JWT_KEY_ID,
+        () => clock.now(),
+      )
+    : isLocal(env)
+      ? await JoseAccessTokenIssuer.ephemeral(() => clock.now())
+      : (() => {
+          throw new Error('AUTH_JWT_PRIVATE_KEY must be configured outside development/test');
+        })();
+
+  // OQ-19 / LG-03: real SMS and email adapters arrive before launch; until then codes only reach the
+  // developer console locally and are dropped (with a warning) elsewhere.
+  const otpSender =
+    opts.otpSender ??
+    new FakeOtpSender((m) => {
+      if (isLocal(env)) opts.logger?.warn({ devOnly: true, purpose: m.purpose, code: m.code }, 'DEV OTP (not sent)');
+      else opts.logger?.warn({ purpose: m.purpose }, 'OTP delivery adapter not configured');
+    });
+  const invitationSender =
+    opts.invitationSender ??
+    new FakeInvitationSender((m) => {
+      if (isLocal(env))
+        opts.logger?.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
+      else opts.logger?.warn({ role: m.role }, 'Invitation delivery adapter not configured');
+    });
+
+  const tenancyLookup: TenancyLookup = {
+    staffUserLimit: async (t) => (await tenancyQueries.getPlanLimits(t))?.staffUsers ?? null,
+    tenantSettings: (t) => tenancyQueries.getTenantSettings(t),
+    tenantName: async (t) => (await tenancyQueries.getTenantBrief(t))?.legalName ?? null,
+    existingPropertyIds: async (t, ids2) =>
+      ids2.length
+        ? (await tenancyQueries.getProperties(t, ids2)).filter((p) => p.status === 'active').map((p) => p.id)
+        : [],
+    properties: (t, ids2) => tenancyQueries.getProperties(t, ids2),
+    flagEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key as never] === true,
+  };
+
+  const identityDeps: IdentityDeps = {
+    uow: identityUow,
+    denials,
+    ids,
+    clock,
+    passwords: new Argon2PasswordHasher(),
+    hasher: new HmacSecretHasher(secret(env, 'AUTH_OTP_PEPPER', env.AUTH_OTP_PEPPER, DEV_PEPPER)),
+    random: new CryptoRandomSource(),
+    tokens,
+    totp: new RfcTotpService(Buffer.from(secret(env, 'MFA_SECRET_KEY', env.MFA_SECRET_KEY, DEV_MFA_KEY), 'base64')),
+    otpSender,
+    invitationSender,
+    tenancy: tenancyLookup,
+  };
+  const auth = new AuthService(identityDeps);
+  const access = new AccessService(identityDeps, auth);
+  const identityQueries = createIdentityQueries(identityDeps);
+
+  const uploads =
+    opts.uploads ??
+    (env.S3_ENDPOINT || !isLocal(env)
+      ? new S3UploadSigner({
+          endpoint: env.S3_ENDPOINT,
+          region: env.S3_REGION,
+          bucket: env.S3_BUCKET,
+          accessKeyId: env.S3_ACCESS_KEY_ID,
+          secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+        })
+      : new FakeUploadSigner());
+
+  const tenancy = new TenancyService({
+    uow: tenancyUow,
+    denials,
+    ids,
+    clock,
+    staffCounter: { countActiveStaff: (t) => identityQueries.countActiveStaff(t) },
+    // Units and members arrive with I2 (property registry, residency).
+    peopleCounter: { countUnits: async () => 0, countMembers: async () => 0 },
+    inviter: { inviteFirstTenantAdmin: (i) => access.inviteFirstTenantAdmin(i) },
+    uploads,
+  });
+
+  const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
+
+  return {
+    services: { tenancy, tenancyQueries, auth, access, identityQueries, audit, uploads },
+    pool,
+    otpSender,
+    invitationSender,
+  };
+}

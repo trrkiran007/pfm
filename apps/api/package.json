@@ -8,18 +8,28 @@
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "test": "vitest run",
-    "test:int": "vitest run --config vitest.int.config.mjs"
+    "test:int": "vitest run --config vitest.int.config.mjs",
+    "seed": "tsx scripts/seed.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.0",
     "@nestjs/core": "^11.1.0",
     "@nestjs/platform-express": "^11.1.0",
+    "@propsquare/application-audit": "workspace:*",
+    "@propsquare/application-identity": "workspace:*",
+    "@propsquare/application-kernel": "workspace:*",
+    "@propsquare/application-tenancy": "workspace:*",
     "@propsquare/contracts": "workspace:*",
+    "@propsquare/domain-tenancy": "workspace:*",
+    "@propsquare/infrastructure-audit": "workspace:*",
+    "@propsquare/infrastructure-identity": "workspace:*",
+    "@propsquare/infrastructure-tenancy": "workspace:*",
     "@propsquare/platform": "workspace:*",
     "@propsquare/shared-kernel": "workspace:*",
     "pino-http": "^10.5.0",
     "reflect-metadata": "^0.2.2",
-    "rxjs": "^7.8.2"
+    "rxjs": "^7.8.2",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
     "@propsquare/config": "workspace:*",

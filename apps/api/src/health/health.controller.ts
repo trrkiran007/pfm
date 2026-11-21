@@ -1,10 +1,12 @@
 import { Controller, Get, HttpStatus, Inject, Res } from '@nestjs/common';
+import { Public } from '../http/decorators';
 import { PlatformErrorCodes, type HealthResponse, type ReadinessResponse } from '@propsquare/contracts';
 import type { Clock } from '@propsquare/shared-kernel';
 import type { Response } from 'express';
 import { ApiError } from '../http/api-error';
 import { APP_INFO, CLOCK, READINESS_PROBE, type AppInfo, type ReadinessProbe } from '../composition/tokens';
 
+@Public()
 @Controller({ path: 'health', version: '1' })
 export class HealthController {
   constructor(

@@ -274,17 +274,15 @@ export class DrizzleRoleAssignmentRepository implements RoleAssignmentRepository
     ).map(toAssignment);
   }
   async insert(a: RoleAssignment) {
-    await this.db
-      .insert(s.roleAssignment)
-      .values({
-        id: a.id,
-        tenantId: a.tenantId,
-        userId: a.userId,
-        role: a.role,
-        propertyId: a.propertyId,
-        status: a.status,
-        grantedBy: a.grantedBy,
-      });
+    await this.db.insert(s.roleAssignment).values({
+      id: a.id,
+      tenantId: a.tenantId,
+      userId: a.userId,
+      role: a.role,
+      propertyId: a.propertyId,
+      status: a.status,
+      grantedBy: a.grantedBy,
+    });
   }
   async revokeForUserInTenant(userId: string, tenantId: string, by: string) {
     const rows = await this.db

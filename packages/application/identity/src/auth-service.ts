@@ -264,9 +264,7 @@ export class AuthService {
     });
   }
 
-  async listSessions(
-    actor: Actor,
-  ): R<
+  async listSessions(actor: Actor): R<
     Array<{
       id: string;
       deviceId: string;

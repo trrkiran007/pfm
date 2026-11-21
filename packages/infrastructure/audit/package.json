@@ -21,6 +21,7 @@
     "test:int": "vitest run --config vitest.int.config.mjs"
   },
   "dependencies": {
+    "@propsquare/application-audit": "workspace:*",
     "@propsquare/application-kernel": "workspace:*",
     "@propsquare/platform": "workspace:*",
     "@propsquare/shared-kernel": "workspace:*",

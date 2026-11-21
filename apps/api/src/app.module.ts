@@ -1,25 +1,60 @@
 import { Module, type DynamicModule } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import type { Clock } from '@propsquare/shared-kernel';
-import { APP_INFO, CLOCK, READINESS_PROBE, type AppInfo, type ReadinessProbe } from './composition/tokens';
+import {
+  APP_INFO,
+  CLOCK,
+  IDENTITY_QUERIES,
+  READINESS_PROBE,
+  SERVICES,
+  type AppInfo,
+  type AppServices,
+  type ReadinessProbe,
+} from './composition/tokens';
 import { HealthController } from './health/health.controller';
+import { AuthGuard } from './http/auth.guard';
+import { AuditController } from './modules/audit.controller';
+import { AuthController } from './modules/auth.controller';
+import { MeController } from './modules/me.controller';
+import { PlatformController } from './modules/platform.controller';
+import { PropertiesController } from './modules/properties.controller';
+import { TenantController } from './modules/tenant.controller';
 
 export interface AppDependencies {
   readiness: ReadinessProbe;
   info: AppInfo;
   clock: Clock;
+  /** Absent only in the health-only test app. */
+  services?: AppServices;
 }
 
-/** Root module. Context modules (tenancy, identity, …) are added here from I1, each a thin presentation layer. */
+/** Root module. Each context contributes thin controllers; all logic lives in application services. */
 @Module({})
 export class AppModule {
   static forRoot(deps: AppDependencies): DynamicModule {
+    const base = [
+      { provide: READINESS_PROBE, useValue: deps.readiness },
+      { provide: APP_INFO, useValue: deps.info },
+      { provide: CLOCK, useValue: deps.clock },
+    ];
+    if (!deps.services) return { module: AppModule, controllers: [HealthController], providers: base };
     return {
       module: AppModule,
-      controllers: [HealthController],
+      controllers: [
+        HealthController,
+        AuthController,
+        MeController,
+        PlatformController,
+        TenantController,
+        PropertiesController,
+        AuditController,
+      ],
       providers: [
-        { provide: READINESS_PROBE, useValue: deps.readiness },
-        { provide: APP_INFO, useValue: deps.info },
-        { provide: CLOCK, useValue: deps.clock },
+        ...base,
+        { provide: SERVICES, useValue: deps.services },
+        { provide: IDENTITY_QUERIES, useValue: deps.services.identityQueries },
+        // IAM-05: authentication on every route except those marked @Public().
+        { provide: APP_GUARD, useClass: AuthGuard },
       ],
     };
   }
