@@ -35,7 +35,15 @@ beforeAll(async () => {
     await h.put(`/properties/${t.p1}/structure-levels`, tok, { levels: [{ level: 1, name: 'Tower' }] });
     await h.post(`/properties/${t.p1}/structure-nodes`, tok, { name: 'Tower A', parentId: null });
     const type = await h.post(`/properties/${t.p1}/unit-types`, tok, { name: 'Flat', kind: 'flat' });
-    await h.post(`/properties/${t.p1}/units`, tok, { code: 'A-101', unitTypeId: type.body.id, structureNodeId: null });
+    const unit = await h.post(`/properties/${t.p1}/units`, tok, { code: 'A-101', unitTypeId: type.body.id, structureNodeId: null });
+    // I2 residency: a member linked to that unit as primary owner, so both tenants hold member and occupancy rows.
+    const member = await h.post(`/properties/${t.p1}/members`, tok, { name: 'Isolation Owner', mobile: t === w.alpha ? '+919711000001' : '+919722000001' });
+    await h.post(`/properties/${t.p1}/units/${unit.body.id}/occupancies`, tok, {
+      memberId: member.body.id,
+      type: 'owner',
+      startDate: '2026-01-01',
+      isPrimary: true,
+    });
   }
   // NFR-08: enumerate EVERY tenant table of tenancy, identity and audit from the catalogue (not a hand-kept list).
   const found = await h.db.superPool.query<{ table_schema: string; table_name: string; column_name: string }>(
@@ -43,7 +51,7 @@ beforeAll(async () => {
        FROM information_schema.columns c
        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
       WHERE t.table_type = 'BASE TABLE'
-        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry')
+        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency')
         AND c.column_name IN ('tenant_id', 'tenant_scope')
         AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = format('%I.%I', c.table_schema, c.table_name)::regclass)
       ORDER BY 1, 2`,
@@ -92,6 +100,9 @@ const POPULATED = [
   'property_registry.structure_node',
   'property_registry.unit',
   'property_registry.outbox_event',
+  'residency.member',
+  'residency.occupancy',
+  'residency.outbox_event',
 ];
 
 describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
@@ -119,6 +130,11 @@ describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
         'property_registry.unit',
         'property_registry.parking_allotment',
         'property_registry.outbox_event',
+        'residency.member',
+        'residency.occupancy',
+        'residency.property_setting',
+        'residency.join_code',
+        'residency.outbox_event',
       ]),
     );
     expect(new Set(names).size).toBe(names.length);
@@ -136,7 +152,7 @@ describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
     const { rows } = await h.db.superPool.query<{ rel: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
       `SELECT format('%I.%I', n.nspname, c.relname) AS rel, c.relrowsecurity, c.relforcerowsecurity
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry')`,
+        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency')`,
     );
     const byName = new Map(rows.map((r) => [r.rel, r]));
     const missing: string[] = [];
