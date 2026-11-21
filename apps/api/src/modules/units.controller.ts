@@ -86,6 +86,7 @@ export class UnitsController {
           ...(p.structureNodeId ? { structureNodeId: p.structureNodeId } : {}),
           ...(p.unitTypeId ? { unitTypeId: p.unitTypeId } : {}),
           ...(p.status ? { status: p.status } : {}),
+          ...(p.occupantName ? { occupantName: p.occupantName } : {}),
         },
         { limit: p.limit, ...(p.cursor ? { cursor: p.cursor } : {}) },
         meta,
@@ -154,7 +155,8 @@ export class UnitsController {
     @Meta() meta: RequestMeta,
   ) {
     parse(UnitParams, { propertyId: id, unitId });
-    return unitDetailView(unwrap(await this.s.registry.getUnit(actor, id, unitId, meta)));
+    const d = unwrap(await this.s.registry.getUnitDetail(actor, id, unitId, meta));
+    return unitDetailView(d.unit, d.occupants);
   }
 
   @Patch(':propertyId/units/:unitId')

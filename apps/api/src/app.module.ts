@@ -17,6 +17,7 @@ import { AuditController } from './modules/audit.controller';
 import { ParkingController } from './modules/parking.controller';
 import { StructureController } from './modules/structure.controller';
 import { UnitsController } from './modules/units.controller';
+import { MembersController } from './modules/members.controller';
 import { AuthController } from './modules/auth.controller';
 import { MeController } from './modules/me.controller';
 import { PlatformController } from './modules/platform.controller';
@@ -54,6 +55,7 @@ export class AppModule {
         StructureController,
         UnitsController,
         ParkingController,
+        MembersController,
       ],
       providers: [
         ...base,

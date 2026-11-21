@@ -1,11 +1,12 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Put } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
-import { ChangePasswordBody } from '@propsquare/contracts';
+import { ChangePasswordBody, PatchMemberBody } from '@propsquare/contracts';
 import type { Actor } from '@propsquare/shared-kernel';
 import { SERVICES, type AppServices } from '../composition/tokens';
 import { CurrentActor, Meta } from '../http/decorators';
 import { parse, unwrap } from '../http/result';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
+import { memberView } from './residency-views';
 
 /** Consumer-facing and personal reads live under /me (section 11): never another person's ids. */
 @Controller({ path: 'me', version: '1' })
@@ -26,6 +27,25 @@ export class MeController {
       grants: actor.grants,
       isPlatformAdmin: actor.isPlatformAdmin,
     };
+  }
+
+  /** BR-ACC-02: units where the signed-in user holds an active occupancy today. */
+  @Get('units')
+  async myUnits(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta) {
+    return { items: unwrap(await this.s.residency.myUnits(actor, meta)) };
+  }
+
+  /** MEM-08: the member profile of the signed-in user in the active property (or the first one). */
+  @Get('profile')
+  async myProfile(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta) {
+    return memberView(unwrap(await this.s.residency.myProfile(actor, meta)));
+  }
+
+  /** MEM-08: edit own contact details and notification preferences; `version` guards the update. */
+  @Patch('profile')
+  async updateMyProfile(@CurrentActor() actor: Actor, @Body() body: unknown, @Meta() meta: RequestMeta) {
+    const { version, ...patch } = parse(PatchMemberBody, body);
+    return memberView(unwrap(await this.s.residency.updateMyProfile(actor, patch, version, meta)));
   }
 
   /** IAM-06 / ORG-08: tenants and properties the user can switch to, with display names. */

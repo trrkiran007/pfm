@@ -1,4 +1,5 @@
-import type { NodeView, ParkingSpaceRecord, DrawRunRecord } from '@propsquare/application-property-registry';
+import type { DrawRunRecord, NodeView, OccupantRef, ParkingSpaceRecord } from '@propsquare/application-property-registry';
+import { unitOccupantView } from './residency-views';
 import {
   formatArea,
   type Allotment,
@@ -23,10 +24,10 @@ export const unitView = (u: Unit) => ({
   version: u.version,
 });
 
-/** PRP-07: the detail sections for occupants and the dues, payment, booking and communication logs. */
-export const unitDetailView = (u: Unit) => ({
+/** PRP-07: occupants (residency) and the dues, payment, booking and communication logs (I4-I7). */
+export const unitDetailView = (u: Unit, occupants: readonly OccupantRef[] = []) => ({
   ...unitView(u),
-  occupants: [] as Record<string, unknown>[],
+  occupants: occupants.map(unitOccupantView),
   invoices: [] as Record<string, unknown>[],
   payments: [] as Record<string, unknown>[],
   bookings: [] as Record<string, unknown>[],

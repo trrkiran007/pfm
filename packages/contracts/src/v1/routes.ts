@@ -4,6 +4,7 @@ import { z } from '../zod';
 import * as A from './auth';
 import * as G from './registry';
 import * as R from './resources';
+import * as RS from './residency';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -38,6 +39,11 @@ function REG(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): Rou
 }
 
 const propertyId = z.object({ propertyId: UuidV7Schema });
+
+/** Residency routes (members, occupancy, consumer self-service): authenticated, tagged `residency`. */
+function RES(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): RouteDef {
+  return { auth: true, tag: 'residency', ...d };
+}
 
 /** Shared with the controller so the served query and the documented one cannot drift. */
 export const TenantUsersQuery = ListParamsSchema.extend({
@@ -798,7 +804,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'getUnit',
     summary: 'Unit detail',
     description:
-      'PRP-07. Occupants, invoices, payments, bookings and communications are empty until residency and later iterations fill them.',
+      'PRP-07. Occupants and history come from residency. Invoices, payments, bookings and communications are empty until later iterations fill them.',
     requirements: ['PRP-07'],
     params: G.UnitParams,
     response: G.UnitDetailSchema,
@@ -957,6 +963,161 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: G.DrawRunSchema,
     errors: [400, 403, 404, 409, 422],
   }),
+
+  // ---- Residency: members and occupancy (MEM-01..09). Module: members (ORG-04) ----
+  RES({
+    method: 'get',
+    path: '/properties/{propertyId}/members',
+    operationId: 'listMembers',
+    summary: 'Search and list members',
+    requirements: ['MEM-01', 'MEM-09'],
+    params: G.RegistryParams,
+    query: RS.ListMembersQuery,
+    response: RS.MembersResponse,
+    errors: [400, 403, 404],
+  }),
+  RES({
+    method: 'post',
+    path: '/properties/{propertyId}/members',
+    operationId: 'createMember',
+    summary: 'Create a member',
+    description: 'MEM-01, MEM-04. A member number is generated when the property has no units and none is given.',
+    requirements: ['MEM-01', 'MEM-04', 'ORG-06'],
+    params: G.RegistryParams,
+    body: RS.CreateMemberBody,
+    response: RS.MemberSchema,
+    status: 201,
+    errors: [400, 403, 404, 422],
+  }),
+  RES({
+    method: 'get',
+    path: '/properties/{propertyId}/members/{memberId}',
+    operationId: 'getMember',
+    summary: 'Member detail',
+    requirements: ['MEM-01'],
+    params: RS.MemberParams,
+    response: RS.MemberSchema,
+    errors: [403, 404],
+  }),
+  RES({
+    method: 'patch',
+    path: '/properties/{propertyId}/members/{memberId}',
+    operationId: 'updateMember',
+    summary: 'Update a member',
+    requirements: ['MEM-01', 'BR-ACC-04'],
+    params: RS.MemberParams,
+    body: RS.PatchMemberBody,
+    response: RS.MemberSchema,
+    errors: [400, 403, 404, 409],
+  }),
+  RES({
+    method: 'post',
+    path: '/properties/{propertyId}/members/{memberId}/status',
+    operationId: 'changeMemberStatus',
+    summary: 'Change a member status',
+    description: 'MEM-09: invited → active ↔ suspended; any → archived. Archiving keeps history (BR-ACC-04).',
+    requirements: ['MEM-09', 'BR-ACC-04'],
+    params: RS.MemberParams,
+    body: RS.MemberStatusBody,
+    response: RS.MemberSchema,
+    errors: [400, 403, 404, 409],
+  }),
+  RES({
+    method: 'post',
+    path: '/properties/{propertyId}/members/import',
+    operationId: 'importMembers',
+    summary: 'Import members and occupancies from CSV (dry run or load)',
+    description:
+      'MEM-05. Request body is `text/csv` (up to 2 MB). `dryRun=true` validates every row and writes nothing. Otherwise valid rows load and invalid rows are reported by line. `invite=true` sends consumer invitations after the load. Plan limits apply to the file as a whole (ORG-06).',
+    requirements: ['MEM-05', 'ORG-06', 'IAM-04'],
+    params: G.RegistryParams,
+    query: RS.ImportMembersQuery,
+    body: z.string().max(2_000_000),
+    bodyType: 'text/csv',
+    response: RS.MemberImportResultSchema,
+    errors: [400, 403, 404, 422],
+  }),
+  RES({
+    method: 'get',
+    path: '/properties/{propertyId}/units/{unitId}/occupancies',
+    operationId: 'listUnitOccupancies',
+    summary: 'Occupancies of a unit, current and past',
+    requirements: ['MEM-02', 'MEM-06'],
+    params: G.UnitParams,
+    response: RS.OccupanciesResponse,
+    errors: [403, 404],
+  }),
+  RES({
+    method: 'post',
+    path: '/properties/{propertyId}/units/{unitId}/occupancies',
+    operationId: 'createUnitOccupancy',
+    summary: 'Link a member to a unit',
+    requirements: ['MEM-02', 'MEM-03'],
+    params: G.UnitParams,
+    body: RS.CreateOccupancyBody,
+    response: RS.OccupancySchema,
+    status: 201,
+    errors: [400, 403, 404, 409],
+  }),
+  RES({
+    method: 'post',
+    path: '/properties/{propertyId}/occupancies/{occupancyId}/end',
+    operationId: 'endOccupancy',
+    summary: 'End an occupancy (move-out)',
+    description: 'MEM-06: the occupancy ends on the date; dues stay on the unit and history keeps who was primary.',
+    requirements: ['MEM-06'],
+    params: RS.OccupancyParams,
+    body: RS.EndOccupancyBody,
+    response: RS.OccupancySchema,
+    errors: [400, 403, 404, 409],
+  }),
+  RES({
+    method: 'post',
+    path: '/properties/{propertyId}/units/{unitId}/primary-contact',
+    operationId: 'changePrimaryContact',
+    summary: 'Change the primary billing contact of a unit',
+    description: 'MEM-03: exactly one primary contact per unit at any date. The change is audited and returns the affected occupancies.',
+    requirements: ['MEM-03', 'MEM-06'],
+    params: G.UnitParams,
+    body: RS.PrimaryContactBody,
+    response: RS.OccupanciesResponse,
+    errors: [400, 403, 404, 409],
+  }),
+  // ---- Consumer self-service (BR-ACC-02, MEM-08) ----
+  {
+    method: 'get',
+    path: '/me/units',
+    operationId: 'listMyUnits',
+    tag: 'me',
+    summary: 'Units where the signed-in user holds an active occupancy',
+    requirements: ['BR-ACC-02'],
+    auth: true,
+    response: RS.MyUnitsResponse,
+    errors: [404],
+  },
+  {
+    method: 'get',
+    path: '/me/profile',
+    operationId: 'getMyProfile',
+    tag: 'me',
+    summary: 'The signed-in user’s member profile in the active tenant',
+    requirements: ['MEM-08'],
+    auth: true,
+    response: RS.MemberSchema,
+    errors: [404],
+  },
+  {
+    method: 'patch',
+    path: '/me/profile',
+    operationId: 'updateMyProfile',
+    tag: 'me',
+    summary: 'Edit own contact details and notification preferences',
+    requirements: ['MEM-08'],
+    auth: true,
+    body: RS.PatchMemberBody,
+    response: RS.MemberSchema,
+    errors: [400, 404, 409],
+  },
 ];
 
 const ERROR_TEXT: Record<number, string> = {

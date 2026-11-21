@@ -56,7 +56,7 @@ export const StructureNodeSchema = z
   .openapi('StructureNode');
 export const StructureNodesResponse = z.object({ items: z.array(StructureNodeSchema) }).openapi('StructureNodes');
 
-export const StructureNodeQuery = ListParamsSchema.pick({ fields: true, include: true }).extend({
+export const StructureNodeQuery = ListParamsSchema.pick({ fields: true }).extend({
   parentId: UuidV7Schema.optional(),
   level: z.coerce.number().int().min(1).max(6).optional(),
 });
@@ -161,17 +161,34 @@ export const UnitSchema = z
   .openapi('Unit');
 export const UnitsResponse = paginated('Units', UnitSchema);
 
-/** PRP-07: occupants and the dues, payment, booking and communication sections fill in from I2 residency and I4–I7. */
+/** PRP-07: occupants come from residency; dues, payment, booking and communication sections fill in from I4–I7. */
+export const UnitOccupantSchema = z
+  .object({
+    occupancyId: UuidV7Schema,
+    memberId: UuidV7Schema,
+    memberName: z.string(),
+    type: z.enum(['owner', 'tenant_occupant', 'family', 'lessee']),
+    isPrimary: z.boolean(),
+    startDate: z.string(),
+    endDate: z.string().nullable(),
+  })
+  .openapi('UnitOccupant');
+
 export const UnitDetailSchema = UnitSchema.extend({
-  occupants: z.array(z.record(z.unknown())),
+  occupants: z.array(UnitOccupantSchema),
   invoices: z.array(z.record(z.unknown())),
   payments: z.array(z.record(z.unknown())),
   bookings: z.array(z.record(z.unknown())),
   communications: z.array(z.record(z.unknown())),
 }).openapi('UnitDetail');
 
-export const ListUnitsQuery = ListParamsSchema.extend({
+export const ListUnitsQuery = ListParamsSchema.omit({ include: true }).extend({
   code: z.string().max(40).optional().openapi({ description: 'Code prefix, case-insensitive (PRP-06).' }),
+  occupantName: z
+    .string()
+    .max(120)
+    .optional()
+    .openapi({ description: 'Units with an active occupant whose name contains this text (PRP-06).' }),
   structureNodeId: UuidV7Schema.optional().openapi({ description: 'The node and every node below it (PRP-06).' }),
   unitTypeId: UuidV7Schema.optional(),
   status: UnitStatusSchema.optional(),
