@@ -145,6 +145,11 @@ export interface ReceivablesUnitOfWork {
     actorId: string,
     key: string,
   ): Promise<StoredIdempotency | null>;
+  /**
+   * OQ-69 / OQ-83: the prefixes held in the tenant for one registration (null: entities without one) and financial year,
+   * across every property. A tenant-scope read outside any property's context; the unique index still decides.
+   */
+  takenPrefixes(tenantId: string, taxRegistration: string | null, financialYear: number): Promise<Set<string>>;
 }
 
 export interface ReceivablesDeps {

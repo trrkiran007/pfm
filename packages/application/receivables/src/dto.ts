@@ -1,6 +1,7 @@
 import { compareLocalDate, financialYearOf, type LocalDate } from '@propsquare/shared-kernel';
 import {
   DEFAULT_BILLING_SETTINGS,
+  financialYearLabel,
   maskBankDetails,
   seriesStartYear,
   type BankDetails,
@@ -69,14 +70,14 @@ export interface NumberSeriesDto {
   readonly version: number;
 }
 
-export function toSeriesDto(row: NumberSeriesRow): NumberSeriesDto {
-  const end = (row.financialYear + 1) % 100;
+/** OQ-82: the label follows the property's financial-year start month (a January start is one calendar year). */
+export function toSeriesDto(row: NumberSeriesRow, startMonth: number): NumberSeriesDto {
   return {
     id: row.id,
     collectingEntityId: row.collectingEntityId,
     series: row.series,
     financialYear: row.financialYear,
-    financialYearLabel: `${row.financialYear}-${String(end).padStart(2, '0')}`,
+    financialYearLabel: financialYearLabel(row.financialYear, startMonth),
     prefix: row.prefix,
     nextNumber: row.nextNumber,
     used: row.firstUsedAt !== null,

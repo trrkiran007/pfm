@@ -14,6 +14,9 @@ import {
   cancelPendingChange,
   editableFields,
   effectiveOn,
+  firstFreeDefaultPrefix,
+  initialSeriesYear,
+  maskBankDetails,
   normalizePrefix,
   planChange,
   planFirstEntity,
@@ -27,6 +30,7 @@ import {
   type SeriesKind,
 } from '@propsquare/domain-receivables';
 import {
+  addDays,
   domainError,
   err,
   isLocalDate,
@@ -39,7 +43,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, invalidState, requireTenantAdmin, versionConflict, type Entered } from './access';
 import { COLLECTING_ENTITY_CHANGED, type CollectingEntityChange, type CollectingEntityChangedPayload } from './events';
-import { startYearOn, toEntityDto, type CollectingEntityDto } from './dto';
+import { toEntityDto, type CollectingEntityDto } from './dto';
 import type { CollectingEntityRow, NumberSeriesRow, R, ReceivablesDeps, ReceivablesTx } from './ports';
 
 export interface BankDetailsInput {
@@ -55,11 +59,23 @@ export interface CreateCollectingEntityInput {
   readonly bank: BankDetailsInput;
   /** Only for the first entity; a change takes effect the next property-local day (OQ-67). */
   readonly effectiveFrom?: LocalDate | undefined;
-  /** Prefixes of the two series of the entity's first financial year (OQ-69; defaults INV and OPN). */
+  /** Prefixes of the two series of the entity's financial year (OQ-69). Absent: the first free default (OQ-83). */
   readonly invoicePrefix?: string | undefined;
   readonly openingPrefix?: string | undefined;
+  /** OQ-86: a change names the entity it replaces and that entity's version. Required once an entity exists. */
+  readonly replacesEntityId?: string | undefined;
+  readonly replacesVersion?: number | undefined;
   readonly idempotency: { readonly key: string; readonly requestHash: string };
 }
+
+/** The stored form of a created entity: the bank fields stay sealed, so the stored response holds no bank value in clear (OQ-85). */
+export interface StoredCollectingEntity extends Omit<CollectingEntityDto, 'bank'> {
+  readonly sealedBank: { readonly wrappedDek: readonly number[]; readonly sealed: readonly number[] };
+}
+
+/** OQ-83: how many times a default prefix is re-chosen after a racing property took it (the unique index decides). */
+const MAX_DEFAULT_ATTEMPTS = 8;
+const PREFIX_CONSTRAINT_FIELD = 'prefix';
 
 export interface UpdateCollectingEntityPatch {
   readonly legalName?: string | undefined;
@@ -116,9 +132,11 @@ export class CollectingEntityService {
   }
 
   /**
-   * RWA-01 / OQ-67: create the first entity (back-dated allowed) or schedule a change for the next property-local day.
-   * One transaction under the idempotency ledger (ADR-0007): the posting gate first, then the entities and the change
-   * guard, then the rows, the two default series of the financial year, audit and event.
+   * RWA-01 / OQ-67 / OQ-86: create the first entity (back-dated allowed) or schedule a change for the next property-local
+   * day, naming the entity it replaces. One transaction under the idempotency ledger (ADR-0007): the posting gate first,
+   * then the entities and the change guard, then the rows, the two series of the financial year, audit and event.
+   * Default prefixes (OQ-83) are chosen from a tenant-wide read first; a racing property that takes one makes the
+   * unique index refuse the write, and the default is re-chosen (never a 500).
    */
   async create(
     actor: Actor,
@@ -132,7 +150,6 @@ export class CollectingEntityService {
     if (!admin.ok) return admin;
     const checked = validateCreate(input);
     if (!checked.ok) return checked;
-    const { legalName, taxRegistration, bank, invoicePrefix, openingPrefix } = checked.value;
 
     const stored = await this.d.uow.storedIdempotency(
       { tenantId: e.value.tenantId, propertyId },
@@ -147,31 +164,57 @@ export class CollectingEntityService {
             'This Idempotency-Key was already used for a different request',
           ),
         );
-      return ok({ status: stored.statusCode, body: stored.response as CollectingEntityDto, replayed: true });
+      return ok({
+        status: stored.statusCode,
+        body: await this.unseal(stored.response as StoredCollectingEntity),
+        replayed: true,
+      });
     }
 
-    return auditDenialAfter(this.d, actor, 'billing_setup:create', e.value, propertyId, meta, () =>
+    for (let attempt = 1; ; attempt++) {
+      const prefixes = await this.choosePrefixes(actor, propertyId, e.value, checked.value, input);
+      if (!prefixes.ok) return prefixes;
+      const result = await this.createOnce(actor, propertyId, e.value, checked.value, input, prefixes.value, meta);
+      if (result.ok || attempt >= MAX_DEFAULT_ATTEMPTS || !isPrefixClash(result.error, prefixes.value)) {
+        if (!result.ok) return result;
+        return ok({ status: result.value.status, body: await this.unseal(result.value.body), replayed: result.value.replayed });
+      }
+    }
+  }
+
+  private async createOnce(
+    actor: Actor,
+    propertyId: string,
+    e: Entered,
+    checked: ValidCreate,
+    input: CreateCollectingEntityInput,
+    prefixes: ChosenPrefixes,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<StoredCollectingEntity>> {
+    return auditDenialAfter(this.d, actor, 'billing_setup:create', e, propertyId, meta, () =>
       abortable(() =>
-        this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) =>
+        this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, async (tx) =>
           ok(
             await idempotentWrite(
               tx.idempotency,
               {
                 key: input.idempotency.key,
-                tenantId: e.value.tenantId,
+                tenantId: e.tenantId,
                 actorId: actor.userId,
                 requestHash: input.idempotency.requestHash,
                 now: this.d.clock.now(),
               },
               async () => {
                 const created = must(
-                  await this.insertEntity(tx, actor, propertyId, e.value, meta, {
-                    legalName,
-                    taxRegistration,
-                    bank,
+                  await this.insertEntity(tx, actor, propertyId, e, meta, {
+                    legalName: checked.legalName,
+                    taxRegistration: checked.taxRegistration,
+                    bank: checked.bank,
                     effectiveFrom: input.effectiveFrom,
-                    invoicePrefix,
-                    openingPrefix,
+                    invoicePrefix: prefixes.invoice,
+                    openingPrefix: prefixes.opening,
+                    replacesEntityId: input.replacesEntityId,
+                    replacesVersion: input.replacesVersion,
                   }),
                 );
                 return { status: 201, body: created };
@@ -181,6 +224,58 @@ export class CollectingEntityService {
         ),
       ),
     );
+  }
+
+  /**
+   * OQ-83 / OQ-69: the prefixes of the new series. A prefix the user gives is kept (a clash is 409); an omitted one is the
+   * first free default of the tenant under the same registration and financial year. The read is tenant-wide (no
+   * property scope), taken before the write transaction opens.
+   */
+  private async choosePrefixes(
+    actor: Actor,
+    propertyId: string,
+    e: Entered,
+    checked: ValidCreate,
+    input: CreateCollectingEntityInput,
+  ): R<ChosenPrefixes> {
+    if (checked.invoicePrefix !== undefined && checked.openingPrefix !== undefined)
+      return ok({
+        invoice: checked.invoicePrefix,
+        opening: checked.openingPrefix,
+        invoiceDefault: false,
+        openingDefault: false,
+      });
+    const planned = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const settings = await tx.settings.get();
+      const rows = await tx.entities.listForProperty();
+      return { startMonth: settings?.settings.financialYearStartMonth ?? DEFAULT_START_MONTH, rows };
+    });
+    const today = localDateInZone(this.d.clock.now(), e.timezone);
+    const live = planned.rows.filter((r) => r.cancelledAt === null);
+    const effectiveFrom = live.length === 0 ? (input.effectiveFrom ?? today) : addDays(today, 1);
+    const year = initialSeriesYear({ effectiveFrom, today, financialYearStartMonth: planned.startMonth });
+    const taken = await this.d.uow.takenPrefixes(e.tenantId, checked.taxRegistration, year);
+    for (const p of [checked.invoicePrefix, checked.openingPrefix]) if (p !== undefined) taken.add(p);
+    const invoice = checked.invoicePrefix ?? firstFreeDefaultPrefix('invoice', taken);
+    const opening = checked.openingPrefix ?? firstFreeDefaultPrefix('opening', taken);
+    if (invoice === null || opening === null)
+      return err(domainError(ReceivablesErrorCodes.NUMBER_SERIES_EXHAUSTED, 'No default prefix is free for this registration and year'));
+    return ok({
+      invoice,
+      opening,
+      invoiceDefault: checked.invoicePrefix === undefined,
+      openingDefault: checked.openingPrefix === undefined,
+    });
+  }
+
+  /** OQ-85: the stored response is sealed; the answer shows the masked view, opened from the seal (never stored in clear). */
+  private async unseal(stored: StoredCollectingEntity): Promise<CollectingEntityDto> {
+    const { sealedBank, ...rest } = stored;
+    const bank = await this.d.bank.open(
+      { wrappedDek: Uint8Array.from(sealedBank.wrappedDek), sealed: Uint8Array.from(sealedBank.sealed) },
+      stored.id,
+    );
+    return { ...rest, bank: maskBankDetails(bank) };
   }
 
   /** RWA-01: edit an unused entity. Only the first entity may move its start date (OQ-67). Optimistic version. */
@@ -202,7 +297,7 @@ export class CollectingEntityService {
     return auditDenialAfter(this.d, actor, 'billing_setup:update', e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
-          const gate = await tx.settings.lockGateForUpdate();
+          await tx.settings.lockGateForUpdate();
           const rows = await tx.entities.listForProperty();
           const row = await tx.entities.get(id, { forUpdate: true });
           if (!row) return deny({ type: 'collecting_entity', id });
@@ -211,16 +306,22 @@ export class CollectingEntityService {
           const isFirst = rows.find((r) => r.cancelledAt === null)?.id === id;
           const fields = must(editableFields(toFacts(row, used), { isFirst }));
           const today = localDateInZone(this.d.clock.now(), e.value.timezone);
+          // OQ-04 / OQ-67 (M4): a PATCH is refused while any usage blocker exists; the gate is held (FOR UPDATE).
+          const blockers = blockersOfChange(await tx.usage.usage());
+          if (blockers.length > 0)
+            abort(
+              domainError(
+                ReceivablesErrorCodes.ENTITY_CHANGE_BLOCKED,
+                'The collecting entity cannot change while the property has open balances, advances or unfinished runs',
+                [{ blockers }],
+              ),
+            );
 
           let effectiveFrom = row.effectiveFrom;
           if (checked.value.effectiveFrom !== undefined) {
             if (!fields.effectiveFrom)
               abort(invalidState('Only the first collecting entity can change its start date'));
             effectiveFrom = must(planFirstEntity({ today, requested: checked.value.effectiveFrom }));
-            const series = await tx.series.forEntity(id);
-            const yearNow = series[0]?.financialYear;
-            if (yearNow !== undefined && startYearOn(effectiveFrom, gate.settings.financialYearStartMonth) !== yearNow)
-              abort(invalidState('The start date must stay in the financial year of the entity series'));
           }
           const bank = checked.value.bank;
           const sealed = bank ? await this.d.bank.seal(bank, id) : row.sealed;
@@ -322,8 +423,10 @@ export class CollectingEntityService {
       effectiveFrom: LocalDate | undefined;
       invoicePrefix: string;
       openingPrefix: string;
+      replacesEntityId: string | undefined;
+      replacesVersion: number | undefined;
     },
-  ): Promise<Result<CollectingEntityDto, DomainError>> {
+  ): Promise<Result<StoredCollectingEntity, DomainError>> {
     const gate = await tx.settings.lockGateForUpdate();
     const now = this.d.clock.now();
     const today = localDateInZone(now, e.timezone);
@@ -336,6 +439,8 @@ export class CollectingEntityService {
     let change: CollectingEntityChange;
     let predecessor: CollectingEntityRow | null = null;
     if (live.length === 0) {
+      if (input.replacesEntityId !== undefined)
+        return err(invalid('replacesEntityId', 'the property has no collecting entity to replace'));
       const first = planFirstEntity({ today, requested: input.effectiveFrom });
       if (!first.ok) return first;
       effectiveFrom = first.value;
@@ -356,7 +461,20 @@ export class CollectingEntityService {
         );
       const inForce = effectiveOn(live, today);
       if (!inForce) abort(invalidState('No collecting entity is in force to change'));
-      predecessor = rows.find((r) => r.id === inForce.id) ?? null;
+      // OQ-86: the change must name the entity in force and its version; otherwise a create is refused.
+      if (input.replacesEntityId === undefined)
+        return err(
+          domainError(
+            AppErrorCodes.CONFLICT,
+            'A change must name the collecting entity it replaces (replacesEntityId and replacesVersion)',
+            [{ field: 'replacesEntityId' }],
+          ),
+        );
+      if (input.replacesEntityId !== inForce.id)
+        abort(invalidState('The named collecting entity is not the one in force'));
+      const replaced = rows.find((r) => r.id === inForce.id);
+      if (!replaced || input.replacesVersion !== replaced.version) abort(versionConflict());
+      predecessor = replaced ?? null;
       effectiveFrom = planned.value.effectiveFrom;
       change = 'scheduled';
     }
@@ -380,7 +498,12 @@ export class CollectingEntityService {
     if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, effectiveFrom);
     await tx.entities.insert(row);
 
-    const year = startYearOn(effectiveFrom, gate.settings.financialYearStartMonth);
+    // OQ-66 / BR-MNY-05: the series are for the financial year of the later of the start date and today.
+    const year = initialSeriesYear({
+      effectiveFrom,
+      today,
+      financialYearStartMonth: gate.settings.financialYearStartMonth,
+    });
     const prefixes: Record<SeriesKind, string> = { invoice: input.invoicePrefix, opening: input.openingPrefix };
     const series: NumberSeriesRow[] = SERIES_KINDS.map((kind) => ({
       id: this.d.ids.next(),
@@ -408,7 +531,11 @@ export class CollectingEntityService {
       after: { ...auditFields(row), change, bankDetailsSet: true },
     });
     await this.event(tx, e.tenantId, propertyId, id, change, row);
-    return ok(toEntityDto(row, input.bank, false, today));
+    const { bank: _masked, ...dto } = toEntityDto(row, input.bank, false, today);
+    return ok({
+      ...dto,
+      sealedBank: { wrappedDek: Array.from(sealed.wrappedDek), sealed: Array.from(sealed.sealed) },
+    });
   }
 
   private async event(
@@ -441,34 +568,63 @@ export class CollectingEntityService {
   }
 }
 
-function validateCreate(input: CreateCollectingEntityInput): Result<
-  {
-    legalName: string;
-    taxRegistration: string | null;
-    bank: BankDetails;
-    invoicePrefix: string;
-    openingPrefix: string;
-  },
-  DomainError
-> {
+interface ValidCreate {
+  readonly legalName: string;
+  readonly taxRegistration: string | null;
+  readonly bank: BankDetails;
+  readonly invoicePrefix: string | undefined;
+  readonly openingPrefix: string | undefined;
+}
+
+interface ChosenPrefixes {
+  readonly invoice: string;
+  readonly opening: string;
+  readonly invoiceDefault: boolean;
+  readonly openingDefault: boolean;
+}
+
+/** BRD-free default until the property's setting is read: the start month of the property (BIL-04, OQ-68). */
+const DEFAULT_START_MONTH = 4;
+
+/** OQ-69 / OQ-83: a clash on a prefix that the service chose itself is re-chosen; a clash on a prefix the user typed is 409. */
+function isPrefixClash(error: DomainError, chosen: ChosenPrefixes): boolean {
+  const detail = (error.details?.[0] ?? {}) as { field?: unknown };
+  return (
+    error.code === AppErrorCodes.CONFLICT &&
+    detail.field === PREFIX_CONSTRAINT_FIELD &&
+    (chosen.invoiceDefault || chosen.openingDefault)
+  );
+}
+
+function validateCreate(input: CreateCollectingEntityInput): Result<ValidCreate, DomainError> {
   const legal = validateLegalName(input.legalName);
   if (!legal.ok) return legal;
   const tax = validateTaxRegistration(input.taxRegistration);
   if (!tax.ok) return tax;
   const bank = validateBankDetails(input.bank);
   if (!bank.ok) return bank;
-  const invoice = normalizePrefix(input.invoicePrefix ?? 'INV');
-  if (!invoice.ok) return invoice;
-  const opening = normalizePrefix(input.openingPrefix ?? 'OPN');
-  if (!opening.ok) return opening;
+  const invoice = input.invoicePrefix === undefined ? undefined : normalizePrefix(input.invoicePrefix);
+  if (invoice && !invoice.ok) return invoice;
+  const opening = input.openingPrefix === undefined ? undefined : normalizePrefix(input.openingPrefix);
+  if (opening && !opening.ok) return opening;
+  // OQ-69 / OQ-82 (M5): the two series of one registration and year need distinct prefixes.
+  if (invoice?.ok && opening?.ok && invoice.value === opening.value)
+    return err(
+      domainError(AppErrorCodes.CONFLICT, 'The invoice and opening prefixes must differ', [{ field: PREFIX_CONSTRAINT_FIELD }]),
+    );
   if (input.effectiveFrom !== undefined && !isLocalDate(input.effectiveFrom))
     return err(invalid('effectiveFrom', 'must be a date YYYY-MM-DD'));
+  if (
+    input.replacesVersion !== undefined &&
+    (!Number.isInteger(input.replacesVersion) || input.replacesVersion < 1)
+  )
+    return err(invalid('replacesVersion', 'must be a whole number of 1 or more'));
   return ok({
     legalName: legal.value,
     taxRegistration: tax.value,
     bank: bank.value,
-    invoicePrefix: invoice.value,
-    openingPrefix: opening.value,
+    invoicePrefix: invoice?.ok ? invoice.value : undefined,
+    openingPrefix: opening?.ok ? opening.value : undefined,
   });
 }
 

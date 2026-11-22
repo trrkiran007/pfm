@@ -171,6 +171,18 @@ export class FakeReceivables {
       const row = this.state.idem.find((r) => r.tenantId === scope.tenantId && r.key === `${actorId}:${key}`);
       return row ? { requestHash: row.requestHash, statusCode: row.status, response: row.body } : null;
     },
+    takenPrefixes: async (tenantId, taxRegistration, financialYear) =>
+      new Set(
+        this.state.series
+          .filter(
+            (r) =>
+              r.tenantId === tenantId &&
+              r.retiredAt === null &&
+              (r.taxRegistration ?? '') === (taxRegistration ?? '') &&
+              r.financialYear === financialYear,
+          )
+          .map((r) => r.prefix),
+      ),
   };
 
   /** A transaction over a working copy of the state (see `uow.run`). */
@@ -218,7 +230,6 @@ export class FakeReceivables {
               r.retiredAt === null &&
               r.tenantId === row.tenantId &&
               (r.taxRegistration ?? '') === (row.taxRegistration ?? '') &&
-              r.series === row.series &&
               r.financialYear === row.financialYear &&
               r.prefix === row.prefix,
           );
@@ -236,7 +247,6 @@ export class FakeReceivables {
             r.retiredAt === null &&
             r.tenantId === row.tenantId &&
             (r.taxRegistration ?? '') === (row.taxRegistration ?? '') &&
-            r.series === row.series &&
             r.financialYear === row.financialYear &&
             r.prefix === row.prefix,
         );
