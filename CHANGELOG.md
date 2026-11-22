@@ -4,6 +4,14 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
 ## Unreleased — I4 Billing
 
+### Added (I4 slice 1: receivables foundation)
+- Receivables context (`receivables` schema, ADR-0002, ADR-0015): packages `domain|application|infrastructure/receivables`, path aliases, module guard `billing`. Migrations 0028 (flags `bil.pro_rata` and `prk.billing`, P1 defaults on), 0029 (collecting entity, property billing settings and posting gate, outbox, inbox, idempotency) and 0030 (billable accounts, append-only ledger, number series, advance credit lots and credit applications), each with RLS, property scope, composite same-property keys and no delete on financial rows.
+- Collecting entity (RWA-01): the first entity may be back-dated; a change takes effect the next property-local day, is refused while a balance, an advance or an unfinished run exists (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING), and can be cancelled before its date. Bank details are envelope-encrypted with the receivables key (`RECEIVABLES_KEK`) and returned masked; they never reach audit or events. Tenant administrator only for entity writes (OQ-67, OQ-04, OQ-73, OQ-71).
+- Billing settings with the BRD defaults as stored data, and number series keyed by property, entity, kind and financial year, with prefix and next number locked after first use (BIL-04, ADM-04, OQ-01, OQ-63, OQ-68, OQ-69). Gapless allocation primitive: row lock, no database sequence (BR-MNY-05).
+- Matrix resource `billing_setup` (OQ-73): entity writes tenant admin; series and settings tenant admin and accountant; read for property manager and auditor.
+- Routes: `GET|POST /properties/{propertyId}/collecting-entities`, `GET|PATCH .../collecting-entities/{entityId}`, `POST .../cancel-change`, `GET|PATCH /billing-settings`, `GET /number-series`, `PATCH /number-series/{seriesId}`; events `receivables.collecting-entity.changed.v1` (ids and dates only). Idempotency-Key on the entity POST (ADR-0007).
+- Tests: domain rules, PostgreSQL constraints, grants and RLS, gapless allocation and lock proofs under concurrency, HTTP suites, and extended tenant-isolation and DB-role suites (NFR-08, ADR-0004, ADR-0008).
+
 ### Changed
 - Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
 

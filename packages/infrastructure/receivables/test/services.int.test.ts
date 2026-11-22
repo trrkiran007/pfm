@@ -101,7 +101,7 @@ describe('RWA-01 create and read the collecting entity under RLS', () => {
     expect(list.ok && list.value[0]?.bank.accountNumberMasked).toBe('XXXXXXXX9012');
   });
 
-  it('ADR-0007: a repeated key returns the first response; 20 parallel repeats create one entity', async () => {
+  it('ADR-0007 @concurrency: a repeated key returns the first response; 20 parallel repeats create one entity', async () => {
     const w = world();
     const results = await Promise.all(Array.from({ length: 20 }, () => create(w, 'same-key')));
     expect(results.every((r) => r.ok)).toBe(true);
