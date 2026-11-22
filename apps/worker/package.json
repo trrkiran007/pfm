@@ -8,7 +8,9 @@
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "test": "vitest run",
-    "test:int": "vitest run --config vitest.int.config.mjs"
+    "test:int": "vitest run --config vitest.int.config.mjs",
+    "test:concurrency": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @concurrency",
+    "test:isolation": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @isolation"
   },
   "dependencies": {
     "@propsquare/application-identity": "workspace:*",

@@ -17,7 +17,6 @@ const priv = async (table: string, p: string) =>
 describe('H-1 ps_system is narrowed to the outbox (relay and schedulers only)', () => {
   const outboxes = ['tenancy.outbox_event', 'identity.outbox_event'];
   const business = [
-    'tenancy.tenant',
     'tenancy.property',
     'tenancy.property_module',
     'tenancy.feature_flag',
@@ -52,6 +51,41 @@ describe('H-1 ps_system is narrowed to the outbox (relay and schedulers only)', 
   it.each(business)('H-1: ps_system has NO privilege on %s (permission denied)', async (t) => {
     for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE']) expect(await priv(t, p), `${t} ${p}`).toBe(false);
     await expect(db.systemPool.query(`SELECT 1 FROM ${t} LIMIT 1`)).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('H-1/ADR-0006: on tenancy.tenant ps_system has SELECT on (id, status) only (0024 scheduler directory), no other column and no DML', async () => {
+    for (const p of ['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
+      expect(await priv('tenancy.tenant', p), `table ${p}`).toBe(false);
+    const col = async (c: string, p: string) =>
+      Number(
+        (
+          await db.superPool.query(`SELECT has_column_privilege('ps_system', 'tenancy.tenant', $1, $2)::int AS ok`, [
+            c,
+            p,
+          ])
+        ).rows[0]?.ok,
+      ) === 1;
+    expect(await col('id', 'SELECT')).toBe(true);
+    expect(await col('status', 'SELECT')).toBe(true);
+    for (const c of [
+      'legal_name',
+      'billing_contact',
+      'support_email',
+      'support_phone',
+      'tax_number',
+      'settings',
+      'plan_id',
+    ])
+      expect(await col(c, 'SELECT'), c).toBe(false);
+    await expect(db.systemPool.query('SELECT id, status FROM tenancy.tenant LIMIT 1')).resolves.toBeDefined();
+    await expect(db.systemPool.query('SELECT 1 FROM tenancy.tenant LIMIT 1')).resolves.toBeDefined();
+    await expect(db.systemPool.query('SELECT legal_name FROM tenancy.tenant LIMIT 1')).rejects.toMatchObject({
+      code: '42501',
+    });
+    await expect(db.systemPool.query('SELECT * FROM tenancy.tenant LIMIT 1')).rejects.toMatchObject({ code: '42501' });
+    await expect(db.systemPool.query("UPDATE tenancy.tenant SET status = 'suspended'")).rejects.toMatchObject({
+      code: '42501',
+    });
   });
 
   it('H-1: queries on business tables fail with "permission denied" even though ps_system bypasses RLS', async () => {
