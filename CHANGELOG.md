@@ -124,12 +124,38 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - m18 (ADR-0004): the system tenant directory reads in a READ ONLY transaction.
 - Migrations: 0026 is B1 and 0027 is m8 (the review numbered m8 as 0026 before B1 took it).
 
+### Review fixes (I3 review, part 2) and web screens
+- m10 (AMN-03, AMN-04, AMN-08, BR-BKG-08): the hours, price-rule and cancellation-policy writes take the amenity
+  `version`, lock the amenity row, bump the version and answer 409 VERSION_CONFLICT when stale. Responses carry
+  `amenityVersion`. Breaking for API clients: `version` is now required in those three bodies.
+- m13 (AMN-01): create and patch amenity bodies no longer accept `photos` (400). Photos change only through the photo
+  endpoints. Breaking for API clients that sent `photos` in those bodies.
+- m15: the bookings API reads `parseHhmm`, `formatMinute` and the amenity value types through
+  `@propsquare/application-bookings` (`presentation-values.ts`); no lint rule changed.
+- m16 (AMN-13): browsing by structure node pages through every matching amenity with the keyset cursor.
+- C1: every bookings and amenity operation documents its stable error codes per status in the OpenAPI document;
+  idempotent writes document the Idempotency-Key codes (ADR-0007).
+- C2: request and success-response examples for the 30 I3 operations, and an error envelope example per documented
+  status. `bookings-docs.test.ts` checks that each example parses with the operation's Zod schema.
+- AMN-05, AMN-06: the amenity form edits eligibility (occupancy types, member-only, defaulter block and days) and
+  booking limits (advance window, minimum notice, per-unit and per-member caps, weekly hours). Membership plans stay
+  reserved (OQ-37).
+- BKG-01: consumer week availability beside the day view; a booking takes consecutive slots of one day.
+- BKG-06: staff book on behalf of a member (`/app/bookings/new`), member picked from the unit's occupants or from the
+  members of a property without units. Free bookings only.
+- BKG-09: staff calendar per amenity (`/app/bookings/calendar`): seven days, bookings and closures.
+- Tests: `m10`, `m13`, `m16` and `@concurrency m10` (six parallel hour writes on one version: one wins) in
+  `bookings-catalogue.int.test.ts`; `bookings-docs.test.ts` (C1, C2); web unit tests for the rules form, slot selection
+  and the calendar grouping.
+
 ### Not yet in this release
 - Real notification channels, templates and preferences (BKG-10 delivery through the fake port): I7.
 - Refund settlement as credit or payment, and the no-show refund (BR-BKG-09): I6.
 - Local photo storage needs an S3-compatible endpoint; without one the API signs uploads with the fake signer and
   the browser cannot POST to it.
 - Playwright journeys for the web screens (E2E): not in this slice.
+- AMN-13 web screen (P1, flag `amn.structure_link`): the API browses by structure node, the amenity form does not yet
+  link a structure node.
 
 ## v0.1.0-i2 — I2 Property Registry, Parking & Residency (2026-11-22)
 
