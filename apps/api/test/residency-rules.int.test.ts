@@ -2,6 +2,7 @@ import { withRequestTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { csvPost, expectStatus, type Body } from './support/registry';
+import { drainJoinApprovals } from './support/consumers';
 import {
   auditRows,
   buildWorld,
@@ -426,6 +427,7 @@ describe('BR-ACC-02 a consumer sees a unit only while holding an active occupanc
       }),
       200,
     );
+    await drainJoinApprovals(h);
     return { persona, occupancyId: approved.occupancyId as string, memberId: approved.memberId as string, pid };
   }
   const myUnits = async (r: { persona: Persona; pid: string }) => {
@@ -512,7 +514,7 @@ describe('BR-ACC-02 a consumer sees a unit only while holding an active occupanc
     );
     expect(await myUnits(r)).toEqual([]);
     const q = h.built.services.residencyQueries;
-    expect(await q.activeUnitIdsForUser(w.alpha.tenantId, r.persona.userId, new Date())).toEqual([]);
+    expect(await q.activeUnitIdsForUser(w.alpha.tenantId, r.persona.userId, new Date(), [w.alpha.p1])).toEqual([]);
   });
 });
 

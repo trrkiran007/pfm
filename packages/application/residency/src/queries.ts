@@ -32,10 +32,13 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
       );
     },
 
-    async activeUnitIdsForUser(tenantId, userId, asOf) {
+    async activeUnitIdsForUser(tenantId, userId, asOf, propertyIds) {
       const day = residencyToday(asOf);
+      if (propertyIds.length === 0) return [];
       return uow.run({ tenantId, propertyId: null, userId, tenantWide: true }, async (tx) => {
-        const members = (await tx.members.byUserInTenant(userId)).filter((m) => m.status !== 'archived');
+        const members = (await tx.members.byUserInTenant(userId)).filter(
+          (m) => m.status !== 'archived' && propertyIds.includes(m.propertyId),
+        );
         if (members.length === 0) return [];
         const rows = await tx.occupancies.activeForMembers(
           members.map((m) => m.id),

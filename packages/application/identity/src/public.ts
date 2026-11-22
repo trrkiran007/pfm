@@ -13,6 +13,11 @@ export interface IdentityQueries {
   resolveActor(accessToken: string): Promise<Actor | null>;
   /** ORG-06 usage: users with an active staff role in the tenant. */
   countActiveStaff(tenantId: string): Promise<number>;
+  /**
+   * M5 / ADR-0014 addendum A: the keyed audit subject of a person known only by a contact (an unlinked member).
+   * Erasing that subject (ADM-08) shreds the personal data residency wrote under it. Null without a usable contact.
+   */
+  personSubjectId(contact: { readonly mobile: string | null; readonly email: string | null }): string | null;
 }
 
 /** Published commands (ADR-0005): idempotent, own transaction, failure reported to the caller. */
@@ -25,14 +30,6 @@ export interface IdentityCommands {
     invitedByUserId: string;
     requestId: string;
   }): Promise<Result<{ invitationId: string }, DomainError>>;
-  /** IAM-04 / OQ-23: grant the CONSUMER role in one property (approved join request). Idempotent. */
-  grantConsumer(input: {
-    tenantId: string;
-    propertyId: string;
-    userId: string;
-    grantedByUserId: string;
-    requestId: string;
-  }): Promise<Result<{ created: boolean }, DomainError>>;
   /** IAM-04 / MEM-05: invite a resident to one property; idempotent per pending target and property. */
   inviteConsumer(input: {
     tenantId: string;

@@ -48,7 +48,7 @@ import {
 } from '@propsquare/shared-kernel';
 import type { AuthService, AuthTokens, DeviceInput } from './auth-service';
 import { IdentityEvents } from './events';
-import type { IdentityDeps, StaffListItem } from './ports';
+import type { IdentityDeps, SecretHasher, StaffListItem } from './ports';
 
 type R<T> = Promise<Result<T, DomainError>>;
 
@@ -195,51 +195,6 @@ export class AccessService {
       { actorUserId: input.invitedByUserId, actorKind: 'user', meta },
     );
     return r.ok ? ok({ invitationId: r.value.id }) : r;
-  }
-
-  /**
-   * IAM-04 / OQ-23: grant the CONSUMER role in one property to a user who was approved to join it. Idempotent:
-   * an existing CONSUMER grant in that property is returned unchanged. Property must exist and be active.
-   */
-  async grantConsumer(input: {
-    tenantId: string;
-    propertyId: string;
-    userId: string;
-    grantedByUserId: string;
-    requestId: string;
-  }): R<{ created: boolean }> {
-    const active = await this.d.tenancy.existingPropertyIds(input.tenantId, [input.propertyId]);
-    if (active.length === 0) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
-    const meta = { requestId: input.requestId, ip: null, userAgent: null };
-    return abortable(() =>
-      this.d.uow.run({ tenantId: input.tenantId, userId: input.grantedByUserId }, async (tx) => {
-        const have = await tx.assignments.listActiveForUserInTenant(input.userId, input.tenantId);
-        if (have.some((a) => a.role === 'CONSUMER' && a.propertyId === input.propertyId))
-          return ok<{ created: boolean }>({ created: false });
-        const assignment: RoleAssignment = {
-          id: this.d.ids.next(),
-          tenantId: input.tenantId,
-          userId: input.userId,
-          role: 'CONSUMER',
-          propertyId: input.propertyId,
-          status: 'active',
-          grantedBy: input.grantedByUserId,
-        };
-        await tx.assignments.insert(assignment);
-        await tx.audit.record({
-          action: 'identity.role-assignment.created',
-          entityType: 'role_assignment',
-          entityId: assignment.id,
-          tenantId: input.tenantId,
-          propertyId: input.propertyId,
-          actorUserId: input.grantedByUserId,
-          actorKind: 'user',
-          meta,
-          after: { role: 'CONSUMER', userId: input.userId, propertyId: input.propertyId },
-        });
-        return ok<{ created: boolean }>({ created: true });
-      }),
-    );
   }
 
   private async createInvitation(
@@ -688,8 +643,7 @@ export class AccessService {
    * that person (ADM-08) can shred it by recomputing from their email or mobile.
    */
   private subjectFor(id: Identifier): string {
-    const h = this.d.hasher.hmac(`subject:${identifierKey(id)}`);
-    return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+    return personSubjectOf(this.d.hasher, id);
   }
 
   private async findByToken(token: string): Promise<Invitation | null> {
@@ -708,6 +662,15 @@ export class AccessService {
 const SELF_SCOPED = ['own', 'own_profile'] as const;
 const selfScoped = (d: { unrestricted: boolean; qualifiers: ReadonlySet<string> }) =>
   !d.unrestricted && SELF_SCOPED.some((q) => d.qualifiers.has(q));
+
+/**
+ * M9 / ADR-0014 addendum A: the audit subject of a person known only by an identifier (invitee, unlinked member).
+ * Deterministic from the keyed identifier, so erasing that person (ADM-08) can shred it by recomputing it.
+ */
+export function personSubjectOf(hasher: SecretHasher, id: Identifier): string {
+  const h = hasher.hmac(`subject:${identifierKey(id)}`);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
 
 function view(i: Invitation, now: Date): InvitationView {
   return {

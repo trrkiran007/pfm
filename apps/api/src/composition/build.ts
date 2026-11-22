@@ -22,7 +22,16 @@ import {
   RfcTotpService,
 } from '@propsquare/infrastructure-identity';
 import { FakeUploadSigner, PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
-import { createPool, SystemClock, UuidV7Generator, type Env, type Logger, type Pool } from '@propsquare/platform';
+import {
+  createPool,
+  InMemoryRateLimiter,
+  SystemClock,
+  UuidV7Generator,
+  type Env,
+  type Logger,
+  type Pool,
+  type RateLimiter,
+} from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
 import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
@@ -50,6 +59,8 @@ export interface BuildOptions {
   readonly invitationSender?: InvitationSender;
   readonly uploads?: UploadSigner;
   readonly pool?: Pool;
+  /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
+  readonly rateLimiter?: RateLimiter;
 }
 
 export interface Built {
@@ -210,7 +221,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
         (await registryQueries.getUnitFacts(t, p, ids2)).map((u) => ({ id: u.id, code: u.code })),
     },
     consumers: { inviteConsumer: (i) => access.inviteConsumer(i) },
-    grants: { grantConsumer: (i) => access.grantConsumer(i) },
+    subjects: { forContact: (c) => identityQueries.personSubjectId(c) },
+    joinMisses: opts.rateLimiter ?? new InMemoryRateLimiter(),
+    policy: {
+      joinMissesPerHour: env.RESIDENCY_JOIN_MISSES_PER_HOUR,
+      familyInvitesPerUnitPerDay: env.RESIDENCY_FAMILY_INVITES_PER_UNIT_PER_DAY,
+    },
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
     random: { bytes: (n) => new Uint8Array(randomBytes(n)) },
   };

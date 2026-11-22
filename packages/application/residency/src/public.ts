@@ -40,8 +40,12 @@ export interface ResidencyQueries {
   ): Promise<PrimaryOccupantFact[]>;
   /** Display data for billing parties and lists. Unknown or foreign ids are omitted. */
   getMembers(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberFact[]>;
-  /** BR-ACC-02: unit ids where the user's member holds an active occupancy on `asOf`. */
-  activeUnitIdsForUser(tenantId: string, userId: string, asOf: Date): Promise<string[]>;
+  /**
+   * BR-ACC-02 / M7: unit ids where the user's member holds an active occupancy on `asOf`, limited to
+   * `propertyIds`: the properties where the user holds a grant that carries member:read (caller-supplied, since
+   * grants belong to identity). Empty means none.
+   */
+  activeUnitIdsForUser(tenantId: string, userId: string, asOf: Date, propertyIds: readonly string[]): Promise<string[]>;
   /** PRP-06 occupant-name filter: unit ids with an active occupant whose name matches `query`. */
   unitIdsByOccupantName(tenantId: string, propertyId: string, query: string): Promise<string[]>;
   /** PRP-07 unit detail: current and past occupants of the unit, newest first. */

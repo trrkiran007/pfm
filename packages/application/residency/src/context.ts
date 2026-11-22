@@ -58,6 +58,11 @@ export async function consumerAccess(
   return ok(tid.value);
 }
 
+/** M7: does the property fall within the properties a grant scope allows (null = all properties of the tenant)? */
+export function inProperties(allowed: readonly string[] | null, propertyId: string): boolean {
+  return allowed === null || allowed.includes(propertyId);
+}
+
 export function readIn<T>(
   d: ResidencyDeps,
   tenantId: string,

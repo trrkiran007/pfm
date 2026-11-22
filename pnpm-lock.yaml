@@ -181,6 +181,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@propsquare/application-identity':
+        specifier: workspace:*
+        version: link:../../packages/application/identity
       '@propsquare/application-residency':
         specifier: workspace:*
         version: link:../../packages/application/residency
@@ -190,6 +193,9 @@ importers:
       '@propsquare/infrastructure-audit':
         specifier: workspace:*
         version: link:../../packages/infrastructure/audit
+      '@propsquare/infrastructure-identity':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/identity
       '@propsquare/infrastructure-residency':
         specifier: workspace:*
         version: link:../../packages/infrastructure/residency

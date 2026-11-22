@@ -23,6 +23,7 @@ import {
   err,
   ok,
   parseCsv,
+  propertyIdsWith,
   type Actor,
   type DomainError,
   type Permission,
@@ -31,13 +32,14 @@ import {
 import { ResidencyEvents } from './events';
 import type { MemberFilter, OccupancyWithMember, ResidencyDeps, ResidencyTx, R } from './ports';
 import { residencyToday } from './dates';
-import { consumerAccess, notFoundFor, readIn, staffAccess, writeIn } from './context';
+import { consumerAccess, inProperties, notFoundFor, readIn, staffAccess, writeIn } from './context';
 import {
   duplicateContact,
   linkInvitedMemberTx,
   memberCreatedEffects,
   memberUpdatedAudit,
   occupancyEffects,
+  subjectOfMember,
   type LinkInvitedMemberInput,
 } from './effects';
 import { invalid, notFound, planLimit, versionConflict } from './errors';
@@ -194,7 +196,9 @@ export class ResidencyService {
     expectedVersion: number,
     meta: RequestMeta,
   ): R<Member> {
-    const t = await this.access(actor, propertyId, 'member:update', meta, 'member', memberId);
+    // M8: archiving removes a person from the property, so it needs member:delete; other moves are member:update.
+    const permission: Permission = to === 'archived' ? 'member:delete' : 'member:update';
+    const t = await this.access(actor, propertyId, permission, meta, 'member', memberId);
     if (!t.ok) return t;
     const result = await abortable(() =>
       this.write(t.value, propertyId, actor, async (tx) => {
@@ -247,11 +251,14 @@ export class ResidencyService {
     const unitIds = codes.length ? await this.d.units.unitIdsByCodes(tenantId, propertyId, codes) : {};
     const limit = await this.d.limits.memberLimit(tenantId);
 
-    const plan = await this.read(tenantId, propertyId, actor, async (tx) => {
-      const index = await tx.members.contactIndex();
-      const existingCount = limit !== null ? await this.tenantCount(tx) : 0;
-      return { index, existingCount };
-    });
+    const plan = await this.read(tenantId, propertyId, actor, async (tx) => ({ index: await tx.members.contactIndex() }));
+    // M3: the plan limit is tenant-wide, so the count runs tenant-wide (its own read, not the property's).
+    const existingCount =
+      limit !== null
+        ? await this.d.uow.run({ tenantId, propertyId: null, userId: actor.userId, tenantWide: true }, (tx) =>
+            tx.members.countForTenant(),
+          )
+        : 0;
 
     const pure = validateMemberImport(parsed.value.rows, {
       existingMobiles: new Set(plan.index.mobiles),
@@ -302,13 +309,21 @@ export class ResidencyService {
     const base = { dryRun: opts.dryRun, total, valid: finalRows.length, invitesSent: 0, inviteFailures: 0 };
     const sortedErrors = [...errors].sort((a, b) => a.line - b.line);
 
-    if (limit !== null && plan.existingCount + finalRows.length > limit) return err(planLimit(limit));
+    if (limit !== null && existingCount + finalRows.length > limit) return err(planLimit(limit));
     if (opts.dryRun) return ok({ ...base, created: 0, errors: sortedErrors });
 
     const created = await abortable(() =>
-      this.write(tenantId, propertyId, actor, async (tx) => {
-        await tx.members.lockPropertyForNumbers();
-        if (limit !== null) await tx.members.lockTenantForLimits();
+      this.write(
+        tenantId,
+        propertyId,
+        actor,
+        async (tx) => {
+          await tx.members.lockPropertyForNumbers();
+          // Checked under the tenant lock before the first insert, so a refusal writes nothing (M3).
+          if (limit !== null) {
+            await tx.members.lockTenantForLimits();
+            if ((await tx.members.countForTenant()) + finalRows.length > limit) return err(planLimit(limit));
+          }
         const createdMembers: Member[] = [];
         for (const r of finalRows) {
           const unitId = r.unitCode !== null ? (unitIds[r.unitCode.toLowerCase()] ?? null) : null;
@@ -350,7 +365,9 @@ export class ResidencyService {
           createdMembers.push(member);
         }
         return ok(createdMembers);
-      }),
+        },
+        limit !== null,
+      ),
     );
     if (!created.ok) return created;
 
@@ -536,10 +553,14 @@ export class ResidencyService {
     const t = await this.meAccess(actor, 'member:read', meta);
     if (!t.ok) return t;
     const today = residencyToday(this.d.clock.now());
+    // M7 (ADR-0012 addendum M1): only properties where the caller's grants carry member:read.
+    const allowed = propertyIdsWith(actor, t.value, 'member:read');
     const rows = await this.d.uow.run(
       { tenantId: t.value, propertyId: null, userId: actor.userId, tenantWide: true },
       async (tx) => {
-        const members = (await tx.members.byUserInTenant(actor.userId)).filter((m) => m.status !== 'archived');
+        const members = (await tx.members.byUserInTenant(actor.userId)).filter(
+          (m) => m.status !== 'archived' && inProperties(allowed, m.propertyId),
+        );
         if (members.length === 0) return [] as OccupancyWithMember[];
         return tx.occupancies.activeForMembers(
           members.map((m) => m.id),
@@ -615,7 +636,7 @@ export class ResidencyService {
   // ---------------- internals ----------------
 
   private memberCreatedEffects(tx: ResidencyTx, member: Member, actor: Actor, meta: RequestMeta): Promise<void> {
-    return memberCreatedEffects(tx, member, auditBy(actor, meta));
+    return memberCreatedEffects(tx, member, auditBy(actor, meta), subjectOfMember(member, this.d.subjects));
   }
 
   private memberUpdatedAudit(
@@ -626,7 +647,7 @@ export class ResidencyService {
     meta: RequestMeta,
     action: string,
   ): Promise<void> {
-    return memberUpdatedAudit(tx, before, after, auditBy(actor, meta), action);
+    return memberUpdatedAudit(tx, before, after, auditBy(actor, meta), action, subjectOfMember(after, this.d.subjects));
   }
 
   private occupancyEffects(
@@ -643,16 +664,17 @@ export class ResidencyService {
     return duplicateContact(tx, before, after);
   }
 
-  private async tenantCount(tx: ResidencyTx): Promise<number> {
-    return tx.members.countForTenant();
-  }
-
+  /**
+   * The caller's own member in the active property. Only properties where the caller's grants carry member:read
+   * count (M7). Without an active property, the caller's member is returned only when there is exactly one.
+   */
   private async ownMember(tenantId: string, actor: Actor): Promise<Member | null> {
+    const allowed = propertyIdsWith(actor, tenantId, 'member:read');
     const members = await this.d.uow.run({ tenantId, propertyId: null, userId: actor.userId, tenantWide: true }, (tx) =>
       tx.members.byUserInTenant(actor.userId),
     );
-    const live = members.filter((m) => m.status !== 'archived');
-    return live.find((m) => m.propertyId === actor.activePropertyId) ?? live[0] ?? null;
+    const live = members.filter((m) => m.status !== 'archived' && inProperties(allowed, m.propertyId));
+    return live.find((m) => m.propertyId === actor.activePropertyId) ?? (live.length === 1 ? (live[0] ?? null) : null);
   }
 
   private access(

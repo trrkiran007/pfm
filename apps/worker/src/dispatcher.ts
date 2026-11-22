@@ -40,4 +40,26 @@ export class EventDispatcher {
   get eventTypes(): string[] {
     return [...this.byType.keys()];
   }
+
+  /** Outbox schemas the registered consumers read from: the context prefix of each event type (m6). */
+  get sourceSchemas(): string[] {
+    return [...new Set([...this.byType.keys()].map(contextSchemaOf))];
+  }
+}
+
+/** `property-registry.unit.created.v1` → `property_registry`; `identity.invitation.accepted.v1` → `identity`. */
+export function contextSchemaOf(eventType: string): string {
+  return (eventType.split('.')[0] ?? '').replace(/-/g, '_');
+}
+
+/**
+ * m6 (ADR-0006): the worker refuses to start when a registered consumer reads from a context whose outbox is
+ * not drained (OUTBOX_SCHEMAS), because such events would never be relayed and never be consumed.
+ */
+export function assertOutboxCoverage(sourceSchemas: readonly string[], configured: readonly string[]): void {
+  const missing = sourceSchemas.filter((s) => !configured.includes(s));
+  if (missing.length > 0)
+    throw new Error(
+      `OUTBOX_SCHEMAS does not drain the source schema(s) of registered consumers: ${missing.join(', ')}`,
+    );
 }

@@ -27,8 +27,9 @@ async function main(): Promise<void> {
   const { buildServices } = await import('./composition/build.js');
 
   const clock = new SystemClock();
-  const built = await buildServices({ env, logger, clock });
   const redis = createRedis(env.REDIS_URL);
+  const rateLimiter = new RedisRateLimiter(redis);
+  const built = await buildServices({ env, logger, clock, rateLimiter });
   // H-5: give Redis a grace period before serving, so early readiness probes do not flap.
   if (!(await waitForRedisReady(redis, env.REDIS_READY_TIMEOUT_MS))) {
     logger.warn(
@@ -46,7 +47,7 @@ async function main(): Promise<void> {
     },
     {
       logger,
-      rateLimiter: new RedisRateLimiter(redis),
+      rateLimiter,
       trustProxy: env.NODE_ENV === 'production' || env.NODE_ENV === 'staging' ? 1 : false,
       corsOrigins: env.CORS_ORIGINS,
     },

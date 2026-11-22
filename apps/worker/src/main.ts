@@ -16,6 +16,7 @@ import {
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { Worker } from 'bullmq';
 import { buildDispatcher } from './composition/build';
+import { assertOutboxCoverage } from './dispatcher';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
@@ -43,6 +44,19 @@ async function main(): Promise<void> {
     max: 4,
     applicationName: 'propsquare-relay',
   });
+  // m6: fail fast when a registered consumer's source outbox would never be relayed.
+  const appPool = createPool({
+    connectionString: env.DATABASE_URL,
+    max: env.DATABASE_POOL_MAX,
+    applicationName: 'propsquare-worker',
+  });
+  const dispatcher = buildDispatcher({
+    pool: appPool,
+    kek: auditKek(env.AUDIT_KEK, env.NODE_ENV),
+    ids: new UuidV7Generator(),
+    clock: new SystemClock(),
+  });
+  assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
   const publisher = new BullMqEventPublisher(connection);
 
@@ -58,18 +72,6 @@ async function main(): Promise<void> {
     },
   });
 
-  // Consumers run as the runtime role (RLS enforced), not as the relay's cross-tenant role (ADR-0004).
-  const appPool = createPool({
-    connectionString: env.DATABASE_URL,
-    max: env.DATABASE_POOL_MAX,
-    applicationName: 'propsquare-worker',
-  });
-  const dispatcher = buildDispatcher({
-    pool: appPool,
-    kek: auditKek(env.AUDIT_KEK, env.NODE_ENV),
-    ids: new UuidV7Generator(),
-    clock: new SystemClock(),
-  });
   const worker = new Worker<EventEnvelope>(
     DOMAIN_EVENTS_QUEUE,
     async (job) => {

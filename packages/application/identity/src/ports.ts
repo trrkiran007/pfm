@@ -125,8 +125,15 @@ export interface IdentityTx {
   readonly devices: DeviceRepository;
   readonly assignments: RoleAssignmentRepository;
   readonly invitations: InvitationRepository;
+  /** Inbox of identity's consumers (ADR-0006): one row per (consumer, event). */
+  readonly inbox: IdentityInboxRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
+}
+
+export interface IdentityInboxRepository {
+  seen(consumer: string, eventId: string): Promise<boolean>;
+  record(consumer: string, eventId: string, tenantId: string): Promise<void>;
 }
 
 export interface IdentityUnitOfWork {

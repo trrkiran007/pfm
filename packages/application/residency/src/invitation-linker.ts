@@ -1,5 +1,5 @@
-import { abortable } from '@propsquare/application-kernel';
-import { ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { abortable, AppErrorCodes } from '@propsquare/application-kernel';
+import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
 import type { ResidencyUnitOfWork } from './ports';
 import { linkInvitedMemberTx } from './effects';
 
@@ -46,6 +46,12 @@ export class InvitationLinker {
           requestId: input.requestId,
         });
         if (!linked.ok) return linked;
+        // M6: a consumer invitation whose member is not bound yet is retried, not recorded as done. The member
+        // is bound to the invitation after the invitation is created, so the acceptance can overtake it.
+        if (linked.value === null)
+          return err(
+            domainError(AppErrorCodes.NOT_FOUND, 'No member is bound to this consumer invitation yet; retry the link'),
+          );
         await tx.inbox.record(input.consumer, input.eventId, input.tenantId);
         return ok<InvitationLinkOutcome>({ duplicate: false, memberId: linked.value?.memberId ?? null });
       }),

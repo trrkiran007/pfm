@@ -13,7 +13,7 @@ import type {
   PropertySettingRepository,
 } from '@propsquare/application-residency';
 import type { FamilyInvitation, JoinCode, JoinRequest, Member, Occupancy } from '@propsquare/domain-residency';
-import { and, asc, desc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -154,8 +154,15 @@ export class DrizzleMemberRepository implements MemberRepository {
     };
   }
 
+  /**
+   * ORG-06: members of the whole tenant. The explicit tenant predicate is required: under a property-scoped RLS
+   * context the database would otherwise count one property only (M3). Callers run it tenant-wide.
+   */
   async countForTenant(): Promise<number> {
-    const [r] = await this.db.select({ n: sql<number>`count(*)::int` }).from(s.member);
+    const [r] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.member)
+      .where(eq(s.member.tenantId, this.tenantId));
     return r?.n ?? 0;
   }
 
@@ -543,6 +550,15 @@ export class DrizzleFamilyInvitationRepository implements FamilyInvitationReposi
 
   private scope(): SQL | undefined {
     return this.propertyId ? eq(s.familyInvitation.propertyId, this.propertyId) : undefined;
+  }
+
+  /** m5: invitations on the unit created since the given instant, whatever their status. */
+  async countSinceForUnit(unitId: string, since: Date): Promise<number> {
+    const [r] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.familyInvitation)
+      .where(and(eq(s.familyInvitation.unitId, unitId), gte(s.familyInvitation.createdAt, since)));
+    return r?.n ?? 0;
   }
 
   async get(id: string): Promise<FamilyInvitation | null> {

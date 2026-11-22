@@ -105,16 +105,25 @@ describe('ADR-0006 / IAM-04 residency inbox consumer for identity.invitation.acc
     expect(member.rows[0].version).toBe(1);
   });
 
-  it('ADR-0006: an acceptance without a member (no invited member) is a no-op that is still recorded once', async () => {
+  it('M6 / IAM-04: a consumer acceptance that finds no member yet fails (retried, never marked done) and links once the member exists', async () => {
     const dispatcher = buildDispatcher({ pool: db.appPool, kek, ids, clock });
-    const event = accepted({ tenantId: ids.next(), invitationId: ids.next(), userId: ids.next() });
-    await dispatcher.dispatch(event);
-    await dispatcher.dispatch(event);
+    const tenantId = ids.next();
+    const propertyId = ids.next();
+    const invitationId = ids.next();
+    const userId = ids.next();
+    const event = accepted({ tenantId, invitationId, userId });
+    // Acceptance landed before the member was bound to the invitation: the link must not be silently dropped.
+    await expect(dispatcher.dispatch(event)).rejects.toThrow(/No member is bound/);
     const inbox = await db.superPool.query(
       `SELECT count(*)::int AS n FROM residency.inbox_event WHERE consumer = $1 AND event_id = $2`,
       [consumer, event.id],
     );
-    expect(inbox.rows[0].n).toBe(1);
+    expect(inbox.rows[0].n).toBe(0);
+    // The member is bound later (the invitation id is recorded); the retry links it.
+    const memberId = await invitedMember(invitationId, tenantId, propertyId);
+    await dispatcher.dispatch(event);
+    const member = await db.superPool.query(`SELECT user_id, status FROM residency.member WHERE id = $1`, [memberId]);
+    expect(member.rows[0]).toEqual({ user_id: userId, status: 'active' });
   });
 
   it('IAM-03: a staff invitation acceptance is not a consumer link and changes nothing', async () => {
