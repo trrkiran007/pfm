@@ -7,6 +7,7 @@ import type { ResponseOf } from '@propsquare/contracts/client';
 import { StatusBadge, Placeholder } from '../../../../components/booking-ui';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
+import { OCCUPANCY_TYPES, fromAmenityRules, toRulesBody, type OccupancyType, type RulesForm } from '../../../../lib/amenity-rules';
 import { createAttempt } from '../../../../lib/idempotency';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
@@ -121,6 +122,19 @@ export default function AmenityDetailPage() {
 
 type Result = { error?: unknown; response: Response };
 
+/** The form field that a refused rule names, as its label. */
+const RULE_LABEL: Record<keyof RulesForm, string> = {
+  occupancyTypes: 'amenities.occupancyTypes',
+  memberOnly: 'amenities.memberOnly',
+  blockDefaulters: 'amenities.blockDefaulters',
+  defaulterDays: 'amenities.defaulterDays',
+  advanceWindowDays: 'amenities.advanceWindow',
+  minNoticeMinutes: 'amenities.minNotice',
+  maxActivePerUnit: 'amenities.maxPerUnit',
+  maxActivePerMember: 'amenities.maxPerMember',
+  maxHoursPerWeek: 'amenities.maxHoursPerWeek',
+};
+
 function DetailsForm({
   propertyId,
   amenity,
@@ -132,6 +146,8 @@ function DetailsForm({
   readOnly: boolean;
   onResult: (r: Result) => Promise<void>;
 }) {
+  const [rules, setRules] = useState<RulesForm>(() => fromAmenityRules(amenity.eligibility, amenity.limits));
+  const [rulesError, setRulesError] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: amenity.name,
     category: amenity.category,
@@ -149,11 +165,16 @@ function DetailsForm({
 
   async function save(e: FormEvent) {
     e.preventDefault();
+    const parsed = toRulesBody(rules);
+    if (!parsed.ok) return setRulesError(t('amenities.rulesInvalid', { field: t(RULE_LABEL[parsed.field]) }));
+    setRulesError(null);
     setBusy(true);
     const res = await api.PATCH('/api/v1/properties/{propertyId}/amenities/{amenityId}', {
       params: { path: { propertyId, amenityId: amenity.id } },
       body: {
         version: amenity.version,
+        eligibility: parsed.value.eligibility,
+        limits: parsed.value.limits,
         name: form.name,
         category: form.category,
         description: form.description || null,
@@ -171,8 +192,12 @@ function DetailsForm({
     await onResult(res);
   }
 
+  const toggleOccupancy = (o: OccupancyType, on: boolean) =>
+    setRules({ ...rules, occupancyTypes: on ? [...rules.occupancyTypes, o] : rules.occupancyTypes.filter((x) => x !== o) });
+
   return (
     <Card title={t('amenities.details')}>
+      {rulesError && <Notice kind="error">{rulesError}</Notice>}
       <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
         <Field label={t('amenities.name')} required disabled={readOnly} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         <Field label={t('amenities.category')} required disabled={readOnly} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
@@ -197,6 +222,37 @@ function DetailsForm({
         </Select>
         <Field label={t('amenities.slotMinutes')} type="number" min={15} max={1440} step={15} required disabled={readOnly} value={form.slotMinutes} onChange={(e) => setForm({ ...form, slotMinutes: e.target.value })} />
         <Field label={t('amenities.bufferMinutes')} type="number" min={0} max={240} disabled={readOnly} value={form.bufferMinutes} onChange={(e) => setForm({ ...form, bufferMinutes: e.target.value })} />
+        <fieldset className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+          <legend className="text-sm font-medium">{t('amenities.eligibility')}</legend>
+          <p className="text-sm text-slate-600 dark:text-slate-400 sm:col-span-2">{t('amenities.eligibilityHelp')}</p>
+          <div className="flex flex-wrap gap-3 sm:col-span-2" role="group" aria-label={t('amenities.occupancyTypes')}>
+            {OCCUPANCY_TYPES.map((o) => (
+              <label key={o} className="flex items-center gap-1 text-sm">
+                <input type="checkbox" disabled={readOnly} checked={rules.occupancyTypes.includes(o)} onChange={(e) => toggleOccupancy(o, e.target.checked)} />
+                {t(`occupancyType.${o}`)}
+              </label>
+            ))}
+          </div>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" disabled={readOnly} checked={rules.memberOnly} onChange={(e) => setRules({ ...rules, memberOnly: e.target.checked })} />
+            {t('amenities.memberOnly')}
+          </label>
+          <label className="flex items-center gap-2 text-sm sm:col-span-2">
+            <input type="checkbox" disabled={readOnly} checked={rules.blockDefaulters} onChange={(e) => setRules({ ...rules, blockDefaulters: e.target.checked })} />
+            {t('amenities.blockDefaulters')}
+          </label>
+          <Field label={t('amenities.defaulterDays')} type="number" min={1} max={365} disabled={readOnly || !rules.blockDefaulters} value={rules.defaulterDays} onChange={(e) => setRules({ ...rules, defaulterDays: e.target.value })} />
+          <p className="text-xs text-slate-600 dark:text-slate-400 sm:col-span-2">{t('amenities.plansReserved')}</p>
+        </fieldset>
+        <fieldset className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+          <legend className="text-sm font-medium">{t('amenities.limits')}</legend>
+          <p className="text-sm text-slate-600 dark:text-slate-400 sm:col-span-2">{t('amenities.limitsHelp')}</p>
+          <Field label={t('amenities.advanceWindow')} type="number" min={1} max={365} required disabled={readOnly} value={rules.advanceWindowDays} onChange={(e) => setRules({ ...rules, advanceWindowDays: e.target.value })} />
+          <Field label={t('amenities.minNotice')} type="number" min={0} max={10080} required disabled={readOnly} value={rules.minNoticeMinutes} onChange={(e) => setRules({ ...rules, minNoticeMinutes: e.target.value })} />
+          <Field label={t('amenities.maxPerUnit')} type="number" min={1} max={100} disabled={readOnly} value={rules.maxActivePerUnit} onChange={(e) => setRules({ ...rules, maxActivePerUnit: e.target.value })} />
+          <Field label={t('amenities.maxPerMember')} type="number" min={1} max={100} disabled={readOnly} value={rules.maxActivePerMember} onChange={(e) => setRules({ ...rules, maxActivePerMember: e.target.value })} />
+          <Field label={t('amenities.maxHoursPerWeek')} type="number" min={1} max={168} disabled={readOnly} value={rules.maxHoursPerWeek} onChange={(e) => setRules({ ...rules, maxHoursPerWeek: e.target.value })} />
+        </fieldset>
         {!readOnly && (
           <div className="sm:col-span-2">
             <Button type="submit" disabled={busy}>{t('common.save')}</Button>
