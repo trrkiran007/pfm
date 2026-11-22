@@ -1,6 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { BankVault, SealedBankDetails } from '@propsquare/application-receivables';
-import type { BankDetails } from '@propsquare/domain-receivables';
+import { validateBankDetails, type BankDetails } from '@propsquare/domain-receivables';
 
 const IV_LEN = 12;
 const TAG_LEN = 16;
@@ -48,6 +48,15 @@ export class ReceivablesBankVault implements BankVault {
   async open(sealed: SealedBankDetails, entityId: string): Promise<BankDetails> {
     const dek = open(this.kek, Buffer.from(sealed.wrappedDek), `receivables.dek:${entityId}`);
     const plain = open(dek, Buffer.from(sealed.sealed), `receivables.bank:${entityId}`);
-    return JSON.parse(plain.toString('utf8')) as BankDetails;
+    // OQ-85: a decrypted value must still be a complete bank detail set; the error never echoes its content.
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(plain.toString('utf8'));
+    } catch {
+      throw new Error('stored bank details are not in the expected shape');
+    }
+    const checked = validateBankDetails((parsed ?? {}) as Partial<Record<keyof BankDetails, unknown>>);
+    if (!checked.ok) throw new Error('stored bank details are not in the expected shape');
+    return checked.value;
   }
 }
