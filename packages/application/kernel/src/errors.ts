@@ -38,6 +38,12 @@ export const AppErrorCodes = {
   TERMS_CHANGED: 'TERMS_CHANGED',
   TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
   NOT_ELIGIBLE: 'NOT_ELIGIBLE',
+  // Receivables (I4, RWA-01, OQ-67, OQ-68, BR-MNY-05): documented in the receivables contract.
+  ENTITY_CHANGE_BLOCKED: 'ENTITY_CHANGE_BLOCKED',
+  ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',
+  NUMBER_SERIES_IN_USE: 'NUMBER_SERIES_IN_USE',
+  NUMBER_SERIES_EXHAUSTED: 'NUMBER_SERIES_EXHAUSTED',
+  NO_COLLECTING_ENTITY: 'NO_COLLECTING_ENTITY',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -80,5 +86,9 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   TERMS_CHANGED: 409,
   TERMS_NOT_ACCEPTED: 400,
   NOT_ELIGIBLE: 403,
+  // Receivables (I4): an entity change blocked or pending, a series locked after first use, are conflicts.
+  ENTITY_CHANGE_BLOCKED: 409,
+  ENTITY_CHANGE_PENDING: 409,
+  NUMBER_SERIES_IN_USE: 409,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;
