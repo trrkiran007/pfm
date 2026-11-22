@@ -158,12 +158,13 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     private readonly userId: string | null = null,
   ) {}
 
-  async listForProperty(): Promise<NumberSeriesRow[]> {
-    const rows = await this.db
+  async listForProperty(opts: { forUpdate?: boolean } = {}): Promise<NumberSeriesRow[]> {
+    const q = this.db
       .select()
       .from(s.numberSeries)
       .where(and(eq(s.numberSeries.propertyId, this.propertyId), isNull(s.numberSeries.retiredAt)))
       .orderBy(asc(s.numberSeries.financialYear), asc(s.numberSeries.series), asc(s.numberSeries.id));
+    const rows = opts.forUpdate ? await q.for('update') : await q;
     return rows.map(toSeries);
   }
 
@@ -219,6 +220,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
       .set({
         prefix: row.prefix,
         nextNumber: row.nextNumber,
+        financialYear: row.financialYear,
         version: row.version,
         updatedAt: sql`now()`,
         updatedBy: this.userId,

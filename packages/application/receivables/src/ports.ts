@@ -71,12 +71,13 @@ export interface NumberSeriesRow {
 }
 
 export interface NumberSeriesRepository {
-  listForProperty(): Promise<NumberSeriesRow[]>;
+  /** The live (not retired) series of the property by year; `forUpdate` takes their row locks (ADM-04). */
+  listForProperty(opts?: { forUpdate?: boolean }): Promise<NumberSeriesRow[]>;
   forEntity(collectingEntityId: string): Promise<NumberSeriesRow[]>;
   get(id: string, opts?: { forUpdate?: boolean }): Promise<NumberSeriesRow | null>;
   /** Inserts series rows of a new entity (one per kind for its financial year). */
   insert(rows: readonly NumberSeriesRow[]): Promise<void>;
-  /** Optimistic update of prefix and next number (false when stale). */
+  /** Optimistic update of prefix, next number and financial year (false when stale). */
   update(row: NumberSeriesRow, expectedVersion: number): Promise<boolean>;
   /** Retires the unused series of an entity whose change was cancelled (OQ-69). */
   retireUnusedForEntity(collectingEntityId: string, at: Date): Promise<void>;

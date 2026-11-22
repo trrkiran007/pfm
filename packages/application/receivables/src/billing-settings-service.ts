@@ -1,15 +1,15 @@
 import { abort, abortable, auditBy, must, type RequestMeta } from '@propsquare/application-kernel';
 import {
   changeFinancialYearStart,
-  initialSeriesYear,
   mergeBillingSettings,
+  rekeyPlan,
   type BillingSettings,
 } from '@propsquare/domain-receivables';
 import { localDateInZone, ok, type Actor } from '@propsquare/shared-kernel';
-import { auditDenialAfter, enter, versionConflict } from './access';
+import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
 
 import { DEFAULT_SETTINGS_DTO, type BillingSettingsDto } from './dto';
-import type { R, ReceivablesDeps, ReceivablesTx } from './ports';
+import type { NumberSeriesRow, R, ReceivablesDeps, ReceivablesTx } from './ports';
 
 /** BIL-04 / ADM-04: the property's billing settings. Reads answer the BRD defaults when nothing is stored. */
 export class BillingSettingsService {
@@ -46,17 +46,15 @@ export class BillingSettingsService {
           const current = await tx.settings.lockGateForUpdate();
           if (current.version !== expectedVersion) abort(versionConflict());
           const next = must(mergeBillingSettings(current.settings, patch));
-          const anySeriesUsed = await tx.series.anyUsedInProperty();
-          must(
-            changeFinancialYearStart({
-              from: current.settings.financialYearStartMonth,
-              to: next.financialYearStartMonth,
-              anySeriesUsed,
-            }),
-          );
+          const from = current.settings.financialYearStartMonth;
+          const to = next.financialYearStartMonth;
+          if (to !== from) {
+            // OQ-68: the rows are locked before the check, so a number being taken is seen as the first use.
+            const series = await tx.series.listForProperty({ forUpdate: true });
+            must(changeFinancialYearStart({ from, to, anySeriesUsed: await tx.series.anyUsedInProperty() }));
+            await this.rekeyUnusedSeries(tx, actor, e.value, propertyId, meta, { from, to, series });
+          }
           if (!(await tx.settings.save(next, expectedVersion))) abort(versionConflict());
-          if (next.financialYearStartMonth !== current.settings.financialYearStartMonth)
-            await this.rekeyUnusedSeries(tx, e.value.timezone, next.financialYearStartMonth);
           await tx.audit.record({
             ...auditBy(actor, meta),
             action: 'receivables.billing_settings.updated',
@@ -74,24 +72,40 @@ export class BillingSettingsService {
   }
 
   /**
-   * M3 / OQ-68: a new start month re-keys every unused series to the financial year that the new start gives for its
-   * entity's initial date (OQ-66). Used series keep their year (the start month is locked once any series is used).
-   * Runs in the settings transaction under the posting gate, so no posting sees a half-moved year.
+   * M3 / OQ-68: a new start month re-keys every unused series (the start month is locked once any is used). Runs in
+   * the settings transaction under the posting gate, with the rows locked, so no posting sees a half-moved year. A
+   * prefix clash is a 409 that rolls the whole settings change back; every moved series is audited.
    */
-  private async rekeyUnusedSeries(tx: ReceivablesTx, timezone: string, startMonth: number): Promise<void> {
-    const today = localDateInZone(this.d.clock.now(), timezone);
-    const entities = new Map((await tx.entities.listForProperty()).map((r) => [r.id, r]));
-    for (const row of await tx.series.listForProperty()) {
-      if (row.firstUsedAt !== null || row.retiredAt !== null) continue;
-      const entity = entities.get(row.collectingEntityId);
-      if (!entity) continue;
-      const financialYear = initialSeriesYear({
-        effectiveFrom: entity.effectiveFrom,
-        today,
-        financialYearStartMonth: startMonth,
+  private async rekeyUnusedSeries(
+    tx: ReceivablesTx,
+    actor: Actor,
+    e: Entered,
+    propertyId: string,
+    meta: RequestMeta,
+    change: { from: number; to: number; series: readonly NumberSeriesRow[] },
+  ): Promise<void> {
+    const steps = rekeyPlan({
+      today: localDateInZone(this.d.clock.now(), e.timezone),
+      fromMonth: change.from,
+      toMonth: change.to,
+      entities: await tx.entities.listForProperty(),
+      series: change.series.map((r) => ({ id: r.id, entityId: r.collectingEntityId, financialYear: r.financialYear })),
+    });
+    const rows = new Map(change.series.map((r) => [r.id, r]));
+    for (const step of steps) {
+      const row = rows.get(step.id) as NumberSeriesRow;
+      const moved = { ...row, financialYear: step.to, version: row.version + 1 };
+      if (!(await tx.series.update(moved, row.version))) abort(versionConflict());
+      await tx.audit.record({
+        ...auditBy(actor, meta),
+        action: 'receivables.number_series.rekeyed',
+        entityType: 'number_series',
+        entityId: row.id,
+        tenantId: e.tenantId,
+        propertyId,
+        before: { financialYear: step.from },
+        after: { financialYear: step.to },
       });
-      if (financialYear !== row.financialYear)
-        await tx.series.update({ ...row, financialYear, version: row.version + 1 }, row.version);
     }
   }
 }
