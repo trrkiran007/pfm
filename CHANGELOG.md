@@ -6,24 +6,48 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
 ### Added (I4 slice 1: receivables foundation)
 - Receivables context (`receivables` schema, ADR-0002, ADR-0015): packages `domain|application|infrastructure/receivables`, path aliases, module guard `billing`. Migrations 0028 (flags `bil.pro_rata` and `prk.billing`, P1 defaults on), 0029 (collecting entity, property billing settings and posting gate, outbox, inbox, idempotency) and 0030 (billable accounts, append-only ledger, number series, advance credit lots and credit applications), each with RLS, property scope, composite same-property keys and no delete on financial rows.
-- Collecting entity (RWA-01): the first entity may be back-dated; a change takes effect the next property-local day, is refused while a balance, an advance or an unfinished run exists (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING), and can be cancelled before its date. Bank details are envelope-encrypted with the receivables key (`RECEIVABLES_KEK`) and returned masked; they never reach audit or events. Tenant administrator only for entity writes (OQ-67, OQ-04, OQ-73, OQ-71).
+- Collecting entity (RWA-01): the first entity may be back-dated; a change takes effect the next property-local day, is refused while a balance, an advance or an unfinished run exists (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING), and can be cancelled before its date. Bank details are envelope-encrypted with the receivables key (`RECEIVABLES_KEK`) and returned masked; they never reach events, and reach audit only as protected, masked fields (ADR-0014). Tenant administrator only for entity writes (OQ-67, OQ-04, OQ-73, OQ-71).
 - Billing settings with the BRD defaults as stored data, and number series keyed by property, entity, kind and financial year, with prefix and next number locked after first use (BIL-04, ADM-04, OQ-01, OQ-63, OQ-68, OQ-69). Gapless allocation primitive: row lock, no database sequence (BR-MNY-05).
 - Matrix resource `billing_setup` (OQ-73): entity writes tenant admin; series and settings tenant admin and accountant; read for property manager and auditor.
 - Routes: `GET|POST /properties/{propertyId}/collecting-entities`, `GET|PATCH .../collecting-entities/{entityId}`, `POST .../cancel-change`, `GET|PATCH /billing-settings`, `GET /number-series`, `PATCH /number-series/{seriesId}`; events `receivables.collecting-entity.changed.v1` (ids and dates only). Idempotency-Key on the entity POST (ADR-0007).
 - Tests: domain rules, PostgreSQL constraints, grants and RLS, gapless allocation and lock proofs under concurrency, HTTP suites, and extended tenant-isolation and DB-role suites (NFR-08, ADR-0004, ADR-0008).
 
 ### Fixed (I4 slice 1 review: RWA-01, ADM-04, OQ-66, OQ-82 to OQ-86, BR-MNY-05, NFR-08, API-08)
-- Series year (OQ-66, BR-MNY-05, M1): the initial series of a first entity are for the financial year of the later of its start date and today; the start date may move to another year. Start-month change re-keys unused series in the same transaction under the posting gate (M3).
+- Series year (OQ-66, BR-MNY-05, M1): the initial series of a first entity are for the financial year of the later of its start date and today; the start date may move to another year. Start-month change re-keys unused series in the same transaction under the posting gate (M3; persisted since the second review fixes below).
 - Entity PATCH is refused with ENTITY_CHANGE_BLOCKED while any balance, advance or unfinished run exists, under the gate (OQ-04, OQ-67, M4).
 - Distinct invoice and opening prefixes per registration and year, in the use case and in the unique index, which no longer keys on the series kind (OQ-69, M5). Migration 0030 is amended in place; 0001 to 0027 are untouched.
-- Default prefixes: the first free of INV, INV2 to INV9, IN10 to IN99 (OPN pattern for openings); a default that a racing property takes is re-chosen, never a 500 (OQ-83).
-- Opening a financial year: `POST /properties/{propertyId}/number-series` (tenant administrator and accountant, Idempotency-Key) (OQ-84, ADM-04).
+- Default prefixes: the first free of INV, INV2 to INV9, IN10 to IN99 (OPN pattern for openings); a default that a racing property takes is re-chosen, never a 500; a typed prefix is never retried (OQ-83).
+- Opening the current or next financial year: `POST /properties/{propertyId}/number-series` (tenant administrator and accountant, Idempotency-Key) (OQ-84, ADM-04).
 - A change names the entity it replaces with `replacesEntityId` and `replacesVersion`; a create while an entity exists is 409 CONFLICT, a stale version is 409 VERSION_CONFLICT (OQ-86, RWA-01).
 - Bank details: a stored idempotent response keeps the bank fields sealed and a replay opens them to the masked view (OQ-85, ADR-0014). A decrypted value of the wrong shape is refused without echoing it. Staging and production refuse to start without `RECEIVABLES_KEK` (RWA-01, NFR-06).
 - Number format and setup defaults cite OQ-82 and OQ-81; financial-year labels follow the start month (OQ-82); a year before 2000 and a NUL character in text are 400 VALIDATION_FAILED, never 500 (RWA-01).
-- Reads and lists accept `fields`, `include`, `limit` and `cursor`; lists answer `pageInfo`; a bad limit or cursor is 400 (API-08, CLAUDE.md section 8).
+- Reads and lists accept `fields`, `include`, `limit` and `cursor`; lists answer `pageInfo`; a bad limit is 400 and an invalid cursor returns the first page (API-08, CLAUDE.md section 8).
 - Common columns: created_by and updated_by carry the acting user on entity, series and settings writes (ADM-01, CLAUDE.md section 6).
 - Sample bank data is synthetic everywhere (`Synthetic Test Bank`, `TEST0000001`).
+
+### Fixed (I4 slice 1 second review: RWA-01, ADM-04, BIL-14, PRK-09, OQ-66 to OQ-69, OQ-82 to OQ-86, BR-MNY-05, BR-MNY-06, NFR-08, API-08)
+- Start month (ADM-04, OQ-68, M3): the re-keyed financial year is persisted; several open years keep their order; a
+  prefix clash is 409 and rolls the whole settings change back; series rows are locked and each move is audited.
+- Prefixes (OQ-83, OQ-84, OQ-69): a prefix also counts as taken when an entity live in the year will carry it forward.
+  One rule, under a per-registration lock, serves defaults, typed prefixes, series PATCH, a registration change and the
+  re-key. Only a default is ever re-chosen. No free default is 409 CONFLICT on `prefix` (OQ-82).
+- Opening a year (OQ-84, OQ-68, BR-MNY-06): only the current or next property-local year, when absent (409 if it
+  exists) and the entity is live in it; the prefix is the latest one; the idempotency claim precedes the gate (ADR-0007).
+- Lists (API-08): database keyset pages with the platform cursor check; only the returned page is decrypted.
+- Versions (OQ-86, ADR-0007): scheduling or cancelling a change bumps the predecessor; retiring a series and copying a
+  registration bump the series.
+- Bank details (RWA-01, OQ-85, ADR-0014): create and edit audit the masked before and after as protected fields under
+  `AUDIT_KEK` (they were wired to the receivables key); `kek_version` is written and honoured; database errors are
+  redacted to SQLSTATE and constraint.
+- P1 settings (BIL-14, PRK-09, Q-12): with `bil.pro_rata` or `prk.billing` off, a change of that setting is 404
+  FEATURE_DISABLED and other settings still change.
+- Schema (migrations 0029 and 0030 amended in place, 0001 to 0027 untouched): `ledger_entry.business_date`
+  (BR-MNY-06), common columns on the ledger tables, credit applications bound to the lot's account (ADR-0015, OQ-62),
+  `collecting_entity.kek_version`, and an explicit `ps_readonly` revoke per table (ADR-0004).
+- Entity edits (RWA-01, ADM-01): a start on or after the entity's end and text with a lone surrogate are 400, never
+  500; predecessor period changes and created or retired series are audited.
+- The fakes of the application tests match their PostgreSQL adapters, and the documented error codes match the answers
+  (API-03).
 
 ### Changed
 - Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
