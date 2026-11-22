@@ -1,6 +1,7 @@
 import type { EventEnvelope } from '@propsquare/contracts';
 import { describe, expect, it, vi } from 'vitest';
-import { EventDispatcher, type EventHandler } from './dispatcher';
+import { loadEnv } from '@propsquare/platform';
+import { assertOutboxCoverage, contextSchemaOf, EventDispatcher, type EventHandler } from './dispatcher';
 
 const event = (type: string): EventEnvelope => ({
   id: '0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f',
@@ -57,5 +58,26 @@ describe('ADR-0006 event dispatcher', () => {
     const d = new EventDispatcher().register(a).register(b);
     await expect(d.dispatch(event('x.y.z.v1'))).rejects.toThrow('boom');
     expect(b.handle).not.toHaveBeenCalled();
+  });
+});
+
+describe('m6 / ADR-0006 outbox coverage at worker startup', () => {
+  it('m6 / ADR-0006: a consumer whose source schema is not drained by OUTBOX_SCHEMAS stops the worker from starting', () => {
+    const d = new EventDispatcher().register(
+      handler('residency.invitation-accepted-linker', 'identity.invitation.accepted.v1'),
+    );
+    expect(d.sourceSchemas).toEqual(['identity']);
+    expect(() => assertOutboxCoverage(d.sourceSchemas, ['residency'])).toThrow(/identity/);
+    expect(() => assertOutboxCoverage(d.sourceSchemas, ['tenancy', 'identity'])).not.toThrow();
+  });
+
+  it('m6 / ADR-0006: hyphenated context names map to their schema (property-registry → property_registry)', () => {
+    expect(contextSchemaOf('property-registry.unit.created.v1')).toBe('property_registry');
+    expect(() => assertOutboxCoverage(['property_registry'], ['property_registry'])).not.toThrow();
+  });
+
+  it('m6 / ADR-0006: the default OUTBOX_SCHEMAS lists every context that publishes events', () => {
+    const env = loadEnv({ NODE_ENV: 'test', DATABASE_URL: 'postgres://a/b', REDIS_URL: 'redis://localhost:6379' });
+    expect(env.OUTBOX_SCHEMAS).toEqual(['tenancy', 'identity', 'property_registry', 'residency']);
   });
 });

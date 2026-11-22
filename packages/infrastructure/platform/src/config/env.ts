@@ -53,10 +53,13 @@ export const EnvSchema = z.object({
     ),
   OUTBOX_RELAY_INTERVAL_MS: z.coerce.number().int().min(50).default(500),
   OUTBOX_RELAY_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(100),
-  /** Comma-separated context schemas whose outbox the relay drains. Empty until I1 adds contexts. */
+  /**
+   * Comma-separated context schemas whose outbox the relay drains. Every context whose events a worker consumer
+   * reads must be listed; the worker refuses to start otherwise (m6).
+   */
   OUTBOX_SCHEMAS: z
     .string()
-    .default('')
+    .default('tenancy,identity,property_registry,residency')
     .transform((s) =>
       s
         .split(',')
