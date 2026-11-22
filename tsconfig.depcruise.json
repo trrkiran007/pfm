@@ -30,7 +30,11 @@
       "@propsquare/domain-bookings": ["packages/domain/bookings/src/index.ts"],
       "@propsquare/application-bookings": ["packages/application/bookings/src/index.ts"],
       "@propsquare/application-bookings/public": ["packages/application/bookings/src/public.ts"],
-      "@propsquare/infrastructure-bookings": ["packages/infrastructure/bookings/src/index.ts"]
+      "@propsquare/infrastructure-bookings": ["packages/infrastructure/bookings/src/index.ts"],
+      "@propsquare/domain-receivables": ["packages/domain/receivables/src/index.ts"],
+      "@propsquare/application-receivables": ["packages/application/receivables/src/index.ts"],
+      "@propsquare/application-receivables/public": ["packages/application/receivables/src/public.ts"],
+      "@propsquare/infrastructure-receivables": ["packages/infrastructure/receivables/src/index.ts"]
     }
   },
   "include": ["apps/*/src/**/*", "packages/**/src/**/*"]
