@@ -512,7 +512,7 @@ describe('BR-ACC-02 a consumer sees a unit only while holding an active occupanc
     );
     expect(await myUnits(r)).toEqual([]);
     const q = h.built.services.residencyQueries;
-    expect(await q.activeUnitIdsForUser(w.alpha.tenantId, r.persona.userId, new Date())).toEqual([]);
+    expect(await q.activeUnitIdsForUser(w.alpha.tenantId, r.persona.userId, new Date(), [w.alpha.p1])).toEqual([]);
   });
 });
 

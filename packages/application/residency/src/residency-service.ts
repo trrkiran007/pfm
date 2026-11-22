@@ -23,6 +23,7 @@ import {
   err,
   ok,
   parseCsv,
+  propertyIdsWith,
   type Actor,
   type DomainError,
   type Permission,
@@ -31,7 +32,7 @@ import {
 import { ResidencyEvents } from './events';
 import type { MemberFilter, OccupancyWithMember, ResidencyDeps, ResidencyTx, R } from './ports';
 import { residencyToday } from './dates';
-import { consumerAccess, notFoundFor, readIn, staffAccess, writeIn } from './context';
+import { consumerAccess, inProperties, notFoundFor, readIn, staffAccess, writeIn } from './context';
 import {
   duplicateContact,
   linkInvitedMemberTx,
@@ -194,7 +195,9 @@ export class ResidencyService {
     expectedVersion: number,
     meta: RequestMeta,
   ): R<Member> {
-    const t = await this.access(actor, propertyId, 'member:update', meta, 'member', memberId);
+    // M8: archiving removes a person from the property, so it needs member:delete; other moves are member:update.
+    const permission: Permission = to === 'archived' ? 'member:delete' : 'member:update';
+    const t = await this.access(actor, propertyId, permission, meta, 'member', memberId);
     if (!t.ok) return t;
     const result = await abortable(() =>
       this.write(t.value, propertyId, actor, async (tx) => {
@@ -536,10 +539,14 @@ export class ResidencyService {
     const t = await this.meAccess(actor, 'member:read', meta);
     if (!t.ok) return t;
     const today = residencyToday(this.d.clock.now());
+    // M7 (ADR-0012 addendum M1): only properties where the caller's grants carry member:read.
+    const allowed = propertyIdsWith(actor, t.value, 'member:read');
     const rows = await this.d.uow.run(
       { tenantId: t.value, propertyId: null, userId: actor.userId, tenantWide: true },
       async (tx) => {
-        const members = (await tx.members.byUserInTenant(actor.userId)).filter((m) => m.status !== 'archived');
+        const members = (await tx.members.byUserInTenant(actor.userId)).filter(
+          (m) => m.status !== 'archived' && inProperties(allowed, m.propertyId),
+        );
         if (members.length === 0) return [] as OccupancyWithMember[];
         return tx.occupancies.activeForMembers(
           members.map((m) => m.id),
@@ -647,12 +654,17 @@ export class ResidencyService {
     return tx.members.countForTenant();
   }
 
+  /**
+   * The caller's own member in the active property. Only properties where the caller's grants carry member:read
+   * count (M7). Without an active property, the caller's member is returned only when there is exactly one.
+   */
   private async ownMember(tenantId: string, actor: Actor): Promise<Member | null> {
+    const allowed = propertyIdsWith(actor, tenantId, 'member:read');
     const members = await this.d.uow.run({ tenantId, propertyId: null, userId: actor.userId, tenantWide: true }, (tx) =>
       tx.members.byUserInTenant(actor.userId),
     );
-    const live = members.filter((m) => m.status !== 'archived');
-    return live.find((m) => m.propertyId === actor.activePropertyId) ?? live[0] ?? null;
+    const live = members.filter((m) => m.status !== 'archived' && inProperties(allowed, m.propertyId));
+    return live.find((m) => m.propertyId === actor.activePropertyId) ?? (live.length === 1 ? (live[0] ?? null) : null);
   }
 
   private access(
