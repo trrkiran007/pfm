@@ -154,8 +154,15 @@ export class DrizzleMemberRepository implements MemberRepository {
     };
   }
 
+  /**
+   * ORG-06: members of the whole tenant. The explicit tenant predicate is required: under a property-scoped RLS
+   * context the database would otherwise count one property only (M3). Callers run it tenant-wide.
+   */
   async countForTenant(): Promise<number> {
-    const [r] = await this.db.select({ n: sql<number>`count(*)::int` }).from(s.member);
+    const [r] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.member)
+      .where(eq(s.member.tenantId, this.tenantId));
     return r?.n ?? 0;
   }
 

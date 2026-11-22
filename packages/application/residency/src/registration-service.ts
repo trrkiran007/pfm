@@ -46,7 +46,7 @@ import {
 import { consumerAccess, readIn, staffAccess, writeIn } from './context';
 import { residencyToday } from './dates';
 import { memberCreatedEffects, occupancyEffects, type AuditBy } from './effects';
-import { conflict, featureDisabled, invalid, notFound, rateLimited, versionConflict } from './errors';
+import { conflict, featureDisabled, invalid, notFound, planLimit, rateLimited, versionConflict } from './errors';
 import { ResidencyEvents } from './events';
 import type { FamilyInvitationFilter, JoinRequestFilter, ResidencyDeps, ResidencyTx, R } from './ports';
 
@@ -258,6 +258,7 @@ export class RegistrationService {
     const t = await this.staff(actor, propertyId, 'member:create', meta, 'join_request', requestId);
     if (!t.ok) return t;
     const tenantId = t.value;
+    const limit = await this.d.limits.memberLimit(tenantId);
     const prop = await this.d.properties.find(tenantId, propertyId);
     if (!prop)
       return this.notFoundAudited(actor, 'member:create', tenantId, propertyId, 'join_request', requestId, meta);
@@ -291,6 +292,7 @@ export class RegistrationService {
             tenantId,
             propertyId,
             hasUnits: prop.hasUnits,
+            limit,
             name: current.name,
             mobile: current.mobile,
             email: current.email,
@@ -331,7 +333,7 @@ export class RegistrationService {
           payload: { memberId: member.value.id, unitId, userId: current.userId, approvedByUserId: actor.userId },
         });
         return ok({ joinRequest: saved, memberId: member.value.id, occupancyId });
-      }),
+      }, limit !== null),
     );
   }
 
@@ -420,6 +422,7 @@ export class RegistrationService {
       return err(domainError(AppErrorCodes.FORBIDDEN, 'Only the primary occupant can invite family members'));
 
     const { propertyId } = scope;
+    const limit = await this.d.limits.memberLimit(tenantId);
     const approvalRequired = resolveApprovalRequired(await this.approvalSetting(tenantId, propertyId, actor));
     const built = createFamilyInvitation(
       { id: this.d.ids.next(), tenantId, propertyId, unitId },
@@ -449,7 +452,7 @@ export class RegistrationService {
           memberId: made.value.memberId,
           occupancyId: made.value.occupancyId,
         });
-      }),
+      }, limit !== null),
     );
     if (!created.ok) return created;
     if (created.value.invitation.status === 'approved')
@@ -484,6 +487,7 @@ export class RegistrationService {
     const exists = await readIn(this.d, t.value, propertyId, actor, (tx) => tx.familyInvitations.get(invitationId));
     if (!exists)
       return this.notFoundAudited(actor, 'member:create', t.value, propertyId, 'family_invitation', invitationId, meta);
+    const limit = await this.d.limits.memberLimit(t.value);
     const result = await abortable(() =>
       writeIn(this.d, t.value, propertyId, actor, async (tx) => {
         const current = await tx.familyInvitations.getForUpdate(invitationId);
@@ -497,7 +501,7 @@ export class RegistrationService {
         if (!(await tx.familyInvitations.update(decision.value, current.version))) return err(versionConflict());
         await this.familyAudit(tx, decision.value, 'residency.family-invitation.approved', by);
         return ok({ invitation: decision.value, memberId: made.value.memberId, occupancyId: made.value.occupancyId });
-      }),
+      }, limit !== null),
     );
     if (!result.ok) return result;
     await this.sendFamilyInvitation(result.value.invitation, actor, meta, result.value.memberId);
@@ -621,6 +625,8 @@ export class RegistrationService {
       readonly tenantId: string;
       readonly propertyId: string;
       readonly hasUnits: boolean;
+      /** ORG-06 member limit of the tenant (null = unlimited); checked under the tenant lock (M3). */
+      readonly limit: number | null;
       readonly name: string;
       readonly mobile: string | null;
       readonly email: string | null;
@@ -629,6 +635,10 @@ export class RegistrationService {
     link: { readonly userId: string } | null,
   ): Promise<Result<Member, DomainError>> {
     await tx.members.lockPropertyForNumbers();
+    if (input.limit !== null) {
+      await tx.members.lockTenantForLimits();
+      if ((await tx.members.countForTenant()) + 1 > input.limit) return err(planLimit(input.limit));
+    }
     const mobile = normaliseMobile(input.mobile);
     const email = normaliseEmail(input.email);
     const index = await tx.members.contactIndex();
@@ -695,12 +705,14 @@ export class RegistrationService {
   ): Promise<Result<{ memberId: string; occupancyId: string }, DomainError>> {
     const prop = await this.d.properties.find(f.tenantId, f.propertyId);
     if (!prop) return err(notFound());
+    const limit = await this.d.limits.memberLimit(f.tenantId);
     const member = await this.addMember(
       tx,
       {
         tenantId: f.tenantId,
         propertyId: f.propertyId,
         hasUnits: prop.hasUnits,
+        limit,
         name: f.inviteeName,
         mobile: f.inviteeMobile,
         email: f.inviteeEmail,

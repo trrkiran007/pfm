@@ -250,11 +250,14 @@ export class ResidencyService {
     const unitIds = codes.length ? await this.d.units.unitIdsByCodes(tenantId, propertyId, codes) : {};
     const limit = await this.d.limits.memberLimit(tenantId);
 
-    const plan = await this.read(tenantId, propertyId, actor, async (tx) => {
-      const index = await tx.members.contactIndex();
-      const existingCount = limit !== null ? await this.tenantCount(tx) : 0;
-      return { index, existingCount };
-    });
+    const plan = await this.read(tenantId, propertyId, actor, async (tx) => ({ index: await tx.members.contactIndex() }));
+    // M3: the plan limit is tenant-wide, so the count runs tenant-wide (its own read, not the property's).
+    const existingCount =
+      limit !== null
+        ? await this.d.uow.run({ tenantId, propertyId: null, userId: actor.userId, tenantWide: true }, (tx) =>
+            tx.members.countForTenant(),
+          )
+        : 0;
 
     const pure = validateMemberImport(parsed.value.rows, {
       existingMobiles: new Set(plan.index.mobiles),
@@ -305,13 +308,21 @@ export class ResidencyService {
     const base = { dryRun: opts.dryRun, total, valid: finalRows.length, invitesSent: 0, inviteFailures: 0 };
     const sortedErrors = [...errors].sort((a, b) => a.line - b.line);
 
-    if (limit !== null && plan.existingCount + finalRows.length > limit) return err(planLimit(limit));
+    if (limit !== null && existingCount + finalRows.length > limit) return err(planLimit(limit));
     if (opts.dryRun) return ok({ ...base, created: 0, errors: sortedErrors });
 
     const created = await abortable(() =>
-      this.write(tenantId, propertyId, actor, async (tx) => {
-        await tx.members.lockPropertyForNumbers();
-        if (limit !== null) await tx.members.lockTenantForLimits();
+      this.write(
+        tenantId,
+        propertyId,
+        actor,
+        async (tx) => {
+          await tx.members.lockPropertyForNumbers();
+          // Checked under the tenant lock before the first insert, so a refusal writes nothing (M3).
+          if (limit !== null) {
+            await tx.members.lockTenantForLimits();
+            if ((await tx.members.countForTenant()) + finalRows.length > limit) return err(planLimit(limit));
+          }
         const createdMembers: Member[] = [];
         for (const r of finalRows) {
           const unitId = r.unitCode !== null ? (unitIds[r.unitCode.toLowerCase()] ?? null) : null;
@@ -353,7 +364,9 @@ export class ResidencyService {
           createdMembers.push(member);
         }
         return ok(createdMembers);
-      }),
+        },
+        limit !== null,
+      ),
     );
     if (!created.ok) return created;
 
@@ -648,10 +661,6 @@ export class ResidencyService {
 
   private duplicateContact(tx: ResidencyTx, before: Member, after: Member): Promise<DomainError | null> {
     return duplicateContact(tx, before, after);
-  }
-
-  private async tenantCount(tx: ResidencyTx): Promise<number> {
-    return tx.members.countForTenant();
   }
 
   /**
