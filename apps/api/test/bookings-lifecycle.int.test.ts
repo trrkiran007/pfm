@@ -1234,7 +1234,12 @@ describe('OQ-53 staff list of bookings a blackout affects (booking:read; consume
     const day = freshDay();
     const tok = a.pm.accessToken;
     const bk = await staffBooking(amenities.court, [at(day, '10:00')]);
-    const cancelled = await hp(bookingPath(bk.id, 'cancel'), tok, { version: bk.version, reason: 'Plans changed' });
+    const cancelled = await hp(
+      bookingPath(bk.id, 'cancel'),
+      tok,
+      { version: bk.version, reason: 'Plans changed' },
+      { 'Idempotency-Key': KEY() },
+    );
     expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
     const blackoutId = await addBlackout(amenities.court, at(day, '10:30'), at(day, '11:30'));
     const res = await h.get(base(amenities.court, blackoutId), tok);
@@ -1268,7 +1273,7 @@ describe('OQ-53 staff list of bookings a blackout affects (booking:read; consume
     expect(page2.body.pageInfo.nextCursor).toBeNull();
   });
 
-  it('OQ-53: a page size outside 1 to 200 or a malformed blackout id is refused (400)', async () => {
+  it('OQ-53: a page size outside 1 to 200 is refused (400); a malformed blackout id answers 404 (H-2)', async () => {
     const day = freshDay();
     const blackoutId = await addBlackout(amenities.court, at(day, '12:00'), at(day, '13:00'));
     expect((await h.get(`${base(amenities.court, blackoutId)}?limit=0`, a.pm.accessToken)).status).toBe(400);
@@ -1277,7 +1282,7 @@ describe('OQ-53 staff list of bookings a blackout affects (booking:read; consume
       `/properties/${a.p1}/amenities/${amenities.court}/blackouts/not-a-uuid/affected-bookings`,
       a.pm.accessToken,
     );
-    expect(malformed.status).toBe(400);
+    expect(malformed.status).toBe(404);
   });
 
   it('OQ-53: a consumer is refused (403) and the bookings are not read', async () => {
