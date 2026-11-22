@@ -1,3 +1,4 @@
+import type * as ReceivablesDomain from '@propsquare/domain-receivables';
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { describe, expect, it, vi } from 'vitest';
 import { CollectingEntityService } from './collecting-entity-service';
@@ -6,7 +7,7 @@ import { BANK, FakeReceivables, META, OTHER_PROPERTY, PROPERTY, TENANT, fixedClo
 
 // A property without a stored row follows the one stored default: here it is January, so a hard-coded April shows.
 vi.mock('@propsquare/domain-receivables', async (original) => {
-  const domain = await original<typeof import('@propsquare/domain-receivables')>();
+  const domain = await original<typeof ReceivablesDomain>();
   return {
     ...domain,
     DEFAULT_BILLING_SETTINGS: { ...domain.DEFAULT_BILLING_SETTINGS, financialYearStartMonth: 1 },

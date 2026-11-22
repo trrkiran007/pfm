@@ -32,7 +32,6 @@ import {
   type SeriesKind,
 } from '@propsquare/domain-receivables';
 import {
-  addDays,
   domainError,
   err,
   isLocalDate,
