@@ -174,8 +174,18 @@ export class CollectingEntityService {
     for (let attempt = 1; ; attempt++) {
       const prefixes = await this.choosePrefixes(actor, propertyId, e.value, checked.value, input);
       if (!prefixes.ok) return prefixes;
-      const result = await this.createOnce(actor, propertyId, e.value, checked.value, input, prefixes.value, meta);
-      if (result.ok || attempt >= MAX_DEFAULT_ATTEMPTS || !isPrefixClash(result.error, prefixes.value)) {
+      const writing: SeriesWrite = { kind: null };
+      const result = await this.createOnce(
+        actor,
+        propertyId,
+        e.value,
+        checked.value,
+        input,
+        prefixes.value,
+        writing,
+        meta,
+      );
+      if (result.ok || attempt >= MAX_DEFAULT_ATTEMPTS || !isDefaultClash(result.error, prefixes.value, writing)) {
         if (!result.ok) return result;
         return ok({
           status: result.value.status,
@@ -193,6 +203,7 @@ export class CollectingEntityService {
     checked: ValidCreate,
     input: CreateCollectingEntityInput,
     prefixes: ChosenPrefixes,
+    writing: SeriesWrite,
     meta: RequestMeta,
   ): R<IdempotentResponse<StoredCollectingEntity>> {
     return auditDenialAfter(this.d, actor, 'billing_setup:create', e, propertyId, meta, () =>
@@ -215,8 +226,8 @@ export class CollectingEntityService {
                     taxRegistration: checked.taxRegistration,
                     bank: checked.bank,
                     effectiveFrom: input.effectiveFrom,
-                    invoicePrefix: prefixes.invoice,
-                    openingPrefix: prefixes.opening,
+                    prefixes,
+                    writing,
                     replacesEntityId: input.replacesEntityId,
                     replacesVersion: input.replacesVersion,
                   }),
@@ -246,8 +257,7 @@ export class CollectingEntityService {
       return ok({
         invoice: checked.invoicePrefix,
         opening: checked.openingPrefix,
-        invoiceDefault: false,
-        openingDefault: false,
+        chosen: { invoice: false, opening: false },
       });
     const planned = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const settings = await tx.settings.get();
@@ -272,8 +282,7 @@ export class CollectingEntityService {
     return ok({
       invoice,
       opening,
-      invoiceDefault: checked.invoicePrefix === undefined,
-      openingDefault: checked.openingPrefix === undefined,
+      chosen: { invoice: checked.invoicePrefix === undefined, opening: checked.openingPrefix === undefined },
     });
   }
 
@@ -430,8 +439,8 @@ export class CollectingEntityService {
       taxRegistration: string | null;
       bank: BankDetails;
       effectiveFrom: LocalDate | undefined;
-      invoicePrefix: string;
-      openingPrefix: string;
+      prefixes: ChosenPrefixes;
+      writing: SeriesWrite;
       replacesEntityId: string | undefined;
       replacesVersion: number | undefined;
     },
@@ -513,7 +522,7 @@ export class CollectingEntityService {
       today,
       financialYearStartMonth: gate.settings.financialYearStartMonth,
     });
-    const prefixes: Record<SeriesKind, string> = { invoice: input.invoicePrefix, opening: input.openingPrefix };
+    const { prefixes, writing } = input;
     const series: NumberSeriesRow[] = SERIES_KINDS.map((kind) => ({
       id: this.d.ids.next(),
       tenantId: e.tenantId,
@@ -528,7 +537,15 @@ export class CollectingEntityService {
       retiredAt: null,
       version: 1,
     }));
-    await tx.series.insert(series);
+    // A3 / OQ-83: typed prefixes are written first and one at a time, so a clash names the series that met it: a typed
+    // one is 409 at once and only one the service chose is chosen again.
+    for (const row of [...series].sort(
+      (x, y) => Number(prefixes.chosen[x.series]) - Number(prefixes.chosen[y.series]),
+    )) {
+      writing.kind = row.series;
+      await tx.series.insert([row]);
+    }
+    writing.kind = null;
 
     await tx.audit.record({
       ...auditBy(actor, meta),
@@ -588,20 +605,26 @@ interface ValidCreate {
 interface ChosenPrefixes {
   readonly invoice: string;
   readonly opening: string;
-  readonly invoiceDefault: boolean;
-  readonly openingDefault: boolean;
+  /** True for a prefix the service chose (a default), false for one the caller typed. */
+  readonly chosen: Readonly<Record<SeriesKind, boolean>>;
+}
+
+/** The series whose row is being written, so a failed write can be told apart by who chose its prefix. */
+interface SeriesWrite {
+  kind: SeriesKind | null;
 }
 
 /** BRD-free default until the property's setting is read: the start month of the property (BIL-04, OQ-68). */
 const DEFAULT_START_MONTH = 4;
 
 /** OQ-69 / OQ-83: a clash on a prefix that the service chose itself is re-chosen; a clash on a prefix the user typed is 409. */
-function isPrefixClash(error: DomainError, chosen: ChosenPrefixes): boolean {
+function isDefaultClash(error: DomainError, prefixes: ChosenPrefixes, writing: SeriesWrite): boolean {
   const detail = (error.details?.[0] ?? {}) as { field?: unknown };
   return (
     error.code === AppErrorCodes.CONFLICT &&
     detail.field === PREFIX_CONSTRAINT_FIELD &&
-    (chosen.invoiceDefault || chosen.openingDefault)
+    writing.kind !== null &&
+    prefixes.chosen[writing.kind]
   );
 }
 
