@@ -6,7 +6,7 @@ import type { Tx } from '../db/tenant-context';
  * simulated clock triggers ticks deterministically in tests (CLAUDE.md section 13).
  *
  * Mechanism: a ticker runs on every replica and enqueues the current slot of every definition. The job id is
- * `name@slot` (and `:tenantId` for tenant children), so a slot runs once even when several ticks or replicas enqueue
+ * `name@slot` (and `#tenantId` for tenant children), so a slot runs once even when several ticks or replicas enqueue
  * it. Retries and dead letters are those of the queue (ADR-0006: 5 attempts, exponential backoff, dead letter).
  */
 
@@ -68,9 +68,13 @@ export function slotStartOf(now: Date, everyMs: number): Date {
   return new Date(Math.floor(now.getTime() / everyMs) * everyMs);
 }
 
+/**
+ * BullMQ accepts a custom job id with at most two colons (the ISO slot has two), so a tenant child uses `#` before the
+ * tenant id. A `:` there made the parent's fan-out fail with "Custom Id cannot contain :" (ADR-0006).
+ */
 export function jobIdOf(name: string, slot: Date, tenantId?: string): string {
   const base = `${name}@${slot.toISOString()}`;
-  return tenantId ? `${base}:${tenantId}` : base;
+  return tenantId ? `${base}#${tenantId}` : base;
 }
 
 export interface TickerDeps {
