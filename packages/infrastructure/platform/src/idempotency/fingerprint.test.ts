@@ -11,11 +11,15 @@ describe('ADR-0007 request fingerprint', () => {
 
   it('ADR-0007: Given a different body, method or route, Then the fingerprint differs', () => {
     const base = requestFingerprint({ method: 'POST', route: '/bookings', body: { amenityId: 'x', headCount: 1 } });
-    expect(requestFingerprint({ method: 'POST', route: '/bookings', body: { amenityId: 'x', headCount: 2 } })).not.toBe(base);
-    expect(requestFingerprint({ method: 'PUT', route: '/bookings', body: { amenityId: 'x', headCount: 1 } })).not.toBe(base);
-    expect(requestFingerprint({ method: 'POST', route: '/bookings/quote', body: { amenityId: 'x', headCount: 1 } })).not.toBe(
+    expect(requestFingerprint({ method: 'POST', route: '/bookings', body: { amenityId: 'x', headCount: 2 } })).not.toBe(
       base,
     );
+    expect(requestFingerprint({ method: 'PUT', route: '/bookings', body: { amenityId: 'x', headCount: 1 } })).not.toBe(
+      base,
+    );
+    expect(
+      requestFingerprint({ method: 'POST', route: '/bookings/quote', body: { amenityId: 'x', headCount: 1 } }),
+    ).not.toBe(base);
   });
 
   it('ADR-0007: Given big integer money values, Then they are serialised exactly as decimal strings', () => {

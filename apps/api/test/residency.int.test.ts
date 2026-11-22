@@ -366,7 +366,7 @@ describe('MEM-02 / MEM-03 / MEM-06 occupancy and primary contact', () => {
     expect(audit.length).toBeGreaterThan(0);
   });
 
-  it('MEM-03 concurrency: two simultaneous primary changes on one unit leave exactly one primary', async () => {
+  it('@concurrency MEM-03 concurrency: two simultaneous primary changes on one unit leave exactly one primary', async () => {
     const unit = await flat(p1(), tok(), 'OCC-105');
     const a = await member(p1(), tok());
     const b = await member(p1(), tok());

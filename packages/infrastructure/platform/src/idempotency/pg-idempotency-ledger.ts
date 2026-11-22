@@ -70,18 +70,30 @@ export class PgIdempotencyLedger implements IdempotencyLedger {
       return { kind: 'proceed' };
     }
     if (row.request_hash !== claim.requestHash) {
-      abort(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+      abort(
+        appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'),
+      );
     }
     if (row.status_code === null) {
-      abort(appError(AppErrorCodes.IDEMPOTENCY_IN_PROGRESS, 'A request with this Idempotency-Key is still in progress'));
+      abort(
+        appError(AppErrorCodes.IDEMPOTENCY_IN_PROGRESS, 'A request with this Idempotency-Key is still in progress'),
+      );
     }
     return { kind: 'replay', status: row.status_code, body: row.response };
   }
 
-  async complete(claim: IdempotencyClaim, response: { readonly status: number; readonly body: unknown }): Promise<void> {
+  async complete(
+    claim: IdempotencyClaim,
+    response: { readonly status: number; readonly body: unknown },
+  ): Promise<void> {
     await this.client.query(
       `UPDATE ${this.table} SET status_code = $3, response = $4::jsonb WHERE tenant_id = $1 AND key = $2`,
-      [claim.tenantId, `${claim.actorId}:${claim.key}`, response.status, JSON.stringify(response.body ?? null, bigintReplacer)],
+      [
+        claim.tenantId,
+        `${claim.actorId}:${claim.key}`,
+        response.status,
+        JSON.stringify(response.body ?? null, bigintReplacer),
+      ],
     );
   }
 }

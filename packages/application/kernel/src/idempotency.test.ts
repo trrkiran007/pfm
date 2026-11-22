@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { idempotentWrite, type IdempotencyClaim, type IdempotencyDecision, type IdempotencyLedger } from './idempotency';
+import {
+  idempotentWrite,
+  type IdempotencyClaim,
+  type IdempotencyDecision,
+  type IdempotencyLedger,
+} from './idempotency';
 
 const TENANT = '0193a1c2-7b4e-7c1d-9f00-0000000000a1';
 const ACTOR = '0193a1c2-7b4e-7c1d-9f00-0000000000c1';

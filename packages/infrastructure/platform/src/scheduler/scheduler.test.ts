@@ -1,0 +1,139 @@
+import { FixedClock } from '@propsquare/shared-kernel';
+import { describe, expect, it } from 'vitest';
+import type { Tx } from '../db/tenant-context';
+import {
+  fanOutToTenants,
+  jobIdOf,
+  processScheduledJob,
+  SchedulerTicker,
+  slotStartOf,
+  type ScheduledJobDefinition,
+  type ScheduleQueue,
+  type ScheduledJobPayload,
+  type TenantDirectory,
+} from './scheduler';
+
+const T0 = new Date('2026-11-22T10:00:00.000Z');
+
+/** Queue fake that keeps the first job per job id, like BullMQ does while a job is retained. */
+function memoryQueue() {
+  const jobs = new Map<string, { name: string; payload: ScheduledJobPayload; attempts?: number }>();
+  const queue: ScheduleQueue = {
+    async add(name, payload, jobId, opts) {
+      if (!jobs.has(jobId)) jobs.set(jobId, { name, payload, ...(opts?.attempts ? { attempts: opts.attempts } : {}) });
+    },
+  };
+  return { queue, jobs };
+}
+
+const sweep: ScheduledJobDefinition = {
+  kind: 'system',
+  name: 'bookings.stale-hold-sweep',
+  everyMs: 60_000,
+  run: async () => undefined,
+};
+
+describe('ADR-0006 scheduler: slots and ticks on an injected clock', () => {
+  it('ADR-0006: Given an instant, When the slot is computed, Then it is the start of the interval containing it', () => {
+    expect(slotStartOf(new Date('2026-11-22T10:01:30.500Z'), 60_000).toISOString()).toBe('2026-11-22T10:01:00.000Z');
+    expect(slotStartOf(new Date('2026-11-22T10:01:00.000Z'), 60_000).toISOString()).toBe('2026-11-22T10:01:00.000Z');
+  });
+
+  it('ADR-0006: Given a simulated clock, When ticks run inside one slot, Then the job is enqueued once (jobId = name at slot)', async () => {
+    const clock = new FixedClock(T0);
+    const { queue, jobs } = memoryQueue();
+    const ticker = new SchedulerTicker({ clock, queue, definitions: [sweep] });
+    await ticker.tick();
+    clock.advanceMs(30_000);
+    await ticker.tick();
+    expect(jobs.size).toBe(1);
+    expect([...jobs.keys()]).toEqual([jobIdOf(sweep.name, T0)]);
+  });
+
+  it('ADR-0006: Given the clock moves into the next slot, When ticked, Then a new job is enqueued for that slot only', async () => {
+    const clock = new FixedClock(T0);
+    const { queue, jobs } = memoryQueue();
+    const ticker = new SchedulerTicker({ clock, queue, definitions: [sweep] });
+    await ticker.tick();
+    clock.advanceMs(60_000);
+    await ticker.tick();
+    expect(jobs.size).toBe(2);
+    expect(jobs.get(jobIdOf(sweep.name, new Date(T0.getTime() + 60_000)))?.payload.slot).toBe(
+      '2026-11-22T10:01:00.000Z',
+    );
+  });
+
+  it('ADR-0006: Given two definitions with one name, Then the scheduler refuses to start', () => {
+    const { queue } = memoryQueue();
+    expect(() => new SchedulerTicker({ clock: new FixedClock(T0), queue, definitions: [sweep, { ...sweep }] })).toThrow(
+      /duplicate scheduled job/,
+    );
+  });
+});
+
+describe('ADR-0006 cross-tenant scheduler jobs only enumerate and fan out', () => {
+  const directory: TenantDirectory = { activeTenantIds: async () => ['t-a', 't-b'] };
+  const reminders: ScheduledJobDefinition = {
+    kind: 'tenant',
+    name: 'communications.reminder-dispatch',
+    everyMs: 900_000,
+    run: async () => undefined,
+  };
+
+  it('ADR-0006: Given active tenants, When the parent job fans out, Then one child per tenant carries only the tenant id and slot', async () => {
+    const { queue, jobs } = memoryQueue();
+    const ids = await fanOutToTenants(reminders, { slot: T0 }, { directory, queue });
+    expect(ids).toHaveLength(2);
+    const children = [...jobs.values()];
+    expect(children.map((j) => j.payload.tenantId)).toEqual(['t-a', 't-b']);
+    expect(children.every((j) => j.name === reminders.name)).toBe(true);
+    expect(children[0]?.payload.slot).toBe(T0.toISOString());
+  });
+
+  it('ADR-0006: Given the same slot fanned out twice, Then children are not duplicated', async () => {
+    const { queue, jobs } = memoryQueue();
+    await fanOutToTenants(reminders, { slot: T0 }, { directory, queue });
+    await fanOutToTenants(reminders, { slot: T0 }, { directory, queue });
+    expect(jobs.size).toBe(2);
+  });
+
+  it('ADR-0006: Given a tenant job payload with a tenant id, When processed, Then the child runs in that tenant context only', async () => {
+    const seen: string[] = [];
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant',
+      name: reminders.name,
+      everyMs: 900_000,
+      run: async (ctx) => {
+        seen.push(ctx.tenantId);
+      },
+    };
+    const deps = {
+      definitions: [def],
+      clock: new FixedClock(T0),
+      queue: memoryQueue().queue,
+      directory,
+      withTenant: <T>(tenantId: string, fn: (tx: Tx) => Promise<T>) => fn({ tenantId } as unknown as Tx),
+    };
+    await processScheduledJob({ name: def.name, slot: T0.toISOString(), tenantId: 't-b' }, deps);
+    expect(seen).toEqual(['t-b']);
+  });
+
+  it('ADR-0006: Given a parent payload without a tenant, When processed, Then it only fans out and runs no tenant work', async () => {
+    let ran = false;
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant',
+      name: reminders.name,
+      everyMs: 900_000,
+      run: async () => {
+        ran = true;
+      },
+    };
+    const { queue, jobs } = memoryQueue();
+    await processScheduledJob(
+      { name: def.name, slot: T0.toISOString() },
+      { definitions: [def], clock: new FixedClock(T0), queue, directory, withTenant: (_id, fn) => fn({} as never) },
+    );
+    expect(ran).toBe(false);
+    expect(jobs.size).toBe(2);
+  });
+});

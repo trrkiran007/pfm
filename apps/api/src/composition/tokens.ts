@@ -1,3 +1,4 @@
+import type { NotificationPort } from '@propsquare/application-kernel';
 import type { AuditService } from '@propsquare/application-audit';
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
 import type { IdentityQueries } from '@propsquare/application-identity/public';
@@ -38,4 +39,6 @@ export interface AppServices {
   readonly residency: ResidencyService;
   readonly residencyQueries: ResidencyQueries;
   readonly registration: RegistrationService;
+  /** OQ-12 notification port; bound to the fake adapter until the I7 channels exist. */
+  readonly notifications: NotificationPort;
 }

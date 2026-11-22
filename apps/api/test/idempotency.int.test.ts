@@ -37,7 +37,11 @@ class ProbeWrites {
   private readonly clock = new SystemClock();
   constructor(private readonly pool: Pool) {}
 
-  record(actor: Actor, idem: BoundIdempotency, body: Record<string, unknown>): Promise<Result<IdempotentResponse<unknown>, DomainError>> {
+  record(
+    actor: Actor,
+    idem: BoundIdempotency,
+    body: Record<string, unknown>,
+  ): Promise<Result<IdempotentResponse<unknown>, DomainError>> {
     const tenantId = actor.activeTenantId as string;
     return abortable(async () =>
       ok(
@@ -119,7 +123,15 @@ beforeAll(async () => {
   app.use((req: Parameters<typeof setActor>[0], _res: unknown, next: () => void) => {
     const userId = req.header('x-test-user');
     const tenantId = req.header('x-test-tenant');
-    if (userId) setActor(req, { userId, sessionId: 's', isPlatformAdmin: false, activeTenantId: tenantId ?? null, activePropertyId: null, grants: [] });
+    if (userId)
+      setActor(req, {
+        userId,
+        sessionId: 's',
+        isPlatformAdmin: false,
+        activeTenantId: tenantId ?? null,
+        activePropertyId: null,
+        grants: [],
+      });
     next();
   });
   await app.init();
@@ -203,7 +215,9 @@ describe('ADR-0007 Idempotency-Key on a marked route (HTTP)', () => {
   it('ADR-0007 @concurrency: Given ten parallel requests with one key over HTTP, Then one effect is written and every response is the same', async () => {
     const key = 'http-parallel-000000005';
     const before = await recordedEvents(TENANT_A);
-    const responses = await Promise.all(Array.from({ length: 10 }, () => write(USER_1, TENANT_A, key, { name: 'zeta' })));
+    const responses = await Promise.all(
+      Array.from({ length: 10 }, () => write(USER_1, TENANT_A, key, { name: 'zeta' })),
+    );
     expect(responses.every((r) => r.status === 201)).toBe(true);
     expect((await recordedEvents(TENANT_A)) - before).toBe(1);
     for (const r of responses) expect(r.body).toEqual(responses[0]?.body);

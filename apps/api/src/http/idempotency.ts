@@ -10,7 +10,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import { requestFingerprint, validateIdempotencyKey } from '@propsquare/platform';
 import type { Request } from 'express';
-import { Observable } from 'rxjs';
+import type { Observable } from 'rxjs';
 import { ApiError } from './api-error';
 
 /**

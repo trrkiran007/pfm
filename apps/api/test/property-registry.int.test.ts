@@ -357,7 +357,7 @@ describe('ORG-06 plan limits', () => {
     }
   });
 
-  it('ORG-06: six parallel unit creates at a limit of three give exactly three successes', async () => {
+  it('@concurrency ORG-06: six parallel unit creates at a limit of three give exactly three successes', async () => {
     const t = await provisionTenant(h, w.platformToken, { name: 'Parallel Limit', plan: 'GROWTH' });
     await h.db.superPool.query(
       `UPDATE tenancy.plan SET limits = jsonb_set(limits, '{units}', '3') WHERE code = 'GROWTH'`,
@@ -482,7 +482,7 @@ describe('PRK-01 / PRK-02 / PRK-03 / PRK-05 / BR-PRK-01 spaces and manual allotm
     expect(again.error.code).toBe('SPACE_ALREADY_ALLOTTED');
   });
 
-  it('BR-PRK-01: two parallel allotments of one space: exactly one succeeds', async () => {
+  it('@concurrency BR-PRK-01: two parallel allotments of one space: exactly one succeeds', async () => {
     const other = await createProperty(h, tok(), 'Double Allot');
     await setupLevels(other, tok());
     const tower = await node(other, tok(), { name: 'D' });

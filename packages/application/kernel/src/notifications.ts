@@ -41,6 +41,7 @@ export interface NotificationPort {
 
 /** BR-COM-02 shape: one delivery per (event, recipient, channel). */
 export function notificationDedupeKey(request: NotificationRequest): string {
-  const recipient = 'userId' in request.recipient ? `user:${request.recipient.userId}` : `member:${request.recipient.memberId}`;
+  const recipient =
+    'userId' in request.recipient ? `user:${request.recipient.userId}` : `member:${request.recipient.memberId}`;
   return [request.idempotencyKey, recipient, request.channel ?? DEFAULT_NOTIFICATION_CHANNEL].join('|');
 }

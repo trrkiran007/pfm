@@ -24,6 +24,7 @@ import {
 import { FakeUploadSigner, PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
 import {
   createPool,
+  FakeNotificationPort,
   InMemoryRateLimiter,
   SystemClock,
   UuidV7Generator,
@@ -32,6 +33,7 @@ import {
   type Pool,
   type RateLimiter,
 } from '@propsquare/platform';
+import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Clock } from '@propsquare/shared-kernel';
 import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
 import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
@@ -61,6 +63,8 @@ export interface BuildOptions {
   readonly pool?: Pool;
   /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
   readonly rateLimiter?: RateLimiter;
+  /** OQ-12: tests may inject a recording notification port; production binds the fake until I7. */
+  readonly notifications?: NotificationPort;
 }
 
 export interface Built {
@@ -85,6 +89,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     createPool({ connectionString: env.DATABASE_URL, max: env.DATABASE_POOL_MAX, applicationName: 'propsquare-api' });
   const ids = new UuidV7Generator();
   const clock = opts.clock ?? new SystemClock();
+  // OQ-12: the notification port is bound here; the fake records deliveries until the I7 channels exist.
+  const notifications = opts.notifications ?? new FakeNotificationPort(ids);
   const kek = parseKek(secret(env, 'AUDIT_KEK', env.AUDIT_KEK, DEV_KEK));
   const auditDeps = { kek, ids, clock };
 
@@ -248,6 +254,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       residency,
       residencyQueries,
       registration,
+      notifications,
     },
     pool,
     otpSender,

@@ -1323,7 +1323,9 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       // ADR-0007: idempotent writes can answer a missing key (400), a reused key (422) and an in-progress key (409).
       ...(r.idempotent ? [400, 409, 422] : []),
     ]);
-    const idempotencyHeader = r.idempotent ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema } : {};
+    const idempotencyHeader: z.ZodRawShape = r.idempotent
+      ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema }
+      : {};
     const responses: Record<string, unknown> = {
       [r.status ?? 200]:
         r.operationId === 'exportAuditLog' || r.responseType === 'text/csv'
