@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## Unreleased — I3 Amenities & Free Bookings, slices 1–5 (catalogue, availability, quotes, booking core, lifecycle, notifications and scheduler)
+## Unreleased — I3 Amenities & Free Bookings, slices 1–6 (catalogue, availability, quotes, booking core, lifecycle, notifications and scheduler, web screens)
 
 ### Added
 - Bookings context (`bookings` schema, ADR-0002): amenity catalogue with status active, under maintenance and
@@ -86,10 +86,28 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Tenant job ids use `#` before the tenant id. BullMQ rejects a custom job id with three colons, so the parent job's
   fan-out failed for every tenant (ADR-0006). No tenant job had run before this fix.
 
+### Added (slice 6: amenity photos and web screens)
+- Amenity photos (AMN-01, API-07): `POST .../amenities/{amenityId}/photos/upload-url` issues a signed upload with a
+  UUID-only object key (PNG, JPEG or WebP, up to 5 MB, amenity:update); `POST .../photos/{photoId}/confirm` checks the
+  stored object (type and size, HEAD) before attaching it, is idempotent per photo and audits the change;
+  `PUT .../amenities/{amenityId}/photos` reorders or removes attached photos; `GET .../photos/{photoId}/download-url`
+  returns a short-lived signed link (consumers see photos of bookable amenities only). No migration: photos are
+  ids on the amenity. OpenAPI regenerated.
+- Web (Next.js, public API only, strings in `messages/en.json`): staff amenity list and create, amenity detail
+  (details, weekly hours, blackouts, maintenance closure with Idempotency-Key, price rules, cancellation policy,
+  photos), booking settings, booking list by day with filters, booking detail with approve, reject, cancel,
+  check-in, complete and no-show as the state allows; consumer amenity browse, day availability, server quote with
+  terms acceptance, booking with a fresh Idempotency-Key per submit attempt, and my bookings with the refund the
+  server calculates on cancel. Navigation appears only for enabled modules and matching roles.
+- Web unit tests (Vitest, `pnpm test`): money from integer paise, error-code mapping, idempotency-key attempts,
+  property-timezone conversion (BR-MNY-01, ADR-0007).
+
 ### Not yet in this release
 - Real notification channels, templates and preferences (BKG-10 delivery through the fake port): I7.
 - Refund settlement as credit or payment, and the no-show refund (BR-BKG-09): I6.
-- Amenity photo upload links (AMN-01): the signed-upload pattern of tenancy is not wired yet; photos are stored as ids.
+- Local photo storage needs an S3-compatible endpoint; without one the API signs uploads with the fake signer and
+  the browser cannot POST to it.
+- Playwright journeys for the web screens (E2E): not in this slice.
 
 ## v0.1.0-i2 — I2 Property Registry, Parking & Residency (2026-11-22)
 
