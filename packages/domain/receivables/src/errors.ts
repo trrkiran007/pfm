@@ -9,7 +9,7 @@ export const ReceivablesErrorCodes = {
   ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',
   /** ADM-04 / OQ-68: prefix or next number is locked after first use. */
   NUMBER_SERIES_IN_USE: 'NUMBER_SERIES_IN_USE',
-  /** BR-MNY-05: the 6-digit sequence of one series and year is used up. Proposed OQ-81; never reached in practice. */
+  /** BR-MNY-05 / OQ-82: the 6-digit sequence of one series and year is used up. Only the sequence answers this code. */
   NUMBER_SERIES_EXHAUSTED: 'NUMBER_SERIES_EXHAUSTED',
   /** BR-MNY-05 / ADR-0007: no collecting entity is in force on the issue date (posting refuses). */
   NO_COLLECTING_ENTITY: 'NO_COLLECTING_ENTITY',

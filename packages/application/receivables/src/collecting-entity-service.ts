@@ -263,11 +263,11 @@ export class CollectingEntityService {
     const invoice = checked.invoicePrefix ?? firstFreeDefaultPrefix('invoice', taken);
     const opening = checked.openingPrefix ?? firstFreeDefaultPrefix('opening', taken);
     if (invoice === null || opening === null)
+      // OQ-82 keeps NUMBER_SERIES_EXHAUSTED for the sequence: no free default is a conflict on the prefix (OQ-83).
       return err(
-        domainError(
-          ReceivablesErrorCodes.NUMBER_SERIES_EXHAUSTED,
-          'No default prefix is free for this registration and year',
-        ),
+        domainError(AppErrorCodes.CONFLICT, 'No default prefix is free for this registration and year; enter one', [
+          { field: PREFIX_CONSTRAINT_FIELD },
+        ]),
       );
     return ok({
       invoice,
