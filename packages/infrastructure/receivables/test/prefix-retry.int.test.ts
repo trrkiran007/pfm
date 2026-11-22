@@ -20,6 +20,19 @@ afterAll(async () => {
 const AT = '2026-11-22T15:00:00';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** Waits until the create is really blocked on the other writer's row, however loaded the machine is. */
+async function untilBlocked(): Promise<void> {
+  for (let i = 0; i < 1000; i++) {
+    const { rows } = await db.superPool.query(
+      `SELECT 1 FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%number_series%'`,
+    );
+    if (rows.length > 0) return;
+    await sleep(20);
+  }
+  throw new Error('the create never waited on the other writer');
+}
+
 function countingWorld(): { w: TestWorld; attempts: () => number } {
   const vault = new ReceivablesBankVault(RECEIVABLES_KEY);
   let seals = 0;
@@ -74,7 +87,7 @@ describe('OQ-83 the retry of a default prefix', () => {
     const tax = registration();
     const commit = await writerHolding(w, tax, 'opening', 'TYP');
     const pending = w.create(w.property(), { taxRegistration: tax, openingPrefix: 'TYP' });
-    await sleep(300);
+    await untilBlocked();
     await commit();
     const r = await pending;
     expect(!r.ok && r.error.code).toBe('CONFLICT');
@@ -87,7 +100,7 @@ describe('OQ-83 the retry of a default prefix', () => {
     const commit = await writerHolding(w, tax, 'invoice', 'INV');
     const p = w.property();
     const pending = w.create(p, { taxRegistration: tax, openingPrefix: 'TYP' });
-    await sleep(300);
+    await untilBlocked();
     await commit();
     value(await pending);
     expect(attempts()).toBe(2);
