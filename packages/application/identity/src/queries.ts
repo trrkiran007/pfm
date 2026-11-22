@@ -4,9 +4,7 @@ import { personSubjectOf } from './access-service';
 import type { IdentityDeps } from './ports';
 import type { IdentityQueries, UserProfile } from './public';
 
-export function createIdentityQueries(
-  d: Pick<IdentityDeps, 'uow' | 'tokens' | 'clock' | 'hasher'>,
-): IdentityQueries & {
+export function createIdentityQueries(d: Pick<IdentityDeps, 'uow' | 'tokens' | 'clock' | 'hasher'>): IdentityQueries & {
   profile(userId: string): Promise<UserProfile | null>;
 } {
   return {

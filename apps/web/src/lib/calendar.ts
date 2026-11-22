@@ -9,7 +9,10 @@ export function weekDays(start: string): string[] {
  * Items keyed by their start day in the property timezone (a calendar column), each column in start-time order.
  * Columns come out in day order.
  */
-export function groupByLocalDay<T extends { readonly startsAt: string }>(items: readonly T[], timeZone: string): Map<string, T[]> {
+export function groupByLocalDay<T extends { readonly startsAt: string }>(
+  items: readonly T[],
+  timeZone: string,
+): Map<string, T[]> {
   const sorted = [...items].sort((a, b) => Date.parse(a.startsAt) - Date.parse(b.startsAt));
   const out = new Map<string, T[]>();
   for (const item of sorted) {

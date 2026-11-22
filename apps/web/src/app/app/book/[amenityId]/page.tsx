@@ -52,9 +52,9 @@ export default function BookAmenityPage() {
 
   useEffect(() => {
     if (!propertyId) return;
-    void api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}', { params: { path: { propertyId, amenityId } } }).then(
-      ({ data, error: err }) => (data ? setDetail(data) : setError(apiMessage(err))),
-    );
+    void api
+      .GET('/api/v1/properties/{propertyId}/amenities/{amenityId}', { params: { path: { propertyId, amenityId } } })
+      .then(({ data, error: err }) => (data ? setDetail(data) : setError(apiMessage(err))));
     void api.GET('/api/v1/me/units', {}).then(({ data }) => {
       const mine = (data?.items ?? []).filter((u) => u.propertyId === propertyId);
       setUnits(mine);
@@ -94,7 +94,10 @@ export default function BookAmenityPage() {
 
   /** BKG-01: a booking is one day's consecutive slots. A click on another day starts a new selection. */
   function pick(day: string, slot: Slot) {
-    const daySlots: SelectableSlot[] = (slotsByDay.get(day) ?? []).map((x) => ({ startsAt: x.startsAt, free: x.state === 'free' }));
+    const daySlots: SelectableSlot[] = (slotsByDay.get(day) ?? []).map((x) => ({
+      startsAt: x.startsAt,
+      free: x.state === 'free',
+    }));
     const base = selectedDay === day ? selected : [];
     const next = toggleConsecutive(daySlots, base, slot.startsAt);
     setSelected(next);
@@ -164,35 +167,79 @@ export default function BookAmenityPage() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="/app/book" className="text-sm underline">{t('book.back')}</Link>
+        <Link href="/app/book" className="text-sm underline">
+          {t('book.back')}
+        </Link>
         <h1 className="text-2xl font-semibold">{amenity.name}</h1>
       </div>
       {error && <Notice kind="error">{error}</Notice>}
       {booked && (
         <Notice kind="info">
           {t('book.booked', { status: t(`booking.status.${booked.status}`) })}{' '}
-          <Link href="/app/my-bookings" className="underline">{t('book.viewMine')}</Link>
+          <Link href="/app/my-bookings" className="underline">
+            {t('book.viewMine')}
+          </Link>
         </Notice>
       )}
       {!bookable && <Notice kind="info">{t('book.notBookable')}</Notice>}
 
       <Card title={t('book.pickSlots')}>
         <div className="mb-3 grid gap-3 sm:grid-cols-3">
-          <Field label={t('book.day')} type="date" value={currentDay} onChange={(e) => { setDay(e.target.value); changed(); setSelected([]); setSelectedDay(null); }} />
+          <Field
+            label={t('book.day')}
+            type="date"
+            value={currentDay}
+            onChange={(e) => {
+              setDay(e.target.value);
+              changed();
+              setSelected([]);
+              setSelectedDay(null);
+            }}
+          />
           {amenity.mode === 'shared' && (
-            <Field label={t('book.headCount')} type="number" min={1} max={maxHeads} value={headCount} onChange={(e) => { setHeadCount(Math.min(maxHeads, Math.max(1, Number(e.target.value) || 1))); changed(); }} />
+            <Field
+              label={t('book.headCount')}
+              type="number"
+              min={1}
+              max={maxHeads}
+              value={headCount}
+              onChange={(e) => {
+                setHeadCount(Math.min(maxHeads, Math.max(1, Number(e.target.value) || 1)));
+                changed();
+              }}
+            />
           )}
           {units && units.length > 1 && (
-            <Select label={t('book.unit')} value={unitId} onChange={(e) => { setUnitId(e.target.value); changed(); }}>
+            <Select
+              label={t('book.unit')}
+              value={unitId}
+              onChange={(e) => {
+                setUnitId(e.target.value);
+                changed();
+              }}
+            >
               {units.map((u) => (
-                <option key={u.unitId} value={u.unitId}>{u.unitCode ?? u.unitId}</option>
+                <option key={u.unitId} value={u.unitId}>
+                  {u.unitCode ?? u.unitId}
+                </option>
               ))}
             </Select>
           )}
         </div>
         <div role="group" aria-label={t('book.view')} className="mb-3 flex gap-2">
           {(['day', 'week'] as const).map((v) => (
-            <Button key={v} type="button" variant={view === v ? 'primary' : 'secondary'} aria-pressed={view === v} onClick={() => { setView(v); changed(); setSelected([]); setSelectedDay(null); }}>
+            <Button
+              key={v}
+              type="button"
+              variant={view === v ? 'primary' : 'secondary'}
+              aria-pressed={view === v}
+              onClick={() => {
+                setView(v);
+                changed();
+                setSelected([]);
+                setSelectedDay(null);
+              }}
+            >
               {t(`book.view.${v}`)}
             </Button>
           ))}
@@ -256,11 +303,18 @@ export default function BookAmenityPage() {
           <QuoteSummary quote={quote} />
           <form onSubmit={book} className="mt-4 flex flex-col gap-3">
             <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-1" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={accepted}
+                onChange={(e) => setAccepted(e.target.checked)}
+              />
               <span>{t('book.acceptTerms')}</span>
             </label>
             <div>
-              <Button type="submit" disabled={busy || !accepted || quote.requiresPayment}>{t('book.submit')}</Button>
+              <Button type="submit" disabled={busy || !accepted || quote.requiresPayment}>
+                {t('book.submit')}
+              </Button>
             </div>
           </form>
         </Card>

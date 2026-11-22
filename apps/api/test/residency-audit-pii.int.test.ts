@@ -18,7 +18,10 @@ beforeAll(async () => {
   h = await startHarness();
   w = await buildWorld(h);
   // The API's audit KEK in development and test (composition/build.ts DEV_KEK).
-  reader = new PgAuditReader(h.built.pool, Buffer.alloc(32, 7), { ids: new UuidV7Generator(), clock: new SystemClock() });
+  reader = new PgAuditReader(h.built.pool, Buffer.alloc(32, 7), {
+    ids: new UuidV7Generator(),
+    clock: new SystemClock(),
+  });
 }, 240_000);
 afterAll(async () => {
   h?.clock.reset();
@@ -40,7 +43,9 @@ async function auditRow(action: string, entityId: string): Promise<{ pii_subject
 }
 
 async function readBack(action: string, entityId: string): Promise<Record<string, unknown> | undefined> {
-  const page = await reader.search(w.alpha.tenantId, w.alpha.admin.userId, { action, entityId } as never, { limit: 50 });
+  const page = await reader.search(w.alpha.tenantId, w.alpha.admin.userId, { action, entityId } as never, {
+    limit: 50,
+  });
   const row = (page as unknown as { items: Array<{ entityId?: string; after?: Record<string, unknown> }> }).items?.find(
     (i) => i.entityId === entityId,
   );
@@ -60,10 +65,7 @@ describe('M5 / ADR-0014 addendum A: residency audit PII is keyed to the person, 
   it('M5 / ADR-0014: an unlinked member is keyed to a person subject (not the member id); erasing it reads the PII back as [erased]', async () => {
     const pid = await createProperty(h, admin(), 'PII Member');
     const name = `Subject Probe ${counter}`;
-    const m = await expectStatus(
-      await h.post(`/properties/${pid}/members`, admin(), { name, mobile: mobile() }),
-      201,
-    );
+    const m = await expectStatus(await h.post(`/properties/${pid}/members`, admin(), { name, mobile: mobile() }), 201);
     const row = await auditRow('residency.member.created', m.id);
     expect(row.pii_subject_id).toBeTruthy();
     expect(row.pii_subject_id).not.toBe(m.id);

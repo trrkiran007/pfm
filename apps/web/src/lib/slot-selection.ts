@@ -13,7 +13,11 @@ export interface SelectableSlot {
  * - a taken slot is never selected;
  * - a selected slot is released together with the slots after it, so the run stays consecutive.
  */
-export function toggleConsecutive(slots: readonly SelectableSlot[], selected: readonly string[], startsAt: string): string[] {
+export function toggleConsecutive(
+  slots: readonly SelectableSlot[],
+  selected: readonly string[],
+  startsAt: string,
+): string[] {
   const index = slots.findIndex((s) => s.startsAt === startsAt);
   if (index < 0) return [...selected];
   const chosen = selected

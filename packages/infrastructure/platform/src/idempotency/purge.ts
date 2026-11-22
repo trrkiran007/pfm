@@ -17,7 +17,10 @@ export interface PurgeIdempotencyKeysOptions {
  * m2: deletes one batch of expired idempotency keys inside the caller's transaction. Runs under the tenant's RLS
  * context, so it only ever deletes that tenant's rows. Returns the number deleted; a full batch means more may remain.
  */
-export async function purgeExpiredIdempotencyKeys(client: PoolClient, opts: PurgeIdempotencyKeysOptions): Promise<number> {
+export async function purgeExpiredIdempotencyKeys(
+  client: PoolClient,
+  opts: PurgeIdempotencyKeysOptions,
+): Promise<number> {
   if (!Number.isInteger(opts.batchSize) || opts.batchSize < 1) throw new Error('batchSize must be a positive integer');
   const table = `${quoteSchema(opts.schema)}.idempotency_key`;
   const result = await client.query(

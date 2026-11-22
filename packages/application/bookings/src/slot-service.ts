@@ -15,7 +15,7 @@ import {
   type Slot,
   type SlotView,
   type WeeklyWindow,
-} from "@propsquare/domain-bookings";
+} from '@propsquare/domain-bookings';
 import {
   domainError,
   err,
@@ -66,11 +66,20 @@ export class SlotService {
     range: { readonly from: LocalDate; readonly to: LocalDate },
     meta: RequestMeta,
   ): R<AvailabilityView> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:read', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:read',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     if (range.to < range.from) return err(rangeError('to must not be before from'));
     const days = listDays(range.from, range.to);
-    if (days.length > MAX_AVAILABILITY_DAYS) return err(rangeError(`at most ${MAX_AVAILABILITY_DAYS} days per request`));
+    if (days.length > MAX_AVAILABILITY_DAYS)
+      return err(rangeError(`at most ${MAX_AVAILABILITY_DAYS} days per request`));
     return this.snapshot(e.value, propertyId, actor, amenityId, meta, async (tx, ctx) => {
       const grid = slotGrid(days, ctx.windows, ctx.amenity.slotMinutes, ctx.amenity.bufferMinutes, e.value.timezone);
       const bookings = await bookingsAcross(tx, amenityId, grid);
@@ -100,12 +109,21 @@ export class SlotService {
    * breakdown is the domain quote; its termsHash is the SHA-256 of its canonical terms.
    */
   async quote(actor: Actor, propertyId: string, req: QuoteRequest, meta: RequestMeta): R<QuoteView> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:read', meta, { type: 'amenity', id: req.amenityId }, 'booking');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:read',
+      meta,
+      { type: 'amenity', id: req.amenityId },
+      'booking',
+    );
     if (!e.ok) return e;
     if (req.startsAt.length === 0) return err(rangeError('select at least one slot'));
     const days = [...new Set(req.startsAt.map((s) => localDateInZone(s, e.value.timezone)))];
     return this.snapshot(e.value, propertyId, actor, req.amenityId, meta, async (tx, ctx) => {
-      if (ctx.amenity.status !== 'active') return err(unavailable(ctx.amenity.status === 'hidden' ? 'not_bookable' : 'maintenance'));
+      if (ctx.amenity.status !== 'active')
+        return err(unavailable(ctx.amenity.status === 'hidden' ? 'not_bookable' : 'maintenance'));
       const grid = slotGrid(days, ctx.windows, ctx.amenity.slotMinutes, ctx.amenity.bufferMinutes, e.value.timezone);
       const picked = selectSlots(grid, req.startsAt);
       if (!picked.ok) return picked;

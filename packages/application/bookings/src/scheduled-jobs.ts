@@ -45,7 +45,11 @@ export class BookingScheduledJobs {
       let sent = 0;
       let voided = 0;
       for (const r of due) {
-        const disposition = reminderDisposition({ dueAt: r.dueAt, sentAt: null, cancelledAt: null }, r.bookingStatus, now);
+        const disposition = reminderDisposition(
+          { dueAt: r.dueAt, sentAt: null, cancelledAt: null },
+          r.bookingStatus,
+          now,
+        );
         if (disposition === 'send') {
           await tx.reminders.markSent(r.id, now);
           await tx.outbox.append({

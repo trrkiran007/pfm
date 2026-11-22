@@ -1,4 +1,12 @@
-import { addDays, domainError, err, localDateInZone, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import {
+  addDays,
+  domainError,
+  err,
+  localDateInZone,
+  ok,
+  type DomainError,
+  type Result,
+} from '@propsquare/shared-kernel';
 import type { BookingLimits } from './amenity';
 import { BookingErrorCodes } from './errors';
 import { isoWeekday, zonedInstant } from './time';
@@ -54,7 +62,11 @@ export function checkBookingLimits(input: {
 }): Result<true, DomainError> {
   const { limits, usage } = input;
   const reached = (what: string) =>
-    err(domainError(BookingErrorCodes.BOOKING_LIMIT_REACHED, `This booking would exceed the ${what} limit`, [{ limit: what }]));
+    err(
+      domainError(BookingErrorCodes.BOOKING_LIMIT_REACHED, `This booking would exceed the ${what} limit`, [
+        { limit: what },
+      ]),
+    );
 
   if (input.unitId !== null && limits.maxActivePerUnit !== null && usage.unitActive + 1 > limits.maxActivePerUnit) {
     return reached('active bookings per unit');

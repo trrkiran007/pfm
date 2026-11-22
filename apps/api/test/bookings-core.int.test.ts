@@ -22,7 +22,8 @@ const NEXT_MONDAY = (() => {
   while (d.getUTCDay() !== 1) d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
 })();
-const dayOffset = (n: number) => new Date(new Date(`${NEXT_MONDAY}T00:00:00Z`).getTime() + n * 86_400_000).toISOString().slice(0, 10);
+const dayOffset = (n: number) =>
+  new Date(new Date(`${NEXT_MONDAY}T00:00:00Z`).getTime() + n * 86_400_000).toISOString().slice(0, 10);
 /** Each test takes a fresh day, so bookings of one test never collide with another's. */
 let nextDay = 0;
 const freshDay = () => dayOffset(nextDay++);
@@ -50,7 +51,13 @@ const book = (token: string, propertyId: string, body: object, key: string = ran
   h.req('post', `/properties/${propertyId}/bookings`, { token, body, headers: { 'Idempotency-Key': key } });
 
 /** The terms hash of a quote, as the consumer sees it before accepting. */
-async function termsFor(token: string, propertyId: string, amenityId: string, startsAt: string[], headCount = 1): Promise<string> {
+async function termsFor(
+  token: string,
+  propertyId: string,
+  amenityId: string,
+  startsAt: string[],
+  headCount = 1,
+): Promise<string> {
   const r = await h.post(`/properties/${propertyId}/bookings/quote`, token, { amenityId, startsAt, headCount });
   expect(r.status, JSON.stringify(r.body)).toBe(200);
   return r.body.termsHash as string;
@@ -78,7 +85,9 @@ beforeAll(async () => {
 
   // Catalogue (Green Meadows): exclusive free court, shared pool, approval room, paid room, shared lounge with a
   // per-unit cap, shared gym with a weekly hour cap, and a room under maintenance.
-  const make = async (name: string, body: object) => (await expectStatus(await h.post(`/properties/${p1}/amenities`, tok, { name, category: 'Test', ...body }), 201)).id as string;
+  const make = async (name: string, body: object) =>
+    (await expectStatus(await h.post(`/properties/${p1}/amenities`, tok, { name, category: 'Test', ...body }), 201))
+      .id as string;
   amenities = {
     court: await make('Court', { mode: 'exclusive', limits: ADVANCE }),
     pool: await make('Pool', { mode: 'shared', capacity: 20, limits: ADVANCE }),
@@ -89,10 +98,16 @@ beforeAll(async () => {
     closed: await make('Closed Room', { mode: 'exclusive', status: 'under_maintenance', limits: ADVANCE }),
   };
   for (const id of Object.values(amenities)) {
-    await expectStatus(await putAmenityWrite(h, `/properties/${p1}/amenities/${id}/schedule`, tok, { windows: ALL_DAYS }), 200);
+    await expectStatus(
+      await putAmenityWrite(h, `/properties/${p1}/amenities/${id}/schedule`, tok, { windows: ALL_DAYS }),
+      200,
+    );
   }
   await expectStatus(
-    await putAmenityWrite(h, `/properties/${p1}/amenities/${amenities.paid}/price-rules`, tok, { basis: 'per_slot', standard: '50000' }),
+    await putAmenityWrite(h, `/properties/${p1}/amenities/${amenities.paid}/price-rules`, tok, {
+      basis: 'per_slot',
+      standard: '50000',
+    }),
     200,
   );
 
@@ -101,11 +116,23 @@ beforeAll(async () => {
   await setLevels(h, p1, tok);
   await node(h, p1, tok, { name: 'Tower A' });
   await unitType(h, p1, tok, 'Flat', 'flat');
-  const csv = ['code,unitType,structurePath,area,areaUom,bedrooms,status', 'A-001,Flat,Tower A,,,,occupied', 'A-002,Flat,Tower A,,,,occupied', 'A-003,Flat,Tower A,,,,occupied', 'A-004,Flat,Tower A,,,,occupied'].join('\r\n') + '\r\n';
+  const csv =
+    [
+      'code,unitType,structurePath,area,areaUom,bedrooms,status',
+      'A-001,Flat,Tower A,,,,occupied',
+      'A-002,Flat,Tower A,,,,occupied',
+      'A-003,Flat,Tower A,,,,occupied',
+      'A-004,Flat,Tower A,,,,occupied',
+    ].join('\r\n') + '\r\n';
   expect((await csvPost(h, `/properties/${p1}/units/import`, tok, csv)).status).toBe(200);
   const unitIds: Record<string, string> = {};
   for (const u of await allItems(h, `/properties/${p1}/units`, tok)) unitIds[u.code] = u.id;
-  units = { 'A-001': unitIds['A-001']!, 'A-002': unitIds['A-002']!, 'A-003': unitIds['A-003']!, 'A-004': unitIds['A-004']! };
+  units = {
+    'A-001': unitIds['A-001']!,
+    'A-002': unitIds['A-002']!,
+    'A-003': unitIds['A-003']!,
+    'A-004': unitIds['A-004']!,
+  };
 
   const member = async (name: string, mobile: string | null) =>
     (await expectStatus(await h.post(`/properties/${p1}/members`, tok, { name, mobile }), 201)).id as string;
@@ -116,21 +143,33 @@ beforeAll(async () => {
     lounge: await member('Member Lounge', '+919800000501'),
   };
   const occupy = (unit: keyof typeof units, memberId: string) =>
-    h.post(`/properties/${p1}/units/${units[unit]}/occupancies`, tok, { memberId, type: 'owner', startDate: '2026-01-01', isPrimary: true });
+    h.post(`/properties/${p1}/units/${units[unit]}/occupancies`, tok, {
+      memberId,
+      type: 'owner',
+      startDate: '2026-01-01',
+      isPrimary: true,
+    });
   expect((await occupy('A-001', members.one)).status).toBe(201);
   expect((await occupy('A-002', members.lounge)).status).toBe(201);
   expect((await occupy('A-004', members.suspended)).status).toBe(201);
   // MEM-09: invited -> active -> suspended. Only active members may book (AMN-05).
   const setStatus = async (memberId: string, status: string) => {
     const current = await h.get(`/properties/${p1}/members/${memberId}`, tok);
-    const changed = await h.post(`/properties/${p1}/members/${memberId}/status`, tok, { status, version: current.body.version });
+    const changed = await h.post(`/properties/${p1}/members/${memberId}/status`, tok, {
+      status,
+      version: current.body.version,
+    });
     expect(changed.status, JSON.stringify(changed.body)).toBe(200);
   };
   for (const id of [members.one, members.lounge, members.suspended]) await setStatus(id, 'active');
   await setStatus(members.suspended, 'suspended');
 
   // The consumer: a resident invited through the outbox (IAM-04), with an owner occupancy of A-003.
-  const csvConsumer = ['name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary', `Consumer Resident,${CONSUMER_MOBILE},,en,,A-003,owner,2026-01-01,,yes`].join('\r\n') + '\r\n';
+  const csvConsumer =
+    [
+      'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary',
+      `Consumer Resident,${CONSUMER_MOBILE},,en,,A-003,owner,2026-01-01,,yes`,
+    ].join('\r\n') + '\r\n';
   expect((await csvPost(h, `/properties/${p1}/members/import?invite=true`, tok, csvConsumer)).status).toBe(200);
   expect(await drainMemberInvitations(h)).toBe(1);
   const accepted = await acceptInviteRaw(h, CONSUMER_MOBILE, { displayName: 'Consumer Resident' });
@@ -151,7 +190,11 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
   it('BKG-03: a free booking of an auto-confirm amenity is confirmed at once and returns the booking (201)', async () => {
     const day = freshDay();
     const starts = [at(day, '09:00')];
-    const res = await book(a.frontDesk.accessToken, a.p1, { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, starts)), memberId: members.one, unitId: units['A-001'] });
+    const res = await book(a.frontDesk.accessToken, a.p1, {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, starts)),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body).toMatchObject({
       propertyId: a.p1,
@@ -172,14 +215,22 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('BKG-03: a free booking of a staff-approval amenity waits as pending_approval', async () => {
     const day = freshDay();
-    const res = await book(a.frontDesk.accessToken, a.p1, { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.approval, [at(day, '10:00')])), memberId: members.one, unitId: units['A-001'] });
+    const res = await book(a.frontDesk.accessToken, a.p1, {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.approval, [at(day, '10:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.status).toBe('pending_approval');
   });
 
   it('BKG-06: staff book on behalf of a member and the row records the member and the staff creator', async () => {
     const day = freshDay();
-    const res = await book(a.pm.accessToken, a.p1, { ...(await bodyFor(a.pm.accessToken, a.p1, amenities.court, [at(day, '11:00')])), memberId: members.one, unitId: units['A-001'] });
+    const res = await book(a.pm.accessToken, a.p1, {
+      ...(await bodyFor(a.pm.accessToken, a.p1, amenities.court, [at(day, '11:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(res.status).toBe(201);
     const row = await h.db.superPool.query(
       `SELECT member_id, created_by_kind, terms_snapshot->>'termsHash' AS hash, status FROM bookings.booking WHERE id = $1`,
@@ -192,39 +243,75 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('BR-BKG-08: the booking keeps the amenity snapshot taken at creation', async () => {
     const day = freshDay();
-    const res = await book(a.frontDesk.accessToken, a.p1, { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '12:00')])), memberId: members.one, unitId: units['A-001'] });
-    const row = await h.db.superPool.query(`SELECT terms_snapshot->'amenity' AS amenity FROM bookings.booking WHERE id = $1`, [res.body.id]);
-    expect(row.rows[0].amenity).toEqual({ mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'auto_confirm' });
+    const res = await book(a.frontDesk.accessToken, a.p1, {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '12:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
+    const row = await h.db.superPool.query(
+      `SELECT terms_snapshot->'amenity' AS amenity FROM bookings.booking WHERE id = $1`,
+      [res.body.id],
+    );
+    expect(row.rows[0].amenity).toEqual({
+      mode: 'exclusive',
+      slotMinutes: 60,
+      bufferMinutes: 0,
+      approvalMode: 'auto_confirm',
+    });
   });
 
   it('AMN-04 / OQ-40: a charged quote quotes but is refused with 422 PAID_BOOKING_NOT_AVAILABLE', async () => {
     const day = freshDay();
     const start = [at(day, '09:00')];
-    const quote = await h.post(`/properties/${a.p1}/bookings/quote`, a.frontDesk.accessToken, { amenityId: amenities.paid, startsAt: start });
+    const quote = await h.post(`/properties/${a.p1}/bookings/quote`, a.frontDesk.accessToken, {
+      amenityId: amenities.paid,
+      startsAt: start,
+    });
     expect(quote.status).toBe(200);
     expect(quote.body.total).toBe('50000');
-    const res = await book(a.frontDesk.accessToken, a.p1, { amenityId: amenities.paid, startsAt: start, memberId: members.one, unitId: units['A-001'], acceptedTermsHash: quote.body.termsHash });
+    const res = await book(a.frontDesk.accessToken, a.p1, {
+      amenityId: amenities.paid,
+      startsAt: start,
+      memberId: members.one,
+      unitId: units['A-001'],
+      acceptedTermsHash: quote.body.termsHash,
+    });
     expect(res.status).toBe(422);
     expect(err(res)).toBe('PAID_BOOKING_NOT_AVAILABLE');
   });
 
   it('BKG-02: creation without an accepted terms hash is 400 TERMS_NOT_ACCEPTED', async () => {
     const day = freshDay();
-    const res = await book(a.frontDesk.accessToken, a.p1, { amenityId: amenities.court, startsAt: [at(day, '09:00')], memberId: members.one, unitId: units['A-001'] });
+    const res = await book(a.frontDesk.accessToken, a.p1, {
+      amenityId: amenities.court,
+      startsAt: [at(day, '09:00')],
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(res.status).toBe(400);
     expect(err(res)).toBe('TERMS_NOT_ACCEPTED');
   });
 
   it('BKG-02: a terms hash that no longer matches the quote is 409 TERMS_CHANGED', async () => {
     const day = freshDay();
-    const res = await book(a.frontDesk.accessToken, a.p1, { amenityId: amenities.court, startsAt: [at(day, '09:00')], acceptedTermsHash: 'f'.repeat(64), memberId: members.one, unitId: units['A-001'] });
+    const res = await book(a.frontDesk.accessToken, a.p1, {
+      amenityId: amenities.court,
+      startsAt: [at(day, '09:00')],
+      acceptedTermsHash: 'f'.repeat(64),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(res.status).toBe(409);
     expect(err(res)).toBe('TERMS_CHANGED');
   });
 
   it('BR-BKG-01: a second booking of a taken exclusive slot is 409 BOOKING_SLOT_TAKEN', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     expect((await book(a.frontDesk.accessToken, a.p1, body)).status).toBe(201);
     const second = await book(a.frontDesk.accessToken, a.p1, body);
     expect(second.status).toBe(409);
@@ -234,7 +321,13 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
   it('BR-BKG-07: a slot in the past is 422 OUTSIDE_BOOKING_WINDOW', async () => {
     // A date already past but inside member One's occupancy (from 2026-01-01), so eligibility passes first.
     const past = '2026-02-02';
-    const body = { amenityId: amenities.court, startsAt: [at(past, '09:00')], acceptedTermsHash: 'a'.repeat(64), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      amenityId: amenities.court,
+      startsAt: [at(past, '09:00')],
+      acceptedTermsHash: 'a'.repeat(64),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     const res = await book(a.frontDesk.accessToken, a.p1, body);
     expect(res.status).toBe(422);
     expect(err(res)).toBe('OUTSIDE_BOOKING_WINDOW');
@@ -242,7 +335,13 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('AMN-01: a room under maintenance refuses bookings with 422 SLOT_UNAVAILABLE', async () => {
     const day = freshDay();
-    const body = { amenityId: amenities.closed, startsAt: [at(day, '09:00')], acceptedTermsHash: 'a'.repeat(64), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      amenityId: amenities.closed,
+      startsAt: [at(day, '09:00')],
+      acceptedTermsHash: 'a'.repeat(64),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     const res = await book(a.frontDesk.accessToken, a.p1, body);
     expect(res.status).toBe(422);
     expect(err(res)).toBe('SLOT_UNAVAILABLE');
@@ -250,7 +349,11 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('AMN-05: a member with no active occupancy of the named unit is 403 NOT_ELIGIBLE', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])), memberId: members.noOccupancy, unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      memberId: members.noOccupancy,
+      unitId: units['A-001'],
+    };
     const res = await book(a.frontDesk.accessToken, a.p1, body);
     expect(res.status).toBe(403);
     expect(err(res)).toBe('NOT_ELIGIBLE');
@@ -258,7 +361,11 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('MEM-09: a suspended member cannot book, 403 NOT_ELIGIBLE', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])), memberId: members.suspended, unitId: units['A-004'] };
+    const body = {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      memberId: members.suspended,
+      unitId: units['A-004'],
+    };
     const res = await book(a.frontDesk.accessToken, a.p1, body);
     expect(res.status).toBe(403);
     expect(err(res)).toBe('NOT_ELIGIBLE');
@@ -266,7 +373,10 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('BR-BKG-04: a property with units needs a unit on the booking (400 VALIDATION_FAILED on unitId)', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])), memberId: members.one };
+    const body = {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      memberId: members.one,
+    };
     const res = await book(a.frontDesk.accessToken, a.p1, body);
     expect(res.status).toBe(400);
     expect(err(res)).toBe('VALIDATION_FAILED');
@@ -275,7 +385,10 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('BKG-06: a staff booking without a member is 400 VALIDATION_FAILED on memberId', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])), unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      unitId: units['A-001'],
+    };
     const res = await book(a.frontDesk.accessToken, a.p1, body);
     expect(res.status).toBe(400);
     expect(JSON.stringify(res.body)).toContain('memberId');
@@ -283,10 +396,22 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('API-08: a missing amenity or a zero head count is 400 VALIDATION_FAILED', async () => {
     const day = freshDay();
-    const noAmenity = await book(a.frontDesk.accessToken, a.p1, { startsAt: [at(day, '09:00')], acceptedTermsHash: 'a'.repeat(64), memberId: members.one, unitId: units['A-001'] });
+    const noAmenity = await book(a.frontDesk.accessToken, a.p1, {
+      startsAt: [at(day, '09:00')],
+      acceptedTermsHash: 'a'.repeat(64),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(noAmenity.status).toBe(400);
     expect(err(noAmenity)).toBe('VALIDATION_FAILED');
-    const zero = await book(a.frontDesk.accessToken, a.p1, { amenityId: amenities.pool, startsAt: [at(day, '09:00')], headCount: 0, acceptedTermsHash: 'a'.repeat(64), memberId: members.one, unitId: units['A-001'] });
+    const zero = await book(a.frontDesk.accessToken, a.p1, {
+      amenityId: amenities.pool,
+      startsAt: [at(day, '09:00')],
+      headCount: 0,
+      acceptedTermsHash: 'a'.repeat(64),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(zero.status).toBe(400);
   });
 
@@ -294,12 +419,40 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
     const day = freshDay();
     const p2 = b.p2;
     const tokenB = b.pm2.accessToken;
-    const amenity = (await expectStatus(await h.post(`/properties/${p2}/amenities`, tokenB, { name: 'Club Pool', category: 'Pool', mode: 'exclusive', limits: ADVANCE }), 201)).id;
-    await expectStatus(await putAmenityWrite(h, `/properties/${p2}/amenities/${amenity}/schedule`, tokenB, { windows: ALL_DAYS }), 200);
-    const member = (await expectStatus(await h.post(`/properties/${p2}/members`, tokenB, { name: 'Club Member', mobile: '+919800000601' }), 201)).id;
+    const amenity = (
+      await expectStatus(
+        await h.post(`/properties/${p2}/amenities`, tokenB, {
+          name: 'Club Pool',
+          category: 'Pool',
+          mode: 'exclusive',
+          limits: ADVANCE,
+        }),
+        201,
+      )
+    ).id;
+    await expectStatus(
+      await putAmenityWrite(h, `/properties/${p2}/amenities/${amenity}/schedule`, tokenB, { windows: ALL_DAYS }),
+      200,
+    );
+    const member = (
+      await expectStatus(
+        await h.post(`/properties/${p2}/members`, tokenB, { name: 'Club Member', mobile: '+919800000601' }),
+        201,
+      )
+    ).id;
     const clubMember = await h.get(`/properties/${p2}/members/${member}`, tokenB);
-    expect((await h.post(`/properties/${p2}/members/${member}/status`, tokenB, { status: 'active', version: clubMember.body.version })).status).toBe(200);
-    const res = await book(tokenB, p2, { ...(await bodyFor(tokenB, p2, amenity, [at(day, '09:00')])), memberId: member });
+    expect(
+      (
+        await h.post(`/properties/${p2}/members/${member}/status`, tokenB, {
+          status: 'active',
+          version: clubMember.body.version,
+        })
+      ).status,
+    ).toBe(200);
+    const res = await book(tokenB, p2, {
+      ...(await bodyFor(tokenB, p2, amenity, [at(day, '09:00')])),
+      memberId: member,
+    });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.status).toBe('confirmed');
     expect(res.body.unitId).toBeNull();
@@ -307,7 +460,11 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 
   it('BKG-06 / permission: an auditor and an accountant cannot book (403 FORBIDDEN)', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.pm.accessToken, a.p1, amenities.court, [at(day, '09:00')])), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(a.pm.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     for (const who of [a.auditor, a.accountant]) {
       const res = await book(who.accessToken, a.p1, body);
       expect(res.status, who.role).toBe(403);
@@ -319,15 +476,26 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
 describe('BR-ACC-02 consumer bookings: own member and own units only', () => {
   it('BKG-03: a consumer books a slot for its own unit and member, and the booking is confirmed', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(consumerToken, a.p1, amenities.court, [at(day, '09:00')])), unitId: units['A-003'] };
+    const body = {
+      ...(await bodyFor(consumerToken, a.p1, amenities.court, [at(day, '09:00')])),
+      unitId: units['A-003'],
+    };
     const res = await book(consumerToken, a.p1, body);
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body).toMatchObject({ memberId: consumerMemberId, unitId: units['A-003'], status: 'confirmed', createdByKind: 'consumer' });
+    expect(res.body).toMatchObject({
+      memberId: consumerMemberId,
+      unitId: units['A-003'],
+      status: 'confirmed',
+      createdByKind: 'consumer',
+    });
   });
 
   it('BR-ACC-02: a consumer naming a unit it does not occupy is 403 NOT_ELIGIBLE', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(consumerToken, a.p1, amenities.court, [at(day, '09:00')])), unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(consumerToken, a.p1, amenities.court, [at(day, '09:00')])),
+      unitId: units['A-001'],
+    };
     const res = await book(consumerToken, a.p1, body);
     expect(res.status).toBe(403);
     expect(err(res)).toBe('NOT_ELIGIBLE');
@@ -335,14 +503,21 @@ describe('BR-ACC-02 consumer bookings: own member and own units only', () => {
 
   it('BR-ACC-02: a consumer naming another member is 404 (the other member is not visible)', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(consumerToken, a.p1, amenities.court, [at(day, '09:00')])), unitId: units['A-003'], memberId: members.one };
+    const body = {
+      ...(await bodyFor(consumerToken, a.p1, amenities.court, [at(day, '09:00')])),
+      unitId: units['A-003'],
+      memberId: members.one,
+    };
     const res = await book(consumerToken, a.p1, body);
     expect(res.status).toBe(404);
   });
 
   it('BR-ACC-02: a signed-in user with no member in the property cannot book (403 NOT_ELIGIBLE)', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.consumer.accessToken, a.p1, amenities.court, [at(day, '09:00')])), unitId: units['A-003'] };
+    const body = {
+      ...(await bodyFor(a.consumer.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      unitId: units['A-003'],
+    };
     const res = await book(a.consumer.accessToken, a.p1, body);
     expect(res.status).toBe(403);
     expect(err(res)).toBe('NOT_ELIGIBLE');
@@ -352,7 +527,11 @@ describe('BR-ACC-02 consumer bookings: own member and own units only', () => {
 describe('ADR-0007 Idempotency-Key on POST /bookings', () => {
   it('ADR-0007: a missing Idempotency-Key is 400 IDEMPOTENCY_KEY_REQUIRED', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     const res = await h.post(`/properties/${a.p1}/bookings`, a.frontDesk.accessToken, body);
     expect(res.status).toBe(400);
     expect(err(res)).toBe('IDEMPOTENCY_KEY_REQUIRED');
@@ -360,20 +539,30 @@ describe('ADR-0007 Idempotency-Key on POST /bookings', () => {
 
   it('ADR-0007: a repeated key with the same body returns the first booking and writes no second row', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     const key = randomUUID();
     const first = await book(a.frontDesk.accessToken, a.p1, body, key);
     const second = await book(a.frontDesk.accessToken, a.p1, body, key);
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     expect(second.body.id).toBe(first.body.id);
-    const rows = await h.db.superPool.query(`SELECT count(*)::int AS n FROM bookings.booking WHERE id = $1`, [first.body.id]);
+    const rows = await h.db.superPool.query(`SELECT count(*)::int AS n FROM bookings.booking WHERE id = $1`, [
+      first.body.id,
+    ]);
     expect(rows.rows[0].n).toBe(1);
   });
 
   it('ADR-0007: the same key with another body is 422 IDEMPOTENCY_KEY_REUSED', async () => {
     const day = freshDay();
-    const body = { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [at(day, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     const key = randomUUID();
     expect((await book(a.frontDesk.accessToken, a.p1, body, key)).status).toBe(201);
     const other = { ...body, headCount: 1, unitId: units['A-002'] };
@@ -387,7 +576,11 @@ describe('@concurrency E2E-07 one exclusive slot, 50 parallel requests', () => {
   it('@concurrency E2E-07: exactly one booking is created; 49 requests get 409 BOOKING_SLOT_TAKEN', async () => {
     const day = freshDay();
     const token = a.frontDesk.accessToken;
-    const body = { ...(await bodyFor(token, a.p1, amenities.court, [at(day, '14:00')])), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(token, a.p1, amenities.court, [at(day, '14:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     const results = await Promise.all(Array.from({ length: 50 }, () => book(token, a.p1, body)));
     const created = results.filter((r) => r.status === 201);
     const taken = results.filter((r) => r.status === 409 && err(r) === 'BOOKING_SLOT_TAKEN');
@@ -405,7 +598,11 @@ describe('@concurrency BR-BKG-02 shared capacity under parallel load', () => {
   it('@concurrency BR-BKG-02: 30 parallel single-head requests on capacity 20 create exactly 20 bookings', async () => {
     const day = freshDay();
     const token = a.frontDesk.accessToken;
-    const body = { ...(await bodyFor(token, a.p1, amenities.pool, [at(day, '09:00')])), memberId: members.one, unitId: units['A-001'] };
+    const body = {
+      ...(await bodyFor(token, a.p1, amenities.pool, [at(day, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    };
     const results = await Promise.all(Array.from({ length: 30 }, () => book(token, a.p1, body)));
     expect(results.filter((r) => r.status === 201)).toHaveLength(20);
     const refused = results.filter((r) => r.status === 422 && err(r) === 'CAPACITY_EXCEEDED');
@@ -424,7 +621,11 @@ describe('@concurrency BR-BKG-04 per-unit limit under parallel load', () => {
     const token = a.frontDesk.accessToken;
     const bodies = [];
     for (let i = 0; i < 10; i++) {
-      bodies.push({ ...(await bodyFor(token, a.p1, amenities.lounge, [at(day, `${String(7 + i).padStart(2, '0')}:00`)])), memberId: members.lounge, unitId: units['A-002'] });
+      bodies.push({
+        ...(await bodyFor(token, a.p1, amenities.lounge, [at(day, `${String(7 + i).padStart(2, '0')}:00`)])),
+        memberId: members.lounge,
+        unitId: units['A-002'],
+      });
     }
     const results = await Promise.all(bodies.map((body) => book(token, a.p1, body)));
     expect(results.filter((r) => r.status === 201)).toHaveLength(2);
@@ -440,11 +641,23 @@ describe('BKG-05 weekly hours cap (property-local Monday to Sunday)', () => {
     const tuesday = dayOffset(281);
     const wednesday = dayOffset(282);
     const token = a.frontDesk.accessToken;
-    const first = await book(token, a.p1, { ...(await bodyFor(token, a.p1, amenities.gym, [at(monday, '09:00')])), memberId: members.one, unitId: units['A-001'] });
-    const second = await book(token, a.p1, { ...(await bodyFor(token, a.p1, amenities.gym, [at(tuesday, '09:00')])), memberId: members.one, unitId: units['A-001'] });
+    const first = await book(token, a.p1, {
+      ...(await bodyFor(token, a.p1, amenities.gym, [at(monday, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
+    const second = await book(token, a.p1, {
+      ...(await bodyFor(token, a.p1, amenities.gym, [at(tuesday, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
-    const third = await book(token, a.p1, { ...(await bodyFor(token, a.p1, amenities.gym, [at(wednesday, '09:00')])), memberId: members.one, unitId: units['A-001'] });
+    const third = await book(token, a.p1, {
+      ...(await bodyFor(token, a.p1, amenities.gym, [at(wednesday, '09:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(third.status).toBe(422);
     expect(err(third)).toBe('BOOKING_LIMIT_REACHED');
   });
@@ -478,17 +691,31 @@ describe('BKG-04 / BR-BKG-01 stale holds do not block', () => {
         }),
       ],
     );
-    const avail = await h.get(`/properties/${a.p1}/amenities/${amenities.court}/availability`, a.frontDesk.accessToken, { from: day, to: day });
+    const avail = await h.get(
+      `/properties/${a.p1}/amenities/${amenities.court}/availability`,
+      a.frontDesk.accessToken,
+      { from: day, to: day },
+    );
     expect(avail.body.slots.find((s: { startsAt: string }) => s.startsAt === start)).toMatchObject({ state: 'free' });
 
-    const res = await book(a.frontDesk.accessToken, a.p1, { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [start])), memberId: members.one, unitId: units['A-001'] });
+    const res = await book(a.frontDesk.accessToken, a.p1, {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.court, [start])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     const row = await h.db.superPool.query(`SELECT status FROM bookings.booking WHERE id = $1`, [hold]);
     expect(row.rows[0].status).toBe('expired');
     // m5: the insert-time expiry writes the same audit record and expired event as the sweep, in the same transaction.
-    const audit = await h.db.superPool.query(`SELECT action, actor_kind FROM audit.audit_log WHERE entity_id = $1 AND action = 'bookings.booking.expired'`, [hold]);
+    const audit = await h.db.superPool.query(
+      `SELECT action, actor_kind FROM audit.audit_log WHERE entity_id = $1 AND action = 'bookings.booking.expired'`,
+      [hold],
+    );
     expect(audit.rows).toEqual([{ action: 'bookings.booking.expired', actor_kind: 'system' }]);
-    const events = await h.db.superPool.query(`SELECT type FROM bookings.outbox_event WHERE aggregate_id = $1 AND type = 'bookings.booking.expired.v1'`, [hold]);
+    const events = await h.db.superPool.query(
+      `SELECT type FROM bookings.outbox_event WHERE aggregate_id = $1 AND type = 'bookings.booking.expired.v1'`,
+      [hold],
+    );
     expect(events.rows).toHaveLength(1);
   });
 });
@@ -499,7 +726,10 @@ describe('BKG-09 reads and lists', () => {
 
   beforeAll(async () => {
     bookingDay = freshDay();
-    const res = await book(consumerToken, a.p1, { ...(await bodyFor(consumerToken, a.p1, amenities.pool, [at(bookingDay, '18:00')])), unitId: units['A-003'] });
+    const res = await book(consumerToken, a.p1, {
+      ...(await bodyFor(consumerToken, a.p1, amenities.pool, [at(bookingDay, '18:00')])),
+      unitId: units['A-003'],
+    });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     bookingId = res.body.id;
   });
@@ -512,14 +742,22 @@ describe('BKG-09 reads and lists', () => {
   });
 
   it('BKG-09: another member’s booking is 404 for a consumer', async () => {
-    const staffBooking = await book(a.frontDesk.accessToken, a.p1, { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.pool, [at(bookingDay, '19:00')])), memberId: members.one, unitId: units['A-001'] });
+    const staffBooking = await book(a.frontDesk.accessToken, a.p1, {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.pool, [at(bookingDay, '19:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(staffBooking.status).toBe(201);
     const res = await h.get(`/properties/${a.p1}/bookings/${staffBooking.body.id}`, consumerToken);
     expect(res.status).toBe(404);
   });
 
   it('BKG-09: the staff list filters by amenity and date range; the consumer list shows only its own', async () => {
-    const staff = await h.get(`/properties/${a.p1}/bookings`, a.frontDesk.accessToken, { amenityId: amenities.pool, from: bookingDay, to: bookingDay });
+    const staff = await h.get(`/properties/${a.p1}/bookings`, a.frontDesk.accessToken, {
+      amenityId: amenities.pool,
+      from: bookingDay,
+      to: bookingDay,
+    });
     expect(staff.status, JSON.stringify(staff.body)).toBe(200);
     expect(staff.body.items.length).toBeGreaterThanOrEqual(2);
     expect(staff.body.items.every((i: { amenityId: string }) => i.amenityId === amenities.pool)).toBe(true);
@@ -530,11 +768,18 @@ describe('BKG-09 reads and lists', () => {
   });
 
   it('BKG-09: the staff list pages with a cursor (no offset paging)', async () => {
-    const first = await h.get(`/properties/${a.p1}/bookings`, a.frontDesk.accessToken, { limit: 1, amenityId: amenities.pool });
+    const first = await h.get(`/properties/${a.p1}/bookings`, a.frontDesk.accessToken, {
+      limit: 1,
+      amenityId: amenities.pool,
+    });
     expect(first.status).toBe(200);
     expect(first.body.items).toHaveLength(1);
     expect(first.body.pageInfo.hasNextPage).toBe(true);
-    const second = await h.get(`/properties/${a.p1}/bookings`, a.frontDesk.accessToken, { limit: 1, amenityId: amenities.pool, cursor: first.body.pageInfo.nextCursor });
+    const second = await h.get(`/properties/${a.p1}/bookings`, a.frontDesk.accessToken, {
+      limit: 1,
+      amenityId: amenities.pool,
+      cursor: first.body.pageInfo.nextCursor,
+    });
     expect(second.body.items[0].id).not.toBe(first.body.items[0].id);
   });
 
@@ -562,14 +807,24 @@ describe('@isolation NFR-08 booking endpoints across tenants and properties', ()
 
   beforeAll(async () => {
     const day = freshDay();
-    const res = await book(a.frontDesk.accessToken, a.p1, { ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.pool, [at(day, '08:00')])), memberId: members.one, unitId: units['A-001'] });
+    const res = await book(a.frontDesk.accessToken, a.p1, {
+      ...(await bodyFor(a.frontDesk.accessToken, a.p1, amenities.pool, [at(day, '08:00')])),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(res.status).toBe(201);
     alphaBooking = res.body.id;
   });
 
   it('NFR-08: beta staff cannot create, read or list alpha bookings (404)', async () => {
     const day = freshDay();
-    const create = await book(b.frontDesk.accessToken, a.p1, { amenityId: amenities.pool, startsAt: [at(day, '09:00')], acceptedTermsHash: 'a'.repeat(64), memberId: members.one, unitId: units['A-001'] });
+    const create = await book(b.frontDesk.accessToken, a.p1, {
+      amenityId: amenities.pool,
+      startsAt: [at(day, '09:00')],
+      acceptedTermsHash: 'a'.repeat(64),
+      memberId: members.one,
+      unitId: units['A-001'],
+    });
     expect(create.status).toBe(404);
     expect((await h.get(`/properties/${a.p1}/bookings/${alphaBooking}`, b.frontDesk.accessToken)).status).toBe(404);
     expect((await h.get(`/properties/${a.p1}/bookings`, b.frontDesk.accessToken)).status).toBe(404);
@@ -580,6 +835,8 @@ describe('@isolation NFR-08 booking endpoints across tenants and properties', ()
   });
 
   it('NFR-08: a beta consumer cannot read an alpha booking through /me (404)', async () => {
-    expect((await h.get(`/me/bookings/${alphaBooking}`, b.consumer.accessToken, { propertyId: a.p1 })).status).toBe(404);
+    expect((await h.get(`/me/bookings/${alphaBooking}`, b.consumer.accessToken, { propertyId: a.p1 })).status).toBe(
+      404,
+    );
   });
 });

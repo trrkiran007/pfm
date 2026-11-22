@@ -14,7 +14,17 @@ import { useActiveProperty } from '../../../lib/use-property';
 
 type Booking = ResponseOf<'/api/v1/properties/{propertyId}/bookings', 'get'>['items'][number];
 type Amenity = ResponseOf<'/api/v1/properties/{propertyId}/amenities', 'get'>['items'][number];
-const STATUSES = ['held', 'pending_approval', 'confirmed', 'checked_in', 'completed', 'no_show', 'cancelled', 'rejected', 'expired'] as const;
+const STATUSES = [
+  'held',
+  'pending_approval',
+  'confirmed',
+  'checked_in',
+  'completed',
+  'no_show',
+  'cancelled',
+  'rejected',
+  'expired',
+] as const;
 
 /** BKG-05/06 staff list: bookings of the property by day, with amenity, status and date filters (BKG-09 read). */
 export default function BookingsPage() {
@@ -35,9 +45,9 @@ export default function BookingsPage() {
 
   useEffect(() => {
     if (!propertyId) return;
-    void api.GET('/api/v1/properties/{propertyId}/amenities', { params: { path: { propertyId }, query: { limit: 200 } } }).then(
-      ({ data }) => data && setAmenities(data.items),
-    );
+    void api
+      .GET('/api/v1/properties/{propertyId}/amenities', { params: { path: { propertyId }, query: { limit: 200 } } })
+      .then(({ data }) => data && setAmenities(data.items));
   }, [propertyId]);
 
   const fetchPage = useCallback(
@@ -93,10 +103,16 @@ export default function BookingsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">{t('bookings.title')}</h1>
         <div className="flex flex-wrap gap-2">
-          <Link href="/app/bookings/new" className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+          <Link
+            href="/app/bookings/new"
+            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
             {t('staffBook.new')}
           </Link>
-          <Link href="/app/bookings/calendar" className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+          <Link
+            href="/app/bookings/calendar"
+            className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800"
+          >
             {t('calendar.title')}
           </Link>
         </div>
@@ -104,20 +120,42 @@ export default function BookingsPage() {
       {error && <Notice kind="error">{error}</Notice>}
       <Card title={t('bookings.filters')}>
         <form onSubmit={apply} className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <Select label={t('bookings.amenity')} value={filters.amenityId} onChange={(e) => setFilters({ ...filters, amenityId: e.target.value })}>
+          <Select
+            label={t('bookings.amenity')}
+            value={filters.amenityId}
+            onChange={(e) => setFilters({ ...filters, amenityId: e.target.value })}
+          >
             <option value="">{t('bookings.allAmenities')}</option>
             {amenities.map((a) => (
-              <option key={a.id} value={a.id}>{a.name}</option>
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
             ))}
           </Select>
-          <Select label={t('bookings.status')} value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}>
+          <Select
+            label={t('bookings.status')}
+            value={filters.status}
+            onChange={(e) => setFilters({ ...filters, status: e.target.value })}
+          >
             <option value="">{t('bookings.allStatuses')}</option>
             {STATUSES.map((s) => (
-              <option key={s} value={s}>{t(`booking.status.${s}`)}</option>
+              <option key={s} value={s}>
+                {t(`booking.status.${s}`)}
+              </option>
             ))}
           </Select>
-          <Field label={t('bookings.from')} type="date" value={filters.from} onChange={(e) => setFilters({ ...filters, from: e.target.value })} />
-          <Field label={t('bookings.to')} type="date" value={filters.to} onChange={(e) => setFilters({ ...filters, to: e.target.value })} />
+          <Field
+            label={t('bookings.from')}
+            type="date"
+            value={filters.from}
+            onChange={(e) => setFilters({ ...filters, from: e.target.value })}
+          />
+          <Field
+            label={t('bookings.to')}
+            type="date"
+            value={filters.to}
+            onChange={(e) => setFilters({ ...filters, to: e.target.value })}
+          />
           <div className="flex flex-wrap items-end gap-2">
             <Button type="submit">{t('bookings.apply')}</Button>
             <Button
@@ -145,7 +183,10 @@ export default function BookingsPage() {
             <Card key={day} title={formatDay(day)}>
               <ul className="flex flex-col gap-2">
                 {list.map((b) => (
-                  <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3 dark:border-slate-800">
+                  <li
+                    key={b.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3 dark:border-slate-800"
+                  >
                     <Link href={`/app/bookings/${b.id}`} className="font-medium underline-offset-2 hover:underline">
                       {amenityName(b.amenityId)} · {timeOfDay(b.startsAt, tz)}–{timeOfDay(b.endsAt, tz)}
                     </Link>

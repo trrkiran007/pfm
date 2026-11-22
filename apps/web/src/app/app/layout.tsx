@@ -61,15 +61,11 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           ...(prop.enabled('amenities') && staffOfAmenities
             ? [{ href: '/app/amenities', label: t('nav.amenities') }]
             : []),
-          ...(prop.enabled('booking') && staffOfAmenities
-            ? [{ href: '/app/bookings', label: t('nav.bookings') }]
-            : []),
+          ...(prop.enabled('booking') && staffOfAmenities ? [{ href: '/app/bookings', label: t('nav.bookings') }] : []),
           ...(prop.enabled('booking') && (roles.has('TENANT_ADMIN') || roles.has('PROPERTY_MANAGER'))
             ? [{ href: '/app/booking-settings', label: t('nav.bookingSettings') }]
             : []),
-          ...(prop.enabled('amenities') && roles.has('CONSUMER')
-            ? [{ href: '/app/book', label: t('nav.book') }]
-            : []),
+          ...(prop.enabled('amenities') && roles.has('CONSUMER') ? [{ href: '/app/book', label: t('nav.book') }] : []),
           ...(prop.enabled('booking') && roles.has('CONSUMER')
             ? [{ href: '/app/my-bookings', label: t('nav.myBookings') }]
             : []),

@@ -1,4 +1,16 @@
-import { bigint, boolean, customType, integer, jsonb, pgSchema, primaryKey, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import {
+  bigint,
+  boolean,
+  customType,
+  integer,
+  jsonb,
+  pgSchema,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 /** Drizzle mapping of the `bookings` schema. Migration 0022 is authoritative (CLAUDE.md section 6). */
 export const bookingsSchema = pgSchema('bookings');

@@ -3,7 +3,12 @@
 // inside that tenant's RLS transaction.
 import { BookingScheduledJobs } from '@propsquare/application-bookings';
 import { TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
-import { purgeExpiredIdempotencyKeys, UuidV7Generator, type ScheduledJobDefinition, type Tx } from '@propsquare/platform';
+import {
+  purgeExpiredIdempotencyKeys,
+  UuidV7Generator,
+  type ScheduledJobDefinition,
+  type Tx,
+} from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 
 export const REMINDER_DISPATCH_JOB = 'bookings.reminder-dispatch';

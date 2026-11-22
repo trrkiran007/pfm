@@ -100,16 +100,30 @@ export class BookingService {
    * expire lapsed holds, take the unit and member advisory locks in ascending order, then check eligibility,
    * terms, availability and limits, and insert with audit, outbox and reminders.
    */
-  async create(actor: Actor, propertyId: string, input: CreateBookingInput, meta: RequestMeta): R<IdempotentResponse<BookingDto>> {
+  async create(
+    actor: Actor,
+    propertyId: string,
+    input: CreateBookingInput,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<BookingDto>> {
     const e = await enterBooking(this.d, actor, propertyId, 'booking:create', meta, { type: 'booking' });
     if (!e.ok) return e;
     const scope = e.value;
 
     // A repeated key answers with the first response before any other check (ADR-0007).
-    const stored = await this.d.uow.storedIdempotency({ tenantId: scope.tenantId, propertyId }, actor.userId, input.idempotency.key);
+    const stored = await this.d.uow.storedIdempotency(
+      { tenantId: scope.tenantId, propertyId },
+      actor.userId,
+      input.idempotency.key,
+    );
     if (stored && stored.statusCode !== null) {
       if (stored.requestHash !== input.idempotency.requestHash) {
-        return err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
       }
       return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
     }
@@ -159,11 +173,13 @@ export class BookingService {
     if (!e.ok) return e;
     const zone = e.value.timezone;
     if (q.from && q.to && q.to < q.from) return err(validation('to', 'must not be before from'));
-    const ownMember = e.value.own ? await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }) : null;
+    const ownMember = e.value.own
+      ? await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId })
+      : null;
     if (e.value.own && ownMember === null) return ok({ items: [], nextCursor: null });
     const filter: BookingListFilter = {
       amenityId: q.amenityId,
-      memberId: e.value.own ? ownMember ?? undefined : q.memberId,
+      memberId: e.value.own ? (ownMember ?? undefined) : q.memberId,
       statuses: q.statuses,
       startsFrom: q.from ? zonedInstant(q.from, 0, zone) : undefined,
       startsBefore: q.to ? zonedInstant(addDays(q.to, 1), 0, zone) : undefined,
@@ -178,7 +194,11 @@ export class BookingService {
     if (!propertyId) return err(validation('propertyId', 'choose a property, or sign in to one'));
     const e = await enterBooking(this.d, actor, propertyId, 'booking:read', meta, { type: 'booking' });
     if (!e.ok) return e;
-    const memberId = await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId });
+    const memberId = await this.d.members.memberIdForUser({
+      tenantId: e.value.tenantId,
+      propertyId,
+      userId: actor.userId,
+    });
     if (memberId === null) return ok({ items: [], nextCursor: null });
     const now = this.d.clock.now();
     const filter: BookingListFilter =
@@ -210,13 +230,23 @@ export class BookingService {
     let memberId: string;
     if (scope.own) {
       const own = await this.d.members.memberIdForUser({ tenantId, propertyId, userId: actor.userId });
-      if (own === null) return err(domainError('NOT_ELIGIBLE', 'Only residents of this property can book its amenities'));
+      if (own === null)
+        return err(domainError('NOT_ELIGIBLE', 'Only residents of this property can book its amenities'));
       if (input.memberId !== null && input.memberId !== own) {
-        return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'member', id: input.memberId }, meta);
+        return notFoundAudited(
+          this.d,
+          actor,
+          'booking:create',
+          scope,
+          propertyId,
+          { type: 'member', id: input.memberId },
+          meta,
+        );
       }
       memberId = own;
     } else {
-      if (input.memberId === null || !isUuid(input.memberId)) return err(validation('memberId', 'staff bookings name the member'));
+      if (input.memberId === null || !isUuid(input.memberId))
+        return err(validation('memberId', 'staff bookings name the member'));
       memberId = input.memberId;
     }
     if (input.startsAt.length === 0) return err(validation('startsAt', 'select at least one slot'));
@@ -228,8 +258,18 @@ export class BookingService {
       unitId: input.unitId,
       onDate: days[0]!,
     });
-    if (!eligibility) return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'member', id: memberId }, meta);
-    if (eligibility.memberStatus !== 'active') return err(domainError('NOT_ELIGIBLE', 'Only active members can book amenities'));
+    if (!eligibility)
+      return notFoundAudited(
+        this.d,
+        actor,
+        'booking:create',
+        scope,
+        propertyId,
+        { type: 'member', id: memberId },
+        meta,
+      );
+    if (eligibility.memberStatus !== 'active')
+      return err(domainError('NOT_ELIGIBLE', 'Only active members can book amenities'));
     return ok({ memberId, occupancy: eligibility.occupancy });
   }
 
@@ -279,9 +319,11 @@ export class BookingService {
 
     // 6. Availability and quote, recomputed on the server (API-04).
     if (amenity.status !== 'active') {
-      return err(domainError('SLOT_UNAVAILABLE', 'The selected slot is not available', [
-        { reason: amenity.status === 'under_maintenance' ? 'maintenance' : 'not_bookable' },
-      ]));
+      return err(
+        domainError('SLOT_UNAVAILABLE', 'The selected slot is not available', [
+          { reason: amenity.status === 'under_maintenance' ? 'maintenance' : 'not_bookable' },
+        ]),
+      );
     }
     const ctx = await this.loadTerms(tx, amenity);
     const grid = slotGrid(days, ctx.windows, amenity.slotMinutes, amenity.bufferMinutes, zone);
@@ -303,7 +345,13 @@ export class BookingService {
       bookings,
     });
     const quoted = quoteBooking({
-      amenity: { id: amenity.id, mode: amenity.mode, capacity: amenity.capacity, slotMinutes: amenity.slotMinutes, rulesText: amenity.rulesText },
+      amenity: {
+        id: amenity.id,
+        mode: amenity.mode,
+        capacity: amenity.capacity,
+        slotMinutes: amenity.slotMinutes,
+        rulesText: amenity.rulesText,
+      },
       prices: ctx.prices,
       policy: ctx.policy,
       slots,
@@ -413,18 +461,35 @@ export class BookingService {
     };
   }
 
-  private async readOne(actor: Actor, propertyId: string, bookingId: string, meta: RequestMeta, mineOnly: boolean): R<BookingDto> {
+  private async readOne(
+    actor: Actor,
+    propertyId: string,
+    bookingId: string,
+    meta: RequestMeta,
+    mineOnly: boolean,
+  ): R<BookingDto> {
     const e = await enterBooking(this.d, actor, propertyId, 'booking:read', meta, { type: 'booking', id: bookingId });
     if (!e.ok) return e;
     const own = e.value.own || mineOnly;
-    const memberId = own ? await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }) : null;
+    const memberId = own
+      ? await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId })
+      : null;
     const scope = { ...e.value, own };
     const found = await this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const b = await tx.bookings.get(bookingId);
       if (!b || (own && (memberId === null || b.memberId !== memberId))) return null;
       return b;
     });
-    if (!found) return notFoundAudited(this.d, actor, 'booking:read', scope, propertyId, { type: 'booking', id: bookingId }, meta);
+    if (!found)
+      return notFoundAudited(
+        this.d,
+        actor,
+        'booking:read',
+        scope,
+        propertyId,
+        { type: 'booking', id: bookingId },
+        meta,
+      );
     return ok(toBookingDto(found));
   }
 
@@ -462,4 +527,3 @@ export const bookingAudit = (b: Booking) => ({
 });
 
 /** Event payload: identifiers and facts only; no names, contacts or free text (CLAUDE.md section 10). */
-

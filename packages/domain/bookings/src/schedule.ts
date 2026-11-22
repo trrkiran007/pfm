@@ -15,17 +15,22 @@ export const MAX_WINDOWS_PER_DAY = 6;
 export function validateWeeklyWindows(windows: readonly WeeklyWindow[]): Result<WeeklyWindow[], DomainError> {
   const issues = new Issues();
   windows.forEach((w, i) => {
-    if (!Number.isInteger(w.weekday) || w.weekday < 1 || w.weekday > 7) issues.add(`windows[${i}].weekday`, 'must be 1 (Monday) to 7 (Sunday)');
-    if (!Number.isInteger(w.openMinute) || w.openMinute < 0 || w.openMinute > 1439) issues.add(`windows[${i}].opens`, 'must be inside the day');
-    if (!Number.isInteger(w.closeMinute) || w.closeMinute < 1 || w.closeMinute > 1440) issues.add(`windows[${i}].closes`, 'must be inside the day or 24:00');
+    if (!Number.isInteger(w.weekday) || w.weekday < 1 || w.weekday > 7)
+      issues.add(`windows[${i}].weekday`, 'must be 1 (Monday) to 7 (Sunday)');
+    if (!Number.isInteger(w.openMinute) || w.openMinute < 0 || w.openMinute > 1439)
+      issues.add(`windows[${i}].opens`, 'must be inside the day');
+    if (!Number.isInteger(w.closeMinute) || w.closeMinute < 1 || w.closeMinute > 1440)
+      issues.add(`windows[${i}].closes`, 'must be inside the day or 24:00');
     if (w.openMinute >= w.closeMinute) issues.add(`windows[${i}]`, 'must open before it closes');
   });
   if (!issues.failed) {
     for (let day = 1; day <= 7; day++) {
       const sameDay = windows.filter((w) => w.weekday === day).sort((a, b) => a.openMinute - b.openMinute);
-      if (sameDay.length > MAX_WINDOWS_PER_DAY) issues.add('windows', `at most ${MAX_WINDOWS_PER_DAY} windows a weekday`);
+      if (sameDay.length > MAX_WINDOWS_PER_DAY)
+        issues.add('windows', `at most ${MAX_WINDOWS_PER_DAY} windows a weekday`);
       for (let i = 1; i < sameDay.length; i++) {
-        if (sameDay[i]!.openMinute < sameDay[i - 1]!.closeMinute) issues.add('windows', 'windows of one weekday must not overlap');
+        if (sameDay[i]!.openMinute < sameDay[i - 1]!.closeMinute)
+          issues.add('windows', 'windows of one weekday must not overlap');
       }
     }
   }

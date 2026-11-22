@@ -21,7 +21,14 @@ let connection: ReturnType<typeof redisConnectionFromUrl>;
 const ids = new UuidV7Generator();
 const HOUR = 3_600_000;
 const MIN = 60_000;
-const CONFIG = { kek: randomBytes(32), reminderEveryMs: MIN, holdSweepEveryMs: MIN, batchSize: 100, idempotencyRetentionMs: 24 * HOUR, idempotencyPurgeEveryMs: HOUR };
+const CONFIG = {
+  kek: randomBytes(32),
+  reminderEveryMs: MIN,
+  holdSweepEveryMs: MIN,
+  batchSize: 100,
+  idempotencyRetentionMs: 24 * HOUR,
+  idempotencyPurgeEveryMs: HOUR,
+};
 
 beforeAll(async () => {
   db = await startWorkerDb();

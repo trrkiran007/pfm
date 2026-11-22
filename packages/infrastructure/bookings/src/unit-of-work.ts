@@ -1,10 +1,4 @@
-import {
-  abort,
-  appError,
-  AppErrorCodes,
-  type EventOutbox,
-  type OutboxEvent,
-} from '@propsquare/application-kernel';
+import { abort, appError, AppErrorCodes, type EventOutbox, type OutboxEvent } from '@propsquare/application-kernel';
 import { BookingErrorCodes } from '@propsquare/domain-bookings';
 import type {
   BookingJobTx,
@@ -72,14 +66,22 @@ const EXCLUSION_VIOLATION = '23P01';
 function sqlError(e: unknown): { code?: string; constraint?: string; message: string } {
   const top = e as { code?: string; constraint?: string; message?: string; cause?: unknown };
   const cause = (top.cause ?? {}) as { code?: string; constraint?: string; message?: string };
-  return { code: top.code ?? cause.code, constraint: top.constraint ?? cause.constraint, message: `${top.message ?? ''}` };
+  return {
+    code: top.code ?? cause.code,
+    constraint: top.constraint ?? cause.constraint,
+    message: `${top.message ?? ''}`,
+  };
 }
 
 /** Database answers that a use case reports as domain answers instead of 500s (ADR-0007). Anything else rethrows. */
 function mapSqlError(e: unknown): never {
   const { code, constraint } = sqlError(e);
   if (code === EXCLUSION_VIOLATION)
-    abort(domainError(BookingErrorCodes.BOOKING_SLOT_TAKEN, 'The slot was just booked by someone else', [{ constraint: constraint ?? null }]));
+    abort(
+      domainError(BookingErrorCodes.BOOKING_SLOT_TAKEN, 'The slot was just booked by someone else', [
+        { constraint: constraint ?? null },
+      ]),
+    );
   if (code === '23505')
     abort(
       appError(AppErrorCodes.CONFLICT, UNIQUE_MESSAGES[constraint ?? ''] ?? 'A record with this value already exists', [
@@ -105,13 +107,19 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
       this.d.pool,
       { tenantId: scope.tenantId, propertyId: scope.propertyId, userId: actorId },
       async ({ client }) => {
-        const { rows } = await client.query<{ request_hash: string; status_code: number | null; response: unknown; created_at: Date }>(
+        const { rows } = await client.query<{
+          request_hash: string;
+          status_code: number | null;
+          response: unknown;
+          created_at: Date;
+        }>(
           `SELECT request_hash, status_code, response, created_at FROM bookings.idempotency_key WHERE tenant_id = $1 AND key = $2`,
           [scope.tenantId, `${actorId}:${key}`],
         );
         const row = rows[0];
         if (!row) return null;
-        if (this.d.clock.now().getTime() - new Date(row.created_at).getTime() >= BOOKINGS_IDEMPOTENCY_RETENTION_MS) return null;
+        if (this.d.clock.now().getTime() - new Date(row.created_at).getTime() >= BOOKINGS_IDEMPOTENCY_RETENTION_MS)
+          return null;
         return { requestHash: row.request_hash, statusCode: row.status_code, response: row.response };
       },
     );
@@ -123,7 +131,10 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
     return withRequestTransaction(this.d.pool, { tenantId, propertyId, userId: actor }, async ({ client, db }) => {
       try {
         return await fn({
-          idempotency: new PgIdempotencyLedger(client, { schema: BOOKINGS_SCHEMA, retentionMs: BOOKINGS_IDEMPOTENCY_RETENTION_MS }),
+          idempotency: new PgIdempotencyLedger(client, {
+            schema: BOOKINGS_SCHEMA,
+            retentionMs: BOOKINGS_IDEMPOTENCY_RETENTION_MS,
+          }),
           amenities: new DrizzleAmenityRepository(db, tenantId, propertyId, actor),
           schedules: new DrizzleScheduleRepository(db, tenantId, propertyId, actor, this.d.ids),
           blackouts: new DrizzleBlackoutRepository(db, tenantId, propertyId, actor),

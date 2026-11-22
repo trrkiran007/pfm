@@ -77,7 +77,10 @@ export interface AmenityRepository {
    * Amenities of the property ordered by name, optionally by status and by a set of ids (m16: the amenities under a
    * structure node); keyset paginated. An empty `ids` list is an empty page.
    */
-  list(filter: { statuses?: readonly AmenityStatus[]; ids?: readonly string[] }, page: PageRequest): Promise<Page<Amenity>>;
+  list(
+    filter: { statuses?: readonly AmenityStatus[]; ids?: readonly string[] },
+    page: PageRequest,
+  ): Promise<Page<Amenity>>;
   all(): Promise<Amenity[]>;
   insert(a: Amenity): Promise<void>;
   /** Optimistic: false when the stored version is not `expectedVersion`. */
@@ -258,7 +261,11 @@ export interface BookingsUnitOfWork {
    * Read-only lookup of a key's stored claim, before any cross-context read (so a replay never waits on a pool
    * connection held by a booking transaction). Null when the key is unused or its claim has expired.
    */
-  storedIdempotency(scope: { tenantId: string; propertyId: string }, actorId: string, key: string): Promise<StoredIdempotency | null>;
+  storedIdempotency(
+    scope: { tenantId: string; propertyId: string },
+    actorId: string,
+    key: string,
+  ): Promise<StoredIdempotency | null>;
 }
 
 /**

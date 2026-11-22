@@ -21,7 +21,11 @@ interface Amenity {
   readonly id: string;
 }
 
-async function amenity(mode: 'exclusive' | 'shared' = 'exclusive', property?: string, tenant?: string): Promise<Amenity> {
+async function amenity(
+  mode: 'exclusive' | 'shared' = 'exclusive',
+  property?: string,
+  tenant?: string,
+): Promise<Amenity> {
   const a: Amenity = { tenant: tenant ?? ids.next(), property: property ?? ids.next(), id: ids.next() };
   await db.superPool.query(
     `INSERT INTO bookings.amenity (id, tenant_id, property_id, name, category, capacity, status, mode, approval_mode,
@@ -155,7 +159,9 @@ describe('BR-BKG-01 (m8) blocked_during is a finite, non-empty, half-open [start
 
   it('BR-BKG-01: a closed-upper range [start, end] is refused', async () => {
     const a = await amenity();
-    await expect(insertWithRange(a, `tstzrange($8, $9, '[]')`, [SLOT.start, SLOT.end])).rejects.toMatchObject({ code: '23514' });
+    await expect(insertWithRange(a, `tstzrange($8, $9, '[]')`, [SLOT.start, SLOT.end])).rejects.toMatchObject({
+      code: '23514',
+    });
   });
 
   it('BR-BKG-01: an empty range is refused', async () => {
@@ -165,7 +171,9 @@ describe('BR-BKG-01 (m8) blocked_during is a finite, non-empty, half-open [start
 
   it('BR-BKG-01: an unbounded range is refused', async () => {
     const a = await amenity();
-    await expect(insertWithRange(a, `tstzrange($8, NULL, '[)')`, [SLOT.start])).rejects.toMatchObject({ code: '23514' });
+    await expect(insertWithRange(a, `tstzrange($8, NULL, '[)')`, [SLOT.start])).rejects.toMatchObject({
+      code: '23514',
+    });
   });
 
   it('BR-BKG-01: a half-open finite range is accepted', async () => {
@@ -269,7 +277,11 @@ describe('AMN-03 blackout periods are half-open and non-empty', () => {
 
 describe('BKG-05 the bookings schema is tenant-scoped at the database (structure smoke)', () => {
   it('BKG-05: every bookings table carries tenant_id and forced row level security', async () => {
-    const { rows } = await db.superPool.query<{ relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
+    const { rows } = await db.superPool.query<{
+      relname: string;
+      relrowsecurity: boolean;
+      relforcerowsecurity: boolean;
+    }>(
       `SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
         WHERE n.nspname = 'bookings' AND c.relkind = 'r'`,

@@ -22,7 +22,15 @@ import {
   type Blackout,
   type CancelInitiator,
 } from '@propsquare/domain-bookings';
-import { auditDenialAfter, enter, enterBooking, versionConflict, type BookingEntered, type Deny, type Entered } from './access';
+import {
+  auditDenialAfter,
+  enter,
+  enterBooking,
+  versionConflict,
+  type BookingEntered,
+  type Deny,
+  type Entered,
+} from './access';
 import { BookingEvents, lifecyclePayload } from './events';
 import { toBookingDto, type BookingDto } from './dto';
 import { bookingAudit } from './booking-service';
@@ -32,7 +40,13 @@ const HOUR_MS = 3_600_000;
 
 /** AMN-09 closure answer: the blackout created and the bookings it cancelled (identifiers only). */
 export interface ClosureDto {
-  readonly blackout: { readonly id: string; readonly startsAt: string; readonly endsAt: string; readonly reason: string; readonly closure: true };
+  readonly blackout: {
+    readonly id: string;
+    readonly startsAt: string;
+    readonly endsAt: string;
+    readonly reason: string;
+    readonly closure: true;
+  };
   readonly cancelledBookingIds: readonly string[];
 }
 
@@ -82,7 +96,13 @@ export class BookingLifecycleService {
   }
 
   /** BKG-07: reject a pending booking with a reason (booking:update, OQ-38). */
-  reject(actor: Actor, propertyId: string, bookingId: string, input: { version: number; reason: string }, meta: RequestMeta): R<BookingDto> {
+  reject(
+    actor: Actor,
+    propertyId: string,
+    bookingId: string,
+    input: { version: number; reason: string },
+    meta: RequestMeta,
+  ): R<BookingDto> {
     return this.write(actor, propertyId, bookingId, meta, {
       permission: 'booking:update',
       attendance: false,
@@ -96,27 +116,50 @@ export class BookingLifecycleService {
    * BKG-08 / BR-BKG-05: cancel by the consumer (own bookings only; others are 404) or by staff (booking:delete). The
    * refund is computed from the tiers stored on the booking and recorded. Idempotent (ADR-0007).
    */
-  async cancel(actor: Actor, propertyId: string, bookingId: string, input: CancelBookingInput, meta: RequestMeta): R<IdempotentResponse<BookingDto>> {
+  async cancel(
+    actor: Actor,
+    propertyId: string,
+    bookingId: string,
+    input: CancelBookingInput,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<BookingDto>> {
     const e = await enterBooking(this.d, actor, propertyId, 'booking:delete', meta, { type: 'booking', id: bookingId });
     if (!e.ok) return e;
     const scope = e.value;
-    const stored = await this.d.uow.storedIdempotency({ tenantId: scope.tenantId, propertyId }, actor.userId, input.idempotency.key);
+    const stored = await this.d.uow.storedIdempotency(
+      { tenantId: scope.tenantId, propertyId },
+      actor.userId,
+      input.idempotency.key,
+    );
     if (stored && stored.statusCode !== null) {
       if (stored.requestHash !== input.idempotency.requestHash) {
-        return err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
       }
       return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
     }
     const initiator: CancelInitiator = scope.own ? 'consumer' : 'staff';
     // B2: the member is resolved before the transaction opens, never inside it.
-    const own = scope.own ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId }) : null;
+    const own = scope.own
+      ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId })
+      : null;
     return auditDenialAfter(this.d, actor, 'booking:delete', scope, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
           ok(
             await idempotentWrite(
               tx.idempotency,
-              { key: input.idempotency.key, tenantId: scope.tenantId, actorId: actor.userId, requestHash: input.idempotency.requestHash, now: this.d.clock.now() },
+              {
+                key: input.idempotency.key,
+                tenantId: scope.tenantId,
+                actorId: actor.userId,
+                requestHash: input.idempotency.requestHash,
+                now: this.d.clock.now(),
+              },
               async () => {
                 const body = must(
                   await this.applyWrite(tx, actor, propertyId, bookingId, scope, own, deny, meta, {
@@ -124,7 +167,8 @@ export class BookingLifecycleService {
                     attendance: false,
                     action: 'bookings.booking.cancelled',
                     event: BookingEvents.cancelled,
-                    apply: (b, now) => cancelBooking(b, { initiator, reason: input.reason, now, expectedVersion: input.version }),
+                    apply: (b, now) =>
+                      cancelBooking(b, { initiator, reason: input.reason, now, expectedVersion: input.version }),
                   }),
                 );
                 return { status: 200, body };
@@ -174,21 +218,54 @@ export class BookingLifecycleService {
    * confirmed booking that overlaps it is cancelled with reason `maintenance` and a full refund, one cancellation
    * event each, plus `bookings.amenity.closed.v1`. Idempotent (ADR-0007); the period must start in the future.
    */
-  async close(actor: Actor, propertyId: string, amenityId: string, input: ClosureInput, meta: RequestMeta): R<IdempotentResponse<ClosureDto>> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+  async close(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    input: ClosureInput,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<ClosureDto>> {
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     const scope = e.value;
-    const stored = await this.d.uow.storedIdempotency({ tenantId: scope.tenantId, propertyId }, actor.userId, input.idempotency.key);
+    const stored = await this.d.uow.storedIdempotency(
+      { tenantId: scope.tenantId, propertyId },
+      actor.userId,
+      input.idempotency.key,
+    );
     if (stored && stored.statusCode !== null) {
       if (stored.requestHash !== input.idempotency.requestHash) {
-        return err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
       }
       return ok({ status: stored.statusCode, body: stored.response as ClosureDto, replayed: true });
     }
-    const created = newBlackout({ id: this.d.ids.next(), startsAt: input.startsAt, endsAt: input.endsAt, reason: input.reason, closure: true });
+    const created = newBlackout({
+      id: this.d.ids.next(),
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+      reason: input.reason,
+      closure: true,
+    });
     if (!created.ok) return created;
     if (input.startsAt.getTime() <= this.d.clock.now().getTime()) {
-      return err(domainError('VALIDATION_FAILED', 'Validation failed', [{ field: 'startsAt', message: 'a closure must start in the future' }]));
+      return err(
+        domainError('VALIDATION_FAILED', 'Validation failed', [
+          { field: 'startsAt', message: 'a closure must start in the future' },
+        ]),
+      );
     }
     const blackout = created.value;
     return auditDenialAfter(this.d, actor, 'amenity:update', scope, propertyId, meta, (deny) =>
@@ -197,7 +274,13 @@ export class BookingLifecycleService {
           ok(
             await idempotentWrite(
               tx.idempotency,
-              { key: input.idempotency.key, tenantId: scope.tenantId, actorId: actor.userId, requestHash: input.idempotency.requestHash, now: this.d.clock.now() },
+              {
+                key: input.idempotency.key,
+                tenantId: scope.tenantId,
+                actorId: actor.userId,
+                requestHash: input.idempotency.requestHash,
+                now: this.d.clock.now(),
+              },
               async () => {
                 const body = must(await this.closeIn(tx, actor, propertyId, scope, amenityId, blackout, deny, meta));
                 return { status: 201, body };
@@ -212,18 +295,32 @@ export class BookingLifecycleService {
   // ---------------- internals ----------------
 
   /** One lifecycle write in its own transaction (no idempotency: approvals and attendance create neither money nor bookings). */
-  private async write(actor: Actor, propertyId: string, bookingId: string, meta: RequestMeta, spec: WriteSpec): R<BookingDto> {
+  private async write(
+    actor: Actor,
+    propertyId: string,
+    bookingId: string,
+    meta: RequestMeta,
+    spec: WriteSpec,
+  ): R<BookingDto> {
     const e = await enterBooking(this.d, actor, propertyId, spec.permission, meta, { type: 'booking', id: bookingId });
     if (!e.ok) return e;
     const scope = e.value;
     if (scope.own && spec.permission === 'booking:update') {
-      return err(domainError('FORBIDDEN', 'You do not have permission for this action', [{ permission: spec.permission }]));
+      return err(
+        domainError('FORBIDDEN', 'You do not have permission for this action', [{ permission: spec.permission }]),
+      );
     }
     if (spec.attendance && !(await this.d.flags.isEnabled(scope.tenantId, 'bkg.attendance'))) {
-      return err(domainError(AppErrorCodes.FEATURE_DISABLED, 'Attendance tracking is not enabled for this tenant', [{ flag: 'bkg.attendance' }]));
+      return err(
+        domainError(AppErrorCodes.FEATURE_DISABLED, 'Attendance tracking is not enabled for this tenant', [
+          { flag: 'bkg.attendance' },
+        ]),
+      );
     }
     // B2: the member is resolved before the transaction opens, never inside it.
-    const own = scope.own ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId }) : null;
+    const own = scope.own
+      ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId })
+      : null;
     return auditDenialAfter(this.d, actor, spec.permission, scope, propertyId, meta, (deny) =>
       this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, (tx) =>
         this.applyWrite(tx, actor, propertyId, bookingId, scope, own, deny, meta, spec),
@@ -308,7 +405,12 @@ export class BookingLifecycleService {
 
     const cancelledIds: string[] = [];
     for (const b of affected) {
-      const cancelled = cancelBooking(b, { initiator: 'property', reason: 'maintenance', now, expectedVersion: b.version });
+      const cancelled = cancelBooking(b, {
+        initiator: 'property',
+        reason: 'maintenance',
+        now,
+        expectedVersion: b.version,
+      });
       if (!cancelled.ok) return err(cancelled.error);
       const next = cancelled.value;
       if (!(await tx.bookings.update(next, b.version, now))) return err(versionConflict());
@@ -340,7 +442,12 @@ export class BookingLifecycleService {
       entityId: blackout.id,
       tenantId: scope.tenantId,
       propertyId,
-      after: { amenityId, startsAt: blackout.startsAt.toISOString(), endsAt: blackout.endsAt.toISOString(), cancelledCount: cancelledIds.length },
+      after: {
+        amenityId,
+        startsAt: blackout.startsAt.toISOString(),
+        endsAt: blackout.endsAt.toISOString(),
+        cancelledCount: cancelledIds.length,
+      },
     });
     await tx.outbox.append({
       type: BookingEvents.amenityClosed,
@@ -367,4 +474,3 @@ export class BookingLifecycleService {
     });
   }
 }
-

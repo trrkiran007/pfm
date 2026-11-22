@@ -26,10 +26,7 @@ describe('AMN-03 slot grid from the weekly schedule', () => {
 
   it('AMN-03: the buffer separates slots: the next slot starts after slot length plus buffer', () => {
     const grid = slotGrid([MON], [{ weekday: 1, openMinute: 6 * 60, closeMinute: 9 * 60 }], 60, 30, KOLKATA);
-    expect(grid.map((s) => s.startsAt.toISOString())).toEqual([
-      '2026-11-23T00:30:00.000Z',
-      '2026-11-23T02:00:00.000Z',
-    ]);
+    expect(grid.map((s) => s.startsAt.toISOString())).toEqual(['2026-11-23T00:30:00.000Z', '2026-11-23T02:00:00.000Z']);
     const first = grid[0]!;
     expect(first.endsAt.toISOString()).toBe('2026-11-23T01:30:00.000Z');
     expect(first.blockedUntil.toISOString()).toBe('2026-11-23T02:00:00.000Z');
@@ -48,13 +45,7 @@ describe('AMN-03 slot grid from the weekly schedule', () => {
 
   it('AMN-03: the grid is the same for an all-day window in a zone with DST (New York, March 2026)', () => {
     const sun = parseLocalDate('2026-03-08');
-    const grid = slotGrid(
-      [sun],
-      [{ weekday: 7, openMinute: 0, closeMinute: 180 }],
-      60,
-      0,
-      'America/New_York',
-    );
+    const grid = slotGrid([sun], [{ weekday: 7, openMinute: 0, closeMinute: 180 }], 60, 0, 'America/New_York');
     // 00:00 EST, 01:00 EST, then the 02:00-02:59 hour does not exist, so the slot at 03:00 EDT follows at 07:00Z.
     expect(grid.map((s) => s.startsAt.toISOString())).toEqual([
       '2026-03-08T05:00:00.000Z',

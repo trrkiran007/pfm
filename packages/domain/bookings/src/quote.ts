@@ -22,7 +22,8 @@ export function selectSlots(grid: readonly Slot[], requested: readonly Date[]): 
   for (const at of requested) {
     const slot = byStart.get(at.getTime());
     if (!slot) return err(slotUnavailable(at, 'not a slot of this amenity'));
-    if (picked.some((p) => p.startsAt.getTime() === slot.startsAt.getTime())) return err(slotUnavailable(at, 'selected twice'));
+    if (picked.some((p) => p.startsAt.getTime() === slot.startsAt.getTime()))
+      return err(slotUnavailable(at, 'selected twice'));
     picked.push(slot);
   }
   picked.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime());
@@ -86,8 +87,12 @@ export function quoteBooking(input: QuoteInput): Result<Quote, DomainError> {
   const { amenity, prices, slots } = input;
   const issues = new Issues();
   if (slots.length === 0) issues.add('slots', 'select at least one slot');
-  if (amenity.mode === 'exclusive' && input.headCount !== 1) issues.add('headCount', 'an exclusive amenity books one head');
-  if (amenity.mode === 'shared' && (!Number.isInteger(input.headCount) || input.headCount < 1 || input.headCount > amenity.capacity))
+  if (amenity.mode === 'exclusive' && input.headCount !== 1)
+    issues.add('headCount', 'an exclusive amenity books one head');
+  if (
+    amenity.mode === 'shared' &&
+    (!Number.isInteger(input.headCount) || input.headCount < 1 || input.headCount > amenity.capacity)
+  )
     issues.add('headCount', `must be between 1 and the capacity of ${amenity.capacity}`);
   for (let i = 1; i < slots.length; i++) {
     if (slots[i]!.startsAt.getTime() !== slots[i - 1]!.blockedUntil.getTime())

@@ -26,7 +26,8 @@ export function validateCancellationTiers(tiers: readonly CancellationTier[]): R
   if (!issues.failed) {
     const sorted = [...tiers].sort((a, b) => b.hoursBefore - a.hoursBefore);
     for (let i = 1; i < sorted.length; i++) {
-      if (sorted[i]!.hoursBefore === sorted[i - 1]!.hoursBefore) issues.add('tiers', 'hours before start must be unique');
+      if (sorted[i]!.hoursBefore === sorted[i - 1]!.hoursBefore)
+        issues.add('tiers', 'hours before start must be unique');
       if (sorted[i]!.refundPercent > sorted[i - 1]!.refundPercent)
         issues.add('tiers', 'the refund must not rise as the cancellation gets later');
     }

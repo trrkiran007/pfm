@@ -104,23 +104,67 @@ export default function AmenitiesPage() {
       {canManage && (
         <Card title={t('amenities.new')}>
           <form onSubmit={create} className="grid gap-3 sm:grid-cols-2">
-            <Field label={t('amenities.name')} required value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-            <Field label={t('amenities.category')} required value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
-            <Select label={t('amenities.mode')} value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value as typeof form.mode })}>
+            <Field
+              label={t('amenities.name')}
+              required
+              value={form.name}
+              onChange={(e) => setForm({ ...form, name: e.target.value })}
+            />
+            <Field
+              label={t('amenities.category')}
+              required
+              value={form.category}
+              onChange={(e) => setForm({ ...form, category: e.target.value })}
+            />
+            <Select
+              label={t('amenities.mode')}
+              value={form.mode}
+              onChange={(e) => setForm({ ...form, mode: e.target.value as typeof form.mode })}
+            >
               <option value="exclusive">{t('amenities.mode.exclusive')}</option>
               <option value="shared">{t('amenities.mode.shared')}</option>
             </Select>
             {form.mode === 'shared' && (
-              <Field label={t('amenities.capacity')} required type="number" min={1} max={500} value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
+              <Field
+                label={t('amenities.capacity')}
+                required
+                type="number"
+                min={1}
+                max={500}
+                value={form.capacity}
+                onChange={(e) => setForm({ ...form, capacity: e.target.value })}
+              />
             )}
-            <Field label={t('amenities.slotMinutes')} required type="number" min={15} max={1440} step={15} value={form.slotMinutes} onChange={(e) => setForm({ ...form, slotMinutes: e.target.value })} />
-            <Field label={t('amenities.bufferMinutes')} type="number" min={0} max={240} value={form.bufferMinutes} onChange={(e) => setForm({ ...form, bufferMinutes: e.target.value })} />
-            <Select label={t('amenities.approval')} value={form.approvalMode} onChange={(e) => setForm({ ...form, approvalMode: e.target.value as typeof form.approvalMode })}>
+            <Field
+              label={t('amenities.slotMinutes')}
+              required
+              type="number"
+              min={15}
+              max={1440}
+              step={15}
+              value={form.slotMinutes}
+              onChange={(e) => setForm({ ...form, slotMinutes: e.target.value })}
+            />
+            <Field
+              label={t('amenities.bufferMinutes')}
+              type="number"
+              min={0}
+              max={240}
+              value={form.bufferMinutes}
+              onChange={(e) => setForm({ ...form, bufferMinutes: e.target.value })}
+            />
+            <Select
+              label={t('amenities.approval')}
+              value={form.approvalMode}
+              onChange={(e) => setForm({ ...form, approvalMode: e.target.value as typeof form.approvalMode })}
+            >
               <option value="auto_confirm">{t('amenities.approval.auto_confirm')}</option>
               <option value="staff_approval">{t('amenities.approval.staff_approval')}</option>
             </Select>
             <div className="sm:col-span-2">
-              <Button type="submit" disabled={saving}>{t('amenities.create')}</Button>
+              <Button type="submit" disabled={saving}>
+                {t('amenities.create')}
+              </Button>
             </div>
           </form>
         </Card>

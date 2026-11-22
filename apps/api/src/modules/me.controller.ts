@@ -80,7 +80,10 @@ export class MeController {
   ) {
     const query = parse(MyBookingsQuery.pick({ propertyId: true }), q);
     const propertyId = query.propertyId ?? actor.activePropertyId;
-    if (!propertyId) throw new ApiError(400, 'VALIDATION_FAILED', 'Validation failed', [{ field: 'propertyId', message: 'choose a property, or sign in to one' }]);
+    if (!propertyId)
+      throw new ApiError(400, 'VALIDATION_FAILED', 'Validation failed', [
+        { field: 'propertyId', message: 'choose a property, or sign in to one' },
+      ]);
     return bookingView(unwrap(await this.s.bookings.getMine(actor, propertyId, bookingId, meta)));
   }
 

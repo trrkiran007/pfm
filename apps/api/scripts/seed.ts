@@ -206,7 +206,9 @@ async function main() {
         );
       }
       const current = await s.registration.getJoinCode(ta, green, meta);
-      const joinCode = current.ok ? current.value : must(await s.registration.issueJoinCode(ta, green, meta), 'join code');
+      const joinCode = current.ok
+        ? current.value
+        : must(await s.registration.issueJoinCode(ta, green, meta), 'join code');
       const request = must(
         await s.registration.submitJoinRequest(
           await signIn(residentEmail),
@@ -229,7 +231,10 @@ async function main() {
 
     // 5. Amenities (I3, AMN-01..08): six synthetic amenities with weekly hours, prices, a policy and one blackout.
     //    Idempotent: an amenity with the same name is kept as it is.
-    const ensureAmenity = async (propertyId: string, input: CreateAmenityInput): Promise<{ id: string; version: number }> => {
+    const ensureAmenity = async (
+      propertyId: string,
+      input: CreateAmenityInput,
+    ): Promise<{ id: string; version: number }> => {
       const existing = must(await s.catalogue.listAmenities(ta, propertyId, { limit: 200 }, meta), 'list amenities');
       const found = existing.items.find((x) => x.name === input.name);
       if (found) return { id: found.id, version: found.version };
@@ -237,21 +242,107 @@ async function main() {
       return { id: created.id, version: created.version };
     };
     const daily = (opensMinute: number, closesMinute: number): WeeklyWindow[] =>
-      ([1, 2, 3, 4, 5, 6, 7] as Weekday[]).map((weekday) => ({ weekday, openMinute: opensMinute, closeMinute: closesMinute }));
-    const catalogue: Array<{ propertyId: string; input: CreateAmenityInput; hours: WeeklyWindow[]; basis: 'free' | 'per_slot'; rate: bigint; deposit: bigint }> = [
-      { propertyId: green, input: { name: 'Party Hall', category: 'Party hall', mode: 'exclusive', slotMinutes: 120, bufferMinutes: 30, approvalMode: 'staff_approval', rulesText: 'Music ends at 22:00.' }, hours: daily(10 * 60, 22 * 60), basis: 'per_slot', rate: 150_000n, deposit: 500_000n },
-      { propertyId: green, input: { name: 'Tennis Court', category: 'Sports court', mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0 }, hours: daily(6 * 60, 22 * 60), basis: 'free', rate: 0n, deposit: 0n },
-      { propertyId: green, input: { name: 'Swimming Pool', category: 'Pool', mode: 'shared', capacity: 20, slotMinutes: 60, bufferMinutes: 0 }, hours: daily(6 * 60, 20 * 60), basis: 'free', rate: 0n, deposit: 0n },
-      { propertyId: green, input: { name: 'Gym', category: 'Gym', mode: 'shared', capacity: 15, slotMinutes: 60, bufferMinutes: 0 }, hours: daily(5 * 60, 22 * 60), basis: 'free', rate: 0n, deposit: 0n },
-      { propertyId: green, input: { name: 'Guest Room', category: 'Clubhouse', mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'staff_approval' }, hours: daily(9 * 60, 21 * 60), basis: 'free', rate: 0n, deposit: 0n },
-      { propertyId: club, input: { name: 'Club Pool', category: 'Pool', mode: 'shared', capacity: 30, slotMinutes: 60, bufferMinutes: 0, eligibility: { memberOnly: true } }, hours: daily(7 * 60, 21 * 60), basis: 'free', rate: 0n, deposit: 0n },
+      ([1, 2, 3, 4, 5, 6, 7] as Weekday[]).map((weekday) => ({
+        weekday,
+        openMinute: opensMinute,
+        closeMinute: closesMinute,
+      }));
+    const catalogue: Array<{
+      propertyId: string;
+      input: CreateAmenityInput;
+      hours: WeeklyWindow[];
+      basis: 'free' | 'per_slot';
+      rate: bigint;
+      deposit: bigint;
+    }> = [
+      {
+        propertyId: green,
+        input: {
+          name: 'Party Hall',
+          category: 'Party hall',
+          mode: 'exclusive',
+          slotMinutes: 120,
+          bufferMinutes: 30,
+          approvalMode: 'staff_approval',
+          rulesText: 'Music ends at 22:00.',
+        },
+        hours: daily(10 * 60, 22 * 60),
+        basis: 'per_slot',
+        rate: 150_000n,
+        deposit: 500_000n,
+      },
+      {
+        propertyId: green,
+        input: { name: 'Tennis Court', category: 'Sports court', mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0 },
+        hours: daily(6 * 60, 22 * 60),
+        basis: 'free',
+        rate: 0n,
+        deposit: 0n,
+      },
+      {
+        propertyId: green,
+        input: {
+          name: 'Swimming Pool',
+          category: 'Pool',
+          mode: 'shared',
+          capacity: 20,
+          slotMinutes: 60,
+          bufferMinutes: 0,
+        },
+        hours: daily(6 * 60, 20 * 60),
+        basis: 'free',
+        rate: 0n,
+        deposit: 0n,
+      },
+      {
+        propertyId: green,
+        input: { name: 'Gym', category: 'Gym', mode: 'shared', capacity: 15, slotMinutes: 60, bufferMinutes: 0 },
+        hours: daily(5 * 60, 22 * 60),
+        basis: 'free',
+        rate: 0n,
+        deposit: 0n,
+      },
+      {
+        propertyId: green,
+        input: {
+          name: 'Guest Room',
+          category: 'Clubhouse',
+          mode: 'exclusive',
+          slotMinutes: 60,
+          bufferMinutes: 0,
+          approvalMode: 'staff_approval',
+        },
+        hours: daily(9 * 60, 21 * 60),
+        basis: 'free',
+        rate: 0n,
+        deposit: 0n,
+      },
+      {
+        propertyId: club,
+        input: {
+          name: 'Club Pool',
+          category: 'Pool',
+          mode: 'shared',
+          capacity: 30,
+          slotMinutes: 60,
+          bufferMinutes: 0,
+          eligibility: { memberOnly: true },
+        },
+        hours: daily(7 * 60, 21 * 60),
+        basis: 'free',
+        rate: 0n,
+        deposit: 0n,
+      },
     ];
     // m10: each write carries the amenity version the previous write returned (the seed runs in order).
     const seededAmenities = new Map<string, string>();
     for (const c of catalogue) {
       const seeded = await ensureAmenity(c.propertyId, c.input);
       seededAmenities.set(c.input.name, seeded.id);
-      const hours = must(await s.catalogue.setSchedule(ta, c.propertyId, seeded.id, c.hours, seeded.version, meta), `hours ${c.input.name}`);
+      const hours = must(
+        await s.catalogue.setSchedule(ta, c.propertyId, seeded.id, c.hours, seeded.version, meta),
+        `hours ${c.input.name}`,
+      );
       must(
         await s.catalogue.setPriceRules(
           ta,
@@ -265,7 +356,8 @@ async function main() {
       );
     }
     const partyHall = seededAmenities.get('Party Hall')!;
-    const partyHallVersion = must(await s.catalogue.getAmenity(ta, green, partyHall, meta), 'read party hall').amenity.version;
+    const partyHallVersion = must(await s.catalogue.getAmenity(ta, green, partyHall, meta), 'read party hall').amenity
+      .version;
     must(
       await s.catalogue.setCancellationPolicy(
         ta,
@@ -289,7 +381,11 @@ async function main() {
           ta,
           green,
           tennis,
-          { startsAt: new Date('2030-01-06T02:30:00Z'), endsAt: new Date('2030-01-06T05:30:00Z'), reason: 'Annual resurfacing' },
+          {
+            startsAt: new Date('2030-01-06T02:30:00Z'),
+            endsAt: new Date('2030-01-06T05:30:00Z'),
+            reason: 'Annual resurfacing',
+          },
           meta,
         ),
         'tennis blackout',

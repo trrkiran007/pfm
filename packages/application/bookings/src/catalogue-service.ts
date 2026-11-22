@@ -1,10 +1,4 @@
-import {
-  abortable,
-  AppErrorCodes,
-  auditBy,
-  type Page,
-  type RequestMeta,
-} from '@propsquare/application-kernel';
+import { abortable, AppErrorCodes, auditBy, type Page, type RequestMeta } from '@propsquare/application-kernel';
 import {
   DEFAULT_BOOKING_SETTINGS,
   DEFAULT_CANCELLATION_TIERS,
@@ -26,8 +20,26 @@ import {
   type PriceTable,
   type WeeklyWindow,
 } from '@propsquare/domain-bookings';
-import { domainError, err, ok, isUuid, type Actor, type DomainError, type Permission, type Result } from '@propsquare/shared-kernel';
-import { auditDenialAfter, enter, invalidState, notFound, notFoundAudited, versionConflict, type Deny, type Entered } from './access';
+import {
+  domainError,
+  err,
+  ok,
+  isUuid,
+  type Actor,
+  type DomainError,
+  type Permission,
+  type Result,
+} from '@propsquare/shared-kernel';
+import {
+  auditDenialAfter,
+  enter,
+  invalidState,
+  notFound,
+  notFoundAudited,
+  versionConflict,
+  type Deny,
+  type Entered,
+} from './access';
 import type { BookingsDeps, BookingsTx, R } from './ports';
 
 export interface AmenityDetail {
@@ -49,7 +61,12 @@ export interface PriceRulesInput {
   readonly standardMinor: bigint;
   readonly depositMinor: bigint;
   readonly weekendMinor: bigint | null;
-  readonly peak: { readonly weekdays: readonly WeeklyWindow['weekday'][]; readonly fromMinute: number; readonly toMinute: number; readonly amountMinor: bigint } | null;
+  readonly peak: {
+    readonly weekdays: readonly WeeklyWindow['weekday'][];
+    readonly fromMinute: number;
+    readonly toMinute: number;
+    readonly amountMinor: bigint;
+  } | null;
 }
 
 const CONSUMER_STATUSES: readonly AmenityStatus[] = ['active', 'under_maintenance'];
@@ -65,8 +82,7 @@ const PHOTO_DOWNLOAD_TTL_SECONDS = 300;
 
 const isPhotoType = (value: string): value is (typeof PHOTO_TYPES)[number] =>
   (PHOTO_TYPES as readonly string[]).includes(value);
-const invalidContentType = (): DomainError =>
-  invalidField('contentType', `must be one of ${PHOTO_TYPES.join(', ')}`);
+const invalidContentType = (): DomainError => invalidField('contentType', `must be one of ${PHOTO_TYPES.join(', ')}`);
 
 /** Object key of an amenity photo: UUID path segments only, never a file name or a number (ADR-0008). */
 const photoKey = (tenantId: string, propertyId: string, amenityId: string, photoId: string): string =>
@@ -111,7 +127,15 @@ export class CatalogueService {
     expectedVersion: number,
     meta: RequestMeta,
   ): R<Amenity> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     if (patch.structureNodeId) {
       const node = await this.structureNode(e.value, propertyId, patch.structureNodeId);
@@ -121,9 +145,10 @@ export class CatalogueService {
       const before = await tx.amenities.get(amenityId, { forUpdate: true });
       if (!before) return err(notFound());
       if (before.version !== expectedVersion) return err(versionConflict());
-      const future = patch.mode !== undefined && patch.mode !== before.mode
-        ? await tx.bookings.countFutureBlocking(amenityId, this.d.clock.now())
-        : 0;
+      const future =
+        patch.mode !== undefined && patch.mode !== before.mode
+          ? await tx.bookings.countFutureBlocking(amenityId, this.d.clock.now())
+          : 0;
       const after = updateAmenity(before, patch, future);
       if (!after.ok) return after;
       if (!(await tx.amenities.update(after.value, expectedVersion))) return err(versionConflict());
@@ -153,8 +178,23 @@ export class CatalogueService {
     amenityId: string,
     contentType: string,
     meta: RequestMeta,
-  ): R<{ photoId: string; key: string; url: string; fields: Record<string, string>; expiresAt: string; maxBytes: number }> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+  ): R<{
+    photoId: string;
+    key: string;
+    url: string;
+    fields: Record<string, string>;
+    expiresAt: string;
+    maxBytes: number;
+  }> {
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     if (!isPhotoType(contentType)) return err(invalidContentType());
     const exists = await this.read(e.value, propertyId, actor, (tx) => tx.amenities.get(amenityId));
@@ -182,7 +222,15 @@ export class CatalogueService {
     input: { readonly contentType: string; readonly expectedVersion: number },
     meta: RequestMeta,
   ): R<Amenity> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     if (!isPhotoType(input.contentType)) return err(invalidContentType());
     const before = await this.read(e.value, propertyId, actor, (tx) => tx.amenities.get(amenityId));
@@ -224,7 +272,15 @@ export class CatalogueService {
     expectedVersion: number,
     meta: RequestMeta,
   ): R<Amenity> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx) => {
       const current = await tx.amenities.get(amenityId, { forUpdate: true });
@@ -259,12 +315,23 @@ export class CatalogueService {
     photoId: string,
     meta: RequestMeta,
   ): R<{ url: string; expiresAt: string }> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:read', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:read',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     const amenity = await this.read(e.value, propertyId, actor, (tx) => tx.amenities.get(amenityId));
     if (!amenity || !amenity.photos.includes(photoId)) return err(notFound());
     if (!e.value.staff && !CONSUMER_STATUSES.includes(amenity.status)) return err(notFound());
-    const url = await this.d.photos.presignDownload(photoKey(e.value.tenantId, propertyId, amenityId, photoId), PHOTO_DOWNLOAD_TTL_SECONDS);
+    const url = await this.d.photos.presignDownload(
+      photoKey(e.value.tenantId, propertyId, amenityId, photoId),
+      PHOTO_DOWNLOAD_TTL_SECONDS,
+    );
     const expiresAt = new Date(this.d.clock.now().getTime() + PHOTO_DOWNLOAD_TTL_SECONDS * 1000).toISOString();
     return ok({ url, expiresAt });
   }
@@ -277,27 +344,46 @@ export class CatalogueService {
     if (q.status && statuses && !statuses.includes(q.status)) return ok({ items: [], nextCursor: null });
     const filter = q.status ? { statuses: [q.status] } : statuses ? { statuses } : {};
     if (!q.structureNodeId) {
-      return ok(await this.read(e.value, propertyId, actor, (tx) => tx.amenities.list(filter, { limit: q.limit, ...(q.cursor ? { cursor: q.cursor } : {}) })));
+      return ok(
+        await this.read(e.value, propertyId, actor, (tx) =>
+          tx.amenities.list(filter, { limit: q.limit, ...(q.cursor ? { cursor: q.cursor } : {}) }),
+        ),
+      );
     }
     const flag = await this.d.flags.isEnabled(e.value.tenantId, 'amn.structure_link');
     if (!flag) return err(domainError(AppErrorCodes.FEATURE_DISABLED, 'Structure links are not enabled'));
     // m16: the matching ids are found first (ancestry is another context's query, so it runs outside the transaction),
     // then the page is read with the keyset cursor, so every match is reachable and nextCursor is set when more follow.
-    const items = await this.read(e.value, propertyId, actor, async (tx) => (await tx.amenities.all()).filter((a) => !statuses || statuses.includes(a.status)));
+    const items = await this.read(e.value, propertyId, actor, async (tx) =>
+      (await tx.amenities.all()).filter((a) => !statuses || statuses.includes(a.status)),
+    );
     const nodeIds = items.map((a) => a.structureNodeId).filter((x): x is string => x !== null);
-    const ancestry = nodeIds.length ? await this.d.structure.ancestry(e.value.tenantId, propertyId, [...new Set(nodeIds)]) : {};
+    const ancestry = nodeIds.length
+      ? await this.d.structure.ancestry(e.value.tenantId, propertyId, [...new Set(nodeIds)])
+      : {};
     const ids = items
       .filter((a) => a.structureNodeId !== null && (ancestry[a.structureNodeId] ?? []).includes(q.structureNodeId!))
       .map((a) => a.id);
     return ok(
       await this.read(e.value, propertyId, actor, (tx) =>
-        tx.amenities.list({ ...(statuses ? { statuses } : {}), ids }, { limit: q.limit, ...(q.cursor ? { cursor: q.cursor } : {}) }),
+        tx.amenities.list(
+          { ...(statuses ? { statuses } : {}), ids },
+          { limit: q.limit, ...(q.cursor ? { cursor: q.cursor } : {}) },
+        ),
       ),
     );
   }
 
   async getAmenity(actor: Actor, propertyId: string, amenityId: string, meta: RequestMeta): R<AmenityDetail> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:read', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:read',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     const found = await this.read(e.value, propertyId, actor, async (tx) => {
       const amenity = await tx.amenities.get(amenityId);
@@ -309,7 +395,16 @@ export class CatalogueService {
         cancellationPolicy: (await tx.policies.get(amenityId)) ?? [...DEFAULT_CANCELLATION_TIERS],
       };
     });
-    if (!found) return notFoundAudited(this.d, actor, 'amenity:read', e.value, propertyId, { type: 'amenity', id: amenityId }, meta);
+    if (!found)
+      return notFoundAudited(
+        this.d,
+        actor,
+        'amenity:read',
+        e.value,
+        propertyId,
+        { type: 'amenity', id: amenityId },
+        meta,
+      );
     if (!e.value.staff && found.amenity.status === 'hidden') return err(notFound());
     return ok(found);
   }
@@ -325,7 +420,15 @@ export class CatalogueService {
     expectedVersion: number,
     meta: RequestMeta,
   ): R<{ windows: WeeklyWindow[]; amenityVersion: number }> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     const valid = validateWeeklyWindows(windows);
     if (!valid.ok) return valid;
@@ -351,13 +454,30 @@ export class CatalogueService {
   // ---------------- Blackouts (AMN-03; closures are slice 4) ----------------
 
   async listBlackouts(actor: Actor, propertyId: string, amenityId: string, meta: RequestMeta): R<Blackout[]> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:read', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:read',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     const result = await this.read(e.value, propertyId, actor, async (tx) => {
       if (!(await tx.amenities.get(amenityId))) return null;
       return tx.blackouts.list(amenityId);
     });
-    if (!result) return notFoundAudited(this.d, actor, 'amenity:read', e.value, propertyId, { type: 'amenity', id: amenityId }, meta);
+    if (!result)
+      return notFoundAudited(
+        this.d,
+        actor,
+        'amenity:read',
+        e.value,
+        propertyId,
+        { type: 'amenity', id: amenityId },
+        meta,
+      );
     return ok(result);
   }
 
@@ -368,9 +488,23 @@ export class CatalogueService {
     input: { startsAt: Date; endsAt: Date; reason: string },
     meta: RequestMeta,
   ): R<Blackout> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
-    const created = newBlackout({ id: this.d.ids.next(), startsAt: input.startsAt, endsAt: input.endsAt, reason: input.reason, closure: false });
+    const created = newBlackout({
+      id: this.d.ids.next(),
+      startsAt: input.startsAt,
+      endsAt: input.endsAt,
+      reason: input.reason,
+      closure: false,
+    });
     if (!created.ok) return created;
     const blackout = created.value;
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
@@ -390,14 +524,30 @@ export class CatalogueService {
     });
   }
 
-  async deleteBlackout(actor: Actor, propertyId: string, amenityId: string, blackoutId: string, meta: RequestMeta): R<true> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+  async deleteBlackout(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    blackoutId: string,
+    meta: RequestMeta,
+  ): R<true> {
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
       const b = await tx.blackouts.get(blackoutId);
       if (!b || b.amenityId !== amenityId) return deny({ type: 'amenity_blackout', id: blackoutId });
-      if (b.closure) return err(invalidState('A maintenance closure is cancelled through the closure action, not deleted'));
-      if (b.startsAt.getTime() <= this.d.clock.now().getTime()) return err(invalidState('Only future blackout periods can be removed'));
+      if (b.closure)
+        return err(invalidState('A maintenance closure is cancelled through the closure action, not deleted'));
+      if (b.startsAt.getTime() <= this.d.clock.now().getTime())
+        return err(invalidState('Only future blackout periods can be removed'));
       await tx.blackouts.delete(blackoutId);
       await tx.audit.record({
         ...auditBy(actor, meta),
@@ -423,7 +573,15 @@ export class CatalogueService {
     expectedVersion: number,
     meta: RequestMeta,
   ): R<{ table: PriceTable; amenityVersion: number }> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     const table: PriceTable = {
       basis: input.basis,
@@ -463,7 +621,15 @@ export class CatalogueService {
     expectedVersion: number,
     meta: RequestMeta,
   ): R<{ tiers: CancellationTier[]; amenityVersion: number }> {
-    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'amenity:update',
+      meta,
+      { type: 'amenity', id: amenityId },
+      'amenities',
+    );
     if (!e.ok) return e;
     const valid = validateCancellationTiers(tiers);
     if (!valid.ok) return valid;
@@ -488,7 +654,11 @@ export class CatalogueService {
 
   // ---------------- Booking settings (BKG-04, BKG-10, BKG-11) ----------------
 
-  async getBookingSettings(actor: Actor, propertyId: string, meta: RequestMeta): R<BookingSettings & { version: number }> {
+  async getBookingSettings(
+    actor: Actor,
+    propertyId: string,
+    meta: RequestMeta,
+  ): R<BookingSettings & { version: number }> {
     const e = await enter(this.d, actor, propertyId, 'booking:read', meta, { type: 'property_setting' }, 'booking');
     if (!e.ok) return e;
     const stored = await this.read(e.value, propertyId, actor, (tx) => tx.settings.get());
@@ -536,7 +706,12 @@ export class CatalogueService {
    * caller read (409 VERSION_CONFLICT when stale; 404 when the amenity is not in scope) and bumps the version in the
    * same transaction. The bump is conditional on the version too, so a lost race still answers 409.
    */
-  private async lockAndBump(tx: BookingsTx, amenityId: string, expectedVersion: number, deny: Deny): Promise<Result<Amenity, DomainError>> {
+  private async lockAndBump(
+    tx: BookingsTx,
+    amenityId: string,
+    expectedVersion: number,
+    deny: Deny,
+  ): Promise<Result<Amenity, DomainError>> {
     const current = await tx.amenities.get(amenityId, { forUpdate: true });
     if (!current) return deny({ type: 'amenity', id: amenityId });
     if (current.version !== expectedVersion) return err(versionConflict());

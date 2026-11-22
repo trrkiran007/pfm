@@ -36,7 +36,10 @@ const base = (over: Partial<NewBookingInput> = {}): NewBookingInput => ({
   termsHash: 'a'.repeat(64),
   canonicalTerms: '{"v":1}',
   amenitySnapshot: { ...SNAPSHOT },
-  cancellationTiers: [{ hoursBefore: 24, refundPercent: 100 }, { hoursBefore: 0, refundPercent: 0 }],
+  cancellationTiers: [
+    { hoursBefore: 24, refundPercent: 100 },
+    { hoursBefore: 0, refundPercent: 0 },
+  ],
   createdByKind: 'consumer',
   ...over,
 });
@@ -79,7 +82,9 @@ describe('BKG-03 booking creation: confirm at once or wait for approval', () => 
   });
 
   it('BR-MNY-01: money stays integer paise on the booking and the rule rejects a fractional head count', () => {
-    const r = createBooking(base({ exclusive: false, headCount: 2.5, amenitySnapshot: { ...SNAPSHOT, mode: 'shared' } }));
+    const r = createBooking(
+      base({ exclusive: false, headCount: 2.5, amenitySnapshot: { ...SNAPSHOT, mode: 'shared' } }),
+    );
     expect(!r.ok && r.error.code).toBe('VALIDATION_FAILED');
   });
 
@@ -95,13 +100,18 @@ describe('BKG-03 booking creation: confirm at once or wait for approval', () => 
   });
 
   it('BR-BKG-08: the booking snapshots the cancellation tiers it was created under', () => {
-    const tiers = [{ hoursBefore: 48, refundPercent: 100 }, { hoursBefore: 0, refundPercent: 10 }];
+    const tiers = [
+      { hoursBefore: 48, refundPercent: 100 },
+      { hoursBefore: 0, refundPercent: 10 },
+    ];
     const r = createBooking(base({ cancellationTiers: tiers }));
     expect(r.ok && r.value.cancellationTiers).toEqual(tiers);
   });
 
   it('BR-BKG-01: the blocked range covers the booking, so its end cannot be after the blocked end', () => {
-    const bad = createBooking(base({ endsAt: new Date(SLOT_10.endsAt.getTime() + 60_000), blockedUntil: SLOT_10.endsAt }));
+    const bad = createBooking(
+      base({ endsAt: new Date(SLOT_10.endsAt.getTime() + 60_000), blockedUntil: SLOT_10.endsAt }),
+    );
     expect(!bad.ok && bad.error.code).toBe('VALIDATION_FAILED');
   });
 
@@ -155,7 +165,14 @@ describe('BR-BKG-01 / BR-BKG-02 / BR-BKG-07 slot decisions at creation', () => {
 
   it('BR-BKG-01: an exclusive slot taken by another booking is BOOKING_SLOT_TAKEN (409)', () => {
     const taken: ActiveBooking[] = [
-      { startsAt: SLOT_10.startsAt, blockedUntil: SLOT_10.blockedUntil, headCount: 1, status: 'confirmed', holdExpiresAt: null, exclusive: true },
+      {
+        startsAt: SLOT_10.startsAt,
+        blockedUntil: SLOT_10.blockedUntil,
+        headCount: 1,
+        status: 'confirmed',
+        holdExpiresAt: null,
+        exclusive: true,
+      },
     ];
     const r = decideSlotAvailability(avail({ bookings: taken }), { mode: 'exclusive', headCount: 1 });
     expect(!r.ok && r.error.code).toBe('BOOKING_SLOT_TAKEN');
@@ -163,14 +180,28 @@ describe('BR-BKG-01 / BR-BKG-02 / BR-BKG-07 slot decisions at creation', () => {
 
   it('BR-BKG-01: an expired hold does not take the slot (BKG-04)', () => {
     const lapsed: ActiveBooking[] = [
-      { startsAt: SLOT_10.startsAt, blockedUntil: SLOT_10.blockedUntil, headCount: 1, status: 'held', holdExpiresAt: new Date('2026-11-19T00:00:00Z'), exclusive: true },
+      {
+        startsAt: SLOT_10.startsAt,
+        blockedUntil: SLOT_10.blockedUntil,
+        headCount: 1,
+        status: 'held',
+        holdExpiresAt: new Date('2026-11-19T00:00:00Z'),
+        exclusive: true,
+      },
     ];
     expect(decideSlotAvailability(avail({ bookings: lapsed }), { mode: 'exclusive', headCount: 1 }).ok).toBe(true);
   });
 
   it('BR-BKG-02: a shared slot with fewer seats left than requested is CAPACITY_EXCEEDED (422)', () => {
     const full: ActiveBooking[] = [
-      { startsAt: SLOT_10.startsAt, blockedUntil: SLOT_10.blockedUntil, headCount: 18, status: 'confirmed', holdExpiresAt: null, exclusive: false },
+      {
+        startsAt: SLOT_10.startsAt,
+        blockedUntil: SLOT_10.blockedUntil,
+        headCount: 18,
+        status: 'confirmed',
+        holdExpiresAt: null,
+        exclusive: false,
+      },
     ];
     const views = avail({ mode: 'shared', capacity: 20, bookings: full });
     const r = decideSlotAvailability(views, { mode: 'shared', headCount: 3 });
@@ -183,7 +214,10 @@ describe('BR-BKG-01 / BR-BKG-02 / BR-BKG-07 slot decisions at creation', () => {
   });
 
   it('BR-BKG-07: a slot in the past is OUTSIDE_BOOKING_WINDOW', () => {
-    const r = decideSlotAvailability(avail({ now: new Date('2026-11-23T12:00:00Z') }), { mode: 'exclusive', headCount: 1 });
+    const r = decideSlotAvailability(avail({ now: new Date('2026-11-23T12:00:00Z') }), {
+      mode: 'exclusive',
+      headCount: 1,
+    });
     expect(!r.ok && r.error.code).toBe('OUTSIDE_BOOKING_WINDOW');
   });
 
@@ -194,7 +228,9 @@ describe('BR-BKG-01 / BR-BKG-02 / BR-BKG-07 slot decisions at creation', () => {
   });
 
   it('AMN-03: a slot inside a blackout is SLOT_UNAVAILABLE', () => {
-    const blackout = [{ id: ids.id, startsAt: SLOT_10.startsAt, endsAt: SLOT_10.endsAt, reason: 'Repairs', closure: false }];
+    const blackout = [
+      { id: ids.id, startsAt: SLOT_10.startsAt, endsAt: SLOT_10.endsAt, reason: 'Repairs', closure: false },
+    ];
     const r = decideSlotAvailability(avail({ blackouts: blackout }), { mode: 'exclusive', headCount: 1 });
     expect(!r.ok && r.error.code).toBe('SLOT_UNAVAILABLE');
   });

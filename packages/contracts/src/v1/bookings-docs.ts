@@ -37,7 +37,13 @@ const amenity = {
     defaulterDays: 60,
     reservedPlanCodes: [],
   },
-  limits: { advanceWindowDays: 30, minNoticeMinutes: 60, maxActivePerUnit: 2, maxActivePerMember: 2, maxHoursPerWeek: 6 },
+  limits: {
+    advanceWindowDays: 30,
+    minNoticeMinutes: 60,
+    maxActivePerUnit: 2,
+    maxActivePerMember: 2,
+    maxHoursPerWeek: 6,
+  },
   version: 3,
 };
 
@@ -94,8 +100,16 @@ const policy = [
 
 /** Stable codes per operation and status (C1). Idempotent writes get the Idempotency-Key codes from the route. */
 export const codes = {
-  listAmenities: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'] },
-  createAmenity: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'] },
+  listAmenities: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+  },
+  createAmenity: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+  },
   getAmenity: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   updateAmenity: {
     400: ['VALIDATION_FAILED'],
@@ -103,15 +117,40 @@ export const codes = {
     404: ['NOT_FOUND', 'FEATURE_DISABLED'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE'],
   },
-  setAmenitySchedule: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  setAmenitySchedule: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+  },
   listAmenityBlackouts: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   createAmenityBlackout: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   deleteAmenityBlackout: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['INVALID_STATE'] },
-  setAmenityPriceRules: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
-  setAmenityCancellationPolicy: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  setAmenityPriceRules: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+  },
+  setAmenityCancellationPolicy: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+  },
   requestAmenityPhotoUpload: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
-  confirmAmenityPhoto: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
-  orderAmenityPhotos: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  confirmAmenityPhoto: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+  },
+  orderAmenityPhotos: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+  },
   getAmenityPhotoLink: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getAmenityAvailability: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   quoteBooking: {
@@ -125,46 +164,125 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED', 'NOT_ELIGIBLE'],
     404: ['NOT_FOUND'],
     409: ['BOOKING_SLOT_TAKEN', 'TERMS_CHANGED'],
-    422: ['SLOT_UNAVAILABLE', 'OUTSIDE_BOOKING_WINDOW', 'CAPACITY_EXCEEDED', 'BOOKING_LIMIT_REACHED', 'PAID_BOOKING_NOT_AVAILABLE'],
+    422: [
+      'SLOT_UNAVAILABLE',
+      'OUTSIDE_BOOKING_WINDOW',
+      'CAPACITY_EXCEEDED',
+      'BOOKING_LIMIT_REACHED',
+      'PAID_BOOKING_NOT_AVAILABLE',
+    ],
   },
   listBookings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getBooking: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
-  approveBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
-  rejectBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
-  cancelBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
-  checkInBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
-  completeBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
-  markBookingNoShow: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
-  closeAmenity: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  approveBooking: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+  },
+  rejectBooking: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+  },
+  cancelBooking: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+  },
+  checkInBooking: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+  },
+  completeBooking: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+  },
+  markBookingNoShow: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+  },
+  closeAmenity: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+  },
   listMyBookings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getMyBooking: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getBookingSettings: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
-  updateBookingSettings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  updateBookingSettings: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+  },
 } as const;
 
 /** Media-type examples per operation (C2): `request` for the JSON body, `response` for the success body. */
 export const examples = {
   listAmenities: { response: page([amenity]) },
   createAmenity: {
-    request: { name: 'Tennis Court', category: 'Sports court', mode: 'exclusive', slotMinutes: 60, bufferMinutes: 15, rulesText: 'Non-marking shoes only.' },
+    request: {
+      name: 'Tennis Court',
+      category: 'Sports court',
+      mode: 'exclusive',
+      slotMinutes: 60,
+      bufferMinutes: 15,
+      rulesText: 'Non-marking shoes only.',
+    },
     response: { ...amenity, version: 1 },
   },
   getAmenity: {
     response: {
       amenity,
       schedule: weekdays,
-      pricing: { basis: 'per_slot', standard: '50000', deposit: '100000', weekend: '70000', peak: null, currency: 'INR' },
+      pricing: {
+        basis: 'per_slot',
+        standard: '50000',
+        deposit: '100000',
+        weekend: '70000',
+        peak: null,
+        currency: 'INR',
+      },
       cancellationPolicy: policy,
     },
   },
   updateAmenity: { request: { version: 3, slotMinutes: 90 }, response: { ...amenity, slotMinutes: 90, version: 4 } },
-  setAmenitySchedule: { request: { version: 3, windows: weekdays }, response: { windows: weekdays, amenityVersion: 4 } },
+  setAmenitySchedule: {
+    request: { version: 3, windows: weekdays },
+    response: { windows: weekdays, amenityVersion: 4 },
+  },
   listAmenityBlackouts: {
-    response: { items: [{ id: BLACKOUT, startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T05:00:00Z', reason: 'Resurfacing', closure: false }] },
+    response: {
+      items: [
+        {
+          id: BLACKOUT,
+          startsAt: '2026-12-10T04:00:00Z',
+          endsAt: '2026-12-10T05:00:00Z',
+          reason: 'Resurfacing',
+          closure: false,
+        },
+      ],
+    },
   },
   createAmenityBlackout: {
     request: { startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T05:00:00Z', reason: 'Resurfacing' },
-    response: { id: BLACKOUT, startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T05:00:00Z', reason: 'Resurfacing', closure: false },
+    response: {
+      id: BLACKOUT,
+      startsAt: '2026-12-10T04:00:00Z',
+      endsAt: '2026-12-10T05:00:00Z',
+      reason: 'Resurfacing',
+      closure: false,
+    },
   },
   deleteAmenityBlackout: { response: { ok: true } },
   setAmenityPriceRules: {
@@ -205,9 +323,15 @@ export const examples = {
     request: { version: 3, contentType: 'image/jpeg' },
     response: { ...amenity, photos: [PHOTO], version: 4 },
   },
-  orderAmenityPhotos: { request: { photos: [PHOTO], version: 4 }, response: { ...amenity, photos: [PHOTO], version: 5 } },
+  orderAmenityPhotos: {
+    request: { photos: [PHOTO], version: 4 },
+    response: { ...amenity, photos: [PHOTO], version: 5 },
+  },
   getAmenityPhotoLink: {
-    response: { url: 'https://storage.example.test/download/amenity-photo?signature=synthetic', expiresAt: '2026-12-01T04:05:00Z' },
+    response: {
+      url: 'https://storage.example.test/download/amenity-photo?signature=synthetic',
+      expiresAt: '2026-12-01T04:05:00Z',
+    },
   },
   getAmenityAvailability: {
     response: {
@@ -219,7 +343,13 @@ export const examples = {
       slots: [
         { ...SLOT_A, state: 'taken', reason: null, remainingCapacity: null },
         { ...SLOT_B, state: 'free', reason: null, remainingCapacity: null },
-        { startsAt: '2026-12-01T04:30:00Z', endsAt: '2026-12-01T05:30:00Z', state: 'unavailable', reason: 'past', remainingCapacity: null },
+        {
+          startsAt: '2026-12-01T04:30:00Z',
+          endsAt: '2026-12-01T05:30:00Z',
+          state: 'unavailable',
+          reason: 'past',
+          remainingCapacity: null,
+        },
       ],
     },
   },
@@ -228,7 +358,13 @@ export const examples = {
     response: quote,
   },
   createBooking: {
-    request: { amenityId: AMENITY, startsAt: [SLOT_A.startsAt, SLOT_B.startsAt], headCount: 1, unitId: UNIT, acceptedTermsHash: TERMS },
+    request: {
+      amenityId: AMENITY,
+      startsAt: [SLOT_A.startsAt, SLOT_B.startsAt],
+      headCount: 1,
+      unitId: UNIT,
+      acceptedTermsHash: TERMS,
+    },
     response: { ...booking, endsAt: SLOT_B.endsAt, version: 1 },
   },
   listBookings: { response: page([booking]) },
@@ -240,7 +376,13 @@ export const examples = {
   },
   cancelBooking: {
     request: { version: 2, reason: 'Plans changed' },
-    response: { ...booking, status: 'cancelled', cancelInitiator: 'consumer', cancelReason: 'Plans changed', version: 3 },
+    response: {
+      ...booking,
+      status: 'cancelled',
+      cancelInitiator: 'consumer',
+      cancelReason: 'Plans changed',
+      version: 3,
+    },
   },
   checkInBooking: { request: { version: 2 }, response: { ...booking, status: 'checked_in', version: 3 } },
   completeBooking: { request: { version: 3 }, response: { ...booking, status: 'completed', version: 4 } },
@@ -248,7 +390,13 @@ export const examples = {
   closeAmenity: {
     request: { startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T08:00:00Z', reason: 'Resurfacing the courts' },
     response: {
-      blackout: { id: BLACKOUT, startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T08:00:00Z', reason: 'Resurfacing the courts', closure: true },
+      blackout: {
+        id: BLACKOUT,
+        startsAt: '2026-12-10T04:00:00Z',
+        endsAt: '2026-12-10T08:00:00Z',
+        reason: 'Resurfacing the courts',
+        closure: true,
+      },
       cancelledBookingIds: [BOOKING],
     },
   },

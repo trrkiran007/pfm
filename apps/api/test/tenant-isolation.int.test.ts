@@ -177,14 +177,24 @@ async function seedBookings(t: World['alpha']) {
   });
   if (amenity.status !== 201) throw new Error(`seed amenity: ${amenity.status} ${JSON.stringify(amenity.body)}`);
   const id = amenity.body.id as string;
-  await h.post(`/properties/${t.p1}/amenities`, tok, { name: 'Isolation Pool', category: 'Pool', mode: 'shared', capacity: 10 });
-  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/schedule`, tok, { windows: [{ weekday: 1, opens: '06:00', closes: '09:00' }] });
+  await h.post(`/properties/${t.p1}/amenities`, tok, {
+    name: 'Isolation Pool',
+    category: 'Pool',
+    mode: 'shared',
+    capacity: 10,
+  });
+  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/schedule`, tok, {
+    windows: [{ weekday: 1, opens: '06:00', closes: '09:00' }],
+  });
   await h.post(`/properties/${t.p1}/amenities/${id}/blackouts`, tok, {
     startsAt: '2030-01-01T04:00:00Z',
     endsAt: '2030-01-01T05:00:00Z',
     reason: 'Isolation',
   });
-  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/price-rules`, tok, { basis: 'per_slot', standard: '50000' });
+  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/price-rules`, tok, {
+    basis: 'per_slot',
+    standard: '50000',
+  });
   await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/cancellation-policy`, tok, {
     tiers: [
       { hoursBefore: 24, refundPercent: 100 },
@@ -742,8 +752,23 @@ describe('@isolation NFR-08 I3 booking endpoints: other tenants and other proper
     });
     expect(booked.status).toBe(404);
     expect((await h.get(`/properties/${w.alpha.p1}/bookings`, w.beta.frontDesk.accessToken)).status).toBe(404);
-    expect((await h.get(`/properties/${w.alpha.p1}/bookings/0195f3a0-0000-7000-8000-0000000000bb`, w.beta.frontDesk.accessToken)).status).toBe(404);
-    expect((await h.get(`/properties/${w.alpha.p1}/amenities/0195f3a0-0000-7000-8000-0000000000cc/availability`, w.beta.frontDesk.accessToken, { from: '2030-01-07', to: '2030-01-07' })).status).toBe(404);
+    expect(
+      (
+        await h.get(
+          `/properties/${w.alpha.p1}/bookings/0195f3a0-0000-7000-8000-0000000000bb`,
+          w.beta.frontDesk.accessToken,
+        )
+      ).status,
+    ).toBe(404);
+    expect(
+      (
+        await h.get(
+          `/properties/${w.alpha.p1}/amenities/0195f3a0-0000-7000-8000-0000000000cc/availability`,
+          w.beta.frontDesk.accessToken,
+          { from: '2030-01-07', to: '2030-01-07' },
+        )
+      ).status,
+    ).toBe(404);
   });
 
   it('NFR-08: a manager of another property of the same tenant cannot book or list in Green Meadows (404)', async () => {
@@ -775,8 +800,16 @@ describe('@isolation NFR-08 I3 lifecycle endpoints: other tenants and other prop
     const token = w.beta.frontDesk.accessToken;
     const base = `/properties/${w.alpha.p1}`;
     expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/approve`, { token, body: { version: 1 } }));
-    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/reject`, { token, body: { version: 1, reason: 'x' } }));
-    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/cancel`, { token, body: { version: 1, reason: 'x' }, headers: { 'Idempotency-Key': KEY } }));
+    expectNotFound(
+      await h.req('post', `${base}/bookings/${BOOKING}/reject`, { token, body: { version: 1, reason: 'x' } }),
+    );
+    expectNotFound(
+      await h.req('post', `${base}/bookings/${BOOKING}/cancel`, {
+        token,
+        body: { version: 1, reason: 'x' },
+        headers: { 'Idempotency-Key': KEY },
+      }),
+    );
     expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/check-in`, { token, body: { version: 1 } }));
     expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/complete`, { token, body: { version: 1 } }));
     expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/no-show`, { token, body: { version: 1 } }));
@@ -792,7 +825,11 @@ describe('@isolation NFR-08 I3 lifecycle endpoints: other tenants and other prop
   it('NFR-08: a manager of another property of the same tenant cannot cancel or close in Green Meadows (404)', async () => {
     const token = w.alpha.pm2.accessToken;
     expectNotFound(
-      await h.req('post', `/properties/${w.alpha.p1}/bookings/${BOOKING}/cancel`, { token, body: { version: 1, reason: 'x' }, headers: { 'Idempotency-Key': KEY } }),
+      await h.req('post', `/properties/${w.alpha.p1}/bookings/${BOOKING}/cancel`, {
+        token,
+        body: { version: 1, reason: 'x' },
+        headers: { 'Idempotency-Key': KEY },
+      }),
     );
     expectNotFound(
       await h.req('post', `/properties/${w.alpha.p1}/amenities/${AMENITY}/closures`, {
@@ -827,7 +864,9 @@ describe('@isolation NFR-08 I3 amenity photo endpoints: other tenants and other 
     const token = w.beta.pm.accessToken;
     const base = `/properties/${w.alpha.p1}/amenities/${AMENITY}/photos`;
     expectNotFound(await h.req('post', `${base}/upload-url`, { token, body: { contentType: 'image/png' } }));
-    expectNotFound(await h.req('post', `${base}/${PHOTO}/confirm`, { token, body: { version: 1, contentType: 'image/png' } }));
+    expectNotFound(
+      await h.req('post', `${base}/${PHOTO}/confirm`, { token, body: { version: 1, contentType: 'image/png' } }),
+    );
     expectNotFound(await h.req('put', base, { token, body: { photos: [], version: 1 } }));
     expectNotFound(await h.req('get', `${base}/${PHOTO}/download-url`, { token }));
   });

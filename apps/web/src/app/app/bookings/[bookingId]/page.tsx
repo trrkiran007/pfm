@@ -79,15 +79,30 @@ export default function BookingDetailPage() {
     const path = { propertyId: propertyId as string, bookingId: bookingId };
     switch (action) {
       case 'approve':
-        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/approve', { params: { path }, body: { version } });
+        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/approve', {
+          params: { path },
+          body: { version },
+        });
       case 'reject':
-        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/reject', { params: { path }, body: { version, reason } });
+        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/reject', {
+          params: { path },
+          body: { version, reason },
+        });
       case 'check-in':
-        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/check-in', { params: { path }, body: { version } });
+        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/check-in', {
+          params: { path },
+          body: { version },
+        });
       case 'complete':
-        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/complete', { params: { path }, body: { version } });
+        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/complete', {
+          params: { path },
+          body: { version },
+        });
       case 'no-show':
-        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/no-show', { params: { path }, body: { version } });
+        return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/no-show', {
+          params: { path },
+          body: { version },
+        });
       case 'cancel':
         return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/cancel', {
           params: { path, header: { 'idempotency-key': cancelAttempt.key() } },
@@ -98,7 +113,8 @@ export default function BookingDetailPage() {
 
   async function run(action: Action) {
     if (!booking || !propertyId) return;
-    if ((action === 'reject' || action === 'cancel') && reason.trim() === '') return setError(t('bookings.reasonRequired'));
+    if ((action === 'reject' || action === 'cancel') && reason.trim() === '')
+      return setError(t('bookings.reasonRequired'));
     setError(null);
     setNotice(null);
     try {
@@ -123,7 +139,9 @@ export default function BookingDetailPage() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="/app/bookings" className="text-sm underline">{t('bookings.back')}</Link>
+        <Link href="/app/bookings" className="text-sm underline">
+          {t('bookings.back')}
+        </Link>
         <h1 className="text-2xl font-semibold">{t('booking.title')}</h1>
         <StatusBadge kind="booking" status={booking.status} />
       </div>

@@ -27,7 +27,9 @@ const localDate = (value: string | undefined, field: string): LocalDate | undefi
   try {
     return parseLocalDate(value);
   } catch {
-    throw new ApiError(400, 'VALIDATION_FAILED', 'Validation failed', [{ field, message: 'must be a real calendar date' }]);
+    throw new ApiError(400, 'VALIDATION_FAILED', 'Validation failed', [
+      { field, message: 'must be a real calendar date' },
+    ]);
   }
 };
 
@@ -150,7 +152,9 @@ export class BookingsController {
     @Meta() meta: RequestMeta,
   ) {
     const b = parse(RejectBody, body);
-    return bookingView(unwrap(await this.s.lifecycle.reject(actor, id, bookingId, { version: b.version, reason: b.reason }, meta)));
+    return bookingView(
+      unwrap(await this.s.lifecycle.reject(actor, id, bookingId, { version: b.version, reason: b.reason }, meta)),
+    );
   }
 
   /** BKG-08 / BR-BKG-05: cancel (consumer own, or staff). Idempotent (ADR-0007); records the refund. */

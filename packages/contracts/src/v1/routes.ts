@@ -1529,7 +1529,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'quoteBooking',
     codes: BD.codes.quoteBooking,
     examples: BD.examples.quoteBooking,
-    summary: 'Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)',
+    summary:
+      'Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)',
     requirements: ['BKG-01', 'BKG-02', 'AMN-04', 'BR-BKG-07'],
     params: B.AmenityParams,
     body: B.QuoteBody,
@@ -1542,10 +1543,21 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'createBooking',
     codes: BD.codes.createBooking,
     examples: BD.examples.createBooking,
-    summary: 'Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key',
+    summary:
+      'Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key',
     description:
       'ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is refused until I6 (422 PAID_BOOKING_NOT_AVAILABLE).',
-    requirements: ['BKG-03', 'BKG-05', 'BKG-06', 'BKG-02', 'BR-BKG-01', 'BR-BKG-02', 'BR-BKG-04', 'BR-BKG-07', 'BR-BKG-08'],
+    requirements: [
+      'BKG-03',
+      'BKG-05',
+      'BKG-06',
+      'BKG-02',
+      'BR-BKG-01',
+      'BR-BKG-02',
+      'BR-BKG-04',
+      'BR-BKG-07',
+      'BR-BKG-08',
+    ],
     params: B.AmenityParams,
     body: B.CreateBookingBody,
     response: B.BookingSchema,
@@ -1612,7 +1624,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'cancelBooking',
     codes: BD.codes.cancelBooking,
     examples: BD.examples.cancelBooking,
-    summary: 'Cancel a held, pending or confirmed booking; the refund is computed from the policy tiers and recorded (consumer own bookings, or staff)',
+    summary:
+      'Cancel a held, pending or confirmed booking; the refund is computed from the policy tiers and recorded (consumer own bookings, or staff)',
     description:
       'ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3.',
     requirements: ['BKG-08', 'BR-BKG-05', 'BR-BKG-08'],
@@ -1671,7 +1684,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'closeAmenity',
     codes: BD.codes.closeAmenity,
     examples: BD.examples.closeAmenity,
-    summary: 'Close an amenity for a period (maintenance): creates a blackout and cancels the overlapping bookings with a full refund',
+    summary:
+      'Close an amenity for a period (maintenance): creates a blackout and cancels the overlapping bookings with a full refund',
     description:
       'AMN-09. Idempotent (ADR-0007). Locks the amenity, then the overlapping blocking bookings. One cancellation event per booking and one amenity.closed event.',
     requirements: ['AMN-09', 'BR-BKG-05'],
@@ -1737,7 +1751,9 @@ export const V1_ROUTES: readonly RouteDef[] = [
 ];
 
 /** The I3 bookings and amenity operations (tag `bookings`, and the consumer's `/me/bookings`): the C1 and C2 scope. */
-export const I3_OPERATIONS: readonly RouteDef[] = V1_ROUTES.filter((r) => r.tag === 'bookings' || r.path.startsWith('/me/bookings'));
+export const I3_OPERATIONS: readonly RouteDef[] = V1_ROUTES.filter(
+  (r) => r.tag === 'bookings' || r.path.startsWith('/me/bookings'),
+);
 
 const ERROR_TEXT: Record<number, string> = {
   400: 'Validation failed (VALIDATION_FAILED)',
@@ -1754,7 +1770,12 @@ const ERROR_TEXT: Record<number, string> = {
 /** C2: an error envelope example for one stable code. The message is translatable, so the example is generic. */
 function errorExample(code: string) {
   return {
-    error: { code, message: 'The request was refused; see the stable code.', details: [], requestId: 'req-example-0001' },
+    error: {
+      code,
+      message: 'The request was refused; see the stable code.',
+      details: [],
+      requestId: 'req-example-0001',
+    },
   };
 }
 
@@ -1794,7 +1815,9 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       // C1: the documented codes of this status; C2: one error envelope example carrying the first of them.
       const list = codes[s] ?? [];
       responses[s] = {
-        description: list.length ? `${ERROR_TEXT[s] ?? 'Error'}. Operation codes: ${list.join(', ')}.` : (ERROR_TEXT[s] ?? 'Error'),
+        description: list.length
+          ? `${ERROR_TEXT[s] ?? 'Error'}. Operation codes: ${list.join(', ')}.`
+          : (ERROR_TEXT[s] ?? 'Error'),
         content: {
           'application/json': {
             schema: ErrorEnvelopeSchema,

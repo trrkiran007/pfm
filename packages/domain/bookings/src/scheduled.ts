@@ -20,7 +20,11 @@ export interface ReminderState {
  */
 export type ReminderDisposition = 'done' | 'wait' | 'void' | 'send';
 
-export function reminderDisposition(reminder: ReminderState, bookingStatus: BookingState, now: Date): ReminderDisposition {
+export function reminderDisposition(
+  reminder: ReminderState,
+  bookingStatus: BookingState,
+  now: Date,
+): ReminderDisposition {
   if (reminder.sentAt !== null || reminder.cancelledAt !== null) return 'done';
   if (now.getTime() < reminder.dueAt.getTime()) return 'wait';
   return bookingStatus === 'confirmed' ? 'send' : 'void';
@@ -36,7 +40,11 @@ export function expireStaleHold(b: Booking, now: Date, expectedVersion: number):
     return err(domainError('VERSION_CONFLICT', 'The record was changed by someone else; reload and retry'));
   }
   if (b.status !== 'held' || b.holdExpiresAt === null) {
-    return err(domainError(BookingErrorCodes.INVALID_STATE, 'Only a held booking with a hold can expire', [{ entity: 'Booking', from: b.status }]));
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'Only a held booking with a hold can expire', [
+        { entity: 'Booking', from: b.status },
+      ]),
+    );
   }
   if (now.getTime() < b.holdExpiresAt.getTime()) {
     return err(domainError(BookingErrorCodes.INVALID_STATE, 'The hold has not lapsed yet', [{ entity: 'Booking' }]));

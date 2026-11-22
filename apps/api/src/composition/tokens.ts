@@ -1,4 +1,9 @@
-import type { BookingLifecycleService, BookingService, CatalogueService, SlotService } from '@propsquare/application-bookings';
+import type {
+  BookingLifecycleService,
+  BookingService,
+  CatalogueService,
+  SlotService,
+} from '@propsquare/application-bookings';
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { AuditService } from '@propsquare/application-audit';
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';

@@ -42,12 +42,18 @@ const memberIdFor = (members: Member[]) =>
 
 describe('MEM-09 / BKG-09 memberIdForUser is deterministic (m12)', () => {
   it('m12: Given an active member and an older suspended one, Then the active member is chosen', async () => {
-    const id = await memberIdFor([member('0193a1c2-7b4e-7c1d-9f00-000000000001', 'suspended'), member('0193a1c2-7b4e-7c1d-9f00-000000000002', 'active')]);
+    const id = await memberIdFor([
+      member('0193a1c2-7b4e-7c1d-9f00-000000000001', 'suspended'),
+      member('0193a1c2-7b4e-7c1d-9f00-000000000002', 'active'),
+    ]);
     expect(id).toBe('0193a1c2-7b4e-7c1d-9f00-000000000002');
   });
 
   it('m12: Given several active members, Then the oldest (first in the port order by created_at, id) is chosen every time', async () => {
-    const list = [member('0193a1c2-7b4e-7c1d-9f00-000000000003', 'active'), member('0193a1c2-7b4e-7c1d-9f00-000000000004', 'active')];
+    const list = [
+      member('0193a1c2-7b4e-7c1d-9f00-000000000003', 'active'),
+      member('0193a1c2-7b4e-7c1d-9f00-000000000004', 'active'),
+    ];
     expect(await memberIdFor(list)).toBe('0193a1c2-7b4e-7c1d-9f00-000000000003');
     expect(await memberIdFor([...list].reverse())).toBe('0193a1c2-7b4e-7c1d-9f00-000000000004');
   });

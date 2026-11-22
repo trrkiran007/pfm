@@ -110,11 +110,32 @@ describe('BKG-02 quote before booking', () => {
   it('BR-BKG-02: a shared head count must be between 1 and the capacity; an exclusive head count must be 1', () => {
     const pool: QuoteAmenity = { ...court, mode: 'shared', capacity: 20 };
     expect(quote({ amenity: pool, headCount: 20 }).totalMinor).toBeGreaterThan(0n);
-    const over = quoteBooking({ amenity: pool, prices: paid, policy: DEFAULT_CANCELLATION_TIERS, slots: [GRID[0]!], headCount: 21, zone: KOLKATA });
+    const over = quoteBooking({
+      amenity: pool,
+      prices: paid,
+      policy: DEFAULT_CANCELLATION_TIERS,
+      slots: [GRID[0]!],
+      headCount: 21,
+      zone: KOLKATA,
+    });
     expect(over.ok).toBe(false);
-    const zero = quoteBooking({ amenity: pool, prices: paid, policy: DEFAULT_CANCELLATION_TIERS, slots: [GRID[0]!], headCount: 0, zone: KOLKATA });
+    const zero = quoteBooking({
+      amenity: pool,
+      prices: paid,
+      policy: DEFAULT_CANCELLATION_TIERS,
+      slots: [GRID[0]!],
+      headCount: 0,
+      zone: KOLKATA,
+    });
     expect(zero.ok).toBe(false);
-    const exclusive = quoteBooking({ amenity: court, prices: paid, policy: DEFAULT_CANCELLATION_TIERS, slots: [GRID[0]!], headCount: 2, zone: KOLKATA });
+    const exclusive = quoteBooking({
+      amenity: court,
+      prices: paid,
+      policy: DEFAULT_CANCELLATION_TIERS,
+      slots: [GRID[0]!],
+      headCount: 2,
+      zone: KOLKATA,
+    });
     expect(exclusive.ok).toBe(false);
   });
 
@@ -132,7 +153,7 @@ describe('BKG-02 quote before booking', () => {
     ]);
   });
 
-  it("AMN-04: a per-hour charge for a one-hour slot is the rate itself (no rounding)", () => {
+  it('AMN-04: a per-hour charge for a one-hour slot is the rate itself (no rounding)', () => {
     const q = quote({
       prices: { ...paid, basis: 'per_hour', standardMinor: 1_001n, depositMinor: 0n },
       slots: [GRID[0]!],
@@ -149,7 +170,14 @@ describe('BKG-02 quote before booking', () => {
   });
 
   it('BKG-02: a quote over unknown inputs is refused: an empty slot list', () => {
-    const r = quoteBooking({ amenity: court, prices: paid, policy: DEFAULT_CANCELLATION_TIERS, slots: [], headCount: 1, zone: KOLKATA });
+    const r = quoteBooking({
+      amenity: court,
+      prices: paid,
+      policy: DEFAULT_CANCELLATION_TIERS,
+      slots: [],
+      headCount: 1,
+      zone: KOLKATA,
+    });
     expect(r.ok).toBe(false);
   });
 });

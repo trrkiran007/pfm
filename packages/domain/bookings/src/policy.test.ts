@@ -21,9 +21,9 @@ describe('AMN-08 cancellation policy tiers', () => {
 
   it('AMN-08: a policy needs at least one tier and at most ten', () => {
     expect(validateCancellationTiers([]).ok).toBe(false);
-    expect(validateCancellationTiers(Array.from({ length: 11 }, (_, i) => ({ hoursBefore: i, refundPercent: 0 }))).ok).toBe(
-      false,
-    );
+    expect(
+      validateCancellationTiers(Array.from({ length: 11 }, (_, i) => ({ hoursBefore: i, refundPercent: 0 }))).ok,
+    ).toBe(false);
   });
 
   it('AMN-08: hours and percentages have valid ranges and hours are unique', () => {

@@ -12,7 +12,13 @@ import type {
   ScheduleRepository,
   SettingsRepository,
 } from '@propsquare/application-bookings';
-import { weeklyMinutes, type ActiveBooking, type Booking, type BookingState, type LimitUsage } from '@propsquare/domain-bookings';
+import {
+  weeklyMinutes,
+  type ActiveBooking,
+  type Booking,
+  type BookingState,
+  type LimitUsage,
+} from '@propsquare/domain-bookings';
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import {
   type Amenity,
@@ -28,7 +34,21 @@ import {
   type Weekday,
 } from '@propsquare/domain-bookings';
 import type { IdGenerator } from '@propsquare/shared-kernel';
-import { and, asc, desc as desc_, eq, getTableColumns, gt, gte, inArray, isNull, lt, lte, sql, type SQL } from 'drizzle-orm';
+import {
+  and,
+  asc,
+  desc as desc_,
+  eq,
+  getTableColumns,
+  gt,
+  gte,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  sql,
+  type SQL,
+} from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -85,7 +105,10 @@ export class DrizzleAmenityRepository implements AmenityRepository {
     return r ? toAmenity(r) : null;
   }
 
-  async list(filter: { statuses?: readonly AmenityStatus[]; ids?: readonly string[] }, page: PageRequest): Promise<Page<Amenity>> {
+  async list(
+    filter: { statuses?: readonly AmenityStatus[]; ids?: readonly string[] },
+    page: PageRequest,
+  ): Promise<Page<Amenity>> {
     const limit = CLAMP(page.limit);
     if (filter.ids?.length === 0) return { items: [], nextCursor: null };
     const conds: SQL[] = [eq(s.amenity.propertyId, this.propertyId), isNull(s.amenity.deletedAt)];
@@ -131,7 +154,11 @@ export class DrizzleAmenityRepository implements AmenityRepository {
       bufferMinutes: a.bufferMinutes,
       structureNodeId: a.structureNodeId,
       photos: [...a.photos],
-      eligibility: { ...a.eligibility, occupancyTypes: [...a.eligibility.occupancyTypes], reservedPlanCodes: [...a.eligibility.reservedPlanCodes] },
+      eligibility: {
+        ...a.eligibility,
+        occupancyTypes: [...a.eligibility.occupancyTypes],
+        reservedPlanCodes: [...a.eligibility.reservedPlanCodes],
+      },
       limits: { ...a.limits },
       version: a.version,
       createdBy: this.actorUserId,
@@ -156,13 +183,19 @@ export class DrizzleAmenityRepository implements AmenityRepository {
         bufferMinutes: a.bufferMinutes,
         structureNodeId: a.structureNodeId,
         photos: [...a.photos],
-        eligibility: { ...a.eligibility, occupancyTypes: [...a.eligibility.occupancyTypes], reservedPlanCodes: [...a.eligibility.reservedPlanCodes] },
+        eligibility: {
+          ...a.eligibility,
+          occupancyTypes: [...a.eligibility.occupancyTypes],
+          reservedPlanCodes: [...a.eligibility.reservedPlanCodes],
+        },
         limits: { ...a.limits },
         version: a.version,
         updatedAt: sql`now()`,
         updatedBy: this.actorUserId,
       })
-      .where(and(eq(s.amenity.id, a.id), eq(s.amenity.propertyId, this.propertyId), eq(s.amenity.version, expectedVersion)))
+      .where(
+        and(eq(s.amenity.id, a.id), eq(s.amenity.propertyId, this.propertyId), eq(s.amenity.version, expectedVersion)),
+      )
       .returning({ id: s.amenity.id });
     return rows.length === 1;
   }
@@ -311,12 +344,34 @@ export class DrizzlePriceRepository implements PriceRepository {
     await this.db
       .delete(s.amenityPriceRule)
       .where(and(eq(s.amenityPriceRule.amenityId, amenityId), eq(s.amenityPriceRule.propertyId, this.propertyId)));
-    const base = { tenantId: this.tenantId, propertyId: this.propertyId, amenityId, basis: t.basis, currency: t.currency, version: 1, createdBy: this.actorUserId, updatedBy: this.actorUserId };
+    const base = {
+      tenantId: this.tenantId,
+      propertyId: this.propertyId,
+      amenityId,
+      basis: t.basis,
+      currency: t.currency,
+      version: 1,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+    };
     const values = [
       { ...base, id: this.ids.next(), kind: 'standard', amountMinor: t.standardMinor, depositMinor: t.depositMinor },
-      ...(t.weekendMinor !== null ? [{ ...base, id: this.ids.next(), kind: 'weekend', amountMinor: t.weekendMinor, depositMinor: 0n }] : []),
+      ...(t.weekendMinor !== null
+        ? [{ ...base, id: this.ids.next(), kind: 'weekend', amountMinor: t.weekendMinor, depositMinor: 0n }]
+        : []),
       ...(t.peak
-        ? [{ ...base, id: this.ids.next(), kind: 'peak', amountMinor: t.peak.amountMinor, depositMinor: 0n, weekdays: [...t.peak.weekdays], fromMinute: t.peak.fromMinute, toMinute: t.peak.toMinute }]
+        ? [
+            {
+              ...base,
+              id: this.ids.next(),
+              kind: 'peak',
+              amountMinor: t.peak.amountMinor,
+              depositMinor: 0n,
+              weekdays: [...t.peak.weekdays],
+              fromMinute: t.peak.fromMinute,
+              toMinute: t.peak.toMinute,
+            },
+          ]
         : []),
     ];
     await this.db.insert(s.amenityPriceRule).values(values);
@@ -350,8 +405,15 @@ export class DrizzlePolicyRepository implements PolicyRepository {
     if (rows) {
       await this.db
         .update(s.cancellationPolicy)
-        .set({ tiers: tiers.map((t) => ({ ...t })), version: rows.version + 1, updatedAt: sql`now()`, updatedBy: this.actorUserId })
-        .where(and(eq(s.cancellationPolicy.amenityId, amenityId), eq(s.cancellationPolicy.propertyId, this.propertyId)));
+        .set({
+          tiers: tiers.map((t) => ({ ...t })),
+          version: rows.version + 1,
+          updatedAt: sql`now()`,
+          updatedBy: this.actorUserId,
+        })
+        .where(
+          and(eq(s.cancellationPolicy.amenityId, amenityId), eq(s.cancellationPolicy.propertyId, this.propertyId)),
+        );
       return;
     }
     await this.db.insert(s.cancellationPolicy).values({
@@ -422,7 +484,10 @@ export class DrizzleBookingRepository implements BookingRepository {
 
   /** The booking row with `blocked_during`'s upper bound selected as `blockedUntil`. */
   private select() {
-    return this.db.select({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` });
+    return this.db.select({
+      ...getTableColumns(s.booking),
+      blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})`,
+    });
   }
 
   async overlapping(amenityId: string, from: Date, to: Date): Promise<ActiveBooking[]> {
@@ -508,7 +573,9 @@ export class DrizzleBookingRepository implements BookingRepository {
   }
 
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<Booking | null> {
-    const q = this.select().from(s.booking).where(and(eq(s.booking.id, id), eq(s.booking.propertyId, this.propertyId)));
+    const q = this.select()
+      .from(s.booking)
+      .where(and(eq(s.booking.id, id), eq(s.booking.propertyId, this.propertyId)));
     const [r] = opts.forUpdate ? await q.for('update') : await q;
     return r ? toBooking(r) : null;
   }
@@ -535,7 +602,9 @@ export class DrizzleBookingRepository implements BookingRepository {
         updatedAt: at,
         updatedBy: this.actorUserId,
       })
-      .where(and(eq(s.booking.id, b.id), eq(s.booking.propertyId, this.propertyId), eq(s.booking.version, expectedVersion)))
+      .where(
+        and(eq(s.booking.id, b.id), eq(s.booking.propertyId, this.propertyId), eq(s.booking.version, expectedVersion)),
+      )
       .returning({ id: s.booking.id });
     return rows.length === 1;
   }
@@ -593,7 +662,10 @@ export class DrizzleBookingRepository implements BookingRepository {
     const rows = await this.select()
       .from(s.booking)
       .where(and(...conds))
-      .orderBy(desc ? desc_(s.booking.startsAt) : asc(s.booking.startsAt), desc ? desc_(s.booking.id) : asc(s.booking.id))
+      .orderBy(
+        desc ? desc_(s.booking.startsAt) : asc(s.booking.startsAt),
+        desc ? desc_(s.booking.id) : asc(s.booking.id),
+      )
       .limit(limit + 1);
     const items = rows.slice(0, limit).map(toBooking);
     const last = items[items.length - 1];
@@ -763,7 +835,9 @@ export class DrizzleHoldJobRepository implements HoldJobRepository {
     const rows = await this.db
       .update(s.booking)
       .set({ status: b.status, version: expectedVersion + 1, updatedAt: at, updatedBy: this.actorUserId })
-      .where(and(eq(s.booking.id, b.id), eq(s.booking.propertyId, b.propertyId), eq(s.booking.version, expectedVersion)))
+      .where(
+        and(eq(s.booking.id, b.id), eq(s.booking.propertyId, b.propertyId), eq(s.booking.version, expectedVersion)),
+      )
       .returning({ id: s.booking.id });
     return rows.length === 1;
   }
@@ -800,10 +874,7 @@ export class DrizzleSettingsRepository implements SettingsRepository {
   ) {}
 
   async get() {
-    const [r] = await this.db
-      .select()
-      .from(s.propertySetting)
-      .where(eq(s.propertySetting.propertyId, this.propertyId));
+    const [r] = await this.db.select().from(s.propertySetting).where(eq(s.propertySetting.propertyId, this.propertyId));
     if (!r) return null;
     return {
       reminderOffsetsHours: r.reminderOffsetsHours.map(Number).sort((a, b) => b - a),
@@ -813,7 +884,10 @@ export class DrizzleSettingsRepository implements SettingsRepository {
     };
   }
 
-  async save(v: { reminderOffsetsHours: readonly number[]; graceMinutes: number; holdMinutes: number }, expectedVersion: number): Promise<boolean> {
+  async save(
+    v: { reminderOffsetsHours: readonly number[]; graceMinutes: number; holdMinutes: number },
+    expectedVersion: number,
+  ): Promise<boolean> {
     const values = {
       reminderOffsetsHours: [...v.reminderOffsetsHours],
       graceMinutes: v.graceMinutes,
@@ -822,7 +896,15 @@ export class DrizzleSettingsRepository implements SettingsRepository {
     if (expectedVersion === 0) {
       const rows = await this.db
         .insert(s.propertySetting)
-        .values({ id: this.ids.next(), tenantId: this.tenantId, propertyId: this.propertyId, ...values, version: 1, createdBy: this.actorUserId, updatedBy: this.actorUserId })
+        .values({
+          id: this.ids.next(),
+          tenantId: this.tenantId,
+          propertyId: this.propertyId,
+          ...values,
+          version: 1,
+          createdBy: this.actorUserId,
+          updatedBy: this.actorUserId,
+        })
         .onConflictDoNothing()
         .returning({ id: s.propertySetting.id });
       return rows.length === 1;

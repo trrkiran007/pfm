@@ -93,10 +93,10 @@ describe('M7 / ADR-0012 addendum M1: /me follows the CONSUMER grants held per pr
       [p2, unit2],
     ] as const) {
       const m = await member(pid);
-      await h.db.superPool.query(
-        `UPDATE residency.member SET user_id = $1, status = 'active' WHERE id = $2`,
-        [userId, m.id],
-      );
+      await h.db.superPool.query(`UPDATE residency.member SET user_id = $1, status = 'active' WHERE id = $2`, [
+        userId,
+        m.id,
+      ]);
       await h.db.superPool.query(
         `INSERT INTO residency.occupancy (id, tenant_id, property_id, unit_id, member_id, type, start_date, end_date, is_primary, version)
          VALUES ($1, $2, $3, $4, $5, 'owner', '2026-01-01', NULL, true, 1)`,
@@ -120,9 +120,12 @@ describe('M7 / ADR-0012 addendum M1: /me follows the CONSUMER grants held per pr
     expect(after.body.items.map((i: { unitId: string }) => i.unitId)).toEqual([unit1]);
     expect(after.body.items[0].propertyId).toBe(p1);
 
-    const active = await h.built.services.residencyQueries.activeUnitIdsForUser(w.alpha.tenantId, userId, h.clock.now(), [
-      p1,
-    ]);
+    const active = await h.built.services.residencyQueries.activeUnitIdsForUser(
+      w.alpha.tenantId,
+      userId,
+      h.clock.now(),
+      [p1],
+    );
     expect(active).toEqual([unit1]);
   });
 });

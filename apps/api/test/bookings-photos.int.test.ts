@@ -97,10 +97,14 @@ describe('AMN-01 amenity photos: confirm against the stored object', () => {
   it('AMN-01: a confirm before the object is stored is refused (404 NOT_FOUND)', async () => {
     const am = await createAmenity(a.pm.accessToken, a.p1, 'Photo Court E');
     const up = await uploadUrl(a.pm.accessToken, a.p1, am.id).expect(200);
-    const res = await h.post(`/properties/${a.p1}/amenities/${am.id}/photos/${up.body.photoId}/confirm`, a.pm.accessToken, {
-      version: am.version,
-      contentType: 'image/jpeg',
-    });
+    const res = await h.post(
+      `/properties/${a.p1}/amenities/${am.id}/photos/${up.body.photoId}/confirm`,
+      a.pm.accessToken,
+      {
+        version: am.version,
+        contentType: 'image/jpeg',
+      },
+    );
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('NOT_FOUND');
   });
@@ -109,18 +113,26 @@ describe('AMN-01 amenity photos: confirm against the stored object', () => {
     const am = await createAmenity(a.pm.accessToken, a.p1, 'Photo Court F');
     const up = await uploadUrl(a.pm.accessToken, a.p1, am.id).expect(200);
     storeObject(up.body.key, 'image/png', 1000);
-    const wrongType = await h.post(`/properties/${a.p1}/amenities/${am.id}/photos/${up.body.photoId}/confirm`, a.pm.accessToken, {
-      version: am.version,
-      contentType: 'image/jpeg',
-    });
+    const wrongType = await h.post(
+      `/properties/${a.p1}/amenities/${am.id}/photos/${up.body.photoId}/confirm`,
+      a.pm.accessToken,
+      {
+        version: am.version,
+        contentType: 'image/jpeg',
+      },
+    );
     expect(wrongType.status).toBe(400);
 
     const big = await uploadUrl(a.pm.accessToken, a.p1, am.id).expect(200);
     storeObject(big.body.key, 'image/jpeg', MAX_BYTES + 1);
-    const tooBig = await h.post(`/properties/${a.p1}/amenities/${am.id}/photos/${big.body.photoId}/confirm`, a.pm.accessToken, {
-      version: am.version,
-      contentType: 'image/jpeg',
-    });
+    const tooBig = await h.post(
+      `/properties/${a.p1}/amenities/${am.id}/photos/${big.body.photoId}/confirm`,
+      a.pm.accessToken,
+      {
+        version: am.version,
+        contentType: 'image/jpeg',
+      },
+    );
     expect(tooBig.status).toBe(400);
     expect(tooBig.body.error.details).toEqual([expect.objectContaining({ field: 'file' })]);
 
@@ -140,10 +152,14 @@ describe('AMN-01 amenity photos: confirm against the stored object', () => {
   it('AMN-01: confirming an already attached photo again changes nothing (idempotent)', async () => {
     const am = await createAmenity(a.pm.accessToken, a.p1, 'Photo Court H');
     const { up, res } = await uploadAndConfirm(a.pm.accessToken, a.p1, am.id, am.version);
-    const again = await h.post(`/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/confirm`, a.pm.accessToken, {
-      version: res.body.version,
-      contentType: 'image/jpeg',
-    });
+    const again = await h.post(
+      `/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/confirm`,
+      a.pm.accessToken,
+      {
+        version: res.body.version,
+        contentType: 'image/jpeg',
+      },
+    );
     expect(again.status).toBe(200);
     expect(again.body.photos).toEqual([up.photoId]);
     expect(again.body.version).toBe(res.body.version);
@@ -205,7 +221,10 @@ describe('AMN-01 amenity photos: order, removal and download links', () => {
     const am = await createAmenity(a.pm.accessToken, a.p1, 'Photo Court L');
     const { up, res } = await uploadAndConfirm(a.pm.accessToken, a.p1, am.id, am.version);
     expect(res.status).toBe(200);
-    const link = await h.get(`/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/download-url`, a.consumer.accessToken);
+    const link = await h.get(
+      `/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/download-url`,
+      a.consumer.accessToken,
+    );
     expect(link.status).toBe(200);
     expect(link.body.url).toContain(up.key);
     expect(typeof link.body.expiresAt).toBe('string');
@@ -221,9 +240,15 @@ describe('AMN-01 amenity photos: order, removal and download links', () => {
   it('BR-ACC-01: a consumer may read the link of a photo of a bookable amenity; a hidden amenity is 404 for the consumer', async () => {
     const am = await createAmenity(a.pm.accessToken, a.p1, 'Photo Court M');
     const { up } = await uploadAndConfirm(a.pm.accessToken, a.p1, am.id, am.version);
-    const hidden = await h.patch(`/properties/${a.p1}/amenities/${am.id}`, a.pm.accessToken, { status: 'hidden', version: am.version + 1 });
+    const hidden = await h.patch(`/properties/${a.p1}/amenities/${am.id}`, a.pm.accessToken, {
+      status: 'hidden',
+      version: am.version + 1,
+    });
     expect(hidden.status).toBe(200);
-    const denied = await h.get(`/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/download-url`, a.consumer.accessToken);
+    const denied = await h.get(
+      `/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/download-url`,
+      a.consumer.accessToken,
+    );
     expect(denied.status).toBe(404);
   });
 });
@@ -236,17 +261,24 @@ describe('@isolation NFR-08 amenity photos: other tenants and other properties g
     expect(other.body.error.code).toBe('NOT_FOUND');
 
     const { up } = await uploadAndConfirm(a.pm.accessToken, a.p1, am.id, am.version);
-    const confirm = await h.post(`/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/confirm`, b.admin.accessToken, {
-      version: am.version + 1,
-      contentType: 'image/jpeg',
-    });
+    const confirm = await h.post(
+      `/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/confirm`,
+      b.admin.accessToken,
+      {
+        version: am.version + 1,
+        contentType: 'image/jpeg',
+      },
+    );
     expect(confirm.status).toBe(404);
     const order = await h.put(`/properties/${a.p1}/amenities/${am.id}/photos`, b.admin.accessToken, {
       photos: [],
       version: am.version + 2,
     });
     expect(order.status).toBe(404);
-    const link = await h.get(`/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/download-url`, b.admin.accessToken);
+    const link = await h.get(
+      `/properties/${a.p1}/amenities/${am.id}/photos/${up.photoId}/download-url`,
+      b.admin.accessToken,
+    );
     expect(link.status).toBe(404);
 
     const logged = await auditRows(h, `action = 'access.denied' AND actor_user_id = $1`, [b.admin.userId]);

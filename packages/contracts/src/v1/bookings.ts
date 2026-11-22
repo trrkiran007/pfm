@@ -22,7 +22,10 @@ const Paise = z
   .string()
   .regex(/^\d{1,10}$/, 'integer paise as a decimal string')
   .openapi({ example: '50000', description: 'Integer paise (BR-MNY-01).' });
-const LocalDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD').openapi({ example: '2026-12-07' });
+const LocalDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD')
+  .openapi({ example: '2026-12-07' });
 const Instant = z.string().datetime({ offset: true }).openapi({ example: '2026-12-07T04:30:00Z' });
 
 export const AmenityStatusSchema = z.enum(['active', 'under_maintenance', 'hidden']).openapi('AmenityStatus');
@@ -60,22 +63,24 @@ const LimitsInput = z
   .partial()
   .openapi('AmenityLimitsInput');
 
-const AmenityFields = z.object({
-  name: z.string().trim().min(1).max(120),
-  category: z.string().trim().min(1).max(60),
-  description: z.string().max(2000).nullish(),
-  locationText: z.string().max(200).nullish(),
-  mode: BookingModeSchema,
-  capacity: z.number().int().min(1).max(500).optional(),
-  rulesText: z.string().max(4000).nullish(),
-  status: AmenityStatusSchema.optional(),
-  approvalMode: ApprovalModeSchema.optional(),
-  slotMinutes: z.number().int().min(15).max(1440).optional(),
-  bufferMinutes: z.number().int().min(0).max(240).optional(),
-  structureNodeId: UuidV7Schema.nullish(),
-  eligibility: EligibilityInput.optional(),
-  limits: LimitsInput.optional(),
-}).strict();
+const AmenityFields = z
+  .object({
+    name: z.string().trim().min(1).max(120),
+    category: z.string().trim().min(1).max(60),
+    description: z.string().max(2000).nullish(),
+    locationText: z.string().max(200).nullish(),
+    mode: BookingModeSchema,
+    capacity: z.number().int().min(1).max(500).optional(),
+    rulesText: z.string().max(4000).nullish(),
+    status: AmenityStatusSchema.optional(),
+    approvalMode: ApprovalModeSchema.optional(),
+    slotMinutes: z.number().int().min(15).max(1440).optional(),
+    bufferMinutes: z.number().int().min(0).max(240).optional(),
+    structureNodeId: UuidV7Schema.nullish(),
+    eligibility: EligibilityInput.optional(),
+    limits: LimitsInput.optional(),
+  })
+  .strict();
 
 /** m13: photos are not part of the amenity body; they change only through the photo endpoints (strict: 400). */
 export const CreateAmenityBody = AmenityFields.openapi('CreateAmenity');
@@ -138,7 +143,9 @@ export const AmenityListQuery = z.object({
 const Window = z.object({ weekday: z.number().int().min(1).max(7), opens: HHMM, closes: HHMM });
 export const ScheduleBody = z
   .object({ version: VersionSchema, windows: z.array(Window).max(42) })
-  .openapi('AmenitySchedule', { description: 'm10: `version` is the amenity version the caller read (409 VERSION_CONFLICT when stale).' });
+  .openapi('AmenitySchedule', {
+    description: 'm10: `version` is the amenity version the caller read (409 VERSION_CONFLICT when stale).',
+  });
 export const ScheduleResponse = z
   .object({ windows: z.array(Window), amenityVersion: AmenityVersionRead })
   .openapi('AmenityScheduleView');
@@ -176,14 +183,14 @@ export const PriceRulesView = z
     standard: Paise,
     deposit: Paise,
     weekend: Paise.nullable(),
-    peak: z
-      .object({ weekdays: z.array(z.number().int()), from: HHMM, to: HHMM, amount: Paise })
-      .nullable(),
+    peak: z.object({ weekdays: z.array(z.number().int()), from: HHMM, to: HHMM, amount: Paise }).nullable(),
     currency: z.string(),
   })
   .openapi('AmenityPriceRulesView');
 /** m10: the saved rules and the amenity version after the write. */
-export const PriceRulesWriteView = PriceRulesView.extend({ amenityVersion: AmenityVersionRead }).openapi('AmenityPriceRulesWriteView');
+export const PriceRulesWriteView = PriceRulesView.extend({ amenityVersion: AmenityVersionRead }).openapi(
+  'AmenityPriceRulesWriteView',
+);
 
 const Tier = z.object({
   hoursBefore: z.number().int().min(0).max(8760),
@@ -252,7 +259,10 @@ export const QuoteResponse = z
     slots: z.array(z.object({ startsAt: Instant, endsAt: Instant, rateKind: RateKindSchema, amount: Paise })),
     rulesText: z.string().nullable(),
     cancellationPolicy: z.array(Tier),
-    termsHash: z.string().regex(/^[0-9a-f]{64}$/).openapi({ description: 'BKG-02: echo it back when booking (TERMS_CHANGED on mismatch).' }),
+    termsHash: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .openapi({ description: 'BKG-02: echo it back when booking (TERMS_CHANGED on mismatch).' }),
   })
   .openapi('BookingQuote');
 
@@ -295,10 +305,15 @@ export const CreateBookingBody = z
     amenityId: UuidV7Schema,
     startsAt: z.array(Instant).min(1).max(48),
     headCount: z.number().int().min(1).max(500).default(1),
-    unitId: UuidV7Schema.nullish().openapi({ description: 'Required in a property with units; an occupancy of the member.' }),
-    memberId: UuidV7Schema.nullish().openapi({ description: 'Staff only (BKG-06): the member the booking is made for.' }),
+    unitId: UuidV7Schema.nullish().openapi({
+      description: 'Required in a property with units; an occupancy of the member.',
+    }),
+    memberId: UuidV7Schema.nullish().openapi({
+      description: 'Staff only (BKG-06): the member the booking is made for.',
+    }),
     acceptedTermsHash: z.string().max(64).nullish().openapi({
-      description: 'BKG-02: the termsHash of the quote. Missing is 400 TERMS_NOT_ACCEPTED; a changed one is 409 TERMS_CHANGED.',
+      description:
+        'BKG-02: the termsHash of the quote. Missing is 400 TERMS_NOT_ACCEPTED; a changed one is 409 TERMS_CHANGED.',
     }),
   })
   .openapi('CreateBooking');
@@ -397,7 +412,8 @@ export const PhotoUploadView = z
     maxBytes: z.number().int(),
   })
   .openapi('PhotoUpload', {
-    description: 'API-07: POST the file as multipart form-data to `url` with `fields`, then confirm the photo with its id.',
+    description:
+      'API-07: POST the file as multipart form-data to `url` with `fields`, then confirm the photo with its id.',
   });
 /** Confirms an uploaded object: the version the caller read and the content type it uploaded (checked against the store). */
 export const PhotoConfirmBody = z

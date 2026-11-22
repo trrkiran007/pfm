@@ -41,9 +41,9 @@ export default function MyBookingsPage() {
 
   useEffect(() => {
     if (!propertyId) return;
-    void api.GET('/api/v1/properties/{propertyId}/amenities', { params: { path: { propertyId }, query: { limit: 200 } } }).then(
-      ({ data }) => data && setAmenities(data.items),
-    );
+    void api
+      .GET('/api/v1/properties/{propertyId}/amenities', { params: { path: { propertyId }, query: { limit: 200 } } })
+      .then(({ data }) => data && setAmenities(data.items));
   }, [propertyId]);
 
   async function cancel(b: Booking) {
@@ -76,7 +76,13 @@ export default function MyBookingsPage() {
       {error && <Notice kind="error">{error}</Notice>}
       <div role="group" aria-label={t('myBookings.when')} className="flex gap-2">
         {(['upcoming', 'past'] as const).map((w) => (
-          <Button key={w} type="button" variant={when === w ? 'primary' : 'secondary'} aria-pressed={when === w} onClick={() => setWhen(w)}>
+          <Button
+            key={w}
+            type="button"
+            variant={when === w ? 'primary' : 'secondary'}
+            aria-pressed={when === w}
+            onClick={() => setWhen(w)}
+          >
             {t(`myBookings.${w}`)}
           </Button>
         ))}
@@ -89,17 +95,23 @@ export default function MyBookingsPage() {
         ) : (
           <ul className="flex flex-col gap-3">
             {items.map((b) => (
-              <li key={b.id} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <li
+                key={b.id}
+                className="flex flex-col gap-2 rounded-lg border border-slate-200 p-4 dark:border-slate-800"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="font-medium">{amenityName(b.amenityId)}</span>
                   <StatusBadge kind="booking" status={b.status} />
                 </div>
                 <p className="text-sm text-slate-600 dark:text-slate-400">
-                  {formatInstant(b.startsAt, tz)} · {t('bookings.headCount', { count: b.headCount })} · {formatMinor(b.fee, b.currency)}
+                  {formatInstant(b.startsAt, tz)} · {t('bookings.headCount', { count: b.headCount })} ·{' '}
+                  {formatMinor(b.fee, b.currency)}
                 </p>
                 {refunds[b.id] && (
                   <p className="text-sm" role="status">
-                    {t('myBookings.refundIs', { amount: formatMinor(refunds[b.id]?.refund ?? '0', refunds[b.id]?.currency ?? 'INR') })}
+                    {t('myBookings.refundIs', {
+                      amount: formatMinor(refunds[b.id]?.refund ?? '0', refunds[b.id]?.currency ?? 'INR'),
+                    })}
                   </p>
                 )}
                 {when === 'upcoming' && CANCELLABLE.includes(b.status) && (
