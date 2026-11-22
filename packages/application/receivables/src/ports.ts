@@ -60,8 +60,8 @@ export interface EntityRepository {
   update(row: CollectingEntityRow, expectedVersion: number): Promise<boolean>;
   /** OQ-67: sets (or clears) the end of an entity's period when a change is scheduled or cancelled. */
   setEffectiveTo(id: string, effectiveTo: LocalDate | null): Promise<void>;
-  /** True once any number series of the entity has issued a number (the entity is in use). */
-  isUsed(id: string): Promise<boolean>;
+  /** The ids (of those given) whose number series have issued a number, i.e. the entities in use (one query, no N+1). */
+  usedIds(ids: readonly string[]): Promise<Set<string>>;
 }
 
 /** The stored series row (ADM-04, OQ-01). */

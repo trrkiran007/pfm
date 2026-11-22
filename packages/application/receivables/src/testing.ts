@@ -154,7 +154,8 @@ export class FakeReceivables {
         const current = s.entities[i];
         if (current) s.entities[i] = { ...current, effectiveTo };
       },
-      isUsed: async (id) => s.series.some((r) => r.collectingEntityId === id && r.firstUsedAt !== null),
+      usedIds: async (ids) =>
+        new Set(ids.filter((id) => s.series.some((r) => r.collectingEntityId === id && r.firstUsedAt !== null))),
     };
     const series: NumberSeriesRepository = {
       listForProperty: async () => s.series.filter((r) => r.propertyId === PROPERTY),

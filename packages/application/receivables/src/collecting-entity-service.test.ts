@@ -314,7 +314,8 @@ describe('RWA-01 reads', () => {
     fake.seedEntity({ from: '2026-11-23' as LocalDate });
     const before = fake.state.writes;
     const r = await svc.list(PM, PROPERTY, META);
-    expect(r.ok && r.value.map((e) => e.status)).toEqual(['ended', 'scheduled']);
+    // The predecessor stays in force until the change date (its period ends the day the change starts).
+    expect(r.ok && r.value.map((e) => e.status)).toEqual(['in_force', 'scheduled']);
     expect(fake.state.writes).toBe(before);
     expect(JSON.stringify(r)).not.toContain('123456789012');
   });
