@@ -1,5 +1,7 @@
 /** @type {import('next').NextConfig} */
 const api = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3000';
+// AMN-01 / API-07: amenity photos are POSTed straight to the signed object-storage link (set at build time).
+const storage = process.env.NEXT_PUBLIC_OBJECT_STORAGE_ORIGIN ?? '';
 
 // ADR-0013 / I1 review M10: the refresh token lives in origin storage, so script injection must be
 // contained. Next.js hydration needs inline scripts; a nonce-based policy is tracked as a follow-up.
@@ -8,7 +10,7 @@ const csp = [
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https:",
-  `connect-src 'self' ${api}`,
+  `connect-src 'self' ${api}${storage ? ` ${storage}` : ''}`,
   "font-src 'self'",
   "object-src 'none'",
   "base-uri 'self'",

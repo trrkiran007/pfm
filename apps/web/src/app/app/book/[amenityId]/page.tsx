@@ -1,0 +1,250 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { ResponseOf } from '@propsquare/contracts/client';
+import { Placeholder } from '../../../../components/booking-ui';
+import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
+import { api } from '../../../../lib/api';
+import { createAttempt } from '../../../../lib/idempotency';
+import { timeOfDay, todayIn } from '../../../../lib/format';
+import { t } from '../../../../lib/i18n';
+import { apiMessage } from '../../../../lib/messages';
+import { formatMinor } from '../../../../lib/money';
+import { useActiveProperty } from '../../../../lib/use-property';
+
+type Detail = ResponseOf<'/api/v1/properties/{propertyId}/amenities/{amenityId}', 'get'>;
+type Availability = ResponseOf<'/api/v1/properties/{propertyId}/amenities/{amenityId}/availability', 'get'>;
+type Quote = ResponseOf<'/api/v1/properties/{propertyId}/bookings/quote', 'post'>;
+type Booking = ResponseOf<'/api/v1/properties/{propertyId}/bookings', 'post'>;
+type Unit = ResponseOf<'/api/v1/me/units', 'get'>['items'][number];
+
+/**
+ * BKG-01..03 consumer booking: availability for a day, a server quote for the chosen slots, terms acceptance, then
+ * the booking. The quote's terms hash is sent back so the server refuses changed terms (BKG-02, TERMS_CHANGED).
+ */
+export default function BookAmenityPage() {
+  const { amenityId } = useParams<{ amenityId: string }>();
+  const prop = useActiveProperty();
+  const propertyId = prop.propertyId;
+  const tz = prop.timezone;
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [units, setUnits] = useState<Unit[] | null>(null);
+  const [unitId, setUnitId] = useState<string>('');
+  const [day, setDay] = useState<string>('');
+  const [availability, setAvailability] = useState<Availability | null>(null);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [headCount, setHeadCount] = useState(1);
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [accepted, setAccepted] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [booked, setBooked] = useState<Booking | null>(null);
+  const [attempt] = useState(() => createAttempt());
+  const [busy, setBusy] = useState(false);
+  const currentDay = day || todayIn(tz);
+
+  useEffect(() => {
+    if (!propertyId) return;
+    void api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}', { params: { path: { propertyId, amenityId } } }).then(
+      ({ data, error: err }) => (data ? setDetail(data) : setError(apiMessage(err))),
+    );
+    void api.GET('/api/v1/me/units', {}).then(({ data }) => {
+      const mine = (data?.items ?? []).filter((u) => u.propertyId === propertyId);
+      setUnits(mine);
+      setUnitId(mine[0]?.unitId ?? '');
+    });
+  }, [propertyId, amenityId]);
+
+  useEffect(() => {
+    if (!propertyId) return;
+    setAvailability(null);
+    void api
+      .GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/availability', {
+        params: { path: { propertyId, amenityId }, query: { from: currentDay, to: currentDay } },
+      })
+      .then(({ data, error: err }) => (data ? setAvailability(data) : setError(apiMessage(err))));
+  }, [propertyId, amenityId, currentDay]);
+
+  /** Any change to what is being booked is a new request: the old quote and attempt no longer apply. */
+  function changed() {
+    setQuote(null);
+    setAccepted(false);
+    setBooked(null);
+    attempt.settle('final');
+  }
+
+  const maxHeads = detail?.amenity.mode === 'shared' ? detail.amenity.capacity : 1;
+
+  async function getQuote() {
+    if (!propertyId || selected.length === 0) return;
+    setError(null);
+    setBusy(true);
+    const { data, error: err } = await api.POST('/api/v1/properties/{propertyId}/bookings/quote', {
+      params: { path: { propertyId } },
+      body: { amenityId, startsAt: [...selected].sort(), headCount },
+    });
+    setBusy(false);
+    if (data) setQuote(data);
+    else setError(apiMessage(err));
+  }
+
+  async function book(e: FormEvent) {
+    e.preventDefault();
+    if (!propertyId || !quote) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await api.POST('/api/v1/properties/{propertyId}/bookings', {
+        params: { path: { propertyId }, header: { 'idempotency-key': attempt.key() } },
+        body: {
+          amenityId,
+          startsAt: [...selected].sort(),
+          headCount,
+          ...(unitId ? { unitId } : {}),
+          acceptedTermsHash: quote.termsHash,
+        },
+      });
+      attempt.settle(res.response.status < 500 ? 'final' : 'retryable');
+      if (res.data) {
+        setBooked(res.data);
+        setQuote(null);
+        setSelected([]);
+        setAccepted(false);
+      } else {
+        if (res.error && (res.error as { error?: { code?: string } }).error?.code === 'TERMS_CHANGED') {
+          setQuote(null);
+          setAccepted(false);
+        }
+        setError(apiMessage(res.error));
+      }
+    } catch {
+      attempt.settle('retryable');
+      setError(t('common.error'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (prop.status === 'loading' || prop.status === 'idle') return <Placeholder kind="loading" />;
+  if (!propertyId || !prop.enabled('amenities')) return <Notice kind="error">{t('amenities.moduleOff')}</Notice>;
+  if (!detail) return error ? <Notice kind="error">{error}</Notice> : <Placeholder kind="loading" />;
+
+  const { amenity } = detail;
+  const bookable = amenity.status === 'active' && prop.enabled('booking');
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <Link href="/app/book" className="text-sm underline">{t('book.back')}</Link>
+        <h1 className="text-2xl font-semibold">{amenity.name}</h1>
+      </div>
+      {error && <Notice kind="error">{error}</Notice>}
+      {booked && (
+        <Notice kind="info">
+          {t('book.booked', { status: t(`booking.status.${booked.status}`) })}{' '}
+          <Link href="/app/my-bookings" className="underline">{t('book.viewMine')}</Link>
+        </Notice>
+      )}
+      {!bookable && <Notice kind="info">{t('book.notBookable')}</Notice>}
+
+      <Card title={t('book.pickSlots')}>
+        <div className="mb-3 grid gap-3 sm:grid-cols-3">
+          <Field label={t('book.day')} type="date" value={currentDay} onChange={(e) => { setDay(e.target.value); changed(); setSelected([]); }} />
+          {amenity.mode === 'shared' && (
+            <Field label={t('book.headCount')} type="number" min={1} max={maxHeads} value={headCount} onChange={(e) => { setHeadCount(Math.min(maxHeads, Math.max(1, Number(e.target.value) || 1))); changed(); }} />
+          )}
+          {units && units.length > 1 && (
+            <Select label={t('book.unit')} value={unitId} onChange={(e) => { setUnitId(e.target.value); changed(); }}>
+              {units.map((u) => (
+                <option key={u.unitId} value={u.unitId}>{u.unitCode ?? u.unitId}</option>
+              ))}
+            </Select>
+          )}
+        </div>
+        {!availability ? (
+          <Placeholder kind="loading" />
+        ) : availability.slots.length === 0 ? (
+          <Placeholder kind="empty">{t('book.noSlots')}</Placeholder>
+        ) : (
+          <fieldset className="grid gap-2 sm:grid-cols-3">
+            <legend className="sr-only">{t('book.slots')}</legend>
+            {availability.slots.map((s) => {
+              const isFree = s.state === 'free';
+              return (
+                <label
+                  key={s.startsAt}
+                  className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm ${isFree ? 'border-slate-300 dark:border-slate-700' : 'border-slate-200 text-slate-500 dark:border-slate-800'}`}
+                >
+                  <span className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      disabled={!isFree || !bookable}
+                      checked={selected.includes(s.startsAt)}
+                      onChange={(e) => {
+                        setSelected(e.target.checked ? [...selected, s.startsAt] : selected.filter((x) => x !== s.startsAt));
+                        changed();
+                      }}
+                    />
+                    {timeOfDay(s.startsAt, tz)}–{timeOfDay(s.endsAt, tz)}
+                  </span>
+                  <span>
+                    {isFree
+                      ? amenity.mode === 'shared' && s.remainingCapacity !== null
+                        ? t('book.remaining', { count: s.remainingCapacity })
+                        : t('book.free')
+                      : t(`availability.${s.reason ?? 'taken'}`)}
+                  </span>
+                </label>
+              );
+            })}
+          </fieldset>
+        )}
+        <div className="mt-4">
+          <Button type="button" disabled={busy || selected.length === 0 || !bookable} onClick={() => void getQuote()}>
+            {t('book.getQuote')}
+          </Button>
+        </div>
+      </Card>
+
+      {quote && (
+        <Card title={t('book.quote')}>
+          <dl className="grid gap-2 text-sm sm:grid-cols-2">
+            {quote.lines.map((l) => (
+              <div key={l.code} className="contents">
+                <dt className="font-medium">{t(`quote.${l.code}`)}</dt>
+                <dd>{formatMinor(l.amount, quote.currency)}</dd>
+              </div>
+            ))}
+            <dt className="font-semibold">{t('quote.total')}</dt>
+            <dd className="font-semibold">{formatMinor(quote.total, quote.currency)}</dd>
+          </dl>
+          {quote.requiresPayment && <Notice kind="info">{t('book.paidNotAvailable')}</Notice>}
+          {quote.rulesText && (
+            <div className="mt-4">
+              <h3 className="font-medium">{t('book.rules')}</h3>
+              <p className="whitespace-pre-line text-sm">{quote.rulesText}</p>
+            </div>
+          )}
+          <div className="mt-4">
+            <h3 className="font-medium">{t('book.cancellation')}</h3>
+            <ul className="list-disc pl-5 text-sm">
+              {quote.cancellationPolicy.map((tier, i) => (
+                <li key={i}>{t('book.tier', { hours: tier.hoursBefore, percent: tier.refundPercent })}</li>
+              ))}
+            </ul>
+          </div>
+          <form onSubmit={book} className="mt-4 flex flex-col gap-3">
+            <label className="flex items-start gap-2 text-sm">
+              <input type="checkbox" className="mt-1" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+              <span>{t('book.acceptTerms')}</span>
+            </label>
+            <div>
+              <Button type="submit" disabled={busy || !accepted || quote.requiresPayment}>{t('book.submit')}</Button>
+            </div>
+          </form>
+        </Card>
+      )}
+    </div>
+  );
+}
