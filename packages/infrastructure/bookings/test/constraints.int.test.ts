@@ -13,9 +13,7 @@ afterAll(async () => {
   await db?.stop();
 });
 
-const code = (e: unknown) => (e as { code?: string }).code;
 const MIN = 60_000;
-const at = (iso: string) => new Date(iso);
 
 interface Amenity {
   readonly tenant: string;

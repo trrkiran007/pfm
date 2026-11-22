@@ -2,6 +2,32 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## Unreleased — I3 Amenities & Free Bookings, slices 1–2 (catalogue, availability, quotes)
+
+### Added
+- Bookings context (`bookings` schema, ADR-0002): amenity catalogue with status active, under maintenance and
+  hidden (AMN-01), exclusive or shared booking mode with a mode guard while future bookings exist (AMN-02),
+  weekly hours with non-overlapping windows per weekday, blackout periods (AMN-03), price rules for free, per slot,
+  per hour and per head with peak and weekend rates and a refundable deposit, stored and quoted, never charged
+  (AMN-04, OQ-40), eligibility by occupancy type and member-only access with the reserved plan list (AMN-05,
+  OQ-37), booking limits (AMN-06), approval mode (AMN-07), cancellation refund tiers (AMN-08), structure-node link
+  and browse behind flag `amn.structure_link` (AMN-13).
+- Availability per slot for a day or week in the property timezone, DST-safe, with past, notice, window,
+  blackout and maintenance reasons (BKG-01, BKG-05, BR-BKG-02 remaining capacity, BR-BKG-07).
+- Quotes with fee, zero tax, deposit and a SHA-256 `termsHash` over the canonical terms; quoting holds nothing (BKG-02).
+- Booking settings per property with BRD defaults: reminders 24 h and 2 h, grace 30 minutes, hold 10 minutes
+  (BKG-04, BKG-10, BKG-11).
+- Database constraints: exclusive bookings never overlap in held, pending or confirmed state, buffers included
+  (BR-BKG-01, `btree_gist`); exclusive bookings hold one head; composite same-property keys; RLS on every table.
+- Migrations 0022 (bookings schema) and 0023 (flags `amn.structure_link`, `bkg.attendance`).
+- Worker outbox list includes `bookings`; demo seed adds six synthetic amenities with hours, prices, one policy and
+  one blackout.
+
+### Not yet in this release
+- Booking creation, holds, approvals, cancellation and maintenance closures (BKG-03, BKG-05..08, AMN-09): slices 3 and 4.
+- Amenity photo upload links (AMN-01): the signed-upload pattern of tenancy is not wired yet; photos are stored as ids.
+- Reminders, notifications and the booking outbox events (BKG-10 delivery): slice 5.
+
 ## v0.1.0-i2 — I2 Property Registry, Parking & Residency (2026-11-22)
 
 ### Added

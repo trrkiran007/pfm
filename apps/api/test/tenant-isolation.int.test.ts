@@ -163,6 +163,49 @@ async function seedRegistryAndResidency(t: World['alpha']) {
   );
 }
 
+/**
+ * NFR-08 (I3): the bookings schema holds rows of BOTH tenants: amenities, hours, blackouts, prices, policy and settings
+ * through the API, and booking and reminder rows written with the owner connection (the booking core is slice 3).
+ */
+async function seedBookings(t: World['alpha']) {
+  const tok = t.admin.accessToken;
+  const amenity = await h.post(`/properties/${t.p1}/amenities`, tok, {
+    name: 'Isolation Court',
+    category: 'Sports court',
+    mode: 'exclusive',
+  });
+  if (amenity.status !== 201) throw new Error(`seed amenity: ${amenity.status} ${JSON.stringify(amenity.body)}`);
+  const id = amenity.body.id as string;
+  await h.post(`/properties/${t.p1}/amenities`, tok, { name: 'Isolation Pool', category: 'Pool', mode: 'shared', capacity: 10 });
+  await h.put(`/properties/${t.p1}/amenities/${id}/schedule`, tok, { windows: [{ weekday: 1, opens: '06:00', closes: '09:00' }] });
+  await h.post(`/properties/${t.p1}/amenities/${id}/blackouts`, tok, {
+    startsAt: '2030-01-01T04:00:00Z',
+    endsAt: '2030-01-01T05:00:00Z',
+    reason: 'Isolation',
+  });
+  await h.put(`/properties/${t.p1}/amenities/${id}/price-rules`, tok, { basis: 'per_slot', standard: '50000' });
+  await h.put(`/properties/${t.p1}/amenities/${id}/cancellation-policy`, tok, {
+    tiers: [
+      { hoursBefore: 24, refundPercent: 100 },
+      { hoursBefore: 0, refundPercent: 0 },
+    ],
+  });
+  await h.patch(`/properties/${t.p1}/booking-settings`, tok, { version: 0, graceMinutes: 20 });
+  const bookingId = h.ids.next();
+  await h.db.superPool.query(
+    `INSERT INTO bookings.booking (id, tenant_id, property_id, amenity_id, member_id, starts_at, ends_at, blocked_during,
+                                   head_count, exclusive, status, created_by_kind, version)
+     VALUES ($1, $2, $3, $4, $5, '2030-01-01T04:30:00Z', '2030-01-01T05:30:00Z',
+             tstzrange('2030-01-01T04:30:00Z', '2030-01-01T05:30:00Z', '[)'), 1, true, 'confirmed', 'staff', 1)`,
+    [bookingId, t.tenantId, t.p1, id, h.ids.next()],
+  );
+  await h.db.superPool.query(
+    `INSERT INTO bookings.booking_reminder (id, tenant_id, property_id, booking_id, offset_hours, due_at)
+     VALUES ($1, $2, $3, $4, 24, '2030-01-01T04:30:00Z')`,
+    [h.ids.next(), t.tenantId, t.p1, bookingId],
+  );
+}
+
 beforeAll(async () => {
   h = await startHarness();
   w = await buildWorld(h);
@@ -189,6 +232,7 @@ beforeAll(async () => {
       isPrimary: true,
     });
     await seedRegistryAndResidency(t);
+    await seedBookings(t);
   }
   // NFR-08: enumerate EVERY tenant table of tenancy, identity and audit from the catalogue (not a hand-kept list).
   const found = await h.db.superPool.query<{ table_schema: string; table_name: string; column_name: string }>(
@@ -196,7 +240,7 @@ beforeAll(async () => {
        FROM information_schema.columns c
        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
       WHERE t.table_type = 'BASE TABLE'
-        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency')
+        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings')
         AND c.column_name IN ('tenant_id', 'tenant_scope')
         AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = format('%I.%I', c.table_schema, c.table_name)::regclass)
       ORDER BY 1, 2`,
@@ -259,6 +303,14 @@ const POPULATED = [
   'residency.join_request',
   'residency.family_invitation',
   'residency.outbox_event',
+  'bookings.amenity',
+  'bookings.amenity_schedule',
+  'bookings.amenity_blackout',
+  'bookings.amenity_price_rule',
+  'bookings.cancellation_policy',
+  'bookings.booking',
+  'bookings.booking_reminder',
+  'bookings.property_setting',
 ];
 
 describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
@@ -308,7 +360,7 @@ describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
     const { rows } = await h.db.superPool.query<{ rel: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
       `SELECT format('%I.%I', n.nspname, c.relname) AS rel, c.relrowsecurity, c.relforcerowsecurity
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency')`,
+        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings')`,
     );
     const byName = new Map(rows.map((r) => [r.rel, r]));
     const missing: string[] = [];
@@ -607,12 +659,20 @@ describe('NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRICTIVE policy
     'residency.join_code',
     'residency.join_request',
     'residency.family_invitation',
+    'bookings.amenity',
+    'bookings.amenity_schedule',
+    'bookings.amenity_blackout',
+    'bookings.amenity_price_rule',
+    'bookings.cancellation_policy',
+    'bookings.booking',
+    'bookings.booking_reminder',
+    'bookings.property_setting',
   ];
 
   it('NFR-08: the property_scope policy exists and is RESTRICTIVE on every property-scoped registry and residency table', async () => {
     const { rows } = await h.db.superPool.query<{ rel: string; permissive: string }>(
       `SELECT format('%I.%I', schemaname, tablename) AS rel, permissive FROM pg_policies
-        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency')`,
+        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency', 'bookings')`,
     );
     const byTable = new Map(rows.map((r) => [r.rel, r.permissive]));
     for (const t of PROPERTY_SCOPED) expect(byTable.get(t), t).toBe('RESTRICTIVE');
