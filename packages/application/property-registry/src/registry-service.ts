@@ -175,23 +175,25 @@ export class PropertyRegistryService {
   async setLevels(actor: Actor, propertyId: string, levels: StructureLevel[], meta: RequestMeta): R<StructureLevel[]> {
     const t = await this.access(actor, propertyId, 'structure:update', meta, 'structure-level');
     if (!t.ok) return t;
-    return this.write(t.value, propertyId, actor, meta, async (tx) => {
-      const current = await tx.structure.levels();
-      const counts = await tx.structure.nodeCountsByLevel();
-      const next = must(setStructureLevels(current, levels, counts));
-      await tx.structure.replaceLevels(next);
-      await tx.audit.record({
-        ...auditBy(actor, meta),
-        action: 'property-registry.structure-levels.set',
-        entityType: 'structure_level',
-        entityId: null,
-        tenantId: t.value,
-        propertyId,
-        before: { levels: current },
-        after: { levels: next },
-      });
-      return ok(next);
-    });
+    return abortable(() =>
+      this.write(t.value, propertyId, actor, meta, async (tx) => {
+        const current = await tx.structure.levels();
+        const counts = await tx.structure.nodeCountsByLevel();
+        const next = must(setStructureLevels(current, levels, counts));
+        await tx.structure.replaceLevels(next);
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          action: 'property-registry.structure-levels.set',
+          entityType: 'structure_level',
+          entityId: null,
+          tenantId: t.value,
+          propertyId,
+          before: { levels: current },
+          after: { levels: next },
+        });
+        return ok(next);
+      }),
+    );
   }
 
   async listNodes(
@@ -234,33 +236,35 @@ export class PropertyRegistryService {
   ): R<StructureNode> {
     const t = await this.access(actor, propertyId, 'structure:create', meta, 'structure-node');
     if (!t.ok) return t;
-    return this.write(t.value, propertyId, actor, meta, async (tx) => {
-      const levels = await tx.structure.levels();
-      let parent: StructureNode | null = null;
-      if (input.parentId) {
-        parent = await tx.structure.node(input.parentId);
-        if (!parent) return err(invalid('parentId', 'is not a node of this property'));
-      }
-      const node = must(
-        createStructureNode({ id: this.d.ids.next(), tenantId: t.value, propertyId }, levels, parent, {
-          name: input.name,
-          ...(input.kind ? { kind: input.kind } : {}),
-          ...(input.floorLabel !== undefined ? { floorLabel: input.floorLabel } : {}),
-          ...(input.areaX100 !== undefined ? { areaX100: input.areaX100 } : {}),
-        }),
-      );
-      await tx.structure.insertNode(node);
-      await tx.audit.record({
-        ...auditBy(actor, meta),
-        action: 'property-registry.structure-node.created',
-        entityType: 'structure_node',
-        entityId: node.id,
-        tenantId: t.value,
-        propertyId,
-        after: nodeAudit(node),
-      });
-      return ok(node);
-    });
+    return abortable(() =>
+      this.write(t.value, propertyId, actor, meta, async (tx) => {
+        const levels = await tx.structure.levels();
+        let parent: StructureNode | null = null;
+        if (input.parentId) {
+          parent = await tx.structure.node(input.parentId);
+          if (!parent) return err(invalid('parentId', 'is not a node of this property'));
+        }
+        const node = must(
+          createStructureNode({ id: this.d.ids.next(), tenantId: t.value, propertyId }, levels, parent, {
+            name: input.name,
+            ...(input.kind ? { kind: input.kind } : {}),
+            ...(input.floorLabel !== undefined ? { floorLabel: input.floorLabel } : {}),
+            ...(input.areaX100 !== undefined ? { areaX100: input.areaX100 } : {}),
+          }),
+        );
+        await tx.structure.insertNode(node);
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          action: 'property-registry.structure-node.created',
+          entityType: 'structure_node',
+          entityId: node.id,
+          tenantId: t.value,
+          propertyId,
+          after: nodeAudit(node),
+        });
+        return ok(node);
+      }),
+    );
   }
 
   async updateNode(
@@ -279,6 +283,11 @@ export class PropertyRegistryService {
         if (!before) return err(notFound());
         if (before.version !== expectedVersion) return err(versionConflict());
         const after = must(updateStructureNode(before, patch));
+        // PRP-11: a node that already holds flats (or other non-parking units) cannot become a basement.
+        if (after.kind === 'basement' && before.kind !== 'basement') {
+          const held = await tx.units.list({ pathPrefix: before.path, excludeParking: true }, { limit: 1 });
+          if (held.items.length > 0) return err(invalid('kind', 'a basement holds parking only; move its flats first'));
+        }
         if (!(await tx.structure.updateNode(after, expectedVersion))) return err(versionConflict());
         await tx.audit.record({
           ...auditBy(actor, meta),
@@ -418,20 +427,24 @@ export class PropertyRegistryService {
   ): R<UnitType> {
     const t = await this.access(actor, propertyId, 'structure:create', meta, 'unit-type');
     if (!t.ok) return t;
-    return this.write(t.value, propertyId, actor, meta, async (tx) => {
-      const type = must(createUnitType(this.d.ids.next(), { tenantId: t.value, propertyId }, input));
-      await tx.unitTypes.insert(type);
-      await tx.audit.record({
-        ...auditBy(actor, meta),
-        action: 'property-registry.unit-type.created',
-        entityType: 'unit_type',
-        entityId: type.id,
-        tenantId: t.value,
-        propertyId,
-        after: { name: type.name, kind: type.kind },
-      });
-      return ok(type);
-    });
+    return abortable(() =>
+      this.write(t.value, propertyId, actor, meta, async (tx) => {
+        const type = must(createUnitType(this.d.ids.next(), { tenantId: t.value, propertyId }, input));
+        if (await this.unitTypeNameTaken(tx, type.name, null))
+          return err(invalid('name', 'is already used by another unit type of this property'));
+        await tx.unitTypes.insert(type);
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          action: 'property-registry.unit-type.created',
+          entityType: 'unit_type',
+          entityId: type.id,
+          tenantId: t.value,
+          propertyId,
+          after: { name: type.name, kind: type.kind },
+        });
+        return ok(type);
+      }),
+    );
   }
 
   async updateUnitType(
@@ -452,6 +465,11 @@ export class PropertyRegistryService {
         if (patch.kind !== undefined && patch.kind !== before.kind && (await tx.unitTypes.unitCount(typeId)) > 0)
           return err(appError(AppErrorCodes.INVALID_STATE, 'A unit type with units cannot change kind'));
         const after = must(updateUnitType(before, patch));
+        if (
+          after.name.toLowerCase() !== before.name.toLowerCase() &&
+          (await this.unitTypeNameTaken(tx, after.name, typeId))
+        )
+          return err(invalid('name', 'is already used by another unit type of this property'));
         if (!(await tx.unitTypes.update(after, expectedVersion))) return err(versionConflict());
         await tx.audit.record({
           ...auditBy(actor, meta),
@@ -618,6 +636,12 @@ export class PropertyRegistryService {
         const nodeId = patch.structureNodeId === undefined ? before.structureNodeId : patch.structureNodeId;
         const node = nodeId ? await tx.structure.node(nodeId) : null;
         const parent = patch.parentUnitId ? await tx.units.get(patch.parentUnitId) : null;
+        // PRP-14: a unit is not its own parent and the parent chain never loops back to it.
+        if (patch.parentUnitId === unitId) return err(invalid('parentUnitId', 'a unit cannot be its own parent'));
+        for (let up = parent, hops = 0; up?.parentUnitId && hops < 100; hops++) {
+          if (up.parentUnitId === unitId) return err(invalid('parentUnitId', 'would make the units their own parents'));
+          up = await tx.units.get(up.parentUnitId);
+        }
         const after = must(updateUnit(before, patch, { unitType, node, parent }));
         if (!(await tx.units.update(after, expectedVersion))) return err(versionConflict());
         await tx.audit.record({
@@ -723,8 +747,11 @@ export class PropertyRegistryService {
   }
 
   /** PRP-04: downloadable template (formula-safe); header and one example row. */
-  unitImportTemplate(): string {
-    return renderCsv([...UNIT_IMPORT_HEADERS], [['A-101', 'Flat', 'Tower A/5', '1250.50', 'sqft', '3', 'vacant']]);
+  /** PRP-04: the template is static, but like every route of the property it is authorised first (BR-ACC-01, ORG-04). */
+  async unitImportTemplate(actor: Actor, propertyId: string, meta: RequestMeta): R<string> {
+    const t = await this.access(actor, propertyId, 'structure:read', meta, 'unit');
+    if (!t.ok) return t;
+    return ok(renderCsv([...UNIT_IMPORT_HEADERS], [['A-101', 'Flat', 'Tower A/5', '1250.50', 'sqft', '3', 'vacant']]));
   }
 
   // ---------------- Parking (PRK-01..08, PRK-10) ----------------
@@ -755,6 +782,7 @@ export class PropertyRegistryService {
       mode === 'preview' ? 'structure:read' : 'structure:create',
       meta,
       'unit',
+      null,
       'parking',
     );
     if (!t.ok) return t;
@@ -918,22 +946,24 @@ export class PropertyRegistryService {
   ): R<EntitlementRow[]> {
     const t = await this.access(actor, propertyId, 'structure:update', meta, 'unit', null, 'parking');
     if (!t.ok) return t;
-    return this.write(t.value, propertyId, actor, meta, async (tx) => {
-      const next = must(setEntitlements(rows));
-      const before = await tx.parking.entitlements();
-      await tx.parking.replaceEntitlements(next);
-      await tx.audit.record({
-        ...auditBy(actor, meta),
-        action: 'property-registry.parking-entitlements.set',
-        entityType: 'parking_entitlement',
-        entityId: null,
-        tenantId: t.value,
-        propertyId,
-        before: { entitlements: before },
-        after: { entitlements: next },
-      });
-      return ok(next);
-    });
+    return abortable(() =>
+      this.write(t.value, propertyId, actor, meta, async (tx) => {
+        const next = must(setEntitlements(rows));
+        const before = await tx.parking.entitlements();
+        await tx.parking.replaceEntitlements(next);
+        await tx.audit.record({
+          ...auditBy(actor, meta),
+          action: 'property-registry.parking-entitlements.set',
+          entityType: 'parking_entitlement',
+          entityId: null,
+          tenantId: t.value,
+          propertyId,
+          before: { entitlements: before },
+          after: { entitlements: next },
+        });
+        return ok(next);
+      }),
+    );
   }
 
   async listAllotments(
@@ -1368,6 +1398,12 @@ export class PropertyRegistryService {
     tenantWide = false,
   ) {
     return this.d.uow.run({ tenantId, propertyId, userId: actor.userId, tenantWide }, fn);
+  }
+
+  /** PRP-03: unit type names are unique per property, case-insensitively (the database index would otherwise answer 500). */
+  private async unitTypeNameTaken(tx: RegistryTx, name: string, exceptId: string | null): Promise<boolean> {
+    const lower = name.trim().toLowerCase();
+    return (await tx.unitTypes.list()).some((x) => x.id !== exceptId && x.name.toLowerCase() === lower);
   }
 
   private async unitTypeOf(tx: RegistryTx, id: string): Promise<Result<UnitType, DomainError>> {

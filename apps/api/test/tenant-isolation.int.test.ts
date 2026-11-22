@@ -1,7 +1,7 @@
 import { withRequestTransaction, type RequestDbContext } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { buildWorld, type World } from './support/world';
+import { buildWorld, createStaff, login, switchTo, type World } from './support/world';
 
 let h: Harness;
 let w: World;
@@ -25,6 +25,143 @@ let tables: TenantTable[] = [];
  * repositories restrict access. Any OTHER table appearing in this list is a release blocker.
  */
 const KNOWN_GLOBAL_LOOKUPS = ['identity.invitation_token', 'identity.session'];
+
+/**
+ * NFR-08 (I2): every table of the registry and residency schemas that the API can fill holds rows of BOTH tenants, so the
+ * zero-visibility checks below are not vacuous for parking, entitlements, draws, join codes, join requests, settings
+ * and family invitations either.
+ */
+async function seedRegistryAndResidency(t: World['alpha']) {
+  const tok = t.admin.accessToken;
+  const ok = (res: { status: number; body: unknown }, status: number | number[], what: string) => {
+    const want = Array.isArray(status) ? status : [status];
+    if (!want.includes(res.status)) throw new Error(`seed ${what}: ${res.status} ${JSON.stringify(res.body)}`);
+    return res.body as Record<string, unknown> & { id: string };
+  };
+  ok(
+    await h.put(`/properties/${t.p1}/structure-levels`, tok, {
+      levels: [
+        { level: 1, name: 'Tower' },
+        { level: 2, name: 'Floor' },
+      ],
+    }),
+    200,
+    'levels',
+  );
+  const tower = (
+    (await h.get(`/properties/${t.p1}/structure-nodes`, tok, { level: 1 })).body.items as Array<{ id: string }>
+  )[0] as { id: string };
+  const basement = ok(
+    await h.post(`/properties/${t.p1}/structure-nodes`, tok, { name: 'B1', parentId: tower.id, floorLabel: 'B1' }),
+    201,
+    'basement',
+  );
+  const floor = ok(
+    await h.post(`/properties/${t.p1}/structure-nodes`, tok, { name: '2', parentId: tower.id, floorLabel: '2' }),
+    201,
+    'floor',
+  );
+  const types = (await h.get(`/properties/${t.p1}/unit-types`, tok)).body.items as Array<{ id: string }>;
+  const flatTypeId = (types[0] as { id: string }).id;
+  const parkType = ok(
+    await h.post(`/properties/${t.p1}/unit-types`, tok, { name: 'Parking', kind: 'parking' }),
+    201,
+    'park type',
+  );
+  const flatA = ok(
+    await h.post(`/properties/${t.p1}/units`, tok, {
+      code: 'A-201',
+      unitTypeId: flatTypeId,
+      structureNodeId: floor.id,
+    }),
+    201,
+    'flat',
+  );
+  ok(
+    await h.post(`/properties/${t.p1}/parking/spaces/generate`, tok, {
+      mode: 'apply',
+      towerNodeIds: [tower.id],
+      levels: 'B1..B1',
+      unitTypeId: parkType.id,
+      pattern: 'P-{floor}{nn}',
+      positionsPerLevel: 2,
+    }),
+    200,
+    'spaces',
+  );
+  const spaces = (await h.get(`/properties/${t.p1}/parking/spaces`, tok)).body.items as Array<{ unitId: string }>;
+  ok(
+    await h.put(`/properties/${t.p1}/parking/entitlements`, tok, {
+      entitlements: [
+        { scope: 'unit_type', scopeId: flatTypeId, spaces: 1, requiresAccessible: false, requiresEv: false },
+      ],
+    }),
+    200,
+    'entitlements',
+  );
+  ok(await h.post(`/properties/${t.p1}/parking/draws`, tok, { towerIds: [tower.id], seed: 7 }), 201, 'draw');
+  ok(
+    await h.post(`/properties/${t.p1}/parking/allotments`, tok, {
+      spaceUnitId: (spaces[0] as { unitId: string }).unitId,
+      unitId: flatA.id,
+    }),
+    201,
+    'allotment',
+  );
+  expect(basement.id).toBeTruthy();
+  // Residency: settings, a join code, a join request approved into a primary owner who then invites family.
+  ok(
+    await h.patch(`/properties/${t.p1}/residency-settings`, tok, { familyInvitesRequireApproval: false }),
+    200,
+    'settings',
+  );
+  const code = ok(await h.post(`/properties/${t.p1}/join-code`, tok, {}), 200, 'join code').code as string;
+  const resident = await createStaff(h, tok, 'CONSUMER', [t.p1], 'iso-resident');
+  const flatB = ok(
+    await h.post(`/properties/${t.p1}/units`, tok, { code: 'A-301', unitTypeId: flatTypeId, structureNodeId: null }),
+    201,
+    'flat b',
+  );
+  const pending = ok(
+    await h.post('/join-requests', resident.accessToken, {
+      code,
+      name: 'Isolation Resident',
+      unitCode: 'A-301',
+      mobile: t === w.alpha ? '+919711000002' : '+919722000002',
+    }),
+    201,
+    'join request',
+  );
+  // A second, still pending request keeps the join_request table holding a pending row for each tenant.
+  const waiting = await createStaff(h, tok, 'CONSUMER', [t.p1], 'iso-waiting');
+  ok(
+    await h.post('/join-requests', waiting.accessToken, {
+      code,
+      name: 'Isolation Waiting',
+      mobile: t === w.alpha ? '+919711000003' : '+919722000003',
+    }),
+    201,
+    'second join request',
+  );
+  ok(
+    await h.post(`/properties/${t.p1}/join-requests/${pending.id}/approve`, tok, {
+      version: 1,
+      occupancyType: 'owner',
+    }),
+    200,
+    'approve',
+  );
+  const signed = await login(h, resident.email);
+  const residentToken = await switchTo(h, signed.accessToken, { tenantId: t.tenantId, propertyId: t.p1 });
+  ok(
+    await h.post(`/me/units/${flatB.id}/family-invitations`, residentToken, {
+      name: 'Isolation Family',
+      mobile: t === w.alpha ? '+919711000004' : '+919722000004',
+    }),
+    201,
+    'family invitation',
+  );
+}
 
 beforeAll(async () => {
   h = await startHarness();
@@ -51,6 +188,7 @@ beforeAll(async () => {
       startDate: '2026-01-01',
       isPrimary: true,
     });
+    await seedRegistryAndResidency(t);
   }
   // NFR-08: enumerate EVERY tenant table of tenancy, identity and audit from the catalogue (not a hand-kept list).
   const found = await h.db.superPool.query<{ table_schema: string; table_name: string; column_name: string }>(
@@ -104,11 +242,22 @@ const POPULATED = [
   'audit.audit_log',
   'audit.audit_pii',
   'audit.pii_subject_key',
+  'property_registry.structure_level',
   'property_registry.structure_node',
+  'property_registry.unit_type',
   'property_registry.unit',
+  'property_registry.parking_space',
+  'property_registry.parking_serving_tag',
+  'property_registry.parking_entitlement',
+  'property_registry.parking_allotment_run',
+  'property_registry.parking_allotment',
   'property_registry.outbox_event',
   'residency.member',
   'residency.occupancy',
+  'residency.property_setting',
+  'residency.join_code',
+  'residency.join_request',
+  'residency.family_invitation',
   'residency.outbox_event',
 ];
 
@@ -438,5 +587,75 @@ describe('NFR-08 application level: the same isolation through the API', () => {
         expect(text.includes(id), `leak of ${id}`).toBe(false);
       }
     }
+  });
+});
+
+describe('NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRICTIVE policy)', () => {
+  const PROPERTY_SCOPED = [
+    'property_registry.structure_level',
+    'property_registry.structure_node',
+    'property_registry.unit_type',
+    'property_registry.unit',
+    'property_registry.parking_space',
+    'property_registry.parking_serving_tag',
+    'property_registry.parking_entitlement',
+    'property_registry.parking_allotment_run',
+    'property_registry.parking_allotment',
+    'residency.member',
+    'residency.occupancy',
+    'residency.property_setting',
+    'residency.join_code',
+    'residency.join_request',
+    'residency.family_invitation',
+  ];
+
+  it('NFR-08: the property_scope policy exists and is RESTRICTIVE on every property-scoped registry and residency table', async () => {
+    const { rows } = await h.db.superPool.query<{ rel: string; permissive: string }>(
+      `SELECT format('%I.%I', schemaname, tablename) AS rel, permissive FROM pg_policies
+        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency')`,
+    );
+    const byTable = new Map(rows.map((r) => [r.rel, r.permissive]));
+    for (const t of PROPERTY_SCOPED) expect(byTable.get(t), t).toBe('RESTRICTIVE');
+  });
+
+  it('NFR-08: with a property in context, the tenant sees only that property rows; another property of the tenant sees none; another tenant property sees none', async () => {
+    const leaks: string[] = [];
+    for (const tenant of [w.alpha, w.beta]) {
+      const other = tenant === w.alpha ? w.beta : w.alpha;
+      for (const qualified of PROPERTY_SCOPED) {
+        const own = await asApp({ tenantId: tenant.tenantId, propertyId: tenant.p1 }, async (q) =>
+          (await q(`SELECT DISTINCT property_id FROM ${qualified}`)).rows.map((r) => r.property_id),
+        );
+        if (own.length === 0) leaks.push(`${qualified}: expected seeded rows for ${tenant.name}`);
+        if (own.some((id) => id !== tenant.p1))
+          leaks.push(`${qualified}: ${tenant.name} p1 context sees ${own.join(',')}`);
+        for (const wrong of [tenant.p2, other.p1]) {
+          const n = await asApp({ tenantId: tenant.tenantId, propertyId: wrong }, async (q) =>
+            Number((await q(`SELECT count(*)::int AS n FROM ${qualified}`)).rows[0]?.n),
+          );
+          if (n !== 0) leaks.push(`${qualified}: ${tenant.name} with property ${wrong} sees ${n}`);
+        }
+      }
+    }
+    expect(leaks).toEqual([]);
+  });
+
+  it('NFR-08: the join-code lookup holds rows of both tenants, yet the runtime role reads none of them (only the definer function answers)', async () => {
+    const lookup = tables.find((x) => x.qualified === 'residency.join_code_lookup') as TenantTable;
+    expect(await superCount(lookup, w.alpha.tenantId)).toBeGreaterThan(0);
+    expect(await superCount(lookup, w.beta.tenantId)).toBeGreaterThan(0);
+    for (const tenant of [w.alpha, w.beta]) expect(await count({ tenantId: tenant.tenantId }, lookup)).toBe(0);
+  });
+
+  it('NFR-08: a property-scoped transaction cannot write a row for another property of the same tenant (WITH CHECK)', async () => {
+    await expect(
+      asApp({ tenantId: w.alpha.tenantId, propertyId: w.alpha.p1 }, (q) =>
+        q(
+          `INSERT INTO property_registry.unit_type (id, tenant_id, property_id, name, kind, version)
+           VALUES (gen_random_uuid(), $1, $2, 'Smuggled', 'flat', 1)`,
+          [w.alpha.tenantId, w.alpha.p2],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
   });
 });

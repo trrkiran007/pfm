@@ -173,3 +173,49 @@ describe('BR-PRK-07 a confirmed draw run is immutable (trigger)', () => {
     ).rejects.toThrow(/immutable/);
   });
 });
+
+describe('BR-PRK-07 a confirmed draw run is immutable in every column (trigger) and the runtime role cannot delete runs', () => {
+  it('BR-PRK-07: Given a confirmed run, When any stored part (seed, rules, snapshot, result, status, confirmed_at) is updated, Then each update is refused and the row is unchanged', async () => {
+    const f = await fixture();
+    const run = ids.next();
+    await db.superPool.query(
+      `INSERT INTO property_registry.parking_allotment_run (id, tenant_id, property_id, status, algorithm, seed, rules, snapshot, result, version)
+       VALUES ($1,$2,$3,'previewed','draw-v1',42,'{"r":1}','{"s":1}','{"x":1}',1)`,
+      [run, f.tenant, f.property],
+    );
+    // A previewed run may still be recomputed (it is not final) ...
+    await db.superPool.query(`UPDATE property_registry.parking_allotment_run SET result = '{"x":2}' WHERE id = $1`, [
+      run,
+    ]);
+    await db.superPool.query(
+      `UPDATE property_registry.parking_allotment_run SET status = 'confirmed', confirmed_at = now() WHERE id = $1`,
+      [run],
+    );
+    const before = (
+      await db.superPool.query(`SELECT * FROM property_registry.parking_allotment_run WHERE id = $1`, [run])
+    ).rows[0];
+    for (const set of [
+      `seed = 43`,
+      `rules = '{"r":2}'`,
+      `snapshot = '{"s":2}'`,
+      `result = '{"x":3}'`,
+      `status = 'previewed'`,
+      `confirmed_at = NULL`,
+      `algorithm = 'draw-v2'`,
+      `version = 99`,
+    ]) {
+      await expect(
+        db.superPool.query(`UPDATE property_registry.parking_allotment_run SET ${set} WHERE id = $1`, [run]),
+        set,
+      ).rejects.toSatisfy((e) => code(e) === '23514' && /immutable/.test((e as Error).message));
+    }
+    const after = (
+      await db.superPool.query(`SELECT * FROM property_registry.parking_allotment_run WHERE id = $1`, [run])
+    ).rows[0];
+    expect(after).toEqual(before);
+    // The runtime role has no DELETE on runs at all, confirmed or not.
+    await expect(
+      db.appPool.query(`DELETE FROM property_registry.parking_allotment_run WHERE id = $1`, [run]),
+    ).rejects.toSatisfy((e) => code(e) === '42501');
+  });
+});

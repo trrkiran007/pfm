@@ -99,9 +99,13 @@ export class UnitsController {
   /** PRP-04: declared before `units/:unitId` so the template path is never read as an id. */
   @Get(':propertyId/units/import-template')
   @Header('content-type', 'text/csv; charset=utf-8')
-  template(@Param('propertyId', ParseUuidV7Pipe) id: string) {
+  async template(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Meta() meta: RequestMeta,
+  ) {
     parse(RegistryParams, { propertyId: id });
-    return this.s.registry.unitImportTemplate();
+    return unwrap(await this.s.registry.unitImportTemplate(actor, id, meta));
   }
 
   /** PRP-04: CSV body (text/csv, up to 2 MB). `dryRun=true` validates and writes nothing. */
