@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## Unreleased — I3 Amenities & Free Bookings, slices 1–4 (catalogue, availability, quotes, booking core, lifecycle)
+## Unreleased — I3 Amenities & Free Bookings, slices 1–5 (catalogue, availability, quotes, booking core, lifecycle, notifications and scheduler)
 
 ### Added
 - Bookings context (`bookings` schema, ADR-0002): amenity catalogue with status active, under maintenance and
@@ -61,8 +61,33 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Routes: approve, reject, cancel, check-in, complete, no-show and closure, all in OpenAPI; the marked idempotent routes
   are booking creation, cancellation and closure.
 
+### Added (slice 5: notifications and scheduler)
+- Reminder dispatcher, tenant job `bookings.reminder-dispatch` (BKG-10): a due, unsent reminder of a confirmed booking is
+  marked sent and its `bookings.booking.reminder-due.v1` event is written in the same transaction; a reminder whose
+  booking is no longer confirmed is voided and never sent. Rows are claimed `FOR UPDATE SKIP LOCKED` so two replicas
+  never send one reminder.
+- Stale-hold sweep, tenant job `bookings.stale-hold-sweep` (BKG-04): a held booking whose hold lapsed moves to `expired`
+  (section 12, system trigger) with an audit record and `bookings.booking.expired.v1`. A booking confirmed meanwhile is
+  untouched. Index migration 0025 for the sweep.
+- Notification consumer `bookings.booking-notifier` (BKG-10): confirmed, pending-approval, approved, rejected, cancelled
+  (including the property closure template) and reminder-due events notify the member through the notification port
+  (fake adapter, OQ-12). The consumer records `(consumer, event id)` in the bookings inbox and re-reads the booking in
+  its tenant, so a duplicate is not sent twice and a stale event (overtaken by a later transition) is skipped.
+- Event payload schemas for every bookings event (`packages/contracts/src/events/bookings.ts`, registry
+  `BOOKINGS_EVENT_SCHEMAS`). Additive: `bookings.booking.expired.v1` and `bookings.booking.reminder-due.v1` are new.
+- Settings: `BOOKINGS_REMINDER_INTERVAL_MS`, `BOOKINGS_HOLD_SWEEP_INTERVAL_MS` (default 60 s, not shorter than
+  `SCHEDULER_TICK_MS`) and `BOOKINGS_JOB_BATCH_SIZE` (default 100). Documented in `env.example`.
+- Tests (names cite BKG-10, BKG-04, NFR-08): domain reminder and hold rules; application jobs and notifier with fakes;
+  infrastructure claims against Postgres (`@concurrency`, `@isolation`); worker on a simulated clock through the real
+  BullMQ scheduler and Redis (reminders at T-24h and T-2h, cancelled before T-2h, duplicate delivery, hold expiry, two
+  replicas on one slot, tenant A job cannot touch tenant B, ps_system fan-out to active tenants only).
+
+### Fixed (slice 5)
+- Tenant job ids use `#` before the tenant id. BullMQ rejects a custom job id with three colons, so the parent job's
+  fan-out failed for every tenant (ADR-0006). No tenant job had run before this fix.
+
 ### Not yet in this release
-- Reminder delivery, notification consumer and the stale-hold sweep (BKG-10 delivery): slice 5.
+- Real notification channels, templates and preferences (BKG-10 delivery through the fake port): I7.
 - Refund settlement as credit or payment, and the no-show refund (BR-BKG-09): I6.
 - Amenity photo upload links (AMN-01): the signed-upload pattern of tenancy is not wired yet; photos are stored as ids.
 
