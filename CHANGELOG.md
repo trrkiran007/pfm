@@ -148,6 +148,15 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
   `bookings-catalogue.int.test.ts`; `bookings-docs.test.ts` (C1, C2); web unit tests for the rules form, slot selection
   and the calendar grouping.
 
+### Browser check fixes (360 px and 1280 px, staff and resident journeys)
+- BR-BKG-07: blackout periods show in the property timezone (they showed UTC timestamps).
+- BKG-01, BKG-06: availability refreshes after a booking; the confirmation scrolls into view.
+- BKG-08, OQ-47: staff cancel asks for the reason the API requires (the screen said it was optional).
+- BKG-09: booking detail shows amenity, member and unit; day headings are readable dates.
+- BKG-08: the consumer cancel confirmation says "Keep booking" in place of a second "Cancel".
+- AMN-05: stored-only eligibility settings say they are not applied yet (BR-BKG-06, OQ-58).
+- Seed: Green Meadows gets unit A-101 with the seeded resident, so booking journeys work (BKG-03, BKG-06).
+
 ### Not yet in this release
 - Real notification channels, templates and preferences (BKG-10 delivery through the fake port): I7.
 - Refund settlement as credit or payment, and the no-show refund (BR-BKG-09): I6.
