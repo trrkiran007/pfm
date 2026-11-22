@@ -184,4 +184,7 @@ $$;
 REVOKE DELETE ON receivables.billable_account, receivables.number_series FROM ps_app;
 REVOKE UPDATE, DELETE ON receivables.ledger_entry, receivables.advance_credit, receivables.credit_application FROM ps_app;
 REVOKE DELETE ON receivables.billable_account, receivables.number_series FROM ps_system;
-REVOKE ALL ON ALL TABLES IN SCHEMA receivables FROM ps_readonly;
+-- Reporting has no access until the rpt_* views exist (I8): each table by name, see 0029.
+REVOKE ALL ON receivables.billable_account, receivables.ledger_entry, receivables.number_series,
+  receivables.advance_credit, receivables.credit_application
+  FROM ps_readonly;

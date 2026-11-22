@@ -7,6 +7,8 @@
 CREATE SCHEMA receivables;
 GRANT USAGE ON SCHEMA receivables TO ps_app, ps_system;
 -- Reporting reads published rpt_* views only (CLAUDE.md section 5); no direct table access until I8.
+-- A default privilege of one schema cannot take away the database-wide default of 0001 (SELECT for ps_readonly), so
+-- the next line alone does not protect a new table: every receivables migration revokes from each table it creates.
 ALTER DEFAULT PRIVILEGES FOR ROLE ps_migrator IN SCHEMA receivables REVOKE ALL ON TABLES FROM ps_readonly;
 
 -- ---------- Collecting entity (RWA-01, OQ-04, OQ-67, OQ-70) ----------
@@ -132,4 +134,6 @@ $$;
 REVOKE DELETE ON receivables.collecting_entity, receivables.property_billing FROM ps_app;
 
 -- Reporting has no access to this context until the rpt_* views exist (I8).
-REVOKE ALL ON ALL TABLES IN SCHEMA receivables FROM ps_readonly;
+REVOKE ALL ON receivables.collecting_entity, receivables.property_billing, receivables.outbox_event,
+  receivables.inbox_event, receivables.idempotency_key
+  FROM ps_readonly;
