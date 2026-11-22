@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## Unreleased — I3 Amenities & Free Bookings, slices 1–6 (catalogue, availability, quotes, booking core, lifecycle, notifications and scheduler, web screens)
+## v0.1.0-i3 — I3 Amenities & Free Bookings (2026-11-22)
 
 ### Added
 - Bookings context (`bookings` schema, ADR-0002): amenity catalogue with status active, under maintenance and
@@ -158,6 +158,9 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Seed: Green Meadows gets unit A-101 with the seeded resident, so booking journeys work (BKG-03, BKG-06).
 
 ### Not yet in this release
+- OQ-53: staff list of bookings affected by a plain blackout (proposed I4 carry-over).
+- OQ-54: property-initiated 100% refund option on staff cancel: I6.
+- OQ-55, OQ-59: photo storage sweeper and content sniffing: I8. Notification send outside the transaction: I7.
 - Real notification channels, templates and preferences (BKG-10 delivery through the fake port): I7.
 - Refund settlement as credit or payment, and the no-show refund (BR-BKG-09): I6.
 - Local photo storage needs an S3-compatible endpoint; without one the API signs uploads with the fake signer and

@@ -40,3 +40,6 @@ infra/**/secrets/
 
 # Claude Code agent worktrees
 .claude/worktrees/
+
+# BRD PDFs stay local (owner ruling R-T). Does not affect the two PDFs tracked before this rule.
+docs/brd/*.pdf
