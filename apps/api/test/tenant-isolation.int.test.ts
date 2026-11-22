@@ -812,3 +812,31 @@ describe('@isolation NFR-08 I3 lifecycle endpoints: other tenants and other prop
     );
   });
 });
+
+describe('@isolation NFR-08 I3 amenity photo endpoints: other tenants and other properties get 404', () => {
+  // Syntactically valid ids that do not exist: the access check runs before any record is read.
+  const AMENITY = '0195f3a0-0000-7000-8000-000000000123';
+  const PHOTO = '0195f3a0-0000-7000-8000-0000000000ff';
+  const expectNotFound = (res: { status: number; body: unknown }) => {
+    expect(res.status).toBe(404);
+    expect((res.body as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+  };
+
+  it('NFR-08: beta staff cannot request, confirm, order or download alpha photos (404)', async () => {
+    const token = w.beta.pm.accessToken;
+    const base = `/properties/${w.alpha.p1}/amenities/${AMENITY}/photos`;
+    expectNotFound(await h.req('post', `${base}/upload-url`, { token, body: { contentType: 'image/png' } }));
+    expectNotFound(await h.req('post', `${base}/${PHOTO}/confirm`, { token, body: { version: 1, contentType: 'image/png' } }));
+    expectNotFound(await h.req('put', base, { token, body: { photos: [], version: 1 } }));
+    expectNotFound(await h.req('get', `${base}/${PHOTO}/download-url`, { token }));
+  });
+
+  it('NFR-08: a manager of another property of the same tenant cannot request an upload link in Green Meadows (404)', async () => {
+    expectNotFound(
+      await h.req('post', `/properties/${w.alpha.p1}/amenities/${AMENITY}/photos/upload-url`, {
+        token: w.alpha.pm2.accessToken,
+        body: { contentType: 'image/jpeg' },
+      }),
+    );
+  });
+});
