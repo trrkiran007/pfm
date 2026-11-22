@@ -303,7 +303,7 @@ export class BookingLifecycleService {
     const amenity = await tx.amenities.get(amenityId, { forUpdate: true });
     if (!amenity) return deny({ type: 'amenity', id: amenityId });
     const now = this.d.clock.now();
-    const affected = await tx.bookings.lockBlockingOverlapping(amenityId, blackout.startsAt, blackout.endsAt);
+    const affected = await tx.bookings.lockClosableOverlapping(amenityId, blackout.startsAt, blackout.endsAt);
     await tx.blackouts.insert(amenityId, blackout);
 
     const cancelledIds: string[] = [];

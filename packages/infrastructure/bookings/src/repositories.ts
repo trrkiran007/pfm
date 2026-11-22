@@ -365,7 +365,12 @@ export class DrizzlePolicyRepository implements PolicyRepository {
   }
 }
 
-const ACTIVE_HOLD_STATUSES = ['held', 'pending_approval', 'confirmed'] as const;
+/** Slot-blocking statuses (OQ-52): the exclusion constraint, availability, shared capacity and the mode-change guard. */
+const SLOT_BLOCKING_STATUSES = ['held', 'pending_approval', 'confirmed', 'checked_in'] as const;
+/** Booking-limit statuses (BR-BKG-04, OQ-57): a checked-in booking no longer counts toward member or unit limits. */
+const LIMIT_COUNTED_STATUSES = ['held', 'pending_approval', 'confirmed'] as const;
+/** Closure-cancellable statuses (AMN-09): `checked_in` -> `cancelled` is not a legal transition (section 12). */
+const CLOSURE_CANCELLABLE_STATUSES = ['held', 'pending_approval', 'confirmed'] as const;
 
 type BookingRow = typeof s.booking.$inferSelect;
 
@@ -446,6 +451,10 @@ export class DrizzleBookingRepository implements BookingRepository {
     }));
   }
 
+  /**
+   * AMN-02 mode guard: slot-blocking bookings that have not yet released their time. A booking in progress (started,
+   * not ended, buffer included) counts, so `upper(blocked_during) > now` rather than `starts_at > now` (m7).
+   */
   async countFutureBlocking(amenityId: string, now: Date): Promise<number> {
     const [r] = await this.db
       .select({ n: sql<number>`count(*)::int` })
@@ -454,8 +463,8 @@ export class DrizzleBookingRepository implements BookingRepository {
         and(
           eq(s.booking.amenityId, amenityId),
           eq(s.booking.propertyId, this.propertyId),
-          gt(s.booking.startsAt, now),
-          inArray(s.booking.status, [...ACTIVE_HOLD_STATUSES]),
+          sql`upper(${s.booking.blockedDuring}) > ${now}`,
+          inArray(s.booking.status, [...SLOT_BLOCKING_STATUSES]),
         ),
       );
     return r?.n ?? 0;
@@ -529,14 +538,14 @@ export class DrizzleBookingRepository implements BookingRepository {
     return rows.length === 1;
   }
 
-  async lockBlockingOverlapping(amenityId: string, from: Date, to: Date): Promise<Booking[]> {
+  async lockClosableOverlapping(amenityId: string, from: Date, to: Date): Promise<Booking[]> {
     const rows = await this.select()
       .from(s.booking)
       .where(
         and(
           eq(s.booking.amenityId, amenityId),
           eq(s.booking.propertyId, this.propertyId),
-          inArray(s.booking.status, [...ACTIVE_HOLD_STATUSES]),
+          inArray(s.booking.status, [...CLOSURE_CANCELLABLE_STATUSES]),
           lt(s.booking.startsAt, to),
           gt(s.booking.endsAt, from),
         ),
@@ -621,7 +630,7 @@ export class DrizzleBookingRepository implements BookingRepository {
     zone: string;
     window: { readonly from: Date; readonly to: Date };
   }): Promise<LimitUsage> {
-    const blocking = [...ACTIVE_HOLD_STATUSES];
+    const blocking = [...LIMIT_COUNTED_STATUSES];
     const scope = [eq(s.booking.propertyId, this.propertyId), inArray(s.booking.status, blocking)];
     let unitActive = 0;
     if (input.unitId !== null) {

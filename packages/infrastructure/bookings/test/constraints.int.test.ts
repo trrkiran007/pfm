@@ -127,6 +127,22 @@ describe('BR-BKG-01 exclusive amenities: no overlapping held, pending or confirm
   });
 });
 
+describe('BR-BKG-01 (OQ-52) checked_in blocks its slot like confirmed', () => {
+  it('BR-BKG-01: a checked_in exclusive booking rejects an overlapping insert, buffer included', async () => {
+    const a = await amenity();
+    await booking(a, { ...SLOT, status: 'checked_in' });
+    const clash = { start: LATER(75), end: LATER(135), blockedEnd: LATER(165) };
+    await expect(booking(a, clash)).rejects.toMatchObject({ code: '23P01' });
+  });
+
+  it('BR-BKG-01: a completed booking frees its slot for an overlapping insert', async () => {
+    const a = await amenity();
+    await booking(a, { ...SLOT, status: 'completed' });
+    const clash = { start: LATER(15), end: LATER(75), blockedEnd: LATER(105) };
+    await expect(booking(a, clash)).resolves.toEqual(expect.any(String));
+  });
+});
+
 describe('BR-BKG-02 shared amenities are not constrained by the exclusion (capacity is checked in the application)', () => {
   it('BR-BKG-02: overlapping shared bookings are stored side by side', async () => {
     const pool = await amenity('shared');

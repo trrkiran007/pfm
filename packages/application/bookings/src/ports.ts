@@ -131,10 +131,11 @@ export interface BookingRepository {
    */
   update(b: Booking, expectedVersion: number, at: Date): Promise<boolean>;
   /**
-   * AMN-09: the blocking bookings (held, pending approval, confirmed) whose own time overlaps [from, to), locked
-   * FOR UPDATE in one statement so a concurrent write waits for the closure to commit.
+   * AMN-09: the closure-cancellable bookings (held, pending approval, confirmed; a checked-in booking is not
+   * cancelled by a closure, section 12) whose own time overlaps [from, to), locked FOR UPDATE in one statement so a
+   * concurrent write waits for the closure to commit.
    */
-  lockBlockingOverlapping(amenityId: string, from: Date, to: Date): Promise<Booking[]>;
+  lockClosableOverlapping(amenityId: string, from: Date, to: Date): Promise<Booking[]>;
   /** BKG-10: marks the booking's unsent reminders as cancelled, so the worker sends none (slice 5 re-checks too). */
   voidReminders(bookingId: string, at: Date): Promise<void>;
   /** Keyset-paginated list (starts, then id). */

@@ -591,3 +591,154 @@ describe('@concurrency B2 pool headroom: more parallel writes and denials than p
     expect(row.rows[0]).toEqual({ status: 'confirmed', version: other.version });
   }, 120_000);
 });
+
+describe('OQ-52 (B1) checked_in blocks its slot, capacity, mode, limits and closures', () => {
+  let limitAmenity: string;
+  let modeAmenity: string;
+  let closureAmenity: string;
+  let poolAmenity: string;
+  let raceAmenity: string;
+  let tennisAmenity: string;
+
+  const tok = () => a.pm.accessToken;
+  const checkIn = (bookingId: string, version: number) =>
+    hp(bookingPath(bookingId, 'check-in'), a.frontDesk.accessToken, { version });
+  const complete = (bookingId: string, version: number) =>
+    hp(bookingPath(bookingId, 'complete'), a.frontDesk.accessToken, { version });
+  const current = async (bookingId: string) =>
+    (await h.db.superPool.query<{ status: string; version: number }>(`SELECT status, version FROM bookings.booking WHERE id = $1`, [bookingId])).rows[0]!;
+  const freeAt = async (amenityId: string, day: string, hhmm: string) => {
+    const avail = await h.get(`/properties/${a.p1}/amenities/${amenityId}/availability`, a.frontDesk.accessToken, { from: day, to: day });
+    return avail.body.slots.find((s: { startsAt: string }) => s.startsAt === at(day, hhmm));
+  };
+  /** Moves a booking so it is in progress now: started 30 minutes ago, ends 30 minutes from now (test setup only). */
+  const inProgress = (bookingId: string) =>
+    h.db.superPool.query(
+      `UPDATE bookings.booking SET starts_at = now() - interval '30 minutes', ends_at = now() + interval '30 minutes',
+         blocked_during = tstzrange(now() - interval '30 minutes', now() + interval '30 minutes', '[)')
+       WHERE id = $1`,
+      [bookingId],
+    );
+
+  beforeAll(async () => {
+    const newAmenity = async (name: string, body: object) => {
+      const created = await expectStatus(await hp(`/properties/${a.p1}/amenities`, tok(), { name, category: 'B1', ...body }), 201);
+      await expectStatus(await h.put(`/properties/${a.p1}/amenities/${created.id}/schedule`, tok(), { windows: ALL_DAYS }), 200);
+      return created.id as string;
+    };
+    limitAmenity = await newAmenity('B1 Limit', { mode: 'exclusive', limits: { ...ADVANCE, maxActivePerMember: 1 } });
+    modeAmenity = await newAmenity('B1 Mode', { mode: 'exclusive', limits: ADVANCE });
+    closureAmenity = await newAmenity('B1 Closure', { mode: 'exclusive', limits: ADVANCE });
+    poolAmenity = await newAmenity('B1 Pool', { mode: 'shared', capacity: 20, limits: ADVANCE });
+    raceAmenity = await newAmenity('B1 Race', { mode: 'exclusive', limits: ADVANCE });
+    tennisAmenity = await newAmenity('B1 Tennis', { mode: 'exclusive', limits: ADVANCE });
+  }, 120_000);
+
+  it('OQ-52 BR-BKG-01: a three-slot exclusive booking, once checked in, keeps its second and third slots taken', async () => {
+    const day = freshDay();
+    // Quotes are taken while the later slots are still free: a quote of a taken slot carries no terms hash.
+    const hashes: Record<string, string> = {};
+    for (const hhmm of ['11:00', '12:00']) {
+      hashes[hhmm] = (await hp(`/properties/${a.p1}/bookings/quote`, a.frontDesk.accessToken, { amenityId: tennisAmenity, startsAt: [at(day, hhmm)], headCount: 1 })).body.termsHash as string;
+    }
+    const booked = await staffBooking(tennisAmenity, [at(day, '10:00'), at(day, '11:00'), at(day, '12:00')]);
+    const check = await checkIn(booked.id, booked.version);
+    expect(check.status, JSON.stringify(check.body)).toBe(200);
+    for (const hhmm of ['11:00', '12:00']) {
+      const hash = hashes[hhmm]!;
+      const clash = await book(a.frontDesk.accessToken, a.p1, { amenityId: tennisAmenity, startsAt: [at(day, hhmm)], acceptedTermsHash: hash, memberId: members.two, unitId: units['A-002'] });
+      expect(clash.status, JSON.stringify(clash.body)).toBe(409);
+      expect(code(clash)).toBe('BOOKING_SLOT_TAKEN');
+      expect((await freeAt(tennisAmenity, day, hhmm))?.state).toBe('taken');
+    }
+  });
+
+  it('OQ-52 BR-BKG-02: heads of a checked-in shared booking count against capacity', async () => {
+    const day = freshDay();
+    const booked = await staffBooking(poolAmenity, [at(day, '09:00')], { headCount: 15 });
+    expect((await checkIn(booked.id, booked.version)).status).toBe(200);
+    const hash = (await hp(`/properties/${a.p1}/bookings/quote`, a.frontDesk.accessToken, { amenityId: poolAmenity, startsAt: [at(day, '09:00')], headCount: 6 })).body.termsHash as string;
+    const over = await book(a.frontDesk.accessToken, a.p1, { amenityId: poolAmenity, startsAt: [at(day, '09:00')], headCount: 6, acceptedTermsHash: hash, memberId: members.two, unitId: units['A-002'] });
+    expect(over.status, JSON.stringify(over.body)).toBe(422);
+    expect(code(over)).toBe('CAPACITY_EXCEEDED');
+  });
+
+  it('OQ-52 AMN-02: the mode cannot change while a checked-in booking is in progress (409 INVALID_STATE)', async () => {
+    const day = freshDay();
+    const booked = await staffBooking(modeAmenity, [at(day, '13:00')]);
+    await inProgress(booked.id);
+    expect((await checkIn(booked.id, booked.version)).status).toBe(200);
+    // The amenity was created at version 1 and nothing else has written it since.
+    const res = await h.patch(`/properties/${a.p1}/amenities/${modeAmenity}`, tok(), { mode: 'shared', capacity: 2, version: 1 });
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(code(res)).toBe('INVALID_STATE');
+  });
+
+  it('OQ-52 BR-BKG-04: a checked-in booking does not count toward the member limit (OQ-57)', async () => {
+    // A member of its own: the limit counts every future booking of the member, so earlier tests must not share it.
+    const fresh = (await expectStatus(await hp(`/properties/${a.p1}/members`, tok(), { name: 'B1 Limit Member', mobile: '+919800000901' }), 201)).id as string;
+    const current = await h.get(`/properties/${a.p1}/members/${fresh}`, tok());
+    expect((await hp(`/properties/${a.p1}/members/${fresh}/status`, tok(), { status: 'active', version: current.body.version })).status).toBe(200);
+    expect((await hp(`/properties/${a.p1}/units/${units['A-002']}/occupancies`, tok(), { memberId: fresh, type: 'family', startDate: '2026-01-01', isPrimary: false })).status).toBe(201);
+    const day = freshDay();
+    const first = await staffBooking(limitAmenity, [at(day, '09:00')], { memberId: fresh, unitId: units['A-002'] });
+    expect((await checkIn(first.id, first.version)).status).toBe(200);
+    // The member is at the limit of one only while the first booking is held, pending or confirmed; checked in, it no longer counts.
+    const second = await staffBooking(limitAmenity, [at(day, '10:00')], { memberId: fresh, unitId: units['A-002'] });
+    expect(second.status).toBe('confirmed');
+    const hash = (await hp(`/properties/${a.p1}/bookings/quote`, a.frontDesk.accessToken, { amenityId: limitAmenity, startsAt: [at(day, '11:00')], headCount: 1 })).body.termsHash as string;
+    const third = await book(a.frontDesk.accessToken, a.p1, { amenityId: limitAmenity, startsAt: [at(day, '11:00')], acceptedTermsHash: hash, memberId: fresh, unitId: units['A-002'] });
+    expect(third.status, JSON.stringify(third.body)).toBe(422);
+    expect(code(third)).toBe('BOOKING_LIMIT_REACHED');
+  });
+
+  it('OQ-52 AMN-09: a closure over a checked-in booking succeeds, leaves it checked in and cancels the other overlapping bookings', async () => {
+    const day = freshDay();
+    const checkedIn = await staffBooking(closureAmenity, [at(day, '09:00')]);
+    const overlapping = await staffBooking(closureAmenity, [at(day, '10:00')]);
+    expect((await checkIn(checkedIn.id, checkedIn.version)).status).toBe(200);
+    const res = await h.req('post', `/properties/${a.p1}/amenities/${closureAmenity}/closures`, {
+      token: tok(),
+      body: { startsAt: at(day, '09:30'), endsAt: at(day, '10:30'), reason: 'Resurfacing' },
+      headers: { 'Idempotency-Key': KEY() },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.cancelledBookingIds).toEqual([overlapping.id]);
+    expect((await current(checkedIn.id)).status).toBe('checked_in');
+    expect((await current(overlapping.id)).status).toBe('cancelled');
+  });
+
+  it('OQ-52 BKG-11: after complete, the rest of a checked-in booking is free again', async () => {
+    const day = freshDay();
+    const booked = await staffBooking(tennisAmenity, [at(day, '13:00'), at(day, '14:00')]);
+    expect((await checkIn(booked.id, booked.version)).status).toBe(200);
+    expect((await complete(booked.id, 2)).status).toBe(200);
+    expect((await freeAt(tennisAmenity, day, '14:00'))?.state).toBe('free');
+    const next = await staffBooking(tennisAmenity, [at(day, '14:00')]);
+    expect(next.status).toBe('confirmed');
+  });
+
+  it('OQ-52 @concurrency: check-in racing overlapping creates leaves one blocking booking per slot', async () => {
+    for (let round = 0; round < 4; round++) {
+      const day = freshDay();
+      const startsAt = [at(day, '15:00')];
+      // Quote while the slot is still free: a quote of a taken slot carries no terms hash.
+      const hash = (await hp(`/properties/${a.p1}/bookings/quote`, a.frontDesk.accessToken, { amenityId: raceAmenity, startsAt, headCount: 1 })).body.termsHash as string;
+      const booked = await staffBooking(raceAmenity, startsAt);
+      const attempts = Array.from({ length: 6 }, () =>
+        book(a.frontDesk.accessToken, a.p1, { amenityId: raceAmenity, startsAt, acceptedTermsHash: hash, memberId: members.two, unitId: units['A-002'] }),
+      );
+      const [check, ...creates] = await Promise.all([checkIn(booked.id, booked.version), ...attempts]);
+      expect(check!.status).toBe(200);
+      for (const r of creates) {
+        expect(r.status, JSON.stringify(r.body)).toBe(409);
+        expect(code(r)).toBe('BOOKING_SLOT_TAKEN');
+      }
+      const blocking = await h.db.superPool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM bookings.booking WHERE amenity_id = $1 AND starts_at = $2 AND status IN ('held','pending_approval','confirmed','checked_in')`,
+        [raceAmenity, startsAt[0]],
+      );
+      expect(blocking.rows[0]!.n).toBe(1);
+    }
+  }, 120_000);
+});

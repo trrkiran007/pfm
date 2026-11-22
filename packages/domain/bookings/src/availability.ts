@@ -37,11 +37,12 @@ export interface SlotView {
 }
 
 /**
- * A booking blocks time while it is held (and the hold has not lapsed), pending approval or confirmed. This
- * mirrors the database exclusion constraint; an expired hold frees the slot even before a sweep runs (BKG-04).
+ * A booking blocks time while it is held (and the hold has not lapsed), pending approval, confirmed or checked in
+ * (OQ-52). This mirrors the database exclusion constraint; an expired hold frees the slot even before a sweep runs
+ * (BKG-04). Limits (BR-BKG-04) and closure cancellation use other sets; see the bookings infrastructure.
  */
 export function isBlockingBooking(b: ActiveBooking, now: Date): boolean {
-  if (b.status === 'pending_approval' || b.status === 'confirmed') return true;
+  if (b.status === 'pending_approval' || b.status === 'confirmed' || b.status === 'checked_in') return true;
   if (b.status === 'held') return b.holdExpiresAt === null || b.holdExpiresAt.getTime() > now.getTime();
   return false;
 }

@@ -86,11 +86,11 @@ describe('BKG-01 availability view and BR-BKG-01 exclusive slots', () => {
     expect(view([pending])[0]!.state).toBe('taken');
   });
 
-  it('BR-BKG-01: isBlockingBooking follows the statuses of the constraint (held, pending_approval, confirmed) with live holds only', () => {
+  it('BR-BKG-01: isBlockingBooking follows the slot-blocking statuses (held, pending_approval, confirmed, checked_in; OQ-52) with live holds only', () => {
     const b = booking({ startsAt: GRID[0]!.startsAt, blockedUntil: GRID[0]!.blockedUntil });
     expect(isBlockingBooking({ ...b, status: 'confirmed' }, NOON_IST)).toBe(true);
     expect(isBlockingBooking({ ...b, status: 'pending_approval' }, NOON_IST)).toBe(true);
-    expect(isBlockingBooking({ ...b, status: 'checked_in' }, NOON_IST)).toBe(false);
+    expect(isBlockingBooking({ ...b, status: 'checked_in' }, NOON_IST)).toBe(true);
     expect(isBlockingBooking({ ...b, status: 'no_show' }, NOON_IST)).toBe(false);
     expect(isBlockingBooking({ ...b, status: 'rejected' }, NOON_IST)).toBe(false);
     expect(isBlockingBooking({ ...b, status: 'held', holdExpiresAt: new Date('2026-11-23T07:00:00Z') }, NOON_IST)).toBe(
