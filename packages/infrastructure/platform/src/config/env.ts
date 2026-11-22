@@ -63,7 +63,7 @@ export const EnvSchema = z.object({
    */
   OUTBOX_SCHEMAS: z
     .string()
-    .default('tenancy,identity,property_registry,residency')
+    .default('tenancy,identity,property_registry,residency,bookings')
     .transform((s) =>
       s
         .split(',')

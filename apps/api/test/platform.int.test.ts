@@ -227,6 +227,8 @@ describe('ADM-05 feature flags', () => {
       'iam.mfa': true,
       'prk.bulk_generation': true,
       'mem.family_invites': true,
+      'amn.structure_link': true,
+      'bkg.attendance': true,
     });
   });
 
@@ -242,6 +244,8 @@ describe('ADM-05 feature flags', () => {
       'iam.mfa': true,
       'prk.bulk_generation': true,
       'mem.family_invites': true,
+      'amn.structure_link': true,
+      'bkg.attendance': true,
     });
     const terminology = await h
       .patch(`/properties/${p1}/terminology`, t.admin.accessToken, { version: 1, terminology: { unit: 'Apt' } })
