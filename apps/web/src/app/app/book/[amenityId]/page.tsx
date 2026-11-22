@@ -5,13 +5,13 @@ import { useParams } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder } from '../../../../components/booking-ui';
+import { QuoteSummary } from '../../../../components/quote-summary';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { createAttempt } from '../../../../lib/idempotency';
 import { addDays, dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
-import { formatMinor } from '../../../../lib/money';
 import { toggleConsecutive, type SelectableSlot } from '../../../../lib/slot-selection';
 import { useActiveProperty } from '../../../../lib/use-property';
 
@@ -250,31 +250,7 @@ export default function BookAmenityPage() {
 
       {quote && (
         <Card title={t('book.quote')}>
-          <dl className="grid gap-2 text-sm sm:grid-cols-2">
-            {quote.lines.map((l) => (
-              <div key={l.code} className="contents">
-                <dt className="font-medium">{t(`quote.${l.code}`)}</dt>
-                <dd>{formatMinor(l.amount, quote.currency)}</dd>
-              </div>
-            ))}
-            <dt className="font-semibold">{t('quote.total')}</dt>
-            <dd className="font-semibold">{formatMinor(quote.total, quote.currency)}</dd>
-          </dl>
-          {quote.requiresPayment && <Notice kind="info">{t('book.paidNotAvailable')}</Notice>}
-          {quote.rulesText && (
-            <div className="mt-4">
-              <h3 className="font-medium">{t('book.rules')}</h3>
-              <p className="whitespace-pre-line text-sm">{quote.rulesText}</p>
-            </div>
-          )}
-          <div className="mt-4">
-            <h3 className="font-medium">{t('book.cancellation')}</h3>
-            <ul className="list-disc pl-5 text-sm">
-              {quote.cancellationPolicy.map((tier, i) => (
-                <li key={i}>{t('book.tier', { hours: tier.hoursBefore, percent: tier.refundPercent })}</li>
-              ))}
-            </ul>
-          </div>
+          <QuoteSummary quote={quote} />
           <form onSubmit={book} className="mt-4 flex flex-col gap-3">
             <label className="flex items-start gap-2 text-sm">
               <input type="checkbox" className="mt-1" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
