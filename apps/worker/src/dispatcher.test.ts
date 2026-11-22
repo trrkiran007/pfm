@@ -78,6 +78,7 @@ describe('m6 / ADR-0006 outbox coverage at worker startup', () => {
 
   it('m6 / ADR-0006: the default OUTBOX_SCHEMAS lists every context that publishes events', () => {
     const env = loadEnv({ NODE_ENV: 'test', DATABASE_URL: 'postgres://a/b', REDIS_URL: 'redis://localhost:6379' });
-    expect(env.OUTBOX_SCHEMAS).toEqual(['tenancy', 'identity', 'property_registry', 'residency', 'bookings']);
+    // I4 slice 1 adds receivables: it publishes collecting-entity.changed.v1 (RWA-01).
+    expect(env.OUTBOX_SCHEMAS).toEqual(['tenancy', 'identity', 'property_registry', 'residency', 'bookings', 'receivables']);
   });
 });
