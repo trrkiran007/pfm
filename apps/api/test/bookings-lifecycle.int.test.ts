@@ -41,7 +41,6 @@ let amenities: Record<'court' | 'approval' | 'pool' | 'closable', string>;
 let members: Record<'one' | 'two', string>;
 let units: Record<'A-001' | 'A-002' | 'A-003', string>;
 let consumerToken: string;
-let consumerMemberId: string;
 
 const code = (res: { body: unknown }) => (res.body as { error: { code: string } }).error.code;
 const KEY = () => randomUUID();
@@ -122,8 +121,6 @@ beforeAll(async () => {
   const accepted = await acceptInviteRaw(h, CONSUMER_MOBILE, { displayName: 'Consumer Resident' });
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
   consumerToken = await switchTo(h, accepted.body.accessToken as string, { tenantId: a.tenantId, propertyId: p1 });
-  const row = await h.db.superPool.query<{ id: string }>(`SELECT id FROM residency.member WHERE property_id = $1 AND user_id = $2`, [p1, accepted.body.userId]);
-  consumerMemberId = row.rows[0]!.id;
 }, 300_000);
 
 afterAll(async () => {

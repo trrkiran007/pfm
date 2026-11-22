@@ -1,4 +1,3 @@
-import { parseLocalDate } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
 import { createBooking, type Booking, type NewBookingInput } from './booking';
 import { DEFAULT_CANCELLATION_TIERS, type CancellationTier } from './policy';
@@ -15,7 +14,6 @@ import {
 import type { BookingState } from './booking-state';
 
 const HOUR = 3_600_000;
-const DAY = parseLocalDate('2026-11-23');
 const START = new Date('2026-11-23T04:30:00Z'); // 10:00 IST
 const END = new Date('2026-11-23T05:30:00Z'); // 11:00 IST
 const ids = {
