@@ -27,7 +27,8 @@ export async function allocateSeriesNumber(client: PoolClient, input: { seriesId
   if (!next.ok) abort(next.error);
   await client.query(
     `UPDATE receivables.number_series
-        SET next_number = $2, first_used_at = COALESCE(first_used_at, now()), updated_at = now(), version = version + 1
+        SET next_number = $2, first_used_at = COALESCE(first_used_at, now()), updated_at = now(),
+            updated_by = platform.current_user_id(), version = version + 1
       WHERE id = $1`,
     [input.seriesId, next.value.nextNumber],
   );

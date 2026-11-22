@@ -1,7 +1,8 @@
 /**
  * In-memory adapters for the application tests. The unit of work copies the state for each run and keeps the copy only
- * when the run returns, so a use case that aborts leaves nothing behind (as a rolled-back transaction does). A unique
- * violation maps to a 409 the same way the infrastructure maps it (ADR-0007).
+ * when the run returns, so a use case that aborts leaves nothing behind (as a rolled-back transaction does). Each fake
+ * has the behaviour of its PostgreSQL adapter: scope, filters, order, the columns a write carries and the mapping of a
+ * constraint to an error (testing.test.ts here, repositories.int.test.ts on the database).
  */
 import {
   abort,
@@ -54,8 +55,18 @@ export interface FakeState {
   settings: SettingsRecord[];
   accounts: { balance: number; advance: number }[];
   runs: number;
-  idem: { tenantId: string; key: string; actorId: string; requestHash: string; status: number | null; body: unknown }[];
+  idem: {
+    tenantId: string;
+    key: string;
+    actorId: string;
+    requestHash: string;
+    status: number | null;
+    body: unknown;
+    at: Date;
+  }[];
   audit: AuditEntry[];
+  /** The protected audit values (the PII side-car, ADR-0014); `audit` holds only references to them. */
+  auditProtected: { action: string; subjectId: string; index: number; value: unknown }[];
   outbox: OutboxEvent[];
   /** Mutating repository calls in the committed state. */
   writes: number;
@@ -70,6 +81,7 @@ const cloneState = (s: FakeState): FakeState => ({
   runs: s.runs,
   idem: s.idem.map((r) => ({ ...r })),
   audit: [...s.audit],
+  auditProtected: [...s.auditProtected],
   outbox: [...s.outbox],
   writes: s.writes,
 });
@@ -82,6 +94,7 @@ const emptyState = (): FakeState => ({
   runs: 0,
   idem: [],
   audit: [],
+  auditProtected: [],
   outbox: [],
   writes: 0,
 });
@@ -102,6 +115,56 @@ function assertNoOverlap(all: readonly CollectingEntityRow[], row: CollectingEnt
       });
   }
 }
+
+function assertPeriod(row: CollectingEntityRow): void {
+  if (row.effectiveTo && row.effectiveTo <= row.effectiveFrom)
+    throw Object.assign(new Error('check violation'), { code: '23514' });
+}
+
+/** The two unique rules of `number_series` in migration 0030 (OQ-01, OQ-69). */
+function assertSeriesUnique(all: readonly NumberSeriesRow[], row: NumberSeriesRow): void {
+  const others = all.filter((r) => r.id !== row.id && r.financialYear === row.financialYear);
+  const violation = (constraint: string) => Object.assign(new Error('unique'), { code: '23505', constraint });
+  if (
+    others.some(
+      (r) =>
+        r.propertyId === row.propertyId && r.collectingEntityId === row.collectingEntityId && r.series === row.series,
+    )
+  )
+    throw violation('number_series_one_per_year');
+  if (
+    row.retiredAt === null &&
+    others.some(
+      (r) =>
+        r.retiredAt === null &&
+        r.tenantId === row.tenantId &&
+        (r.taxRegistration ?? '') === (row.taxRegistration ?? '') &&
+        r.prefix === row.prefix,
+    )
+  )
+    throw violation('number_series_prefix_per_registration');
+}
+
+const CONFLICT_FIELDS: Readonly<Record<string, string>> = {
+  number_series_one_per_year: 'financialYear',
+  number_series_prefix_per_registration: 'prefix',
+};
+
+/** The mapping of the infrastructure unit of work. */
+function mapViolation(e: unknown): never {
+  const { code, constraint = '' } = e as { code?: string; constraint?: string };
+  if (code === '23P01' && constraint === 'collecting_entity_no_overlap')
+    abort(appError(AppErrorCodes.ENTITY_CHANGE_PENDING, 'A collecting entity change overlaps another period'));
+  if (code === '23505') {
+    const field = CONFLICT_FIELDS[constraint];
+    abort(
+      appError(AppErrorCodes.CONFLICT, 'A record with this prefix or year already exists', field ? [{ field }] : []),
+    );
+  }
+  throw e;
+}
+
+const RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export class SequenceIds implements IdGenerator {
   private n = 0;
@@ -151,25 +214,24 @@ export class FakeReceivables {
   };
 
   readonly uow: ReceivablesUnitOfWork = {
-    run: async <T>(_scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> => {
+    run: async <T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> => {
       const work = cloneState(this.state);
       const wasOpen = this.txOpen;
       this.txOpen = true;
       try {
-        const result = await fn(this.tx(work));
+        const result = await fn(this.tx(work, scope));
         this.state = work;
         return result;
       } catch (e) {
-        const code = (e as { code?: string }).code;
-        if (code === '23505') abort(appError(AppErrorCodes.CONFLICT, 'A record with this value already exists'));
-        throw e;
+        return mapViolation(e);
       } finally {
         this.txOpen = wasOpen;
       }
     },
     storedIdempotency: async (scope, actorId, key): Promise<StoredIdempotency | null> => {
       const row = this.state.idem.find((r) => r.tenantId === scope.tenantId && r.key === `${actorId}:${key}`);
-      return row ? { requestHash: row.requestHash, statusCode: row.status, response: row.body } : null;
+      if (!row || this.clock.now().getTime() - row.at.getTime() >= RETENTION_MS) return null;
+      return { requestHash: row.requestHash, statusCode: row.status, response: row.body };
     },
     takenPrefixes: async (tenantId, taxRegistration, financialYear) =>
       new Set(
@@ -185,111 +247,136 @@ export class FakeReceivables {
       ),
   };
 
-  /** A transaction over a working copy of the state (see `uow.run`). */
-  private tx(s: FakeState): ReceivablesTx {
+  /** A transaction over a working copy of the state in the scope of one property (see `uow.run`). */
+  private tx(s: FakeState, scope: ReceivablesScope): ReceivablesTx {
     const mark = () => {
       s.writes += 1;
     };
+    const { propertyId } = scope;
+    const here = (r: { tenantId: string; propertyId: string }) =>
+      r.tenantId === scope.tenantId && r.propertyId === propertyId;
     const entities: EntityRepository = {
       listForProperty: async () =>
         s.entities
-          .filter((e) => e.propertyId === PROPERTY)
-          .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : 1)),
-      get: async (id) => s.entities.find((e) => e.id === id && e.propertyId === PROPERTY) ?? null,
+          .filter(here)
+          .sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom) || a.id.localeCompare(b.id)),
+      get: async (id) => s.entities.find((e) => e.id === id && here(e)) ?? null,
       insert: async (row) => {
+        assertPeriod(row);
         assertNoOverlap(s.entities, row);
         mark();
         s.entities.push(row);
       },
       update: async (row, expectedVersion) => {
-        const i = s.entities.findIndex((e) => e.id === row.id);
-        if (i < 0 || s.entities[i]?.version !== expectedVersion) return false;
-        assertNoOverlap(s.entities, row);
+        const i = s.entities.findIndex((e) => e.id === row.id && here(e));
+        const current = s.entities[i];
+        if (!current || current.version !== expectedVersion) return false;
+        const next: CollectingEntityRow = {
+          ...current,
+          legalName: row.legalName,
+          taxRegistration: row.taxRegistration,
+          effectiveFrom: row.effectiveFrom,
+          effectiveTo: row.effectiveTo,
+          cancelledAt: row.cancelledAt,
+          accountLast4: row.accountLast4,
+          sealed: row.sealed,
+          version: row.version,
+        };
+        assertPeriod(next);
+        assertNoOverlap(s.entities, next);
         mark();
-        s.entities[i] = row;
+        s.entities[i] = next;
         return true;
       },
       setEffectiveTo: async (id, effectiveTo) => {
-        const i = s.entities.findIndex((e) => e.id === id);
+        const i = s.entities.findIndex((e) => e.id === id && here(e));
         const current = s.entities[i];
-        if (current) assertNoOverlap(s.entities, { ...current, effectiveTo });
+        if (current) {
+          assertPeriod({ ...current, effectiveTo });
+          assertNoOverlap(s.entities, { ...current, effectiveTo });
+        }
         mark();
         if (current) s.entities[i] = { ...current, effectiveTo };
       },
       usedIds: async (ids) =>
-        new Set(ids.filter((id) => s.series.some((r) => r.collectingEntityId === id && r.firstUsedAt !== null))),
+        new Set(
+          ids.filter((id) => s.series.some((r) => here(r) && r.collectingEntityId === id && r.firstUsedAt !== null)),
+        ),
     };
     const series: NumberSeriesRepository = {
-      listForProperty: async () => s.series.filter((r) => r.propertyId === PROPERTY),
-      forEntity: async (id) => s.series.filter((r) => r.collectingEntityId === id),
-      get: async (id) => s.series.find((r) => r.id === id && r.propertyId === PROPERTY) ?? null,
+      listForProperty: async () =>
+        s.series
+          .filter((r) => here(r) && r.retiredAt === null)
+          .sort(
+            (a, b) => a.financialYear - b.financialYear || a.series.localeCompare(b.series) || a.id.localeCompare(b.id),
+          ),
+      forEntity: async (id) =>
+        s.series
+          .filter((r) => here(r) && r.collectingEntityId === id)
+          .sort(
+            (a, b) => a.series.localeCompare(b.series) || a.financialYear - b.financialYear || a.id.localeCompare(b.id),
+          ),
+      get: async (id) => s.series.find((r) => r.id === id && here(r) && r.retiredAt === null) ?? null,
       insert: async (rows) => {
         for (const row of rows) {
-          const clash = s.series.some(
-            (r) =>
-              r.retiredAt === null &&
-              r.tenantId === row.tenantId &&
-              (r.taxRegistration ?? '') === (row.taxRegistration ?? '') &&
-              r.financialYear === row.financialYear &&
-              r.prefix === row.prefix,
-          );
-          if (clash) throw Object.assign(new Error('unique'), { code: '23505' });
+          // An insert writes neither a first use nor a retirement.
+          const stored = { ...row, firstUsedAt: null, retiredAt: null };
+          assertSeriesUnique(s.series, stored);
+          s.series.push(stored);
         }
         mark();
-        s.series.push(...rows);
       },
       update: async (row, expectedVersion) => {
-        const i = s.series.findIndex((r) => r.id === row.id);
-        if (i < 0 || s.series[i]?.version !== expectedVersion) return false;
-        const clash = s.series.some(
-          (r) =>
-            r.id !== row.id &&
-            r.retiredAt === null &&
-            r.tenantId === row.tenantId &&
-            (r.taxRegistration ?? '') === (row.taxRegistration ?? '') &&
-            r.financialYear === row.financialYear &&
-            r.prefix === row.prefix,
-        );
-        if (clash) throw Object.assign(new Error('unique'), { code: '23505' });
+        const i = s.series.findIndex((r) => r.id === row.id && here(r) && r.retiredAt === null);
+        const current = s.series[i];
+        if (!current || current.version !== expectedVersion) return false;
+        const { prefix, nextNumber, financialYear, version } = row;
+        const next = { ...current, prefix, nextNumber, financialYear, version };
+        assertSeriesUnique(s.series, next);
         mark();
-        s.series[i] = row;
+        s.series[i] = next;
         return true;
       },
       retireUnusedForEntity: async (id, at) => {
         mark();
         s.series = s.series.map((r) =>
-          r.collectingEntityId === id && r.firstUsedAt === null ? { ...r, retiredAt: at } : r,
+          here(r) && r.collectingEntityId === id && r.firstUsedAt === null && r.retiredAt === null
+            ? { ...r, retiredAt: at }
+            : r,
         );
       },
       setTaxRegistrationForEntity: async (id, taxRegistration) => {
         mark();
-        s.series = s.series.map((r) => (r.collectingEntityId === id ? { ...r, taxRegistration } : r));
+        s.series = s.series.map((r) => (here(r) && r.collectingEntityId === id ? { ...r, taxRegistration } : r));
+        for (const row of s.series) if (here(row) && row.collectingEntityId === id) assertSeriesUnique(s.series, row);
       },
-      anyUsedInProperty: async () => s.series.some((r) => r.firstUsedAt !== null),
+      anyUsedInProperty: async () => s.series.some((r) => here(r) && r.firstUsedAt !== null),
     };
     const settings: SettingsRepository = {
-      get: async () => s.settings.find((r) => r.propertyId === PROPERTY) ?? null,
+      get: async () => s.settings.find((r) => r.propertyId === propertyId) ?? null,
       lockGateForUpdate: async () => {
-        const current = s.settings.find((r) => r.propertyId === PROPERTY);
+        const current = s.settings.find((r) => r.propertyId === propertyId);
         if (current) return current;
         mark();
-        const created = { propertyId: PROPERTY, settings: DEFAULT_BILLING_SETTINGS, version: 1 };
+        const created = { propertyId, settings: DEFAULT_BILLING_SETTINGS, version: 1 };
         s.settings.push(created);
         return created;
       },
       save: async (next: BillingSettings, expectedVersion: number) => {
-        const i = s.settings.findIndex((r) => r.propertyId === PROPERTY);
+        const i = s.settings.findIndex((r) => r.propertyId === propertyId);
         if (i < 0 || s.settings[i]?.version !== expectedVersion) return false;
         mark();
-        s.settings[i] = { propertyId: PROPERTY, settings: next, version: expectedVersion + 1 };
+        s.settings[i] = { propertyId, settings: next, version: expectedVersion + 1 };
         return true;
       },
-    } as SettingsRepository;
+    };
+    // The accounts and runs of the state are those of PROPERTY.
+    const accounts = propertyId === PROPERTY ? s.accounts : [];
     const usage: ChangeUsageRepository = {
       usage: async (): Promise<ChangeUsage> => ({
-        accountsWithBalance: s.accounts.filter((a) => a.balance > 0).length,
-        accountsWithAdvance: s.accounts.filter((a) => a.advance > 0).length,
-        unfinishedRuns: s.runs,
+        accountsWithBalance: accounts.filter((a) => a.balance > 0).length,
+        accountsWithAdvance: accounts.filter((a) => a.advance > 0).length,
+        unfinishedRuns: propertyId === PROPERTY ? s.runs : 0,
       }),
     };
     return {
@@ -305,7 +392,12 @@ export class FakeReceivables {
               requestHash: c.requestHash,
               status: null,
               body: null,
+              at: c.now,
             });
+            return { kind: 'proceed' };
+          }
+          if (c.now.getTime() - row.at.getTime() >= RETENTION_MS) {
+            Object.assign(row, { requestHash: c.requestHash, status: null, body: null, at: c.now });
             return { kind: 'proceed' };
           }
           if (row.requestHash !== c.requestHash)
@@ -315,7 +407,8 @@ export class FakeReceivables {
                 'This Idempotency-Key was already used for a different request',
               ),
             );
-          if (row.status === null) return { kind: 'proceed' };
+          if (row.status === null)
+            abort(appError(AppErrorCodes.IDEMPOTENCY_IN_PROGRESS, 'A request with this key is still in progress'));
           return { kind: 'replay', status: row.status, body: row.body };
         },
         complete: async (c, response) => {
@@ -323,7 +416,7 @@ export class FakeReceivables {
           const row = s.idem.find((r) => r.tenantId === c.tenantId && r.key === `${c.actorId}:${c.key}`);
           if (row) {
             row.status = response.status;
-            row.body = response.body;
+            row.body = JSON.parse(JSON.stringify(response.body ?? null));
           }
         },
       },
@@ -334,7 +427,22 @@ export class FakeReceivables {
       audit: {
         record: async (entry) => {
           mark();
-          s.audit.push(entry);
+          const fields = new Set(entry.pii?.fields ?? []);
+          let index = 0;
+          const split = (values: AuditEntry['after']) => {
+            if (!values) return values;
+            return Object.fromEntries(
+              Object.entries(values).map(([key, value]) => {
+                if (!fields.has(key) || value === null || value === undefined) return [key, value];
+                const at = index++;
+                s.auditProtected.push({ action: entry.action, subjectId: entry.pii!.subjectId, index: at, value });
+                return [key, { $pii: at }];
+              }),
+            );
+          };
+          const before = split(entry.before);
+          const after = split(entry.after);
+          s.audit.push({ ...entry, ...(before && { before }), ...(after && { after }) });
         },
       },
       outbox: {

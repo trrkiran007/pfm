@@ -82,7 +82,7 @@ CREATE TABLE receivables.number_series (
   updated_by            uuid,
   version               integer     NOT NULL DEFAULT 1,
   UNIQUE (tenant_id, property_id, id),
-  UNIQUE (property_id, collecting_entity_id, series, financial_year),
+  CONSTRAINT number_series_one_per_year UNIQUE (property_id, collecting_entity_id, series, financial_year),
   CONSTRAINT number_series_entity_same_property
     FOREIGN KEY (tenant_id, property_id, collecting_entity_id)
     REFERENCES receivables.collecting_entity (tenant_id, property_id, id)

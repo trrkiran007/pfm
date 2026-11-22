@@ -46,9 +46,16 @@ export class SchemaOutbox implements EventOutbox {
   }
 }
 
-/** OQ-69 / OQ-82: the unique index on a prefix per registration and year, reported by the field it names (never a constraint). */
-const UNIQUE_FIELDS: Readonly<Record<string, string>> = {
-  number_series_prefix_per_registration: 'prefix',
+/** The series' unique constraints (OQ-01, OQ-69), reported by the field they decide (never by a constraint name). */
+const UNIQUE_CONFLICTS: Readonly<Record<string, { field: string; message: string }>> = {
+  number_series_prefix_per_registration: {
+    field: 'prefix',
+    message: 'This prefix is already used for this tax registration and financial year',
+  },
+  number_series_one_per_year: {
+    field: 'financialYear',
+    message: 'This financial year of the series is already open',
+  },
 };
 
 /** Database answers a use case reports as domain answers instead of 500s (ADR-0007). Anything else rethrows. */
@@ -63,14 +70,12 @@ function mapSqlError(e: unknown): never {
       domainError(ReceivablesErrorCodes.ENTITY_CHANGE_PENDING, 'A collecting entity change overlaps another period'),
     );
   if (code === '23505') {
-    const field = UNIQUE_FIELDS[constraint ?? ''];
+    const known = UNIQUE_CONFLICTS[constraint ?? ''];
     abort(
       appError(
         AppErrorCodes.CONFLICT,
-        field === 'prefix'
-          ? 'This prefix is already used for this tax registration and financial year'
-          : 'A record with this value already exists',
-        field ? [{ field }] : [],
+        known?.message ?? 'A record with this value already exists',
+        known ? [{ field: known.field }] : [],
       ),
     );
   }

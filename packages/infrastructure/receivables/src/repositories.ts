@@ -129,7 +129,13 @@ export class DrizzleEntityRepository implements EntityRepository {
         updatedAt: sql`now()`,
         updatedBy: this.userId,
       })
-      .where(and(eq(s.collectingEntity.id, row.id), eq(s.collectingEntity.version, expectedVersion)))
+      .where(
+        and(
+          eq(s.collectingEntity.id, row.id),
+          eq(s.collectingEntity.propertyId, this.propertyId),
+          eq(s.collectingEntity.version, expectedVersion),
+        ),
+      )
       .returning({ id: s.collectingEntity.id });
     return done.length === 1;
   }
@@ -146,7 +152,13 @@ export class DrizzleEntityRepository implements EntityRepository {
     const rows = await this.db
       .selectDistinct({ id: s.numberSeries.collectingEntityId })
       .from(s.numberSeries)
-      .where(and(inArray(s.numberSeries.collectingEntityId, [...ids]), isNotNull(s.numberSeries.firstUsedAt)));
+      .where(
+        and(
+          inArray(s.numberSeries.collectingEntityId, [...ids]),
+          eq(s.numberSeries.propertyId, this.propertyId),
+          isNotNull(s.numberSeries.firstUsedAt),
+        ),
+      );
     return new Set(rows.map((r) => r.id));
   }
 }
@@ -175,7 +187,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
       .where(
         and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)),
       )
-      .orderBy(asc(s.numberSeries.series));
+      .orderBy(asc(s.numberSeries.series), asc(s.numberSeries.financialYear), asc(s.numberSeries.id));
     return rows.map(toSeries);
   }
 
@@ -225,7 +237,14 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
         updatedAt: sql`now()`,
         updatedBy: this.userId,
       })
-      .where(and(eq(s.numberSeries.id, row.id), eq(s.numberSeries.version, expectedVersion)))
+      .where(
+        and(
+          eq(s.numberSeries.id, row.id),
+          eq(s.numberSeries.propertyId, this.propertyId),
+          isNull(s.numberSeries.retiredAt),
+          eq(s.numberSeries.version, expectedVersion),
+        ),
+      )
       .returning({ id: s.numberSeries.id });
     return done.length === 1;
   }
