@@ -30,7 +30,10 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
     expect(header?.required).toBe(true);
   });
 
-  it('ADR-0007: Given the existing routes (none marked in I3 slice 0), Then no route documents the header', () => {
-    for (const route of V1_ROUTES) expect(idempotencyHeaderOf(route)).toBeUndefined();
+  it('ADR-0007: Given the route table, Then only the booking creation route is marked and documents the header', () => {
+    // I3 slice 3 marks POST /properties/{propertyId}/bookings, the first write that creates bookings. Every other route
+    // stays unmarked until it creates money or bookings.
+    const marked = V1_ROUTES.filter((route) => idempotencyHeaderOf(route) !== undefined);
+    expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual(['POST /properties/{propertyId}/bookings']);
   });
 });
