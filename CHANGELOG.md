@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## Unreleased — I3 Amenities & Free Bookings, slices 1–3 (catalogue, availability, quotes, booking core)
+## Unreleased — I3 Amenities & Free Bookings, slices 1–4 (catalogue, availability, quotes, booking core, lifecycle)
 
 ### Added
 - Bookings context (`bookings` schema, ADR-0002): amenity catalogue with status active, under maintenance and
@@ -42,11 +42,29 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Residency publishes the read-only `bookingEligibility` and `memberIdForUser` queries (ADR-0005).
 - Concurrency suites tagged `@concurrency`: E2E-07, BR-BKG-02, BR-BKG-04. Isolation cases tagged `@isolation NFR-08`.
 
+### Added (slice 4: lifecycle)
+- Approve and reject a pending booking, rejection needs a reason; `booking:update` so front desk may act (BKG-07, OQ-38).
+  Approval schedules the reminders of a confirmed booking (BKG-10).
+- Cancel a held, pending or confirmed booking (OQ-10). The consumer cancels its own bookings only; staff use
+  `booking:delete`. Refund = fee x policy tier by notice, rounded half-up, deposit always in full, recorded on the
+  booking; the tiers are snapshotted at creation so later policy edits do not change it (BKG-08, BR-BKG-05, BR-BKG-08).
+  Idempotent (ADR-0007). A started booking cannot be cancelled (409 INVALID_STATE).
+- Maintenance closure `POST /properties/{propertyId}/amenities/{amenityId}/closures` (amenity:update): creates a
+  closure blackout and cancels every overlapping held, pending or confirmed booking with reason `maintenance`, one
+  `bookings.booking.cancelled.v1` per booking and one `bookings.amenity.closed.v1`, in one transaction under the amenity
+  row lock. Idempotent. Closures must start in the future (AMN-09).
+- Attendance behind `bkg.attendance`: check-in, complete and no-show with legal transitions only; no-show only after
+  the property grace period (BKG-11). Flag off: 404 FEATURE_DISABLED.
+- Every lifecycle write locks the booking row, checks the version (409 VERSION_CONFLICT), writes audit and outbox in
+  the same transaction, and voids the booking's unsent reminders when it leaves confirmed (BKG-10).
+- Booking responses carry `decisionReason`, `cancelInitiator` and `cancelReason`; the list filters by status (BKG-09).
+- Routes: approve, reject, cancel, check-in, complete, no-show and closure, all in OpenAPI; the marked idempotent routes
+  are booking creation, cancellation and closure.
+
 ### Not yet in this release
-- Approvals, rejection, cancellation with refund calculation, maintenance closures, attendance (BKG-07, BKG-08, BKG-11,
-  AMN-09): slice 4.
+- Reminder delivery, notification consumer and the stale-hold sweep (BKG-10 delivery): slice 5.
+- Refund settlement as credit or payment, and the no-show refund (BR-BKG-09): I6.
 - Amenity photo upload links (AMN-01): the signed-upload pattern of tenancy is not wired yet; photos are stored as ids.
-- Reminders, notifications and the booking outbox events (BKG-10 delivery): slice 5.
 
 ## v0.1.0-i2 — I2 Property Registry, Parking & Residency (2026-11-22)
 
