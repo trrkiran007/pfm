@@ -1,4 +1,10 @@
-import { createPool, UuidV7Generator, withTenantTransaction, type Pool } from '@propsquare/platform';
+import {
+  createPool,
+  UuidV7Generator,
+  withRequestTransaction,
+  withTenantTransaction,
+  type Pool,
+} from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDb, type TestDb } from './support/db';
 
@@ -324,29 +330,22 @@ describe('ADR-0004 grants and roles for receivables', () => {
   it('ADR-0004 / BR-MNY-03: the runtime role cannot delete a ledger row or a collecting entity', async () => {
     const s = scope();
     const e = await entity(s);
-    const app = await db.appPool.connect();
-    try {
-      await app.query('BEGIN');
-      await app.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)`, [s.tenant, s.property]);
-      expect(await code(app.query(`DELETE FROM receivables.collecting_entity WHERE id = $1`, [e]))).toBe('42501');
-      await app.query('ROLLBACK');
-    } finally {
-      app.release();
-    }
+    const ctx = { tenantId: s.tenant, propertyId: s.property };
+    expect(
+      await code(withTenantTransaction(db.appPool, ctx, (tx) => tx.client.query(`DELETE FROM receivables.collecting_entity WHERE id = $1`, [e]))),
+    ).toBe('42501');
   });
 
   it('ADR-0004: the runtime role cannot update or delete ledger or lots', async () => {
     const s = scope();
-    const app = await db.appPool.connect();
-    try {
-      await app.query('BEGIN');
-      await app.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)`, [s.tenant, s.property]);
-      expect(await code(app.query(`UPDATE receivables.ledger_entry SET balance_after = 0`))).toBe('42501');
-      expect(await code(app.query(`DELETE FROM receivables.advance_credit`))).toBe('42501');
-      await app.query('ROLLBACK');
-    } finally {
-      app.release();
-    }
+    const ctx = { tenantId: s.tenant, propertyId: s.property };
+    // One statement per transaction: a failed statement aborts its transaction, and the helper rolls it back.
+    expect(
+      await code(withTenantTransaction(db.appPool, ctx, (tx) => tx.client.query(`UPDATE receivables.ledger_entry SET balance_after = 0`))),
+    ).toBe('42501');
+    expect(
+      await code(withTenantTransaction(db.appPool, ctx, (tx) => tx.client.query(`DELETE FROM receivables.advance_credit`))),
+    ).toBe('42501');
   });
 
   it('ADR-0004: the scheduler role reads outbox rows only, and cannot write business rows', async () => {
@@ -410,15 +409,10 @@ describe('ADR-0004 @isolation NFR-08 row-level security on receivables', () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((t) => t === a.tenant)).toBe(true);
 
-    const none = await db.appPool.connect();
-    try {
-      await none.query('BEGIN');
-      const { rows } = await none.query(`SELECT 1 FROM receivables.collecting_entity`);
-      expect(rows).toHaveLength(0);
-      await none.query('ROLLBACK');
-    } finally {
-      none.release();
-    }
+    const rows = await withRequestTransaction(db.appPool, { tenantId: null }, async ({ client }) =>
+      (await client.query(`SELECT 1 FROM receivables.collecting_entity`)).rows,
+    );
+    expect(rows).toHaveLength(0);
   });
 
   it('@isolation NFR-08: a property context hides the other properties of the same tenant', async () => {
