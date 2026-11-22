@@ -1,3 +1,4 @@
+import { V1_ROUTES } from '@propsquare/contracts';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { drainMemberInvitations } from './support/consumers';
@@ -1309,5 +1310,223 @@ describe('OQ-53 staff list of bookings a blackout affects (booking:read; consume
       [blackoutId],
     );
     expect(denied.rows.length).toBeGreaterThanOrEqual(1);
+  });
+});
+
+describe('OQ-53 verification: roles, audited 404, read only, schema and paging of the affected-bookings list', () => {
+  const base = (amenityId: string, blackoutId: string, propertyId: string = a.p1) =>
+    `/properties/${propertyId}/amenities/${amenityId}/blackouts/${blackoutId}/affected-bookings`;
+  const addBlackout = async (amenityId: string, startsAt: string, endsAt: string) => {
+    const res = await hp(`/properties/${a.p1}/amenities/${amenityId}/blackouts`, a.pm.accessToken, {
+      startsAt,
+      endsAt,
+      reason: 'Resurfacing',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    return res.body.id as string;
+  };
+  const deniedFor = async (userId: string, entityId: string) =>
+    (
+      await h.db.superPool.query(
+        `SELECT 1 FROM audit.audit_log
+          WHERE action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2 AND entity_type = 'amenity_blackout'`,
+        [userId, entityId],
+      )
+    ).rows.length;
+  const route = V1_ROUTES.find((r) => r.operationId === 'listBlackoutAffectedBookings')!;
+
+  it('OQ-53: every staff role (tenant admin, manager, accountant, front desk, auditor) reads the list; the consumer is 403 and no token is 401', async () => {
+    const day = freshDay();
+    const bk = await staffBooking(amenities.court, [at(day, '10:00')]);
+    const blackoutId = await addBlackout(amenities.court, at(day, '10:30'), at(day, '11:30'));
+    const path = base(amenities.court, blackoutId);
+    for (const who of [a.admin, a.pm, a.accountant, a.frontDesk, a.auditor]) {
+      const res = await h.get(path, who.accessToken);
+      expect(res.status, who.role).toBe(200);
+      expect(
+        res.body.items.map((x: { id: string }) => x.id),
+        who.role,
+      ).toEqual([bk.id]);
+    }
+    const consumer = await h.get(path, consumerToken);
+    expect(consumer.status).toBe(403);
+    expect(code(consumer)).toBe('FORBIDDEN');
+    const anon = await h.get(path, null);
+    expect(anon.status).toBe(401);
+    expect(code(anon)).toBe('UNAUTHENTICATED');
+  });
+
+  it('@isolation NFR-08 OQ-53: each refused lookup (other tenant, other property, other amenity, unknown id) is the same 404 and is audited once for its actor', async () => {
+    const day = freshDay();
+    const blackoutId = await addBlackout(amenities.court, at(day, '12:00'), at(day, '13:00'));
+    const unknownId = '0195f3a0-0000-7000-8000-00000000d00d';
+    const cases: { name: string; token: string; actor: string; path: string; entity: string }[] = [
+      {
+        name: 'other tenant',
+        token: b.admin.accessToken,
+        actor: b.admin.userId,
+        path: base(amenities.court, blackoutId),
+        entity: blackoutId,
+      },
+      {
+        name: 'other property, same tenant (manager)',
+        token: a.pm2.accessToken,
+        actor: a.pm2.userId,
+        path: base(amenities.court, blackoutId),
+        entity: blackoutId,
+      },
+      {
+        name: 'other property, same tenant (front desk)',
+        token: a.frontDesk2.accessToken,
+        actor: a.frontDesk2.userId,
+        path: base(amenities.court, blackoutId),
+        entity: blackoutId,
+      },
+      {
+        name: 'other amenity',
+        token: a.pm.accessToken,
+        actor: a.pm.userId,
+        path: base(amenities.pool, blackoutId),
+        entity: blackoutId,
+      },
+      {
+        name: 'unknown blackout',
+        token: a.pm.accessToken,
+        actor: a.pm.userId,
+        path: base(amenities.court, unknownId),
+        entity: unknownId,
+      },
+    ];
+    const bodies: unknown[] = [];
+    for (const c of cases) {
+      const before = await deniedFor(c.actor, c.entity);
+      const res = await h.get(c.path, c.token);
+      expect(res.status, c.name).toBe(404);
+      expect(code(res), c.name).toBe('NOT_FOUND');
+      expect(await deniedFor(c.actor, c.entity), c.name).toBe(before + 1);
+      const { requestId: _omit, ...envelope } = res.body.error as Record<string, unknown>;
+      bodies.push(envelope);
+    }
+    // A foreign record is indistinguishable from one that does not exist.
+    for (const e of bodies) expect(e).toEqual(bodies[0]);
+  });
+
+  it('OQ-53: a blackout that has been removed answers 404', async () => {
+    const day = freshDay();
+    const blackoutId = await addBlackout(amenities.court, at(day, '12:00'), at(day, '13:00'));
+    const gone = await h.del(
+      `/properties/${a.p1}/amenities/${amenities.court}/blackouts/${blackoutId}`,
+      a.pm.accessToken,
+    );
+    expect(gone.status, JSON.stringify(gone.body)).toBeLessThan(300);
+    const res = await h.get(base(amenities.court, blackoutId), a.pm.accessToken);
+    expect(res.status).toBe(404);
+    expect(code(res)).toBe('NOT_FOUND');
+  });
+
+  it('OQ-53: a pending-approval booking is listed, and is dropped from the list once it is rejected', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    expect(pending.status).toBe('pending_approval');
+    const blackoutId = await addBlackout(amenities.approval, at(day, '09:30'), at(day, '10:30'));
+    const listed = await h.get(base(amenities.approval, blackoutId), a.pm.accessToken);
+    expect(listed.body.items.map((x: { id: string; status: string }) => [x.id, x.status])).toEqual([
+      [pending.id, 'pending_approval'],
+    ]);
+    const rejected = await hp(bookingPath(pending.id, 'reject'), a.pm.accessToken, {
+      version: pending.version,
+      reason: 'Blackout added',
+    });
+    expect(rejected.status, JSON.stringify(rejected.body)).toBe(200);
+    const after = await h.get(base(amenities.approval, blackoutId), a.pm.accessToken);
+    expect(after.body.items).toEqual([]);
+  });
+
+  it('OQ-53: a maintenance closure leaves nothing to list (its bookings were cancelled with it)', async () => {
+    const day = freshDay();
+    await staffBooking(amenities.closable, [at(day, '10:00')]);
+    const res = await h.req('post', `/properties/${a.p1}/amenities/${amenities.closable}/closures`, {
+      token: a.pm.accessToken,
+      body: { startsAt: at(day, '09:30'), endsAt: at(day, '10:30'), reason: 'Resurfacing' },
+      headers: { 'Idempotency-Key': KEY() },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const list = await h.get(base(amenities.closable, res.body.blackout.id), a.pm.accessToken);
+    expect(list.status).toBe(200);
+    expect(list.body.items).toEqual([]);
+  });
+
+  it('OQ-53: listing is read only: no booking version, no outbox row and no audit write row is added', async () => {
+    const day = freshDay();
+    const bk = await staffBooking(amenities.court, [at(day, '10:00')]);
+    const blackoutId = await addBlackout(amenities.court, at(day, '10:30'), at(day, '11:30'));
+    const counts = async () =>
+      (
+        await h.db.superPool.query<{ outbox: number; audit: number; version: number }>(
+          `SELECT (SELECT count(*)::int FROM bookings.outbox_event) AS outbox,
+                  (SELECT count(*)::int FROM audit.audit_log WHERE tenant_id = $2) AS audit,
+                  (SELECT version FROM bookings.booking WHERE id = $1) AS version`,
+          [bk.id, a.tenantId],
+        )
+      ).rows[0];
+    const before = await counts();
+    expect((await h.get(base(amenities.court, blackoutId), a.pm.accessToken)).status).toBe(200);
+    expect(await counts()).toEqual(before);
+  });
+
+  it('OQ-53: the response conforms to the documented BookingPage and the documented example does too; errors use documented codes', async () => {
+    const day = freshDay();
+    await staffBooking(amenities.court, [at(day, '10:00')]);
+    const blackoutId = await addBlackout(amenities.court, at(day, '10:30'), at(day, '11:30'));
+    const res = await h.get(base(amenities.court, blackoutId), a.pm.accessToken);
+    expect(res.status).toBe(200);
+    const parsed = route.response.safeParse(res.body);
+    expect(parsed.success, JSON.stringify(parsed.success ? null : parsed.error.issues)).toBe(true);
+    expect(res.body.items).toHaveLength(1);
+    const example = (route as unknown as { examples?: { response?: unknown } }).examples?.response;
+    expect(example).toBeDefined();
+    expect(route.response.safeParse(example).success).toBe(true);
+    const documented = (route as unknown as { codes?: Record<number, string[]> }).codes ?? {};
+    const refused = await h.get(`${base(amenities.court, blackoutId)}?limit=0`, a.pm.accessToken);
+    expect([refused.status, code(refused)]).toEqual([400, 'VALIDATION_FAILED']);
+    expect(documented[400]).toContain('VALIDATION_FAILED');
+    expect(documented[403]).toContain('FORBIDDEN');
+    expect(documented[404]).toContain('NOT_FOUND');
+    expect(typeof refused.body.error.requestId).toBe('string');
+  });
+
+  it('OQ-53: a non-numeric, fractional or oversized paging parameter is 400, and an undecodable cursor is ignored (first page)', async () => {
+    const day = freshDay();
+    await staffBooking(amenities.court, [at(day, '10:00')]);
+    const blackoutId = await addBlackout(amenities.court, at(day, '10:30'), at(day, '11:30'));
+    const path = base(amenities.court, blackoutId);
+    for (const q of ['limit=abc', 'limit=1.5', 'limit=-1', `cursor=${'x'.repeat(501)}`]) {
+      const res = await h.get(`${path}?${q}`, a.pm.accessToken);
+      expect(res.status, q).toBe(400);
+      expect(code(res), q).toBe('VALIDATION_FAILED');
+    }
+    // A cursor that is not valid base64url JSON of [time, id] is ignored and the first page is returned.
+    const ignored = [Buffer.from('not json').toString('base64url'), Buffer.from('[1,2]').toString('base64url'), '%%%'];
+    for (const cursor of ignored) {
+      const res = await h.get(path, a.pm.accessToken, { cursor });
+      expect(res.status, cursor).toBe(200);
+    }
+  });
+
+  it('OQ-53: three bookings with one start time page one by one in id order with no repeats (shared amenity)', async () => {
+    const day = freshDay();
+    const made = [] as { id: string }[];
+    for (let i = 0; i < 3; i++) made.push(await staffBooking(amenities.pool, [at(day, '10:00')]));
+    const blackoutId = await addBlackout(amenities.pool, at(day, '09:30'), at(day, '10:30'));
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 6; i++) {
+      const res = await h.get(base(amenities.pool, blackoutId), a.pm.accessToken, { limit: 1, cursor });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      seen.push(...res.body.items.map((x: { id: string }) => x.id));
+      if (!res.body.pageInfo.hasNextPage) break;
+      cursor = res.body.pageInfo.nextCursor as string;
+    }
+    expect(seen).toEqual(made.map((x) => x.id).sort());
   });
 });
