@@ -168,6 +168,50 @@ async function seedRegistryAndResidency(t: World['alpha']) {
  * NFR-08 (I3): the bookings schema holds rows of BOTH tenants: amenities, hours, blackouts, prices, policy and settings
  * through the API, and booking and reminder rows written with the owner connection (the booking core is slice 3).
  */
+/**
+ * I4 (NFR-08): receivables rows for one tenant, through the API where the API writes them (entity, settings) and
+ * through the owner for the ledger, lots and applications, which no endpoint writes yet.
+ */
+async function seedReceivables(t: World['alpha']) {
+  const tok = t.admin.accessToken;
+  const body = {
+    legalName: `${t.name} Trust`,
+    taxRegistration: `29ABCDE${String(t.tenantId.charCodeAt(0) % 9000 + 1000).padStart(4, '0')}F1Z5`,
+    bank: { accountHolderName: `${t.name} Trust`, accountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' },
+  };
+  const created = await h.req('post', `/properties/${t.p1}/collecting-entities`, {
+    token: tok,
+    body,
+    headers: { 'Idempotency-Key': `seed-${t.tenantId}-entity-000001` },
+  });
+  if (created.status !== 201) throw new Error(`seed entity: ${created.status} ${JSON.stringify(created.body)}`);
+  const settings = await h.patch(`/properties/${t.p1}/billing-settings`, tok, { version: 1, batchSize: 50 });
+  if (settings.status !== 200) throw new Error(`seed settings: ${settings.status} ${JSON.stringify(settings.body)}`);
+  const account = h.ids.next();
+  const lot = h.ids.next();
+  await h.db.superPool.query(
+    `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor, advance_balance_minor)
+     VALUES ($1,$2,$3,$4,0,0)`,
+    [account, t.tenantId, t.p1, h.ids.next()],
+  );
+  await h.db.superPool.query(
+    `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, entry_type, balance_delta, advance_delta,
+       balance_after, advance_after, ref_type, ref_id)
+     VALUES ($1,$2,$3,$4,1,'opening_advance',0,500,0,500,'opening',$5)`,
+    [h.ids.next(), t.tenantId, t.p1, account, h.ids.next()],
+  );
+  await h.db.superPool.query(
+    `INSERT INTO receivables.advance_credit (id, tenant_id, property_id, account_id, credit_on, original_minor, origin, ref_type, ref_id)
+     VALUES ($1,$2,$3,$4,'2026-04-01',500,'opening_advance','opening',$5)`,
+    [lot, t.tenantId, t.p1, account, h.ids.next()],
+  );
+  await h.db.superPool.query(
+    `INSERT INTO receivables.credit_application (id, tenant_id, property_id, account_id, lot_id, invoice_id, amount_minor)
+     VALUES ($1,$2,$3,$4,$5,$6,100)`,
+    [h.ids.next(), t.tenantId, t.p1, account, lot, h.ids.next()],
+  );
+}
+
 async function seedBookings(t: World['alpha']) {
   const tok = t.admin.accessToken;
   const amenity = await h.post(`/properties/${t.p1}/amenities`, tok, {
@@ -244,6 +288,7 @@ beforeAll(async () => {
     });
     await seedRegistryAndResidency(t);
     await seedBookings(t);
+    await seedReceivables(t);
   }
   // NFR-08: enumerate EVERY tenant table of tenancy, identity and audit from the catalogue (not a hand-kept list).
   const found = await h.db.superPool.query<{ table_schema: string; table_name: string; column_name: string }>(
@@ -251,7 +296,7 @@ beforeAll(async () => {
        FROM information_schema.columns c
        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
       WHERE t.table_type = 'BASE TABLE'
-        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings')
+        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings', 'receivables')
         AND c.column_name IN ('tenant_id', 'tenant_scope')
         AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = format('%I.%I', c.table_schema, c.table_name)::regclass)
       ORDER BY 1, 2`,
@@ -322,6 +367,14 @@ const POPULATED = [
   'bookings.booking',
   'bookings.booking_reminder',
   'bookings.property_setting',
+  'receivables.collecting_entity',
+  'receivables.property_billing',
+  'receivables.number_series',
+  'receivables.billable_account',
+  'receivables.ledger_entry',
+  'receivables.advance_credit',
+  'receivables.credit_application',
+  'receivables.outbox_event',
 ];
 
 describe('@isolation NFR-08 the tenant tables are discovered from the catalogue', () => {
@@ -354,6 +407,14 @@ describe('@isolation NFR-08 the tenant tables are discovered from the catalogue'
         'residency.property_setting',
         'residency.join_code',
         'residency.outbox_event',
+        'receivables.collecting_entity',
+        'receivables.property_billing',
+        'receivables.number_series',
+        'receivables.billable_account',
+        'receivables.ledger_entry',
+        'receivables.advance_credit',
+        'receivables.credit_application',
+        'receivables.outbox_event',
       ]),
     );
     expect(new Set(names).size).toBe(names.length);
@@ -371,7 +432,7 @@ describe('@isolation NFR-08 the tenant tables are discovered from the catalogue'
     const { rows } = await h.db.superPool.query<{ rel: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
       `SELECT format('%I.%I', n.nspname, c.relname) AS rel, c.relrowsecurity, c.relforcerowsecurity
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings')`,
+        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings', 'receivables')`,
     );
     const byName = new Map(rows.map((r) => [r.rel, r]));
     const missing: string[] = [];
@@ -678,12 +739,19 @@ describe('@isolation NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRIC
     'bookings.booking',
     'bookings.booking_reminder',
     'bookings.property_setting',
+    'receivables.collecting_entity',
+    'receivables.property_billing',
+    'receivables.number_series',
+    'receivables.billable_account',
+    'receivables.ledger_entry',
+    'receivables.advance_credit',
+    'receivables.credit_application',
   ];
 
   it('NFR-08: the property_scope policy exists and is RESTRICTIVE on every property-scoped registry and residency table', async () => {
     const { rows } = await h.db.superPool.query<{ rel: string; permissive: string }>(
       `SELECT format('%I.%I', schemaname, tablename) AS rel, permissive FROM pg_policies
-        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency', 'bookings')`,
+        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency', 'bookings', 'receivables')`,
     );
     const byTable = new Map(rows.map((r) => [r.rel, r.permissive]));
     for (const t of PROPERTY_SCOPED) expect(byTable.get(t), t).toBe('RESTRICTIVE');

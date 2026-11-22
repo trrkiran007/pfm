@@ -133,7 +133,7 @@ describe('RWA-01 create the collecting entity', () => {
     expect((await listEntities(a.admin.accessToken, p)).body.items).toEqual([]);
   });
 
-  it('NFR-08 / BR-ACC-01: another tenant gets 404 on the property, and the attempt is audited', async () => {
+  it('@isolation NFR-08 / BR-ACC-01: another tenant gets 404 on the property, and the attempt is audited', async () => {
     const p = await freshProperty(a.admin.accessToken);
     const res = await create(b.admin.accessToken, p);
     expect(res.status).toBe(404);
@@ -259,7 +259,7 @@ describe('RWA-01 read, edit and list the collecting entities', () => {
     expect(res.status).toBe(403);
   });
 
-  it('NFR-08: another tenant cannot read or edit an entity by its id (404)', async () => {
+  it('@isolation NFR-08: another tenant cannot read or edit an entity by its id (404)', async () => {
     const p = await freshProperty(a.admin.accessToken);
     const created = await create(a.admin.accessToken, p);
     expect((await h.get(`/properties/${p}/collecting-entities/${created.body.id}`, b.admin.accessToken)).status).toBe(404);
@@ -314,7 +314,7 @@ describe('BIL-04 / ADM-04 billing settings', () => {
     expect(res.body.error.code).toBe('NUMBER_SERIES_IN_USE');
   });
 
-  it('NFR-08: another tenant gets 404 on the settings of a property', async () => {
+  it('@isolation NFR-08: another tenant gets 404 on the settings of a property', async () => {
     const p = await freshProperty(a.admin.accessToken);
     expect((await h.get(`/properties/${p}/billing-settings`, b.admin.accessToken)).status).toBe(404);
   });
@@ -369,7 +369,7 @@ describe('ADM-04 / OQ-68 / OQ-69 number series', () => {
     expect(res.status).not.toBe(200);
   });
 
-  it('NFR-08: another tenant cannot change a series of the property (404)', async () => {
+  it('@isolation NFR-08: another tenant cannot change a series of the property (404)', async () => {
     const p = await freshProperty(a.admin.accessToken);
     await create(a.admin.accessToken, p);
     const list = await h.get(`/properties/${p}/number-series`, a.admin.accessToken);
