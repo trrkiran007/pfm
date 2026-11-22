@@ -3,6 +3,7 @@ import type { ApprovalMode, BookingMode } from './amenity';
 import type { SlotView } from './availability';
 import { BookingErrorCodes, Issues } from './errors';
 import type { BookingState } from './booking-state';
+import type { CancellationTier } from './policy';
 
 /**
  * BR-BKG-08 snapshot: the amenity settings that govern the booking, copied at creation. Later edits to the amenity
@@ -16,6 +17,9 @@ export interface AmenitySnapshot {
 }
 
 export type CreatedByKind = 'consumer' | 'staff';
+
+/** Who cancelled: the consumer or staff, or the property itself through a maintenance closure (AMN-09). */
+export type CancelInitiator = 'consumer' | 'staff' | 'property';
 
 export interface NewBookingInput {
   readonly id: string;
@@ -40,6 +44,8 @@ export interface NewBookingInput {
   readonly termsHash: string;
   /** The canonical terms text the hash was computed over (kept for audit and dispute). */
   readonly canonicalTerms: string;
+  /** BR-BKG-08: the cancellation tiers in force at creation; a later policy edit never changes the refund. */
+  readonly cancellationTiers: readonly CancellationTier[];
   readonly amenitySnapshot: AmenitySnapshot;
   readonly createdByKind: CreatedByKind;
 }
@@ -66,7 +72,11 @@ export interface Booking {
   readonly termsHash: string;
   readonly canonicalTerms: string;
   readonly amenitySnapshot: AmenitySnapshot;
+  readonly cancellationTiers: readonly CancellationTier[];
   readonly createdByKind: CreatedByKind;
+  readonly decisionReason: string | null;
+  readonly cancelInitiator: CancelInitiator | null;
+  readonly cancelReason: string | null;
   readonly version: number;
 }
 
@@ -127,7 +137,11 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
     termsHash: input.termsHash,
     canonicalTerms: input.canonicalTerms,
     amenitySnapshot: { ...input.amenitySnapshot },
+    cancellationTiers: input.cancellationTiers.map((t) => ({ ...t })),
     createdByKind: input.createdByKind,
+    decisionReason: null,
+    cancelInitiator: null,
+    cancelReason: null,
     version: 1,
   });
 }

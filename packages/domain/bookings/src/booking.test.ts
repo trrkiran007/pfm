@@ -36,6 +36,7 @@ const base = (over: Partial<NewBookingInput> = {}): NewBookingInput => ({
   termsHash: 'a'.repeat(64),
   canonicalTerms: '{"v":1}',
   amenitySnapshot: { ...SNAPSHOT },
+  cancellationTiers: [{ hoursBefore: 24, refundPercent: 100 }, { hoursBefore: 0, refundPercent: 0 }],
   createdByKind: 'consumer',
   ...over,
 });
@@ -91,6 +92,12 @@ describe('BKG-03 booking creation: confirm at once or wait for approval', () => 
       expect(r.value.amenitySnapshot).toEqual(SNAPSHOT);
       expect(r.value.blockedUntil).toEqual(SLOT_10.blockedUntil);
     }
+  });
+
+  it('BR-BKG-08: the booking snapshots the cancellation tiers it was created under', () => {
+    const tiers = [{ hoursBefore: 48, refundPercent: 100 }, { hoursBefore: 0, refundPercent: 10 }];
+    const r = createBooking(base({ cancellationTiers: tiers }));
+    expect(r.ok && r.value.cancellationTiers).toEqual(tiers);
   });
 
   it('BR-BKG-01: the blocked range covers the booking, so its end cannot be after the blocked end', () => {
