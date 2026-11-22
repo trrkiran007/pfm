@@ -210,7 +210,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
         (await registryQueries.getUnitFacts(t, p, ids2)).map((u) => ({ id: u.id, code: u.code })),
     },
     consumers: { inviteConsumer: (i) => access.inviteConsumer(i) },
-    grants: { grantConsumer: (i) => access.grantConsumer(i) },
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
     random: { bytes: (n) => new Uint8Array(randomBytes(n)) },
   };

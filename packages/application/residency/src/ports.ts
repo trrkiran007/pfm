@@ -44,17 +44,6 @@ export interface UnitDirectory {
   unitRefs(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]>;
 }
 
-/** Identity published command: CONSUMER role in one property for an approved join request (IAM-04). */
-export interface ConsumerGranter {
-  grantConsumer(input: {
-    tenantId: string;
-    propertyId: string;
-    userId: string;
-    grantedByUserId: string;
-    requestId: string;
-  }): Promise<Result<{ created: boolean }, DomainError>>;
-}
-
 /** Tenant feature flags from tenancy (ADR-0010): `mem.family_invites` gates MEM-07. */
 export interface FeatureFlagReader {
   isEnabled(tenantId: string, key: 'mem.family_invites'): Promise<boolean>;
@@ -231,7 +220,6 @@ export interface ResidencyDeps {
   readonly modules: ModuleReader;
   readonly units: UnitDirectory;
   readonly consumers: ConsumerInviter;
-  readonly grants: ConsumerGranter;
   readonly flags: FeatureFlagReader;
   readonly random: RandomBytes;
 }

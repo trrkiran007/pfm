@@ -12,6 +12,16 @@ import {
   type Persona,
   type World,
 } from './support/world';
+import { drainJoinApprovals } from './support/consumers';
+
+/** CONSUMER grants of a user in one property (identity.role_assignment, active). */
+async function countGrants(userId: string, propertyId: string): Promise<number> {
+  const r = await h.db.superPool.query(
+    `SELECT count(*)::int AS n FROM identity.role_assignment WHERE user_id = $1 AND role = 'CONSUMER' AND property_id = $2 AND status = 'active'`,
+    [userId, propertyId],
+  );
+  return r.rows[0].n as number;
+}
 
 /**
  * IAM-04 / OQ-23 self-registration (join codes, join requests), MEM-07 family invitations, and the residency
@@ -403,7 +413,7 @@ describe('IAM-04 / OQ-23 staff review: list, approve, reject', () => {
     expect(unknown.status).toBe(404);
   });
 
-  it('IAM-04: approval with a unit creates the member linked to the user, the owner occupancy and the CONSUMER grant', async () => {
+  it('IAM-04: approval with a unit creates the member linked to the user and the owner occupancy; the CONSUMER grant follows from the event (B1)', async () => {
     const { propertyId, units } = await residentialProperty('Join Approve Green', ['J-101']);
     const st = await staffOn(propertyId);
     const code = await issueCode(propertyId);
@@ -425,6 +435,9 @@ describe('IAM-04 / OQ-23 staff review: list, approve, reject', () => {
       res.body.occupancyId,
     ]);
     expect(occ.rows[0]).toMatchObject({ unit_id: units['J-101'], is_primary: true, type: 'owner' });
+    // B1: the grant is written by the identity consumer of the approval event, not by the approval itself.
+    expect(await countGrants(resident.userId, propertyId)).toBe(0);
+    await drainJoinApprovals(h);
     const grant = await h.db.superPool.query(
       `SELECT count(*)::int AS n FROM identity.role_assignment WHERE user_id = $1 AND role = 'CONSUMER' AND property_id = $2`,
       [resident.userId, propertyId],
@@ -450,6 +463,7 @@ describe('IAM-04 / OQ-23 staff review: list, approve, reject', () => {
       occupancyType: 'tenant_occupant',
     });
     expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    await drainJoinApprovals(h);
     const signed = await login(h, resident.email);
     const token = await switchTo(h, signed.accessToken, { tenantId: w.alpha.tenantId, propertyId });
     const units = await h.get('/me/units', token);
@@ -473,6 +487,7 @@ describe('IAM-04 / OQ-23 staff review: list, approve, reject', () => {
     });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.occupancyId).toBeNull();
+    await drainJoinApprovals(h);
     const signed = await login(h, resident.email);
     const token = await switchTo(h, signed.accessToken, { tenantId: w.alpha.tenantId, propertyId });
     const units = await h.get('/me/units', token);
@@ -560,6 +575,7 @@ describe('MEM-07 family invitations (flag mem.family_invites)', () => {
       },
     );
     expect(approved.status, JSON.stringify(approved.body)).toBe(200);
+    await drainJoinApprovals(h);
     const signed = await login(h, resident.email);
     const token = await switchTo(h, signed.accessToken, { tenantId: w.alpha.tenantId, propertyId });
     return { resident, token, memberId: approved.body.memberId as string };

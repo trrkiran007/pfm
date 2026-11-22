@@ -1,9 +1,12 @@
 // Composition root of the worker: the only place where the residency consumer is bound to its adapters (CLAUDE.md §4).
+import { JoinApprovalGrant } from '@propsquare/application-identity';
 import { InvitationLinker } from '@propsquare/application-residency';
+import { PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { EventDispatcher } from '../dispatcher';
+import { JoinApprovalGrantHandler } from '../identity/join-approval-grant.handler';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
 export interface WorkerDeps {
@@ -19,5 +22,9 @@ export interface WorkerDeps {
 export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   const residencyUow = new PgResidencyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
   const linker = new InvitationLinker({ uow: residencyUow });
-  return new EventDispatcher().register(new InvitationAcceptedLinkHandler(linker));
+  const identityUow = new PgIdentityUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
+  const grant = new JoinApprovalGrant({ uow: identityUow, ids: deps.ids, clock: deps.clock });
+  return new EventDispatcher()
+    .register(new InvitationAcceptedLinkHandler(linker))
+    .register(new JoinApprovalGrantHandler(grant));
 }

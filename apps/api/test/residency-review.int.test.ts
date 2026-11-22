@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { expectStatus, type Body } from './support/registry';
 import { buildWorld, createProperty, createStaff, login, type World } from './support/world';
+import { drainJoinApprovals } from './support/consumers';
 
 /**
  * I2 architecture-review fixes for residency access (M7, M8): archiving needs member:delete, and the consumer
@@ -123,5 +124,92 @@ describe('M7 / ADR-0012 addendum M1: /me follows the CONSUMER grants held per pr
       p1,
     ]);
     expect(active).toEqual([unit1]);
+  });
+});
+
+async function signedInBetaUser(prefix: string): Promise<{ accessToken: string; userId: string }> {
+  return createStaff(h, w.beta.admin.accessToken, 'CONSUMER', [w.beta.p1], prefix);
+}
+
+async function alphaConsumerGrants(userId: string): Promise<number> {
+  const r = await h.db.superPool.query(
+    `SELECT count(*)::int AS n FROM identity.role_assignment
+      WHERE tenant_id = $1 AND user_id = $2 AND role = 'CONSUMER' AND status = 'active'`,
+    [w.alpha.tenantId, userId],
+  );
+  return r.rows[0].n as number;
+}
+
+async function approvalEvents(requestId: string): Promise<number> {
+  const r = await h.db.superPool.query(
+    `SELECT count(*)::int AS n FROM residency.outbox_event WHERE type = 'residency.join-request.approved.v1' AND aggregate_id = $1`,
+    [requestId],
+  );
+  return r.rows[0].n as number;
+}
+
+async function pendingRequest(pid: string, prefix: string, mobile = newMobile()) {
+  const code = (await expectStatus(await h.post(`/properties/${pid}/join-code`, admin(), {}), 200)).code as string;
+  const user = await signedInBetaUser(prefix);
+  const res = await h.post('/join-requests', user.accessToken, { code, name: `Joiner ${prefix}`, mobile });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return { requestId: res.body.id as string, userId: user.userId, mobile };
+}
+
+describe('B1 / IAM-04: a join decision never leaves a grant behind, and approval grants through the outbox', () => {
+  it('B1 / IAM-04: a version conflict on approval leaves no CONSUMER grant and no approval event', async () => {
+    const pid = await createProperty(h, admin(), 'B1 Conflict');
+    const r = await pendingRequest(pid, 'b1conflict');
+    const res = await h.post(`/properties/${pid}/join-requests/${r.requestId}/approve`, admin(), {
+      version: 99,
+      occupancyType: 'owner',
+    });
+    expect(res.status).toBe(409);
+    expect(await alphaConsumerGrants(r.userId)).toBe(0);
+    expect(await approvalEvents(r.requestId)).toBe(0);
+  });
+
+  it('B1 / IAM-04: a duplicate mobile on approval leaves no CONSUMER grant and no approval event', async () => {
+    const pid = await createProperty(h, admin(), 'B1 Duplicate');
+    const mobile = newMobile();
+    await expectStatus(await h.post(`/properties/${pid}/members`, admin(), { name: 'Already Here', mobile }), 201);
+    const r = await pendingRequest(pid, 'b1dup', mobile);
+    const res = await h.post(`/properties/${pid}/join-requests/${r.requestId}/approve`, admin(), {
+      version: 1,
+      occupancyType: 'owner',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBeGreaterThanOrEqual(400);
+    expect(await alphaConsumerGrants(r.userId)).toBe(0);
+    expect(await approvalEvents(r.requestId)).toBe(0);
+  });
+
+  it('B1 / IAM-04: a rejected join request leaves no CONSUMER grant', async () => {
+    const pid = await createProperty(h, admin(), 'B1 Reject');
+    const r = await pendingRequest(pid, 'b1reject');
+    await expectStatus(
+      await h.post(`/properties/${pid}/join-requests/${r.requestId}/reject`, admin(), {
+        version: 1,
+        reason: 'Not a resident',
+      }),
+      200,
+    );
+    expect(await alphaConsumerGrants(r.userId)).toBe(0);
+  });
+
+  it('B1 / IAM-04: approval writes the approval event; the grant follows when the identity consumer runs, once', async () => {
+    const pid = await createProperty(h, admin(), 'B1 Approve');
+    const r = await pendingRequest(pid, 'b1approve');
+    await expectStatus(
+      await h.post(`/properties/${pid}/join-requests/${r.requestId}/approve`, admin(), {
+        version: 1,
+        occupancyType: 'owner',
+      }),
+      200,
+    );
+    expect(await approvalEvents(r.requestId)).toBe(1);
+    expect(await alphaConsumerGrants(r.userId)).toBe(0);
+    await drainJoinApprovals(h);
+    await drainJoinApprovals(h);
+    expect(await alphaConsumerGrants(r.userId)).toBe(1);
   });
 });

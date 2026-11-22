@@ -243,9 +243,9 @@ export class RegistrationService {
   }
 
   /**
-   * Approve: the member is created and linked to the requester, the CONSUMER role is granted in the property
-   * (idempotent identity command, before the residency write so a refused grant changes nothing here), and the
-   * occupancy is created when the request named a unit that exists in the property. The occupancy is primary
+   * Approve: the member is created and linked to the requester, and the occupancy is created when the request named
+   * a unit that exists in the property. All checks run inside this transaction; the CONSUMER grant follows from the
+   * `residency.join-request.approved.v1` event (B1, identity inbox consumer). The occupancy is primary
    * unless the unit already has a primary contact on the start date.
    */
   async approveJoinRequest(
@@ -276,15 +276,6 @@ export class RegistrationService {
       unitId = (await this.d.units.unitIdsByCodes(tenantId, propertyId, [key]))[key] ?? null;
       if (unitId === null) return err(invalid('unitCode', 'is not a unit of this property'));
     }
-
-    const grant = await this.d.grants.grantConsumer({
-      tenantId,
-      propertyId,
-      userId: request.userId,
-      grantedByUserId: actor.userId,
-      requestId: meta.requestId,
-    });
-    if (!grant.ok) return grant;
 
     return abortable(() =>
       writeIn(this.d, tenantId, propertyId, actor, async (tx) => {
@@ -331,12 +322,13 @@ export class RegistrationService {
           before: { status: 'pending' },
           after: { status: 'approved', memberId: member.value.id, unitId },
         });
+        // B1: the CONSUMER grant is an identity inbox consumer of this event (ADR-0006), not a synchronous call.
         await tx.outbox.append({
           type: ResidencyEvents.JoinRequestApproved,
           tenantId,
           propertyId,
           aggregateId: requestId,
-          payload: { memberId: member.value.id, unitId, userId: current.userId },
+          payload: { memberId: member.value.id, unitId, userId: current.userId, approvedByUserId: actor.userId },
         });
         return ok({ joinRequest: saved, memberId: member.value.id, occupancyId });
       }),

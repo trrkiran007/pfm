@@ -197,51 +197,6 @@ export class AccessService {
     return r.ok ? ok({ invitationId: r.value.id }) : r;
   }
 
-  /**
-   * IAM-04 / OQ-23: grant the CONSUMER role in one property to a user who was approved to join it. Idempotent:
-   * an existing CONSUMER grant in that property is returned unchanged. Property must exist and be active.
-   */
-  async grantConsumer(input: {
-    tenantId: string;
-    propertyId: string;
-    userId: string;
-    grantedByUserId: string;
-    requestId: string;
-  }): R<{ created: boolean }> {
-    const active = await this.d.tenancy.existingPropertyIds(input.tenantId, [input.propertyId]);
-    if (active.length === 0) return err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
-    const meta = { requestId: input.requestId, ip: null, userAgent: null };
-    return abortable(() =>
-      this.d.uow.run({ tenantId: input.tenantId, userId: input.grantedByUserId }, async (tx) => {
-        const have = await tx.assignments.listActiveForUserInTenant(input.userId, input.tenantId);
-        if (have.some((a) => a.role === 'CONSUMER' && a.propertyId === input.propertyId))
-          return ok<{ created: boolean }>({ created: false });
-        const assignment: RoleAssignment = {
-          id: this.d.ids.next(),
-          tenantId: input.tenantId,
-          userId: input.userId,
-          role: 'CONSUMER',
-          propertyId: input.propertyId,
-          status: 'active',
-          grantedBy: input.grantedByUserId,
-        };
-        await tx.assignments.insert(assignment);
-        await tx.audit.record({
-          action: 'identity.role-assignment.created',
-          entityType: 'role_assignment',
-          entityId: assignment.id,
-          tenantId: input.tenantId,
-          propertyId: input.propertyId,
-          actorUserId: input.grantedByUserId,
-          actorKind: 'user',
-          meta,
-          after: { role: 'CONSUMER', userId: input.userId, propertyId: input.propertyId },
-        });
-        return ok<{ created: boolean }>({ created: true });
-      }),
-    );
-  }
-
   private async createInvitation(
     tenantId: string,
     invitedBy: string,
