@@ -107,6 +107,8 @@ export interface FamilyInvitationFilter {
 export interface FamilyInvitationRepository {
   get(id: string): Promise<FamilyInvitation | null>;
   getForUpdate(id: string): Promise<FamilyInvitation | null>;
+  /** Invitations created on the unit since `since`, any status (m5 rate limit). */
+  countSinceForUnit(unitId: string, since: Date): Promise<number>;
   list(filter: FamilyInvitationFilter, page: PageRequest): Promise<Page<FamilyInvitation>>;
   insert(f: FamilyInvitation): Promise<void>;
   /** Optimistic update; false when the version is stale. */
@@ -218,8 +220,23 @@ export interface ResidencyUnitOfWork {
   resolveJoinCode(code: string, userId: string): Promise<JoinCodeTarget | null>;
 }
 
+/** Fixed-window counter for join misses (m4), Redis-backed in production like the other rate limits (NFR-07). */
+export interface JoinMissCounter {
+  hit(key: string, limit: number, windowSeconds: number): Promise<{ allowed: boolean }>;
+}
+
+/** Configurable residency limits (stored settings with these defaults, set by the composition root from env). */
+export interface ResidencyPolicy {
+  /** m4: unanswered join codes per user per hour before 429. */
+  readonly joinMissesPerHour: number;
+  /** m5: family invitations per unit per 24 hours before 429. */
+  readonly familyInvitesPerUnitPerDay: number;
+}
+
 export interface ResidencyDeps {
   readonly uow: ResidencyUnitOfWork;
+  readonly joinMisses: JoinMissCounter;
+  readonly policy: ResidencyPolicy;
   readonly denials: AccessDenialLog;
   readonly ids: IdGenerator;
   readonly clock: Clock;

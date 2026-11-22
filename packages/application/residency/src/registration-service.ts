@@ -53,6 +53,8 @@ import type { FamilyInvitationFilter, JoinRequestFilter, ResidencyDeps, Residenc
 /** IAM-04: at most five join requests per user per property per hour (NFR-07 style fixed window). */
 export const JOIN_REQUESTS_PER_HOUR = 5;
 const HOUR_MS = 3_600_000;
+const DAY_MS = 24 * HOUR_MS;
+const HOUR_SECONDS = 3_600;
 /** MEM-07 setting key (`residency.property_setting.key`). */
 const APPROVAL_KEY = 'family_invites_require_approval' as const;
 
@@ -187,14 +189,15 @@ export class RegistrationService {
    */
   async submitJoinRequest(actor: Actor, input: JoinRequestInput, meta: RequestMeta): R<JoinRequest> {
     const normal = input.code.trim().toUpperCase();
-    if (!isValidJoinCode(normal)) return err(notFound());
+    if (!isValidJoinCode(normal)) return this.joinMiss(actor.userId);
     const target = await this.d.uow.resolveJoinCode(normal, actor.userId);
-    if (!target) return err(notFound());
-    if (!(await this.d.modules.isEnabled(target.tenantId, target.propertyId, 'members'))) return err(notFound());
+    if (!target) return this.joinMiss(actor.userId);
+    if (!(await this.d.modules.isEnabled(target.tenantId, target.propertyId, 'members')))
+      return this.joinMiss(actor.userId);
     return abortable(() =>
       this.d.uow.run({ tenantId: target.tenantId, propertyId: target.propertyId, userId: actor.userId }, async (tx) => {
         const code = await tx.joinCodes.forProperty();
-        if (!code || code.status !== 'active' || code.id !== target.joinCodeId) return err(notFound());
+        if (!code || code.status !== 'active' || code.id !== target.joinCodeId) return this.joinMiss(actor.userId);
         const since = new Date(this.d.clock.now().getTime() - HOUR_MS);
         if ((await tx.joinRequests.countSince(actor.userId, since)) >= JOIN_REQUESTS_PER_HOUR)
           return err(rateLimited());
@@ -447,6 +450,11 @@ export class RegistrationService {
 
     const created = await abortable<FamilyApprovalResult>(() =>
       writeIn<FamilyApprovalResult>(this.d, tenantId, propertyId, actor, async (tx) => {
+        // m5: serialised per unit; at most `familyInvitesPerUnitPerDay` invitations on the unit in 24 hours.
+        await tx.occupancies.lockUnit(unitId);
+        const since = new Date(this.d.clock.now().getTime() - DAY_MS);
+        if ((await tx.familyInvitations.countSinceForUnit(unitId, since)) >= this.d.policy.familyInvitesPerUnitPerDay)
+          return err(rateLimited());
         await tx.familyInvitations.insert(built.value);
         const by = auditBy(actor, meta);
         await this.familyAudit(tx, built.value, 'residency.family-invitation.created', by);
@@ -591,6 +599,15 @@ export class RegistrationService {
     entityId: string | null = null,
   ): R<string> {
     return staffAccess(this.d, actor, propertyId, permission, meta, entityType, entityId);
+  }
+
+  /**
+   * m4: a join code that answers nothing (malformed, unknown, disabled, foreign or module-disabled) is a miss. Misses
+   * are counted per user per hour; past the configured limit the answer is 429 instead of 404.
+   */
+  private async joinMiss(userId: string): R<never> {
+    const hit = await this.d.joinMisses.hit(`join-miss:${userId}`, this.d.policy.joinMissesPerHour, HOUR_SECONDS);
+    return hit.allowed ? err(notFound()) : err(rateLimited());
   }
 
   /** MEM-07: `mem.family_invites` off answers 404 FEATURE_DISABLED on family and settings routes. */

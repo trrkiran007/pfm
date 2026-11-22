@@ -13,7 +13,7 @@ import type {
   PropertySettingRepository,
 } from '@propsquare/application-residency';
 import type { FamilyInvitation, JoinCode, JoinRequest, Member, Occupancy } from '@propsquare/domain-residency';
-import { and, asc, desc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -550,6 +550,15 @@ export class DrizzleFamilyInvitationRepository implements FamilyInvitationReposi
 
   private scope(): SQL | undefined {
     return this.propertyId ? eq(s.familyInvitation.propertyId, this.propertyId) : undefined;
+  }
+
+  /** m5: invitations on the unit created since the given instant, whatever their status. */
+  async countSinceForUnit(unitId: string, since: Date): Promise<number> {
+    const [r] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.familyInvitation)
+      .where(and(eq(s.familyInvitation.unitId, unitId), gte(s.familyInvitation.createdAt, since)));
+    return r?.n ?? 0;
   }
 
   async get(id: string): Promise<FamilyInvitation | null> {

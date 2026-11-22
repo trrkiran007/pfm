@@ -126,6 +126,26 @@ async function requestJoin(code: string, persona: Persona, extra: Record<string,
   return res.body;
 }
 
+describe('m4 / IAM-04: join misses are limited per user', () => {
+  it('m4 / IAM-04: the 11th miss in an hour by one user is 429 RATE_LIMITED; earlier misses are the same 404; another user is unaffected', async () => {
+    const { propertyId } = await residentialProperty('Miss Limit Green', []);
+    const missing = 'AAAAAAAAAAAA';
+    const persona = await signedInResident('misslimit');
+    for (let i = 0; i < 10; i++) {
+      const res = await submit(persona.accessToken, { code: missing, name: 'Miss', mobile: newMobile() });
+      expect(res.status, JSON.stringify(res.body)).toBe(404);
+      expect(codeOf(res)).toBe('NOT_FOUND');
+    }
+    const blocked = await submit(persona.accessToken, { code: missing, name: 'Miss', mobile: newMobile() });
+    expect(blocked.status, JSON.stringify(blocked.body)).toBe(429);
+    expect(codeOf(blocked)).toBe('RATE_LIMITED');
+    const other = await signedInResident('misslimitother');
+    const fine = await submit(other.accessToken, { code: missing, name: 'Miss', mobile: newMobile() });
+    expect(fine.status).toBe(404);
+    expect(propertyId).toBeTruthy();
+  });
+});
+
 describe('IAM-04 / OQ-23 join code: issue, read, rotate, disable', () => {
   it('IAM-04: a property without a join code answers 404 on read', async () => {
     const { propertyId } = await residentialProperty('Join Read Green', []);
@@ -761,6 +781,33 @@ describe('MEM-07 family invitations (flag mem.family_invites)', () => {
     } finally {
       await setFlag('mem.family_invites', true);
     }
+  });
+
+  it('m5 / MEM-07: a second pending family invitation to the same unit and contact is 409 (one pending per unit and target)', async () => {
+    const { propertyId, unitId, owner } = await fixtures('Pending Target Green', 'P-301');
+    const mobile = newMobile();
+    const first = await h.post(`/me/units/${unitId}/family-invitations`, owner.token, { name: 'Pending One', mobile });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const again = await h.post(`/me/units/${unitId}/family-invitations`, owner.token, { name: 'Pending Two', mobile });
+    expect(again.status, JSON.stringify(again.body)).toBe(409);
+    expect(codeOf(again)).toBe('CONFLICT');
+  });
+
+  it('m5 / MEM-07: the 11th family invitation on one unit within 24 hours is 429 RATE_LIMITED', async () => {
+    const { unitId, owner } = await fixtures('Invite Rate Green', 'R-401');
+    for (let i = 0; i < 10; i++) {
+      const res = await h.post(`/me/units/${unitId}/family-invitations`, owner.token, {
+        name: `Rate ${i}`,
+        mobile: newMobile(),
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+    }
+    const blocked = await h.post(`/me/units/${unitId}/family-invitations`, owner.token, {
+      name: 'Rate Eleven',
+      mobile: newMobile(),
+    });
+    expect(blocked.status, JSON.stringify(blocked.body)).toBe(429);
+    expect(codeOf(blocked)).toBe('RATE_LIMITED');
   });
 
   it('MEM-07: the residency settings default to approval required; the PATCH is validated and audited; another property is 404', async () => {
