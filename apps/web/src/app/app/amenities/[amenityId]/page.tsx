@@ -1,0 +1,714 @@
+'use client';
+
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { ResponseOf } from '@propsquare/contracts/client';
+import { StatusBadge, Placeholder } from '../../../../components/booking-ui';
+import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
+import { api } from '../../../../lib/api';
+import { createAttempt } from '../../../../lib/idempotency';
+import { t } from '../../../../lib/i18n';
+import { apiMessage } from '../../../../lib/messages';
+import { formatMinor, parseRupeesToPaise } from '../../../../lib/money';
+import { useSession } from '../../../../lib/session';
+import { useActiveProperty } from '../../../../lib/use-property';
+import { localInZoneToInstant } from '../../../../lib/zoned-time';
+
+type Detail = ResponseOf<'/api/v1/properties/{propertyId}/amenities/{amenityId}', 'get'>;
+type Amenity = Detail['amenity'];
+type Window = Detail['schedule'][number];
+type Tier = Detail['cancellationPolicy'][number];
+type Blackout = { id: string; startsAt: string; endsAt: string; reason: string; closure: boolean };
+
+const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const;
+const PHOTO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+type PhotoType = (typeof PHOTO_TYPES)[number];
+const isPhotoType = (v: string): v is PhotoType => (PHOTO_TYPES as readonly string[]).includes(v);
+const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+
+/** AMN-01..09 staff editing of one amenity. The server validates every rule; the screen only shapes the request. */
+export default function AmenityDetailPage() {
+  const { amenityId } = useParams<{ amenityId: string }>();
+  const { me } = useSession();
+  const prop = useActiveProperty();
+  const propertyId = prop.propertyId;
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const canManage = me?.grants.some((g) => g.role === 'TENANT_ADMIN' || g.role === 'PROPERTY_MANAGER') ?? false;
+
+  const load = useCallback(async () => {
+    if (!propertyId) return;
+    const { data, error: err } = await api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}', {
+      params: { path: { propertyId, amenityId } },
+    });
+    if (data) {
+      setDetail(data);
+      setError(null);
+    } else setError(apiMessage(err));
+  }, [propertyId, amenityId]);
+  useEffect(() => void load(), [load]);
+
+  /** Runs one save; on success shows the saved note and reloads so the version and derived values are fresh. */
+  async function saved(result: { error?: unknown; response: Response }) {
+    if (result.response.ok) {
+      setNotice(t('common.saved'));
+      setError(null);
+      await load();
+    } else {
+      setNotice(null);
+      setError(apiMessage(result.error));
+    }
+  }
+
+  if (prop.status === 'loading' || prop.status === 'idle') return <Placeholder kind="loading" />;
+  if (!propertyId || !prop.enabled('amenities')) return <Notice kind="error">{t('amenities.moduleOff')}</Notice>;
+  if (error && !detail) return <Notice kind="error">{error}</Notice>;
+  if (!detail || !propertyId) return <Placeholder kind="loading" />;
+
+  const { amenity } = detail;
+  const tz = prop.timezone;
+  const readOnly = !canManage;
+
+  return (
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <Link href="/app/amenities" className="text-sm underline">
+          {t('amenities.back')}
+        </Link>
+        <h1 className="text-2xl font-semibold">{amenity.name}</h1>
+        <StatusBadge kind="amenity" status={amenity.status} />
+      </div>
+      {error && <Notice kind="error">{error}</Notice>}
+      {notice && <Notice kind="info">{notice}</Notice>}
+      {readOnly && <Notice kind="info">{t('amenities.readOnly')}</Notice>}
+
+      <DetailsForm key={amenity.version} propertyId={propertyId} amenity={amenity} readOnly={readOnly} onResult={saved} />
+      <ScheduleForm
+        key={`s-${amenity.version}`}
+        propertyId={propertyId}
+        amenityId={amenity.id}
+        windows={detail.schedule}
+        readOnly={readOnly}
+        onResult={saved}
+      />
+      <BlackoutsPanel propertyId={propertyId} amenityId={amenity.id} tz={tz} readOnly={readOnly} onChanged={load} />
+      {!readOnly && <ClosureForm propertyId={propertyId} amenityId={amenity.id} tz={tz} onChanged={load} />}
+      <PriceForm
+        key={`p-${amenity.version}`}
+        propertyId={propertyId}
+        amenityId={amenity.id}
+        pricing={detail.pricing}
+        readOnly={readOnly}
+        onResult={saved}
+      />
+      <PolicyForm
+        key={`c-${amenity.version}`}
+        propertyId={propertyId}
+        amenityId={amenity.id}
+        tiers={detail.cancellationPolicy}
+        readOnly={readOnly}
+        onResult={saved}
+      />
+      <PhotosPanel propertyId={propertyId} amenity={amenity} readOnly={readOnly} onChanged={load} />
+    </div>
+  );
+}
+
+type Result = { error?: unknown; response: Response };
+
+function DetailsForm({
+  propertyId,
+  amenity,
+  readOnly,
+  onResult,
+}: {
+  propertyId: string;
+  amenity: Amenity;
+  readOnly: boolean;
+  onResult: (r: Result) => Promise<void>;
+}) {
+  const [form, setForm] = useState({
+    name: amenity.name,
+    category: amenity.category,
+    description: amenity.description ?? '',
+    locationText: amenity.locationText ?? '',
+    rulesText: amenity.rulesText ?? '',
+    status: amenity.status,
+    mode: amenity.mode,
+    capacity: String(amenity.capacity),
+    approvalMode: amenity.approvalMode,
+    slotMinutes: String(amenity.slotMinutes),
+    bufferMinutes: String(amenity.bufferMinutes),
+  });
+  const [busy, setBusy] = useState(false);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const res = await api.PATCH('/api/v1/properties/{propertyId}/amenities/{amenityId}', {
+      params: { path: { propertyId, amenityId: amenity.id } },
+      body: {
+        version: amenity.version,
+        name: form.name,
+        category: form.category,
+        description: form.description || null,
+        locationText: form.locationText || null,
+        rulesText: form.rulesText || null,
+        status: form.status,
+        mode: form.mode,
+        ...(form.mode === 'shared' ? { capacity: Number(form.capacity) } : {}),
+        approvalMode: form.approvalMode,
+        slotMinutes: Number(form.slotMinutes),
+        bufferMinutes: Number(form.bufferMinutes),
+      },
+    });
+    setBusy(false);
+    await onResult(res);
+  }
+
+  return (
+    <Card title={t('amenities.details')}>
+      <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
+        <Field label={t('amenities.name')} required disabled={readOnly} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <Field label={t('amenities.category')} required disabled={readOnly} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
+        <Field label={t('amenities.description')} disabled={readOnly} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+        <Field label={t('amenities.location')} disabled={readOnly} value={form.locationText} onChange={(e) => setForm({ ...form, locationText: e.target.value })} />
+        <Field label={t('amenities.rules')} disabled={readOnly} value={form.rulesText} onChange={(e) => setForm({ ...form, rulesText: e.target.value })} />
+        <Select label={t('amenities.status')} disabled={readOnly} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as Amenity['status'] })}>
+          <option value="active">{t('amenity.status.active')}</option>
+          <option value="under_maintenance">{t('amenity.status.under_maintenance')}</option>
+          <option value="hidden">{t('amenity.status.hidden')}</option>
+        </Select>
+        <Select label={t('amenities.mode')} disabled={readOnly} value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value as Amenity['mode'] })}>
+          <option value="exclusive">{t('amenities.mode.exclusive')}</option>
+          <option value="shared">{t('amenities.mode.shared')}</option>
+        </Select>
+        {form.mode === 'shared' && (
+          <Field label={t('amenities.capacity')} type="number" min={1} max={500} required disabled={readOnly} value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
+        )}
+        <Select label={t('amenities.approval')} disabled={readOnly} value={form.approvalMode} onChange={(e) => setForm({ ...form, approvalMode: e.target.value as Amenity['approvalMode'] })}>
+          <option value="auto_confirm">{t('amenities.approval.auto_confirm')}</option>
+          <option value="staff_approval">{t('amenities.approval.staff_approval')}</option>
+        </Select>
+        <Field label={t('amenities.slotMinutes')} type="number" min={15} max={1440} step={15} required disabled={readOnly} value={form.slotMinutes} onChange={(e) => setForm({ ...form, slotMinutes: e.target.value })} />
+        <Field label={t('amenities.bufferMinutes')} type="number" min={0} max={240} disabled={readOnly} value={form.bufferMinutes} onChange={(e) => setForm({ ...form, bufferMinutes: e.target.value })} />
+        {!readOnly && (
+          <div className="sm:col-span-2">
+            <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+          </div>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function ScheduleForm({
+  propertyId,
+  amenityId,
+  windows,
+  readOnly,
+  onResult,
+}: {
+  propertyId: string;
+  amenityId: string;
+  windows: Window[];
+  readOnly: boolean;
+  onResult: (r: Result) => Promise<void>;
+}) {
+  const [rows, setRows] = useState<Window[]>(windows);
+  const [busy, setBusy] = useState(false);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const res = await api.PUT('/api/v1/properties/{propertyId}/amenities/{amenityId}/schedule', {
+      params: { path: { propertyId, amenityId } },
+      body: { windows: rows },
+    });
+    setBusy(false);
+    await onResult(res);
+  }
+
+  return (
+    <Card title={t('amenities.schedule')}>
+      <form onSubmit={save} className="flex flex-col gap-3">
+        {rows.length === 0 && <Placeholder kind="empty">{t('amenities.scheduleEmpty')}</Placeholder>}
+        {rows.map((w, i) => (
+          <fieldset key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
+            <legend className="sr-only">{t('amenities.windowN', { n: i + 1 })}</legend>
+            <Select label={t('amenities.weekday')} disabled={readOnly} value={w.weekday} onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, weekday: Number(e.target.value) } : r)))}>
+              {WEEKDAYS.map((d) => (
+                <option key={d} value={d}>{t(`weekday.${d}`)}</option>
+              ))}
+            </Select>
+            <Field label={t('amenities.opens')} type="time" required disabled={readOnly} value={w.opens} onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, opens: e.target.value } : r)))} />
+            <Field label={t('amenities.closes')} type="time" required disabled={readOnly} value={w.closes} onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, closes: e.target.value } : r)))} />
+            {!readOnly && (
+              <Button type="button" variant="secondary" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                {t('amenities.removeWindow', { n: i + 1 })}
+              </Button>
+            )}
+          </fieldset>
+        ))}
+        {!readOnly && (
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="secondary" onClick={() => setRows([...rows, { weekday: 1, opens: '06:00', closes: '22:00' }])}>
+              {t('amenities.addWindow')}
+            </Button>
+            <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+          </div>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function BlackoutsPanel({
+  propertyId,
+  amenityId,
+  tz,
+  readOnly,
+  onChanged,
+}: {
+  propertyId: string;
+  amenityId: string;
+  tz: string;
+  readOnly: boolean;
+  onChanged: () => Promise<void>;
+}) {
+  const [items, setItems] = useState<Blackout[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [form, setForm] = useState({ startsAt: '', endsAt: '', reason: '' });
+
+  const load = useCallback(async () => {
+    const { data, error: err } = await api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts', {
+      params: { path: { propertyId, amenityId } },
+    });
+    if (data) setItems(data.items);
+    else setError(apiMessage(err));
+  }, [propertyId, amenityId]);
+  useEffect(() => void load(), [load]);
+
+  async function add(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    const { error: err } = await api.POST('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts', {
+      params: { path: { propertyId, amenityId } },
+      body: {
+        startsAt: localInZoneToInstant(form.startsAt, tz),
+        endsAt: localInZoneToInstant(form.endsAt, tz),
+        reason: form.reason,
+      },
+    });
+    if (err) return setError(apiMessage(err));
+    setForm({ startsAt: '', endsAt: '', reason: '' });
+    await load();
+  }
+
+  async function remove(blackoutId: string) {
+    setError(null);
+    const { error: err } = await api.DELETE('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}', {
+      params: { path: { propertyId, amenityId, blackoutId } },
+    });
+    if (err) return setError(apiMessage(err));
+    await Promise.all([load(), onChanged()]);
+  }
+
+  return (
+    <Card title={t('amenities.blackouts')}>
+      {error && <Notice kind="error">{error}</Notice>}
+      {!items ? (
+        <Placeholder kind="loading" />
+      ) : items.length === 0 ? (
+        <Placeholder kind="empty">{t('amenities.blackoutsEmpty')}</Placeholder>
+      ) : (
+        <ul className="mb-4 flex flex-col gap-2">
+          {items.map((b) => (
+            <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span>
+                {b.reason} · {b.startsAt} → {b.endsAt}
+              </span>
+              {!readOnly && !b.closure && (
+                <Button type="button" variant="secondary" onClick={() => void remove(b.id)}>
+                  {t('amenities.removeBlackout')}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!readOnly && (
+        <form onSubmit={add} className="grid gap-3 sm:grid-cols-2">
+          <Field label={t('amenities.from')} type="datetime-local" required value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
+          <Field label={t('amenities.to')} type="datetime-local" required value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} />
+          <Field label={t('amenities.reason')} required value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+          <div className="self-end">
+            <Button type="submit">{t('amenities.addBlackout')}</Button>
+          </div>
+        </form>
+      )}
+    </Card>
+  );
+}
+
+function ClosureForm({
+  propertyId,
+  amenityId,
+  tz,
+  onChanged,
+}: {
+  propertyId: string;
+  amenityId: string;
+  tz: string;
+  onChanged: () => Promise<void>;
+}) {
+  const [form, setForm] = useState({ startsAt: '', endsAt: '', reason: '' });
+  const [attempt] = useState(() => createAttempt());
+  const [message, setMessage] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  async function close(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setMessage(null);
+    try {
+      const res = await api.POST('/api/v1/properties/{propertyId}/amenities/{amenityId}/closures', {
+        params: { path: { propertyId, amenityId }, header: { 'idempotency-key': attempt.key() } },
+        body: {
+          startsAt: localInZoneToInstant(form.startsAt, tz),
+          endsAt: localInZoneToInstant(form.endsAt, tz),
+          reason: form.reason,
+        },
+      });
+      attempt.settle(res.response.status < 500 ? 'final' : 'retryable');
+      if (res.data) {
+        setMessage(t('amenities.closureDone', { count: res.data.cancelledBookingIds.length }));
+        setForm({ startsAt: '', endsAt: '', reason: '' });
+        await onChanged();
+      } else setError(apiMessage(res.error));
+    } catch {
+      attempt.settle('retryable');
+      setError(t('common.error'));
+    }
+  }
+
+  return (
+    <Card title={t('amenities.closure')}>
+      <p className="mb-3 text-sm text-slate-600 dark:text-slate-400">{t('amenities.closureHelp')}</p>
+      {error && <Notice kind="error">{error}</Notice>}
+      {message && <Notice kind="info">{message}</Notice>}
+      <form onSubmit={close} className="grid gap-3 sm:grid-cols-2">
+        <Field label={t('amenities.from')} type="datetime-local" required value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
+        <Field label={t('amenities.to')} type="datetime-local" required value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} />
+        <Field label={t('amenities.reason')} required value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+        <div className="self-end">
+          <Button type="submit" variant="danger">{t('amenities.closeNow')}</Button>
+        </div>
+      </form>
+    </Card>
+  );
+}
+
+function PriceForm({
+  propertyId,
+  amenityId,
+  pricing,
+  readOnly,
+  onResult,
+}: {
+  propertyId: string;
+  amenityId: string;
+  pricing: Detail['pricing'];
+  readOnly: boolean;
+  onResult: (r: Result) => Promise<void>;
+}) {
+  const rupees = (minor: string | null | undefined) => (minor && minor !== '0' ? formatMinor(minor, 'INR').replace(/^₹/, '').replace(/,/g, '') : '');
+  const [form, setForm] = useState({
+    basis: pricing.basis,
+    standard: rupees(pricing.standard),
+    deposit: rupees(pricing.deposit),
+    weekend: rupees(pricing.weekend),
+    peakOn: pricing.peak !== null,
+    peakWeekdays: pricing.peak?.weekdays ?? [6, 7],
+    peakFrom: pricing.peak?.from ?? '17:00',
+    peakTo: pricing.peak?.to ?? '21:00',
+    peakAmount: rupees(pricing.peak?.amount),
+  });
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const standard = parseRupeesToPaise(form.standard);
+    const deposit = form.deposit ? parseRupeesToPaise(form.deposit) : '0';
+    const weekend = form.weekend ? parseRupeesToPaise(form.weekend) : null;
+    const peakAmount = form.peakOn ? parseRupeesToPaise(form.peakAmount) : null;
+    if (standard === null || deposit === null || (form.weekend && weekend === null) || (form.peakOn && peakAmount === null)) {
+      return setLocalError(t('amenities.moneyInvalid'));
+    }
+    setLocalError(null);
+    setBusy(true);
+    const res = await api.PUT('/api/v1/properties/{propertyId}/amenities/{amenityId}/price-rules', {
+      params: { path: { propertyId, amenityId } },
+      body: {
+        basis: form.basis,
+        standard: standard as string,
+        deposit: deposit as string,
+        weekend,
+        peak: form.peakOn
+          ? { weekdays: form.peakWeekdays, from: form.peakFrom, to: form.peakTo, amount: peakAmount as string }
+          : null,
+      },
+    });
+    setBusy(false);
+    await onResult(res);
+  }
+
+  return (
+    <Card title={t('amenities.pricing')}>
+      <p className="mb-3 text-sm text-slate-600 dark:text-slate-400">{t('amenities.pricingHelp')}</p>
+      {localError && <Notice kind="error">{localError}</Notice>}
+      <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
+        <Select label={t('amenities.basis')} disabled={readOnly} value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value as typeof form.basis })}>
+          <option value="free">{t('amenities.basis.free')}</option>
+          <option value="per_slot">{t('amenities.basis.per_slot')}</option>
+          <option value="per_hour">{t('amenities.basis.per_hour')}</option>
+          <option value="per_head">{t('amenities.basis.per_head')}</option>
+        </Select>
+        <Field label={t('amenities.standardRate')} inputMode="decimal" disabled={readOnly} value={form.standard} onChange={(e) => setForm({ ...form, standard: e.target.value })} />
+        <Field label={t('amenities.weekendRate')} inputMode="decimal" disabled={readOnly} value={form.weekend} onChange={(e) => setForm({ ...form, weekend: e.target.value })} />
+        <Field label={t('amenities.deposit')} inputMode="decimal" disabled={readOnly} value={form.deposit} onChange={(e) => setForm({ ...form, deposit: e.target.value })} />
+        <label className="flex items-center gap-2 text-sm sm:col-span-2">
+          <input type="checkbox" disabled={readOnly} checked={form.peakOn} onChange={(e) => setForm({ ...form, peakOn: e.target.checked })} />
+          {t('amenities.peakOn')}
+        </label>
+        {form.peakOn && (
+          <fieldset className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
+            <legend className="text-sm font-medium">{t('amenities.peakWindow')}</legend>
+            <div className="flex flex-wrap gap-3 sm:col-span-2">
+              {WEEKDAYS.map((d) => (
+                <label key={d} className="flex items-center gap-1 text-sm">
+                  <input
+                    type="checkbox"
+                    disabled={readOnly}
+                    checked={form.peakWeekdays.includes(d)}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        peakWeekdays: e.target.checked
+                          ? [...form.peakWeekdays, d].sort()
+                          : form.peakWeekdays.filter((x) => x !== d),
+                      })
+                    }
+                  />
+                  {t(`weekday.${d}`)}
+                </label>
+              ))}
+            </div>
+            <Field label={t('amenities.opens')} type="time" disabled={readOnly} value={form.peakFrom} onChange={(e) => setForm({ ...form, peakFrom: e.target.value })} />
+            <Field label={t('amenities.closes')} type="time" disabled={readOnly} value={form.peakTo} onChange={(e) => setForm({ ...form, peakTo: e.target.value })} />
+            <Field label={t('amenities.peakRate')} inputMode="decimal" disabled={readOnly} value={form.peakAmount} onChange={(e) => setForm({ ...form, peakAmount: e.target.value })} />
+          </fieldset>
+        )}
+        {!readOnly && (
+          <div className="sm:col-span-2">
+            <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+          </div>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function PolicyForm({
+  propertyId,
+  amenityId,
+  tiers,
+  readOnly,
+  onResult,
+}: {
+  propertyId: string;
+  amenityId: string;
+  tiers: Tier[];
+  readOnly: boolean;
+  onResult: (r: Result) => Promise<void>;
+}) {
+  const [rows, setRows] = useState<Tier[]>(tiers);
+  const [busy, setBusy] = useState(false);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    const res = await api.PUT('/api/v1/properties/{propertyId}/amenities/{amenityId}/cancellation-policy', {
+      params: { path: { propertyId, amenityId } },
+      body: { tiers: rows },
+    });
+    setBusy(false);
+    await onResult(res);
+  }
+
+  return (
+    <Card title={t('amenities.policy')}>
+      <p className="mb-3 text-sm text-slate-600 dark:text-slate-400">{t('amenities.policyHelp')}</p>
+      <form onSubmit={save} className="flex flex-col gap-3">
+        {rows.map((r, i) => (
+          <fieldset key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
+            <legend className="sr-only">{t('amenities.tierN', { n: i + 1 })}</legend>
+            <Field label={t('amenities.hoursBefore')} type="number" min={0} max={8760} disabled={readOnly} value={r.hoursBefore} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, hoursBefore: Number(e.target.value) } : x)))} />
+            <Field label={t('amenities.refundPercent')} type="number" min={0} max={100} disabled={readOnly} value={r.refundPercent} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, refundPercent: Number(e.target.value) } : x)))} />
+            {!readOnly && rows.length > 1 && (
+              <Button type="button" variant="secondary" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
+                {t('amenities.removeTier', { n: i + 1 })}
+              </Button>
+            )}
+          </fieldset>
+        ))}
+        {!readOnly && (
+          <div className="flex flex-wrap gap-2">
+            {rows.length < 10 && (
+              <Button type="button" variant="secondary" onClick={() => setRows([...rows, { hoursBefore: 0, refundPercent: 0 }])}>
+                {t('amenities.addTier')}
+              </Button>
+            )}
+            <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+          </div>
+        )}
+      </form>
+    </Card>
+  );
+}
+
+function PhotosPanel({
+  propertyId,
+  amenity,
+  readOnly,
+  onChanged,
+}: {
+  propertyId: string;
+  amenity: Amenity;
+  readOnly: boolean;
+  onChanged: () => Promise<void>;
+}) {
+  const [links, setLinks] = useState<Record<string, string>>({});
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const photos = amenity.photos;
+
+  useEffect(() => {
+    let cancelled = false;
+    void Promise.all(
+      photos.map(async (id) => {
+        const { data } = await api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/download-url', {
+          params: { path: { propertyId, amenityId: amenity.id, photoId: id } },
+        });
+        return [id, data?.url] as const;
+      }),
+    ).then((pairs) => {
+      if (cancelled) return;
+      setLinks(Object.fromEntries(pairs.filter((p): p is readonly [string, string] => typeof p[1] === 'string')));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [photos, propertyId, amenity.id]);
+
+  async function upload(file: File) {
+    setError(null);
+    if (!isPhotoType(file.type)) return setError(t('amenities.photoType'));
+    if (file.size > PHOTO_MAX_BYTES) return setError(t('amenities.photoSize'));
+    setBusy(true);
+    try {
+      const signed = await api.POST('/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/upload-url', {
+        params: { path: { propertyId, amenityId: amenity.id } },
+        body: { contentType: file.type },
+      });
+      if (!signed.data) return setError(apiMessage(signed.error));
+      const form = new FormData();
+      for (const [k, v] of Object.entries(signed.data.fields)) form.append(k, v);
+      form.append('file', file);
+      const stored = await fetch(signed.data.url, { method: 'POST', body: form });
+      if (!stored.ok) return setError(t('amenities.photoStoreFailed'));
+      const confirmed = await api.POST('/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/confirm', {
+        params: { path: { propertyId, amenityId: amenity.id, photoId: signed.data.photoId } },
+        body: { version: amenity.version, contentType: file.type },
+      });
+      if (!confirmed.data) return setError(apiMessage(confirmed.error));
+      await onChanged();
+    } catch {
+      setError(t('common.error'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function order(next: string[]) {
+    setError(null);
+    const res = await api.PUT('/api/v1/properties/{propertyId}/amenities/{amenityId}/photos', {
+      params: { path: { propertyId, amenityId: amenity.id } },
+      body: { photos: next, version: amenity.version },
+    });
+    if (!res.data) return setError(apiMessage(res.error));
+    await onChanged();
+  }
+
+  const move = (i: number, by: number) => {
+    const next = [...photos];
+    const j = i + by;
+    if (j < 0 || j >= next.length) return;
+    [next[i], next[j]] = [next[j] as string, next[i] as string];
+    void order(next);
+  };
+
+  return (
+    <Card title={t('amenities.photos')}>
+      {error && <Notice kind="error">{error}</Notice>}
+      {photos.length === 0 ? (
+        <Placeholder kind="empty">{t('amenities.photosEmpty')}</Placeholder>
+      ) : (
+        <ul className="grid gap-3 sm:grid-cols-3">
+          {photos.map((id, i) => (
+            <li key={id} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-800">
+              {links[id] ? (
+                <img src={links[id]} alt={t('amenities.photoAlt', { n: i + 1 })} className="aspect-video w-full rounded object-cover" />
+              ) : (
+                <div className="aspect-video w-full rounded bg-slate-100 dark:bg-slate-800" aria-hidden="true" />
+              )}
+              {!readOnly && (
+                <div className="flex flex-wrap gap-2">
+                  <Button type="button" variant="secondary" disabled={busy || i === 0} onClick={() => move(i, -1)}>
+                    {t('amenities.photoUp', { n: i + 1 })}
+                  </Button>
+                  <Button type="button" variant="secondary" disabled={busy || i === photos.length - 1} onClick={() => move(i, 1)}>
+                    {t('amenities.photoDown', { n: i + 1 })}
+                  </Button>
+                  <Button type="button" variant="danger" disabled={busy} onClick={() => void order(photos.filter((x) => x !== id))}>
+                    {t('amenities.photoRemove', { n: i + 1 })}
+                  </Button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {!readOnly && photos.length < 10 && (
+        <label className="mt-4 flex flex-col gap-1 text-sm">
+          <span className="font-medium">{t('amenities.uploadPhoto')}</span>
+          <input
+            type="file"
+            accept={PHOTO_TYPES.join(',')}
+            disabled={busy}
+            className="text-sm file:mr-3 file:rounded-md file:border file:border-slate-300 file:px-3 file:py-1"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void upload(file);
+            }}
+          />
+          {busy && <span aria-live="polite" className="text-slate-600 dark:text-slate-400">{t('amenities.uploading')}</span>}
+        </label>
+      )}
+    </Card>
+  );
+}
