@@ -719,3 +719,43 @@ describe('@isolation NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRIC
     ).rejects.toMatchObject({ code: '42501' });
   });
 });
+
+describe('@isolation NFR-08 I3 booking endpoints: other tenants and other properties get 404', () => {
+  // A syntactically valid booking body. The access check runs before any record is read, so these do not need fixtures.
+  const probe = (propertyId: string) => ({
+    amenityId: '0195f3a0-0000-7000-8000-000000000123',
+    startsAt: ['2030-01-07T03:30:00Z'],
+    headCount: 1,
+    acceptedTermsHash: 'a'.repeat(64),
+    memberId: '0195f3a0-0000-7000-8000-000000000456',
+    unitId: '0195f3a0-0000-7000-8000-000000000789',
+    propertyId,
+  });
+
+  it('NFR-08: beta staff cannot book, list or read in an alpha property (404 and no rows)', async () => {
+    const key = '0195f3a0-0000-7000-8000-0000000000aa';
+    const booked = await h.req('post', `/properties/${w.alpha.p1}/bookings`, {
+      token: w.beta.frontDesk.accessToken,
+      body: probe(w.alpha.p1),
+      headers: { 'Idempotency-Key': key },
+    });
+    expect(booked.status).toBe(404);
+    expect((await h.get(`/properties/${w.alpha.p1}/bookings`, w.beta.frontDesk.accessToken)).status).toBe(404);
+    expect((await h.get(`/properties/${w.alpha.p1}/bookings/0195f3a0-0000-7000-8000-0000000000bb`, w.beta.frontDesk.accessToken)).status).toBe(404);
+    expect((await h.get(`/properties/${w.alpha.p1}/amenities/0195f3a0-0000-7000-8000-0000000000cc/availability`, w.beta.frontDesk.accessToken, { from: '2030-01-07', to: '2030-01-07' })).status).toBe(404);
+  });
+
+  it('NFR-08: a manager of another property of the same tenant cannot book or list in Green Meadows (404)', async () => {
+    const booked = await h.req('post', `/properties/${w.alpha.p1}/bookings`, {
+      token: w.alpha.pm2.accessToken,
+      body: probe(w.alpha.p1),
+      headers: { 'Idempotency-Key': '0195f3a0-0000-7000-8000-0000000000dd' },
+    });
+    expect(booked.status).toBe(404);
+    expect((await h.get(`/properties/${w.alpha.p1}/bookings`, w.alpha.pm2.accessToken)).status).toBe(404);
+  });
+
+  it('NFR-08: a beta consumer cannot list alpha bookings through /me (404)', async () => {
+    expect((await h.get('/me/bookings', w.beta.consumer.accessToken, { propertyId: w.alpha.p1 })).status).toBe(404);
+  });
+});
