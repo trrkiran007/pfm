@@ -2,6 +2,7 @@ export * from './common';
 export * from './health';
 export * from './events/envelope';
 export * from './events/payloads';
+export * from './events/bookings';
 export { buildRegistry, generateOpenApiDocument } from './openapi-registry';
 export { z } from './zod';
 export * from './v1/shared';
