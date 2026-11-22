@@ -4,4 +4,6 @@ export const ResidencyEvents = {
   OccupancyChanged: 'residency.occupancy.changed.v1',
   PrimaryContactChanged: 'residency.primary-contact.changed.v1',
   JoinRequestApproved: 'residency.join-request.approved.v1',
+  /** M6: a member with a contact asks identity for a CONSUMER invitation (IAM-04, MEM-05, MEM-07). */
+  MemberInvitationRequested: 'residency.member.invitation-requested.v1',
 } as const;

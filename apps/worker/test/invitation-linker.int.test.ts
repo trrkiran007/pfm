@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildDispatcher } from '../src/composition/build';
 import { startWorkerDb, type WorkerDb } from './support/db';
+import { workerDeps } from './support/deps';
 
 /**
  * ADR-0006 inbox consumer: `identity.invitation.accepted.v1` links the member created from the invitation to the
@@ -64,7 +65,7 @@ function accepted(opts: { tenantId: string; invitationId: string; userId: string
 
 describe('ADR-0006 / IAM-04 residency inbox consumer for identity.invitation.accepted.v1', () => {
   it('ADR-0006: a redelivered envelope links the invited member once (inbox dedupe in the same transaction)', async () => {
-    const dispatcher = buildDispatcher({ pool: db.appPool, kek, ids, clock });
+    const dispatcher = buildDispatcher(workerDeps(db, kek));
     const tenantId = ids.next();
     const propertyId = ids.next();
     const invitationId = ids.next();
@@ -94,7 +95,7 @@ describe('ADR-0006 / IAM-04 residency inbox consumer for identity.invitation.acc
   });
 
   it('ADR-0006: a member the synchronous link already bound to the same user is left unchanged, and the event is recorded', async () => {
-    const dispatcher = buildDispatcher({ pool: db.appPool, kek, ids, clock });
+    const dispatcher = buildDispatcher(workerDeps(db, kek));
     const tenantId = ids.next();
     const propertyId = ids.next();
     const invitationId = ids.next();
@@ -106,7 +107,7 @@ describe('ADR-0006 / IAM-04 residency inbox consumer for identity.invitation.acc
   });
 
   it('M6 / IAM-04: a consumer acceptance that finds no member yet fails (retried, never marked done) and links once the member exists', async () => {
-    const dispatcher = buildDispatcher({ pool: db.appPool, kek, ids, clock });
+    const dispatcher = buildDispatcher(workerDeps(db, kek));
     const tenantId = ids.next();
     const propertyId = ids.next();
     const invitationId = ids.next();
@@ -127,7 +128,7 @@ describe('ADR-0006 / IAM-04 residency inbox consumer for identity.invitation.acc
   });
 
   it('IAM-03: a staff invitation acceptance is not a consumer link and changes nothing', async () => {
-    const dispatcher = buildDispatcher({ pool: db.appPool, kek, ids, clock });
+    const dispatcher = buildDispatcher(workerDeps(db, kek));
     const tenantId = ids.next();
     const propertyId = ids.next();
     const invitationId = ids.next();
@@ -138,7 +139,7 @@ describe('ADR-0006 / IAM-04 residency inbox consumer for identity.invitation.acc
   });
 
   it('ADR-0006: a member already linked to another user makes the event fail (retried, then dead-lettered), not silently pass', async () => {
-    const dispatcher = buildDispatcher({ pool: db.appPool, kek, ids, clock });
+    const dispatcher = buildDispatcher(workerDeps(db, kek));
     const tenantId = ids.next();
     const propertyId = ids.next();
     const invitationId = ids.next();

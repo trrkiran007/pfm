@@ -52,6 +52,15 @@ export interface ResidencyQueries {
   occupantsOfUnit(tenantId: string, propertyId: string, unitId: string): Promise<UnitOccupantFact[]>;
   /** ORG-06 usage: members of all properties of the tenant. */
   countMembers(tenantId: string): Promise<number>;
+  /**
+   * M6 (IAM-04, MEM-05, MEM-07): the contact a member can be invited on, read under the tenant and property. Null
+   * when the member is not visible there, is archived, or has no contact.
+   */
+  invitationTargetOfMember(input: {
+    tenantId: string;
+    propertyId: string;
+    memberId: string;
+  }): Promise<{ mobile: string | null; email: string | null } | null>;
 }
 
 /** Published commands (ADR-0005): idempotent, own transaction, failure reported to the caller. */

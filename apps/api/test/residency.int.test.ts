@@ -9,6 +9,7 @@ import {
   switchTo,
   type World,
 } from './support/world';
+import { drainMemberInvitations } from './support/consumers';
 
 /** I2 residency (MEM-01..09, BR-ACC-02, BR-ACC-04, PRP-06, PRP-07) through the API. */
 type Body = ReturnType<typeof JSON.parse>;
@@ -541,6 +542,8 @@ describe('BR-ACC-02 / MEM-08 consumer self-service', () => {
         .send(csv),
       200,
     );
+    // M6: the import requests the invitation; the worker sends it from the outbox.
+    await drainMemberInvitations(h);
     const accepted = await acceptInviteRaw(h, mobile, { displayName: 'Profile Person' });
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
     const token = await switchTo(h, accepted.body.accessToken as string, {

@@ -37,6 +37,8 @@ import {
   duplicateContact,
   linkInvitedMemberTx,
   memberCreatedEffects,
+  hasContact,
+  memberInvitationRequestedEffects,
   memberUpdatedAudit,
   occupancyEffects,
   subjectOfMember,
@@ -46,7 +48,7 @@ import { invalid, notFound, planLimit, versionConflict } from './errors';
 
 export interface MemberImportOptions {
   readonly dryRun: boolean;
-  /** Send a CONSUMER invitation to each created member with a contact (MEM-05, IAM-04). */
+  /** Request a CONSUMER invitation for each created member with a contact (MEM-05, IAM-04, M6). */
   readonly invite: boolean;
 }
 
@@ -55,8 +57,8 @@ export interface MemberImportOutcome {
   readonly total: number;
   readonly valid: number;
   readonly created: number;
-  readonly invitesSent: number;
-  readonly inviteFailures: number;
+  /** M6: invitations requested by this import. Identity sends them from the outbox, so they arrive after the import. */
+  readonly invitesQueued: number;
   readonly errors: readonly RowIssue[];
 }
 
@@ -228,7 +230,7 @@ export class ResidencyService {
   /**
    * MEM-05: CSV import of members and their occupancies. Dry run validates and writes nothing. Otherwise
    * valid rows load and invalid rows are reported by line; a plan limit breach rejects the whole file.
-   * Invitations are sent after the import commits (identity is another context) and linked back.
+   * Invitations are requested in the same transaction as the members (outbox, M6) and sent by identity's consumer.
    */
   async importMembers(
     actor: Actor,
@@ -251,7 +253,9 @@ export class ResidencyService {
     const unitIds = codes.length ? await this.d.units.unitIdsByCodes(tenantId, propertyId, codes) : {};
     const limit = await this.d.limits.memberLimit(tenantId);
 
-    const plan = await this.read(tenantId, propertyId, actor, async (tx) => ({ index: await tx.members.contactIndex() }));
+    const plan = await this.read(tenantId, propertyId, actor, async (tx) => ({
+      index: await tx.members.contactIndex(),
+    }));
     // M3: the plan limit is tenant-wide, so the count runs tenant-wide (its own read, not the property's).
     const existingCount =
       limit !== null
@@ -306,7 +310,7 @@ export class ResidencyService {
     }
     const finalRows = rowsOk.filter((r) => !errors.some((e) => e.line === r.line));
     const total = parsed.value.rows.length;
-    const base = { dryRun: opts.dryRun, total, valid: finalRows.length, invitesSent: 0, inviteFailures: 0 };
+    const base = { dryRun: opts.dryRun, total, valid: finalRows.length, invitesQueued: 0 };
     const sortedErrors = [...errors].sort((a, b) => a.line - b.line);
 
     if (limit !== null && existingCount + finalRows.length > limit) return err(planLimit(limit));
@@ -324,76 +328,57 @@ export class ResidencyService {
             await tx.members.lockTenantForLimits();
             if ((await tx.members.countForTenant()) + finalRows.length > limit) return err(planLimit(limit));
           }
-        const createdMembers: Member[] = [];
-        for (const r of finalRows) {
-          const unitId = r.unitCode !== null ? (unitIds[r.unitCode.toLowerCase()] ?? null) : null;
-          const memberNo = r.memberNo ?? (prop.hasUnits ? null : await tx.members.nextMemberNo());
-          const member = must(
-            createMember(
-              { id: this.d.ids.next(), tenantId, propertyId },
-              {
-                name: r.name,
-                mobile: r.mobile,
-                email: r.email,
-                preferredLanguage: r.preferredLanguage,
-                memberNo,
-              },
-              { propertyHasUnits: prop.hasUnits },
-            ),
-          );
-          await tx.members.insert(member);
-          await this.memberCreatedEffects(tx, member, actor, meta);
-          if (unitId && r.occupancy) {
-            await tx.occupancies.lockUnit(unitId);
-            const occ = must(
-              createOccupancy(
-                { id: this.d.ids.next(), tenantId, propertyId, unitId },
+          const createdMembers: Member[] = [];
+          for (const r of finalRows) {
+            const unitId = r.unitCode !== null ? (unitIds[r.unitCode.toLowerCase()] ?? null) : null;
+            const memberNo = r.memberNo ?? (prop.hasUnits ? null : await tx.members.nextMemberNo());
+            const member = must(
+              createMember(
+                { id: this.d.ids.next(), tenantId, propertyId },
                 {
-                  memberId: member.id,
-                  type: r.occupancy.type,
-                  startDate: r.occupancy.startDate,
-                  endDate: r.occupancy.endDate,
-                  isPrimary: r.occupancy.isPrimary,
+                  name: r.name,
+                  mobile: r.mobile,
+                  email: r.email,
+                  preferredLanguage: r.preferredLanguage,
+                  memberNo,
                 },
+                { propertyHasUnits: prop.hasUnits },
               ),
             );
-            const current = await tx.occupancies.forUnit(unitId);
-            must(assertSinglePrimaryPerUnit([...current, occ]));
-            await tx.occupancies.insert(occ);
-            await this.occupancyEffects(tx, occ, 'created', actor, meta);
+            await tx.members.insert(member);
+            await this.memberCreatedEffects(tx, member, actor, meta);
+            if (opts.invite && hasContact(member))
+              await memberInvitationRequestedEffects(tx, member, auditBy(actor, meta));
+            if (unitId && r.occupancy) {
+              await tx.occupancies.lockUnit(unitId);
+              const occ = must(
+                createOccupancy(
+                  { id: this.d.ids.next(), tenantId, propertyId, unitId },
+                  {
+                    memberId: member.id,
+                    type: r.occupancy.type,
+                    startDate: r.occupancy.startDate,
+                    endDate: r.occupancy.endDate,
+                    isPrimary: r.occupancy.isPrimary,
+                  },
+                ),
+              );
+              const current = await tx.occupancies.forUnit(unitId);
+              must(assertSinglePrimaryPerUnit([...current, occ]));
+              await tx.occupancies.insert(occ);
+              await this.occupancyEffects(tx, occ, 'created', actor, meta);
+            }
+            createdMembers.push(member);
           }
-          createdMembers.push(member);
-        }
-        return ok(createdMembers);
+          return ok(createdMembers);
         },
         limit !== null,
       ),
     );
     if (!created.ok) return created;
 
-    let invitesSent = 0;
-    let inviteFailures = 0;
-    if (opts.invite) {
-      for (const m of created.value) {
-        const target = m.mobile !== null ? { mobile: m.mobile, email: null } : { mobile: null, email: m.email };
-        const sent = await this.d.consumers.inviteConsumer({
-          tenantId,
-          propertyId,
-          ...target,
-          invitedByUserId: actor.userId,
-          requestId: meta.requestId,
-        });
-        if (sent.ok) {
-          invitesSent++;
-          await this.write(tenantId, propertyId, actor, (tx) =>
-            tx.members.setInvitation(m.id, sent.value.invitationId).then(() => ok(true)),
-          );
-        } else {
-          inviteFailures++;
-        }
-      }
-    }
-    return ok({ ...base, created: created.value.length, invitesSent, inviteFailures, errors: sortedErrors });
+    const invitesQueued = opts.invite ? created.value.filter(hasContact).length : 0;
+    return ok({ ...base, created: created.value.length, invitesQueued, errors: sortedErrors });
   }
 
   // ---------------- Occupancy (MEM-02, MEM-03, MEM-06) ----------------

@@ -106,7 +106,12 @@ export interface RoleAssignmentRepository {
 }
 
 export interface InvitationRepository {
-  insert(inv: Invitation, tokenHash: string): Promise<void>;
+  /** M6: `sourceEventId` is the residency request this invitation answers (unique when set). */
+  insert(inv: Invitation, tokenHash: string, sourceEventId?: string): Promise<void>;
+  /** M6: the invitation created for a request event, with its send marker (null until delivered). */
+  findBySourceEvent(eventId: string): Promise<{ invitation: Invitation; sentAt: Date | null } | null>;
+  /** M6: records the delivery; a retry sends only invitations without this marker. */
+  markSent(id: string, at: Date): Promise<void>;
   get(id: string): Promise<Invitation | null>;
   /** Global hash lookup → tenant (ADR-0004 narrow lookup for an unauthenticated entry point). */
   resolveToken(tokenHash: string): Promise<{ invitationId: string; tenantId: string } | null>;

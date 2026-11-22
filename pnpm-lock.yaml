@@ -187,6 +187,9 @@ importers:
       '@propsquare/application-residency':
         specifier: workspace:*
         version: link:../../packages/application/residency
+      '@propsquare/application-tenancy':
+        specifier: workspace:*
+        version: link:../../packages/application/tenancy
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
@@ -199,6 +202,9 @@ importers:
       '@propsquare/infrastructure-residency':
         specifier: workspace:*
         version: link:../../packages/infrastructure/residency
+      '@propsquare/infrastructure-tenancy':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/tenancy
       '@propsquare/platform':
         specifier: workspace:*
         version: link:../../packages/infrastructure/platform

@@ -383,7 +383,7 @@ const toInvitation = (r: typeof s.invitation.$inferSelect): Invitation => ({
 
 export class DrizzleInvitationRepository implements InvitationRepository {
   constructor(private readonly db: Db) {}
-  async insert(inv: Invitation, tokenHash: string) {
+  async insert(inv: Invitation, tokenHash: string, sourceEventId?: string) {
     await this.db.insert(s.invitation).values({
       id: inv.id,
       tenantId: inv.tenantId,
@@ -395,8 +395,16 @@ export class DrizzleInvitationRepository implements InvitationRepository {
       expiresAt: inv.expiresAt,
       invitedBy: inv.invitedBy,
       version: inv.version,
+      sourceEventId: sourceEventId ?? null,
     });
     await this.db.insert(s.invitationToken).values({ tokenHash, invitationId: inv.id, tenantId: inv.tenantId });
+  }
+  async findBySourceEvent(eventId: string) {
+    const [r] = await this.db.select().from(s.invitation).where(eq(s.invitation.sourceEventId, eventId));
+    return r ? { invitation: toInvitation(r), sentAt: r.sentAt } : null;
+  }
+  async markSent(id: string, at: Date) {
+    await this.db.update(s.invitation).set({ sentAt: at }).where(eq(s.invitation.id, id));
   }
   async get(id: string) {
     const [r] = await this.db.select().from(s.invitation).where(eq(s.invitation.id, id));

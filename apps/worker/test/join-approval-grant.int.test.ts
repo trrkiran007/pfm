@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildDispatcher } from '../src/composition/build';
 import { startWorkerDb, type WorkerDb } from './support/db';
+import { workerDeps } from './support/deps';
 
 /**
  * B1 / IAM-04 (ADR-0006): a join approval grants CONSUMER through the outbox. The identity consumer is idempotent
@@ -38,10 +39,10 @@ function approved(opts: { tenantId: string; propertyId: string; userId: string; 
 /** A global identity user (identity.user has no tenant): the grant's foreign key target. */
 async function user(): Promise<string> {
   const id = ids.next();
-  await db.superPool.query(
-    `INSERT INTO identity."user" (id, email, status) VALUES ($1, $2, 'active')`,
-    [id, `grant.${id}@example.test`],
-  );
+  await db.superPool.query(`INSERT INTO identity."user" (id, email, status) VALUES ($1, $2, 'active')`, [
+    id,
+    `grant.${id}@example.test`,
+  ]);
   return id;
 }
 
@@ -56,7 +57,7 @@ async function consumerGrants(tenantId: string, userId: string, propertyId: stri
 
 describe('B1 / IAM-04: join approval grants CONSUMER through the outbox, idempotently', () => {
   it('B1 / IAM-04: a redelivered residency.join-request.approved event grants CONSUMER once and is recorded once', async () => {
-    const dispatcher = buildDispatcher({ pool: db.appPool, kek, ids, clock });
+    const dispatcher = buildDispatcher(workerDeps(db, kek));
     const tenantId = ids.next();
     const propertyId = ids.next();
     const userId = await user();
@@ -76,7 +77,7 @@ describe('B1 / IAM-04: join approval grants CONSUMER through the outbox, idempot
   });
 
   it('B1 / IAM-04: a different approval event for a user who already holds CONSUMER in the property adds no second grant', async () => {
-    const dispatcher = buildDispatcher({ pool: db.appPool, kek, ids, clock });
+    const dispatcher = buildDispatcher(workerDeps(db, kek));
     const tenantId = ids.next();
     const propertyId = ids.next();
     const userId = await user();

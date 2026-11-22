@@ -1028,7 +1028,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'importMembers',
     summary: 'Import members and occupancies from CSV (dry run or load)',
     description:
-      'MEM-05. Request body is `text/csv` (up to 2 MB). `dryRun=true` validates every row and writes nothing. Otherwise valid rows load and invalid rows are reported by line. `invite=true` sends consumer invitations after the load. Plan limits apply to the file as a whole (ORG-06).',
+      'MEM-05. Request body is `text/csv` (up to 2 MB). `dryRun=true` validates every row and writes nothing. Otherwise valid rows load and invalid rows are reported by line. `invite=true` requests a consumer invitation for each created member; the invitations are sent by the worker after the load (M6). Plan limits apply to the file as a whole (ORG-06).',
     requirements: ['MEM-05', 'ORG-06', 'IAM-04'],
     params: G.RegistryParams,
     query: RS.ImportMembersQuery,

@@ -3,6 +3,7 @@ export * from './events';
 export * from './residency-service';
 export * from './registration-service';
 export * from './invitation-linker';
+export * from './invitation-correlator';
 export * from './queries';
 export * from './public';
 export * from './dates';

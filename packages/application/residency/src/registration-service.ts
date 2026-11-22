@@ -45,7 +45,13 @@ import {
 } from '@propsquare/shared-kernel';
 import { consumerAccess, readIn, staffAccess, writeIn } from './context';
 import { residencyToday } from './dates';
-import { memberCreatedEffects, occupancyEffects, subjectOfMember, type AuditBy } from './effects';
+import {
+  memberCreatedEffects,
+  memberInvitationRequestedEffects,
+  occupancyEffects,
+  subjectOfMember,
+  type AuditBy,
+} from './effects';
 import { conflict, featureDisabled, invalid, notFound, planLimit, rateLimited, versionConflict } from './errors';
 import { ResidencyEvents } from './events';
 import type { FamilyInvitationFilter, JoinRequestFilter, ResidencyDeps, ResidencyTx, R } from './ports';
@@ -289,61 +295,68 @@ export class RegistrationService {
     }
 
     return abortable(() =>
-      writeIn(this.d, tenantId, propertyId, actor, async (tx) => {
-        const current = await tx.joinRequests.getForUpdate(requestId);
-        if (!current) return err(notFound());
-        const decision = approveJoinRequest(current);
-        if (!decision.ok) return decision;
-        if (current.version !== input.version) return err(versionConflict());
-        const by = auditBy(actor, meta);
-        const member = await this.addMember(
-          tx,
-          {
+      writeIn(
+        this.d,
+        tenantId,
+        propertyId,
+        actor,
+        async (tx) => {
+          const current = await tx.joinRequests.getForUpdate(requestId);
+          if (!current) return err(notFound());
+          const decision = approveJoinRequest(current);
+          if (!decision.ok) return decision;
+          if (current.version !== input.version) return err(versionConflict());
+          const by = auditBy(actor, meta);
+          const member = await this.addMember(
+            tx,
+            {
+              tenantId,
+              propertyId,
+              hasUnits: prop.hasUnits,
+              limit,
+              name: current.name,
+              mobile: current.mobile,
+              email: current.email,
+            },
+            by,
+            { userId: current.userId },
+          );
+          if (!member.ok) return member;
+          let occupancyId: string | null = null;
+          if (unitId !== null) {
+            const occupancy = await this.addOccupancy(
+              tx,
+              { tenantId, propertyId, unitId },
+              { memberId: member.value.id, type: input.occupancyType, startDate, isPrimary: null },
+              by,
+            );
+            if (!occupancy.ok) return occupancy;
+            occupancyId = occupancy.value.id;
+          }
+          const saved = decision.value;
+          if (!(await tx.joinRequests.update(saved, current.version))) return err(versionConflict());
+          await tx.audit.record({
+            ...by,
+            action: 'residency.join-request.approved',
+            entityType: 'join_request',
+            entityId: requestId,
             tenantId,
             propertyId,
-            hasUnits: prop.hasUnits,
-            limit,
-            name: current.name,
-            mobile: current.mobile,
-            email: current.email,
-          },
-          by,
-          { userId: current.userId },
-        );
-        if (!member.ok) return member;
-        let occupancyId: string | null = null;
-        if (unitId !== null) {
-          const occupancy = await this.addOccupancy(
-            tx,
-            { tenantId, propertyId, unitId },
-            { memberId: member.value.id, type: input.occupancyType, startDate, isPrimary: null },
-            by,
-          );
-          if (!occupancy.ok) return occupancy;
-          occupancyId = occupancy.value.id;
-        }
-        const saved = decision.value;
-        if (!(await tx.joinRequests.update(saved, current.version))) return err(versionConflict());
-        await tx.audit.record({
-          ...by,
-          action: 'residency.join-request.approved',
-          entityType: 'join_request',
-          entityId: requestId,
-          tenantId,
-          propertyId,
-          before: { status: 'pending' },
-          after: { status: 'approved', memberId: member.value.id, unitId },
-        });
-        // B1: the CONSUMER grant is an identity inbox consumer of this event (ADR-0006), not a synchronous call.
-        await tx.outbox.append({
-          type: ResidencyEvents.JoinRequestApproved,
-          tenantId,
-          propertyId,
-          aggregateId: requestId,
-          payload: { memberId: member.value.id, unitId, userId: current.userId, approvedByUserId: actor.userId },
-        });
-        return ok({ joinRequest: saved, memberId: member.value.id, occupancyId });
-      }, limit !== null),
+            before: { status: 'pending' },
+            after: { status: 'approved', memberId: member.value.id, unitId },
+          });
+          // B1: the CONSUMER grant is an identity inbox consumer of this event (ADR-0006), not a synchronous call.
+          await tx.outbox.append({
+            type: ResidencyEvents.JoinRequestApproved,
+            tenantId,
+            propertyId,
+            aggregateId: requestId,
+            payload: { memberId: member.value.id, unitId, userId: current.userId, approvedByUserId: actor.userId },
+          });
+          return ok({ joinRequest: saved, memberId: member.value.id, occupancyId });
+        },
+        limit !== null,
+      ),
     );
   }
 
@@ -449,29 +462,33 @@ export class RegistrationService {
     if (!built.ok) return built;
 
     const created = await abortable<FamilyApprovalResult>(() =>
-      writeIn<FamilyApprovalResult>(this.d, tenantId, propertyId, actor, async (tx) => {
-        // m5: serialised per unit; at most `familyInvitesPerUnitPerDay` invitations on the unit in 24 hours.
-        await tx.occupancies.lockUnit(unitId);
-        const since = new Date(this.d.clock.now().getTime() - DAY_MS);
-        if ((await tx.familyInvitations.countSinceForUnit(unitId, since)) >= this.d.policy.familyInvitesPerUnitPerDay)
-          return err(rateLimited());
-        await tx.familyInvitations.insert(built.value);
-        const by = auditBy(actor, meta);
-        await this.familyAudit(tx, built.value, 'residency.family-invitation.created', by);
-        if (built.value.status !== 'approved')
-          return ok<FamilyApprovalResult>({ invitation: built.value, memberId: null, occupancyId: null });
-        const made = await this.materialiseFamily(tx, built.value, by);
-        if (!made.ok) return made;
-        return ok<FamilyApprovalResult>({
-          invitation: built.value,
-          memberId: made.value.memberId,
-          occupancyId: made.value.occupancyId,
-        });
-      }, limit !== null),
+      writeIn<FamilyApprovalResult>(
+        this.d,
+        tenantId,
+        propertyId,
+        actor,
+        async (tx) => {
+          // m5: serialised per unit; at most `familyInvitesPerUnitPerDay` invitations on the unit in 24 hours.
+          await tx.occupancies.lockUnit(unitId);
+          const since = new Date(this.d.clock.now().getTime() - DAY_MS);
+          if ((await tx.familyInvitations.countSinceForUnit(unitId, since)) >= this.d.policy.familyInvitesPerUnitPerDay)
+            return err(rateLimited());
+          await tx.familyInvitations.insert(built.value);
+          const by = auditBy(actor, meta);
+          await this.familyAudit(tx, built.value, 'residency.family-invitation.created', by);
+          if (built.value.status !== 'approved')
+            return ok<FamilyApprovalResult>({ invitation: built.value, memberId: null, occupancyId: null });
+          const made = await this.materialiseFamily(tx, built.value, by);
+          if (!made.ok) return made;
+          return ok<FamilyApprovalResult>({
+            invitation: built.value,
+            memberId: made.value.memberId,
+            occupancyId: made.value.occupancyId,
+          });
+        },
+        limit !== null,
+      ),
     );
-    if (!created.ok) return created;
-    if (created.value.invitation.status === 'approved')
-      await this.sendFamilyInvitation(created.value.invitation, actor, meta, created.value.memberId);
     return created;
   }
 
@@ -504,22 +521,27 @@ export class RegistrationService {
       return this.notFoundAudited(actor, 'member:create', t.value, propertyId, 'family_invitation', invitationId, meta);
     const limit = await this.d.limits.memberLimit(t.value);
     const result = await abortable(() =>
-      writeIn(this.d, t.value, propertyId, actor, async (tx) => {
-        const current = await tx.familyInvitations.getForUpdate(invitationId);
-        if (!current) return err(notFound());
-        const decision = approveFamilyInvitation(current);
-        if (!decision.ok) return decision;
-        if (current.version !== expectedVersion) return err(versionConflict());
-        const by = auditBy(actor, meta);
-        const made = await this.materialiseFamily(tx, decision.value, by);
-        if (!made.ok) return made;
-        if (!(await tx.familyInvitations.update(decision.value, current.version))) return err(versionConflict());
-        await this.familyAudit(tx, decision.value, 'residency.family-invitation.approved', by);
-        return ok({ invitation: decision.value, memberId: made.value.memberId, occupancyId: made.value.occupancyId });
-      }, limit !== null),
+      writeIn(
+        this.d,
+        t.value,
+        propertyId,
+        actor,
+        async (tx) => {
+          const current = await tx.familyInvitations.getForUpdate(invitationId);
+          if (!current) return err(notFound());
+          const decision = approveFamilyInvitation(current);
+          if (!decision.ok) return decision;
+          if (current.version !== expectedVersion) return err(versionConflict());
+          const by = auditBy(actor, meta);
+          const made = await this.materialiseFamily(tx, decision.value, by);
+          if (!made.ok) return made;
+          if (!(await tx.familyInvitations.update(decision.value, current.version))) return err(versionConflict());
+          await this.familyAudit(tx, decision.value, 'residency.family-invitation.approved', by);
+          return ok({ invitation: decision.value, memberId: made.value.memberId, occupancyId: made.value.occupancyId });
+        },
+        limit !== null,
+      ),
     );
-    if (!result.ok) return result;
-    await this.sendFamilyInvitation(result.value.invitation, actor, meta, result.value.memberId);
     return result;
   }
 
@@ -745,6 +767,7 @@ export class RegistrationService {
       null,
     );
     if (!member.ok) return member;
+    await memberInvitationRequestedEffects(tx, member.value, by);
     const occupancy = await this.addOccupancy(
       tx,
       { tenantId: f.tenantId, propertyId: f.propertyId, unitId: f.unitId },
@@ -776,30 +799,5 @@ export class RegistrationService {
         fields: ['inviteeName', 'inviteeMobile', 'inviteeEmail'],
       },
     });
-  }
-
-  /**
-   * Sends the CONSUMER invitation once the family member exists, after the commit (identity is another context;
-   * a failure is tolerated, ADR-0005). The member is linked to the invitation so that acceptance links it.
-   */
-  private async sendFamilyInvitation(
-    f: FamilyInvitation,
-    actor: Actor,
-    meta: RequestMeta,
-    memberId: string | null,
-  ): Promise<void> {
-    const target =
-      f.inviteeMobile !== null ? { mobile: f.inviteeMobile, email: null } : { mobile: null, email: f.inviteeEmail };
-    const sent = await this.d.consumers.inviteConsumer({
-      tenantId: f.tenantId,
-      propertyId: f.propertyId,
-      ...target,
-      invitedByUserId: actor.userId,
-      requestId: meta.requestId,
-    });
-    if (!sent.ok || memberId === null) return;
-    await writeIn(this.d, f.tenantId, f.propertyId, actor, (tx) =>
-      tx.members.setInvitation(memberId, sent.value.invitationId).then(() => ok(true)),
-    );
   }
 }

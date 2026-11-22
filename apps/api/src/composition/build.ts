@@ -220,7 +220,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       unitRefs: async (t, p, ids2) =>
         (await registryQueries.getUnitFacts(t, p, ids2)).map((u) => ({ id: u.id, code: u.code })),
     },
-    consumers: { inviteConsumer: (i) => access.inviteConsumer(i) },
     subjects: { forContact: (c) => identityQueries.personSubjectId(c) },
     joinMisses: opts.rateLimiter ?? new InMemoryRateLimiter(),
     policy: {

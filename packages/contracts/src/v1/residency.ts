@@ -118,7 +118,10 @@ export const PrimaryContactBody = z
 
 export const ImportMembersQuery = z.object({
   dryRun: z.enum(['true', 'false']).default('false'),
-  invite: z.enum(['true', 'false']).default('false').openapi({ description: 'MEM-05: send consumer invitations.' }),
+  invite: z
+    .enum(['true', 'false'])
+    .default('false')
+    .openapi({ description: 'MEM-05: request consumer invitations (sent by the worker).' }),
 });
 
 export const MemberImportResultSchema = z
@@ -127,8 +130,8 @@ export const MemberImportResultSchema = z
     total: z.number().int(),
     valid: z.number().int(),
     created: z.number().int(),
-    invitesSent: z.number().int(),
-    inviteFailures: z.number().int(),
+    /** M6: invitations requested by this import; identity sends them after the import (MEM-05). */
+    invitesQueued: z.number().int(),
     errors: z.array(z.object({ line: z.number().int(), field: z.string().optional(), message: z.string() })),
   })
   .openapi('MemberImportResult', { description: 'Row-level report: `line` is the physical line of the CSV file.' });

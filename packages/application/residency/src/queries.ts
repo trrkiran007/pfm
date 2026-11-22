@@ -3,6 +3,7 @@ import type { Clock } from '@propsquare/shared-kernel';
 import type { ResidencyUnitOfWork } from './ports';
 import type { MemberFact, PrimaryOccupantFact, ResidencyQueries, UnitOccupantFact } from './public';
 import { residencyToday } from './dates';
+import { hasContact } from './effects';
 
 /** Implementation of the published queries: each call runs in its own transaction (ADR-0005). */
 export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): ResidencyQueries {
@@ -72,6 +73,14 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
 
     async countMembers(tenantId) {
       return uow.run({ tenantId, propertyId: null, tenantWide: true }, (tx) => tx.members.countForTenant());
+    },
+
+    async invitationTargetOfMember({ tenantId, propertyId, memberId }) {
+      return uow.run({ tenantId, propertyId }, async (tx) => {
+        const m = await tx.members.get(memberId);
+        if (!m || m.propertyId !== propertyId || m.status === 'archived' || !hasContact(m)) return null;
+        return { mobile: m.mobile, email: m.email };
+      });
     },
   };
 }

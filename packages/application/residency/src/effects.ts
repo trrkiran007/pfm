@@ -52,6 +52,23 @@ export async function memberCreatedEffects(
   });
 }
 
+/** A member with a mobile or an email can receive an invitation (M6, MEM-05). */
+export const hasContact = (m: Pick<Member, 'mobile' | 'email'>): boolean => m.mobile !== null || m.email !== null;
+
+/**
+ * M6: the intent to invite a member as a CONSUMER, written with the member (ADR-0006). Identity creates and sends the
+ * invitation from this event; the event carries no contact, which identity reads through residency's query.
+ */
+export async function memberInvitationRequestedEffects(tx: ResidencyTx, member: Member, by: AuditBy): Promise<void> {
+  await tx.outbox.append({
+    type: ResidencyEvents.MemberInvitationRequested,
+    tenantId: member.tenantId,
+    propertyId: member.propertyId,
+    aggregateId: member.id,
+    payload: { memberId: member.id, invitedByUserId: by.actorUserId ?? null, requestId: by.meta.requestId },
+  });
+}
+
 /** Audit of a member profile change; the changed contact fields are protected PII. */
 export async function memberUpdatedAudit(
   tx: ResidencyTx,

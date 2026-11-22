@@ -62,18 +62,6 @@ export interface RandomBytes {
   bytes(n: number): Uint8Array;
 }
 
-/** Identity published command used to invite a consumer (IAM-04, MEM-05 invite option). */
-export interface ConsumerInviter {
-  inviteConsumer(input: {
-    tenantId: string;
-    propertyId: string;
-    email: string | null;
-    mobile: string | null;
-    invitedByUserId: string;
-    requestId: string;
-  }): Promise<Result<{ invitationId: string }, DomainError>>;
-}
-
 export interface JoinCodeRepository {
   /** The property's join code in any status, or null when none has been issued. */
   forProperty(): Promise<JoinCode | null>;
@@ -154,7 +142,8 @@ export interface MemberRepository {
   insert(m: Member): Promise<void>;
   /** Optimistic update; false when the version is stale. */
   update(m: Member, expectedVersion: number): Promise<boolean>;
-  setInvitation(memberId: string, invitationId: string): Promise<void>;
+  /** M6: links the member to the invitation it was created for, only when no invitation is linked yet. */
+  setInvitation(memberId: string, invitationId: string): Promise<boolean>;
 }
 
 export interface OccupancyWithMember {
@@ -244,7 +233,6 @@ export interface ResidencyDeps {
   readonly properties: PropertyDirectory;
   readonly modules: ModuleReader;
   readonly units: UnitDirectory;
-  readonly consumers: ConsumerInviter;
   readonly subjects: PersonSubjects;
   readonly flags: FeatureFlagReader;
   readonly random: RandomBytes;

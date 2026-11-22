@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { acceptInviteRaw, buildWorld, createProperty, lastCode, login, switchTo, type World } from './support/world';
+import { drainMemberInvitations } from './support/consumers';
 
 /**
  * E2E-01 (I2 residency), in full: a tenant admin creates a Residential property, imports 200 units and
@@ -93,11 +94,16 @@ describe('E2E-01 residency journey (tenant admin → CSV → invitation → OTP 
     expect(count.rows[0].n).toBe(0);
   });
 
-  it('loads the valid rows and invites every created resident by mobile (MEM-05, IAM-04)', async () => {
+  it('M6 / MEM-05: loads the valid rows and requests an invitation for each created resident; the worker sends them and links the members', async () => {
+    const sentBefore = h.invites.sent.length;
     const res = await csvPost(`/properties/${propertyId}/members/import?invite=true`, adminToken, membersCsv());
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body).toMatchObject({ dryRun: false, total: 250, created: 247, invitesSent: 247, inviteFailures: 0 });
+    expect(res.body).toMatchObject({ dryRun: false, total: 250, created: 247, invitesQueued: 247 });
     expect(res.body.errors).toHaveLength(3);
+    // The import commits the requests only: identity sends them from the outbox (M6).
+    expect(h.invites.sent.length).toBe(sentBefore);
+    expect(await drainMemberInvitations(h)).toBe(247);
+    expect(h.invites.sent.length).toBe(sentBefore + 247);
     const count = await h.db.superPool.query(
       `SELECT count(*)::int AS n FROM residency.member WHERE property_id = $1 AND invitation_id IS NOT NULL`,
       [propertyId],
@@ -105,7 +111,7 @@ describe('E2E-01 residency journey (tenant admin → CSV → invitation → OTP 
     expect(count.rows[0].n).toBe(247);
   });
 
-  it('an invited resident accepts the invitation by OTP and sees their flat under /me/units', async () => {
+  it('M6 / E2E-01: an invited resident, invited through the outbox, accepts by OTP and sees their flat under /me/units', async () => {
     const mobile = ownerMobile(10);
     const accepted = await acceptInviteRaw(h, mobile, { displayName: 'Owner 10' });
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);

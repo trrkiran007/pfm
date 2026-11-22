@@ -227,8 +227,13 @@ export class DrizzleMemberRepository implements MemberRepository {
     return rows.length === 1;
   }
 
-  async setInvitation(memberId: string, invitationId: string): Promise<void> {
-    await this.db.update(s.member).set({ invitationId, updatedAt: new Date() }).where(eq(s.member.id, memberId));
+  async setInvitation(memberId: string, invitationId: string): Promise<boolean> {
+    const res = await this.db
+      .update(s.member)
+      .set({ invitationId, updatedAt: new Date() })
+      .where(and(eq(s.member.id, memberId), isNull(s.member.invitationId)))
+      .returning({ id: s.member.id });
+    return res.length === 1;
   }
 }
 

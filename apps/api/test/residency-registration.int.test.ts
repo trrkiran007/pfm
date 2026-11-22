@@ -12,7 +12,7 @@ import {
   type Persona,
   type World,
 } from './support/world';
-import { drainJoinApprovals } from './support/consumers';
+import { drainJoinApprovals, drainMemberInvitations } from './support/consumers';
 
 /** CONSUMER grants of a user in one property (identity.role_assignment, active). */
 async function countGrants(userId: string, propertyId: string): Promise<number> {
@@ -650,6 +650,9 @@ describe('MEM-07 family invitations (flag mem.family_invites)', () => {
       [mobile],
     );
     expect(occ.rows).toEqual([{ type: 'family', is_primary: false, unit_id: unitId }]);
+    // M6: the approval only requests the invitation; the worker sends it from the outbox.
+    expect(h.invites.sent.filter((x) => x.to.value === mobile)).toHaveLength(0);
+    await drainMemberInvitations(h);
     const sent = h.invites.sent.filter((x) => x.to.value === mobile);
     expect(sent).toHaveLength(1);
     const again = await h.post(`/properties/${propertyId}/family-invitations/${created.body.id}/approve`, st.pm, {
@@ -666,6 +669,7 @@ describe('MEM-07 family invitations (flag mem.family_invites)', () => {
     await h.post(`/properties/${propertyId}/family-invitations/${created.body.id}/approve`, st.pm, {
       version: 1,
     });
+    await drainMemberInvitations(h);
     const accepted = await acceptInviteRaw(h, mobile, { displayName: 'Ira Rao', password: null });
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
     const token = await switchTo(h, accepted.body.accessToken as string, { tenantId: w.alpha.tenantId, propertyId });
@@ -686,6 +690,7 @@ describe('MEM-07 family invitations (flag mem.family_invites)', () => {
     const res = await h.post(`/me/units/${unitId}/family-invitations`, owner.token, { name: 'Auto Rao', mobile });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body.status).toBe('approved');
+    await drainMemberInvitations(h);
     const member = await h.db.superPool.query(`SELECT id, invitation_id FROM residency.member WHERE mobile = $1`, [
       mobile,
     ]);
@@ -721,6 +726,7 @@ describe('MEM-07 family invitations (flag mem.family_invites)', () => {
     const mobile = newMobile();
     const family = await h.post(`/me/units/${unitId}/family-invitations`, owner.token, { name: 'Family One', mobile });
     expect(family.status).toBe(201);
+    await drainMemberInvitations(h);
     const accepted = await acceptInviteRaw(h, mobile, { displayName: 'Family One', password: null });
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
     const familyToken = await switchTo(h, accepted.body.accessToken as string, {

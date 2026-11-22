@@ -1,12 +1,25 @@
-// Composition root of the worker: the only place where the residency consumer is bound to its adapters (CLAUDE.md §4).
-import { JoinApprovalGrant } from '@propsquare/application-identity';
-import { InvitationLinker } from '@propsquare/application-residency';
-import { PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
+// Composition root of the worker: the only place where the residency and identity consumers are bound to their adapters (CLAUDE.md §4).
+import {
+  MemberInvitationRequest,
+  JoinApprovalGrant,
+  type InvitationSender,
+  type TenancyLookup,
+} from '@propsquare/application-identity';
+import {
+  InvitationLinker,
+  MemberInvitationCorrelator,
+  createResidencyQueries,
+} from '@propsquare/application-residency';
+import { createTenancyQueries } from '@propsquare/application-tenancy';
+import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
+import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { EventDispatcher } from '../dispatcher';
 import { JoinApprovalGrantHandler } from '../identity/join-approval-grant.handler';
+import { MemberInvitationRequestHandler } from '../identity/member-invitation-request.handler';
+import { InvitationCreatedCorrelationHandler } from '../residency/invitation-created.handler';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
 export interface WorkerDeps {
@@ -16,15 +29,54 @@ export interface WorkerDeps {
   readonly kek: Buffer;
   readonly ids: IdGenerator;
   readonly clock: Clock;
+  /**
+   * Pepper of the invitation token derivation (M6). It must be identical on every worker and API instance, since
+   * the token of a retried request is derived again and must hash to the stored value (AUTH_OTP_PEPPER).
+   */
+  readonly pepper: string;
+  /** Delivery of invitation tokens. Production binds the messaging adapter. */
+  readonly invitationSender: InvitationSender;
+  /** Tenancy facts for invitations. Omitted in production (read from the tenancy context); tests may fake the port. */
+  readonly tenancy?: TenancyLookup;
 }
 
 /** Every event consumer of the worker, registered once. */
 export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   const residencyUow = new PgResidencyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
+  const residencyQueries = createResidencyQueries(residencyUow, deps.clock);
   const linker = new InvitationLinker({ uow: residencyUow });
+  const correlator = new MemberInvitationCorrelator({ uow: residencyUow });
   const identityUow = new PgIdentityUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
   const grant = new JoinApprovalGrant({ uow: identityUow, ids: deps.ids, clock: deps.clock });
+  const tenancy = deps.tenancy ?? tenancyLookupOf(deps);
+  const invitations = new MemberInvitationRequest({
+    uow: identityUow,
+    ids: deps.ids,
+    clock: deps.clock,
+    hasher: new HmacSecretHasher(deps.pepper),
+    sender: deps.invitationSender,
+    tenancy,
+    targets: { invitationTargetOfMember: (input) => residencyQueries.invitationTargetOfMember(input) },
+  });
   return new EventDispatcher()
     .register(new InvitationAcceptedLinkHandler(linker))
-    .register(new JoinApprovalGrantHandler(grant));
+    .register(new JoinApprovalGrantHandler(grant))
+    .register(new MemberInvitationRequestHandler(invitations))
+    .register(new InvitationCreatedCorrelationHandler(correlator));
+}
+
+/** The identity port bound to the tenancy context's published queries (ADR-0005). */
+function tenancyLookupOf(deps: WorkerDeps): TenancyLookup {
+  const queries = createTenancyQueries(
+    new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+  );
+  return {
+    staffUserLimit: async (t) => (await queries.getPlanLimits(t))?.staffUsers ?? null,
+    tenantSettings: (t) => queries.getTenantSettings(t),
+    tenantName: async (t) => (await queries.getTenantBrief(t))?.legalName ?? null,
+    existingPropertyIds: async (t, ids) =>
+      ids.length ? (await queries.getProperties(t, ids)).filter((p) => p.status === 'active').map((p) => p.id) : [],
+    properties: (t, ids) => queries.getProperties(t, ids),
+    flagEnabled: async (t, key) => (await queries.getFlags(t))[key as never] === true,
+  };
 }

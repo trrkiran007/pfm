@@ -14,12 +14,20 @@ import {
   UuidV7Generator,
 } from '@propsquare/platform';
 import { parseKek } from '@propsquare/infrastructure-audit';
+import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import { Worker } from 'bullmq';
 import { buildDispatcher } from './composition/build';
 import { assertOutboxCoverage } from './dispatcher';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
+/** M6: the invitation token pepper, shared with the API (AUTH_OTP_PEPPER); the dev default is local only. */
+const DEV_PEPPER = 'dev-only-pepper-not-a-secret';
+function pepperOf(configured: string | undefined, nodeEnv: string): string {
+  if (configured) return configured;
+  if (nodeEnv === 'development' || nodeEnv === 'test') return DEV_PEPPER;
+  throw new Error('AUTH_OTP_PEPPER must be configured outside development/test');
+}
 function auditKek(configured: string | undefined, nodeEnv: string): Buffer {
   if (configured) return parseKek(configured);
   if (nodeEnv === 'development' || nodeEnv === 'test') return DEV_KEK;
@@ -50,11 +58,19 @@ async function main(): Promise<void> {
     max: env.DATABASE_POOL_MAX,
     applicationName: 'propsquare-worker',
   });
+  const dev = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
+  // The delivery adapter for invitations is not configured yet (LG-03, as in the API): the fake logs and drops.
+  const invitationSender = new FakeInvitationSender((m) => {
+    if (dev) logger.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
+    else logger.warn({ role: m.role }, 'Invitation delivery adapter not configured');
+  });
   const dispatcher = buildDispatcher({
     pool: appPool,
     kek: auditKek(env.AUDIT_KEK, env.NODE_ENV),
     ids: new UuidV7Generator(),
     clock: new SystemClock(),
+    pepper: pepperOf(env.AUTH_OTP_PEPPER, env.NODE_ENV),
+    invitationSender,
   });
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);

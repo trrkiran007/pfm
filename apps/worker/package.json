@@ -13,10 +13,12 @@
   "dependencies": {
     "@propsquare/application-identity": "workspace:*",
     "@propsquare/application-residency": "workspace:*",
+    "@propsquare/application-tenancy": "workspace:*",
     "@propsquare/contracts": "workspace:*",
     "@propsquare/infrastructure-audit": "workspace:*",
     "@propsquare/infrastructure-identity": "workspace:*",
     "@propsquare/infrastructure-residency": "workspace:*",
+    "@propsquare/infrastructure-tenancy": "workspace:*",
     "@propsquare/platform": "workspace:*",
     "@propsquare/shared-kernel": "workspace:*",
     "bullmq": "^5.53.0"

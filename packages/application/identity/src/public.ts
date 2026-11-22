@@ -30,15 +30,6 @@ export interface IdentityCommands {
     invitedByUserId: string;
     requestId: string;
   }): Promise<Result<{ invitationId: string }, DomainError>>;
-  /** IAM-04 / MEM-05: invite a resident to one property; idempotent per pending target and property. */
-  inviteConsumer(input: {
-    tenantId: string;
-    propertyId: string;
-    email: string | null;
-    mobile: string | null;
-    invitedByUserId: string;
-    requestId: string;
-  }): Promise<Result<{ invitationId: string }, DomainError>>;
 }
 
 export interface UserProfile {
