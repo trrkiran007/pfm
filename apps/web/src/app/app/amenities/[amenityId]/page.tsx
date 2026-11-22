@@ -15,7 +15,8 @@ import {
   type RulesForm,
 } from '../../../../lib/amenity-rules';
 import { createAttempt } from '../../../../lib/idempotency';
-import { formatRange } from '../../../../lib/format';
+import { formatDay, formatRange } from '../../../../lib/format';
+import { affectedBookingRow, mergeAffectedPages, type AffectedBooking } from '../../../../lib/affected-bookings';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
 import { formatMinor, parseRupeesToPaise } from '../../../../lib/money';
@@ -522,6 +523,8 @@ function BlackoutsPanel({
   const [items, setItems] = useState<Blackout[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({ startsAt: '', endsAt: '', reason: '' });
+  /** OQ-53: the blackout whose affected-bookings list is open (one at a time). */
+  const [openId, setOpenId] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     const { data, error: err } = await api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts', {
@@ -535,7 +538,7 @@ function BlackoutsPanel({
   async function add(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    const { error: err } = await api.POST('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts', {
+    const { data, error: err } = await api.POST('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts', {
       params: { path: { propertyId, amenityId } },
       body: {
         startsAt: localInZoneToInstant(form.startsAt, tz),
@@ -545,6 +548,8 @@ function BlackoutsPanel({
     });
     if (err) return setError(apiMessage(err));
     setForm({ startsAt: '', endsAt: '', reason: '' });
+    // OQ-53: open the affected list of the blackout just added, so staff see what it touches.
+    setOpenId(data?.id ?? null);
     await load();
   }
 
@@ -570,14 +575,38 @@ function BlackoutsPanel({
       ) : (
         <ul className="mb-4 flex flex-col gap-2">
           {items.map((b) => (
-            <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
-              <span>
-                {b.reason} · {formatRange(b.startsAt, b.endsAt, tz)}
-              </span>
-              {!readOnly && !b.closure && (
-                <Button type="button" variant="secondary" onClick={() => void remove(b.id)}>
-                  {t('amenities.removeBlackout')}
-                </Button>
+            <li key={b.id} className="flex flex-col gap-2 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  {b.reason} · {formatRange(b.startsAt, b.endsAt, tz)}
+                </span>
+                <span className="flex flex-wrap gap-2">
+                  {!b.closure && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      aria-expanded={openId === b.id}
+                      aria-controls={`affected-${b.id}`}
+                      onClick={() => setOpenId(openId === b.id ? null : b.id)}
+                    >
+                      {openId === b.id ? t('amenities.affectedClose') : t('amenities.affectedOpen')}
+                    </Button>
+                  )}
+                  {!readOnly && !b.closure && (
+                    <Button type="button" variant="secondary" onClick={() => void remove(b.id)}>
+                      {t('amenities.removeBlackout')}
+                    </Button>
+                  )}
+                </span>
+              </div>
+              {openId === b.id && (
+                <AffectedBookings
+                  id={`affected-${b.id}`}
+                  propertyId={propertyId}
+                  amenityId={amenityId}
+                  blackoutId={b.id}
+                  tz={tz}
+                />
               )}
             </li>
           ))}
@@ -611,6 +640,91 @@ function BlackoutsPanel({
         </form>
       )}
     </Card>
+  );
+}
+
+/**
+ * OQ-53: bookings a blackout affects, read only (staff, booking:read). Loads one page of 50 and more on request; the
+ * blackout itself is not changed and nothing is cancelled here.
+ */
+function AffectedBookings({
+  id,
+  propertyId,
+  amenityId,
+  blackoutId,
+  tz,
+}: {
+  id: string;
+  propertyId: string;
+  amenityId: string;
+  blackoutId: string;
+  tz: string;
+}) {
+  const [rows, setRows] = useState<AffectedBooking[] | null>(null);
+  const [next, setNext] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
+
+  const fetchPage = useCallback(
+    async (cursor?: string) => {
+      setBusy(true);
+      setFailed(false);
+      const { data } = await api.GET(
+        '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}/affected-bookings',
+        {
+          params: { path: { propertyId, amenityId, blackoutId }, query: { limit: 50, cursor } },
+        },
+      );
+      setBusy(false);
+      if (!data) return setFailed(true);
+      setRows((prev) => mergeAffectedPages(prev ?? [], data.items));
+      setNext(data.pageInfo.nextCursor);
+    },
+    [propertyId, amenityId, blackoutId],
+  );
+  useEffect(() => void fetchPage(), [fetchPage]);
+
+  return (
+    <section id={id} aria-label={t('amenities.affectedTitle')} className="rounded-md bg-slate-50 p-3 dark:bg-slate-900">
+      <h3 className="mb-1 text-sm font-medium">{t('amenities.affectedTitle')}</h3>
+      <p className="mb-2 text-xs text-slate-600 dark:text-slate-400">{t('amenities.affectedHint')}</p>
+      {failed && (
+        <div className="mb-2 flex flex-wrap items-center gap-2">
+          <Notice kind="error">{t('amenities.affectedError')}</Notice>
+          <Button type="button" variant="secondary" onClick={() => void fetchPage(next ?? undefined)}>
+            {t('amenities.affectedRetry')}
+          </Button>
+        </div>
+      )}
+      {rows === null && !failed && <Placeholder kind="loading" />}
+      {rows !== null && rows.length === 0 && <Placeholder kind="empty">{t('amenities.affectedEmpty')}</Placeholder>}
+      {rows !== null && rows.length > 0 && (
+        <ul className="mb-2 flex flex-col gap-2">
+          {rows.map((b) => {
+            const row = affectedBookingRow(b, tz);
+            return (
+              <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>
+                  {formatDay(row.day)} · {row.time}
+                </span>
+                <span className="flex flex-wrap items-center gap-2">
+                  <StatusBadge kind="booking" status={row.status} />
+                  <Link href={row.href} className="underline">
+                    {t('amenities.affectedOpenBooking')}
+                  </Link>
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {busy && rows !== null && <Placeholder kind="loading" />}
+      {next && !busy && (
+        <Button type="button" variant="secondary" onClick={() => void fetchPage(next)}>
+          {t('amenities.affectedMore')}
+        </Button>
+      )}
+    </section>
   );
 }
 
