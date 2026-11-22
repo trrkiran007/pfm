@@ -1,13 +1,14 @@
 import type {
   AmenityRepository,
   BlackoutRepository,
+  BookingListFilter,
   BookingRepository,
   PolicyRepository,
   PriceRepository,
   ScheduleRepository,
   SettingsRepository,
 } from '@propsquare/application-bookings';
-import type { ActiveBooking } from '@propsquare/domain-bookings';
+import { weeklyMinutes, type ActiveBooking, type Booking, type BookingState, type LimitUsage } from '@propsquare/domain-bookings';
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import {
   type Amenity,
@@ -23,7 +24,7 @@ import {
   type Weekday,
 } from '@propsquare/domain-bookings';
 import type { IdGenerator } from '@propsquare/shared-kernel';
-import { and, asc, eq, gt, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc as desc_, eq, getTableColumns, gt, gte, inArray, isNull, lt, lte, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -361,12 +362,53 @@ export class DrizzlePolicyRepository implements PolicyRepository {
 }
 
 const ACTIVE_HOLD_STATUSES = ['held', 'pending_approval', 'confirmed'] as const;
+const HOUR_MS = 3_600_000;
+
+type BookingRow = typeof s.booking.$inferSelect;
+
+/** Maps a row to the domain booking. `blockedUntil` comes from the range's upper bound (buffer included). */
+const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
+  const snap = r.termsSnapshot;
+  if (!snap) throw new Error(`booking ${r.id} has no terms snapshot`);
+  return {
+    id: r.id,
+    tenantId: r.tenantId,
+    propertyId: r.propertyId,
+    amenityId: r.amenityId,
+    unitId: r.unitId,
+    memberId: r.memberId,
+    startsAt: new Date(r.startsAt),
+    endsAt: new Date(r.endsAt),
+    blockedUntil: new Date(r.blockedUntil),
+    headCount: r.headCount,
+    exclusive: r.exclusive,
+    status: r.status as BookingState,
+    feeMinor: BigInt(r.feeMinor),
+    taxMinor: BigInt(r.taxMinor),
+    depositMinor: BigInt(r.depositMinor),
+    refundMinor: BigInt(r.refundMinor),
+    currency: r.currency,
+    termsHash: snap.termsHash,
+    canonicalTerms: snap.canonicalTerms,
+    amenitySnapshot: { ...snap.amenity },
+    createdByKind: r.createdByKind as Booking['createdByKind'],
+    version: r.version,
+  };
+};
 
 export class DrizzleBookingRepository implements BookingRepository {
   constructor(
     private readonly db: Db,
+    private readonly tenantId: string,
     private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+    private readonly ids: IdGenerator,
   ) {}
+
+  /** The booking row with `blocked_during`'s upper bound selected as `blockedUntil`. */
+  private select() {
+    return this.db.select({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` });
+  }
 
   async overlapping(amenityId: string, from: Date, to: Date): Promise<ActiveBooking[]> {
     const rows = await this.db
@@ -409,6 +451,149 @@ export class DrizzleBookingRepository implements BookingRepository {
         ),
       );
     return r?.n ?? 0;
+  }
+
+  async insert(b: Booking): Promise<void> {
+    await this.db.insert(s.booking).values({
+      id: b.id,
+      tenantId: this.tenantId,
+      propertyId: this.propertyId,
+      amenityId: b.amenityId,
+      unitId: b.unitId,
+      memberId: b.memberId,
+      startsAt: b.startsAt,
+      endsAt: b.endsAt,
+      // Start to end plus the buffer (BR-BKG-01); the constraint checks overlaps on this range.
+      blockedDuring: sql`tstzrange(${b.startsAt}, ${b.blockedUntil}, '[)')`,
+      headCount: b.headCount,
+      exclusive: b.exclusive,
+      status: b.status,
+      feeMinor: b.feeMinor,
+      taxMinor: b.taxMinor,
+      depositMinor: b.depositMinor,
+      refundMinor: b.refundMinor,
+      currency: b.currency,
+      termsSnapshot: { termsHash: b.termsHash, canonicalTerms: b.canonicalTerms, amenity: { ...b.amenitySnapshot } },
+      createdByKind: b.createdByKind,
+      version: b.version,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+    });
+  }
+
+  async get(id: string): Promise<Booking | null> {
+    const [r] = await this.select().from(s.booking).where(and(eq(s.booking.id, id), eq(s.booking.propertyId, this.propertyId)));
+    return r ? toBooking(r) : null;
+  }
+
+  async list(filter: BookingListFilter, page: PageRequest): Promise<Page<Booking>> {
+    const limit = CLAMP(page.limit);
+    const conds: SQL[] = [eq(s.booking.propertyId, this.propertyId)];
+    if (filter.amenityId) conds.push(eq(s.booking.amenityId, filter.amenityId));
+    if (filter.memberId) conds.push(eq(s.booking.memberId, filter.memberId));
+    if (filter.statuses && filter.statuses.length > 0) conds.push(inArray(s.booking.status, [...filter.statuses]));
+    if (filter.startsFrom) conds.push(gte(s.booking.startsAt, filter.startsFrom));
+    if (filter.startsBefore) conds.push(lt(s.booking.startsAt, filter.startsBefore));
+    if (filter.endsAfter) conds.push(gt(s.booking.endsAt, filter.endsAfter));
+    if (filter.endsOnOrBefore) conds.push(lte(s.booking.endsAt, filter.endsOnOrBefore));
+    const desc = filter.order === 'desc';
+    const cursor = decodeCursor(page.cursor);
+    if (cursor) {
+      conds.push(
+        desc
+          ? sql`(${s.booking.startsAt}, ${s.booking.id}) < (${cursor[0]}::timestamptz, ${cursor[1]}::uuid)`
+          : sql`(${s.booking.startsAt}, ${s.booking.id}) > (${cursor[0]}::timestamptz, ${cursor[1]}::uuid)`,
+      );
+    }
+    const rows = await this.select()
+      .from(s.booking)
+      .where(and(...conds))
+      .orderBy(desc ? desc_(s.booking.startsAt) : asc(s.booking.startsAt), desc ? desc_(s.booking.id) : asc(s.booking.id))
+      .limit(limit + 1);
+    const items = rows.slice(0, limit).map(toBooking);
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: rows.length > limit && last ? encodeCursor(last.startsAt.toISOString(), last.id) : null,
+    };
+  }
+
+  async expireStaleHolds(amenityId: string, now: Date): Promise<number> {
+    const rows = await this.db
+      .update(s.booking)
+      .set({ status: 'expired', version: sql`${s.booking.version} + 1`, updatedAt: now, updatedBy: this.actorUserId })
+      .where(
+        and(
+          eq(s.booking.amenityId, amenityId),
+          eq(s.booking.propertyId, this.propertyId),
+          eq(s.booking.status, 'held'),
+          lte(s.booking.holdExpiresAt, now),
+        ),
+      )
+      .returning({ id: s.booking.id });
+    return rows.length;
+  }
+
+  async lock(keys: readonly string[]): Promise<void> {
+    for (const key of keys) {
+      await this.db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`);
+    }
+  }
+
+  async limitUsage(input: {
+    unitId: string | null;
+    memberId: string;
+    now: Date;
+    zone: string;
+    window: { readonly from: Date; readonly to: Date };
+  }): Promise<LimitUsage> {
+    const blocking = [...ACTIVE_HOLD_STATUSES];
+    const scope = [eq(s.booking.propertyId, this.propertyId), inArray(s.booking.status, blocking)];
+    let unitActive = 0;
+    if (input.unitId !== null) {
+      const [u] = await this.db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(s.booking)
+        .where(and(...scope, eq(s.booking.unitId, input.unitId), gt(s.booking.endsAt, input.now)));
+      unitActive = u?.n ?? 0;
+    }
+    const [m] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.booking)
+      .where(and(...scope, eq(s.booking.memberId, input.memberId), gt(s.booking.endsAt, input.now)));
+    const weekRows = await this.db
+      .select({ startsAt: s.booking.startsAt, endsAt: s.booking.endsAt })
+      .from(s.booking)
+      .where(
+        and(
+          ...scope,
+          eq(s.booking.memberId, input.memberId),
+          gt(s.booking.endsAt, input.window.from),
+          lt(s.booking.startsAt, input.window.to),
+        ),
+      );
+    return {
+      unitActive,
+      memberActive: m?.n ?? 0,
+      memberMinutesByWeek: weeklyMinutes(
+        weekRows.map((r) => ({ startsAt: new Date(r.startsAt), endsAt: new Date(r.endsAt) })),
+        input.zone,
+      ),
+    };
+  }
+
+  async addReminders(bookingId: string, reminders: readonly { offsetHours: number; dueAt: Date }[]): Promise<void> {
+    if (reminders.length === 0) return;
+    await this.db.insert(s.bookingReminder).values(
+      reminders.map((r) => ({
+        id: this.ids.next(),
+        tenantId: this.tenantId,
+        propertyId: this.propertyId,
+        bookingId,
+        offsetHours: r.offsetHours,
+        dueAt: new Date(r.dueAt.getTime()),
+      })),
+    );
   }
 }
 

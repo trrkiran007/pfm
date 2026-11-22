@@ -95,18 +95,69 @@ export const cancellationPolicy = bookingsSchema.table('cancellation_policy', {
   version: integer('version').notNull(),
 });
 
-/** The columns the slice 1-2 reads need. Slice 3 adds the write paths and the remaining columns. */
+/** Migration 0022 `bookings.booking` (BR-BKG-01 constraint lives in SQL). */
 export const booking = bookingsSchema.table('booking', {
   id: uuid('id').primaryKey(),
   tenantId: uuid('tenant_id').notNull(),
   propertyId: uuid('property_id').notNull(),
   amenityId: uuid('amenity_id').notNull(),
+  unitId: uuid('unit_id'),
+  memberId: uuid('member_id').notNull(),
+  accountId: uuid('account_id'),
   startsAt: ts('starts_at').notNull(),
+  endsAt: ts('ends_at').notNull(),
   blockedDuring: tstzrange('blocked_during').notNull(),
   headCount: integer('head_count').notNull(),
   exclusive: boolean('exclusive').notNull(),
   status: text('status').notNull(),
+  feeMinor: bigint('fee_minor', { mode: 'bigint' }).notNull(),
+  taxMinor: bigint('tax_minor', { mode: 'bigint' }).notNull(),
+  depositMinor: bigint('deposit_minor', { mode: 'bigint' }).notNull(),
+  refundMinor: bigint('refund_minor', { mode: 'bigint' }).notNull(),
+  currency: text('currency').notNull(),
+  termsSnapshot: jsonb('terms_snapshot').$type<BookingTermsSnapshot>(),
   holdExpiresAt: ts('hold_expires_at'),
+  createdByKind: text('created_by_kind').notNull(),
+  decidedAt: ts('decided_at'),
+  decidedBy: uuid('decided_by'),
+  decisionReason: text('decision_reason'),
+  cancelledAt: ts('cancelled_at'),
+  cancelledBy: uuid('cancelled_by'),
+  cancelInitiator: text('cancel_initiator'),
+  cancelReason: text('cancel_reason'),
+  checkedInAt: ts('checked_in_at'),
+  completedAt: ts('completed_at'),
+  noShowAt: ts('no_show_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  version: integer('version').notNull(),
+});
+
+/** What the booking keeps as text and amenity facts at creation (BR-BKG-08). Stored in `terms_snapshot`. */
+export interface BookingTermsSnapshot {
+  readonly termsHash: string;
+  readonly canonicalTerms: string;
+  readonly amenity: {
+    readonly mode: 'exclusive' | 'shared';
+    readonly slotMinutes: number;
+    readonly bufferMinutes: number;
+    readonly approvalMode: 'auto_confirm' | 'staff_approval';
+  };
+}
+
+/** BKG-10: reminder rows (migration 0022). The worker sends them in slice 5. */
+export const bookingReminder = bookingsSchema.table('booking_reminder', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  bookingId: uuid('booking_id').notNull(),
+  offsetHours: smallint('offset_hours').notNull(),
+  dueAt: ts('due_at').notNull(),
+  sentAt: ts('sent_at'),
+  cancelledAt: ts('cancelled_at'),
+  createdAt: ts('created_at').notNull().defaultNow(),
 });
 
 export const propertySetting = bookingsSchema.table('property_setting', {

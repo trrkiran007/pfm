@@ -5,10 +5,11 @@ import {
   type EventOutbox,
   type OutboxEvent,
 } from '@propsquare/application-kernel';
+import { BookingErrorCodes } from '@propsquare/domain-bookings';
 import type { BookingsScope, BookingsTx, BookingsUnitOfWork } from '@propsquare/application-bookings';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
-import { appendOutboxEvent, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
-import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import { appendOutboxEvent, PgIdempotencyLedger, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
+import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
 import {
   DrizzleAmenityRepository,
   DrizzleBlackoutRepository,
@@ -20,6 +21,8 @@ import {
 } from './repositories';
 
 export const BOOKINGS_SCHEMA = 'bookings';
+/** ADR-0007 retention of idempotency claims for bookings (a day): a repeated key after that is a new request. */
+export const BOOKINGS_IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export interface BookingsInfraDeps {
   readonly pool: Pool;
@@ -45,6 +48,9 @@ const UNIQUE_MESSAGES: Readonly<Record<string, string>> = {
   amenity_name_per_property: 'An amenity with this name already exists in this property',
 };
 
+/** Exclusion violation (BR-BKG-01): the database decided a race that the locks did not stop. A 409, never a 500. */
+const EXCLUSION_VIOLATION = '23P01';
+
 function sqlError(e: unknown): { code?: string; constraint?: string; message: string } {
   const top = e as { code?: string; constraint?: string; message?: string; cause?: unknown };
   const cause = (top.cause ?? {}) as { code?: string; constraint?: string; message?: string };
@@ -54,6 +60,8 @@ function sqlError(e: unknown): { code?: string; constraint?: string; message: st
 /** Database answers that a use case reports as domain answers instead of 500s (ADR-0007). Anything else rethrows. */
 function mapSqlError(e: unknown): never {
   const { code, constraint } = sqlError(e);
+  if (code === EXCLUSION_VIOLATION)
+    abort(domainError(BookingErrorCodes.BOOKING_SLOT_TAKEN, 'The slot was just booked by someone else', [{ constraint: constraint ?? null }]));
   if (code === '23505')
     abort(
       appError(AppErrorCodes.CONFLICT, UNIQUE_MESSAGES[constraint ?? ''] ?? 'A record with this value already exists', [
@@ -75,12 +83,13 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
     return withRequestTransaction(this.d.pool, { tenantId, propertyId, userId: actor }, async ({ client, db }) => {
       try {
         return await fn({
+          idempotency: new PgIdempotencyLedger(client, { schema: BOOKINGS_SCHEMA, retentionMs: BOOKINGS_IDEMPOTENCY_RETENTION_MS }),
           amenities: new DrizzleAmenityRepository(db, tenantId, propertyId, actor),
           schedules: new DrizzleScheduleRepository(db, tenantId, propertyId, actor, this.d.ids),
           blackouts: new DrizzleBlackoutRepository(db, tenantId, propertyId, actor),
           prices: new DrizzlePriceRepository(db, tenantId, propertyId, actor, this.d.ids),
           policies: new DrizzlePolicyRepository(db, tenantId, propertyId, actor, this.d.ids),
-          bookings: new DrizzleBookingRepository(db, propertyId),
+          bookings: new DrizzleBookingRepository(db, tenantId, propertyId, actor, this.d.ids),
           settings: new DrizzleSettingsRepository(db, tenantId, propertyId, actor, this.d.ids),
           audit: new PgAuditRecorder(client, this.d),
           outbox: new SchemaOutbox(client, BOOKINGS_SCHEMA, this.d),
