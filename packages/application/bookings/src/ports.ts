@@ -140,8 +140,9 @@ export interface BookingRepository {
   voidReminders(bookingId: string, at: Date): Promise<void>;
   /** Keyset-paginated list (starts, then id). */
   list(filter: BookingListFilter, page: PageRequest): Promise<Page<Booking>>;
-  /** BKG-04 step 2: expires held bookings of the amenity whose hold has lapsed at `now`. Returns the count. */
-  expireStaleHolds(amenityId: string, now: Date): Promise<number>;
+  /** BKG-04 step 2: expires held bookings of the amenity whose hold has lapsed at `now`. Returns them as expired, so
+   * the caller records their audit and event (m5). */
+  expireStaleHolds(amenityId: string, now: Date): Promise<Booking[]>;
   /** Transaction-scoped advisory locks, taken in the given (ascending) order to avoid deadlocks (BR-BKG-04). */
   lock(keys: readonly string[]): Promise<void>;
   /** BR-BKG-04 usage: active bookings (ending after `now`) of the unit and member, and member minutes per local week in the window. */

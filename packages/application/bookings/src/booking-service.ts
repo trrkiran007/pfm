@@ -41,6 +41,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enterBooking, notFoundAudited, type BookingEntered, type Deny } from './access';
 import { BookingEvents } from './events';
+import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R } from './ports';
 
@@ -256,7 +257,10 @@ export class BookingService {
     }
 
     // 2. Expire lapsed holds for this amenity (BKG-04), so they do not block the insert below.
-    await tx.bookings.expireStaleHolds(amenityId, now);
+    // m5: each expired hold is audited and announced in this transaction, as the sweep does.
+    for (const expired of await tx.bookings.expireStaleHolds(amenityId, now)) {
+      await recordHoldExpiry(tx, this.d.ids, expired);
+    }
 
     // 3. Advisory locks for the member and the unit, ascending, so concurrent bookings of one member or unit serialise
     //    their limit checks (BR-BKG-04). The key order is fixed to avoid deadlocks.

@@ -469,7 +469,12 @@ describe('BKG-04 / BR-BKG-01 stale holds do not block', () => {
         start,
         end,
         new Date(Date.now() - 60_000).toISOString(),
-        JSON.stringify({ termsHash: 'a'.repeat(64), canonicalTerms: '{}', amenity: { mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'auto_confirm' } }),
+        JSON.stringify({
+          termsHash: 'a'.repeat(64),
+          canonicalTerms: '{}',
+          amenity: { mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'auto_confirm' },
+          cancellationTiers: [{ hoursBefore: 0, refundPercent: 0 }],
+        }),
       ],
     );
     const avail = await h.get(`/properties/${a.p1}/amenities/${amenities.court}/availability`, a.frontDesk.accessToken, { from: day, to: day });
@@ -479,6 +484,11 @@ describe('BKG-04 / BR-BKG-01 stale holds do not block', () => {
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     const row = await h.db.superPool.query(`SELECT status FROM bookings.booking WHERE id = $1`, [hold]);
     expect(row.rows[0].status).toBe('expired');
+    // m5: the insert-time expiry writes the same audit record and expired event as the sweep, in the same transaction.
+    const audit = await h.db.superPool.query(`SELECT action, actor_kind FROM audit.audit_log WHERE entity_id = $1 AND action = 'bookings.booking.expired'`, [hold]);
+    expect(audit.rows).toEqual([{ action: 'bookings.booking.expired', actor_kind: 'system' }]);
+    const events = await h.db.superPool.query(`SELECT type FROM bookings.outbox_event WHERE aggregate_id = $1 AND type = 'bookings.booking.expired.v1'`, [hold]);
+    expect(events.rows).toHaveLength(1);
   });
 });
 

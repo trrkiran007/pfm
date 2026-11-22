@@ -601,7 +601,7 @@ export class DrizzleBookingRepository implements BookingRepository {
     };
   }
 
-  async expireStaleHolds(amenityId: string, now: Date): Promise<number> {
+  async expireStaleHolds(amenityId: string, now: Date): Promise<Booking[]> {
     const rows = await this.db
       .update(s.booking)
       .set({ status: 'expired', version: sql`${s.booking.version} + 1`, updatedAt: now, updatedBy: this.actorUserId })
@@ -613,8 +613,8 @@ export class DrizzleBookingRepository implements BookingRepository {
           lte(s.booking.holdExpiresAt, now),
         ),
       )
-      .returning({ id: s.booking.id });
-    return rows.length;
+      .returning({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` });
+    return rows.map(toBooking);
   }
 
   async lock(keys: readonly string[]): Promise<void> {

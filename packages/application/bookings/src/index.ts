@@ -7,4 +7,5 @@ export * from './dto';
 export * from './events';
 export * from './lifecycle-service';
 export * from './scheduled-jobs';
+export * from './hold-expiry';
 export * from './booking-notifier';

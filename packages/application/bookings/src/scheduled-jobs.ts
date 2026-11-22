@@ -1,7 +1,7 @@
-import { systemRequest, type AuditEntry } from '@propsquare/application-kernel';
 import { expireStaleHold, reminderDisposition, type Booking } from '@propsquare/domain-bookings';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingEvents } from './events';
+import { holdExpiryAudit } from './hold-expiry';
 import { lifecyclePayload } from './lifecycle-service';
 import type { BookingJobsUnitOfWork } from './ports';
 
@@ -74,7 +74,7 @@ export class BookingScheduledJobs {
         if (!moved.ok) continue;
         const next = moved.value;
         if (!(await tx.holds.update(next, b.version, now))) continue;
-        await tx.audit.record(expiredAudit(this.d.ids, b, next));
+        await tx.audit.record(holdExpiryAudit(this.d.ids, next));
         await tx.outbox.append({
           type: BookingEvents.expired,
           tenantId: next.tenantId,
@@ -87,20 +87,4 @@ export class BookingScheduledJobs {
       return { expired };
     });
   }
-}
-
-/** Audit of a system transition (no actor): the request id is generated per write, the rows are the before and after. */
-function expiredAudit(ids: IdGenerator, b: Booking, next: Booking): AuditEntry {
-  return {
-    action: 'bookings.booking.expired',
-    entityType: 'booking',
-    entityId: next.id,
-    tenantId: next.tenantId,
-    propertyId: next.propertyId,
-    actorUserId: null,
-    actorKind: 'system',
-    meta: systemRequest(ids.next()),
-    before: { status: b.status },
-    after: { status: next.status },
-  };
 }
