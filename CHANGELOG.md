@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## Unreleased — I3 Amenities & Free Bookings, slices 1–2 (catalogue, availability, quotes)
+## Unreleased — I3 Amenities & Free Bookings, slices 1–3 (catalogue, availability, quotes, booking core)
 
 ### Added
 - Bookings context (`bookings` schema, ADR-0002): amenity catalogue with status active, under maintenance and
@@ -23,8 +23,28 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Worker outbox list includes `bookings`; demo seed adds six synthetic amenities with hours, prices, one policy and
   one blackout.
 
+### Added (slice 3: booking core)
+- Booking creation for free bookings: confirmed at once, or pending approval for staff-approval amenities (BKG-03).
+  A charged quote is refused with 422 PAID_BOOKING_NOT_AVAILABLE until I6 (AMN-04, OQ-40).
+- Staff book on behalf of an active member, and a consumer books its own unit (BKG-06, AMN-05, BR-ACC-02).
+- Insert transaction (ADR-0007): amenity row lock, lapsed holds expired, unit and member advisory locks in ascending
+  order, eligibility, terms, slot decisions, limits, then insert, audit, outbox and reminder rows. Exclusive slots:
+  the `btree_gist` constraint decides, and SQLSTATE 23P01 maps to 409 BOOKING_SLOT_TAKEN (BR-BKG-01, E2E-07).
+  Shared slots: seats per slot against capacity, 422 CAPACITY_EXCEEDED (BR-BKG-02).
+- Per-unit, per-member and weekly-hour limits counted over held, pending and confirmed bookings, weeks in the property
+  timezone, Monday to Sunday (BR-BKG-04, BKG-05, AMN-06, BR-BKG-07).
+- Terms acceptance: missing is 400 TERMS_NOT_ACCEPTED; a changed quote is 409 TERMS_CHANGED (BKG-02).
+- Booking snapshot of mode, slot length, buffer and approval at creation (BR-BKG-08).
+- `POST /properties/{propertyId}/bookings` with a required Idempotency-Key (ADR-0007: replay, 422
+  IDEMPOTENCY_KEY_REUSED, 400 IDEMPOTENCY_KEY_REQUIRED); `GET /properties/{propertyId}/bookings` (filters and keyset
+  paging) and `GET .../bookings/{bookingId}` (BKG-09); `GET /me/bookings` and `GET /me/bookings/{bookingId}` for the
+  signed-in consumer (BKG-09, BR-ACC-02).
+- Residency publishes the read-only `bookingEligibility` and `memberIdForUser` queries (ADR-0005).
+- Concurrency suites tagged `@concurrency`: E2E-07, BR-BKG-02, BR-BKG-04. Isolation cases tagged `@isolation NFR-08`.
+
 ### Not yet in this release
-- Booking creation, holds, approvals, cancellation and maintenance closures (BKG-03, BKG-05..08, AMN-09): slices 3 and 4.
+- Approvals, rejection, cancellation with refund calculation, maintenance closures, attendance (BKG-07, BKG-08, BKG-11,
+  AMN-09): slice 4.
 - Amenity photo upload links (AMN-01): the signed-upload pattern of tenancy is not wired yet; photos are stored as ids.
 - Reminders, notifications and the booking outbox events (BKG-10 delivery): slice 5.
 
