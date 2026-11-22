@@ -1,0 +1,240 @@
+import { CollectingEntityService, BillingSettingsService, NumberSeriesService, type ReceivablesDeps } from '@propsquare/application-receivables';
+import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
+import { UuidV7Generator, withRequestTransaction } from '@propsquare/platform';
+import type { Actor, Grant } from '@propsquare/shared-kernel';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { allocateSeriesNumber } from '../src/allocation';
+import { ReceivablesBankVault, parseReceivablesKek } from '../src/bank-vault';
+import { PgReceivablesUnitOfWork } from '../src/unit-of-work';
+import { startDb, type TestDb } from './support/db';
+
+/**
+ * The receivables use cases over real PostgreSQL: RLS, locks, idempotency and concurrency (RWA-01, OQ-67, ADM-04,
+ * OQ-68, OQ-69, OQ-73, ADR-0007, NFR-08). Each test seeds its own tenant and properties.
+ */
+let db: TestDb;
+const ids = new UuidV7Generator();
+const KEK = parseReceivablesKek(Buffer.alloc(32, 9).toString('base64'));
+const NOW = new Date('2026-11-22T10:00:00Z');
+const clock = { now: () => NOW };
+const BANK = { accountHolderName: 'Green Meadows Maintenance Trust', accountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' };
+const META = { requestId: '0195f3a0-0000-7000-8000-0000000000ff', ip: null, userAgent: null };
+
+beforeAll(async () => {
+  db = await startDb();
+}, 240_000);
+afterAll(async () => {
+  await db?.stop();
+});
+
+interface World {
+  readonly tenant: string;
+  readonly property: string;
+  readonly admin: Actor;
+  readonly accountant: Actor;
+  readonly pm: Actor;
+  readonly svc: { entities: CollectingEntityService; settings: BillingSettingsService; series: NumberSeriesService };
+  readonly deps: ReceivablesDeps;
+}
+
+const actorOf = (tenant: string, role: Grant['role'], propertyId: string | null): Actor => ({
+  userId: ids.next(),
+  sessionId: ids.next(),
+  isPlatformAdmin: false,
+  activeTenantId: tenant,
+  activePropertyId: propertyId,
+  grants: [{ role, tenantId: tenant, propertyId }],
+});
+
+/** A tenant with one property, the billing module on, and a deps bundle over the runtime pool (ps_app, RLS on). */
+function world(property = ids.next(), tenant = ids.next()): World {
+  const deps: ReceivablesDeps = {
+    uow: new PgReceivablesUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock }),
+    denials: new PgAccessDenialLog(db.appPool, { kek: KEK, ids, clock }),
+    ids,
+    clock,
+    properties: { find: async (t, p) => (t === tenant && p === property ? { timezone: 'Asia/Kolkata' } : null) },
+    modules: { isEnabled: async () => true },
+    bank: new ReceivablesBankVault(KEK),
+  };
+  return {
+    tenant,
+    property,
+    admin: actorOf(tenant, 'TENANT_ADMIN', null),
+    accountant: actorOf(tenant, 'ACCOUNTANT', property),
+    pm: actorOf(tenant, 'PROPERTY_MANAGER', property),
+    deps,
+    svc: { entities: new CollectingEntityService(deps), settings: new BillingSettingsService(deps), series: new NumberSeriesService(deps) },
+  };
+}
+
+const create = (w: World, key: string, over: Record<string, unknown> = {}) =>
+  w.svc.entities.create(
+    w.admin,
+    w.property,
+    {
+      legalName: 'Green Meadows Maintenance Trust',
+      taxRegistration: '29ABCDE1234F1Z5',
+      bank: BANK,
+      idempotency: { key, requestHash: `hash-${key}` },
+      ...over,
+    },
+    META,
+  );
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+describe('RWA-01 create and read the collecting entity under RLS', () => {
+  it('RWA-01 @isolation NFR-08: the first entity is stored for its tenant and property, the account number is sealed, and the list is masked', async () => {
+    const w = world();
+    const r = await create(w, 'create-1');
+    expect(r.ok).toBe(true);
+    const { rows } = await db.superPool.query(
+      'SELECT tenant_id, property_id, account_last4, bank_sealed FROM receivables.collecting_entity WHERE property_id = $1',
+      [w.property],
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.tenant_id).toBe(w.tenant);
+    expect(rows[0]?.account_last4).toBe('9012');
+    expect(Buffer.from(rows[0]?.bank_sealed).includes(Buffer.from('123456789012'))).toBe(false);
+    const list = await w.svc.entities.list(w.pm, w.property, META);
+    expect(list.ok && list.value[0]?.bank.accountNumberMasked).toBe('XXXXXXXX9012');
+  });
+
+  it('ADR-0007: a repeated key returns the first response; 20 parallel repeats create one entity', async () => {
+    const w = world();
+    const results = await Promise.all(Array.from({ length: 20 }, () => create(w, 'same-key')));
+    expect(results.every((r) => r.ok)).toBe(true);
+    const { rows } = await db.superPool.query('SELECT count(*)::int AS n FROM receivables.collecting_entity WHERE property_id = $1', [w.property]);
+    expect(rows[0]?.n).toBe(1);
+    expect(results.filter((r) => r.ok && r.value.replayed)).toHaveLength(19);
+  });
+
+  it('ADR-0007: the same key with another request is IDEMPOTENCY_KEY_REUSED', async () => {
+    const w = world();
+    await create(w, 'reuse-1');
+    const r = await w.svc.entities.create(w.admin, w.property, { legalName: 'Other', bank: BANK, idempotency: { key: 'reuse-1', requestHash: 'different' } }, META);
+    expect(!r.ok && r.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+  });
+
+  it('OQ-69 (tenant-wide prefix rule, enforced by the index): a second property of the tenant under the same registration and default prefix answers CONFLICT', async () => {
+    const tenant = ids.next();
+    const a = world(ids.next(), tenant);
+    const b = world(ids.next(), tenant);
+    expect((await create(a, 'prefix-a')).ok).toBe(true);
+    const r = await create(b, 'prefix-b');
+    expect(!r.ok && r.error.code).toBe('CONFLICT');
+  });
+});
+
+describe('OQ-67 changes, the gate and the change guard', () => {
+  it('OQ-67 @concurrency: two changes at once: exactly one is scheduled, the other answers ENTITY_CHANGE_PENDING', async () => {
+    const w = world();
+    expect((await create(w, 'first')).ok).toBe(true);
+    const results = await Promise.all([create(w, 'change-a'), create(w, 'change-b')]);
+    const ok = results.filter((r) => r.ok);
+    const pending = results.filter((r) => !r.ok && r.error.code === 'ENTITY_CHANGE_PENDING');
+    expect(ok).toHaveLength(1);
+    expect(pending).toHaveLength(1);
+  });
+
+  it('OQ-67 @concurrency: a change waits for a posting that holds the gate for share, then completes', async () => {
+    const w = world();
+    expect((await create(w, 'gate-first')).ok).toBe(true);
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const holder = withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, async ({ client }) => {
+      await client.query('SELECT 1 FROM receivables.property_billing WHERE property_id = $1 FOR SHARE', [w.property]);
+      await held;
+    });
+    await sleep(100);
+    let finished = false;
+    const change = create(w, 'gate-change').then((r) => {
+      finished = true;
+      return r;
+    });
+    await sleep(300);
+    expect(finished).toBe(false);
+    release();
+    await holder;
+    expect((await change).ok).toBe(true);
+  });
+
+  it('OQ-71 / OQ-04: a change is refused with ENTITY_CHANGE_BLOCKED while an account holds a balance', async () => {
+    const w = world();
+    expect((await create(w, 'blocked-first')).ok).toBe(true);
+    await db.superPool.query(
+      `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor) VALUES ($1,$2,$3,$4,15000)`,
+      [ids.next(), w.tenant, w.property, ids.next()],
+    );
+    const r = await create(w, 'blocked-change');
+    expect(!r.ok && r.error.code).toBe('ENTITY_CHANGE_BLOCKED');
+  });
+});
+
+describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
+  it('BIL-04: the defaults are read without a write, and the first change creates the row at version 2', async () => {
+    const w = world();
+    const before = await w.svc.settings.get(w.pm, w.property, META);
+    expect(before.ok && before.value.version).toBe(1);
+    const { rows: none } = await db.superPool.query('SELECT count(*)::int AS n FROM receivables.property_billing WHERE property_id = $1', [w.property]);
+    expect(none[0]?.n).toBe(0);
+    const r = await w.svc.settings.update(w.accountant, w.property, { cycle: 'quarterly' }, 1, META);
+    expect(r.ok && r.value.version).toBe(2);
+  });
+
+  it('OQ-68 @concurrency: a series edit racing the first use waits, then answers NUMBER_SERIES_IN_USE', async () => {
+    const w = world();
+    expect((await create(w, 'use-first')).ok).toBe(true);
+    const { rows } = await db.superPool.query(`SELECT id FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`, [w.property]);
+    const seriesId = rows[0]?.id as string;
+    const holder = withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, async ({ client }) => {
+      await allocateSeriesNumber(client, { seriesId });
+      await sleep(300);
+    });
+    await sleep(100);
+    const edit = await w.svc.series.update(w.accountant, w.property, seriesId, { prefix: 'NEW' }, 1, META);
+    await holder;
+    expect(!edit.ok && edit.error.code).toBe('NUMBER_SERIES_IN_USE');
+  });
+
+  it('ADM-04 / OQ-68: an edit before the first use lets the year start at the edited number', async () => {
+    const w = world();
+    expect((await create(w, 'edit-first')).ok).toBe(true);
+    const { rows } = await db.superPool.query(`SELECT id FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`, [w.property]);
+    const seriesId = rows[0]?.id as string;
+    expect((await w.svc.series.update(w.accountant, w.property, seriesId, { nextNumber: 50 }, 1, META)).ok).toBe(true);
+    const n = await withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, ({ client }) => allocateSeriesNumber(client, { seriesId }));
+    expect(n.sequence).toBe(50);
+  });
+
+  it('@concurrency: more requests than pool connections all complete (8 connections, 40 list requests)', async () => {
+    const w = world();
+    expect((await create(w, 'pool-first')).ok).toBe(true);
+    const results = await Promise.all(Array.from({ length: 40 }, () => w.svc.series.list(w.pm, w.property, META)));
+    expect(results.every((r) => r.ok)).toBe(true);
+  });
+});
+
+describe('NFR-08 / BR-ACC-01 tenant isolation through the use cases', () => {
+  it('@isolation NFR-08: another tenant admin gets NOT_FOUND, and the attempt is audited after the transaction closes', async () => {
+    const w = world();
+    expect((await create(w, 'iso-first')).ok).toBe(true);
+    const intruder = actorOf(ids.next(), 'TENANT_ADMIN', null);
+    const r = await w.svc.entities.list(intruder, w.property, META);
+    expect(!r.ok && r.error.code).toBe('NOT_FOUND');
+    const { rows } = await db.superPool.query(`SELECT count(*)::int AS n FROM audit.audit_log WHERE request_id = $1`, [META.requestId]);
+    expect(rows[0]?.n).toBeGreaterThan(0);
+  });
+
+  it('@isolation NFR-08: a series list answers nothing for another tenant on the same property id', async () => {
+    const w = world();
+    expect((await create(w, 'iso-second')).ok).toBe(true);
+    const other = world(w.property, ids.next());
+    const r = await other.svc.series.list(other.pm, w.property, META);
+    expect(!r.ok && r.error.code).toBe('NOT_FOUND');
+  });
+});
+
