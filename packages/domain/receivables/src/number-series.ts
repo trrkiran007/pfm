@@ -1,4 +1,14 @@
-import { domainError, err, ok, type DomainError, type FinancialYear, type Result } from '@propsquare/shared-kernel';
+import {
+  compareLocalDate,
+  domainError,
+  err,
+  financialYearOf,
+  ok,
+  type DomainError,
+  type FinancialYear,
+  type LocalDate,
+  type Result,
+} from '@propsquare/shared-kernel';
 import { ReceivablesErrorCodes } from './errors';
 
 /** BR-MNY-05 / OQ-01: a series is keyed by property, collecting entity, kind and financial year. */
@@ -33,6 +43,40 @@ export function seriesStartYear(fy: FinancialYear): number {
 export function financialYearCode(startYear: number, startMonth: number): string {
   const endYear = startMonth === 1 ? startYear : startYear + 1;
   return `${String(startYear % 100).padStart(2, '0')}${String(endYear % 100).padStart(2, '0')}`;
+}
+
+/** OQ-82: the label of a financial year: a January start has one calendar year, any other start is "start-end". */
+export function financialYearLabel(startYear: number, startMonth: number): string {
+  if (startMonth === 1) return String(startYear);
+  return `${startYear}-${String((startYear + 1) % 100).padStart(2, '0')}`;
+}
+
+/** OQ-66 / BR-MNY-05: the initial series is for the financial year of the later of the start date and today. */
+export function initialSeriesYear(input: {
+  effectiveFrom: LocalDate;
+  today: LocalDate;
+  financialYearStartMonth: number;
+}): number {
+  const reference = compareLocalDate(input.effectiveFrom, input.today) > 0 ? input.effectiveFrom : input.today;
+  return seriesStartYear(financialYearOf(reference, input.financialYearStartMonth));
+}
+
+const DEFAULT_CANDIDATES: Readonly<Record<SeriesKind, readonly string[]>> = {
+  invoice: [
+    'INV',
+    ...Array.from({ length: 8 }, (_, i) => `INV${i + 2}`),
+    ...Array.from({ length: 90 }, (_, i) => `IN${i + 10}`),
+  ],
+  opening: [
+    'OPN',
+    ...Array.from({ length: 8 }, (_, i) => `OPN${i + 2}`),
+    ...Array.from({ length: 90 }, (_, i) => `OP${i + 10}`),
+  ],
+};
+
+/** OQ-83: the first default prefix of the kind that no series of the registration and year holds; null when none is left. */
+export function firstFreeDefaultPrefix(kind: SeriesKind, taken: ReadonlySet<string>): string | null {
+  return DEFAULT_CANDIDATES[kind].find((c) => !taken.has(c)) ?? null;
 }
 
 /** OQ-82: formatted number `PREFIX/YYYY/NNNNNN`. A sequence beyond the six digits is exhausted, never longer. */

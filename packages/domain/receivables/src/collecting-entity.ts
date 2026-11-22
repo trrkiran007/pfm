@@ -55,6 +55,8 @@ const NAME_MAX = 120;
 function text(value: unknown, field: string, max: number): Result<string, DomainError> {
   const v = typeof value === 'string' ? value.trim() : '';
   if (v.length < 1 || v.length > max) return err(invalid(field, `must be 1 to ${max} characters`));
+  // RWA-01: a NUL character is never stored (PostgreSQL text cannot hold it); it is a validation error, not a 500.
+  if (v.includes('\u0000')) return err(invalid(field, 'must not contain a NUL character'));
   return ok(v);
 }
 
@@ -104,6 +106,8 @@ export function planFirstEntity(input: { today: LocalDate; requested?: LocalDate
   const effective = input.requested ?? input.today;
   if (compareLocalDate(effective, input.today) > 0)
     return err(invalid('effectiveFrom', 'the first collecting entity cannot start in the future'));
+  // OQ-82: financial-year codes and series rows cover 2000 to 2999; an earlier date is a validation error.
+  if (effective.slice(0, 4) < '2000') return err(invalid('effectiveFrom', 'must be in the year 2000 or later'));
   return ok(effective);
 }
 
