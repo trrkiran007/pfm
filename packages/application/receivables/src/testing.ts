@@ -202,18 +202,19 @@ export class FakeReceivables {
   };
   readonly modules: ModuleReader = { isEnabled: async () => this.moduleEnabled };
   /** Sealed values are opaque tokens here; the plaintext is kept in this vault, as the real vault keeps ciphertext. */
-  private readonly vault = new Map<number, BankDetails>();
+  private readonly vault = new Map<number, { details: BankDetails; entityId: string }>();
   readonly bank: BankVault = {
-    seal: async (details: BankDetails): Promise<SealedBankDetails> => {
+    seal: async (details: BankDetails, entityId: string): Promise<SealedBankDetails> => {
       this.sealCalls += 1;
       const token = this.vault.size + 1;
-      this.vault.set(token, details);
+      this.vault.set(token, { details, entityId });
       return { kekVersion: 1, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(token) };
     },
-    open: async (sealed: SealedBankDetails): Promise<BankDetails> => {
-      const details = this.vault.get(sealed.sealed[0] ?? 0);
-      if (!details) throw new Error('unknown sealed value');
-      return details;
+    open: async (sealed: SealedBankDetails, entityId: string): Promise<BankDetails> => {
+      const stored = this.vault.get(sealed.sealed[0] ?? 0);
+      // The real vault authenticates the entity and the key version.
+      if (!stored || stored.entityId !== entityId || sealed.kekVersion !== 1) throw new Error('unknown sealed value');
+      return stored.details;
     },
   };
   readonly denialLog: AccessDenialLog = {
@@ -505,8 +506,8 @@ export class FakeReceivables {
     };
   }
 
-  private sealToken(details: BankDetails): number {
-    this.vault.set(this.vault.size + 1, details);
+  private sealToken(details: BankDetails, entityId: string): number {
+    this.vault.set(this.vault.size + 1, { details, entityId });
     return this.vault.size;
   }
 
@@ -536,7 +537,7 @@ export class FakeReceivables {
       effectiveTo: opts.to ?? null,
       cancelledAt: opts.cancelled ? NOW : null,
       accountLast4: '9012',
-      sealed: { kekVersion: 1, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(this.sealToken(BANK)) },
+      sealed: { kekVersion: 1, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(this.sealToken(BANK, id)) },
       version: opts.version ?? 1,
     };
     this.state.entities.push(row);

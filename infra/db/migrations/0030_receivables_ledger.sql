@@ -98,7 +98,9 @@ CREATE TABLE receivables.number_series (
 );
 -- OQ-69 / M5: a prefix is unique per tax registration and financial year within the tenant, across both series kinds,
 -- so an invoice and an opening series of one year can never print the same number. Entities without a registration
--- share the empty key (OQ-83). Enforced here so property-scoped RLS cannot hide a clash from it.
+-- share the empty key (OQ-83). Enforced here so property-scoped RLS cannot hide a clash from it. The index sees stored
+-- rows only: a prefix that will be carried into a year (OQ-84) is checked by the application under a lock per
+-- registration.
 CREATE UNIQUE INDEX number_series_prefix_per_registration
   ON receivables.number_series (tenant_id, COALESCE(tax_registration, ''), financial_year, prefix)
   WHERE retired_at IS NULL;
