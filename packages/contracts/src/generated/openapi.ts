@@ -2079,6 +2079,26 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}/affected-bookings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the bookings a blackout affects (slot-blocking bookings whose own time overlaps it; read only, staff only)
+     * @description Requirements: AMN-03, BKG-09
+     */
+    get: operations['listBlackoutAffectedBookings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/properties/{propertyId}/bookings/{bookingId}': {
     parameters: {
       query?: never;
@@ -14385,6 +14405,143 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "SLOT_UNAVAILABLE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listBlackoutAffectedBookings: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+        blackoutId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the bookings a blackout affects (slot-blocking bookings whose own time overlaps it; read only, staff only) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *           "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *           "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *           "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *           "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *           "startsAt": "2026-12-07T04:30:00Z",
+           *           "endsAt": "2026-12-07T05:30:00Z",
+           *           "headCount": 1,
+           *           "exclusive": true,
+           *           "status": "confirmed",
+           *           "fee": "0",
+           *           "tax": "0",
+           *           "deposit": "0",
+           *           "refund": "0",
+           *           "currency": "INR",
+           *           "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *           "createdByKind": "consumer",
+           *           "decisionReason": null,
+           *           "cancelInitiator": null,
+           *           "cancelReason": null,
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['BookingPage'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"

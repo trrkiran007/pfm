@@ -126,6 +126,7 @@ export const codes = {
   listAmenityBlackouts: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   createAmenityBlackout: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   deleteAmenityBlackout: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['INVALID_STATE'] },
+  listBlackoutAffectedBookings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   setAmenityPriceRules: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
@@ -368,6 +369,7 @@ export const examples = {
     response: { ...booking, endsAt: SLOT_B.endsAt, version: 1 },
   },
   listBookings: { response: page([booking]) },
+  listBlackoutAffectedBookings: { response: page([booking]) },
   getBooking: { response: booking },
   approveBooking: { request: { version: 1 }, response: { ...booking, version: 2, decisionReason: null } },
   rejectBooking: {
