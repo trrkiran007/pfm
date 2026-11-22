@@ -29,8 +29,8 @@ export interface BillingSettings {
 }
 
 /**
- * Defaults stored as data (CLAUDE.md section 1.12). The BRD gives no default invoice day or due offset; 1 and 15 are the
- * conservative values proposed in OQ-81 and stay in force until the owner rules.
+ * Defaults stored as data (CLAUDE.md section 1.12). The BRD gives no default invoice day, due offset, batch size or
+ * parking mode; the values below are the owner's rulings in OQ-81 (limits are enforced in mergeBillingSettings).
  */
 export const DEFAULT_BILLING_SETTINGS: BillingSettings = Object.freeze({
   cycle: 'monthly',

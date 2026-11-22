@@ -5,7 +5,7 @@ import { ReceivablesErrorCodes } from './errors';
 export const SERIES_KINDS = ['invoice', 'opening'] as const;
 export type SeriesKind = (typeof SERIES_KINDS)[number];
 
-/** ADR-0008 / OQ-69: a formatted number has at most 16 characters of letters, digits, hyphen and slash. */
+/** ADR-0008 / OQ-69 / OQ-82: a formatted number has at most 16 characters of letters, digits, hyphen and slash. */
 export const NUMBER_MAX_LENGTH = 16;
 export const PREFIX_MAX_LENGTH = 4;
 export const SEQUENCE_DIGITS = 6;
@@ -29,13 +29,13 @@ export function seriesStartYear(fy: FinancialYear): number {
   return Number(fy.start.slice(0, 4));
 }
 
-/** Two-digit start and end years, e.g. 2026 (April start) gives "2627"; a January start gives "2626". */
+/** OQ-82: two-digit start and end years, e.g. 2026 (April start) gives "2627"; a January start gives "2626". */
 export function financialYearCode(startYear: number, startMonth: number): string {
   const endYear = startMonth === 1 ? startYear : startYear + 1;
   return `${String(startYear % 100).padStart(2, '0')}${String(endYear % 100).padStart(2, '0')}`;
 }
 
-/** Formatted number `PREFIX/YYYY/NNNNNN`. A sequence beyond the six digits is exhausted, never longer. */
+/** OQ-82: formatted number `PREFIX/YYYY/NNNNNN`. A sequence beyond the six digits is exhausted, never longer. */
 export function formatNumber(input: {
   prefix: string;
   financialYearCode: string;

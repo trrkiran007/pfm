@@ -9,7 +9,7 @@ import {
 } from './billing-settings';
 
 describe('BIL-04 / ADM-04 billing settings defaults are stored data', () => {
-  it('BIL-04: the BRD defaults for a new property', () => {
+  it('BIL-04 / OQ-81: the defaults for a new property (invoice day 1, due offset 15, batch 100, parking included)', () => {
     expect(DEFAULT_BILLING_SETTINGS).toEqual({
       cycle: 'monthly',
       invoiceDay: 1,
