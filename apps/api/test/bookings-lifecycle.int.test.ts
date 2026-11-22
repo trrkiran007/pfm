@@ -1212,7 +1212,7 @@ describe('OQ-53 staff list of bookings a blackout affects (booking:read; consume
     const blackoutId = await addBlackout(amenities.court, at(day, '10:30'), at(day, '11:30'));
     const res = await h.get(base(amenities.court, blackoutId), tok);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
-    expect(res.body.nextCursor).toBeNull();
+    expect(res.body.pageInfo.nextCursor).toBeNull();
     expect(res.body.items).toHaveLength(1);
     expect(res.body.items[0]).toMatchObject({ id: bk.id, amenityId: amenities.court, status: 'confirmed' });
     const after = await h.get(bookingPath(bk.id), tok);
@@ -1227,7 +1227,7 @@ describe('OQ-53 staff list of bookings a blackout affects (booking:read; consume
     const blackoutId = await addBlackout(amenities.court, at(day, '10:00'), at(day, '10:30'));
     const res = await h.get(base(amenities.court, blackoutId), tok);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ items: [], nextCursor: null });
+    expect(res.body).toEqual({ items: [], pageInfo: { nextCursor: null, hasNextPage: false } });
   });
 
   it('OQ-53: a cancelled booking is not listed', async () => {
@@ -1246,7 +1246,7 @@ describe('OQ-53 staff list of bookings a blackout affects (booking:read; consume
     const blackoutId = await addBlackout(amenities.court, at(day, '12:00'), at(day, '13:00'));
     const res = await h.get(base(amenities.court, blackoutId), a.pm.accessToken);
     expect(res.status).toBe(200);
-    expect(res.body).toEqual({ items: [], nextCursor: null });
+    expect(res.body).toEqual({ items: [], pageInfo: { nextCursor: null, hasNextPage: false } });
   });
 
   it('OQ-53: affected bookings page by start time with a cursor, and each appears once', async () => {
@@ -1259,13 +1259,13 @@ describe('OQ-53 staff list of bookings a blackout affects (booking:read; consume
     const page1 = await h.get(`${base(amenities.pool, blackoutId)}?limit=2`, tok);
     expect(page1.status, JSON.stringify(page1.body)).toBe(200);
     expect(page1.body.items.map((x: { id: string }) => x.id)).toEqual([first.id, second.id]);
-    expect(page1.body.nextCursor).toEqual(expect.any(String));
+    expect(page1.body.pageInfo.nextCursor).toEqual(expect.any(String));
     const page2 = await h.get(
-      `${base(amenities.pool, blackoutId)}?limit=2&cursor=${encodeURIComponent(page1.body.nextCursor)}`,
+      `${base(amenities.pool, blackoutId)}?limit=2&cursor=${encodeURIComponent(page1.body.pageInfo.nextCursor)}`,
       tok,
     );
     expect(page2.body.items.map((x: { id: string }) => x.id)).toEqual([third.id]);
-    expect(page2.body.nextCursor).toBeNull();
+    expect(page2.body.pageInfo.nextCursor).toBeNull();
   });
 
   it('OQ-53: a page size outside 1 to 200 or a malformed blackout id is refused (400)', async () => {
