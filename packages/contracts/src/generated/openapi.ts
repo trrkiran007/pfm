@@ -1326,7 +1326,7 @@ export interface paths {
     put?: never;
     /**
      * Confirm a previewed draw
-     * @description PRK-07 and BR-PRK-05: blocked while a tower is short of spaces; a confirmed draw is immutable (BR-PRK-07).
+     * @description PRK-07 and BR-PRK-05: blocked while a tower is short of spaces (422 DRAW_SHORTFALL); a preview made on flats or spaces that have since changed is refused (409 DRAW_STALE) and must be previewed again; a confirmed draw is immutable (BR-PRK-07).
      *
      *     Requirements: PRK-07, BR-PRK-05, BR-PRK-07
      */
