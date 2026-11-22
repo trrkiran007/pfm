@@ -4,6 +4,7 @@ import { drainMemberInvitations } from './support/consumers';
 import { startHarness, type Harness } from './support/harness';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { acceptInviteRaw, buildWorld, switchTo, type TenantWorld, type World } from './support/world';
+import { putAmenityWrite } from './support/amenity';
 
 /**
  * I3 slice 3: booking core (BKG-03, BKG-05, BKG-06, BKG-09; BR-BKG-01, 02, 04, 07, 08; ADR-0007). Every endpoint has
@@ -88,10 +89,10 @@ beforeAll(async () => {
     closed: await make('Closed Room', { mode: 'exclusive', status: 'under_maintenance', limits: ADVANCE }),
   };
   for (const id of Object.values(amenities)) {
-    await expectStatus(await h.put(`/properties/${p1}/amenities/${id}/schedule`, tok, { windows: ALL_DAYS }), 200);
+    await expectStatus(await putAmenityWrite(h, `/properties/${p1}/amenities/${id}/schedule`, tok, { windows: ALL_DAYS }), 200);
   }
   await expectStatus(
-    await h.put(`/properties/${p1}/amenities/${amenities.paid}/price-rules`, tok, { basis: 'per_slot', standard: '50000' }),
+    await putAmenityWrite(h, `/properties/${p1}/amenities/${amenities.paid}/price-rules`, tok, { basis: 'per_slot', standard: '50000' }),
     200,
   );
 
@@ -294,7 +295,7 @@ describe('BKG-03 booking creation: confirm at once, or wait for approval', () =>
     const p2 = b.p2;
     const tokenB = b.pm2.accessToken;
     const amenity = (await expectStatus(await h.post(`/properties/${p2}/amenities`, tokenB, { name: 'Club Pool', category: 'Pool', mode: 'exclusive', limits: ADVANCE }), 201)).id;
-    await expectStatus(await h.put(`/properties/${p2}/amenities/${amenity}/schedule`, tokenB, { windows: ALL_DAYS }), 200);
+    await expectStatus(await putAmenityWrite(h, `/properties/${p2}/amenities/${amenity}/schedule`, tokenB, { windows: ALL_DAYS }), 200);
     const member = (await expectStatus(await h.post(`/properties/${p2}/members`, tokenB, { name: 'Club Member', mobile: '+919800000601' }), 201)).id;
     const clubMember = await h.get(`/properties/${p2}/members/${member}`, tokenB);
     expect((await h.post(`/properties/${p2}/members/${member}/status`, tokenB, { status: 'active', version: clubMember.body.version })).status).toBe(200);

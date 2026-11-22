@@ -308,13 +308,22 @@ export class CatalogueService {
 
   // ---------------- Weekly hours (AMN-03) ----------------
 
-  async setSchedule(actor: Actor, propertyId: string, amenityId: string, windows: readonly WeeklyWindow[], meta: RequestMeta): R<WeeklyWindow[]> {
+  /** AMN-03 / m10: replaces the weekly hours. Guarded by the amenity version, which the write bumps. */
+  async setSchedule(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    windows: readonly WeeklyWindow[],
+    expectedVersion: number,
+    meta: RequestMeta,
+  ): R<{ windows: WeeklyWindow[]; amenityVersion: number }> {
     const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
     if (!e.ok) return e;
     const valid = validateWeeklyWindows(windows);
     if (!valid.ok) return valid;
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
-      if (!(await tx.amenities.get(amenityId))) return deny({ type: 'amenity', id: amenityId });
+      const bumped = await this.lockAndBump(tx, amenityId, expectedVersion, deny);
+      if (!bumped.ok) return bumped;
       const before = await tx.schedules.list(amenityId);
       await tx.schedules.replace(amenityId, valid.value);
       await tx.audit.record({
@@ -325,9 +334,9 @@ export class CatalogueService {
         tenantId: e.value.tenantId,
         propertyId,
         before: { windows: before },
-        after: { windows: valid.value },
+        after: { windows: valid.value, amenityVersion: bumped.value.version },
       });
-      return ok(valid.value);
+      return ok({ windows: valid.value, amenityVersion: bumped.value.version });
     });
   }
 
@@ -397,7 +406,15 @@ export class CatalogueService {
 
   // ---------------- Prices and cancellation (AMN-04, AMN-08) ----------------
 
-  async setPriceRules(actor: Actor, propertyId: string, amenityId: string, input: PriceRulesInput, meta: RequestMeta): R<PriceTable> {
+  /** AMN-04 / m10: replaces the price rules. Guarded by the amenity version, which the write bumps. */
+  async setPriceRules(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    input: PriceRulesInput,
+    expectedVersion: number,
+    meta: RequestMeta,
+  ): R<{ table: PriceTable; amenityVersion: number }> {
     const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
     if (!e.ok) return e;
     const table: PriceTable = {
@@ -411,7 +428,8 @@ export class CatalogueService {
     const valid = validatePriceTable(table);
     if (!valid.ok) return valid;
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
-      if (!(await tx.amenities.get(amenityId))) return deny({ type: 'amenity', id: amenityId });
+      const bumped = await this.lockAndBump(tx, amenityId, expectedVersion, deny);
+      if (!bumped.ok) return bumped;
       const before = (await tx.prices.get(amenityId)) ?? defaultPriceTable();
       await tx.prices.replace(amenityId, valid.value);
       await tx.audit.record({
@@ -422,19 +440,28 @@ export class CatalogueService {
         tenantId: e.value.tenantId,
         propertyId,
         before: priceAudit(before),
-        after: priceAudit(valid.value),
+        after: { ...priceAudit(valid.value), amenityVersion: bumped.value.version },
       });
-      return ok(valid.value);
+      return ok({ table: valid.value, amenityVersion: bumped.value.version });
     });
   }
 
-  async setCancellationPolicy(actor: Actor, propertyId: string, amenityId: string, tiers: readonly CancellationTier[], meta: RequestMeta): R<CancellationTier[]> {
+  /** AMN-08 / m10: replaces the refund tiers. Guarded by the amenity version, which the write bumps. */
+  async setCancellationPolicy(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    tiers: readonly CancellationTier[],
+    expectedVersion: number,
+    meta: RequestMeta,
+  ): R<{ tiers: CancellationTier[]; amenityVersion: number }> {
     const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
     if (!e.ok) return e;
     const valid = validateCancellationTiers(tiers);
     if (!valid.ok) return valid;
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
-      if (!(await tx.amenities.get(amenityId))) return deny({ type: 'amenity', id: amenityId });
+      const bumped = await this.lockAndBump(tx, amenityId, expectedVersion, deny);
+      if (!bumped.ok) return bumped;
       const before = (await tx.policies.get(amenityId)) ?? [...DEFAULT_CANCELLATION_TIERS];
       await tx.policies.replace(amenityId, valid.value);
       await tx.audit.record({
@@ -445,9 +472,9 @@ export class CatalogueService {
         tenantId: e.value.tenantId,
         propertyId,
         before: { tiers: before },
-        after: { tiers: valid.value },
+        after: { tiers: valid.value, amenityVersion: bumped.value.version },
       });
-      return ok(valid.value);
+      return ok({ tiers: valid.value, amenityVersion: bumped.value.version });
     });
   }
 
@@ -495,6 +522,21 @@ export class CatalogueService {
   }
 
   // ---------------- internals ----------------
+
+  /**
+   * m10: locks the amenity row (queueing concurrent writers of its hours, prices and policy), checks the version the
+   * caller read (409 VERSION_CONFLICT when stale; 404 when the amenity is not in scope) and bumps the version in the
+   * same transaction. The bump is conditional on the version too, so a lost race still answers 409.
+   */
+  private async lockAndBump(tx: BookingsTx, amenityId: string, expectedVersion: number, deny: Deny): Promise<Result<Amenity, DomainError>> {
+    const current = await tx.amenities.get(amenityId, { forUpdate: true });
+    if (!current) return deny({ type: 'amenity', id: amenityId });
+    if (current.version !== expectedVersion) return err(versionConflict());
+    const after = updateAmenity(current, {}, 0);
+    if (!after.ok) return after;
+    if (!(await tx.amenities.update(after.value, expectedVersion))) return err(versionConflict());
+    return ok(after.value);
+  }
 
   /** AMN-13: the node must be a node of this property and the flag must be on. */
   private async structureNode(e: Entered, propertyId: string, nodeId: string): Promise<Result<true, DomainError>> {

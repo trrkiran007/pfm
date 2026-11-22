@@ -4,6 +4,7 @@ import { drainMemberInvitations } from './support/consumers';
 import { startHarness, type Harness } from './support/harness';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { acceptInviteRaw, buildWorld, switchTo, type TenantWorld, type World } from './support/world';
+import { amenityVersion, putAmenityWrite } from './support/amenity';
 
 /**
  * I3 slice 4: booking lifecycle (BKG-07 approve and reject, BKG-08 cancel with refund, BKG-09 lists, BKG-10
@@ -90,7 +91,7 @@ beforeAll(async () => {
     closable: await make('Tennis', { mode: 'exclusive', limits: ADVANCE }),
   };
   for (const id of Object.values(amenities)) {
-    await expectStatus(await h.put(`/properties/${p1}/amenities/${id}/schedule`, tok, { windows: ALL_DAYS }), 200);
+    await expectStatus(await putAmenityWrite(h, `/properties/${p1}/amenities/${id}/schedule`, tok, { windows: ALL_DAYS }), 200);
   }
 
   await setLevels(h, p1, tok);
@@ -289,7 +290,7 @@ describe('BKG-08 cancellation by consumer or staff (booking:delete), refund reco
   it('BR-BKG-08: the cancellation tiers are snapshotted at creation; a later policy edit does not change the stored snapshot', async () => {
     const day = freshDay();
     const own = await consumerBooking(amenities.court, [at(day, '18:00')]);
-    const policy = await h.put(`/properties/${a.p1}/amenities/${amenities.court}/cancellation-policy`, a.pm.accessToken, {
+    const policy = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${amenities.court}/cancellation-policy`, a.pm.accessToken, {
       tiers: [{ hoursBefore: 0, refundPercent: 0 }],
     });
     expect(policy.status).toBe(200);
@@ -623,7 +624,7 @@ describe('OQ-52 (B1) checked_in blocks its slot, capacity, mode, limits and clos
   beforeAll(async () => {
     const newAmenity = async (name: string, body: object) => {
       const created = await expectStatus(await hp(`/properties/${a.p1}/amenities`, tok(), { name, category: 'B1', ...body }), 201);
-      await expectStatus(await h.put(`/properties/${a.p1}/amenities/${created.id}/schedule`, tok(), { windows: ALL_DAYS }), 200);
+      await expectStatus(await putAmenityWrite(h, `/properties/${a.p1}/amenities/${created.id}/schedule`, tok(), { windows: ALL_DAYS }), 200);
       return created.id as string;
     };
     limitAmenity = await newAmenity('B1 Limit', { mode: 'exclusive', limits: { ...ADVANCE, maxActivePerMember: 1 } });
@@ -668,8 +669,8 @@ describe('OQ-52 (B1) checked_in blocks its slot, capacity, mode, limits and clos
     const booked = await staffBooking(modeAmenity, [at(day, '13:00')]);
     await inProgress(booked.id);
     expect((await checkIn(booked.id, booked.version)).status).toBe(200);
-    // The amenity was created at version 1 and nothing else has written it since.
-    const res = await h.patch(`/properties/${a.p1}/amenities/${modeAmenity}`, tok(), { mode: 'shared', capacity: 2, version: 1 });
+    const version = await amenityVersion(h, tok(), a.p1, modeAmenity);
+    const res = await h.patch(`/properties/${a.p1}/amenities/${modeAmenity}`, tok(), { mode: 'shared', capacity: 2, version });
     expect(res.status, JSON.stringify(res.body)).toBe(409);
     expect(code(res)).toBe('INVALID_STATE');
   });
@@ -746,7 +747,7 @@ describe('OQ-52 (B1) checked_in blocks its slot, capacity, mode, limits and clos
 describe('m9 a plain blackout and booking creation for one amenity serialise on the amenity lock (AMN-03, BR-BKG-02)', () => {
   it('m9 @concurrency: Given creates racing a blackout over the same slot, Then the blackout is accepted, every create is a booking or a business refusal, and a later create is refused', async () => {
     const amenity = await expectStatus(await hp(`/properties/${a.p1}/amenities`, a.pm.accessToken, { name: 'B1 Blackout Race', category: 'B1', mode: 'exclusive', limits: ADVANCE }), 201);
-    await expectStatus(await h.put(`/properties/${a.p1}/amenities/${amenity.id}/schedule`, a.pm.accessToken, { windows: ALL_DAYS }), 200);
+    await expectStatus(await putAmenityWrite(h, `/properties/${a.p1}/amenities/${amenity.id}/schedule`, a.pm.accessToken, { windows: ALL_DAYS }), 200);
     const amenityId = amenity.id as string;
     for (let round = 0; round < 3; round++) {
       const day = freshDay();

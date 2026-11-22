@@ -105,7 +105,6 @@ export class AmenitiesController {
           ...(b.slotMinutes !== undefined ? { slotMinutes: b.slotMinutes } : {}),
           ...(b.bufferMinutes !== undefined ? { bufferMinutes: b.bufferMinutes } : {}),
           ...(b.structureNodeId !== undefined ? { structureNodeId: b.structureNodeId } : {}),
-          ...(b.photos ? { photos: b.photos } : {}),
           ...(b.eligibility ? { eligibility: b.eligibility } : {}),
           ...(b.limits ? { limits: b.limits } : {}),
         },
@@ -155,8 +154,8 @@ export class AmenitiesController {
       openMinute: minutes(w.opens, 'windows.opens'),
       closeMinute: minutes(w.closes, 'windows.closes'),
     }));
-    const saved = unwrap(await this.s.catalogue.setSchedule(actor, id, amenityId, windows, meta));
-    return { windows: saved.map(windowView) };
+    const saved = unwrap(await this.s.catalogue.setSchedule(actor, id, amenityId, windows, b.version, meta));
+    return { windows: saved.windows.map(windowView), amenityVersion: saved.amenityVersion };
   }
 
   @Get(':propertyId/amenities/:amenityId/blackouts')
@@ -233,10 +232,11 @@ export class AmenitiesController {
               }
             : null,
         },
+        b.version,
         meta,
       ),
     );
-    return priceView(saved);
+    return { ...priceView(saved.table), amenityVersion: saved.amenityVersion };
   }
 
   @Put(':propertyId/amenities/:amenityId/cancellation-policy')
@@ -248,8 +248,8 @@ export class AmenitiesController {
     @Meta() meta: RequestMeta,
   ) {
     const b = parse(CancellationPolicyBody, body);
-    const tiers = unwrap(await this.s.catalogue.setCancellationPolicy(actor, id, amenityId, b.tiers, meta));
-    return { tiers: tiersView(tiers) };
+    const saved = unwrap(await this.s.catalogue.setCancellationPolicy(actor, id, amenityId, b.tiers, b.version, meta));
+    return { tiers: tiersView(saved.tiers), amenityVersion: saved.amenityVersion };
   }
 
   @Get(':propertyId/amenities/:amenityId/availability')

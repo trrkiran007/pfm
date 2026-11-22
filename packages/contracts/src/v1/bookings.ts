@@ -3,6 +3,12 @@ import { z } from '../zod';
 import { OccupancyTypeSchema } from './residency';
 import { paginated, VersionSchema } from './shared';
 
+/** m10: writes of the weekly hours, price rules and cancellation policy are optimistic on the amenity version. */
+const AmenityVersionRead = z
+  .number()
+  .int()
+  .openapi({ description: 'The amenity version after this write (m10).', example: 3 });
+
 /**
  * Bookings contract (AMN-01..09, AMN-13, BKG-01/02, BKG-10/11). Money is an integer number of paise as a decimal
  * string (safe beyond 2^53). Times are ISO 8601 UTC; local calendar dates are YYYY-MM-DD in the property timezone.
@@ -67,11 +73,11 @@ const AmenityFields = z.object({
   slotMinutes: z.number().int().min(15).max(1440).optional(),
   bufferMinutes: z.number().int().min(0).max(240).optional(),
   structureNodeId: UuidV7Schema.nullish(),
-  photos: z.array(UuidV7Schema).max(10).optional(),
   eligibility: EligibilityInput.optional(),
   limits: LimitsInput.optional(),
-});
+}).strict();
 
+/** m13: photos are not part of the amenity body; they change only through the photo endpoints (strict: 400). */
 export const CreateAmenityBody = AmenityFields.openapi('CreateAmenity');
 export const PatchAmenityBody = AmenityFields.partial().extend({ version: VersionSchema }).openapi('PatchAmenity');
 
@@ -130,8 +136,12 @@ export const AmenityListQuery = z.object({
 });
 
 const Window = z.object({ weekday: z.number().int().min(1).max(7), opens: HHMM, closes: HHMM });
-export const ScheduleBody = z.object({ windows: z.array(Window).max(42) }).openapi('AmenitySchedule');
-export const ScheduleResponse = z.object({ windows: z.array(Window) }).openapi('AmenityScheduleView');
+export const ScheduleBody = z
+  .object({ version: VersionSchema, windows: z.array(Window).max(42) })
+  .openapi('AmenitySchedule', { description: 'm10: `version` is the amenity version the caller read (409 VERSION_CONFLICT when stale).' });
+export const ScheduleResponse = z
+  .object({ windows: z.array(Window), amenityVersion: AmenityVersionRead })
+  .openapi('AmenityScheduleView');
 
 const Blackout = z
   .object({ id: UuidV7Schema, startsAt: Instant, endsAt: Instant, reason: z.string(), closure: z.boolean() })
@@ -152,6 +162,7 @@ const PeakBody = z
   .openapi('PeakRate');
 export const PriceRulesBody = z
   .object({
+    version: VersionSchema,
     basis: PriceBasisSchema,
     standard: Paise,
     deposit: Paise.optional(),
@@ -171,13 +182,20 @@ export const PriceRulesView = z
     currency: z.string(),
   })
   .openapi('AmenityPriceRulesView');
+/** m10: the saved rules and the amenity version after the write. */
+export const PriceRulesWriteView = PriceRulesView.extend({ amenityVersion: AmenityVersionRead }).openapi('AmenityPriceRulesWriteView');
 
 const Tier = z.object({
   hoursBefore: z.number().int().min(0).max(8760),
   refundPercent: z.number().int().min(0).max(100),
 });
-export const CancellationPolicyBody = z.object({ tiers: z.array(Tier).min(1).max(10) }).openapi('CancellationPolicy');
+export const CancellationPolicyBody = z
+  .object({ version: VersionSchema, tiers: z.array(Tier).min(1).max(10) })
+  .openapi('CancellationPolicy');
 export const CancellationPolicyView = z.object({ tiers: z.array(Tier) }).openapi('CancellationPolicyView');
+export const CancellationPolicyWriteView = z
+  .object({ tiers: z.array(Tier), amenityVersion: AmenityVersionRead })
+  .openapi('CancellationPolicyWriteView');
 
 export const AmenityDetailSchema = z
   .object({

@@ -1356,7 +1356,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     params: B.AmenityItemParams,
     body: B.ScheduleBody,
     response: B.ScheduleResponse,
-    errors: [400, 403, 404],
+    errors: [400, 403, 404, 409],
   }),
   BKG({
     method: 'get',
@@ -1398,8 +1398,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     requirements: ['AMN-04'],
     params: B.AmenityItemParams,
     body: B.PriceRulesBody,
-    response: B.PriceRulesView,
-    errors: [400, 403, 404],
+    response: B.PriceRulesWriteView,
+    errors: [400, 403, 404, 409],
   }),
   BKG({
     method: 'put',
@@ -1409,8 +1409,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     requirements: ['AMN-08', 'BR-BKG-05'],
     params: B.AmenityItemParams,
     body: B.CancellationPolicyBody,
-    response: B.CancellationPolicyView,
-    errors: [400, 403, 404],
+    response: B.CancellationPolicyWriteView,
+    errors: [400, 403, 404, 409],
   }),
   BKG({
     method: 'post',

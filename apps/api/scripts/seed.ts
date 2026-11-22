@@ -185,11 +185,12 @@ async function main() {
 
     // 5. Amenities (I3, AMN-01..08): six synthetic amenities with weekly hours, prices, a policy and one blackout.
     //    Idempotent: an amenity with the same name is kept as it is.
-    const ensureAmenity = async (propertyId: string, input: CreateAmenityInput): Promise<string> => {
+    const ensureAmenity = async (propertyId: string, input: CreateAmenityInput): Promise<{ id: string; version: number }> => {
       const existing = must(await s.catalogue.listAmenities(ta, propertyId, { limit: 200 }, meta), 'list amenities');
       const found = existing.items.find((x) => x.name === input.name);
-      if (found) return found.id;
-      return must(await s.catalogue.createAmenity(ta, propertyId, input, meta), `create ${input.name}`).id;
+      if (found) return { id: found.id, version: found.version };
+      const created = must(await s.catalogue.createAmenity(ta, propertyId, input, meta), `create ${input.name}`);
+      return { id: created.id, version: created.version };
     };
     const daily = (opensMinute: number, closesMinute: number): WeeklyWindow[] =>
       ([1, 2, 3, 4, 5, 6, 7] as Weekday[]).map((weekday) => ({ weekday, openMinute: opensMinute, closeMinute: closesMinute }));
@@ -201,32 +202,37 @@ async function main() {
       { propertyId: green, input: { name: 'Guest Room', category: 'Clubhouse', mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'staff_approval' }, hours: daily(9 * 60, 21 * 60), basis: 'free', rate: 0n, deposit: 0n },
       { propertyId: club, input: { name: 'Club Pool', category: 'Pool', mode: 'shared', capacity: 30, slotMinutes: 60, bufferMinutes: 0, eligibility: { memberOnly: true } }, hours: daily(7 * 60, 21 * 60), basis: 'free', rate: 0n, deposit: 0n },
     ];
+    // m10: each write carries the amenity version the previous write returned (the seed runs in order).
     const seededAmenities = new Map<string, string>();
     for (const c of catalogue) {
-      const amenityId = await ensureAmenity(c.propertyId, c.input);
-      seededAmenities.set(c.input.name, amenityId);
-      must(await s.catalogue.setSchedule(ta, c.propertyId, amenityId, c.hours, meta), `hours ${c.input.name}`);
+      const seeded = await ensureAmenity(c.propertyId, c.input);
+      seededAmenities.set(c.input.name, seeded.id);
+      const hours = must(await s.catalogue.setSchedule(ta, c.propertyId, seeded.id, c.hours, seeded.version, meta), `hours ${c.input.name}`);
       must(
         await s.catalogue.setPriceRules(
           ta,
           c.propertyId,
-          amenityId,
+          seeded.id,
           { basis: c.basis, standardMinor: c.rate, depositMinor: c.deposit, weekendMinor: null, peak: null },
+          hours.amenityVersion,
           meta,
         ),
         `prices ${c.input.name}`,
       );
     }
+    const partyHall = seededAmenities.get('Party Hall')!;
+    const partyHallVersion = must(await s.catalogue.getAmenity(ta, green, partyHall, meta), 'read party hall').amenity.version;
     must(
       await s.catalogue.setCancellationPolicy(
         ta,
         green,
-        seededAmenities.get('Party Hall')!,
+        partyHall,
         [
           { hoursBefore: 48, refundPercent: 100 },
           { hoursBefore: 24, refundPercent: 50 },
           { hoursBefore: 0, refundPercent: 0 },
         ],
+        partyHallVersion,
         meta,
       ),
       'party hall policy',

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
+import { amenityVersion, putAmenityWrite } from './support/amenity';
 import { auditRows, buildWorld, type TenantWorld, type World } from './support/world';
 
 /**
@@ -264,10 +265,28 @@ describe('AMN-01 update an amenity (optimistic version, AMN-02 mode guard)', () 
   });
 });
 
+describe('m13 amenity bodies carry no photos (AMN-01)', () => {
+  it('m13: photos in a create or a patch body are refused (400); the photo endpoints are the only way to attach them', async () => {
+    const created = await createAs(a.pm.accessToken, a.p1, { name: 'Photo Refusal Court', photos: [] });
+    expect(created.status).toBe(400);
+    expect(created.body.error.code).toBe('VALIDATION_FAILED');
+    expect(created.body.error.details[0].message).toContain('photos');
+    const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
+    const v = await amenityVersion(h, a.pm.accessToken, a.p1, id);
+    const patched = await h.patch(`/properties/${a.p1}/amenities/${id}`, a.pm.accessToken, {
+      photos: ['0196f000-0000-7000-8000-000000000002'],
+      version: v,
+    });
+    expect(patched.status).toBe(400);
+    expect(patched.body.error.details[0].message).toContain('photos');
+    expect(await amenityVersion(h, a.pm.accessToken, a.p1, id)).toBe(v);
+  });
+});
+
 describe('AMN-03 weekly hours (schedule)', () => {
   it('AMN-03: a manager sets several windows per day; the response lists them in order (200)', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
-    const res = await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
+    const res = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
       windows: [
         { weekday: 1, opens: '06:00', closes: '09:00' },
         { weekday: 1, opens: '17:00', closes: '21:00' },
@@ -286,18 +305,18 @@ describe('AMN-03 weekly hours (schedule)', () => {
 
   it('AMN-03: overlapping windows, a bad time and an unknown weekday are refused (400)', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
-    const overlap = await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
+    const overlap = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
       windows: [
         { weekday: 2, opens: '06:00', closes: '10:00' },
         { weekday: 2, opens: '09:00', closes: '12:00' },
       ],
     });
     expect(overlap.status).toBe(400);
-    const badTime = await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
+    const badTime = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
       windows: [{ weekday: 2, opens: '25:00', closes: '26:00' }],
     });
     expect(badTime.status).toBe(400);
-    const badDay = await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
+    const badDay = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
       windows: [{ weekday: 9, opens: '06:00', closes: '07:00' }],
     });
     expect(badDay.status).toBe(400);
@@ -305,9 +324,33 @@ describe('AMN-03 weekly hours (schedule)', () => {
 
   it('BR-ACC-01: a front desk user cannot set hours (403); another tenant gets 404', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
-    expect((await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.frontDesk.accessToken, { windows: [] })).status).toBe(403);
-    expect((await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, b.admin.accessToken, { windows: [] })).status).toBe(404);
-    expect((await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm2.accessToken, { windows: [] })).status).toBe(404);
+    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.frontDesk.accessToken, { windows: [] })).status).toBe(403);
+    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, b.admin.accessToken, { windows: [] })).status).toBe(404);
+    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.pm2.accessToken, { windows: [] })).status).toBe(404);
+  });
+  it('m10: the schedule write needs the amenity version (400 without it); a stale one is 409 and changes nothing; a write bumps the version', async () => {
+    const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
+    const before = await h.get(`/properties/${a.p1}/amenities/${id}`, a.pm.accessToken);
+    const v = before.body.amenity.version as number;
+    const missing = await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, { windows: [] });
+    expect(missing.status).toBe(400);
+    const stale = await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
+      windows: [{ weekday: 3, opens: '06:00', closes: '07:00' }],
+      version: v + 5,
+    });
+    expect(stale.status).toBe(409);
+    expect(stale.body.error.code).toBe('VERSION_CONFLICT');
+    const unchanged = await h.get(`/properties/${a.p1}/amenities/${id}`, a.pm.accessToken);
+    expect(unchanged.body.schedule).toEqual(before.body.schedule);
+    expect(unchanged.body.amenity.version).toBe(v);
+    const ok = await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
+      windows: [{ weekday: 3, opens: '06:00', closes: '07:00' }],
+      version: v,
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.amenityVersion).toBe(v + 1);
+    const after = await h.get(`/properties/${a.p1}/amenities/${id}`, a.pm.accessToken);
+    expect(after.body.amenity.version).toBe(v + 1);
   });
 });
 
@@ -372,7 +415,7 @@ describe('AMN-03 blackout periods', () => {
 describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
   it('AMN-04: a paid per-slot rate with a weekend and a peak rate is stored and returned (200)', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
-    const res = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
+    const res = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
       basis: 'per_slot',
       standard: '50000',
       weekend: '70000',
@@ -386,17 +429,17 @@ describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
 
   it('AMN-04: a free amenity cannot carry a rate; a paid one needs a rate (400)', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
-    const freeWithRate = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
+    const freeWithRate = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
       basis: 'free',
       standard: '500',
     });
     expect(freeWithRate.status).toBe(400);
-    const paidNoRate = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
+    const paidNoRate = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
       basis: 'per_hour',
       standard: '0',
     });
     expect(paidNoRate.status).toBe(400);
-    const badAmount = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
+    const badAmount = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
       basis: 'per_hour',
       standard: '12.50',
     });
@@ -405,7 +448,7 @@ describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
 
   it('AMN-08: refund tiers are stored in order (200); a later cancellation may not refund more (400)', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
-    const ok = await h.put(`/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.pm.accessToken, {
+    const ok = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.pm.accessToken, {
       tiers: [
         { hoursBefore: 0, refundPercent: 0 },
         { hoursBefore: 48, refundPercent: 100 },
@@ -414,7 +457,7 @@ describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
     });
     expect(ok.status).toBe(200);
     expect(ok.body.tiers.map((t: { hoursBefore: number }) => t.hoursBefore)).toEqual([48, 12, 0]);
-    const rising = await h.put(`/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.pm.accessToken, {
+    const rising = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.pm.accessToken, {
       tiers: [
         { hoursBefore: 48, refundPercent: 20 },
         { hoursBefore: 12, refundPercent: 90 },
@@ -423,14 +466,70 @@ describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
     expect(rising.status).toBe(400);
   });
 
+  it('m10: price rules and the policy need the amenity version; a stale one is 409 and a write bumps the version', async () => {
+    const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
+    const v = await amenityVersion(h, a.pm.accessToken, a.p1, id);
+    const priceMissing = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, { basis: 'free', standard: '0' });
+    expect(priceMissing.status).toBe(400);
+    const priceStale = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
+      basis: 'per_hour',
+      standard: '30000',
+      version: v + 5,
+    });
+    expect(priceStale.status).toBe(409);
+    expect(priceStale.body.error.code).toBe('VERSION_CONFLICT');
+    const priceOk = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
+      basis: 'per_hour',
+      standard: '30000',
+      version: v,
+    });
+    expect(priceOk.status).toBe(200);
+    expect(priceOk.body.amenityVersion).toBe(v + 1);
+    const policyStale = await h.put(`/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.pm.accessToken, {
+      tiers: [{ hoursBefore: 0, refundPercent: 0 }],
+      version: v,
+    });
+    expect(policyStale.status).toBe(409);
+    expect(policyStale.body.error.code).toBe('VERSION_CONFLICT');
+    const policyOk = await h.put(`/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.pm.accessToken, {
+      tiers: [{ hoursBefore: 0, refundPercent: 0 }],
+      version: v + 1,
+    });
+    expect(policyOk.status).toBe(200);
+    expect(policyOk.body.amenityVersion).toBe(v + 2);
+    expect(await amenityVersion(h, a.pm.accessToken, a.p1, id)).toBe(v + 2);
+  });
+
   it('BR-ACC-01: a consumer cannot change prices or policy (403); another property gets 404', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
     const body = { basis: 'free', standard: '0' };
-    expect((await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.consumer.accessToken, body)).status).toBe(403);
-    expect((await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, b.pm.accessToken, body)).status).toBe(404);
+    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, a.consumer.accessToken, body)).status).toBe(403);
+    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, b.pm.accessToken, body)).status).toBe(404);
     expect(
-      (await h.put(`/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.consumer.accessToken, { tiers: [{ hoursBefore: 0, refundPercent: 0 }] })).status,
+      (await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.consumer.accessToken, { tiers: [{ hoursBefore: 0, refundPercent: 0 }] })).status,
     ).toBe(403);
+  });
+});
+
+describe('@concurrency m10 amenity version guards hours, prices and policy', () => {
+  it('@concurrency m10: parallel hour writes that read the same version: exactly one wins, the version moves by one', async () => {
+    const created = await createAs(a.pm.accessToken, a.p1, { name: 'Concurrent Court' });
+    expect(created.status).toBe(201);
+    const id = created.body.id as string;
+    const v = created.body.version as number;
+    const writes = Array.from({ length: 6 }, (_, i) =>
+      h.put(`/properties/${a.p1}/amenities/${id}/schedule`, a.pm.accessToken, {
+        windows: [{ weekday: 4, opens: `0${i}:00`, closes: `0${i}:30` }],
+        version: v,
+      }),
+    );
+    const results = await Promise.all(writes);
+    const won = results.filter((r) => r.status === 200);
+    const lost = results.filter((r) => r.status === 409);
+    expect(won).toHaveLength(1);
+    expect(lost).toHaveLength(5);
+    expect(lost.every((r) => r.body.error.code === 'VERSION_CONFLICT')).toBe(true);
+    expect(await amenityVersion(h, a.pm.accessToken, a.p1, id)).toBe(v + 1);
   });
 });
 

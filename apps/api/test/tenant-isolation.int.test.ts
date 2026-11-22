@@ -2,6 +2,7 @@ import { withRequestTransaction, type RequestDbContext } from '@propsquare/platf
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { buildWorld, createStaff, login, switchTo, type World } from './support/world';
+import { putAmenityWrite } from './support/amenity';
 
 let h: Harness;
 let w: World;
@@ -177,14 +178,14 @@ async function seedBookings(t: World['alpha']) {
   if (amenity.status !== 201) throw new Error(`seed amenity: ${amenity.status} ${JSON.stringify(amenity.body)}`);
   const id = amenity.body.id as string;
   await h.post(`/properties/${t.p1}/amenities`, tok, { name: 'Isolation Pool', category: 'Pool', mode: 'shared', capacity: 10 });
-  await h.put(`/properties/${t.p1}/amenities/${id}/schedule`, tok, { windows: [{ weekday: 1, opens: '06:00', closes: '09:00' }] });
+  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/schedule`, tok, { windows: [{ weekday: 1, opens: '06:00', closes: '09:00' }] });
   await h.post(`/properties/${t.p1}/amenities/${id}/blackouts`, tok, {
     startsAt: '2030-01-01T04:00:00Z',
     endsAt: '2030-01-01T05:00:00Z',
     reason: 'Isolation',
   });
-  await h.put(`/properties/${t.p1}/amenities/${id}/price-rules`, tok, { basis: 'per_slot', standard: '50000' });
-  await h.put(`/properties/${t.p1}/amenities/${id}/cancellation-policy`, tok, {
+  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/price-rules`, tok, { basis: 'per_slot', standard: '50000' });
+  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/cancellation-policy`, tok, {
     tiers: [
       { hoursBefore: 24, refundPercent: 100 },
       { hoursBefore: 0, refundPercent: 0 },

@@ -4,6 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { buildWorld, type TenantWorld, type World } from './support/world';
+import { putAmenityWrite } from './support/amenity';
 
 /**
  * I3 traceability gap tests (QA review): rules whose acceptance criterion was proven only in the domain layer or only
@@ -79,7 +80,7 @@ async function amenity(body: object): Promise<string> {
     201,
   );
   await expectStatus(
-    await h.put(`/properties/${a.p1}/amenities/${created.id}/schedule`, a.pm.accessToken, { windows: ALL_DAYS }),
+    await putAmenityWrite(h, `/properties/${a.p1}/amenities/${created.id}/schedule`, a.pm.accessToken, { windows: ALL_DAYS }),
     200,
   );
   return created.id as string;
@@ -270,17 +271,17 @@ describe('BR-BKG-08 later edits of hours, buffer, slot length, price and policy 
       200,
     );
     await expectStatus(
-      await h.put(`/properties/${a.p1}/amenities/${id}/schedule`, tok, {
+      await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, tok, {
         windows: [{ weekday: 1, opens: '06:00', closes: '10:00' }],
       }),
       200,
     );
     await expectStatus(
-      await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, tok, { basis: 'per_slot', standard: '99900' }),
+      await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, tok, { basis: 'per_slot', standard: '99900' }),
       200,
     );
     await expectStatus(
-      await h.put(`/properties/${a.p1}/amenities/${id}/cancellation-policy`, tok, {
+      await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/cancellation-policy`, tok, {
         tiers: [{ hoursBefore: 0, refundPercent: 0 }],
       }),
       200,

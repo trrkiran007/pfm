@@ -90,6 +90,7 @@ export default function AmenityDetailPage() {
         propertyId={propertyId}
         amenityId={amenity.id}
         windows={detail.schedule}
+        version={amenity.version}
         readOnly={readOnly}
         onResult={saved}
       />
@@ -100,6 +101,7 @@ export default function AmenityDetailPage() {
         propertyId={propertyId}
         amenityId={amenity.id}
         pricing={detail.pricing}
+        version={amenity.version}
         readOnly={readOnly}
         onResult={saved}
       />
@@ -108,6 +110,7 @@ export default function AmenityDetailPage() {
         propertyId={propertyId}
         amenityId={amenity.id}
         tiers={detail.cancellationPolicy}
+        version={amenity.version}
         readOnly={readOnly}
         onResult={saved}
       />
@@ -208,12 +211,15 @@ function ScheduleForm({
   propertyId,
   amenityId,
   windows,
+  version,
   readOnly,
   onResult,
 }: {
   propertyId: string;
   amenityId: string;
   windows: Window[];
+  /** m10: the amenity version the hours are saved against. */
+  version: number;
   readOnly: boolean;
   onResult: (r: Result) => Promise<void>;
 }) {
@@ -225,7 +231,7 @@ function ScheduleForm({
     setBusy(true);
     const res = await api.PUT('/api/v1/properties/{propertyId}/amenities/{amenityId}/schedule', {
       params: { path: { propertyId, amenityId } },
-      body: { windows: rows },
+      body: { windows: rows, version },
     });
     setBusy(false);
     await onResult(res);
@@ -415,12 +421,14 @@ function PriceForm({
   propertyId,
   amenityId,
   pricing,
+  version,
   readOnly,
   onResult,
 }: {
   propertyId: string;
   amenityId: string;
   pricing: Detail['pricing'];
+  version: number;
   readOnly: boolean;
   onResult: (r: Result) => Promise<void>;
 }) {
@@ -453,6 +461,7 @@ function PriceForm({
     const res = await api.PUT('/api/v1/properties/{propertyId}/amenities/{amenityId}/price-rules', {
       params: { path: { propertyId, amenityId } },
       body: {
+        version,
         basis: form.basis,
         standard: standard as string,
         deposit: deposit as string,
@@ -526,12 +535,14 @@ function PolicyForm({
   propertyId,
   amenityId,
   tiers,
+  version,
   readOnly,
   onResult,
 }: {
   propertyId: string;
   amenityId: string;
   tiers: Tier[];
+  version: number;
   readOnly: boolean;
   onResult: (r: Result) => Promise<void>;
 }) {
@@ -543,7 +554,7 @@ function PolicyForm({
     setBusy(true);
     const res = await api.PUT('/api/v1/properties/{propertyId}/amenities/{amenityId}/cancellation-policy', {
       params: { path: { propertyId, amenityId } },
-      body: { tiers: rows },
+      body: { tiers: rows, version },
     });
     setBusy(false);
     await onResult(res);

@@ -3991,7 +3991,6 @@ export interface components {
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       structureNodeId?: string | null;
-      photos?: string[];
       eligibility?: components['schemas']['AmenityEligibilityInput'];
       limits?: components['schemas']['AmenityLimitsInput'];
     };
@@ -4060,7 +4059,6 @@ export interface components {
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       structureNodeId?: string | null;
-      photos?: string[];
       eligibility?: components['schemas']['AmenityEligibilityInput'];
       limits?: components['schemas']['AmenityLimitsInput'];
       /** @description Current version of the record (optimistic locking). */
@@ -4074,8 +4072,16 @@ export interface components {
         /** @example 06:30 */
         closes: string;
       }[];
+      /**
+       * @description The amenity version after this write (m10).
+       * @example 3
+       */
+      amenityVersion: number;
     };
+    /** @description m10: `version` is the amenity version the caller read (409 VERSION_CONFLICT when stale). */
     AmenitySchedule: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
       windows: {
         weekday: number;
         /** @example 06:30 */
@@ -4119,6 +4125,13 @@ export interface components {
       endsAt: string;
       reason: string;
     };
+    AmenityPriceRulesWriteView: components['schemas']['AmenityPriceRulesView'] & {
+      /**
+       * @description The amenity version after this write (m10).
+       * @example 3
+       */
+      amenityVersion: number;
+    };
     PeakRate: {
       weekdays: number[];
       /** @example 06:30 */
@@ -4132,6 +4145,8 @@ export interface components {
       amount: string;
     } | null;
     AmenityPriceRules: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
       basis: components['schemas']['PriceBasis'];
       /**
        * @description Integer paise (BR-MNY-01).
@@ -4150,13 +4165,20 @@ export interface components {
       weekend?: string | null;
       peak?: components['schemas']['PeakRate'];
     };
-    CancellationPolicyView: {
+    CancellationPolicyWriteView: {
       tiers: {
         hoursBefore: number;
         refundPercent: number;
       }[];
+      /**
+       * @description The amenity version after this write (m10).
+       * @example 3
+       */
+      amenityVersion: number;
     };
     CancellationPolicy: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
       tiers: {
         hoursBefore: number;
         refundPercent: number;
@@ -12063,6 +12085,15 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
       /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
       426: {
         headers: {
@@ -12304,7 +12335,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['AmenityPriceRulesView'];
+          'application/json': components['schemas']['AmenityPriceRulesWriteView'];
         };
       };
       /** @description Validation failed (VALIDATION_FAILED) */
@@ -12336,6 +12367,15 @@ export interface operations {
       };
       /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
         headers: {
           [name: string]: unknown;
         };
@@ -12378,7 +12418,7 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
-          'application/json': components['schemas']['CancellationPolicyView'];
+          'application/json': components['schemas']['CancellationPolicyWriteView'];
         };
       };
       /** @description Validation failed (VALIDATION_FAILED) */
@@ -12410,6 +12450,15 @@ export interface operations {
       };
       /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
         headers: {
           [name: string]: unknown;
         };

@@ -5431,16 +5431,6 @@
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
           },
-          "photos": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
-            },
-            "maxItems": 10
-          },
           "eligibility": {
             "$ref": "#/components/schemas/AmenityEligibilityInput"
           },
@@ -5452,7 +5442,8 @@
           "name",
           "category",
           "mode"
-        ]
+        ],
+        "additionalProperties": false
       },
       "PriceBasis": {
         "type": "string",
@@ -5673,16 +5664,6 @@
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
             "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
           },
-          "photos": {
-            "type": "array",
-            "items": {
-              "type": "string",
-              "format": "uuid",
-              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
-            },
-            "maxItems": 10
-          },
           "eligibility": {
             "$ref": "#/components/schemas/AmenityEligibilityInput"
           },
@@ -5697,7 +5678,8 @@
         },
         "required": [
           "version"
-        ]
+        ],
+        "additionalProperties": false
       },
       "AmenityScheduleView": {
         "type": "object",
@@ -5729,15 +5711,26 @@
                 "closes"
               ]
             }
+          },
+          "amenityVersion": {
+            "type": "integer",
+            "description": "The amenity version after this write (m10).",
+            "example": 3
           }
         },
         "required": [
-          "windows"
+          "windows",
+          "amenityVersion"
         ]
       },
       "AmenitySchedule": {
         "type": "object",
         "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          },
           "windows": {
             "type": "array",
             "items": {
@@ -5769,8 +5762,10 @@
           }
         },
         "required": [
+          "version",
           "windows"
-        ]
+        ],
+        "description": "m10: `version` is the amenity version the caller read (409 VERSION_CONFLICT when stale)."
       },
       "AmenityBlackout": {
         "type": "object",
@@ -5845,6 +5840,26 @@
           "reason"
         ]
       },
+      "AmenityPriceRulesWriteView": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/AmenityPriceRulesView"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "amenityVersion": {
+                "type": "integer",
+                "description": "The amenity version after this write (m10).",
+                "example": 3
+              }
+            },
+            "required": [
+              "amenityVersion"
+            ]
+          }
+        ]
+      },
       "PeakRate": {
         "type": [
           "object",
@@ -5888,6 +5903,11 @@
       "AmenityPriceRules": {
         "type": "object",
         "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          },
           "basis": {
             "$ref": "#/components/schemas/PriceBasis"
           },
@@ -5917,11 +5937,12 @@
           }
         },
         "required": [
+          "version",
           "basis",
           "standard"
         ]
       },
-      "CancellationPolicyView": {
+      "CancellationPolicyWriteView": {
         "type": "object",
         "properties": {
           "tiers": {
@@ -5945,15 +5966,26 @@
                 "refundPercent"
               ]
             }
+          },
+          "amenityVersion": {
+            "type": "integer",
+            "description": "The amenity version after this write (m10).",
+            "example": 3
           }
         },
         "required": [
-          "tiers"
+          "tiers",
+          "amenityVersion"
         ]
       },
       "CancellationPolicy": {
         "type": "object",
         "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          },
           "tiers": {
             "type": "array",
             "items": {
@@ -5980,6 +6012,7 @@
           }
         },
         "required": [
+          "version",
           "tiers"
         ]
       },
@@ -18465,6 +18498,16 @@
               }
             }
           },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
           "426": {
             "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
             "content": {
@@ -18879,7 +18922,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/AmenityPriceRulesView"
+                  "$ref": "#/components/schemas/AmenityPriceRulesWriteView"
                 }
               }
             }
@@ -18916,6 +18959,16 @@
           },
           "404": {
             "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
             "content": {
               "application/json": {
                 "schema": {
@@ -18999,7 +19052,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/CancellationPolicyView"
+                  "$ref": "#/components/schemas/CancellationPolicyWriteView"
                 }
               }
             }
@@ -19036,6 +19089,16 @@
           },
           "404": {
             "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
             "content": {
               "application/json": {
                 "schema": {
