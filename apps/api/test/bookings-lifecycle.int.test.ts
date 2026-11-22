@@ -772,4 +772,32 @@ describe('m9 a plain blackout and booking creation for one amenity serialise on 
       expect(late.status).toBeLessThan(500);
     }
   }, 120_000);
+
+  it('m9 @concurrency AMN-03: Given another transaction holds the amenity row, When a blackout is posted, Then it waits for that lock and succeeds after release', async () => {
+    const amenity = await expectStatus(await hp(`/properties/${a.p1}/amenities`, a.pm.accessToken, { name: 'M9 Lock Probe', category: 'B1', mode: 'exclusive', limits: ADVANCE }), 201);
+    const day = freshDay();
+    const holder = await h.db.superPool.connect();
+    try {
+      await holder.query('BEGIN');
+      // NO KEY UPDATE conflicts with the FOR UPDATE of booking creation but not with the KEY SHARE that the blackout's
+      // foreign key takes, so only an explicit amenity lock makes the blackout wait here.
+      await holder.query('SELECT id FROM bookings.amenity WHERE id = $1 FOR NO KEY UPDATE', [amenity.id]);
+      let settled = false;
+      const blackout = hp(`/properties/${a.p1}/amenities/${amenity.id}/blackouts`, a.pm.accessToken, {
+        startsAt: at(day, '17:00'),
+        endsAt: at(day, '18:00'),
+        reason: 'Pump repair',
+      }).then((r) => {
+        settled = true;
+        return r;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 1_500));
+      expect(settled, 'the blackout finished without waiting for the amenity lock').toBe(false);
+      await holder.query('COMMIT');
+      expect((await blackout).status).toBe(201);
+    } finally {
+      await holder.query('ROLLBACK');
+      holder.release();
+    }
+  }, 30_000);
 });
