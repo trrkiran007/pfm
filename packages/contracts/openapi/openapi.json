@@ -21389,6 +21389,24 @@
           {
             "schema": {
               "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Client semver (API-05)."
             },
             "required": false,

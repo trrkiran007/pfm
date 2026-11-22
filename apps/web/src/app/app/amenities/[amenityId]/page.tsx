@@ -663,22 +663,27 @@ function AffectedBookings({
   const [rows, setRows] = useState<AffectedBooking[] | null>(null);
   const [next, setNext] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
 
   const fetchPage = useCallback(
     async (cursor?: string) => {
       setBusy(true);
-      setFailed(false);
-      const { data } = await api.GET(
-        '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}/affected-bookings',
-        {
-          params: { path: { propertyId, amenityId, blackoutId }, query: { limit: 50, cursor } },
-        },
-      );
-      setBusy(false);
-      if (!data) return setFailed(true);
-      setRows((prev) => mergeAffectedPages(prev ?? [], data.items));
-      setNext(data.pageInfo.nextCursor);
+      setFailed(null);
+      try {
+        const { data, error } = await api.GET(
+          '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}/affected-bookings',
+          {
+            params: { path: { propertyId, amenityId, blackoutId }, query: { limit: 50, cursor } },
+          },
+        );
+        if (!data) return setFailed(apiMessage(error));
+        setRows((prev) => mergeAffectedPages(prev ?? [], data.items));
+        setNext(data.pageInfo.nextCursor);
+      } catch {
+        setFailed(t('amenities.affectedError'));
+      } finally {
+        setBusy(false);
+      }
     },
     [propertyId, amenityId, blackoutId],
   );
@@ -690,7 +695,7 @@ function AffectedBookings({
       <p className="mb-2 text-xs text-slate-600 dark:text-slate-400">{t('amenities.affectedHint')}</p>
       {failed && (
         <div className="mb-2 flex flex-wrap items-center gap-2">
-          <Notice kind="error">{t('amenities.affectedError')}</Notice>
+          <Notice kind="error">{failed}</Notice>
           <Button type="button" variant="secondary" onClick={() => void fetchPage(next ?? undefined)}>
             {t('amenities.affectedRetry')}
           </Button>

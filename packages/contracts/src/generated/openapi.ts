@@ -14430,6 +14430,8 @@ export interface operations {
       query?: {
         limit?: number;
         cursor?: string;
+        fields?: string;
+        include?: string;
       };
       header?: {
         'x-client-version'?: string;

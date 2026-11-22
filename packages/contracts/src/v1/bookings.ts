@@ -364,6 +364,8 @@ export const BookingListQuery = z.object({
 export const AffectedBookingsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(500).optional(),
+  fields: z.string().max(500).optional(),
+  include: z.string().max(200).optional(),
 });
 
 export const MyBookingsQuery = z.object({

@@ -12,6 +12,13 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Staff list of the bookings a blackout affects: `GET /api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}/affected-bookings`, staff with `booking:read` only, cursor paged, read only (nothing is cancelled and no event is written). It returns slot-blocking bookings (held and not lapsed, pending approval, confirmed, checked in) whose own time overlaps the blackout, buffers excluded (OQ-53, OQ-49, AMN-03, BKG-09). Other tenants, properties and amenities get an audited 404 (NFR-08).
 - Amenity page: each non-closure blackout opens its affected-bookings list (day, time in the property timezone, status, link to the booking), with loading, empty and error states and a load-more control; a blackout just added opens its list (OQ-53, AMN-03).
 
+### Slice 0 review fixes
+- API-08 (m6): a forged cursor no longer answers 500. It did on 14 of 15 paged endpoints since I1; it now returns the
+  first page, like an undecodable cursor.
+- OQ-80 (M1): CI compares a push from its pre-push tip, runs on main are never cancelled, hardened container.
+- OQ-61 (M2): a test fails when a code package has no dependency-cruiser alias; unused domain dependencies removed.
+- OQ-53: affected statuses derive from the shared set (m4), `fields`/`include` accepted (m5), clearer screen errors (m8).
+
 ## v0.1.0-i3 — I3 Amenities & Free Bookings (2026-11-22)
 
 ### Added
