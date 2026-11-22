@@ -31,3 +31,10 @@ export function addDays(ymd: string, days: number): string {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
+
+/** A `YYYY-MM-DD` calendar date as a short day label, e.g. `Mon 7 Dec` (a date only: no timezone shift). */
+export function formatDay(ymd: string): string {
+  return new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(
+    new Date(`${ymd}T00:00:00Z`),
+  );
+}

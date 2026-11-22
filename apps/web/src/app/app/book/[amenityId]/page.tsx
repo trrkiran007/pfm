@@ -8,21 +8,24 @@ import { Placeholder } from '../../../../components/booking-ui';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { createAttempt } from '../../../../lib/idempotency';
-import { timeOfDay, todayIn } from '../../../../lib/format';
+import { addDays, dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
 import { formatMinor } from '../../../../lib/money';
+import { toggleConsecutive, type SelectableSlot } from '../../../../lib/slot-selection';
 import { useActiveProperty } from '../../../../lib/use-property';
 
 type Detail = ResponseOf<'/api/v1/properties/{propertyId}/amenities/{amenityId}', 'get'>;
 type Availability = ResponseOf<'/api/v1/properties/{propertyId}/amenities/{amenityId}/availability', 'get'>;
+type Slot = Availability['slots'][number];
 type Quote = ResponseOf<'/api/v1/properties/{propertyId}/bookings/quote', 'post'>;
 type Booking = ResponseOf<'/api/v1/properties/{propertyId}/bookings', 'post'>;
 type Unit = ResponseOf<'/api/v1/me/units', 'get'>['items'][number];
 
 /**
- * BKG-01..03 consumer booking: availability for a day, a server quote for the chosen slots, terms acceptance, then
- * the booking. The quote's terms hash is sent back so the server refuses changed terms (BKG-02, TERMS_CHANGED).
+ * BKG-01..03 consumer booking: availability for a day or a week, consecutive slots of one day, a server quote for the
+ * chosen slots, terms acceptance, then the booking. The quote's terms hash is sent back so the server refuses changed
+ * terms (BKG-02, TERMS_CHANGED).
  */
 export default function BookAmenityPage() {
   const { amenityId } = useParams<{ amenityId: string }>();
@@ -35,6 +38,8 @@ export default function BookAmenityPage() {
   const [day, setDay] = useState<string>('');
   const [availability, setAvailability] = useState<Availability | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [selectedDay, setSelectedDay] = useState<string | null>(null);
+  const [view, setView] = useState<'day' | 'week'>('day');
   const [headCount, setHeadCount] = useState(1);
   const [quote, setQuote] = useState<Quote | null>(null);
   const [accepted, setAccepted] = useState(false);
@@ -59,12 +64,13 @@ export default function BookAmenityPage() {
   useEffect(() => {
     if (!propertyId) return;
     setAvailability(null);
+    const to = view === 'week' ? addDays(currentDay, 6) : currentDay;
     void api
       .GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/availability', {
-        params: { path: { propertyId, amenityId }, query: { from: currentDay, to: currentDay } },
+        params: { path: { propertyId, amenityId }, query: { from: currentDay, to } },
       })
       .then(({ data, error: err }) => (data ? setAvailability(data) : setError(apiMessage(err))));
-  }, [propertyId, amenityId, currentDay]);
+  }, [propertyId, amenityId, currentDay, view]);
 
   /** Any change to what is being booked is a new request: the old quote and attempt no longer apply. */
   function changed() {
@@ -75,6 +81,25 @@ export default function BookAmenityPage() {
   }
 
   const maxHeads = detail?.amenity.mode === 'shared' ? detail.amenity.capacity : 1;
+
+  /** The slots of each day in the loaded range, in time order (the server lists them in time order). */
+  const slotsByDay = new Map<string, Slot[]>();
+  for (const s of availability?.slots ?? []) {
+    const key = dayKey(s.startsAt, tz);
+    slotsByDay.set(key, [...(slotsByDay.get(key) ?? []), s]);
+  }
+  const weekDays = Array.from({ length: 7 }, (_, i) => addDays(currentDay, i));
+  const days = view === 'week' ? weekDays : [currentDay];
+
+  /** BKG-01: a booking is one day's consecutive slots. A click on another day starts a new selection. */
+  function pick(day: string, slot: Slot) {
+    const daySlots: SelectableSlot[] = (slotsByDay.get(day) ?? []).map((x) => ({ startsAt: x.startsAt, free: x.state === 'free' }));
+    const base = selectedDay === day ? selected : [];
+    const next = toggleConsecutive(daySlots, base, slot.startsAt);
+    setSelected(next);
+    setSelectedDay(next.length > 0 ? day : null);
+    changed();
+  }
 
   async function getQuote() {
     if (!propertyId || selected.length === 0) return;
@@ -150,7 +175,7 @@ export default function BookAmenityPage() {
 
       <Card title={t('book.pickSlots')}>
         <div className="mb-3 grid gap-3 sm:grid-cols-3">
-          <Field label={t('book.day')} type="date" value={currentDay} onChange={(e) => { setDay(e.target.value); changed(); setSelected([]); }} />
+          <Field label={t('book.day')} type="date" value={currentDay} onChange={(e) => { setDay(e.target.value); changed(); setSelected([]); setSelectedDay(null); }} />
           {amenity.mode === 'shared' && (
             <Field label={t('book.headCount')} type="number" min={1} max={maxHeads} value={headCount} onChange={(e) => { setHeadCount(Math.min(maxHeads, Math.max(1, Number(e.target.value) || 1))); changed(); }} />
           )}
@@ -162,44 +187,60 @@ export default function BookAmenityPage() {
             </Select>
           )}
         </div>
+        <div role="group" aria-label={t('book.view')} className="mb-3 flex gap-2">
+          {(['day', 'week'] as const).map((v) => (
+            <Button key={v} type="button" variant={view === v ? 'primary' : 'secondary'} aria-pressed={view === v} onClick={() => { setView(v); changed(); setSelected([]); setSelectedDay(null); }}>
+              {t(`book.view.${v}`)}
+            </Button>
+          ))}
+        </div>
         {!availability ? (
           <Placeholder kind="loading" />
         ) : availability.slots.length === 0 ? (
           <Placeholder kind="empty">{t('book.noSlots')}</Placeholder>
         ) : (
-          <fieldset className="grid gap-2 sm:grid-cols-3">
-            <legend className="sr-only">{t('book.slots')}</legend>
-            {availability.slots.map((s) => {
-              const isFree = s.state === 'free';
+          <div className={view === 'week' ? 'grid gap-4 sm:grid-cols-2 lg:grid-cols-7' : 'flex flex-col gap-2'}>
+            {days.map((day) => {
+              const list = slotsByDay.get(day) ?? [];
               return (
-                <label
-                  key={s.startsAt}
-                  className={`flex items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm ${isFree ? 'border-slate-300 dark:border-slate-700' : 'border-slate-200 text-slate-500 dark:border-slate-800'}`}
-                >
-                  <span className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      disabled={!isFree || !bookable}
-                      checked={selected.includes(s.startsAt)}
-                      onChange={(e) => {
-                        setSelected(e.target.checked ? [...selected, s.startsAt] : selected.filter((x) => x !== s.startsAt));
-                        changed();
-                      }}
-                    />
-                    {timeOfDay(s.startsAt, tz)}–{timeOfDay(s.endsAt, tz)}
-                  </span>
-                  <span>
-                    {isFree
-                      ? amenity.mode === 'shared' && s.remainingCapacity !== null
-                        ? t('book.remaining', { count: s.remainingCapacity })
-                        : t('book.free')
-                      : t(`availability.${s.reason ?? 'taken'}`)}
-                  </span>
-                </label>
+                <fieldset key={day} className="flex min-w-0 flex-col gap-2">
+                  <legend className="mb-1 text-sm font-medium">{formatDay(day)}</legend>
+                  {list.length === 0 ? (
+                    <p className="text-sm text-slate-500">{t('book.noSlots')}</p>
+                  ) : (
+                    list.map((s) => {
+                      const isFree = s.state === 'free';
+                      return (
+                        <label
+                          key={s.startsAt}
+                          className={`flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2 text-sm ${isFree ? 'border-slate-300 dark:border-slate-700' : 'border-slate-200 text-slate-500 dark:border-slate-800'}`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              disabled={!isFree || !bookable}
+                              checked={selectedDay === day && selected.includes(s.startsAt)}
+                              onChange={() => pick(day, s)}
+                            />
+                            {timeOfDay(s.startsAt, tz)}–{timeOfDay(s.endsAt, tz)}
+                          </span>
+                          <span>
+                            {isFree
+                              ? amenity.mode === 'shared' && s.remainingCapacity !== null
+                                ? t('book.remaining', { count: s.remainingCapacity })
+                                : t('book.free')
+                              : t(`availability.${s.reason ?? 'taken'}`)}
+                          </span>
+                        </label>
+                      );
+                    })
+                  )}
+                </fieldset>
               );
             })}
-          </fieldset>
+          </div>
         )}
+        {selected.length > 0 && <p className="mt-3 text-sm">{t('book.selectedCount', { count: selected.length })}</p>}
         <div className="mt-4">
           <Button type="button" disabled={busy || selected.length === 0 || !bookable} onClick={() => void getQuote()}>
             {t('book.getQuote')}

@@ -301,5 +301,12 @@
   "occupancyType.owner": "Owner",
   "occupancyType.tenant_occupant": "Tenant",
   "occupancyType.family": "Family member",
-  "occupancyType.lessee": "Lessee"
+  "occupancyType.lessee": "Lessee",
+  "book.view": "Show availability",
+  "book.view.day": "Day",
+  "book.view.week": "Week",
+  "book.selectedCount": "{count} consecutive slots selected on one day.",
+  "errors.SLOT_UNAVAILABLE": "That time is not available. Choose another time.",
+  "errors.OUTSIDE_BOOKING_WINDOW": "That time is outside the booking window. Check the advance window and the minimum notice.",
+  "errors.IDEMPOTENCY_KEY_REQUIRED": "The request could not be sent safely. Start again."
 }
