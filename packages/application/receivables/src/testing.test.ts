@@ -89,6 +89,12 @@ describe('ADR-0004 the receivables fakes match their PostgreSQL adapters', () =>
     ).toEqual({ kind: 'proceed' });
   });
 
+  it('RWA-01: a sealed value opens only for its own entity and key version', async () => {
+    const { fake, entity } = seeded();
+    await expect(fake.bank.open(entity.sealed, fake.ids.next())).rejects.toThrow();
+    await expect(fake.bank.open({ ...entity.sealed, kekVersion: 2 }, entity.id)).rejects.toThrow();
+  });
+
   it('ADR-0014: the audit entry keeps a protected field only as a reference', async () => {
     const { fake } = seeded();
     await fake.uow.run(scope, (tx) =>
