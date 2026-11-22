@@ -5,6 +5,22 @@ export const BookingErrorCodes = {
   VALIDATION_FAILED: 'VALIDATION_FAILED',
   INVALID_STATE: 'INVALID_STATE',
   SLOT_UNAVAILABLE: 'SLOT_UNAVAILABLE',
+  /** BR-BKG-01: an exclusive slot is already held, pending or confirmed (409). */
+  BOOKING_SLOT_TAKEN: 'BOOKING_SLOT_TAKEN',
+  /** BR-BKG-02: the shared slot has fewer seats left than the request (422). */
+  CAPACITY_EXCEEDED: 'CAPACITY_EXCEEDED',
+  /** BR-BKG-04 / AMN-06: a per-unit, per-member or weekly-hours cap would be exceeded (422). */
+  BOOKING_LIMIT_REACHED: 'BOOKING_LIMIT_REACHED',
+  /** AMN-05 / BR-BKG-07: the slot is in the past, inside the minimum notice, or beyond the advance window (422). */
+  OUTSIDE_BOOKING_WINDOW: 'OUTSIDE_BOOKING_WINDOW',
+  /** AMN-05 / MEM-09: the booker is not eligible for this amenity or unit (403). */
+  NOT_ELIGIBLE: 'NOT_ELIGIBLE',
+  /** AMN-04 / OQ-40: a non-zero quote cannot be booked until I6 (422). */
+  PAID_BOOKING_NOT_AVAILABLE: 'PAID_BOOKING_NOT_AVAILABLE',
+  /** BKG-02: creation without the accepted terms hash (400). */
+  TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
+  /** BKG-02: the terms changed since the quote was shown (409). */
+  TERMS_CHANGED: 'TERMS_CHANGED',
 } as const;
 
 export interface FieldIssue {
