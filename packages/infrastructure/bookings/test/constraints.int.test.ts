@@ -143,6 +143,37 @@ describe('BR-BKG-01 (OQ-52) checked_in blocks its slot like confirmed', () => {
   });
 });
 
+describe('BR-BKG-01 (m8) blocked_during is a finite, non-empty, half-open [start, end) range', () => {
+  /** Inserts a confirmed booking whose blocked_during is the given range SQL; `bounds` fill its $8.. placeholders. */
+  const insertWithRange = (a: Amenity, rangeSql: string, bounds: readonly (string | null)[]) =>
+    db.superPool.query(
+      `INSERT INTO bookings.booking (id, tenant_id, property_id, amenity_id, member_id, starts_at, ends_at, blocked_during,
+                                     head_count, exclusive, status, created_by_kind, terms_snapshot, version)
+       VALUES ($1,$2,$3,$4,$5,$6,$7, ${rangeSql}, 1, true, 'confirmed', 'staff', '{}'::jsonb, 1)`,
+      [ids.next(), a.tenant, a.property, a.id, ids.next(), SLOT.start, SLOT.end, ...bounds],
+    );
+
+  it('BR-BKG-01: a closed-upper range [start, end] is refused', async () => {
+    const a = await amenity();
+    await expect(insertWithRange(a, `tstzrange($8, $9, '[]')`, [SLOT.start, SLOT.end])).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('BR-BKG-01: an empty range is refused', async () => {
+    const a = await amenity();
+    await expect(insertWithRange(a, `tstzrange($8, $8, '[)')`, [SLOT.start])).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('BR-BKG-01: an unbounded range is refused', async () => {
+    const a = await amenity();
+    await expect(insertWithRange(a, `tstzrange($8, NULL, '[)')`, [SLOT.start])).rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('BR-BKG-01: a half-open finite range is accepted', async () => {
+    const a = await amenity();
+    await expect(insertWithRange(a, `tstzrange($8, $9, '[)')`, [SLOT.start, SLOT.blockedEnd])).resolves.toBeDefined();
+  });
+});
+
 describe('BR-BKG-02 shared amenities are not constrained by the exclusion (capacity is checked in the application)', () => {
   it('BR-BKG-02: overlapping shared bookings are stored side by side', async () => {
     const pool = await amenity('shared');
