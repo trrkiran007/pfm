@@ -17989,16 +17989,66 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AmenityPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                      "name": "Tennis Court",
+                      "category": "Sports court",
+                      "description": "Two floodlit clay courts.",
+                      "locationText": "Block B, ground level",
+                      "capacity": 1,
+                      "rulesText": "Non-marking shoes only.",
+                      "status": "active",
+                      "mode": "exclusive",
+                      "approvalMode": "auto_confirm",
+                      "slotMinutes": 60,
+                      "bufferMinutes": 15,
+                      "structureNodeId": null,
+                      "photos": [],
+                      "eligibility": {
+                        "occupancyTypes": [
+                          "owner",
+                          "tenant_occupant"
+                        ],
+                        "memberOnly": false,
+                        "blockDefaulters": false,
+                        "defaulterDays": 60,
+                        "reservedPlanCodes": []
+                      },
+                      "limits": {
+                        "advanceWindowDays": 30,
+                        "minNoticeMinutes": 60,
+                        "maxActivePerUnit": 2,
+                        "maxActivePerMember": 2,
+                        "maxHoursPerWeek": 6
+                      },
+                      "version": 3
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18014,21 +18064,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18085,6 +18151,14 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateAmenity"
+              },
+              "example": {
+                "name": "Tennis Court",
+                "category": "Sports court",
+                "mode": "exclusive",
+                "slotMinutes": 60,
+                "bufferMinutes": 15,
+                "rulesText": "Non-marking shoes only."
               }
             }
           }
@@ -18096,16 +18170,58 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Amenity"
+                },
+                "example": {
+                  "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "name": "Tennis Court",
+                  "category": "Sports court",
+                  "description": "Two floodlit clay courts.",
+                  "locationText": "Block B, ground level",
+                  "capacity": 1,
+                  "rulesText": "Non-marking shoes only.",
+                  "status": "active",
+                  "mode": "exclusive",
+                  "approvalMode": "auto_confirm",
+                  "slotMinutes": 60,
+                  "bufferMinutes": 15,
+                  "structureNodeId": null,
+                  "photos": [],
+                  "eligibility": {
+                    "occupancyTypes": [
+                      "owner",
+                      "tenant_occupant"
+                    ],
+                    "memberOnly": false,
+                    "blockDefaulters": false,
+                    "defaulterDays": 60,
+                    "reservedPlanCodes": []
+                  },
+                  "limits": {
+                    "advanceWindowDays": 30,
+                    "minNoticeMinutes": 60,
+                    "maxActivePerUnit": 2,
+                    "maxActivePerMember": 2,
+                    "maxHoursPerWeek": 6
+                  },
+                  "version": 1
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18121,21 +18237,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18216,6 +18348,101 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AmenityDetail"
+                },
+                "example": {
+                  "amenity": {
+                    "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                    "name": "Tennis Court",
+                    "category": "Sports court",
+                    "description": "Two floodlit clay courts.",
+                    "locationText": "Block B, ground level",
+                    "capacity": 1,
+                    "rulesText": "Non-marking shoes only.",
+                    "status": "active",
+                    "mode": "exclusive",
+                    "approvalMode": "auto_confirm",
+                    "slotMinutes": 60,
+                    "bufferMinutes": 15,
+                    "structureNodeId": null,
+                    "photos": [],
+                    "eligibility": {
+                      "occupancyTypes": [
+                        "owner",
+                        "tenant_occupant"
+                      ],
+                      "memberOnly": false,
+                      "blockDefaulters": false,
+                      "defaulterDays": 60,
+                      "reservedPlanCodes": []
+                    },
+                    "limits": {
+                      "advanceWindowDays": 30,
+                      "minNoticeMinutes": 60,
+                      "maxActivePerUnit": 2,
+                      "maxActivePerMember": 2,
+                      "maxHoursPerWeek": 6
+                    },
+                    "version": 3
+                  },
+                  "schedule": [
+                    {
+                      "weekday": 1,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 2,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 3,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 4,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 5,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 6,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 7,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    }
+                  ],
+                  "pricing": {
+                    "basis": "per_slot",
+                    "standard": "50000",
+                    "deposit": "100000",
+                    "weekend": "70000",
+                    "peak": null,
+                    "currency": "INR"
+                  },
+                  "cancellationPolicy": [
+                    {
+                      "hoursBefore": 48,
+                      "refundPercent": 100
+                    },
+                    {
+                      "hoursBefore": 24,
+                      "refundPercent": 50
+                    },
+                    {
+                      "hoursBefore": 0,
+                      "refundPercent": 0
+                    }
+                  ]
                 }
               }
             }
@@ -18231,21 +18458,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18313,6 +18556,10 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PatchAmenity"
+              },
+              "example": {
+                "version": 3,
+                "slotMinutes": 90
               }
             }
           }
@@ -18324,16 +18571,58 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Amenity"
+                },
+                "example": {
+                  "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "name": "Tennis Court",
+                  "category": "Sports court",
+                  "description": "Two floodlit clay courts.",
+                  "locationText": "Block B, ground level",
+                  "capacity": 1,
+                  "rulesText": "Non-marking shoes only.",
+                  "status": "active",
+                  "mode": "exclusive",
+                  "approvalMode": "auto_confirm",
+                  "slotMinutes": 90,
+                  "bufferMinutes": 15,
+                  "structureNodeId": null,
+                  "photos": [],
+                  "eligibility": {
+                    "occupancyTypes": [
+                      "owner",
+                      "tenant_occupant"
+                    ],
+                    "memberOnly": false,
+                    "blockDefaulters": false,
+                    "defaulterDays": 60,
+                    "reservedPlanCodes": []
+                  },
+                  "limits": {
+                    "advanceWindowDays": 30,
+                    "minNoticeMinutes": 60,
+                    "maxActivePerUnit": 2,
+                    "maxActivePerMember": 2,
+                    "maxHoursPerWeek": 6
+                  },
+                  "version": 4
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18349,31 +18638,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18443,6 +18756,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AmenitySchedule"
+              },
+              "example": {
+                "version": 3,
+                "windows": [
+                  {
+                    "weekday": 1,
+                    "opens": "06:00",
+                    "closes": "22:00"
+                  },
+                  {
+                    "weekday": 2,
+                    "opens": "06:00",
+                    "closes": "22:00"
+                  },
+                  {
+                    "weekday": 3,
+                    "opens": "06:00",
+                    "closes": "22:00"
+                  },
+                  {
+                    "weekday": 4,
+                    "opens": "06:00",
+                    "closes": "22:00"
+                  },
+                  {
+                    "weekday": 5,
+                    "opens": "06:00",
+                    "closes": "22:00"
+                  },
+                  {
+                    "weekday": 6,
+                    "opens": "06:00",
+                    "closes": "22:00"
+                  },
+                  {
+                    "weekday": 7,
+                    "opens": "06:00",
+                    "closes": "22:00"
+                  }
+                ]
               }
             }
           }
@@ -18454,16 +18807,64 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AmenityScheduleView"
+                },
+                "example": {
+                  "windows": [
+                    {
+                      "weekday": 1,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 2,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 3,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 4,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 5,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 6,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    },
+                    {
+                      "weekday": 7,
+                      "opens": "06:00",
+                      "closes": "22:00"
+                    }
+                  ],
+                  "amenityVersion": 4
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18479,31 +18880,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18574,6 +18999,17 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AmenityBlackouts"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f3a2-7c2e-7d4b-8a11-5e0c9b7d2f03",
+                      "startsAt": "2026-12-10T04:00:00Z",
+                      "endsAt": "2026-12-10T05:00:00Z",
+                      "reason": "Resurfacing",
+                      "closure": false
+                    }
+                  ]
                 }
               }
             }
@@ -18589,21 +19025,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18671,6 +19123,11 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateAmenityBlackout"
+              },
+              "example": {
+                "startsAt": "2026-12-10T04:00:00Z",
+                "endsAt": "2026-12-10T05:00:00Z",
+                "reason": "Resurfacing"
               }
             }
           }
@@ -18682,16 +19139,31 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AmenityBlackout"
+                },
+                "example": {
+                  "id": "0196f3a2-7c2e-7d4b-8a11-5e0c9b7d2f03",
+                  "startsAt": "2026-12-10T04:00:00Z",
+                  "endsAt": "2026-12-10T05:00:00Z",
+                  "reason": "Resurfacing",
+                  "closure": false
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18707,21 +19179,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18803,6 +19291,9 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Ok"
+                },
+                "example": {
+                  "ok": true
                 }
               }
             }
@@ -18818,31 +19309,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18912,6 +19427,25 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AmenityPriceRules"
+              },
+              "example": {
+                "version": 4,
+                "basis": "per_slot",
+                "standard": "50000",
+                "deposit": "100000",
+                "weekend": "70000",
+                "peak": {
+                  "weekdays": [
+                    1,
+                    2,
+                    3,
+                    4,
+                    5
+                  ],
+                  "from": "18:00",
+                  "to": "22:00",
+                  "amount": "80000"
+                }
               }
             }
           }
@@ -18923,16 +19457,44 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AmenityPriceRulesWriteView"
+                },
+                "example": {
+                  "basis": "per_slot",
+                  "standard": "50000",
+                  "deposit": "100000",
+                  "weekend": "70000",
+                  "peak": {
+                    "weekdays": [
+                      1,
+                      2,
+                      3,
+                      4,
+                      5
+                    ],
+                    "from": "18:00",
+                    "to": "22:00",
+                    "amount": "80000"
+                  },
+                  "currency": "INR",
+                  "amenityVersion": 5
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -18948,31 +19510,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19042,6 +19628,23 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CancellationPolicy"
+              },
+              "example": {
+                "version": 5,
+                "tiers": [
+                  {
+                    "hoursBefore": 48,
+                    "refundPercent": 100
+                  },
+                  {
+                    "hoursBefore": 24,
+                    "refundPercent": 50
+                  },
+                  {
+                    "hoursBefore": 0,
+                    "refundPercent": 0
+                  }
+                ]
               }
             }
           }
@@ -19053,16 +19656,41 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/CancellationPolicyWriteView"
+                },
+                "example": {
+                  "tiers": [
+                    {
+                      "hoursBefore": 48,
+                      "refundPercent": 100
+                    },
+                    {
+                      "hoursBefore": 24,
+                      "refundPercent": 50
+                    },
+                    {
+                      "hoursBefore": 0,
+                      "refundPercent": 0
+                    }
+                  ],
+                  "amenityVersion": 6
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19078,31 +19706,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19172,6 +19824,9 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PhotoUploadRequest"
+              },
+              "example": {
+                "contentType": "image/jpeg"
               }
             }
           }
@@ -19183,16 +19838,35 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PhotoUpload"
+                },
+                "example": {
+                  "photoId": "0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04",
+                  "key": "bookings/0196f3a0-0000-7000-8000-000000000009/0196f3a0-1111-7aaa-8bbb-000000000001/amenities/0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01/0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04",
+                  "url": "https://storage.example.test/upload/amenity-photos",
+                  "fields": {
+                    "key": "synthetic-object-key",
+                    "Content-Type": "image/jpeg"
+                  },
+                  "expiresAt": "2026-12-01T04:10:00Z",
+                  "maxBytes": 5242880
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19208,21 +19882,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19303,6 +19993,10 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/ConfirmAmenityPhoto"
+              },
+              "example": {
+                "version": 3,
+                "contentType": "image/jpeg"
               }
             }
           }
@@ -19314,16 +20008,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Amenity"
+                },
+                "example": {
+                  "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "name": "Tennis Court",
+                  "category": "Sports court",
+                  "description": "Two floodlit clay courts.",
+                  "locationText": "Block B, ground level",
+                  "capacity": 1,
+                  "rulesText": "Non-marking shoes only.",
+                  "status": "active",
+                  "mode": "exclusive",
+                  "approvalMode": "auto_confirm",
+                  "slotMinutes": 60,
+                  "bufferMinutes": 15,
+                  "structureNodeId": null,
+                  "photos": [
+                    "0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04"
+                  ],
+                  "eligibility": {
+                    "occupancyTypes": [
+                      "owner",
+                      "tenant_occupant"
+                    ],
+                    "memberOnly": false,
+                    "blockDefaulters": false,
+                    "defaulterDays": 60,
+                    "reservedPlanCodes": []
+                  },
+                  "limits": {
+                    "advanceWindowDays": 30,
+                    "minNoticeMinutes": 60,
+                    "maxActivePerUnit": 2,
+                    "maxActivePerMember": 2,
+                    "maxHoursPerWeek": 6
+                  },
+                  "version": 4
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19339,31 +20077,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19433,6 +20195,12 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/OrderAmenityPhotos"
+              },
+              "example": {
+                "photos": [
+                  "0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04"
+                ],
+                "version": 4
               }
             }
           }
@@ -19444,16 +20212,60 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Amenity"
+                },
+                "example": {
+                  "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "name": "Tennis Court",
+                  "category": "Sports court",
+                  "description": "Two floodlit clay courts.",
+                  "locationText": "Block B, ground level",
+                  "capacity": 1,
+                  "rulesText": "Non-marking shoes only.",
+                  "status": "active",
+                  "mode": "exclusive",
+                  "approvalMode": "auto_confirm",
+                  "slotMinutes": 60,
+                  "bufferMinutes": 15,
+                  "structureNodeId": null,
+                  "photos": [
+                    "0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04"
+                  ],
+                  "eligibility": {
+                    "occupancyTypes": [
+                      "owner",
+                      "tenant_occupant"
+                    ],
+                    "memberOnly": false,
+                    "blockDefaulters": false,
+                    "defaulterDays": 60,
+                    "reservedPlanCodes": []
+                  },
+                  "limits": {
+                    "advanceWindowDays": 30,
+                    "minNoticeMinutes": 60,
+                    "maxActivePerUnit": 2,
+                    "maxActivePerMember": 2,
+                    "maxHoursPerWeek": 6
+                  },
+                  "version": 5
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19469,31 +20281,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19575,6 +20411,10 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PhotoDownloadLink"
+                },
+                "example": {
+                  "url": "https://storage.example.test/download/amenity-photo?signature=synthetic",
+                  "expiresAt": "2026-12-01T04:05:00Z"
                 }
               }
             }
@@ -19590,21 +20430,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19695,16 +20551,54 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AvailabilityView"
+                },
+                "example": {
+                  "timezone": "Asia/Kolkata",
+                  "mode": "exclusive",
+                  "capacity": 1,
+                  "slotMinutes": 60,
+                  "bufferMinutes": 15,
+                  "slots": [
+                    {
+                      "startsAt": "2026-12-07T04:30:00Z",
+                      "endsAt": "2026-12-07T05:30:00Z",
+                      "state": "taken",
+                      "reason": null,
+                      "remainingCapacity": null
+                    },
+                    {
+                      "startsAt": "2026-12-07T05:30:00Z",
+                      "endsAt": "2026-12-07T06:30:00Z",
+                      "state": "free",
+                      "reason": null,
+                      "remainingCapacity": null
+                    },
+                    {
+                      "startsAt": "2026-12-01T04:30:00Z",
+                      "endsAt": "2026-12-01T05:30:00Z",
+                      "state": "unavailable",
+                      "reason": "past",
+                      "remainingCapacity": null
+                    }
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19720,21 +20614,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19793,6 +20703,14 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/BookingQuoteRequest"
+              },
+              "example": {
+                "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                "startsAt": [
+                  "2026-12-07T04:30:00Z",
+                  "2026-12-07T05:30:00Z"
+                ],
+                "headCount": 1
               }
             }
           }
@@ -19804,16 +20722,67 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BookingQuote"
+                },
+                "example": {
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "currency": "INR",
+                  "headCount": 1,
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "total": "0",
+                  "requiresPayment": false,
+                  "lines": [
+                    {
+                      "code": "fee",
+                      "amount": "0",
+                      "description": "Free amenity"
+                    }
+                  ],
+                  "slots": [
+                    {
+                      "startsAt": "2026-12-07T04:30:00Z",
+                      "endsAt": "2026-12-07T05:30:00Z",
+                      "rateKind": "standard",
+                      "amount": "0"
+                    },
+                    {
+                      "startsAt": "2026-12-07T05:30:00Z",
+                      "endsAt": "2026-12-07T06:30:00Z",
+                      "rateKind": "standard",
+                      "amount": "0"
+                    }
+                  ],
+                  "rulesText": "Non-marking shoes only.",
+                  "cancellationPolicy": [
+                    {
+                      "hoursBefore": 24,
+                      "refundPercent": 100
+                    },
+                    {
+                      "hoursBefore": 0,
+                      "refundPercent": 0
+                    }
+                  ],
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f"
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19829,31 +20798,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED, NOT_ELIGIBLE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …)",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "SLOT_UNAVAILABLE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19923,6 +20916,16 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateBooking"
+              },
+              "example": {
+                "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                "startsAt": [
+                  "2026-12-07T04:30:00Z",
+                  "2026-12-07T05:30:00Z"
+                ],
+                "headCount": 1,
+                "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                "acceptedTermsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f"
               }
             }
           }
@@ -19934,16 +20937,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T06:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "confirmed",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 1
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, TERMS_NOT_ACCEPTED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -19959,41 +20993,73 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED, NOT_ELIGIBLE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: BOOKING_SLOT_TAKEN, TERMS_CHANGED, IDEMPOTENCY_IN_PROGRESS.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "BOOKING_SLOT_TAKEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …)",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, BOOKING_LIMIT_REACHED, PAID_BOOKING_NOT_AVAILABLE, IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "SLOT_UNAVAILABLE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20141,16 +21207,55 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BookingPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                      "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                      "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                      "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                      "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                      "startsAt": "2026-12-07T04:30:00Z",
+                      "endsAt": "2026-12-07T05:30:00Z",
+                      "headCount": 1,
+                      "exclusive": true,
+                      "status": "confirmed",
+                      "fee": "0",
+                      "tax": "0",
+                      "deposit": "0",
+                      "refund": "0",
+                      "currency": "INR",
+                      "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                      "createdByKind": "consumer",
+                      "decisionReason": null,
+                      "cancelInitiator": null,
+                      "cancelReason": null,
+                      "version": 1
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20166,21 +21271,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20251,6 +21372,29 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T05:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "confirmed",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 1
                 }
               }
             }
@@ -20266,21 +21410,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20350,6 +21510,9 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VersionedWrite"
+              },
+              "example": {
+                "version": 1
               }
             }
           }
@@ -20361,16 +21524,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T05:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "confirmed",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 2
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20386,31 +21580,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20480,6 +21698,10 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/RejectBooking"
+              },
+              "example": {
+                "version": 1,
+                "reason": "Court booked for coaching"
               }
             }
           }
@@ -20491,16 +21713,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T05:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "rejected",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": "Court booked for coaching",
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 2
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20516,31 +21769,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20621,6 +21898,10 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CancelBooking"
+              },
+              "example": {
+                "version": 2,
+                "reason": "Plans changed"
               }
             }
           }
@@ -20632,16 +21913,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T05:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "cancelled",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": "consumer",
+                  "cancelReason": "Plans changed",
+                  "version": 3
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20657,41 +21969,73 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, IDEMPOTENCY_IN_PROGRESS.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …)",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "IDEMPOTENCY_KEY_REUSED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20761,6 +22105,9 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VersionedWrite"
+              },
+              "example": {
+                "version": 2
               }
             }
           }
@@ -20772,16 +22119,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T05:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "checked_in",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 3
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20797,31 +22175,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20891,6 +22293,9 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VersionedWrite"
+              },
+              "example": {
+                "version": 3
               }
             }
           }
@@ -20902,16 +22307,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T05:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "completed",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 4
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -20927,31 +22363,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21021,6 +22481,9 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/VersionedWrite"
+              },
+              "example": {
+                "version": 2
               }
             }
           }
@@ -21032,16 +22495,47 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T05:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "no_show",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 3
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21057,31 +22551,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21162,6 +22680,11 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AmenityClosure"
+              },
+              "example": {
+                "startsAt": "2026-12-10T04:00:00Z",
+                "endsAt": "2026-12-10T08:00:00Z",
+                "reason": "Resurfacing the courts"
               }
             }
           }
@@ -21173,16 +22696,36 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AmenityClosureView"
+                },
+                "example": {
+                  "blackout": {
+                    "id": "0196f3a2-7c2e-7d4b-8a11-5e0c9b7d2f03",
+                    "startsAt": "2026-12-10T04:00:00Z",
+                    "endsAt": "2026-12-10T08:00:00Z",
+                    "reason": "Resurfacing the courts",
+                    "closure": true
+                  },
+                  "cancelledBookingIds": [
+                    "0196f3b0-2222-7ccc-8ddd-000000000002"
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21198,41 +22741,73 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …)",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "IDEMPOTENCY_KEY_REUSED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21326,16 +22901,55 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BookingPage"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                      "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                      "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                      "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                      "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                      "startsAt": "2026-12-07T04:30:00Z",
+                      "endsAt": "2026-12-07T05:30:00Z",
+                      "headCount": 1,
+                      "exclusive": true,
+                      "status": "confirmed",
+                      "fee": "0",
+                      "tax": "0",
+                      "deposit": "0",
+                      "refund": "0",
+                      "currency": "INR",
+                      "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                      "createdByKind": "consumer",
+                      "decisionReason": null,
+                      "cancelInitiator": null,
+                      "cancelReason": null,
+                      "version": 1
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21351,21 +22965,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21437,6 +23067,29 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T05:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "confirmed",
+                  "fee": "0",
+                  "tax": "0",
+                  "deposit": "0",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 1
                 }
               }
             }
@@ -21452,21 +23105,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21526,6 +23195,15 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BookingSettings"
+                },
+                "example": {
+                  "reminderOffsetsHours": [
+                    24,
+                    2
+                  ],
+                  "graceMinutes": 30,
+                  "holdMinutes": 10,
+                  "version": 0
                 }
               }
             }
@@ -21541,21 +23219,37 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21612,6 +23306,13 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PatchBookingSettings"
+              },
+              "example": {
+                "version": 0,
+                "reminderOffsetsHours": [
+                  24,
+                  2
+                ]
               }
             }
           }
@@ -21623,16 +23324,33 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/BookingSettings"
+                },
+                "example": {
+                  "reminderOffsetsHours": [
+                    24,
+                    2
+                  ],
+                  "graceMinutes": 30,
+                  "holdMinutes": 10,
+                  "version": 1
                 }
               }
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED)",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -21648,31 +23366,55 @@
             }
           },
           "403": {
-            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)",
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "404": {
-            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND)",
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }

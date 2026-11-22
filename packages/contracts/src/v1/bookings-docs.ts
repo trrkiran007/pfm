@@ -1,0 +1,262 @@
+/**
+ * C1 and C2 (I3 review): the documentation of the bookings and amenity operations, kept beside the route
+ * definitions and read by them. Error codes are the stable codes of the bookings context and of the application
+ * kernel (section 8). Examples are synthetic: UUIDs, dates and amounts that do not belong to any real property.
+ */
+
+const PROPERTY = '0196f3a0-1111-7aaa-8bbb-000000000001';
+const AMENITY = '0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01';
+const BLACKOUT = '0196f3a2-7c2e-7d4b-8a11-5e0c9b7d2f03';
+const PHOTO = '0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04';
+const BOOKING = '0196f3b0-2222-7ccc-8ddd-000000000002';
+const UNIT = '0196f3d0-4444-7eee-8fff-000000000004';
+const TERMS = '4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f';
+
+const SLOT_A = { startsAt: '2026-12-07T04:30:00Z', endsAt: '2026-12-07T05:30:00Z' };
+const SLOT_B = { startsAt: '2026-12-07T05:30:00Z', endsAt: '2026-12-07T06:30:00Z' };
+
+const amenity = {
+  id: AMENITY,
+  name: 'Tennis Court',
+  category: 'Sports court',
+  description: 'Two floodlit clay courts.',
+  locationText: 'Block B, ground level',
+  capacity: 1,
+  rulesText: 'Non-marking shoes only.',
+  status: 'active',
+  mode: 'exclusive',
+  approvalMode: 'auto_confirm',
+  slotMinutes: 60,
+  bufferMinutes: 15,
+  structureNodeId: null,
+  photos: [],
+  eligibility: {
+    occupancyTypes: ['owner', 'tenant_occupant'],
+    memberOnly: false,
+    blockDefaulters: false,
+    defaulterDays: 60,
+    reservedPlanCodes: [],
+  },
+  limits: { advanceWindowDays: 30, minNoticeMinutes: 60, maxActivePerUnit: 2, maxActivePerMember: 2, maxHoursPerWeek: 6 },
+  version: 3,
+};
+
+const weekdays = [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({ weekday, opens: '06:00', closes: '22:00' }));
+
+const booking = {
+  id: BOOKING,
+  propertyId: PROPERTY,
+  amenityId: AMENITY,
+  unitId: UNIT,
+  memberId: '0196f3c0-3333-7ddd-8eee-000000000003',
+  startsAt: SLOT_A.startsAt,
+  endsAt: SLOT_A.endsAt,
+  headCount: 1,
+  exclusive: true,
+  status: 'confirmed',
+  fee: '0',
+  tax: '0',
+  deposit: '0',
+  refund: '0',
+  currency: 'INR',
+  termsHash: TERMS,
+  createdByKind: 'consumer',
+  decisionReason: null,
+  cancelInitiator: null,
+  cancelReason: null,
+  version: 1,
+} as const;
+
+const page = <T>(items: T[]) => ({ items, pageInfo: { nextCursor: null, hasNextPage: false } });
+const quote = {
+  amenityId: AMENITY,
+  currency: 'INR',
+  headCount: 1,
+  fee: '0',
+  tax: '0',
+  deposit: '0',
+  total: '0',
+  requiresPayment: false,
+  lines: [{ code: 'fee', amount: '0', description: 'Free amenity' }],
+  slots: [SLOT_A, SLOT_B].map((s) => ({ ...s, rateKind: 'standard', amount: '0' })),
+  rulesText: 'Non-marking shoes only.',
+  cancellationPolicy: [
+    { hoursBefore: 24, refundPercent: 100 },
+    { hoursBefore: 0, refundPercent: 0 },
+  ],
+  termsHash: TERMS,
+};
+const policy = [
+  { hoursBefore: 48, refundPercent: 100 },
+  { hoursBefore: 24, refundPercent: 50 },
+  { hoursBefore: 0, refundPercent: 0 },
+];
+
+/** Stable codes per operation and status (C1). Idempotent writes get the Idempotency-Key codes from the route. */
+export const codes = {
+  listAmenities: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'] },
+  createAmenity: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'] },
+  getAmenity: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  updateAmenity: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+  },
+  setAmenitySchedule: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  listAmenityBlackouts: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  createAmenityBlackout: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  deleteAmenityBlackout: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['INVALID_STATE'] },
+  setAmenityPriceRules: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  setAmenityCancellationPolicy: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  requestAmenityPhotoUpload: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  confirmAmenityPhoto: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  orderAmenityPhotos: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  getAmenityPhotoLink: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getAmenityAvailability: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  quoteBooking: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED', 'NOT_ELIGIBLE'],
+    404: ['NOT_FOUND'],
+    422: ['SLOT_UNAVAILABLE'],
+  },
+  createBooking: {
+    400: ['VALIDATION_FAILED', 'TERMS_NOT_ACCEPTED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED', 'NOT_ELIGIBLE'],
+    404: ['NOT_FOUND'],
+    409: ['BOOKING_SLOT_TAKEN', 'TERMS_CHANGED'],
+    422: ['SLOT_UNAVAILABLE', 'OUTSIDE_BOOKING_WINDOW', 'CAPACITY_EXCEEDED', 'BOOKING_LIMIT_REACHED', 'PAID_BOOKING_NOT_AVAILABLE'],
+  },
+  listBookings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getBooking: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  approveBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
+  rejectBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
+  cancelBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
+  checkInBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
+  completeBooking: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
+  markBookingNoShow: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'], 409: ['VERSION_CONFLICT', 'INVALID_STATE'] },
+  closeAmenity: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+  listMyBookings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getMyBooking: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getBookingSettings: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  updateBookingSettings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'] },
+} as const;
+
+/** Media-type examples per operation (C2): `request` for the JSON body, `response` for the success body. */
+export const examples = {
+  listAmenities: { response: page([amenity]) },
+  createAmenity: {
+    request: { name: 'Tennis Court', category: 'Sports court', mode: 'exclusive', slotMinutes: 60, bufferMinutes: 15, rulesText: 'Non-marking shoes only.' },
+    response: { ...amenity, version: 1 },
+  },
+  getAmenity: {
+    response: {
+      amenity,
+      schedule: weekdays,
+      pricing: { basis: 'per_slot', standard: '50000', deposit: '100000', weekend: '70000', peak: null, currency: 'INR' },
+      cancellationPolicy: policy,
+    },
+  },
+  updateAmenity: { request: { version: 3, slotMinutes: 90 }, response: { ...amenity, slotMinutes: 90, version: 4 } },
+  setAmenitySchedule: { request: { version: 3, windows: weekdays }, response: { windows: weekdays, amenityVersion: 4 } },
+  listAmenityBlackouts: {
+    response: { items: [{ id: BLACKOUT, startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T05:00:00Z', reason: 'Resurfacing', closure: false }] },
+  },
+  createAmenityBlackout: {
+    request: { startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T05:00:00Z', reason: 'Resurfacing' },
+    response: { id: BLACKOUT, startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T05:00:00Z', reason: 'Resurfacing', closure: false },
+  },
+  deleteAmenityBlackout: { response: { ok: true } },
+  setAmenityPriceRules: {
+    request: {
+      version: 4,
+      basis: 'per_slot',
+      standard: '50000',
+      deposit: '100000',
+      weekend: '70000',
+      peak: { weekdays: [1, 2, 3, 4, 5], from: '18:00', to: '22:00', amount: '80000' },
+    },
+    response: {
+      basis: 'per_slot',
+      standard: '50000',
+      deposit: '100000',
+      weekend: '70000',
+      peak: { weekdays: [1, 2, 3, 4, 5], from: '18:00', to: '22:00', amount: '80000' },
+      currency: 'INR',
+      amenityVersion: 5,
+    },
+  },
+  setAmenityCancellationPolicy: {
+    request: { version: 5, tiers: policy },
+    response: { tiers: policy, amenityVersion: 6 },
+  },
+  requestAmenityPhotoUpload: {
+    request: { contentType: 'image/jpeg' },
+    response: {
+      photoId: PHOTO,
+      key: `bookings/0196f3a0-0000-7000-8000-000000000009/${PROPERTY}/amenities/${AMENITY}/${PHOTO}`,
+      url: 'https://storage.example.test/upload/amenity-photos',
+      fields: { key: 'synthetic-object-key', 'Content-Type': 'image/jpeg' },
+      expiresAt: '2026-12-01T04:10:00Z',
+      maxBytes: 5242880,
+    },
+  },
+  confirmAmenityPhoto: {
+    request: { version: 3, contentType: 'image/jpeg' },
+    response: { ...amenity, photos: [PHOTO], version: 4 },
+  },
+  orderAmenityPhotos: { request: { photos: [PHOTO], version: 4 }, response: { ...amenity, photos: [PHOTO], version: 5 } },
+  getAmenityPhotoLink: {
+    response: { url: 'https://storage.example.test/download/amenity-photo?signature=synthetic', expiresAt: '2026-12-01T04:05:00Z' },
+  },
+  getAmenityAvailability: {
+    response: {
+      timezone: 'Asia/Kolkata',
+      mode: 'exclusive',
+      capacity: 1,
+      slotMinutes: 60,
+      bufferMinutes: 15,
+      slots: [
+        { ...SLOT_A, state: 'taken', reason: null, remainingCapacity: null },
+        { ...SLOT_B, state: 'free', reason: null, remainingCapacity: null },
+        { startsAt: '2026-12-01T04:30:00Z', endsAt: '2026-12-01T05:30:00Z', state: 'unavailable', reason: 'past', remainingCapacity: null },
+      ],
+    },
+  },
+  quoteBooking: {
+    request: { amenityId: AMENITY, startsAt: [SLOT_A.startsAt, SLOT_B.startsAt], headCount: 1 },
+    response: quote,
+  },
+  createBooking: {
+    request: { amenityId: AMENITY, startsAt: [SLOT_A.startsAt, SLOT_B.startsAt], headCount: 1, unitId: UNIT, acceptedTermsHash: TERMS },
+    response: { ...booking, endsAt: SLOT_B.endsAt, version: 1 },
+  },
+  listBookings: { response: page([booking]) },
+  getBooking: { response: booking },
+  approveBooking: { request: { version: 1 }, response: { ...booking, version: 2, decisionReason: null } },
+  rejectBooking: {
+    request: { version: 1, reason: 'Court booked for coaching' },
+    response: { ...booking, status: 'rejected', decisionReason: 'Court booked for coaching', version: 2 },
+  },
+  cancelBooking: {
+    request: { version: 2, reason: 'Plans changed' },
+    response: { ...booking, status: 'cancelled', cancelInitiator: 'consumer', cancelReason: 'Plans changed', version: 3 },
+  },
+  checkInBooking: { request: { version: 2 }, response: { ...booking, status: 'checked_in', version: 3 } },
+  completeBooking: { request: { version: 3 }, response: { ...booking, status: 'completed', version: 4 } },
+  markBookingNoShow: { request: { version: 2 }, response: { ...booking, status: 'no_show', version: 3 } },
+  closeAmenity: {
+    request: { startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T08:00:00Z', reason: 'Resurfacing the courts' },
+    response: {
+      blackout: { id: BLACKOUT, startsAt: '2026-12-10T04:00:00Z', endsAt: '2026-12-10T08:00:00Z', reason: 'Resurfacing the courts', closure: true },
+      cancelledBookingIds: [BOOKING],
+    },
+  },
+  listMyBookings: { response: page([booking]) },
+  getMyBooking: { response: booking },
+  getBookingSettings: { response: { reminderOffsetsHours: [24, 2], graceMinutes: 30, holdMinutes: 10, version: 0 } },
+  updateBookingSettings: {
+    request: { version: 0, reminderOffsetsHours: [24, 2] },
+    response: { reminderOffsetsHours: [24, 2], graceMinutes: 30, holdMinutes: 10, version: 1 },
+  },
+} as const;

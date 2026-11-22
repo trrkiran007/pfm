@@ -10,6 +10,7 @@ import {
 import { z } from '../zod';
 import * as A from './auth';
 import * as B from './bookings';
+import * as BD from './bookings-docs';
 import * as G from './registry';
 import * as R from './resources';
 import * as RS from './residency';
@@ -44,6 +45,32 @@ export interface RouteDef {
    * `@Idempotent()`; the API rejects a missing key with 400 IDEMPOTENCY_KEY_REQUIRED before the use case runs.
    */
   readonly idempotent?: boolean;
+  /**
+   * C1: the stable business codes this operation can answer, per status. Idempotent writes also answer the
+   * Idempotency-Key codes (see `codesOf`).
+   */
+  readonly codes?: Readonly<Record<number, readonly string[]>>;
+  /** C2: synthetic media-type examples: the JSON request body and the success body. */
+  readonly examples?: { readonly request?: unknown; readonly response?: unknown };
+}
+
+/** ADR-0007: the Idempotency-Key codes every idempotent write can answer (400 missing or malformed, 409 in progress, 422 reused). */
+const IDEMPOTENCY_CODES: Readonly<Record<number, readonly string[]>> = {
+  400: ['IDEMPOTENCY_KEY_REQUIRED', 'IDEMPOTENCY_KEY_INVALID'],
+  409: ['IDEMPOTENCY_IN_PROGRESS'],
+  422: ['IDEMPOTENCY_KEY_REUSED'],
+};
+
+/** C1: the codes documented for a route, idempotency codes included for idempotent writes. */
+export function codesOf(route: RouteDef): Record<number, string[]> {
+  const out: Record<number, string[]> = {};
+  for (const [status, list] of Object.entries(route.codes ?? {})) out[Number(status)] = [...list];
+  if (route.idempotent) {
+    for (const [status, list] of Object.entries(IDEMPOTENCY_CODES)) {
+      out[Number(status)] = [...(out[Number(status)] ?? []), ...list];
+    }
+  }
+  return out;
 }
 
 /** The documented `Idempotency-Key` header of a route marked idempotent, otherwise undefined (ADR-0007). */
@@ -1307,6 +1334,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/properties/{propertyId}/amenities',
     operationId: 'listAmenities',
+    codes: BD.codes.listAmenities,
+    examples: BD.examples.listAmenities,
     summary: 'List amenities of a property (consumers see bookable amenities only)',
     requirements: ['AMN-01', 'AMN-13'],
     params: B.AmenityParams,
@@ -1318,6 +1347,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/amenities',
     operationId: 'createAmenity',
+    codes: BD.codes.createAmenity,
+    examples: BD.examples.createAmenity,
     summary: 'Create an amenity',
     requirements: ['AMN-01', 'AMN-02', 'AMN-05', 'AMN-06', 'AMN-07', 'AMN-13'],
     params: B.AmenityParams,
@@ -1330,6 +1361,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/properties/{propertyId}/amenities/{amenityId}',
     operationId: 'getAmenity',
+    codes: BD.codes.getAmenity,
+    examples: BD.examples.getAmenity,
     summary: 'Read an amenity with its weekly hours, price rules and cancellation policy',
     requirements: ['AMN-01', 'AMN-03', 'AMN-04', 'AMN-08'],
     params: B.AmenityItemParams,
@@ -1340,6 +1373,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'patch',
     path: '/properties/{propertyId}/amenities/{amenityId}',
     operationId: 'updateAmenity',
+    codes: BD.codes.updateAmenity,
+    examples: BD.examples.updateAmenity,
     summary: 'Update an amenity (optimistic version; the mode cannot change with future bookings)',
     requirements: ['AMN-01', 'AMN-02', 'AMN-05', 'AMN-06', 'AMN-07', 'AMN-13'],
     params: B.AmenityItemParams,
@@ -1351,6 +1386,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'put',
     path: '/properties/{propertyId}/amenities/{amenityId}/schedule',
     operationId: 'setAmenitySchedule',
+    codes: BD.codes.setAmenitySchedule,
+    examples: BD.examples.setAmenitySchedule,
     summary: 'Replace the weekly opening windows',
     requirements: ['AMN-03'],
     params: B.AmenityItemParams,
@@ -1362,6 +1399,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/properties/{propertyId}/amenities/{amenityId}/blackouts',
     operationId: 'listAmenityBlackouts',
+    codes: BD.codes.listAmenityBlackouts,
+    examples: BD.examples.listAmenityBlackouts,
     summary: 'List blackout periods of an amenity',
     requirements: ['AMN-03'],
     params: B.AmenityItemParams,
@@ -1372,6 +1411,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/amenities/{amenityId}/blackouts',
     operationId: 'createAmenityBlackout',
+    codes: BD.codes.createAmenityBlackout,
+    examples: BD.examples.createAmenityBlackout,
     summary: 'Add a blackout period with a reason',
     requirements: ['AMN-03'],
     params: B.AmenityItemParams,
@@ -1384,6 +1425,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'delete',
     path: '/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}',
     operationId: 'deleteAmenityBlackout',
+    codes: BD.codes.deleteAmenityBlackout,
+    examples: BD.examples.deleteAmenityBlackout,
     summary: 'Remove a future blackout period (closures are cancelled through the closure action)',
     requirements: ['AMN-03', 'AMN-09'],
     params: B.BlackoutItemParams,
@@ -1394,6 +1437,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'put',
     path: '/properties/{propertyId}/amenities/{amenityId}/price-rules',
     operationId: 'setAmenityPriceRules',
+    codes: BD.codes.setAmenityPriceRules,
+    examples: BD.examples.setAmenityPriceRules,
     summary: 'Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)',
     requirements: ['AMN-04'],
     params: B.AmenityItemParams,
@@ -1405,6 +1450,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'put',
     path: '/properties/{propertyId}/amenities/{amenityId}/cancellation-policy',
     operationId: 'setAmenityCancellationPolicy',
+    codes: BD.codes.setAmenityCancellationPolicy,
+    examples: BD.examples.setAmenityCancellationPolicy,
     summary: 'Replace the refund tiers by hours before start',
     requirements: ['AMN-08', 'BR-BKG-05'],
     params: B.AmenityItemParams,
@@ -1416,6 +1463,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/amenities/{amenityId}/photos/upload-url',
     operationId: 'requestAmenityPhotoUpload',
+    codes: BD.codes.requestAmenityPhotoUpload,
+    examples: BD.examples.requestAmenityPhotoUpload,
     summary: 'Signed upload for an amenity photo (the object key is built from UUIDs; confirm afterwards)',
     requirements: ['AMN-01', 'API-07'],
     params: B.AmenityItemParams,
@@ -1427,6 +1476,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/confirm',
     operationId: 'confirmAmenityPhoto',
+    codes: BD.codes.confirmAmenityPhoto,
+    examples: BD.examples.confirmAmenityPhoto,
     summary: 'Attach an uploaded photo after checking the stored object (type and size); idempotent per photo',
     requirements: ['AMN-01', 'API-07'],
     params: B.PhotoItemParams,
@@ -1438,6 +1489,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'put',
     path: '/properties/{propertyId}/amenities/{amenityId}/photos',
     operationId: 'orderAmenityPhotos',
+    codes: BD.codes.orderAmenityPhotos,
+    examples: BD.examples.orderAmenityPhotos,
     summary: 'Reorder or remove attached photos (a subset of the attached photos, in display order)',
     requirements: ['AMN-01'],
     params: B.AmenityItemParams,
@@ -1449,6 +1502,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/download-url',
     operationId: 'getAmenityPhotoLink',
+    codes: BD.codes.getAmenityPhotoLink,
+    examples: BD.examples.getAmenityPhotoLink,
     summary: 'Short-lived signed download link for an attached photo',
     requirements: ['AMN-01', 'API-07'],
     params: B.PhotoItemParams,
@@ -1459,6 +1514,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/properties/{propertyId}/amenities/{amenityId}/availability',
     operationId: 'getAmenityAvailability',
+    codes: BD.codes.getAmenityAvailability,
+    examples: BD.examples.getAmenityAvailability,
     summary: 'Availability per slot for a date range in the property timezone',
     requirements: ['BKG-01', 'BKG-05', 'AMN-03', 'BR-BKG-07'],
     params: B.AmenityItemParams,
@@ -1470,6 +1527,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/bookings/quote',
     operationId: 'quoteBooking',
+    codes: BD.codes.quoteBooking,
+    examples: BD.examples.quoteBooking,
     summary: 'Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)',
     requirements: ['BKG-01', 'BKG-02', 'AMN-04', 'BR-BKG-07'],
     params: B.AmenityParams,
@@ -1481,6 +1540,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/bookings',
     operationId: 'createBooking',
+    codes: BD.codes.createBooking,
+    examples: BD.examples.createBooking,
     summary: 'Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key',
     description:
       'ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is refused until I6 (422 PAID_BOOKING_NOT_AVAILABLE).',
@@ -1496,6 +1557,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/properties/{propertyId}/bookings',
     operationId: 'listBookings',
+    codes: BD.codes.listBookings,
+    examples: BD.examples.listBookings,
     summary: 'List bookings of the property (staff: calendar and daily list filters; consumers: their own)',
     requirements: ['BKG-09'],
     params: B.AmenityParams,
@@ -1507,6 +1570,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/properties/{propertyId}/bookings/{bookingId}',
     operationId: 'getBooking',
+    codes: BD.codes.getBooking,
+    examples: BD.examples.getBooking,
     summary: 'Read one booking (consumers: own bookings only, others are 404)',
     requirements: ['BKG-09'],
     params: B.BookingParams,
@@ -1517,6 +1582,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/bookings/{bookingId}/approve',
     operationId: 'approveBooking',
+    codes: BD.codes.approveBooking,
+    examples: BD.examples.approveBooking,
     summary: 'Approve a pending booking (staff, booking:update)',
     requirements: ['BKG-07'],
     params: B.BookingParams,
@@ -1529,6 +1596,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/bookings/{bookingId}/reject',
     operationId: 'rejectBooking',
+    codes: BD.codes.rejectBooking,
+    examples: BD.examples.rejectBooking,
     summary: 'Reject a pending booking with a reason (staff, booking:update)',
     requirements: ['BKG-07'],
     params: B.BookingParams,
@@ -1541,6 +1610,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/bookings/{bookingId}/cancel',
     operationId: 'cancelBooking',
+    codes: BD.codes.cancelBooking,
+    examples: BD.examples.cancelBooking,
     summary: 'Cancel a held, pending or confirmed booking; the refund is computed from the policy tiers and recorded (consumer own bookings, or staff)',
     description:
       'ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3.',
@@ -1556,6 +1627,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/bookings/{bookingId}/check-in',
     operationId: 'checkInBooking',
+    codes: BD.codes.checkInBooking,
+    examples: BD.examples.checkInBooking,
     summary: 'Check a confirmed booking in, before it ends (staff, booking:update; flag bkg.attendance)',
     requirements: ['BKG-11'],
     params: B.BookingParams,
@@ -1568,6 +1641,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/bookings/{bookingId}/complete',
     operationId: 'completeBooking',
+    codes: BD.codes.completeBooking,
+    examples: BD.examples.completeBooking,
     summary: 'Complete a checked-in booking (staff, booking:update; flag bkg.attendance)',
     requirements: ['BKG-11'],
     params: B.BookingParams,
@@ -1580,6 +1655,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/bookings/{bookingId}/no-show',
     operationId: 'markBookingNoShow',
+    codes: BD.codes.markBookingNoShow,
+    examples: BD.examples.markBookingNoShow,
     summary: 'Mark a confirmed booking as no-show after the grace period (staff, booking:update; flag bkg.attendance)',
     requirements: ['BKG-11'],
     params: B.BookingParams,
@@ -1592,6 +1669,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'post',
     path: '/properties/{propertyId}/amenities/{amenityId}/closures',
     operationId: 'closeAmenity',
+    codes: BD.codes.closeAmenity,
+    examples: BD.examples.closeAmenity,
     summary: 'Close an amenity for a period (maintenance): creates a blackout and cancels the overlapping bookings with a full refund',
     description:
       'AMN-09. Idempotent (ADR-0007). Locks the amenity, then the overlapping blocking bookings. One cancellation event per booking and one amenity.closed event.',
@@ -1607,6 +1686,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/me/bookings',
     operationId: 'listMyBookings',
+    codes: BD.codes.listMyBookings,
+    examples: BD.examples.listMyBookings,
     tag: 'me',
     summary: 'The signed-in consumer’s upcoming or past bookings in one property',
     requirements: ['BKG-09', 'BR-ACC-02'],
@@ -1618,6 +1699,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/me/bookings/{bookingId}',
     operationId: 'getMyBooking',
+    codes: BD.codes.getMyBooking,
+    examples: BD.examples.getMyBooking,
     tag: 'me',
     summary: 'One of the signed-in consumer’s bookings (anything else is 404)',
     requirements: ['BKG-09'],
@@ -1630,6 +1713,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'get',
     path: '/properties/{propertyId}/booking-settings',
     operationId: 'getBookingSettings',
+    codes: BD.codes.getBookingSettings,
+    examples: BD.examples.getBookingSettings,
     summary: 'Read the reminder offsets, grace period and hold period of the property',
     requirements: ['BKG-04', 'BKG-10', 'BKG-11'],
     params: B.BookingSettingsParams,
@@ -1640,6 +1725,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     method: 'patch',
     path: '/properties/{propertyId}/booking-settings',
     operationId: 'updateBookingSettings',
+    codes: BD.codes.updateBookingSettings,
+    examples: BD.examples.updateBookingSettings,
     summary: 'Update the booking settings (optimistic version)',
     requirements: ['BKG-04', 'BKG-10', 'BKG-11'],
     params: B.BookingSettingsParams,
@@ -1648,6 +1735,9 @@ export const V1_ROUTES: readonly RouteDef[] = [
     errors: [400, 403, 404, 409],
   }),
 ];
+
+/** The I3 bookings and amenity operations (tag `bookings`, and the consumer's `/me/bookings`): the C1 and C2 scope. */
+export const I3_OPERATIONS: readonly RouteDef[] = V1_ROUTES.filter((r) => r.tag === 'bookings' || r.path.startsWith('/me/bookings'));
 
 const ERROR_TEXT: Record<number, string> = {
   400: 'Validation failed (VALIDATION_FAILED)',
@@ -1661,13 +1751,22 @@ const ERROR_TEXT: Record<number, string> = {
   429: 'Rate limited (RATE_LIMITED)',
 };
 
+/** C2: an error envelope example for one stable code. The message is translatable, so the example is generic. */
+function errorExample(code: string) {
+  return {
+    error: { code, message: 'The request was refused; see the stable code.', details: [], requestId: 'req-example-0001' },
+  };
+}
+
 export function registerV1Routes(registry: OpenAPIRegistry): void {
   const headers = z.object({
     [CLIENT_VERSION_HEADER]: z.string().optional().openapi({ description: 'Client semver (API-05).' }),
   });
   for (const r of V1_ROUTES) {
+    const codes = codesOf(r);
     const statuses = new Set<number>([
       ...r.errors,
+      ...Object.keys(codes).map(Number),
       426,
       ...(r.auth ? [401] : []),
       ...(r.path.startsWith('/auth') || r.path.startsWith('/invitations') ? [429] : []),
@@ -1681,13 +1780,29 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       [r.status ?? 200]:
         r.operationId === 'exportAuditLog' || r.responseType === 'text/csv'
           ? { description: 'CSV export', content: { 'text/csv': { schema: r.response } } }
-          : { description: r.summary, content: { 'application/json': { schema: r.response } } },
+          : {
+              description: r.summary,
+              content: {
+                'application/json': {
+                  schema: r.response,
+                  ...(r.examples?.response !== undefined ? { example: r.examples.response } : {}),
+                },
+              },
+            },
     };
-    for (const s of [...statuses].sort())
+    for (const s of [...statuses].sort()) {
+      // C1: the documented codes of this status; C2: one error envelope example carrying the first of them.
+      const list = codes[s] ?? [];
       responses[s] = {
-        description: ERROR_TEXT[s] ?? 'Error',
-        content: { 'application/json': { schema: ErrorEnvelopeSchema } },
+        description: list.length ? `${ERROR_TEXT[s] ?? 'Error'}. Operation codes: ${list.join(', ')}.` : (ERROR_TEXT[s] ?? 'Error'),
+        content: {
+          'application/json': {
+            schema: ErrorEnvelopeSchema,
+            ...(list.length ? { example: errorExample(list[0]!) } : {}),
+          },
+        },
       };
+    }
     registry.registerPath({
       method: r.method,
       path: `${API_BASE_PATH}${r.path}`,
@@ -1703,7 +1818,12 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
         ...(r.body
           ? {
               body: {
-                content: { [r.bodyType ?? 'application/json']: { schema: r.body } },
+                content: {
+                  [r.bodyType ?? 'application/json']: {
+                    schema: r.body,
+                    ...(r.examples?.request !== undefined ? { example: r.examples.request } : {}),
+                  },
+                },
                 required: true,
               },
             }
