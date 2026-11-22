@@ -29,7 +29,9 @@ export function isAffectedByBlackout(candidate: AffectedCandidate, blackout: Bla
     now,
   );
   if (!blocks) return false;
-  return candidate.startsAt.getTime() < blackout.endsAt.getTime() && blackout.startsAt.getTime() < candidate.endsAt.getTime();
+  return (
+    candidate.startsAt.getTime() < blackout.endsAt.getTime() && blackout.startsAt.getTime() < candidate.endsAt.getTime()
+  );
 }
 
 /** OQ-53: the bookings a blackout affects, in input order. Returns the same objects; it does not mutate them. */

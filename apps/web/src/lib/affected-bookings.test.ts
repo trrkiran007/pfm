@@ -35,7 +35,10 @@ describe('OQ-53 staff list of bookings a blackout affects (rows)', () => {
 
 describe('OQ-53 staff list of bookings a blackout affects (request and paging)', () => {
   it('OQ-53: a further page is appended in order, and a booking already shown is not repeated', () => {
-    const first = [booking({ id: '0195f3a0-0000-7000-8000-0000000000d1' }), booking({ id: '0195f3a0-0000-7000-8000-0000000000d2' })];
+    const first = [
+      booking({ id: '0195f3a0-0000-7000-8000-0000000000d1' }),
+      booking({ id: '0195f3a0-0000-7000-8000-0000000000d2' }),
+    ];
     const merged = mergeAffectedPages(first, [
       booking({ id: '0195f3a0-0000-7000-8000-0000000000d2' }),
       booking({ id: '0195f3a0-0000-7000-8000-0000000000d3' }),

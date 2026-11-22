@@ -1584,7 +1584,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'listBlackoutAffectedBookings',
     codes: BD.codes.listBlackoutAffectedBookings,
     examples: BD.examples.listBlackoutAffectedBookings,
-    summary: 'List the bookings a blackout affects (slot-blocking bookings whose own time overlaps it; read only, staff only)',
+    summary:
+      'List the bookings a blackout affects (slot-blocking bookings whose own time overlaps it; read only, staff only)',
     requirements: ['AMN-03', 'BKG-09'],
     params: B.BlackoutItemParams,
     query: B.AffectedBookingsQuery,

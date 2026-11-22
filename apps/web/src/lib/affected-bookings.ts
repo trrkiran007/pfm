@@ -32,7 +32,10 @@ export function affectedBookingRow(b: AffectedBooking, timeZone: string): Affect
 }
 
 /** OQ-53: appends a further page in order; a booking already shown keeps its first position and is not repeated. */
-export function mergeAffectedPages(shown: readonly AffectedBooking[], next: readonly AffectedBooking[]): AffectedBooking[] {
+export function mergeAffectedPages(
+  shown: readonly AffectedBooking[],
+  next: readonly AffectedBooking[],
+): AffectedBooking[] {
   const seen = new Set(shown.map((b) => b.id));
   const extra = next.filter((b) => {
     if (seen.has(b.id)) return false;

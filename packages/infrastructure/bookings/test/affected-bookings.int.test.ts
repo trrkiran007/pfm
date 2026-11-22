@@ -175,7 +175,10 @@ describe('OQ-53 bookings affected by a blackout (database)', () => {
       { status: 'confirmed', startsAt: at('11:30'), endsAt: at('12:30'), exclusive: false },
     ]);
     const first = await affected(tenant, property, amenity, 2);
-    expect(first.items.map((x) => x.startsAt.toISOString())).toEqual([at('11:05').toISOString(), at('11:20').toISOString()]);
+    expect(first.items.map((x) => x.startsAt.toISOString())).toEqual([
+      at('11:05').toISOString(),
+      at('11:20').toISOString(),
+    ]);
     expect(first.nextCursor).not.toBeNull();
     const second = await affected(tenant, property, amenity, 2, first.nextCursor ?? undefined);
     expect(second.items.map((x) => x.startsAt.toISOString())).toEqual([at('11:30').toISOString()]);
@@ -188,10 +191,16 @@ describe('OQ-53 bookings affected by a blackout (database)', () => {
     const tenant = ids.next();
     const property = ids.next();
     const amenity = await seedAmenity(tenant, property);
-    const [b] = await insertAll(tenant, property, amenity, [{ status: 'confirmed', startsAt: at('11:30'), endsAt: at('12:30') }]);
-    const before = await db.superPool.query('SELECT status, version, updated_at FROM bookings.booking WHERE id = $1', [b!.id]);
+    const [b] = await insertAll(tenant, property, amenity, [
+      { status: 'confirmed', startsAt: at('11:30'), endsAt: at('12:30') },
+    ]);
+    const before = await db.superPool.query('SELECT status, version, updated_at FROM bookings.booking WHERE id = $1', [
+      b!.id,
+    ]);
     await affected(tenant, property, amenity);
-    const after = await db.superPool.query('SELECT status, version, updated_at FROM bookings.booking WHERE id = $1', [b!.id]);
+    const after = await db.superPool.query('SELECT status, version, updated_at FROM bookings.booking WHERE id = $1', [
+      b!.id,
+    ]);
     expect(after.rows).toEqual(before.rows);
   });
 

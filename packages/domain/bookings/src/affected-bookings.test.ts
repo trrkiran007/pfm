@@ -78,7 +78,11 @@ describe('OQ-53 bookings affected by a blackout', () => {
 
   it('OQ-53: bookingsAffectedByBlackout keeps only the affected bookings and changes none of them', () => {
     const a = booking({ id: '00000000-0000-7000-8000-0000000000a1' });
-    const b = booking({ id: '00000000-0000-7000-8000-0000000000a2', startsAt: at('2026-12-11T10:00:00Z'), endsAt: at('2026-12-11T11:00:00Z') });
+    const b = booking({
+      id: '00000000-0000-7000-8000-0000000000a2',
+      startsAt: at('2026-12-11T10:00:00Z'),
+      endsAt: at('2026-12-11T11:00:00Z'),
+    });
     const c = booking({ id: '00000000-0000-7000-8000-0000000000a3', status: 'cancelled' });
     const out = bookingsAffectedByBlackout([a, b, c], blackout, NOW);
     expect(out.map((x) => x.id)).toEqual([a.id]);

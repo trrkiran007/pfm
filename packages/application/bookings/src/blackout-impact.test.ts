@@ -192,7 +192,7 @@ describe('OQ-53 staff list of bookings affected by a blackout', () => {
     expect(probe.affectedCalls).toEqual([]);
   });
 
-  it('OQ-53: another tenant\'s property is an audited NOT_FOUND from authorisation, before any read', async () => {
+  it("OQ-53: another tenant's property is an audited NOT_FOUND from authorisation, before any read", async () => {
     const probe = newProbe();
     const svc = new BlackoutImpactService(fakeDeps({ bookings: [], blackouts: [blackout] }, probe));
     const foreign: Actor = { ...staff, activeTenantId: OTHER_TENANT };
