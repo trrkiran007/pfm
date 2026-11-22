@@ -351,14 +351,14 @@ describe('MEM-02 / MEM-03 / MEM-06 occupancy and primary contact', () => {
       200,
     );
     const primaries = (changed.items as Array<{ memberId: string; isPrimary: boolean; endDate: string | null }>).filter(
-      (o) => o.isPrimary,
+      (o) => o.isPrimary && o.endDate === null,
     );
     expect(primaries.map((o) => o.memberId)).toEqual([next.id]);
     const all = await expectStatus(await h.get(`/properties/${p1()}/units/${unit}/occupancies`, tok()), 200);
     const oldRow = (all.items as Array<{ memberId: string; endDate: string | null; isPrimary: boolean }>).find(
       (o) => o.memberId === old.id,
     );
-    expect(oldRow).toMatchObject({ endDate: '2026-04-01', isPrimary: false });
+    expect(oldRow).toMatchObject({ endDate: '2026-04-01', isPrimary: true }); // closed period = history of who was primary
     const audit = await auditRows(h, `action = 'residency.primary-contact.changed' AND entity_id = $1`, [unit]);
     expect(audit.length).toBeGreaterThan(0);
   });

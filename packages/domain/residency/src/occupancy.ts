@@ -107,12 +107,16 @@ export function assertSinglePrimaryPerUnit(list: readonly Occupancy[]): Result<t
   return ok(true);
 }
 
-/** MEM-06 move-out: ends an open occupancy on a date and releases any primary role from that date. */
+/**
+ * MEM-06 move-out: ends an open occupancy on a date. A primary keeps its flag: the closed period is the history of
+ * who was the primary billing contact when (the exclusion constraint is over the period, so a closed primary and its
+ * successor never clash).
+ */
 export function endOccupancy(o: Occupancy, date: string): Result<Occupancy, DomainError> {
   if (o.endDate !== null) return err(domainError(ErrorCodes.INVALID_STATE, 'The occupancy has already ended'));
   if (!isIsoDate(date)) return invalid('endDate', 'must be a calendar date in YYYY-MM-DD form');
   if (date <= o.startDate) return invalid('endDate', 'must be after the start date');
-  return ok({ ...o, endDate: date, isPrimary: false, version: o.version + 1 });
+  return ok({ ...o, endDate: date, version: o.version + 1 });
 }
 
 export interface ChangePrimaryInput {
@@ -181,6 +185,7 @@ export function changePrimaryContact(
   return ok(next);
 }
 
+/** The previous primary's period ends; the primary flag stays so the history says who was primary when (MEM-06). */
 function closeAt(o: Occupancy, date: string): Occupancy {
-  return { ...o, endDate: date, isPrimary: false, version: o.version + 1 };
+  return { ...o, endDate: date, version: o.version + 1 };
 }

@@ -92,9 +92,11 @@ describe('MEM-06 move-out', () => {
     expect(endOccupancy(occ(1, id(5), { endDate: '2026-02-01' }), '2026-03-01').ok).toBe(false);
   });
 
-  it('MEM-06: a primary occupancy ended by move-out releases the primary role', () => {
+  it('MEM-06: a primary occupancy ended by move-out stops being primary from that date and keeps its flag as history', () => {
     const r = endOccupancy(occ(1, id(5), { isPrimary: true }), '2026-07-01');
-    expect(r.ok && r.value.isPrimary).toBe(false);
+    expect(r.ok && r.value.isPrimary).toBe(true);
+    expect(r.ok && isActiveOn(r.value, '2026-06-30')).toBe(true);
+    expect(r.ok && isActiveOn(r.value, '2026-07-01')).toBe(false);
   });
 });
 
@@ -137,7 +139,7 @@ describe('MEM-03 exactly one primary billing contact per unit', () => {
     const closed = r.value.find((o) => o.id === current.id);
     const opened = r.value.find((o) => o.id === id(50));
     expect(closed?.endDate).toBe('2026-04-01');
-    expect(closed?.isPrimary).toBe(false);
+    expect(closed?.isPrimary).toBe(true); // history: this member was the primary until the effective date
     expect(opened).toMatchObject({ memberId: id(6), isPrimary: true, startDate: '2026-04-01', endDate: null });
     expect(assertSinglePrimaryPerUnit(r.value).ok).toBe(true);
   });

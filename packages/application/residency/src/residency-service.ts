@@ -5,6 +5,7 @@ import {
   createMember,
   createOccupancy,
   endOccupancy,
+  isActiveOn,
   isIsoDate,
   transitionMemberStatus,
   updateMemberProfile,
@@ -521,7 +522,9 @@ export class ResidencyService {
           aggregateId: unitId,
           payload: { unitId, memberId: input.memberId, previousMemberId, effectiveDate: input.effectiveDate },
         });
-        return ok(next.filter((o) => o.isPrimary || changed.some((c) => c.id === o.id)));
+        return ok(
+          next.filter((o) => (o.isPrimary && isActiveOn(o, input.effectiveDate)) || changed.some((c) => c.id === o.id)),
+        );
       }),
     );
   }
