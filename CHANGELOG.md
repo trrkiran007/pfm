@@ -102,6 +102,28 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Web unit tests (Vitest, `pnpm test`): money from integer paise, error-code mapping, idempotency-key attempts,
   property-timezone conversion (BR-MNY-01, ADR-0007).
 
+### Review fixes (I3 architect review)
+- B1 (OQ-52, BR-BKG-01, BR-BKG-02): a checked-in booking keeps blocking its slot in the exclusion constraint (migration
+  0026 widens `booking_exclusive_no_overlap`), availability and shared capacity. Booking limits (BR-BKG-04) and closure
+  cancellation (AMN-09) keep held, pending and confirmed only (OQ-57); a closure leaves a checked-in booking checked in.
+- B2: no second pool connection inside a booking transaction, and a pool acquire timeout (BKG-08, BR-ACC-01, AMN-03).
+- M1: the Idempotency-Key fingerprint covers the concrete request path (ADR-0007, CLAUDE.md section 8).
+- m1 (ADR-0007): an expired idempotency key is taken over under a row lock, so two racing reuses run one effect.
+- m2 (ADR-0007): expired idempotency keys of the bookings schema are purged by tenant job `bookings.idempotency-purge`,
+  in batches on the injected clock; `IDEMPOTENCY_PURGE_INTERVAL_MS` is the new setting.
+- m4 (BR-COM-04): the bookings notifier's jobs make 3 retries (4 attempts), then dead-letter with an alert; other jobs
+  keep 5 attempts.
+- m5 (BKG-04): an insert-time hold expiry writes its audit record and `bookings.booking.expired.v1` in the same
+  transaction, as the sweep does.
+- m6 (BKG-04): a booking insert persists `hold_expires_at`, so a held booking can be stored.
+- m7 (AMN-02): the mode-change guard counts a booking in progress (`upper(blocked_during) > now`).
+- m8 (BR-BKG-01): migration 0027 requires `blocked_during` to be a finite, non-empty, half-open range.
+- m9 (AMN-03): @concurrency guard that blackouts and booking creates for one amenity serialise on the amenity lock.
+- m12 (MEM-09, BKG-09): the member used for a user's bookings is an active member first, then the oldest by created_at, id.
+- m17 (ADR-0006): scheduled tenant jobs run one batch per transaction, up to a safety cap of 20 transactions per slot.
+- m18 (ADR-0004): the system tenant directory reads in a READ ONLY transaction.
+- Migrations: 0026 is B1 and 0027 is m8 (the review numbered m8 as 0026 before B1 took it).
+
 ### Not yet in this release
 - Real notification channels, templates and preferences (BKG-10 delivery through the fake port): I7.
 - Refund settlement as credit or payment, and the no-show refund (BR-BKG-09): I6.
