@@ -1,5 +1,14 @@
 import { BookingEvents } from '@propsquare/application-bookings';
-import { FakeNotificationPort, processScheduledJob, redisConnectionFromUrl, SystemTenantDirectory, type Tx, UuidV7Generator, withTenantTransaction, type ScheduleQueue } from '@propsquare/platform';
+import {
+  FakeNotificationPort,
+  processScheduledJob,
+  redisConnectionFromUrl,
+  SystemTenantDirectory,
+  type Tx,
+  UuidV7Generator,
+  withTenantTransaction,
+  type ScheduleQueue,
+} from '@propsquare/platform';
 import { FixedClock } from '@propsquare/shared-kernel';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import { randomBytes } from 'node:crypto';
@@ -25,7 +34,14 @@ const MIN = 60_000;
 const silentAlerts = { alert: () => undefined };
 const REMINDER_EVENT = BookingEvents.reminderDue;
 const EXPIRED_EVENT = BookingEvents.expired;
-const CONFIG = { kek, reminderEveryMs: MIN, holdSweepEveryMs: MIN, batchSize: 100, idempotencyRetentionMs: 24 * HOUR, idempotencyPurgeEveryMs: HOUR };
+const CONFIG = {
+  kek,
+  reminderEveryMs: MIN,
+  holdSweepEveryMs: MIN,
+  batchSize: 100,
+  idempotencyRetentionMs: 24 * HOUR,
+  idempotencyPurgeEveryMs: HOUR,
+};
 
 beforeAll(async () => {
   db = await startWorkerDb();
@@ -88,7 +104,9 @@ describe('BKG-10 reminders on a simulated clock (worker scheduler)', () => {
       await s.tick();
       await until(async () => (await outboxCount(db, tenant, REMINDER_EVENT)) >= 2);
       await settle();
-      const offsets = (await outboxEnvelopes(db, tenant, REMINDER_EVENT)).map((e) => e.payload.offsetHours).sort((x, y) => Number(x) - Number(y));
+      const offsets = (await outboxEnvelopes(db, tenant, REMINDER_EVENT))
+        .map((e) => e.payload.offsetHours)
+        .sort((x, y) => Number(x) - Number(y));
       expect(offsets).toEqual([2, 24]);
     } finally {
       await s.stop();
@@ -150,7 +168,11 @@ describe('BKG-04 stale-hold sweep on a simulated clock (worker scheduler)', () =
     const lapse = new Date('2027-01-08T03:30:00Z');
     const clock = new FixedClock(new Date(lapse.getTime() - MIN));
     const tenant = await seedTenant(db);
-    const hold = await seedBooking(db, tenant, { status: 'held', startsAt: new Date('2027-01-08T10:00:00Z'), holdExpiresAt: lapse });
+    const hold = await seedBooking(db, tenant, {
+      status: 'held',
+      startsAt: new Date('2027-01-08T10:00:00Z'),
+      holdExpiresAt: lapse,
+    });
     const confirmedMeanwhile = await seedBooking(db, tenant, {
       status: 'confirmed',
       startsAt: new Date('2027-01-08T12:00:00Z'),
@@ -160,7 +182,9 @@ describe('BKG-04 stale-hold sweep on a simulated clock (worker scheduler)', () =
     try {
       await s.tick();
       await settle();
-      const before = await db.superPool.query<{ status: string }>('SELECT status FROM bookings.booking WHERE id = $1', [hold.id]);
+      const before = await db.superPool.query<{ status: string }>('SELECT status FROM bookings.booking WHERE id = $1', [
+        hold.id,
+      ]);
       expect(before.rows[0]!.status).toBe('held');
 
       clock.advanceMs(MIN); // T: the hold lapses
@@ -191,7 +215,12 @@ describe('m2 expired idempotency keys are purged by the bookings job on a simula
       [tenant, key, createdAt],
     );
   const keysOf = async (tenant: string) =>
-    (await db.superPool.query<{ key: string }>('SELECT key FROM bookings.idempotency_key WHERE tenant_id = $1 ORDER BY key', [tenant])).rows.map((r) => r.key);
+    (
+      await db.superPool.query<{ key: string }>(
+        'SELECT key FROM bookings.idempotency_key WHERE tenant_id = $1 ORDER BY key',
+        [tenant],
+      )
+    ).rows.map((r) => r.key);
 
   it('m2: Given expired keys of tenant A and B and a live key of A, When the purge runs in batches of two, Then A keeps only its live key and B is untouched', async () => {
     const now = new Date('2027-01-10T04:30:00Z');
@@ -207,7 +236,8 @@ describe('m2 expired idempotency keys are purged by the bookings job on a simula
       clock,
       queue: { add: async () => undefined } as ScheduleQueue,
       directory: new SystemTenantDirectory(db.systemPool),
-      withTenant: (t: string, fn: (tx: Tx) => Promise<unknown>) => withTenantTransaction(db.appPool, { tenantId: t }, fn),
+      withTenant: (t: string, fn: (tx: Tx) => Promise<unknown>) =>
+        withTenantTransaction(db.appPool, { tenantId: t }, fn),
     };
     await processScheduledJob({ name: 'bookings.idempotency-purge', slot: now.toISOString(), tenantId: tenantA }, deps);
     expect(await keysOf(tenantA)).toEqual(['a-live']);
@@ -223,21 +253,31 @@ describe('@isolation NFR-08 worker scheduled jobs', () => {
     const tenantB = await seedTenant(db);
     const bBooking = await seedBooking(db, tenantB, { status: 'confirmed', startsAt: start });
     const bReminder = await seedReminder(db, bBooking, 2);
-    const bHold = await seedBooking(db, tenantB, { status: 'held', startsAt: new Date('2027-01-09T09:00:00Z'), holdExpiresAt: new Date(start.getTime() - 3 * HOUR) });
+    const bHold = await seedBooking(db, tenantB, {
+      status: 'held',
+      startsAt: new Date('2027-01-09T09:00:00Z'),
+      holdExpiresAt: new Date(start.getTime() - 3 * HOUR),
+    });
     const deps = {
       definitions: bookingsScheduledJobs(CONFIG),
       clock,
       queue: { add: async () => undefined } as ScheduleQueue,
       directory: new SystemTenantDirectory(db.systemPool),
-      withTenant: (t: string, fn: (tx: Tx) => Promise<unknown>) => withTenantTransaction(db.appPool, { tenantId: t }, fn),
+      withTenant: (t: string, fn: (tx: Tx) => Promise<unknown>) =>
+        withTenantTransaction(db.appPool, { tenantId: t }, fn),
     };
     const slot = clock.now().toISOString();
     await processScheduledJob({ name: 'bookings.reminder-dispatch', slot, tenantId: tenantA }, deps);
     await processScheduledJob({ name: 'bookings.stale-hold-sweep', slot, tenantId: tenantA }, deps);
 
-    const r = await db.superPool.query<{ sent_at: Date | null; cancelled_at: Date | null }>('SELECT sent_at, cancelled_at FROM bookings.booking_reminder WHERE id = $1', [bReminder]);
+    const r = await db.superPool.query<{ sent_at: Date | null; cancelled_at: Date | null }>(
+      'SELECT sent_at, cancelled_at FROM bookings.booking_reminder WHERE id = $1',
+      [bReminder],
+    );
     expect(r.rows[0]).toEqual({ sent_at: null, cancelled_at: null });
-    const h = await db.superPool.query<{ status: string }>('SELECT status FROM bookings.booking WHERE id = $1', [bHold.id]);
+    const h = await db.superPool.query<{ status: string }>('SELECT status FROM bookings.booking WHERE id = $1', [
+      bHold.id,
+    ]);
     expect(h.rows[0]!.status).toBe('held');
     expect(await outboxCount(db, tenantB, REMINDER_EVENT)).toBe(0);
   });

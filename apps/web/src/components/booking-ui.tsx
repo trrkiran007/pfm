@@ -29,6 +29,11 @@ export function StatusBadge({ kind, status }: { kind: 'amenity' | 'booking'; sta
 
 /** Loading, empty and error placeholders share one look. */
 export function Placeholder({ kind, children }: { kind: 'loading' | 'empty'; children?: ReactNode }) {
-  if (kind === 'loading') return <p aria-busy="true" className="text-sm text-slate-600 dark:text-slate-400">{t('common.loading')}</p>;
+  if (kind === 'loading')
+    return (
+      <p aria-busy="true" className="text-sm text-slate-600 dark:text-slate-400">
+        {t('common.loading')}
+      </p>
+    );
   return <p className="text-sm text-slate-600 dark:text-slate-400">{children ?? t('common.empty')}</p>;
 }

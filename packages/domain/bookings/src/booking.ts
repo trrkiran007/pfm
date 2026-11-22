@@ -96,7 +96,8 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
   if (input.unitId !== null && !isUuid(input.unitId)) issues.add('unitId', 'must be a UUID or null');
   if (!(input.startsAt.getTime() < input.endsAt.getTime())) issues.add('endsAt', 'must be after the start');
   if (input.blockedUntil.getTime() < input.endsAt.getTime()) issues.add('blockedUntil', 'must not be before the end');
-  if (!Number.isInteger(input.headCount) || input.headCount < 1) issues.add('headCount', 'must be a whole number of at least 1');
+  if (!Number.isInteger(input.headCount) || input.headCount < 1)
+    issues.add('headCount', 'must be a whole number of at least 1');
   if (input.exclusive && input.headCount !== 1) issues.add('headCount', 'an exclusive amenity books one head');
   if (input.currency !== 'INR') issues.add('currency', 'only INR is supported in this release');
   if (!HEX64.test(input.termsHash)) issues.add('termsHash', 'must be a SHA-256 hex digest');
@@ -112,9 +113,11 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
   const charged = input.feeMinor + input.taxMinor + input.depositMinor;
   if (charged > 0n) {
     return err(
-      domainError(BookingErrorCodes.PAID_BOOKING_NOT_AVAILABLE, 'Paid bookings are not available yet; the quote has a charge', [
-        { totalMinor: charged.toString() },
-      ]),
+      domainError(
+        BookingErrorCodes.PAID_BOOKING_NOT_AVAILABLE,
+        'Paid bookings are not available yet; the quote has a charge',
+        [{ totalMinor: charged.toString() }],
+      ),
     );
   }
 
@@ -158,7 +161,9 @@ export function checkAcceptedTerms(accepted: string | null | undefined, current:
     return err(domainError(BookingErrorCodes.TERMS_NOT_ACCEPTED, 'The booking terms must be accepted first'));
   }
   if (accepted !== current) {
-    return err(domainError(BookingErrorCodes.TERMS_CHANGED, 'The booking terms changed since the quote; review them again'));
+    return err(
+      domainError(BookingErrorCodes.TERMS_CHANGED, 'The booking terms changed since the quote; review them again'),
+    );
   }
   return ok(true as const);
 }
@@ -189,17 +194,21 @@ export function decideSlotAvailability(
   for (const v of views) {
     if (request.mode === 'exclusive') {
       if (v.state === 'taken') {
-        return err(domainError(BookingErrorCodes.BOOKING_SLOT_TAKEN, 'The slot was just booked by someone else', [
-          { startsAt: v.startsAt.toISOString() },
-        ]));
+        return err(
+          domainError(BookingErrorCodes.BOOKING_SLOT_TAKEN, 'The slot was just booked by someone else', [
+            { startsAt: v.startsAt.toISOString() },
+          ]),
+        );
       }
       continue;
     }
     const remaining = v.remainingCapacity ?? 0;
     if (remaining < request.headCount) {
-      return err(domainError(BookingErrorCodes.CAPACITY_EXCEEDED, 'Not enough places left in this slot', [
-        { startsAt: v.startsAt.toISOString(), remaining, requested: request.headCount },
-      ]));
+      return err(
+        domainError(BookingErrorCodes.CAPACITY_EXCEEDED, 'Not enough places left in this slot', [
+          { startsAt: v.startsAt.toISOString(), remaining, requested: request.headCount },
+        ]),
+      );
     }
   }
   return ok(true as const);

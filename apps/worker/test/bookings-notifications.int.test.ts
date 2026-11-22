@@ -38,7 +38,14 @@ describe('BKG-10 bookings notification consumer (ADR-0006 inbox, BR-COM-02)', ()
     const { dispatcher, notifications } = harness();
     const tenant = await seedTenant(db);
     const b = await seedBooking(db, tenant, { status: 'confirmed', startsAt: START });
-    const event = await writeOutbox(db, tenant, b.scope.property, BookingEvents.confirmed, b.id, corePayload(b, 'confirmed', START));
+    const event = await writeOutbox(
+      db,
+      tenant,
+      b.scope.property,
+      BookingEvents.confirmed,
+      b.id,
+      corePayload(b, 'confirmed', START),
+    );
 
     const first = await dispatcher.dispatch(event);
     const second = await dispatcher.dispatch(event);
@@ -97,7 +104,14 @@ describe('BKG-10 bookings notification consumer (ADR-0006 inbox, BR-COM-02)', ()
     const { dispatcher, notifications } = harness();
     const tenant = await seedTenant(db);
     const b = await seedBooking(db, tenant, { status: 'cancelled', startsAt: START });
-    const event = await writeOutbox(db, tenant, b.scope.property, BookingEvents.confirmed, b.id, corePayload(b, 'confirmed', START));
+    const event = await writeOutbox(
+      db,
+      tenant,
+      b.scope.property,
+      BookingEvents.confirmed,
+      b.id,
+      corePayload(b, 'confirmed', START),
+    );
     await dispatcher.dispatch(event);
     expect(notifications.deliveries({ tenantId: tenant })).toHaveLength(0);
   });

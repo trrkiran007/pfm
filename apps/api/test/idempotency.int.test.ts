@@ -1,5 +1,15 @@
 import 'reflect-metadata';
-import { Body, Controller, Inject, Module, Param, Post, Res, type DynamicModule, type INestApplication } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Inject,
+  Module,
+  Param,
+  Post,
+  Res,
+  type DynamicModule,
+  type INestApplication,
+} from '@nestjs/common';
 import { APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
 import { abortable, idempotentWrite, type IdempotentResponse } from '@propsquare/application-kernel';
 import { ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
@@ -209,7 +219,12 @@ describe('ADR-0007 Idempotency-Key on a marked route (HTTP)', () => {
   it('M1 / ADR-0007: Given a key used on item A, When the same key and body are sent for item B, Then 422 IDEMPOTENCY_KEY_REUSED and nothing is replayed', async () => {
     const key = 'http-m1-path-param-0004';
     const post = (item: string, name: string) =>
-      request(server).post(`/api/probe/items/${item}/writes`).set('x-test-user', USER_1).set('x-test-tenant', TENANT_A).set('Idempotency-Key', key).send({ name });
+      request(server)
+        .post(`/api/probe/items/${item}/writes`)
+        .set('x-test-user', USER_1)
+        .set('x-test-tenant', TENANT_A)
+        .set('Idempotency-Key', key)
+        .send({ name });
     const itemA = '0193a1c2-7b4e-7c1d-9f00-00000000001a';
     const itemB = '0193a1c2-7b4e-7c1d-9f00-00000000001b';
     const first = await post(itemA, 'same');

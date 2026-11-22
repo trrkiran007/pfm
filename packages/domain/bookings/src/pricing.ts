@@ -45,14 +45,22 @@ export function validatePriceTable(t: PriceTable): Result<PriceTable, DomainErro
     if (t.weekendMinor !== null && t.weekendMinor !== 0n) issues.add('weekend', 'a free amenity has no rate');
     if (t.peak !== null) issues.add('peak', 'a free amenity has no peak rate');
   } else {
-    if (t.standardMinor <= 0n || !amountOk(t.standardMinor)) issues.add('standard', 'a paid amenity needs a rate above zero');
-    if (t.weekendMinor !== null && !amountOk(t.weekendMinor)) issues.add('weekend', 'must be between 0 and 1000000000 paise');
+    if (t.standardMinor <= 0n || !amountOk(t.standardMinor))
+      issues.add('standard', 'a paid amenity needs a rate above zero');
+    if (t.weekendMinor !== null && !amountOk(t.weekendMinor))
+      issues.add('weekend', 'must be between 0 and 1000000000 paise');
     if (t.peak) {
       const p = t.peak;
       const days = new Set(p.weekdays);
       if (p.weekdays.length < 1 || days.size !== p.weekdays.length || p.weekdays.some((d) => d < 1 || d > 7))
         issues.add('peak.weekdays', 'needs one or more distinct weekdays (1 to 7)');
-      if (!Number.isInteger(p.fromMinute) || !Number.isInteger(p.toMinute) || p.fromMinute < 0 || p.toMinute > 1440 || p.fromMinute >= p.toMinute)
+      if (
+        !Number.isInteger(p.fromMinute) ||
+        !Number.isInteger(p.toMinute) ||
+        p.fromMinute < 0 ||
+        p.toMinute > 1440 ||
+        p.fromMinute >= p.toMinute
+      )
         issues.add('peak.window', 'must start before it ends inside the day');
       if (!amountOk(p.amountMinor)) issues.add('peak.amount', 'must be between 0 and 1000000000 paise');
     }

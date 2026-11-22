@@ -44,9 +44,16 @@ import {
   type ResidencyDeps,
 } from '@propsquare/application-residency';
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
-import { PgResidencyUnitOfWork } from "@propsquare/infrastructure-residency";
-import { BookingLifecycleService, BookingService, CatalogueService, SlotService, type AmenityPhotoStorage, type BookingsDeps } from "@propsquare/application-bookings";
-import { PgBookingsUnitOfWork, Sha256TermsDigest } from "@propsquare/infrastructure-bookings";
+import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
+import {
+  BookingLifecycleService,
+  BookingService,
+  CatalogueService,
+  SlotService,
+  type AmenityPhotoStorage,
+  type BookingsDeps,
+} from '@propsquare/application-bookings';
+import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.

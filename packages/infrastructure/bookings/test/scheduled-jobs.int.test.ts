@@ -108,7 +108,10 @@ describe('BKG-10 reminder dispatch through the database', () => {
     const s = await seedProperty();
     const b = await seedBooking(s, 'cancelled');
     const r = await seedReminder(s, b, 2);
-    expect(await jobsFor(new Date(START.getTime() - 2 * HOUR)).dispatchReminders(s.tenant)).toEqual({ sent: 0, voided: 1 });
+    expect(await jobsFor(new Date(START.getTime() - 2 * HOUR)).dispatchReminders(s.tenant)).toEqual({
+      sent: 0,
+      voided: 1,
+    });
     expect((await reminderState(r)).cancelled_at).not.toBeNull();
     expect(await outboxOf(s.tenant, 'bookings.booking.reminder-due.v1')).toBe(0);
   });
@@ -118,7 +121,10 @@ describe('BKG-10 reminder dispatch through the database', () => {
     const b = await seedBooking(s, 'confirmed');
     await seedReminder(s, b, 2);
     const at = new Date(START.getTime() - 2 * HOUR);
-    const [first, second] = await Promise.all([jobsFor(at).dispatchReminders(s.tenant), jobsFor(at).dispatchReminders(s.tenant)]);
+    const [first, second] = await Promise.all([
+      jobsFor(at).dispatchReminders(s.tenant),
+      jobsFor(at).dispatchReminders(s.tenant),
+    ]);
     expect(first.sent + second.sent).toBe(1);
     expect(await outboxOf(s.tenant, 'bookings.booking.reminder-due.v1')).toBe(1);
   });
@@ -154,7 +160,10 @@ describe('BKG-04 stale-hold sweep through the database', () => {
     const jobs = jobsFor(START);
     expect(await jobs.sweepStaleHolds(s.tenant)).toEqual({ expired: 1 });
     expect(await jobs.sweepStaleHolds(s.tenant)).toEqual({ expired: 0 });
-    const { rows } = await db.superPool.query<{ status: string; version: number }>('SELECT status, version FROM bookings.booking WHERE id = $1', [hold]);
+    const { rows } = await db.superPool.query<{ status: string; version: number }>(
+      'SELECT status, version FROM bookings.booking WHERE id = $1',
+      [hold],
+    );
     expect(rows[0]).toEqual({ status: 'expired', version: 2 });
     const audit = await db.superPool.query('SELECT action FROM audit.audit_log WHERE entity_id = $1', [hold]);
     expect(audit.rows.map((r: { action: string }) => r.action)).toEqual(['bookings.booking.expired']);
@@ -166,14 +175,19 @@ describe('BKG-04 stale-hold sweep through the database', () => {
     const bTenant = await seedProperty();
     const hold = await seedBooking(bTenant, 'held', new Date(START.getTime() - HOUR));
     expect(await jobsFor(START).sweepStaleHolds(a.tenant)).toEqual({ expired: 0 });
-    const { rows } = await db.superPool.query<{ status: string }>('SELECT status FROM bookings.booking WHERE id = $1', [hold]);
+    const { rows } = await db.superPool.query<{ status: string }>('SELECT status FROM bookings.booking WHERE id = $1', [
+      hold,
+    ]);
     expect(rows[0]!.status).toBe('held');
   });
 
   it('@concurrency BKG-04: Given a lapsed hold, When two replicas sweep at once, Then it is expired exactly once', async () => {
     const s = await seedProperty();
     await seedBooking(s, 'held', new Date(START.getTime() - HOUR));
-    const [x, y] = await Promise.all([jobsFor(START).sweepStaleHolds(s.tenant), jobsFor(START).sweepStaleHolds(s.tenant)]);
+    const [x, y] = await Promise.all([
+      jobsFor(START).sweepStaleHolds(s.tenant),
+      jobsFor(START).sweepStaleHolds(s.tenant),
+    ]);
     expect(x.expired + y.expired).toBe(1);
     expect(await outboxOf(s.tenant, 'bookings.booking.expired.v1')).toBe(1);
   });

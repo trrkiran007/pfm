@@ -24,7 +24,7 @@ const DAY2 = new Date(new Date(`${NEXT_MONDAY}T00:00:00Z`).getTime() + 86_400_00
 /** 09:00 Asia/Kolkata on DAY is 03:30 UTC. */
 const at = (day: string, hhmm: string) => {
   const [hh, mm] = hhmm.split(':').map(Number) as [number, number];
-  const utc = new Date(`${day}T00:00:00Z`).getTime() + ((hh! * 60 + mm!) - 330) * 60_000;
+  const utc = new Date(`${day}T00:00:00Z`).getTime() + (hh! * 60 + mm! - 330) * 60_000;
   return new Date(utc).toISOString();
 };
 
@@ -115,7 +115,11 @@ describe('BKG-01 availability view (day or week)', () => {
   it('AMN-01: a maintenance amenity shows every slot as unavailable with reason maintenance; consumers see it', async () => {
     const res = await avail(a.consumer.accessToken, a.p1, stopped, { from: DAY, to: DAY });
     expect(res.status).toBe(200);
-    expect(res.body.slots.every((s: { state: string; reason: string }) => s.state === 'unavailable' && s.reason === 'maintenance')).toBe(true);
+    expect(
+      res.body.slots.every(
+        (s: { state: string; reason: string }) => s.state === 'unavailable' && s.reason === 'maintenance',
+      ),
+    ).toBe(true);
   });
 
   it('AMN-03: a blackout blocks the slots it overlaps (reason blackout)', async () => {
@@ -138,17 +142,21 @@ describe('BKG-01 availability view (day or week)', () => {
 
   it('API-08: a reversed range or more than 31 days is refused (400)', async () => {
     expect((await avail(a.consumer.accessToken, a.p1, court, { from: DAY2, to: DAY })).status).toBe(400);
-    expect((await avail(a.consumer.accessToken, a.p1, court, { from: '2030-01-01', to: '2030-03-01' })).status).toBe(400);
+    expect((await avail(a.consumer.accessToken, a.p1, court, { from: '2030-01-01', to: '2030-03-01' })).status).toBe(
+      400,
+    );
     expect((await avail(a.consumer.accessToken, a.p1, court, { from: 'tomorrow', to: DAY })).status).toBe(400);
   });
 
   it('AMN-01: a hidden amenity is not found for a consumer (404) and is for staff (200)', async () => {
-    const hidden = (await h.post(`/properties/${a.p1}/amenities`, a.pm.accessToken, {
-      name: 'Secret Studio',
-      category: 'Studio',
-      mode: 'exclusive',
-      status: 'hidden',
-    })).body.id;
+    const hidden = (
+      await h.post(`/properties/${a.p1}/amenities`, a.pm.accessToken, {
+        name: 'Secret Studio',
+        category: 'Studio',
+        mode: 'exclusive',
+        status: 'hidden',
+      })
+    ).body.id;
     expect((await avail(a.consumer.accessToken, a.p1, hidden, { from: DAY, to: DAY })).status).toBe(404);
     expect((await avail(a.frontDesk.accessToken, a.p1, hidden, { from: DAY, to: DAY })).status).toBe(200);
   });
@@ -166,7 +174,8 @@ describe('BKG-01 availability view (day or week)', () => {
 });
 
 describe('BKG-02 quotes', () => {
-  const quote = (token: string, body: Record<string, unknown>) => h.post(`/properties/${a.p1}/bookings/quote`, token, body);
+  const quote = (token: string, body: Record<string, unknown>) =>
+    h.post(`/properties/${a.p1}/bookings/quote`, token, body);
 
   it('BKG-02: a quote shows the fee, zero tax, the deposit and a terms hash for consecutive slots (200)', async () => {
     const res = await quote(a.consumer.accessToken, {
@@ -229,15 +238,27 @@ describe('BKG-02 quotes', () => {
     expect(zero.status).toBe(400);
     const over = await quote(a.consumer.accessToken, { amenityId: pool, startsAt: [at(DAY, '10:00')], headCount: 21 });
     expect(over.status).toBe(400);
-    const exclusive = await quote(a.consumer.accessToken, { amenityId: court, startsAt: [at(DAY, '10:00')], headCount: 2 });
+    const exclusive = await quote(a.consumer.accessToken, {
+      amenityId: court,
+      startsAt: [at(DAY, '10:00')],
+      headCount: 2,
+    });
     expect(exclusive.status).toBe(400);
   });
 
   it('BKG-01: a start that is not on the grid, a gap between slots, or no slot is refused (422 SLOT_UNAVAILABLE)', async () => {
-    const offGrid = await quote(a.consumer.accessToken, { amenityId: court, startsAt: [at(DAY, '10:30')], headCount: 1 });
+    const offGrid = await quote(a.consumer.accessToken, {
+      amenityId: court,
+      startsAt: [at(DAY, '10:30')],
+      headCount: 1,
+    });
     expect(offGrid.status).toBe(422);
     expect(offGrid.body.error.code).toBe('SLOT_UNAVAILABLE');
-    const gap = await quote(a.consumer.accessToken, { amenityId: court, startsAt: [at(DAY, '10:00'), at(DAY, '12:00')], headCount: 1 });
+    const gap = await quote(a.consumer.accessToken, {
+      amenityId: court,
+      startsAt: [at(DAY, '10:00'), at(DAY, '12:00')],
+      headCount: 1,
+    });
     expect(gap.status).toBe(422);
     const none = await quote(a.consumer.accessToken, { amenityId: court, startsAt: [], headCount: 1 });
     expect(none.status).toBe(400);
@@ -249,23 +270,37 @@ describe('BKG-02 quotes', () => {
       endsAt: at(DAY, '15:00'),
       reason: 'Blocked for quote test',
     });
-    const blocked = await quote(a.consumer.accessToken, { amenityId: court, startsAt: [at(DAY, '14:00')], headCount: 1 });
+    const blocked = await quote(a.consumer.accessToken, {
+      amenityId: court,
+      startsAt: [at(DAY, '14:00')],
+      headCount: 1,
+    });
     expect(blocked.status).toBe(422);
     expect(blocked.body.error.details[0]).toMatchObject({ reason: 'blackout' });
     await h.del(`/properties/${a.p1}/amenities/${court}/blackouts/${blk.body.id}`, a.pm.accessToken);
-    const past = await quote(a.consumer.accessToken, { amenityId: court, startsAt: ['2020-01-06T06:30:00.000Z'], headCount: 1 });
+    const past = await quote(a.consumer.accessToken, {
+      amenityId: court,
+      startsAt: ['2020-01-06T06:30:00.000Z'],
+      headCount: 1,
+    });
     expect(past.status).toBe(422);
   });
 
   it('AMN-01: a quote for an amenity under maintenance or hidden is refused (422) and a hidden one is not found for consumers', async () => {
-    const maint = await quote(a.consumer.accessToken, { amenityId: stopped, startsAt: [at(DAY, '10:00')], headCount: 1 });
+    const maint = await quote(a.consumer.accessToken, {
+      amenityId: stopped,
+      startsAt: [at(DAY, '10:00')],
+      headCount: 1,
+    });
     expect(maint.status).toBe(422);
-    const hidden = (await h.post(`/properties/${a.p1}/amenities`, a.pm.accessToken, {
-      name: 'Hidden Quote Room',
-      category: 'Studio',
-      mode: 'exclusive',
-      status: 'hidden',
-    })).body.id;
+    const hidden = (
+      await h.post(`/properties/${a.p1}/amenities`, a.pm.accessToken, {
+        name: 'Hidden Quote Room',
+        category: 'Studio',
+        mode: 'exclusive',
+        status: 'hidden',
+      })
+    ).body.id;
     const res = await quote(a.consumer.accessToken, { amenityId: hidden, startsAt: [at(DAY, '10:00')], headCount: 1 });
     expect(res.status).toBe(404);
   });
@@ -273,14 +308,24 @@ describe('BKG-02 quotes', () => {
   it('BKG-02: quotes need a valid body and an amenity id (400); another tenant or property gets 404', async () => {
     expect((await quote(a.consumer.accessToken, { amenityId: 'nope', startsAt: [at(DAY, '10:00')] })).status).toBe(400);
     expect((await quote(a.consumer.accessToken, { amenityId: court, startsAt: ['not a time'] })).status).toBe(400);
-    expect((await quote(b.admin.accessToken, { amenityId: court, startsAt: [at(DAY, '10:00')], headCount: 1 })).status).toBe(404);
     expect(
-      (await h.post(`/properties/${a.p2}/bookings/quote`, a.pm2.accessToken, { amenityId: court, startsAt: [at(DAY, '10:00')], headCount: 1 })).status,
+      (await quote(b.admin.accessToken, { amenityId: court, startsAt: [at(DAY, '10:00')], headCount: 1 })).status,
+    ).toBe(404);
+    expect(
+      (
+        await h.post(`/properties/${a.p2}/bookings/quote`, a.pm2.accessToken, {
+          amenityId: court,
+          startsAt: [at(DAY, '10:00')],
+          headCount: 1,
+        })
+      ).status,
     ).toBe(404);
   });
 
   it('BKG-02: quoting is read-only: no booking row exists afterwards', async () => {
-    const rows = await h.db.superPool.query(`SELECT count(*)::int AS n FROM bookings.booking WHERE amenity_id = $1`, [court]);
+    const rows = await h.db.superPool.query(`SELECT count(*)::int AS n FROM bookings.booking WHERE amenity_id = $1`, [
+      court,
+    ]);
     expect(rows.rows[0].n).toBe(0);
   });
 });

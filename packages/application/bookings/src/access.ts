@@ -1,9 +1,4 @@
-import {
-  activeTenant,
-  guard,
-  notFoundLogged,
-  type RequestMeta,
-} from '@propsquare/application-kernel';
+import { activeTenant, guard, notFoundLogged, type RequestMeta } from '@propsquare/application-kernel';
 import {
   authorize,
   domainError,
@@ -139,7 +134,9 @@ export async function enterBooking(
   const property = await d.properties.find(tid.value, propertyId);
   if (!property) return notFoundLogged(d.denials, actor, permission, target, meta);
   if (!(await d.modules.isEnabled(tid.value, propertyId, 'booking'))) {
-    return err(domainError('MODULE_DISABLED', 'The booking module is not enabled for this property', [{ module: 'booking' }]));
+    return err(
+      domainError('MODULE_DISABLED', 'The booking module is not enabled for this property', [{ module: 'booking' }]),
+    );
   }
   const unrestricted = g.value.unrestricted;
   return ok({

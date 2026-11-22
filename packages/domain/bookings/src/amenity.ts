@@ -96,7 +96,8 @@ export const DEFAULT_LIMITS: BookingLimits = {
 const MAX_PHOTOS = 10;
 const isSlotMinutes = (v: number) => Number.isInteger(v) && v >= 15 && v <= 1440 && v % 5 === 0;
 const isBufferMinutes = (v: number) => Number.isInteger(v) && v >= 0 && v <= 240 && v % 5 === 0;
-const isIntIn = (v: unknown, min: number, max: number) => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
+const isIntIn = (v: unknown, min: number, max: number) =>
+  typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 
 /** The fields every amenity carries once defaults are applied. */
 interface Resolved {
@@ -145,7 +146,8 @@ function resolve(input: CreateAmenityInput, base: Partial<Resolved>): Result<Res
   let capacity: number;
   if (mode === 'exclusive') {
     capacity = 1;
-    if (input.capacity !== undefined && input.capacity !== 1) issues.add('capacity', 'an exclusive amenity holds one booking per slot');
+    if (input.capacity !== undefined && input.capacity !== 1)
+      issues.add('capacity', 'an exclusive amenity holds one booking per slot');
   } else {
     capacity = input.capacity ?? base.capacity ?? 0;
     if (!isIntIn(capacity, 1, 500)) issues.add('capacity', 'a shared amenity needs a capacity of 1 to 500');
@@ -268,6 +270,10 @@ export function updateAmenity(
   const r = resolve(input, base);
   if (!r.ok) return r;
   return ok(
-    toAmenity({ id: current.id, tenantId: current.tenantId, propertyId: current.propertyId }, r.value, current.version + 1),
+    toAmenity(
+      { id: current.id, tenantId: current.tenantId, propertyId: current.propertyId },
+      r.value,
+      current.version + 1,
+    ),
   );
 }

@@ -32,7 +32,9 @@ export interface BookingEventInput {
 }
 
 /** The notification each event produces: the status the booking must still have, and the template key. */
-const RULES: Readonly<Record<string, { readonly status: BookingState; readonly template: (p: BookingEventInput['payload']) => string }>> = {
+const RULES: Readonly<
+  Record<string, { readonly status: BookingState; readonly template: (p: BookingEventInput['payload']) => string }>
+> = {
   [BookingEvents.confirmed]: { status: 'confirmed', template: () => 'booking.confirmed' },
   [BookingEvents.pendingApproval]: { status: 'pending_approval', template: () => 'booking.pending_approval' },
   [BookingEvents.approved]: { status: 'confirmed', template: () => 'booking.approved' },
@@ -71,7 +73,8 @@ export class BookingNotifier {
       if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
       // The rule fixes the status the event announces; a reminder carries none in its payload (it is always confirmed).
       const current = await tx.bookings.get(input.payload.bookingId);
-      const stillCurrent = current !== null && current.status === rule.status && current.memberId === input.payload.memberId;
+      const stillCurrent =
+        current !== null && current.status === rule.status && current.memberId === input.payload.memberId;
       if (!stillCurrent) {
         await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
         return 'skipped';

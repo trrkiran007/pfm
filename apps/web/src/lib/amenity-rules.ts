@@ -40,7 +40,12 @@ export type RulesBody =
   | {
       ok: true;
       value: {
-        eligibility: { occupancyTypes: OccupancyType[]; memberOnly: boolean; blockDefaulters: boolean; defaulterDays: number };
+        eligibility: {
+          occupancyTypes: OccupancyType[];
+          memberOnly: boolean;
+          blockDefaulters: boolean;
+          defaulterDays: number;
+        };
         limits: {
           advanceWindowDays: number;
           minNoticeMinutes: number;

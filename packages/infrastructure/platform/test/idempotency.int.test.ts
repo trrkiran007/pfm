@@ -158,10 +158,18 @@ describe('m2 expired idempotency keys are purged in batches on a simulated clock
   it('m2: Given five expired keys and one live key, When purged in batches of two, Then only the expired keys go and each batch is its own call', async () => {
     const expiredAt = T0;
     for (let i = 0; i < 5; i++) {
-      await writeWidget(claimOf({ tenantId: PURGE_TENANT, key: `purge-expired-${i}-0001`, body: { name: `p${i}` }, now: expiredAt }), `purge-${i}`, RETENTION_MS);
+      await writeWidget(
+        claimOf({ tenantId: PURGE_TENANT, key: `purge-expired-${i}-0001`, body: { name: `p${i}` }, now: expiredAt }),
+        `purge-${i}`,
+        RETENTION_MS,
+      );
     }
     const liveAt = new Date(T0.getTime() + RETENTION_MS);
-    await writeWidget(claimOf({ tenantId: PURGE_TENANT, key: 'purge-live-0001', body: { name: 'live' }, now: liveAt }), 'purge-live', RETENTION_MS);
+    await writeWidget(
+      claimOf({ tenantId: PURGE_TENANT, key: 'purge-live-0001', body: { name: 'live' }, now: liveAt }),
+      'purge-live',
+      RETENTION_MS,
+    );
 
     // The simulated clock is one minute past the expiry of the first five keys.
     const now = new Date(T0.getTime() + RETENTION_MS + 60_000);
@@ -169,15 +177,26 @@ describe('m2 expired idempotency keys are purged in batches on a simulated clock
     for (let batch = 0; batch < 5; batch++) {
       purged.push(
         await withTenantTransaction(appPool, { tenantId: PURGE_TENANT, propertyId: null }, ({ client }) =>
-          purgeExpiredIdempotencyKeys(client, { schema: FIXTURE_SCHEMA, cutoff: new Date(now.getTime() - RETENTION_MS), batchSize: 2 }),
+          purgeExpiredIdempotencyKeys(client, {
+            schema: FIXTURE_SCHEMA,
+            cutoff: new Date(now.getTime() - RETENTION_MS),
+            batchSize: 2,
+          }),
         ),
       );
     }
     expect(purged).toEqual([2, 2, 1, 0, 0]);
-    const remaining = await withTenantTransaction(appPool, { tenantId: PURGE_TENANT, propertyId: null }, async ({ client }) => {
-      const r = await client.query<{ key: string }>(`SELECT key FROM ${FIXTURE_SCHEMA}.idempotency_key WHERE tenant_id = $1`, [PURGE_TENANT]);
-      return r.rows.map((row) => row.key);
-    });
+    const remaining = await withTenantTransaction(
+      appPool,
+      { tenantId: PURGE_TENANT, propertyId: null },
+      async ({ client }) => {
+        const r = await client.query<{ key: string }>(
+          `SELECT key FROM ${FIXTURE_SCHEMA}.idempotency_key WHERE tenant_id = $1`,
+          [PURGE_TENANT],
+        );
+        return r.rows.map((row) => row.key);
+      },
+    );
     expect(remaining).toEqual([expect.stringContaining('purge-live-0001')]);
   });
 });

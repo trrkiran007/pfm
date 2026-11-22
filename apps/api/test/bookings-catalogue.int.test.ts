@@ -75,7 +75,10 @@ describe('AMN-01 create an amenity', () => {
   });
 
   it('AMN-01: missing or malformed fields are refused before any rule runs (400)', async () => {
-    const noName = await h.post(`/properties/${a.p1}/amenities`, a.pm.accessToken, { category: 'Pool', mode: 'shared' });
+    const noName = await h.post(`/properties/${a.p1}/amenities`, a.pm.accessToken, {
+      category: 'Pool',
+      mode: 'shared',
+    });
     expect(noName.status).toBe(400);
     const badMode = await createAs(a.pm.accessToken, a.p1, { name: 'X', mode: 'sometimes' });
     expect(badMode.status).toBe(400);
@@ -155,7 +158,10 @@ describe('AMN-01 read the catalogue', () => {
       cursor: page1.body.pageInfo.nextCursor,
     });
     expect(page2.body.items[0].id).not.toBe(page1.body.items[0].id);
-    const maint = await h.get(`/properties/${a.p1}/amenities`, a.pm.accessToken, { status: 'under_maintenance', limit: 200 });
+    const maint = await h.get(`/properties/${a.p1}/amenities`, a.pm.accessToken, {
+      status: 'under_maintenance',
+      limit: 200,
+    });
     expect((maint.body.items as Array<{ status: string }>).every((x) => x.status === 'under_maintenance')).toBe(true);
   });
 
@@ -229,13 +235,20 @@ describe('AMN-01 update an amenity (optimistic version, AMN-02 mode guard)', () 
 
   it('BR-ACC-01: a front desk user cannot change an amenity (403); a tenant of another tenant gets 404', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
-    expect((await h.patch(`/properties/${a.p1}/amenities/${id}`, a.frontDesk.accessToken, { version: 2, name: 'X' })).status).toBe(403);
-    expect((await h.patch(`/properties/${a.p1}/amenities/${id}`, b.admin.accessToken, { version: 2, name: 'X' })).status).toBe(404);
+    expect(
+      (await h.patch(`/properties/${a.p1}/amenities/${id}`, a.frontDesk.accessToken, { version: 2, name: 'X' })).status,
+    ).toBe(403);
+    expect(
+      (await h.patch(`/properties/${a.p1}/amenities/${id}`, b.admin.accessToken, { version: 2, name: 'X' })).status,
+    ).toBe(404);
   });
 
   it('AMN-13: an amenity can be linked to a structure node when the flag is on; an unknown node is refused', async () => {
     await h.put(`/properties/${a.p1}/structure-levels`, a.admin.accessToken, { levels: [{ level: 1, name: 'Tower' }] });
-    const tower = await h.post(`/properties/${a.p1}/structure-nodes`, a.admin.accessToken, { name: 'Tower Pool', parentId: null });
+    const tower = await h.post(`/properties/${a.p1}/structure-nodes`, a.admin.accessToken, {
+      name: 'Tower Pool',
+      parentId: null,
+    });
     const linked = await createAs(a.pm.accessToken, a.p1, { name: 'Level Lounge', structureNodeId: tower.body.id });
     expect(linked.status).toBe(201);
     expect(linked.body.structureNodeId).toBe(tower.body.id);
@@ -246,7 +259,10 @@ describe('AMN-01 update an amenity (optimistic version, AMN-02 mode guard)', () 
     expect(unknown.status).toBe(400);
     expect(unknown.body.error.details).toEqual([expect.objectContaining({ field: 'structureNodeId' })]);
     await h.put(`/properties/${b.p1}/structure-levels`, b.admin.accessToken, { levels: [{ level: 1, name: 'Tower' }] });
-    const foreign = await h.post(`/properties/${b.p1}/structure-nodes`, b.admin.accessToken, { name: 'Beta Tower', parentId: null });
+    const foreign = await h.post(`/properties/${b.p1}/structure-nodes`, b.admin.accessToken, {
+      name: 'Beta Tower',
+      parentId: null,
+    });
     const cross = await createAs(a.pm.accessToken, a.p1, { name: 'Cross Lounge', structureNodeId: foreign.body.id });
     expect(cross.status).toBe(400);
   });
@@ -254,14 +270,25 @@ describe('AMN-01 update an amenity (optimistic version, AMN-02 mode guard)', () 
   it('AMN-13: browse by structure node returns the amenities under it; with the flag off the filter is FEATURE_DISABLED (404)', async () => {
     const tower = await h.get(`/properties/${a.p1}/structure-nodes`, a.admin.accessToken, { level: 1 });
     const towerId = (tower.body.items as Array<{ id: string; name: string }>).find((x) => x.name === 'Tower Pool')!.id;
-    const found = await h.get(`/properties/${a.p1}/amenities`, a.pm.accessToken, { structureNodeId: towerId, limit: 200 });
+    const found = await h.get(`/properties/${a.p1}/amenities`, a.pm.accessToken, {
+      structureNodeId: towerId,
+      limit: 200,
+    });
     expect(found.status).toBe(200);
     expect((found.body.items as Array<{ name: string }>).map((x) => x.name)).toEqual(['Level Lounge']);
-    await h.put('/platform/feature-flags', w.platformToken, { key: 'amn.structure_link', enabled: false, tenantId: a.tenantId });
+    await h.put('/platform/feature-flags', w.platformToken, {
+      key: 'amn.structure_link',
+      enabled: false,
+      tenantId: a.tenantId,
+    });
     const off = await h.get(`/properties/${a.p1}/amenities`, a.pm.accessToken, { structureNodeId: towerId });
     expect(off.status).toBe(404);
     expect(off.body.error.code).toBe('FEATURE_DISABLED');
-    await h.put('/platform/feature-flags', w.platformToken, { key: 'amn.structure_link', enabled: true, tenantId: a.tenantId });
+    await h.put('/platform/feature-flags', w.platformToken, {
+      key: 'amn.structure_link',
+      enabled: true,
+      tenantId: a.tenantId,
+    });
   });
 });
 
@@ -286,7 +313,10 @@ describe('m13 amenity bodies carry no photos (AMN-01)', () => {
 describe('m16 browse by structure node pages through every match (AMN-13)', () => {
   it('m16: five amenities under one node, limit 2: three pages, every match once, the last page has no cursor', async () => {
     await h.put(`/properties/${a.p1}/structure-levels`, a.admin.accessToken, { levels: [{ level: 1, name: 'Wing' }] });
-    const wing = await h.post(`/properties/${a.p1}/structure-nodes`, a.admin.accessToken, { name: 'Wing M16', parentId: null });
+    const wing = await h.post(`/properties/${a.p1}/structure-nodes`, a.admin.accessToken, {
+      name: 'Wing M16',
+      parentId: null,
+    });
     expect(wing.status).toBe(201);
     const names = ['M16 Alpha', 'M16 Bravo', 'M16 Charlie', 'M16 Delta', 'M16 Echo'];
     for (const name of names) {
@@ -353,9 +383,21 @@ describe('AMN-03 weekly hours (schedule)', () => {
 
   it('BR-ACC-01: a front desk user cannot set hours (403); another tenant gets 404', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
-    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.frontDesk.accessToken, { windows: [] })).status).toBe(403);
-    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, b.admin.accessToken, { windows: [] })).status).toBe(404);
-    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.pm2.accessToken, { windows: [] })).status).toBe(404);
+    expect(
+      (
+        await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.frontDesk.accessToken, {
+          windows: [],
+        })
+      ).status,
+    ).toBe(403);
+    expect(
+      (await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, b.admin.accessToken, { windows: [] }))
+        .status,
+    ).toBe(404);
+    expect(
+      (await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/schedule`, a.pm2.accessToken, { windows: [] }))
+        .status,
+    ).toBe(404);
   });
   it('m10: the schedule write needs the amenity version (400 without it); a stale one is 409 and changes nothing; a write bumps the version', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
@@ -404,7 +446,10 @@ describe('AMN-03 blackout periods', () => {
       endsAt: blackout.startsAt,
     });
     expect(reversed.status).toBe(400);
-    const noReason = await h.post(`/properties/${a.p1}/amenities/${id}/blackouts`, a.pm.accessToken, { ...blackout, reason: '  ' });
+    const noReason = await h.post(`/properties/${a.p1}/amenities/${id}/blackouts`, a.pm.accessToken, {
+      ...blackout,
+      reason: '  ',
+    });
     expect(noReason.status).toBe(400);
   });
 
@@ -437,7 +482,9 @@ describe('AMN-03 blackout periods', () => {
   it('NFR-08: blackouts are invisible across tenants and properties', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
     expect((await h.get(`/properties/${a.p1}/amenities/${id}/blackouts`, b.admin.accessToken)).status).toBe(404);
-    expect((await h.post(`/properties/${a.p1}/amenities/${id}/blackouts`, a.pm2.accessToken, blackout)).status).toBe(404);
+    expect((await h.post(`/properties/${a.p1}/amenities/${id}/blackouts`, a.pm2.accessToken, blackout)).status).toBe(
+      404,
+    );
   });
 });
 
@@ -486,19 +533,27 @@ describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
     });
     expect(ok.status).toBe(200);
     expect(ok.body.tiers.map((t: { hoursBefore: number }) => t.hoursBefore)).toEqual([48, 12, 0]);
-    const rising = await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.pm.accessToken, {
-      tiers: [
-        { hoursBefore: 48, refundPercent: 20 },
-        { hoursBefore: 12, refundPercent: 90 },
-      ],
-    });
+    const rising = await putAmenityWrite(
+      h,
+      `/properties/${a.p1}/amenities/${id}/cancellation-policy`,
+      a.pm.accessToken,
+      {
+        tiers: [
+          { hoursBefore: 48, refundPercent: 20 },
+          { hoursBefore: 12, refundPercent: 90 },
+        ],
+      },
+    );
     expect(rising.status).toBe(400);
   });
 
   it('m10: price rules and the policy need the amenity version; a stale one is 409 and a write bumps the version', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
     const v = await amenityVersion(h, a.pm.accessToken, a.p1, id);
-    const priceMissing = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, { basis: 'free', standard: '0' });
+    const priceMissing = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
+      basis: 'free',
+      standard: '0',
+    });
     expect(priceMissing.status).toBe(400);
     const priceStale = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
       basis: 'per_hour',
@@ -532,10 +587,19 @@ describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
   it('BR-ACC-01: a consumer cannot change prices or policy (403); another property gets 404', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');
     const body = { basis: 'free', standard: '0' };
-    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, a.consumer.accessToken, body)).status).toBe(403);
-    expect((await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, b.pm.accessToken, body)).status).toBe(404);
     expect(
-      (await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.consumer.accessToken, { tiers: [{ hoursBefore: 0, refundPercent: 0 }] })).status,
+      (await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, a.consumer.accessToken, body))
+        .status,
+    ).toBe(403);
+    expect(
+      (await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, b.pm.accessToken, body)).status,
+    ).toBe(404);
+    expect(
+      (
+        await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/cancellation-policy`, a.consumer.accessToken, {
+          tiers: [{ hoursBefore: 0, refundPercent: 0 }],
+        })
+      ).status,
     ).toBe(403);
   });
 });
@@ -577,7 +641,10 @@ describe('BKG-10 booking settings (reminders, grace, hold)', () => {
     });
     expect(saved.status).toBe(200);
     expect(saved.body).toMatchObject({ reminderOffsetsHours: [48, 2], graceMinutes: 15, holdMinutes: 10, version: 1 });
-    const stale = await h.patch(`/properties/${a.p1}/booking-settings`, a.pm.accessToken, { version: 0, graceMinutes: 5 });
+    const stale = await h.patch(`/properties/${a.p1}/booking-settings`, a.pm.accessToken, {
+      version: 0,
+      graceMinutes: 5,
+    });
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe('VERSION_CONFLICT');
   });
@@ -585,7 +652,10 @@ describe('BKG-10 booking settings (reminders, grace, hold)', () => {
   it('BKG-10: out-of-range values are refused (400); a front desk user cannot change them (403)', async () => {
     const bad = await h.patch(`/properties/${a.p1}/booking-settings`, a.pm.accessToken, { version: 1, holdMinutes: 0 });
     expect(bad.status).toBe(400);
-    const denied = await h.patch(`/properties/${a.p1}/booking-settings`, a.frontDesk.accessToken, { version: 1, graceMinutes: 1 });
+    const denied = await h.patch(`/properties/${a.p1}/booking-settings`, a.frontDesk.accessToken, {
+      version: 1,
+      graceMinutes: 1,
+    });
     expect(denied.status).toBe(403);
     expect((await h.get(`/properties/${a.p1}/booking-settings`, a.consumer.accessToken)).status).toBe(403);
     expect((await h.get(`/properties/${a.p1}/booking-settings`, b.admin.accessToken)).status).toBe(404);
@@ -595,4 +665,3 @@ describe('BKG-10 booking settings (reminders, grace, hold)', () => {
     expect((await h.get(`/properties/${a.p1}/booking-settings`, a.pm2.accessToken)).status).toBe(404);
   });
 });
-

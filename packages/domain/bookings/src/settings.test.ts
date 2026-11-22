@@ -13,7 +13,14 @@ describe('BKG-10 reminder offsets per property', () => {
     expect(validateBookingSettings({ ...DEFAULT_BOOKING_SETTINGS, reminderOffsetsHours: [0] }).ok).toBe(false);
     expect(validateBookingSettings({ ...DEFAULT_BOOKING_SETTINGS, reminderOffsetsHours: [169] }).ok).toBe(false);
     expect(validateBookingSettings({ ...DEFAULT_BOOKING_SETTINGS, reminderOffsetsHours: [24, 24] }).ok).toBe(false);
-    expect(validateBookingSettings({ ...DEFAULT_BOOKING_SETTINGS, reminderOffsetsHours: Array(11).fill(0).map((_, i) => i + 1) }).ok).toBe(false);
+    expect(
+      validateBookingSettings({
+        ...DEFAULT_BOOKING_SETTINGS,
+        reminderOffsetsHours: Array(11)
+          .fill(0)
+          .map((_, i) => i + 1),
+      }).ok,
+    ).toBe(false);
   });
 });
 

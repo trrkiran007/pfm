@@ -14,9 +14,10 @@ const LIMIT = 4;
 beforeAll(async () => {
   h = await startHarness();
   w = await buildWorld(h);
-  await h.db.superPool.query(`UPDATE tenancy.plan SET limits = jsonb_set(limits, '{members}', $1::jsonb) WHERE code = 'ENTERPRISE'`, [
-    String(LIMIT),
-  ]);
+  await h.db.superPool.query(
+    `UPDATE tenancy.plan SET limits = jsonb_set(limits, '{members}', $1::jsonb) WHERE code = 'ENTERPRISE'`,
+    [String(LIMIT)],
+  );
 }, 240_000);
 afterAll(async () => {
   h?.clock.reset();

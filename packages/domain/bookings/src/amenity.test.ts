@@ -144,7 +144,10 @@ describe('AMN-05 eligibility and AMN-06 booking limits', () => {
     const a = must(createAmenity(base, IDS));
     expect(a.eligibility).toMatchObject({ blockDefaulters: false, defaulterDays: 60, reservedPlanCodes: [] });
     const b = must(
-      createAmenity({ ...base, eligibility: { blockDefaulters: true, defaulterDays: 30, reservedPlanCodes: ['GOLD'] } }, IDS),
+      createAmenity(
+        { ...base, eligibility: { blockDefaulters: true, defaulterDays: 30, reservedPlanCodes: ['GOLD'] } },
+        IDS,
+      ),
     );
     expect(b.eligibility).toMatchObject({ blockDefaulters: true, defaulterDays: 30, reservedPlanCodes: ['GOLD'] });
     expect(issues(createAmenity({ ...base, eligibility: { defaulterDays: 0 } }, IDS))).toContain(
@@ -168,14 +171,18 @@ describe('AMN-05 eligibility and AMN-06 booking limits', () => {
   });
 
   it('AMN-06: each limit has a validated range', () => {
-    expect(issues(createAmenity({ ...base, limits: { advanceWindowDays: 0 } }, IDS))).toContain('limits.advanceWindowDays');
+    expect(issues(createAmenity({ ...base, limits: { advanceWindowDays: 0 } }, IDS))).toContain(
+      'limits.advanceWindowDays',
+    );
     expect(issues(createAmenity({ ...base, limits: { advanceWindowDays: 366 } }, IDS))).toContain(
       'limits.advanceWindowDays',
     );
     expect(issues(createAmenity({ ...base, limits: { minNoticeMinutes: -1 } }, IDS))).toContain(
       'limits.minNoticeMinutes',
     );
-    expect(issues(createAmenity({ ...base, limits: { maxActivePerUnit: 0 } }, IDS))).toContain('limits.maxActivePerUnit');
+    expect(issues(createAmenity({ ...base, limits: { maxActivePerUnit: 0 } }, IDS))).toContain(
+      'limits.maxActivePerUnit',
+    );
     expect(issues(createAmenity({ ...base, limits: { maxHoursPerWeek: 169 } }, IDS))).toContain(
       'limits.maxHoursPerWeek',
     );

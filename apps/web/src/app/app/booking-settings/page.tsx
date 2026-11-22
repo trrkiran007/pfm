@@ -84,12 +84,35 @@ export default function BookingSettingsPage() {
           <Placeholder kind="loading" />
         ) : (
           <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
-            <Field label={t('bookingSettings.offsets')} disabled={!canEdit} value={form.offsets} onChange={(e) => setForm({ ...form, offsets: e.target.value })} />
-            <Field label={t('bookingSettings.grace')} type="number" min={0} max={1440} disabled={!canEdit} value={form.grace} onChange={(e) => setForm({ ...form, grace: e.target.value })} />
-            <Field label={t('bookingSettings.hold')} type="number" min={1} max={60} disabled={!canEdit} value={form.hold} onChange={(e) => setForm({ ...form, hold: e.target.value })} />
+            <Field
+              label={t('bookingSettings.offsets')}
+              disabled={!canEdit}
+              value={form.offsets}
+              onChange={(e) => setForm({ ...form, offsets: e.target.value })}
+            />
+            <Field
+              label={t('bookingSettings.grace')}
+              type="number"
+              min={0}
+              max={1440}
+              disabled={!canEdit}
+              value={form.grace}
+              onChange={(e) => setForm({ ...form, grace: e.target.value })}
+            />
+            <Field
+              label={t('bookingSettings.hold')}
+              type="number"
+              min={1}
+              max={60}
+              disabled={!canEdit}
+              value={form.hold}
+              onChange={(e) => setForm({ ...form, hold: e.target.value })}
+            />
             {canEdit && (
               <div className="self-end">
-                <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+                <Button type="submit" disabled={busy}>
+                  {t('common.save')}
+                </Button>
               </div>
             )}
           </form>

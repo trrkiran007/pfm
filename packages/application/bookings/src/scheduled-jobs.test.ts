@@ -1,4 +1,10 @@
-import { createBooking, DEFAULT_CANCELLATION_TIERS, type Booking, type BookingState, type NewBookingInput } from '@propsquare/domain-bookings';
+import {
+  createBooking,
+  DEFAULT_CANCELLATION_TIERS,
+  type Booking,
+  type BookingState,
+  type NewBookingInput,
+} from '@propsquare/domain-bookings';
 import { describe, expect, it } from 'vitest';
 import { BookingScheduledJobs, type BookingJobsDeps } from './scheduled-jobs';
 import type { BookingJobTx, BookingJobsUnitOfWork, DueReminder } from './ports';
@@ -61,7 +67,10 @@ class FakeStore {
               return [...reminders.values()]
                 .filter((r) => r.tenantId === tenantId && r.sentAt === null && r.cancelledAt === null && r.dueAt <= now)
                 .slice(0, limit)
-                .map((r) => ({ ...r, bookingStatus: bookings.get(r.bookingId)?.status ?? ('cancelled' as BookingState) }));
+                .map((r) => ({
+                  ...r,
+                  bookingStatus: bookings.get(r.bookingId)?.status ?? ('cancelled' as BookingState),
+                }));
             },
             async markSent(id, at) {
               const r = reminders.get(id)!;
@@ -75,7 +84,13 @@ class FakeStore {
           holds: {
             async claimLapsed(now, limit) {
               return [...bookings.values()]
-                .filter((b) => b.tenantId === tenantId && b.status === 'held' && b.holdExpiresAt !== null && b.holdExpiresAt <= now)
+                .filter(
+                  (b) =>
+                    b.tenantId === tenantId &&
+                    b.status === 'held' &&
+                    b.holdExpiresAt !== null &&
+                    b.holdExpiresAt <= now,
+                )
                 .slice(0, limit);
             },
             async update(b, expectedVersion) {
@@ -87,7 +102,8 @@ class FakeStore {
           },
           audit: { record: async (e) => void audit.push(e) },
           outbox: {
-            append: async (e) => void outbox.push({ type: e.type, tenantId: e.tenantId, aggregateId: e.aggregateId, payload: e.payload }),
+            append: async (e) =>
+              void outbox.push({ type: e.type, tenantId: e.tenantId, aggregateId: e.aggregateId, payload: e.payload }),
           },
         };
         return fn(tx);
@@ -200,7 +216,12 @@ describe('BKG-04 stale-hold sweep (simulated clock)', () => {
   it('BKG-04: Given a held booking whose hold lapsed, When the sweep runs twice, Then it is expired once with an audit and an outbox event', async () => {
     const store = new FakeStore();
     const t = nextId();
-    const hold = bookingFixture({ id: nextId(), tenantId: t, status: 'held', holdExpiresAt: new Date(START.getTime() - HOUR) });
+    const hold = bookingFixture({
+      id: nextId(),
+      tenantId: t,
+      status: 'held',
+      holdExpiresAt: new Date(START.getTime() - HOUR),
+    });
     store.bookings.set(hold.id, hold);
     const jobs = new BookingScheduledJobs(deps(store, START));
     expect(await jobs.sweepStaleHolds(t)).toEqual({ expired: 1 });
@@ -213,7 +234,12 @@ describe('BKG-04 stale-hold sweep (simulated clock)', () => {
   it('BKG-04: Given a hold that was confirmed meanwhile, When the sweep runs, Then the booking is untouched', async () => {
     const store = new FakeStore();
     const t = nextId();
-    const confirmed = bookingFixture({ id: nextId(), tenantId: t, status: 'confirmed', holdExpiresAt: new Date(START.getTime() - HOUR) });
+    const confirmed = bookingFixture({
+      id: nextId(),
+      tenantId: t,
+      status: 'confirmed',
+      holdExpiresAt: new Date(START.getTime() - HOUR),
+    });
     store.bookings.set(confirmed.id, confirmed);
     expect(await new BookingScheduledJobs(deps(store, START)).sweepStaleHolds(t)).toEqual({ expired: 0 });
     expect(store.bookings.get(confirmed.id)!.status).toBe('confirmed');
@@ -223,7 +249,12 @@ describe('BKG-04 stale-hold sweep (simulated clock)', () => {
   it('BKG-04: Given a hold that has not lapsed, When the sweep runs, Then it stays held', async () => {
     const store = new FakeStore();
     const t = nextId();
-    const hold = bookingFixture({ id: nextId(), tenantId: t, status: 'held', holdExpiresAt: new Date(START.getTime() + HOUR) });
+    const hold = bookingFixture({
+      id: nextId(),
+      tenantId: t,
+      status: 'held',
+      holdExpiresAt: new Date(START.getTime() + HOUR),
+    });
     store.bookings.set(hold.id, hold);
     expect(await new BookingScheduledJobs(deps(store, START)).sweepStaleHolds(t)).toEqual({ expired: 0 });
     expect(store.bookings.get(hold.id)!.status).toBe('held');
@@ -251,7 +282,12 @@ describe('m17 a backlog larger than one batch is drained batch by batch', () => 
     const store = new FakeStore();
     const t = nextId();
     for (let i = 0; i < 5; i++) {
-      const b = bookingFixture({ id: nextId(), tenantId: t, status: 'held', holdExpiresAt: new Date(START.getTime() - HOUR) });
+      const b = bookingFixture({
+        id: nextId(),
+        tenantId: t,
+        status: 'held',
+        holdExpiresAt: new Date(START.getTime() - HOUR),
+      });
       store.bookings.set(b.id, b);
     }
     const jobs = batched(store, START, 2);

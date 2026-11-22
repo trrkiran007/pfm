@@ -55,7 +55,9 @@ const base = (over: Partial<NewBookingInput> = {}): NewBookingInput => ({
 function bookingIn(state: BookingState, over: Partial<NewBookingInput> = {}): Booking {
   // A charge is refused at creation until I6 (OQ-40), so the money of a fixture is set after the free booking is built.
   const { feeMinor = 0n, depositMinor = 0n, ...rest } = over;
-  const created = createBooking(base({ approvalMode: state === 'pending_approval' ? 'staff_approval' : 'auto_confirm', ...rest }));
+  const created = createBooking(
+    base({ approvalMode: state === 'pending_approval' ? 'staff_approval' : 'auto_confirm', ...rest }),
+  );
   if (!created.ok) throw new Error(created.error.code);
   // Other states are reached by the transitions under test (BR-BKG-08 snapshot fields come from creation).
   return { ...created.value, status: state, feeMinor, depositMinor };
@@ -73,25 +75,39 @@ describe('BR-BKG-05 refund tiers (pure function, integer paise)', () => {
     [5.99, 0n],
     [0, 0n],
   ])('BR-BKG-05: cancelling %s hours before start refunds the tier percentage', (hours, pct) => {
-    expect(computeRefund({ feeMinor: fee, depositMinor: 0n, tiers: TIERS, hoursBefore: hours, initiator: 'consumer' })).toBe(
-      (fee * pct) / 100n,
-    );
+    expect(
+      computeRefund({ feeMinor: fee, depositMinor: 0n, tiers: TIERS, hoursBefore: hours, initiator: 'consumer' }),
+    ).toBe((fee * pct) / 100n);
   });
 
   it('BR-BKG-05: the deposit is refunded in full whatever the tier', () => {
-    expect(computeRefund({ feeMinor: fee, depositMinor: 50_000n, tiers: TIERS, hoursBefore: 0, initiator: 'consumer' })).toBe(50_000n);
+    expect(
+      computeRefund({ feeMinor: fee, depositMinor: 50_000n, tiers: TIERS, hoursBefore: 0, initiator: 'consumer' }),
+    ).toBe(50_000n);
   });
 
   it('BR-BKG-05: a property cancellation refunds 100% of fee and deposit regardless of notice', () => {
-    expect(computeRefund({ feeMinor: fee, depositMinor: 50_000n, tiers: TIERS, hoursBefore: -2, initiator: 'property' })).toBe(150_000n);
+    expect(
+      computeRefund({ feeMinor: fee, depositMinor: 50_000n, tiers: TIERS, hoursBefore: -2, initiator: 'property' }),
+    ).toBe(150_000n);
   });
 
   it('BR-BKG-05: a percentage refund rounds half-up to the paise', () => {
-    expect(computeRefund({ feeMinor: 333n, depositMinor: 0n, tiers: TIERS, hoursBefore: 10, initiator: 'consumer' })).toBe(167n);
+    expect(
+      computeRefund({ feeMinor: 333n, depositMinor: 0n, tiers: TIERS, hoursBefore: 10, initiator: 'consumer' }),
+    ).toBe(167n);
   });
 
   it('BR-BKG-05: a free booking with no deposit refunds nothing', () => {
-    expect(computeRefund({ feeMinor: 0n, depositMinor: 0n, tiers: DEFAULT_CANCELLATION_TIERS, hoursBefore: 48, initiator: 'staff' })).toBe(0n);
+    expect(
+      computeRefund({
+        feeMinor: 0n,
+        depositMinor: 0n,
+        tiers: DEFAULT_CANCELLATION_TIERS,
+        hoursBefore: 48,
+        initiator: 'staff',
+      }),
+    ).toBe(0n);
   });
 
   it('BR-BKG-05: hours before start are measured from the instant of cancellation', () => {
@@ -156,17 +172,32 @@ describe('BKG-08 cancellation with refund (booking:delete; OQ-10 transitions)', 
   const paid = (state: BookingState) => bookingIn(state, { feeMinor: fee, depositMinor: 0n });
 
   it('BKG-08 / OQ-10: a held booking may be cancelled', () => {
-    const r = cancelBooking(bookingIn('held'), { initiator: 'consumer', reason: null, now: BEFORE_BY(48), expectedVersion: 1 });
+    const r = cancelBooking(bookingIn('held'), {
+      initiator: 'consumer',
+      reason: null,
+      now: BEFORE_BY(48),
+      expectedVersion: 1,
+    });
     expect(r.ok && r.value.status).toBe('cancelled');
   });
 
   it('BKG-08 / OQ-10: a pending approval booking may be cancelled', () => {
-    const r = cancelBooking(bookingIn('pending_approval'), { initiator: 'staff', reason: 'Member asked', now: BEFORE_BY(48), expectedVersion: 1 });
+    const r = cancelBooking(bookingIn('pending_approval'), {
+      initiator: 'staff',
+      reason: 'Member asked',
+      now: BEFORE_BY(48),
+      expectedVersion: 1,
+    });
     expect(r.ok && r.value.status).toBe('cancelled');
   });
 
   it('BKG-08: a confirmed booking may be cancelled and the refund and reason are recorded on it', () => {
-    const r = cancelBooking(paid('confirmed'), { initiator: 'consumer', reason: 'Plans changed', now: BEFORE_BY(30), expectedVersion: 1 });
+    const r = cancelBooking(paid('confirmed'), {
+      initiator: 'consumer',
+      reason: 'Plans changed',
+      now: BEFORE_BY(30),
+      expectedVersion: 1,
+    });
     expect(r.ok).toBe(true);
     if (r.ok) {
       expect(r.value.status).toBe('cancelled');
@@ -178,33 +209,67 @@ describe('BKG-08 cancellation with refund (booking:delete; OQ-10 transitions)', 
   });
 
   it('BR-BKG-05: a cancellation 12 hours ahead refunds 50% under the snapshot tiers', () => {
-    const r = cancelBooking(paid('confirmed'), { initiator: 'consumer', reason: null, now: BEFORE_BY(12), expectedVersion: 1 });
+    const r = cancelBooking(paid('confirmed'), {
+      initiator: 'consumer',
+      reason: null,
+      now: BEFORE_BY(12),
+      expectedVersion: 1,
+    });
     expect(r.ok && r.value.refundMinor).toBe(50_000n);
   });
 
   it('BR-BKG-08: the refund uses the tiers stored on the booking at creation, not any later policy', () => {
-    const snapshotOnly = bookingIn('confirmed', { feeMinor: fee, depositMinor: 0n, cancellationTiers: [{ hoursBefore: 0, refundPercent: 100 }] });
-    const r = cancelBooking(snapshotOnly, { initiator: 'consumer', reason: null, now: BEFORE_BY(2), expectedVersion: 1 });
+    const snapshotOnly = bookingIn('confirmed', {
+      feeMinor: fee,
+      depositMinor: 0n,
+      cancellationTiers: [{ hoursBefore: 0, refundPercent: 100 }],
+    });
+    const r = cancelBooking(snapshotOnly, {
+      initiator: 'consumer',
+      reason: null,
+      now: BEFORE_BY(2),
+      expectedVersion: 1,
+    });
     expect(r.ok && r.value.refundMinor).toBe(fee);
   });
 
   it('BKG-08: a consumer or staff cancellation after the start is INVALID_STATE', () => {
-    const r = cancelBooking(paid('confirmed'), { initiator: 'consumer', reason: null, now: at(START.getTime()), expectedVersion: 1 });
+    const r = cancelBooking(paid('confirmed'), {
+      initiator: 'consumer',
+      reason: null,
+      now: at(START.getTime()),
+      expectedVersion: 1,
+    });
     expect(!r.ok && r.error.code).toBe('INVALID_STATE');
   });
 
   it('AMN-09: a property (closure) cancellation refunds in full even inside the notice period', () => {
-    const r = cancelBooking(paid('confirmed'), { initiator: 'property', reason: 'maintenance', now: BEFORE_BY(1), expectedVersion: 1 });
+    const r = cancelBooking(paid('confirmed'), {
+      initiator: 'property',
+      reason: 'maintenance',
+      now: BEFORE_BY(1),
+      expectedVersion: 1,
+    });
     expect(r.ok && r.value.refundMinor).toBe(fee);
   });
 
   it('BKG-08: a staff cancellation needs a reason', () => {
-    const r = cancelBooking(paid('confirmed'), { initiator: 'staff', reason: null, now: BEFORE_BY(48), expectedVersion: 1 });
+    const r = cancelBooking(paid('confirmed'), {
+      initiator: 'staff',
+      reason: null,
+      now: BEFORE_BY(48),
+      expectedVersion: 1,
+    });
     expect(!r.ok && r.error.code).toBe('VALIDATION_FAILED');
   });
 
   it('BKG-08: a stale version is VERSION_CONFLICT', () => {
-    const r = cancelBooking(paid('confirmed'), { initiator: 'consumer', reason: null, now: BEFORE_BY(48), expectedVersion: 2 });
+    const r = cancelBooking(paid('confirmed'), {
+      initiator: 'consumer',
+      reason: null,
+      now: BEFORE_BY(48),
+      expectedVersion: 2,
+    });
     expect(!r.ok && r.error.code).toBe('VERSION_CONFLICT');
   });
 
@@ -263,7 +328,17 @@ describe('BKG-11 attendance (check-in, complete, no-show; flag bkg.attendance)',
 
 describe('section 12 lifecycle actions: every action from every state (legal or INVALID_STATE)', () => {
   const now = at(START.getTime() - 48 * HOUR);
-  const ALL: BookingState[] = ['held', 'pending_approval', 'confirmed', 'checked_in', 'completed', 'no_show', 'cancelled', 'rejected', 'expired'];
+  const ALL: BookingState[] = [
+    'held',
+    'pending_approval',
+    'confirmed',
+    'checked_in',
+    'completed',
+    'no_show',
+    'cancelled',
+    'rejected',
+    'expired',
+  ];
   const legal: Record<'approve' | 'reject' | 'cancel' | 'checkIn' | 'complete' | 'noShow', BookingState[]> = {
     approve: ['pending_approval'],
     reject: ['pending_approval'],

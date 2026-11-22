@@ -53,10 +53,16 @@ function move(b: Booking, to: BookingState, expectedVersion: number): Result<Boo
 const reasonIssue = (reason: string | null, required: boolean): DomainError | null => {
   const trimmed = reason?.trim() ?? '';
   if (trimmed.length === 0) {
-    return required ? domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field: 'reason', message: 'is required' }]) : null;
+    return required
+      ? domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+          { field: 'reason', message: 'is required' },
+        ])
+      : null;
   }
   if (trimmed.length > MAX_REASON_LENGTH) {
-    return domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field: 'reason', message: `must be at most ${MAX_REASON_LENGTH} characters` }]);
+    return domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+      { field: 'reason', message: `must be at most ${MAX_REASON_LENGTH} characters` },
+    ]);
   }
   return null;
 };
@@ -66,16 +72,29 @@ export function approveBooking(b: Booking, now: Date, expectedVersion: number): 
   const v = checkVersion(b, expectedVersion);
   if (!v.ok) return err(v.error);
   if (b.status !== 'pending_approval') {
-    return err(domainError(BookingErrorCodes.INVALID_STATE, 'Only a pending approval booking can be approved', [{ entity: 'Booking', from: b.status }]));
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'Only a pending approval booking can be approved', [
+        { entity: 'Booking', from: b.status },
+      ]),
+    );
   }
   if (now.getTime() >= b.startsAt.getTime()) {
-    return err(domainError(BookingErrorCodes.INVALID_STATE, 'The booking has already started and cannot be approved', [{ entity: 'Booking' }]));
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'The booking has already started and cannot be approved', [
+        { entity: 'Booking' },
+      ]),
+    );
   }
   return move(b, 'confirmed', expectedVersion);
 }
 
 /** BKG-07: a pending booking is rejected with a reason (required). The reason is kept on the booking. */
-export function rejectBooking(b: Booking, reason: string, _now: Date, expectedVersion: number): Result<Booking, DomainError> {
+export function rejectBooking(
+  b: Booking,
+  reason: string,
+  _now: Date,
+  expectedVersion: number,
+): Result<Booking, DomainError> {
   const issue = reasonIssue(reason, true);
   if (issue) return err(issue);
   const moved = move(b, 'rejected', expectedVersion);
@@ -103,7 +122,11 @@ export function cancelBooking(b: Booking, input: CancelInput): Result<Booking, D
   const v = checkVersion(b, input.expectedVersion);
   if (!v.ok) return err(v.error);
   if (input.initiator !== 'property' && input.now.getTime() >= b.startsAt.getTime()) {
-    return err(domainError(BookingErrorCodes.INVALID_STATE, 'The booking has already started and cannot be cancelled', [{ entity: 'Booking' }]));
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'The booking has already started and cannot be cancelled', [
+        { entity: 'Booking' },
+      ]),
+    );
   }
   const moved = move(b, 'cancelled', input.expectedVersion);
   if (!moved.ok) return moved;
@@ -138,11 +161,18 @@ export function completeBooking(b: Booking, _now: Date, expectedVersion: number)
 }
 
 /** BKG-11: a confirmed booking that did not check in is a no-show, only once the grace period has passed. */
-export function markNoShow(b: Booking, now: Date, graceMinutes: number, expectedVersion: number): Result<Booking, DomainError> {
+export function markNoShow(
+  b: Booking,
+  now: Date,
+  graceMinutes: number,
+  expectedVersion: number,
+): Result<Booking, DomainError> {
   const v = checkVersion(b, expectedVersion);
   if (!v.ok) return err(v.error);
   if (now.getTime() < b.startsAt.getTime() + graceMinutes * MINUTE_MS) {
-    return err(domainError(BookingErrorCodes.INVALID_STATE, 'The no-show grace period has not passed yet', [{ graceMinutes }]));
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'The no-show grace period has not passed yet', [{ graceMinutes }]),
+    );
   }
   return move(b, 'no_show', expectedVersion);
 }

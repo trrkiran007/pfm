@@ -11,11 +11,12 @@ describe('AMN-03 weekly opening hours', () => {
       { weekday: 1, openMinute: 17 * 60, closeMinute: 21 * 60 },
     ]);
     expect(r.ok).toBe(true);
-    if (r.ok) expect(r.value.map((w) => [w.weekday, w.openMinute])).toEqual([
-      [1, 6 * 60],
-      [1, 17 * 60],
-      [2, 18 * 60],
-    ]);
+    if (r.ok)
+      expect(r.value.map((w) => [w.weekday, w.openMinute])).toEqual([
+        [1, 6 * 60],
+        [1, 17 * 60],
+        [2, 18 * 60],
+      ]);
   });
 
   it('AMN-03: overlapping windows on the same weekday are refused', () => {

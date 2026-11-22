@@ -174,7 +174,13 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
 
   it('m17: Given a backlog that never ends, When processed, Then the safety cap bounds the transactions of one slot', async () => {
     const { queue } = memoryQueue();
-    const def: ScheduledJobDefinition = { kind: 'tenant', name: 'bookings.capped-test', everyMs: 60_000, maxBatches: 4, run: async () => true };
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant',
+      name: 'bookings.capped-test',
+      everyMs: 60_000,
+      maxBatches: 4,
+      run: async () => true,
+    };
     const tx = transactions();
     await processScheduledJob(
       { name: def.name, slot, tenantId: 't-b' },
@@ -185,7 +191,12 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
 
   it('m17: Given no more work after the first batch, Then a single transaction runs', async () => {
     const { queue } = memoryQueue();
-    const def: ScheduledJobDefinition = { kind: 'tenant', name: 'bookings.single-test', everyMs: 60_000, run: async () => undefined };
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant',
+      name: 'bookings.single-test',
+      everyMs: 60_000,
+      run: async () => undefined,
+    };
     const tx = transactions();
     await processScheduledJob(
       { name: def.name, slot, tenantId: 't-b' },

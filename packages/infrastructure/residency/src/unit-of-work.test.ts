@@ -24,13 +24,18 @@ describe('m2 / residency unique violations map by constraint name', () => {
 
   it('m2 / ADR-0004: the code and constraint are read from a wrapped driver error (drizzle keeps them on the cause)', () => {
     const wrapped = Object.assign(new Error('Failed query: insert into "residency"."family_invitation"'), {
-      cause: Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'family_invitation_pending_target' }),
+      cause: Object.assign(new Error('duplicate key'), {
+        code: '23505',
+        constraint: 'family_invitation_pending_target',
+      }),
     });
     expect(pgErrorOf(wrapped)).toEqual({ code: '23505', constraint: 'family_invitation_pending_target' });
-    expect(pgErrorOf(Object.assign(new Error('x'), { code: '23505', constraint: 'member_user_per_property' }))).toEqual({
-      code: '23505',
-      constraint: 'member_user_per_property',
-    });
+    expect(pgErrorOf(Object.assign(new Error('x'), { code: '23505', constraint: 'member_user_per_property' }))).toEqual(
+      {
+        code: '23505',
+        constraint: 'member_user_per_property',
+      },
+    );
   });
 
   it('m2: an unknown constraint gets a generic conflict message that names no contact data', () => {

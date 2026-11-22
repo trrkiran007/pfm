@@ -61,19 +61,21 @@ export default function NewBookingPage() {
 
   useEffect(() => {
     if (!propertyId) return;
-    void api.GET('/api/v1/properties/{propertyId}/amenities', { params: { path: { propertyId }, query: { limit: 200 } } }).then(
-      ({ data, error: err }) => (data ? setAmenities(data.items) : setError(apiMessage(err))),
-    );
-    void api.GET('/api/v1/properties/{propertyId}/units', { params: { path: { propertyId }, query: { limit: 200 } } }).then(
-      ({ data, error: err }) => (data ? setUnits(data.items) : setError(apiMessage(err))),
-    );
+    void api
+      .GET('/api/v1/properties/{propertyId}/amenities', { params: { path: { propertyId }, query: { limit: 200 } } })
+      .then(({ data, error: err }) => (data ? setAmenities(data.items) : setError(apiMessage(err))));
+    void api
+      .GET('/api/v1/properties/{propertyId}/units', { params: { path: { propertyId }, query: { limit: 200 } } })
+      .then(({ data, error: err }) => (data ? setUnits(data.items) : setError(apiMessage(err))));
   }, [propertyId]);
 
   /** A property with units books for an occupant of the unit; without units the member is chosen directly. */
   useEffect(() => {
     if (!propertyId || units === null || units.length > 0) return;
     void api
-      .GET('/api/v1/properties/{propertyId}/members', { params: { path: { propertyId }, query: { limit: 200, status: 'active' } } })
+      .GET('/api/v1/properties/{propertyId}/members', {
+        params: { path: { propertyId }, query: { limit: 200, status: 'active' } },
+      })
       .then(({ data, error: err }) => (data ? setMembers(data.items) : setError(apiMessage(err))));
   }, [propertyId, units]);
 
@@ -83,13 +85,13 @@ export default function NewBookingPage() {
     setOccupants(null);
     if (!propertyId || !unitId) return;
     const today = todayIn(tz);
-    void api.GET('/api/v1/properties/{propertyId}/units/{unitId}', { params: { path: { propertyId, unitId } } }).then(
-      ({ data, error: err }) => {
+    void api
+      .GET('/api/v1/properties/{propertyId}/units/{unitId}', { params: { path: { propertyId, unitId } } })
+      .then(({ data, error: err }) => {
         if (!data) return setError(apiMessage(err));
         setOccupantsVisible(data.occupantsVisible);
         setOccupants(data.occupants.filter((o) => o.endDate === null || o.endDate >= today));
-      },
-    );
+      });
   }, [propertyId, unitId, tz]);
 
   useEffect(() => {
@@ -191,14 +193,18 @@ export default function NewBookingPage() {
   return (
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center gap-3">
-        <Link href="/app/bookings" className="text-sm underline">{t('bookings.back')}</Link>
+        <Link href="/app/bookings" className="text-sm underline">
+          {t('bookings.back')}
+        </Link>
         <h1 className="text-2xl font-semibold">{t('staffBook.title')}</h1>
       </div>
       {error && <Notice kind="error">{error}</Notice>}
       {booked && (
         <Notice kind="info">
           {t('staffBook.booked', { status: t(`booking.status.${booked.status}`) })}{' '}
-          <Link href={`/app/bookings/${booked.id}`} className="underline">{t('staffBook.open')}</Link>
+          <Link href={`/app/bookings/${booked.id}`} className="underline">
+            {t('staffBook.open')}
+          </Link>
         </Notice>
       )}
 
@@ -208,14 +214,25 @@ export default function NewBookingPage() {
         ) : (
           <div className="grid gap-3 sm:grid-cols-2">
             {needsUnit && (
-              <Select label={t('staffBook.unit')} value={unitId} onChange={(e) => { setUnitId(e.target.value); changed(); }}>
+              <Select
+                label={t('staffBook.unit')}
+                value={unitId}
+                onChange={(e) => {
+                  setUnitId(e.target.value);
+                  changed();
+                }}
+              >
                 <option value="">{t('staffBook.chooseUnit')}</option>
                 {units.map((u) => (
-                  <option key={u.id} value={u.id}>{u.code}</option>
+                  <option key={u.id} value={u.id}>
+                    {u.code}
+                  </option>
                 ))}
               </Select>
             )}
-            {needsUnit && unitId !== '' && !occupantsVisible && <Notice kind="info">{t('staffBook.occupantsHidden')}</Notice>}
+            {needsUnit && unitId !== '' && !occupantsVisible && (
+              <Notice kind="info">{t('staffBook.occupantsHidden')}</Notice>
+            )}
             {needsUnit && unitId !== '' && occupants !== null && occupants.length === 0 && (
               <Notice kind="info">{t('staffBook.noOccupants')}</Notice>
             )}
@@ -223,10 +240,19 @@ export default function NewBookingPage() {
               (memberChoices.length === 0 ? (
                 <Placeholder kind="empty">{t('staffBook.noMembers')}</Placeholder>
               ) : (
-                <Select label={t('staffBook.member')} value={memberId} onChange={(e) => { setMemberId(e.target.value); changed(); }}>
+                <Select
+                  label={t('staffBook.member')}
+                  value={memberId}
+                  onChange={(e) => {
+                    setMemberId(e.target.value);
+                    changed();
+                  }}
+                >
                   <option value="">{t('staffBook.chooseMember')}</option>
                   {memberChoices.map((m) => (
-                    <option key={m.id} value={m.id}>{m.label}</option>
+                    <option key={m.id} value={m.id}>
+                      {m.label}
+                    </option>
                   ))}
                 </Select>
               ))}
@@ -237,15 +263,46 @@ export default function NewBookingPage() {
 
       <Card title={t('staffBook.what')}>
         <div className="mb-3 grid gap-3 sm:grid-cols-3">
-          <Select label={t('bookings.amenity')} value={amenityId} onChange={(e) => { setAmenityId(e.target.value); setSelected([]); setSelectedDay(null); changed(); }}>
+          <Select
+            label={t('bookings.amenity')}
+            value={amenityId}
+            onChange={(e) => {
+              setAmenityId(e.target.value);
+              setSelected([]);
+              setSelectedDay(null);
+              changed();
+            }}
+          >
             <option value="">{t('staffBook.chooseAmenity')}</option>
             {(amenities ?? []).map((a) => (
-              <option key={a.id} value={a.id}>{a.name}</option>
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
             ))}
           </Select>
-          <Field label={t('book.day')} type="date" value={currentDay} onChange={(e) => { setDay(e.target.value); setSelected([]); setSelectedDay(null); changed(); }} />
+          <Field
+            label={t('book.day')}
+            type="date"
+            value={currentDay}
+            onChange={(e) => {
+              setDay(e.target.value);
+              setSelected([]);
+              setSelectedDay(null);
+              changed();
+            }}
+          />
           {amenity?.mode === 'shared' && (
-            <Field label={t('book.headCount')} type="number" min={1} max={maxHeads} value={headCount} onChange={(e) => { setHeadCount(Math.min(maxHeads, Math.max(1, Number(e.target.value) || 1))); changed(); }} />
+            <Field
+              label={t('book.headCount')}
+              type="number"
+              min={1}
+              max={maxHeads}
+              value={headCount}
+              onChange={(e) => {
+                setHeadCount(Math.min(maxHeads, Math.max(1, Number(e.target.value) || 1)));
+                changed();
+              }}
+            />
           )}
         </div>
         {!amenityId ? (
@@ -296,7 +353,12 @@ export default function NewBookingPage() {
           <QuoteSummary quote={quote} />
           <form onSubmit={book} className="mt-4 flex flex-col gap-3">
             <label className="flex items-start gap-2 text-sm">
-              <input type="checkbox" className="mt-1" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={accepted}
+                onChange={(e) => setAccepted(e.target.checked)}
+              />
               <span>{t('staffBook.acceptTerms')}</span>
             </label>
             <div>
@@ -310,4 +372,3 @@ export default function NewBookingPage() {
     </div>
   );
 }
-

@@ -17,10 +17,7 @@ const booking = (over: Partial<ActiveBooking> & Pick<ActiveBooking, 'startsAt' |
   ...over,
 });
 
-function view(
-  bookings: ActiveBooking[],
-  over: Partial<Parameters<typeof computeAvailability>[0]> = {},
-) {
+function view(bookings: ActiveBooking[], over: Partial<Parameters<typeof computeAvailability>[0]> = {}) {
   return computeAvailability({
     slots: GRID,
     now: over.now ?? new Date('2026-11-20T00:00:00Z'),
@@ -68,7 +65,7 @@ describe('BKG-01 availability view and BR-BKG-01 exclusive slots', () => {
     });
     const cancelled = booking({ startsAt: first.startsAt, blockedUntil: first.blockedUntil, status: 'cancelled' });
     const expired = booking({ startsAt: first.startsAt, blockedUntil: first.blockedUntil, status: 'expired' });
-    expect(view([expiredHold], { now: new Date("2026-11-20T00:10:00Z") })[0]!.state).toBe("free");
+    expect(view([expiredHold], { now: new Date('2026-11-20T00:10:00Z') })[0]!.state).toBe('free');
     expect(view([cancelled])[0]!.state).toBe('free');
     expect(view([expired])[0]!.state).toBe('free');
   });
@@ -128,16 +125,22 @@ describe('BKG-05 shared capacity (BR-BKG-02)', () => {
 
 describe('AMN-03 / AMN-06 / BR-BKG-07 unavailable reasons', () => {
   it('BR-BKG-07: slots in the past and slots inside the minimum notice are unavailable', () => {
-    const out = view([], { now: new Date("2026-11-23T04:20:00Z") }); // 09:50 IST
+    const out = view([], { now: new Date('2026-11-23T04:20:00Z') }); // 09:50 IST
     expect(out[0]).toMatchObject({ state: 'unavailable', reason: 'past' });
-    expect(out[1]).toMatchObject({ state: "unavailable", reason: "too_soon" }); // 10:30 IST is under 60 min away
+    expect(out[1]).toMatchObject({ state: 'unavailable', reason: 'too_soon' }); // 10:30 IST is under 60 min away
     expect(out[2]).toMatchObject({ state: 'free' }); // 11:30 IST
   });
 
   it('AMN-06: slots beyond the advance window are unavailable', () => {
-    const out = view([], { now: new Date('2026-10-01T00:00:00Z'), limits: { advanceWindowDays: 3, minNoticeMinutes: 0 } });
+    const out = view([], {
+      now: new Date('2026-10-01T00:00:00Z'),
+      limits: { advanceWindowDays: 3, minNoticeMinutes: 0 },
+    });
     expect(out[0]).toMatchObject({ state: 'unavailable', reason: 'outside_window' });
-    const near = view([], { now: new Date('2026-11-21T00:00:00Z'), limits: { advanceWindowDays: 3, minNoticeMinutes: 0 } });
+    const near = view([], {
+      now: new Date('2026-11-21T00:00:00Z'),
+      limits: { advanceWindowDays: 3, minNoticeMinutes: 0 },
+    });
     expect(near[0]).toMatchObject({ state: 'free' });
   });
 
@@ -146,7 +149,7 @@ describe('AMN-03 / AMN-06 / BR-BKG-07 unavailable reasons', () => {
       {
         id: '0193a1c2-7b4e-7c1d-9f00-0000000000c1',
         startsAt: new Date('2026-11-23T04:00:00Z'), // 09:30 IST
-        endsAt: new Date("2026-11-23T05:15:00Z"), // 10:45 IST
+        endsAt: new Date('2026-11-23T05:15:00Z'), // 10:45 IST
         reason: 'Repainting',
         closure: false,
       },

@@ -37,13 +37,13 @@ export default function BookingCalendarPage() {
 
   useEffect(() => {
     if (!propertyId) return;
-    void api.GET('/api/v1/properties/{propertyId}/amenities', { params: { path: { propertyId }, query: { limit: 200 } } }).then(
-      ({ data, error: err }) => {
+    void api
+      .GET('/api/v1/properties/{propertyId}/amenities', { params: { path: { propertyId }, query: { limit: 200 } } })
+      .then(({ data, error: err }) => {
         if (!data) return setError(apiMessage(err));
         setAmenities(data.items);
         setAmenityId((current) => current || (data.items[0]?.id ?? ''));
-      },
-    );
+      });
   }, [propertyId]);
 
   useEffect(() => {
@@ -72,13 +72,15 @@ export default function BookingCalendarPage() {
       setError(null);
       setBookings(all);
     })();
-    void api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts', { params: { path: { propertyId, amenityId } } }).then(
-      ({ data, error: err }) => {
+    void api
+      .GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts', {
+        params: { path: { propertyId, amenityId } },
+      })
+      .then(({ data, error: err }) => {
         if (cancelled) return;
         if (data) setBlackouts(data.items);
         else setError(apiMessage(err));
-      },
-    );
+      });
     return () => {
       cancelled = true;
     };
@@ -95,20 +97,28 @@ export default function BookingCalendarPage() {
     <div className="flex flex-col gap-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-2xl font-semibold">{t('calendar.title')}</h1>
-        <Link href="/app/bookings" className="text-sm underline">{t('bookings.back')}</Link>
+        <Link href="/app/bookings" className="text-sm underline">
+          {t('bookings.back')}
+        </Link>
       </div>
       {error && <Notice kind="error">{error}</Notice>}
       <Card title={t('calendar.pick')}>
         <div className="grid gap-3 sm:grid-cols-3">
           <Select label={t('bookings.amenity')} value={amenityId} onChange={(e) => setAmenityId(e.target.value)}>
             {(amenities ?? []).map((a) => (
-              <option key={a.id} value={a.id}>{a.name}</option>
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
             ))}
           </Select>
           <Field label={t('calendar.from')} type="date" value={from} onChange={(e) => setStart(e.target.value)} />
           <div className="flex flex-wrap items-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setStart(addDays(from, -7))}>{t('calendar.prev')}</Button>
-            <Button type="button" variant="secondary" onClick={() => setStart(addDays(from, 7))}>{t('calendar.next')}</Button>
+            <Button type="button" variant="secondary" onClick={() => setStart(addDays(from, -7))}>
+              {t('calendar.prev')}
+            </Button>
+            <Button type="button" variant="secondary" onClick={() => setStart(addDays(from, 7))}>
+              {t('calendar.next')}
+            </Button>
           </div>
         </div>
       </Card>
@@ -120,26 +130,40 @@ export default function BookingCalendarPage() {
         <Placeholder kind="loading" />
       ) : (
         <>
-          <p className="text-sm text-slate-600 dark:text-slate-400">{t('calendar.showing', { name: amenity?.name ?? '' })}</p>
+          <p className="text-sm text-slate-600 dark:text-slate-400">
+            {t('calendar.showing', { name: amenity?.name ?? '' })}
+          </p>
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-7">
             {days.map((day) => {
               const items = byDay.get(day) ?? [];
               const closed = blackoutsByDay.get(day) ?? [];
               return (
-                <section key={day} aria-label={formatDay(day)} className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                <section
+                  key={day}
+                  aria-label={formatDay(day)}
+                  className="flex min-w-0 flex-col gap-2 rounded-lg border border-slate-200 p-3 dark:border-slate-800"
+                >
                   <h2 className="text-sm font-semibold">{formatDay(day)}</h2>
                   {closed.map((b) => (
                     <p key={b.id} className="rounded-md bg-slate-100 px-2 py-1 text-xs dark:bg-slate-800">
                       {t('calendar.closed')}: {timeOfDay(b.startsAt, tz)}–{timeOfDay(b.endsAt, tz)} · {b.reason}
                     </p>
                   ))}
-                  {items.length === 0 && closed.length === 0 && <p className="text-xs text-slate-500">{t('calendar.nothing')}</p>}
+                  {items.length === 0 && closed.length === 0 && (
+                    <p className="text-xs text-slate-500">{t('calendar.nothing')}</p>
+                  )}
                   {items.map((b) => (
-                    <Link key={b.id} href={`/app/bookings/${b.id}`} className="flex flex-col gap-1 rounded-md border border-slate-300 p-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-900">
+                    <Link
+                      key={b.id}
+                      href={`/app/bookings/${b.id}`}
+                      className="flex flex-col gap-1 rounded-md border border-slate-300 p-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-900"
+                    >
                       <span className="font-medium">
                         {timeOfDay(b.startsAt, tz)}–{timeOfDay(b.endsAt, tz)}
                       </span>
-                      <span className="text-xs text-slate-600 dark:text-slate-400">{t('bookings.headCount', { count: b.headCount })}</span>
+                      <span className="text-xs text-slate-600 dark:text-slate-400">
+                        {t('bookings.headCount', { count: b.headCount })}
+                      </span>
                       <StatusBadge kind="booking" status={b.status} />
                     </Link>
                   ))}

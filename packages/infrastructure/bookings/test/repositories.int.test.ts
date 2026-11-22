@@ -50,7 +50,12 @@ function heldBooking(tenantId: string, propertyId: string, amenityId: string, ho
     currency: 'INR',
     termsHash: 'a'.repeat(64),
     canonicalTerms: 'terms',
-    amenitySnapshot: { mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'auto_confirm' } as Booking['amenitySnapshot'],
+    amenitySnapshot: {
+      mode: 'exclusive',
+      slotMinutes: 60,
+      bufferMinutes: 0,
+      approvalMode: 'auto_confirm',
+    } as Booking['amenitySnapshot'],
     cancellationTiers: [{ hoursBefore: 0, refundPercent: 0 }] as Booking['cancellationTiers'],
     createdByKind: 'consumer',
     decisionReason: null,

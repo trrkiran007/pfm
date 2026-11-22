@@ -50,7 +50,10 @@ describe('AMN-05 eligibility and AMN-06 limits form', () => {
     expect(toRulesBody({ ...base, advanceWindowDays: '' })).toEqual({ ok: false, field: 'advanceWindowDays' });
     expect(toRulesBody({ ...base, advanceWindowDays: '0' })).toEqual({ ok: false, field: 'advanceWindowDays' });
     expect(toRulesBody({ ...base, minNoticeMinutes: '-1' })).toEqual({ ok: false, field: 'minNoticeMinutes' });
-    expect(toRulesBody({ ...base, minNoticeMinutes: '0' })).toMatchObject({ ok: true, value: { limits: { minNoticeMinutes: 0 } } });
+    expect(toRulesBody({ ...base, minNoticeMinutes: '0' })).toMatchObject({
+      ok: true,
+      value: { limits: { minNoticeMinutes: 0 } },
+    });
   });
 
   it('AMN-05: membership plans are reserved (OQ-37): the body never carries them', () => {
@@ -62,7 +65,13 @@ describe('AMN-05 eligibility and AMN-06 limits form', () => {
   it('AMN-05/06: the form reads what the amenity stores, including null caps', () => {
     const form = fromAmenityRules(
       { occupancyTypes: ['family'], memberOnly: true, blockDefaulters: true, defaulterDays: 45, reservedPlanCodes: [] },
-      { advanceWindowDays: 14, minNoticeMinutes: 30, maxActivePerUnit: null, maxActivePerMember: 3, maxHoursPerWeek: null },
+      {
+        advanceWindowDays: 14,
+        minNoticeMinutes: 30,
+        maxActivePerUnit: null,
+        maxActivePerMember: 3,
+        maxHoursPerWeek: null,
+      },
     );
     expect(form).toEqual({
       occupancyTypes: ['family'],

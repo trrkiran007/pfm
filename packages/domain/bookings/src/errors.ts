@@ -46,7 +46,11 @@ export class Issues {
 }
 
 export const validationError = (issues: readonly FieldIssue[]): DomainError =>
-  domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', issues.map((i) => ({ ...i })));
+  domainError(
+    BookingErrorCodes.VALIDATION_FAILED,
+    'Validation failed',
+    issues.map((i) => ({ ...i })),
+  );
 
 export const invalidField = (field: string, message: string): Result<never, DomainError> =>
   err(validationError([{ field, message }]));

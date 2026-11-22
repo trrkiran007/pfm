@@ -44,7 +44,10 @@ export default function BrowseAmenitiesPage() {
         ) : (
           <ul className="grid gap-3 sm:grid-cols-2">
             {items.map((a) => (
-              <li key={a.id} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-4 dark:border-slate-800">
+              <li
+                key={a.id}
+                className="flex flex-col gap-2 rounded-lg border border-slate-200 p-4 dark:border-slate-800"
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <Link href={`/app/book/${a.id}`} className="font-medium underline-offset-2 hover:underline">
                     {a.name}

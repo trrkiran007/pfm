@@ -7,7 +7,13 @@ import type { ResponseOf } from '@propsquare/contracts/client';
 import { StatusBadge, Placeholder } from '../../../../components/booking-ui';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
-import { OCCUPANCY_TYPES, fromAmenityRules, toRulesBody, type OccupancyType, type RulesForm } from '../../../../lib/amenity-rules';
+import {
+  OCCUPANCY_TYPES,
+  fromAmenityRules,
+  toRulesBody,
+  type OccupancyType,
+  type RulesForm,
+} from '../../../../lib/amenity-rules';
 import { createAttempt } from '../../../../lib/idempotency';
 import { formatRange } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
@@ -86,7 +92,13 @@ export default function AmenityDetailPage() {
       {notice && <Notice kind="info">{notice}</Notice>}
       {readOnly && <Notice kind="info">{t('amenities.readOnly')}</Notice>}
 
-      <DetailsForm key={amenity.version} propertyId={propertyId} amenity={amenity} readOnly={readOnly} onResult={saved} />
+      <DetailsForm
+        key={amenity.version}
+        propertyId={propertyId}
+        amenity={amenity}
+        readOnly={readOnly}
+        onResult={saved}
+      />
       <ScheduleForm
         key={`s-${amenity.version}`}
         propertyId={propertyId}
@@ -194,69 +206,208 @@ function DetailsForm({
   }
 
   const toggleOccupancy = (o: OccupancyType, on: boolean) =>
-    setRules({ ...rules, occupancyTypes: on ? [...rules.occupancyTypes, o] : rules.occupancyTypes.filter((x) => x !== o) });
+    setRules({
+      ...rules,
+      occupancyTypes: on ? [...rules.occupancyTypes, o] : rules.occupancyTypes.filter((x) => x !== o),
+    });
 
   return (
     <Card title={t('amenities.details')}>
       {rulesError && <Notice kind="error">{rulesError}</Notice>}
       <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
-        <Field label={t('amenities.name')} required disabled={readOnly} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-        <Field label={t('amenities.category')} required disabled={readOnly} value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} />
-        <Field label={t('amenities.description')} disabled={readOnly} value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-        <Field label={t('amenities.location')} disabled={readOnly} value={form.locationText} onChange={(e) => setForm({ ...form, locationText: e.target.value })} />
-        <Field label={t('amenities.rules')} disabled={readOnly} value={form.rulesText} onChange={(e) => setForm({ ...form, rulesText: e.target.value })} />
-        <Select label={t('amenities.status')} disabled={readOnly} value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as Amenity['status'] })}>
+        <Field
+          label={t('amenities.name')}
+          required
+          disabled={readOnly}
+          value={form.name}
+          onChange={(e) => setForm({ ...form, name: e.target.value })}
+        />
+        <Field
+          label={t('amenities.category')}
+          required
+          disabled={readOnly}
+          value={form.category}
+          onChange={(e) => setForm({ ...form, category: e.target.value })}
+        />
+        <Field
+          label={t('amenities.description')}
+          disabled={readOnly}
+          value={form.description}
+          onChange={(e) => setForm({ ...form, description: e.target.value })}
+        />
+        <Field
+          label={t('amenities.location')}
+          disabled={readOnly}
+          value={form.locationText}
+          onChange={(e) => setForm({ ...form, locationText: e.target.value })}
+        />
+        <Field
+          label={t('amenities.rules')}
+          disabled={readOnly}
+          value={form.rulesText}
+          onChange={(e) => setForm({ ...form, rulesText: e.target.value })}
+        />
+        <Select
+          label={t('amenities.status')}
+          disabled={readOnly}
+          value={form.status}
+          onChange={(e) => setForm({ ...form, status: e.target.value as Amenity['status'] })}
+        >
           <option value="active">{t('amenity.status.active')}</option>
           <option value="under_maintenance">{t('amenity.status.under_maintenance')}</option>
           <option value="hidden">{t('amenity.status.hidden')}</option>
         </Select>
-        <Select label={t('amenities.mode')} disabled={readOnly} value={form.mode} onChange={(e) => setForm({ ...form, mode: e.target.value as Amenity['mode'] })}>
+        <Select
+          label={t('amenities.mode')}
+          disabled={readOnly}
+          value={form.mode}
+          onChange={(e) => setForm({ ...form, mode: e.target.value as Amenity['mode'] })}
+        >
           <option value="exclusive">{t('amenities.mode.exclusive')}</option>
           <option value="shared">{t('amenities.mode.shared')}</option>
         </Select>
         {form.mode === 'shared' && (
-          <Field label={t('amenities.capacity')} type="number" min={1} max={500} required disabled={readOnly} value={form.capacity} onChange={(e) => setForm({ ...form, capacity: e.target.value })} />
+          <Field
+            label={t('amenities.capacity')}
+            type="number"
+            min={1}
+            max={500}
+            required
+            disabled={readOnly}
+            value={form.capacity}
+            onChange={(e) => setForm({ ...form, capacity: e.target.value })}
+          />
         )}
-        <Select label={t('amenities.approval')} disabled={readOnly} value={form.approvalMode} onChange={(e) => setForm({ ...form, approvalMode: e.target.value as Amenity['approvalMode'] })}>
+        <Select
+          label={t('amenities.approval')}
+          disabled={readOnly}
+          value={form.approvalMode}
+          onChange={(e) => setForm({ ...form, approvalMode: e.target.value as Amenity['approvalMode'] })}
+        >
           <option value="auto_confirm">{t('amenities.approval.auto_confirm')}</option>
           <option value="staff_approval">{t('amenities.approval.staff_approval')}</option>
         </Select>
-        <Field label={t('amenities.slotMinutes')} type="number" min={15} max={1440} step={15} required disabled={readOnly} value={form.slotMinutes} onChange={(e) => setForm({ ...form, slotMinutes: e.target.value })} />
-        <Field label={t('amenities.bufferMinutes')} type="number" min={0} max={240} disabled={readOnly} value={form.bufferMinutes} onChange={(e) => setForm({ ...form, bufferMinutes: e.target.value })} />
+        <Field
+          label={t('amenities.slotMinutes')}
+          type="number"
+          min={15}
+          max={1440}
+          step={15}
+          required
+          disabled={readOnly}
+          value={form.slotMinutes}
+          onChange={(e) => setForm({ ...form, slotMinutes: e.target.value })}
+        />
+        <Field
+          label={t('amenities.bufferMinutes')}
+          type="number"
+          min={0}
+          max={240}
+          disabled={readOnly}
+          value={form.bufferMinutes}
+          onChange={(e) => setForm({ ...form, bufferMinutes: e.target.value })}
+        />
         <fieldset className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
           <legend className="text-sm font-medium">{t('amenities.eligibility')}</legend>
           <p className="text-sm text-slate-600 dark:text-slate-400 sm:col-span-2">{t('amenities.eligibilityHelp')}</p>
           <div className="flex flex-wrap gap-3 sm:col-span-2" role="group" aria-label={t('amenities.occupancyTypes')}>
             {OCCUPANCY_TYPES.map((o) => (
               <label key={o} className="flex items-center gap-1 text-sm">
-                <input type="checkbox" disabled={readOnly} checked={rules.occupancyTypes.includes(o)} onChange={(e) => toggleOccupancy(o, e.target.checked)} />
+                <input
+                  type="checkbox"
+                  disabled={readOnly}
+                  checked={rules.occupancyTypes.includes(o)}
+                  onChange={(e) => toggleOccupancy(o, e.target.checked)}
+                />
                 {t(`occupancyType.${o}`)}
               </label>
             ))}
           </div>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
-            <input type="checkbox" disabled={readOnly} checked={rules.memberOnly} onChange={(e) => setRules({ ...rules, memberOnly: e.target.checked })} />
+            <input
+              type="checkbox"
+              disabled={readOnly}
+              checked={rules.memberOnly}
+              onChange={(e) => setRules({ ...rules, memberOnly: e.target.checked })}
+            />
             {t('amenities.memberOnly')}
           </label>
           <label className="flex items-center gap-2 text-sm sm:col-span-2">
-            <input type="checkbox" disabled={readOnly} checked={rules.blockDefaulters} onChange={(e) => setRules({ ...rules, blockDefaulters: e.target.checked })} />
+            <input
+              type="checkbox"
+              disabled={readOnly}
+              checked={rules.blockDefaulters}
+              onChange={(e) => setRules({ ...rules, blockDefaulters: e.target.checked })}
+            />
             {t('amenities.blockDefaulters')}
           </label>
-          <Field label={t('amenities.defaulterDays')} type="number" min={1} max={365} disabled={readOnly || !rules.blockDefaulters} value={rules.defaulterDays} onChange={(e) => setRules({ ...rules, defaulterDays: e.target.value })} />
+          <Field
+            label={t('amenities.defaulterDays')}
+            type="number"
+            min={1}
+            max={365}
+            disabled={readOnly || !rules.blockDefaulters}
+            value={rules.defaulterDays}
+            onChange={(e) => setRules({ ...rules, defaulterDays: e.target.value })}
+          />
           <p className="text-xs text-slate-600 dark:text-slate-400 sm:col-span-2">{t('amenities.plansReserved')}</p>
         </fieldset>
         <fieldset className="grid gap-3 sm:col-span-2 sm:grid-cols-2">
           <legend className="text-sm font-medium">{t('amenities.limits')}</legend>
           <p className="text-sm text-slate-600 dark:text-slate-400 sm:col-span-2">{t('amenities.limitsHelp')}</p>
-          <Field label={t('amenities.advanceWindow')} type="number" min={1} max={365} required disabled={readOnly} value={rules.advanceWindowDays} onChange={(e) => setRules({ ...rules, advanceWindowDays: e.target.value })} />
-          <Field label={t('amenities.minNotice')} type="number" min={0} max={10080} required disabled={readOnly} value={rules.minNoticeMinutes} onChange={(e) => setRules({ ...rules, minNoticeMinutes: e.target.value })} />
-          <Field label={t('amenities.maxPerUnit')} type="number" min={1} max={100} disabled={readOnly} value={rules.maxActivePerUnit} onChange={(e) => setRules({ ...rules, maxActivePerUnit: e.target.value })} />
-          <Field label={t('amenities.maxPerMember')} type="number" min={1} max={100} disabled={readOnly} value={rules.maxActivePerMember} onChange={(e) => setRules({ ...rules, maxActivePerMember: e.target.value })} />
-          <Field label={t('amenities.maxHoursPerWeek')} type="number" min={1} max={168} disabled={readOnly} value={rules.maxHoursPerWeek} onChange={(e) => setRules({ ...rules, maxHoursPerWeek: e.target.value })} />
+          <Field
+            label={t('amenities.advanceWindow')}
+            type="number"
+            min={1}
+            max={365}
+            required
+            disabled={readOnly}
+            value={rules.advanceWindowDays}
+            onChange={(e) => setRules({ ...rules, advanceWindowDays: e.target.value })}
+          />
+          <Field
+            label={t('amenities.minNotice')}
+            type="number"
+            min={0}
+            max={10080}
+            required
+            disabled={readOnly}
+            value={rules.minNoticeMinutes}
+            onChange={(e) => setRules({ ...rules, minNoticeMinutes: e.target.value })}
+          />
+          <Field
+            label={t('amenities.maxPerUnit')}
+            type="number"
+            min={1}
+            max={100}
+            disabled={readOnly}
+            value={rules.maxActivePerUnit}
+            onChange={(e) => setRules({ ...rules, maxActivePerUnit: e.target.value })}
+          />
+          <Field
+            label={t('amenities.maxPerMember')}
+            type="number"
+            min={1}
+            max={100}
+            disabled={readOnly}
+            value={rules.maxActivePerMember}
+            onChange={(e) => setRules({ ...rules, maxActivePerMember: e.target.value })}
+          />
+          <Field
+            label={t('amenities.maxHoursPerWeek')}
+            type="number"
+            min={1}
+            max={168}
+            disabled={readOnly}
+            value={rules.maxHoursPerWeek}
+            onChange={(e) => setRules({ ...rules, maxHoursPerWeek: e.target.value })}
+          />
         </fieldset>
         {!readOnly && (
           <div className="sm:col-span-2">
-            <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+            <Button type="submit" disabled={busy}>
+              {t('common.save')}
+            </Button>
           </div>
         )}
       </form>
@@ -301,13 +452,34 @@ function ScheduleForm({
         {rows.map((w, i) => (
           <fieldset key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_1fr_auto]">
             <legend className="sr-only">{t('amenities.windowN', { n: i + 1 })}</legend>
-            <Select label={t('amenities.weekday')} disabled={readOnly} value={w.weekday} onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, weekday: Number(e.target.value) } : r)))}>
+            <Select
+              label={t('amenities.weekday')}
+              disabled={readOnly}
+              value={w.weekday}
+              onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, weekday: Number(e.target.value) } : r)))}
+            >
               {WEEKDAYS.map((d) => (
-                <option key={d} value={d}>{t(`weekday.${d}`)}</option>
+                <option key={d} value={d}>
+                  {t(`weekday.${d}`)}
+                </option>
               ))}
             </Select>
-            <Field label={t('amenities.opens')} type="time" required disabled={readOnly} value={w.opens} onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, opens: e.target.value } : r)))} />
-            <Field label={t('amenities.closes')} type="time" required disabled={readOnly} value={w.closes} onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, closes: e.target.value } : r)))} />
+            <Field
+              label={t('amenities.opens')}
+              type="time"
+              required
+              disabled={readOnly}
+              value={w.opens}
+              onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, opens: e.target.value } : r)))}
+            />
+            <Field
+              label={t('amenities.closes')}
+              type="time"
+              required
+              disabled={readOnly}
+              value={w.closes}
+              onChange={(e) => setRows(rows.map((r, j) => (j === i ? { ...r, closes: e.target.value } : r)))}
+            />
             {!readOnly && (
               <Button type="button" variant="secondary" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
                 {t('amenities.removeWindow', { n: i + 1 })}
@@ -317,10 +489,16 @@ function ScheduleForm({
         ))}
         {!readOnly && (
           <div className="flex flex-wrap gap-2">
-            <Button type="button" variant="secondary" onClick={() => setRows([...rows, { weekday: 1, opens: '06:00', closes: '22:00' }])}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={() => setRows([...rows, { weekday: 1, opens: '06:00', closes: '22:00' }])}
+            >
               {t('amenities.addWindow')}
             </Button>
-            <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+            <Button type="submit" disabled={busy}>
+              {t('common.save')}
+            </Button>
           </div>
         )}
       </form>
@@ -372,9 +550,12 @@ function BlackoutsPanel({
 
   async function remove(blackoutId: string) {
     setError(null);
-    const { error: err } = await api.DELETE('/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}', {
-      params: { path: { propertyId, amenityId, blackoutId } },
-    });
+    const { error: err } = await api.DELETE(
+      '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}',
+      {
+        params: { path: { propertyId, amenityId, blackoutId } },
+      },
+    );
     if (err) return setError(apiMessage(err));
     await Promise.all([load(), onChanged()]);
   }
@@ -404,9 +585,26 @@ function BlackoutsPanel({
       )}
       {!readOnly && (
         <form onSubmit={add} className="grid gap-3 sm:grid-cols-2">
-          <Field label={t('amenities.from')} type="datetime-local" required value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
-          <Field label={t('amenities.to')} type="datetime-local" required value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} />
-          <Field label={t('amenities.reason')} required value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+          <Field
+            label={t('amenities.from')}
+            type="datetime-local"
+            required
+            value={form.startsAt}
+            onChange={(e) => setForm({ ...form, startsAt: e.target.value })}
+          />
+          <Field
+            label={t('amenities.to')}
+            type="datetime-local"
+            required
+            value={form.endsAt}
+            onChange={(e) => setForm({ ...form, endsAt: e.target.value })}
+          />
+          <Field
+            label={t('amenities.reason')}
+            required
+            value={form.reason}
+            onChange={(e) => setForm({ ...form, reason: e.target.value })}
+          />
           <div className="self-end">
             <Button type="submit">{t('amenities.addBlackout')}</Button>
           </div>
@@ -463,11 +661,30 @@ function ClosureForm({
       {error && <Notice kind="error">{error}</Notice>}
       {message && <Notice kind="info">{message}</Notice>}
       <form onSubmit={close} className="grid gap-3 sm:grid-cols-2">
-        <Field label={t('amenities.from')} type="datetime-local" required value={form.startsAt} onChange={(e) => setForm({ ...form, startsAt: e.target.value })} />
-        <Field label={t('amenities.to')} type="datetime-local" required value={form.endsAt} onChange={(e) => setForm({ ...form, endsAt: e.target.value })} />
-        <Field label={t('amenities.reason')} required value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} />
+        <Field
+          label={t('amenities.from')}
+          type="datetime-local"
+          required
+          value={form.startsAt}
+          onChange={(e) => setForm({ ...form, startsAt: e.target.value })}
+        />
+        <Field
+          label={t('amenities.to')}
+          type="datetime-local"
+          required
+          value={form.endsAt}
+          onChange={(e) => setForm({ ...form, endsAt: e.target.value })}
+        />
+        <Field
+          label={t('amenities.reason')}
+          required
+          value={form.reason}
+          onChange={(e) => setForm({ ...form, reason: e.target.value })}
+        />
         <div className="self-end">
-          <Button type="submit" variant="danger">{t('amenities.closeNow')}</Button>
+          <Button type="submit" variant="danger">
+            {t('amenities.closeNow')}
+          </Button>
         </div>
       </form>
     </Card>
@@ -489,7 +706,8 @@ function PriceForm({
   readOnly: boolean;
   onResult: (r: Result) => Promise<void>;
 }) {
-  const rupees = (minor: string | null | undefined) => (minor && minor !== '0' ? formatMinor(minor, 'INR').replace(/^₹/, '').replace(/,/g, '') : '');
+  const rupees = (minor: string | null | undefined) =>
+    minor && minor !== '0' ? formatMinor(minor, 'INR').replace(/^₹/, '').replace(/,/g, '') : '';
   const [form, setForm] = useState({
     basis: pricing.basis,
     standard: rupees(pricing.standard),
@@ -510,7 +728,12 @@ function PriceForm({
     const deposit = form.deposit ? parseRupeesToPaise(form.deposit) : '0';
     const weekend = form.weekend ? parseRupeesToPaise(form.weekend) : null;
     const peakAmount = form.peakOn ? parseRupeesToPaise(form.peakAmount) : null;
-    if (standard === null || deposit === null || (form.weekend && weekend === null) || (form.peakOn && peakAmount === null)) {
+    if (
+      standard === null ||
+      deposit === null ||
+      (form.weekend && weekend === null) ||
+      (form.peakOn && peakAmount === null)
+    ) {
       return setLocalError(t('amenities.moneyInvalid'));
     }
     setLocalError(null);
@@ -537,17 +760,45 @@ function PriceForm({
       <p className="mb-3 text-sm text-slate-600 dark:text-slate-400">{t('amenities.pricingHelp')}</p>
       {localError && <Notice kind="error">{localError}</Notice>}
       <form onSubmit={save} className="grid gap-3 sm:grid-cols-2">
-        <Select label={t('amenities.basis')} disabled={readOnly} value={form.basis} onChange={(e) => setForm({ ...form, basis: e.target.value as typeof form.basis })}>
+        <Select
+          label={t('amenities.basis')}
+          disabled={readOnly}
+          value={form.basis}
+          onChange={(e) => setForm({ ...form, basis: e.target.value as typeof form.basis })}
+        >
           <option value="free">{t('amenities.basis.free')}</option>
           <option value="per_slot">{t('amenities.basis.per_slot')}</option>
           <option value="per_hour">{t('amenities.basis.per_hour')}</option>
           <option value="per_head">{t('amenities.basis.per_head')}</option>
         </Select>
-        <Field label={t('amenities.standardRate')} inputMode="decimal" disabled={readOnly} value={form.standard} onChange={(e) => setForm({ ...form, standard: e.target.value })} />
-        <Field label={t('amenities.weekendRate')} inputMode="decimal" disabled={readOnly} value={form.weekend} onChange={(e) => setForm({ ...form, weekend: e.target.value })} />
-        <Field label={t('amenities.deposit')} inputMode="decimal" disabled={readOnly} value={form.deposit} onChange={(e) => setForm({ ...form, deposit: e.target.value })} />
+        <Field
+          label={t('amenities.standardRate')}
+          inputMode="decimal"
+          disabled={readOnly}
+          value={form.standard}
+          onChange={(e) => setForm({ ...form, standard: e.target.value })}
+        />
+        <Field
+          label={t('amenities.weekendRate')}
+          inputMode="decimal"
+          disabled={readOnly}
+          value={form.weekend}
+          onChange={(e) => setForm({ ...form, weekend: e.target.value })}
+        />
+        <Field
+          label={t('amenities.deposit')}
+          inputMode="decimal"
+          disabled={readOnly}
+          value={form.deposit}
+          onChange={(e) => setForm({ ...form, deposit: e.target.value })}
+        />
         <label className="flex items-center gap-2 text-sm sm:col-span-2">
-          <input type="checkbox" disabled={readOnly} checked={form.peakOn} onChange={(e) => setForm({ ...form, peakOn: e.target.checked })} />
+          <input
+            type="checkbox"
+            disabled={readOnly}
+            checked={form.peakOn}
+            onChange={(e) => setForm({ ...form, peakOn: e.target.checked })}
+          />
           {t('amenities.peakOn')}
         </label>
         {form.peakOn && (
@@ -573,14 +824,34 @@ function PriceForm({
                 </label>
               ))}
             </div>
-            <Field label={t('amenities.opens')} type="time" disabled={readOnly} value={form.peakFrom} onChange={(e) => setForm({ ...form, peakFrom: e.target.value })} />
-            <Field label={t('amenities.closes')} type="time" disabled={readOnly} value={form.peakTo} onChange={(e) => setForm({ ...form, peakTo: e.target.value })} />
-            <Field label={t('amenities.peakRate')} inputMode="decimal" disabled={readOnly} value={form.peakAmount} onChange={(e) => setForm({ ...form, peakAmount: e.target.value })} />
+            <Field
+              label={t('amenities.opens')}
+              type="time"
+              disabled={readOnly}
+              value={form.peakFrom}
+              onChange={(e) => setForm({ ...form, peakFrom: e.target.value })}
+            />
+            <Field
+              label={t('amenities.closes')}
+              type="time"
+              disabled={readOnly}
+              value={form.peakTo}
+              onChange={(e) => setForm({ ...form, peakTo: e.target.value })}
+            />
+            <Field
+              label={t('amenities.peakRate')}
+              inputMode="decimal"
+              disabled={readOnly}
+              value={form.peakAmount}
+              onChange={(e) => setForm({ ...form, peakAmount: e.target.value })}
+            />
           </fieldset>
         )}
         {!readOnly && (
           <div className="sm:col-span-2">
-            <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+            <Button type="submit" disabled={busy}>
+              {t('common.save')}
+            </Button>
           </div>
         )}
       </form>
@@ -624,8 +895,28 @@ function PolicyForm({
         {rows.map((r, i) => (
           <fieldset key={i} className="grid items-end gap-2 sm:grid-cols-[1fr_1fr_auto]">
             <legend className="sr-only">{t('amenities.tierN', { n: i + 1 })}</legend>
-            <Field label={t('amenities.hoursBefore')} type="number" min={0} max={8760} disabled={readOnly} value={r.hoursBefore} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, hoursBefore: Number(e.target.value) } : x)))} />
-            <Field label={t('amenities.refundPercent')} type="number" min={0} max={100} disabled={readOnly} value={r.refundPercent} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, refundPercent: Number(e.target.value) } : x)))} />
+            <Field
+              label={t('amenities.hoursBefore')}
+              type="number"
+              min={0}
+              max={8760}
+              disabled={readOnly}
+              value={r.hoursBefore}
+              onChange={(e) =>
+                setRows(rows.map((x, j) => (j === i ? { ...x, hoursBefore: Number(e.target.value) } : x)))
+              }
+            />
+            <Field
+              label={t('amenities.refundPercent')}
+              type="number"
+              min={0}
+              max={100}
+              disabled={readOnly}
+              value={r.refundPercent}
+              onChange={(e) =>
+                setRows(rows.map((x, j) => (j === i ? { ...x, refundPercent: Number(e.target.value) } : x)))
+              }
+            />
             {!readOnly && rows.length > 1 && (
               <Button type="button" variant="secondary" onClick={() => setRows(rows.filter((_, j) => j !== i))}>
                 {t('amenities.removeTier', { n: i + 1 })}
@@ -636,11 +927,17 @@ function PolicyForm({
         {!readOnly && (
           <div className="flex flex-wrap gap-2">
             {rows.length < 10 && (
-              <Button type="button" variant="secondary" onClick={() => setRows([...rows, { hoursBefore: 0, refundPercent: 0 }])}>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setRows([...rows, { hoursBefore: 0, refundPercent: 0 }])}
+              >
                 {t('amenities.addTier')}
               </Button>
             )}
-            <Button type="submit" disabled={busy}>{t('common.save')}</Button>
+            <Button type="submit" disabled={busy}>
+              {t('common.save')}
+            </Button>
           </div>
         )}
       </form>
@@ -668,9 +965,12 @@ function PhotosPanel({
     let cancelled = false;
     void Promise.all(
       photos.map(async (id) => {
-        const { data } = await api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/download-url', {
-          params: { path: { propertyId, amenityId: amenity.id, photoId: id } },
-        });
+        const { data } = await api.GET(
+          '/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/download-url',
+          {
+            params: { path: { propertyId, amenityId: amenity.id, photoId: id } },
+          },
+        );
         return [id, data?.url] as const;
       }),
     ).then((pairs) => {
@@ -698,10 +998,13 @@ function PhotosPanel({
       form.append('file', file);
       const stored = await fetch(signed.data.url, { method: 'POST', body: form });
       if (!stored.ok) return setError(t('amenities.photoStoreFailed'));
-      const confirmed = await api.POST('/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/confirm', {
-        params: { path: { propertyId, amenityId: amenity.id, photoId: signed.data.photoId } },
-        body: { version: amenity.version, contentType: file.type },
-      });
+      const confirmed = await api.POST(
+        '/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/confirm',
+        {
+          params: { path: { propertyId, amenityId: amenity.id, photoId: signed.data.photoId } },
+          body: { version: amenity.version, contentType: file.type },
+        },
+      );
       if (!confirmed.data) return setError(apiMessage(confirmed.error));
       await onChanged();
     } catch {
@@ -739,7 +1042,11 @@ function PhotosPanel({
           {photos.map((id, i) => (
             <li key={id} className="flex flex-col gap-2 rounded-lg border border-slate-200 p-2 dark:border-slate-800">
               {links[id] ? (
-                <img src={links[id]} alt={t('amenities.photoAlt', { n: i + 1 })} className="aspect-video w-full rounded object-cover" />
+                <img
+                  src={links[id]}
+                  alt={t('amenities.photoAlt', { n: i + 1 })}
+                  className="aspect-video w-full rounded object-cover"
+                />
               ) : (
                 <div className="aspect-video w-full rounded bg-slate-100 dark:bg-slate-800" aria-hidden="true" />
               )}
@@ -748,10 +1055,20 @@ function PhotosPanel({
                   <Button type="button" variant="secondary" disabled={busy || i === 0} onClick={() => move(i, -1)}>
                     {t('amenities.photoUp', { n: i + 1 })}
                   </Button>
-                  <Button type="button" variant="secondary" disabled={busy || i === photos.length - 1} onClick={() => move(i, 1)}>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={busy || i === photos.length - 1}
+                    onClick={() => move(i, 1)}
+                  >
                     {t('amenities.photoDown', { n: i + 1 })}
                   </Button>
-                  <Button type="button" variant="danger" disabled={busy} onClick={() => void order(photos.filter((x) => x !== id))}>
+                  <Button
+                    type="button"
+                    variant="danger"
+                    disabled={busy}
+                    onClick={() => void order(photos.filter((x) => x !== id))}
+                  >
                     {t('amenities.photoRemove', { n: i + 1 })}
                   </Button>
                 </div>
@@ -774,7 +1091,11 @@ function PhotosPanel({
               if (file) void upload(file);
             }}
           />
-          {busy && <span aria-live="polite" className="text-slate-600 dark:text-slate-400">{t('amenities.uploading')}</span>}
+          {busy && (
+            <span aria-live="polite" className="text-slate-600 dark:text-slate-400">
+              {t('amenities.uploading')}
+            </span>
+          )}
         </label>
       )}
     </Card>

@@ -25,7 +25,16 @@ class RecordingPort implements NotificationPort {
 /** Fake tenant-scoped store: bookings and inbox rows are visible only under their own tenant. */
 function harness(bookingStatus: Booking['status'] | null, tenantOfBooking = T) {
   const inbox = new Set<string>();
-  const booking = bookingStatus === null ? null : ({ id: BOOKING, tenantId: tenantOfBooking, propertyId: P, memberId: MEMBER, status: bookingStatus } as unknown as Booking);
+  const booking =
+    bookingStatus === null
+      ? null
+      : ({
+          id: BOOKING,
+          tenantId: tenantOfBooking,
+          propertyId: P,
+          memberId: MEMBER,
+          status: bookingStatus,
+        } as unknown as Booking);
   const inboxPort: BookingInbox = {
     seen: async (c, e) => inbox.has(`${c}|${e}`),
     record: async (c, e) => void inbox.add(`${c}|${e}`),
@@ -94,13 +103,17 @@ describe('BKG-10 booking notifier (BR-COM-02 dedupe, ADR-0006 inbox)', () => {
 
   it('BKG-10: Given a booking of another tenant, When the event names it, Then nothing is sent to that member', async () => {
     const h = harness('confirmed', '0195f3a0-0000-7000-8000-0000000000ab');
-    expect(await h.notifier.handle(event('bookings.booking.reminder-due.v1', 'confirmed', { offsetHours: 24 }))).toBe('skipped');
+    expect(await h.notifier.handle(event('bookings.booking.reminder-due.v1', 'confirmed', { offsetHours: 24 }))).toBe(
+      'skipped',
+    );
     expect(h.notifications.sent).toHaveLength(0);
   });
 
   it('BKG-08: Given a property closure cancellation, When the cancelled event arrives, Then the maintenance template is used', async () => {
     const h = harness('cancelled');
-    await h.notifier.handle(event('bookings.booking.cancelled.v1', 'cancelled', { cancelInitiator: 'property', refundMinor: '5000' }));
+    await h.notifier.handle(
+      event('bookings.booking.cancelled.v1', 'cancelled', { cancelInitiator: 'property', refundMinor: '5000' }),
+    );
     expect(h.notifications.sent[0]!.templateKey).toBe('booking.cancelled.property');
     expect(h.notifications.sent[0]!.data.refundMinor).toBe('5000');
   });
