@@ -64,6 +64,8 @@ export interface Booking {
   readonly headCount: number;
   readonly exclusive: boolean;
   readonly status: BookingState;
+  /** BKG-04: when a held booking's hold lapses; null for every booking that is not a hold. */
+  readonly holdExpiresAt: Date | null;
   readonly feeMinor: bigint;
   readonly taxMinor: bigint;
   readonly depositMinor: bigint;
@@ -129,6 +131,7 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
     headCount: input.headCount,
     exclusive: input.exclusive,
     status: input.approvalMode === 'staff_approval' ? 'pending_approval' : 'confirmed',
+    holdExpiresAt: null,
     feeMinor: input.feeMinor,
     taxMinor: input.taxMinor,
     depositMinor: input.depositMinor,
