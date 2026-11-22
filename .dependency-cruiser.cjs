@@ -68,6 +68,14 @@ module.exports = {
       to: { path: '^packages/infrastructure/' },
     },
     {
+      name: 'presentation-no-domain',
+      comment:
+        'Presentation reaches domain types and helpers through the application package (CLAUDE.md §4, OQ-61). Type-only imports count.',
+      severity: 'error',
+      from: { path: '^apps/(api|worker)/src/', pathNot: '^apps/(api|worker)/src/(main\\.ts|composition/)' },
+      to: { path: '^packages/domain/(?!shared-kernel/)' },
+    },
+    {
       name: 'infrastructure-only-own-application',
       comment: 'A context adapter implements its own application ports (plus kernel/audit ports).',
       severity: 'error',

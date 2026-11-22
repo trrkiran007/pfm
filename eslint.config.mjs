@@ -137,6 +137,24 @@ export default tseslint.config(
       ],
     },
   },
+  // Presentation: domain only through the application package (OQ-61).
+  {
+    files: ['apps/api/src/**/*.ts', 'apps/worker/src/**/*.ts'],
+    ignores: ['apps/*/src/main.ts', 'apps/*/src/composition/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@propsquare/domain-*'],
+              message: 'Presentation imports through @propsquare/application-<ctx>, never the domain (CLAUDE.md §4).',
+            },
+          ],
+        },
+      ],
+    },
+  },
   // Clients: only contracts, ui and config (API-04).
   {
     files: ['apps/web/**/*.{ts,tsx}'],
