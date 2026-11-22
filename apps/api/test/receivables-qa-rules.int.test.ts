@@ -9,6 +9,7 @@ import {
   auditRows,
   buildWorld,
   createProperty,
+  freshToken,
   withReplacedEntity,
   type TenantWorld,
   type World,
@@ -42,7 +43,20 @@ let gstins = 0;
 const gstin = () => `19RULES${String(++gstins).padStart(4, '0')}R1Z5`;
 let keys = 0;
 const key = () => `qa-rules-key-${Date.now().toString(36)}-${++keys}-${Math.random().toString(36).slice(2, 10)}`;
-const admin = () => a.admin.accessToken;
+/** The token in use: on a moved clock the administrator signs in again (access tokens last 15 minutes). */
+let clockToken: string | null = null;
+const admin = () => clockToken ?? a.admin.accessToken;
+/** Runs `fn` with the server clock at a fixed instant given as IST wall-clock time. */
+async function onClock(istIso: string, fn: () => Promise<void>): Promise<void> {
+  h.clock.advanceMs(Date.parse(`${istIso}+05:30`) - h.clock.now().getTime());
+  try {
+    clockToken = await freshToken(h, a.admin);
+    await fn();
+  } finally {
+    clockToken = null;
+    h.clock.reset();
+  }
+}
 const body = (over: Record<string, unknown> = {}) => ({
   legalName: 'Rules Trust',
   taxRegistration: gstin(),
@@ -677,32 +691,60 @@ describe('ADM-04 / OQ-68 lock after first use', () => {
 
 describe('BR-MNY-05 / ADM-04 the financial year follows the start month', () => {
   it("ADM-04: changing the start month before any number is issued moves the entity's series to the matching financial year", async () => {
-    const p = await prop('Fy1');
-    expect((await post(p, body({ effectiveFrom: '2025-01-15' }))).status).toBe(201);
-    expect((await series(p)).every((s) => s.financialYear === 2024)).toBe(true);
-    const res = await h.patch(`/properties/${p}/billing-settings`, admin(), { version: 1, financialYearStartMonth: 1 });
-    expect(res.status).toBe(200);
-    // 15 January 2025 is in the financial year starting 1 January 2025 when the year starts in January.
-    const fy = financialYearOf('2025-01-15' as LocalDate, 1);
-    expect(
-      (await series(p)).map((s) => s.financialYear),
-      'the series were created for the April-start year and stay there after the start month changed',
-    ).toEqual([Number(fy.start.slice(0, 4)), Number(fy.start.slice(0, 4))]);
+    await onClock('2027-02-15T12:00:00', async () => {
+      const p = await prop('Fy1');
+      expect((await post(p, body({ effectiveFrom: '2025-01-15' }))).status).toBe(201);
+      // M1 / OQ-66: the series are for the year of today. 15 February 2027 is in 2026 when the year starts in April.
+      expect((await series(p)).map((s) => s.financialYear)).toEqual([2026, 2026]);
+      const res = await h.patch(`/properties/${p}/billing-settings`, admin(), {
+        version: 1,
+        financialYearStartMonth: 1,
+      });
+      expect(res.status).toBe(200);
+      expect(
+        (await series(p)).map((s) => s.financialYear),
+        'the series were created for the April-start year and stay there after the start month changed',
+      ).toEqual([2027, 2027]);
+      const stored = await sql<{ financial_year: number }>(
+        `SELECT financial_year FROM receivables.number_series WHERE property_id = $1`,
+        [p],
+      );
+      expect(stored.map((r) => r.financial_year)).toEqual([2027, 2027]);
+    });
   });
 
   it('BR-MNY-05: a series created under a January start month is labelled with its one calendar year, as the shared financial year is', async () => {
-    const p = await prop('Fy2');
-    expect(
-      (await h.patch(`/properties/${p}/billing-settings`, admin(), { version: 1, financialYearStartMonth: 1 })).status,
-    ).toBe(200);
-    expect((await post(p, body({ effectiveFrom: '2025-01-15' }))).status).toBe(201);
-    const labels = (await series(p)).map((s) => [s.financialYear, s.financialYearLabel]);
-    const fy = financialYearOf('2025-01-15' as LocalDate, 1);
-    expect(labels).toEqual([
-      [2025, fy.label],
-      [2025, fy.label],
-    ]);
+    await onClock('2027-02-15T12:00:00', async () => {
+      const p = await prop('Fy2');
+      expect(
+        (await h.patch(`/properties/${p}/billing-settings`, admin(), { version: 1, financialYearStartMonth: 1 }))
+          .status,
+      ).toBe(200);
+      expect((await post(p, body({ effectiveFrom: '2025-01-15' }))).status).toBe(201);
+      const labels = (await series(p)).map((s) => [s.financialYear, s.financialYearLabel]);
+      expect(labels).toEqual([
+        [2027, '2027'],
+        [2027, '2027'],
+      ]);
+    });
   });
+
+  it.each([
+    ['2027-02-15T12:00:00', 2026, '2026-27'],
+    ['2027-04-02T12:00:00', 2027, '2027-28'],
+  ] as const)(
+    'OQ-66 / OQ-82: on a fixed clock at %s a back-dated entity gets the series year %i, labelled %s',
+    async (at, year, label) => {
+      await onClock(at, async () => {
+        const p = await prop('Fy5');
+        expect((await post(p, body({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
+        expect((await series(p)).map((s) => [s.series, s.financialYear, s.financialYearLabel]).sort()).toEqual([
+          ['invoice', year, label],
+          ['opening', year, label],
+        ]);
+      });
+    },
+  );
 
   it('BR-MNY-05: with the default April start the label is the start and end years', async () => {
     const p = await prop('Fy3');
