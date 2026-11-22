@@ -80,3 +80,42 @@ export const invalidState = (message: string, details?: Record<string, unknown>[
   domainError('INVALID_STATE', message, details);
 export const versionConflict = (): DomainError =>
   domainError('VERSION_CONFLICT', 'The record was changed by someone else; reload and retry');
+
+/** The property a booking request works in. `own` is set for a consumer whose grant is qualified `own` (I3 bookings). */
+export interface BookingEntered extends Entered {
+  readonly own: boolean;
+  readonly hasUnits: boolean;
+}
+
+/**
+ * BR-ACC-01 for booking requests. Like `enter`, but the permission may be qualified `own` (CONSUMER: CRD own,
+ * section 4): the caller then sees only its own member's bookings and books only its own units. Authorisation,
+ * property existence and the `booking` module are checked in that order.
+ */
+export async function enterBooking(
+  d: BookingsDeps,
+  actor: Actor,
+  propertyId: string,
+  permission: Permission,
+  meta: RequestMeta,
+  entity: { readonly type: string; readonly id?: string | null },
+): R<BookingEntered> {
+  const tid = activeTenant(actor);
+  if (!tid.ok) return tid;
+  const target = { tenantId: tid.value, propertyId, entityType: entity.type, entityId: entity.id ?? null };
+  const g = await guard(d.denials, actor, permission, target, meta);
+  if (!g.ok) return g;
+  const property = await d.properties.find(tid.value, propertyId);
+  if (!property) return notFoundLogged(d.denials, actor, permission, target, meta);
+  if (!(await d.modules.isEnabled(tid.value, propertyId, 'booking'))) {
+    return err(domainError('MODULE_DISABLED', 'The booking module is not enabled for this property', [{ module: 'booking' }]));
+  }
+  const unrestricted = g.value.unrestricted;
+  return ok({
+    tenantId: tid.value,
+    timezone: property.timezone,
+    staff: unrestricted,
+    own: !unrestricted,
+    hasUnits: property.hasUnits,
+  });
+}

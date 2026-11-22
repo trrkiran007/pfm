@@ -1,11 +1,22 @@
-import type { AccessDenialLog, AuditRecorder, EventOutbox, Page, PageRequest } from '@propsquare/application-kernel';
+import type {
+  AccessDenialLog,
+  AuditRecorder,
+  EventOutbox,
+  IdempotencyLedger,
+  Page,
+  PageRequest,
+} from '@propsquare/application-kernel';
 import type {
   ActiveBooking,
   Amenity,
   AmenityStatus,
   Blackout,
+  Booking,
   BookingSettings,
+  BookingState,
   CancellationTier,
+  LimitUsage,
+  OccupancyType,
   PriceTable,
   WeeklyWindow,
 } from '@propsquare/domain-bookings';
@@ -13,7 +24,28 @@ import type { Clock, IdGenerator, Result, DomainError } from '@propsquare/shared
 
 /** Property facts from the tenancy published query (ADR-0005): existence and the timezone of booking times. */
 export interface PropertyDirectory {
-  find(tenantId: string, propertyId: string): Promise<{ readonly timezone: string } | null>;
+  /** `hasUnits`: a residential property with units (a booking then names its unit). */
+  find(tenantId: string, propertyId: string): Promise<{ readonly timezone: string; readonly hasUnits: boolean } | null>;
+}
+
+/**
+ * Published queries of residency (ADR-0005), declared structurally so this context never imports residency
+ * internals. Composition binds them to residency's `bookingEligibility` and `memberIdForUser` (I3).
+ */
+export interface BookingMembers {
+  bookingEligibility(input: {
+    tenantId: string;
+    propertyId: string;
+    memberId: string;
+    unitId: string | null;
+    /** Property-local date (YYYY-MM-DD) on which the occupancy must be active. */
+    onDate: string;
+  }): Promise<{
+    readonly memberId: string;
+    readonly memberStatus: 'invited' | 'active' | 'suspended' | 'archived';
+    readonly occupancy: { readonly type: OccupancyType; readonly isPrimary: boolean } | null;
+  } | null>;
+  memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
 }
 
 /** ORG-04 module state from tenancy. Checked after authorisation so denied attempts stay audited 404s. */
@@ -72,11 +104,43 @@ export interface PolicyRepository {
   replace(amenityId: string, tiers: readonly CancellationTier[]): Promise<void>;
 }
 
+/** Filters for booking lists. Instants are half-open on `startsAt`; `endsAfter` and `endsOnOrBefore` split upcoming and past. */
+export interface BookingListFilter {
+  readonly amenityId?: string | undefined;
+  readonly memberId?: string | undefined;
+  readonly statuses?: readonly BookingState[] | undefined;
+  readonly startsFrom?: Date | undefined;
+  readonly startsBefore?: Date | undefined;
+  readonly endsAfter?: Date | undefined;
+  readonly endsOnOrBefore?: Date | undefined;
+  readonly order?: 'asc' | 'desc' | undefined;
+}
+
 export interface BookingRepository {
   /** Bookings of the amenity that could block time in [from, to) (any status; the domain filters). */
   overlapping(amenityId: string, from: Date, to: Date): Promise<ActiveBooking[]>;
   /** Blocking bookings that start after `now` (approval and amenity mode changes). */
   countFutureBlocking(amenityId: string, now: Date): Promise<number>;
+  /** Writes a new booking. A violated exclusion constraint surfaces as BOOKING_SLOT_TAKEN (BR-BKG-01). */
+  insert(b: Booking): Promise<void>;
+  get(id: string): Promise<Booking | null>;
+  /** Keyset-paginated list (starts, then id). */
+  list(filter: BookingListFilter, page: PageRequest): Promise<Page<Booking>>;
+  /** BKG-04 step 2: expires held bookings of the amenity whose hold has lapsed at `now`. Returns the count. */
+  expireStaleHolds(amenityId: string, now: Date): Promise<number>;
+  /** Transaction-scoped advisory locks, taken in the given (ascending) order to avoid deadlocks (BR-BKG-04). */
+  lock(keys: readonly string[]): Promise<void>;
+  /** BR-BKG-04 usage: active bookings (ending after `now`) of the unit and member, and member minutes per local week in the window. */
+  limitUsage(input: {
+    unitId: string | null;
+    memberId: string;
+    now: Date;
+    zone: string;
+    /** Bookings that could share a local week with the request; the caller passes a superset (one week either side). */
+    window: { readonly from: Date; readonly to: Date };
+  }): Promise<LimitUsage>;
+  /** BKG-10: reminder rows of a confirmed booking (due instants computed by the caller). */
+  addReminders(bookingId: string, reminders: readonly { offsetHours: number; dueAt: Date }[]): Promise<void>;
 }
 
 export interface SettingsRepository {
@@ -88,6 +152,8 @@ export interface SettingsRepository {
 
 /** Everything one bookings transaction can touch (its own schema only). */
 export interface BookingsTx {
+  /** The context's idempotency ledger on this transaction (ADR-0007): claim and response commit with the effect. */
+  readonly idempotency: IdempotencyLedger;
   readonly amenities: AmenityRepository;
   readonly schedules: ScheduleRepository;
   readonly blackouts: BlackoutRepository;
@@ -119,6 +185,7 @@ export interface BookingsDeps {
   readonly flags: FeatureFlagReader;
   readonly structure: StructureDirectory;
   readonly digest: TermsDigest;
+  readonly members: BookingMembers;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;
