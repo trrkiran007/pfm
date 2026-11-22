@@ -51,7 +51,8 @@ export async function enter(
   if (!(await d.modules.isEnabled(tid.value, propertyId, module))) {
     return err(domainError('MODULE_DISABLED', `The ${module} module is not enabled for this property`, [{ module }]));
   }
-  const staff = authorize(actor, 'amenity:update', { tenantId: tid.value, propertyId }).ok;
+  const seen = authorize(actor, 'amenity:read', { tenantId: tid.value, propertyId });
+  const staff = seen.ok && seen.value.role !== 'CONSUMER';
   return ok({ tenantId: tid.value, timezone: property.timezone, staff });
 }
 

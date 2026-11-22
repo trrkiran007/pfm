@@ -1,0 +1,256 @@
+import { UuidV7Schema } from '../common';
+import { z } from '../zod';
+import { OccupancyTypeSchema } from './residency';
+import { paginated, VersionSchema } from './shared';
+
+/**
+ * Bookings contract (AMN-01..09, AMN-13, BKG-01/02, BKG-10/11). Money is an integer number of paise as a decimal
+ * string (safe beyond 2^53). Times are ISO 8601 UTC; local calendar dates are YYYY-MM-DD in the property timezone.
+ */
+
+const HHMM = z
+  .string()
+  .regex(/^([01]\d|2[0-4]):[0-5]\d$/, 'use HH:MM (24:00 is the end of the day)')
+  .openapi({ example: '06:30' });
+const Paise = z
+  .string()
+  .regex(/^\d{1,10}$/, 'integer paise as a decimal string')
+  .openapi({ example: '50000', description: 'Integer paise (BR-MNY-01).' });
+const LocalDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD').openapi({ example: '2026-12-07' });
+const Instant = z.string().datetime({ offset: true }).openapi({ example: '2026-12-07T04:30:00Z' });
+
+export const AmenityStatusSchema = z.enum(['active', 'under_maintenance', 'hidden']).openapi('AmenityStatus');
+export const BookingModeSchema = z.enum(['exclusive', 'shared']).openapi('BookingMode');
+export const ApprovalModeSchema = z.enum(['auto_confirm', 'staff_approval']).openapi('ApprovalMode');
+export const PriceBasisSchema = z.enum(['free', 'per_slot', 'per_hour', 'per_head']).openapi('PriceBasis');
+export const RateKindSchema = z.enum(['standard', 'peak', 'weekend']).openapi('RateKind');
+
+export const AmenityParams = z.object({ propertyId: UuidV7Schema });
+export const AmenityItemParams = AmenityParams.extend({ amenityId: UuidV7Schema });
+export const BlackoutItemParams = AmenityItemParams.extend({ blackoutId: UuidV7Schema });
+export const BookingSettingsParams = AmenityParams;
+
+const EligibilityInput = z
+  .object({
+    occupancyTypes: z.array(OccupancyTypeSchema).min(1).max(4),
+    memberOnly: z.boolean(),
+    blockDefaulters: z.boolean(),
+    defaulterDays: z.number().int().min(1).max(365),
+    reservedPlanCodes: z.array(z.string().min(1).max(40)).max(10),
+  })
+  .partial()
+  .openapi('AmenityEligibilityInput', {
+    description: 'AMN-05. Membership plans are reserved (OQ-37): stored, not enforced in MVP.',
+  });
+
+const LimitsInput = z
+  .object({
+    advanceWindowDays: z.number().int().min(1).max(365),
+    minNoticeMinutes: z.number().int().min(0).max(10080),
+    maxActivePerUnit: z.number().int().min(1).max(100).nullable(),
+    maxActivePerMember: z.number().int().min(1).max(100).nullable(),
+    maxHoursPerWeek: z.number().int().min(1).max(168).nullable(),
+  })
+  .partial()
+  .openapi('AmenityLimitsInput');
+
+const AmenityFields = z.object({
+  name: z.string().trim().min(1).max(120),
+  category: z.string().trim().min(1).max(60),
+  description: z.string().max(2000).nullish(),
+  locationText: z.string().max(200).nullish(),
+  mode: BookingModeSchema,
+  capacity: z.number().int().min(1).max(500).optional(),
+  rulesText: z.string().max(4000).nullish(),
+  status: AmenityStatusSchema.optional(),
+  approvalMode: ApprovalModeSchema.optional(),
+  slotMinutes: z.number().int().min(15).max(1440).optional(),
+  bufferMinutes: z.number().int().min(0).max(240).optional(),
+  structureNodeId: UuidV7Schema.nullish(),
+  photos: z.array(UuidV7Schema).max(10).optional(),
+  eligibility: EligibilityInput.optional(),
+  limits: LimitsInput.optional(),
+});
+
+export const CreateAmenityBody = AmenityFields.openapi('CreateAmenity');
+export const PatchAmenityBody = AmenityFields.partial().extend({ version: VersionSchema }).openapi('PatchAmenity');
+
+const Eligibility = z
+  .object({
+    occupancyTypes: z.array(OccupancyTypeSchema),
+    memberOnly: z.boolean(),
+    blockDefaulters: z.boolean(),
+    defaulterDays: z.number().int(),
+    reservedPlanCodes: z.array(z.string()),
+  })
+  .openapi('AmenityEligibility');
+
+const Limits = z
+  .object({
+    advanceWindowDays: z.number().int(),
+    minNoticeMinutes: z.number().int(),
+    maxActivePerUnit: z.number().int().nullable(),
+    maxActivePerMember: z.number().int().nullable(),
+    maxHoursPerWeek: z.number().int().nullable(),
+  })
+  .openapi('AmenityLimits');
+
+export const AmenitySchema = z
+  .object({
+    id: UuidV7Schema,
+    name: z.string(),
+    category: z.string(),
+    description: z.string().nullable(),
+    locationText: z.string().nullable(),
+    capacity: z.number().int(),
+    rulesText: z.string().nullable(),
+    status: AmenityStatusSchema,
+    mode: BookingModeSchema,
+    approvalMode: ApprovalModeSchema,
+    slotMinutes: z.number().int(),
+    bufferMinutes: z.number().int(),
+    structureNodeId: UuidV7Schema.nullable(),
+    photos: z.array(UuidV7Schema),
+    eligibility: Eligibility,
+    limits: Limits,
+    version: z.number().int(),
+  })
+  .openapi('Amenity');
+export const AmenityPage = paginated('AmenityPage', AmenitySchema);
+
+export const AmenityListQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.string().max(500).optional(),
+  status: AmenityStatusSchema.optional(),
+  structureNodeId: UuidV7Schema.optional().openapi({
+    description: 'AMN-13: amenities under this structure node (flag amn.structure_link).',
+  }),
+  fields: z.string().max(500).optional(),
+  include: z.string().max(200).optional(),
+});
+
+const Window = z.object({ weekday: z.number().int().min(1).max(7), opens: HHMM, closes: HHMM });
+export const ScheduleBody = z.object({ windows: z.array(Window).max(42) }).openapi('AmenitySchedule');
+export const ScheduleResponse = z.object({ windows: z.array(Window) }).openapi('AmenityScheduleView');
+
+const Blackout = z
+  .object({ id: UuidV7Schema, startsAt: Instant, endsAt: Instant, reason: z.string(), closure: z.boolean() })
+  .openapi('AmenityBlackout');
+export const BlackoutBody = z
+  .object({ startsAt: Instant, endsAt: Instant, reason: z.string().trim().min(1).max(300) })
+  .openapi('CreateAmenityBlackout');
+export const BlackoutList = z.object({ items: z.array(Blackout) }).openapi('AmenityBlackouts');
+export { Blackout as BlackoutSchema };
+
+const PeakBody = z
+  .object({
+    weekdays: z.array(z.number().int().min(1).max(7)).min(1).max(7),
+    from: HHMM,
+    to: HHMM,
+    amount: Paise,
+  })
+  .openapi('PeakRate');
+export const PriceRulesBody = z
+  .object({
+    basis: PriceBasisSchema,
+    standard: Paise,
+    deposit: Paise.optional(),
+    weekend: Paise.nullish(),
+    peak: PeakBody.nullish(),
+  })
+  .openapi('AmenityPriceRules');
+export const PriceRulesView = z
+  .object({
+    basis: PriceBasisSchema,
+    standard: Paise,
+    deposit: Paise,
+    weekend: Paise.nullable(),
+    peak: z
+      .object({ weekdays: z.array(z.number().int()), from: HHMM, to: HHMM, amount: Paise })
+      .nullable(),
+    currency: z.string(),
+  })
+  .openapi('AmenityPriceRulesView');
+
+const Tier = z.object({
+  hoursBefore: z.number().int().min(0).max(8760),
+  refundPercent: z.number().int().min(0).max(100),
+});
+export const CancellationPolicyBody = z.object({ tiers: z.array(Tier).min(1).max(10) }).openapi('CancellationPolicy');
+export const CancellationPolicyView = z.object({ tiers: z.array(Tier) }).openapi('CancellationPolicyView');
+
+export const AmenityDetailSchema = z
+  .object({
+    amenity: AmenitySchema,
+    schedule: z.array(Window),
+    pricing: PriceRulesView,
+    cancellationPolicy: z.array(Tier),
+  })
+  .openapi('AmenityDetail');
+
+export const AvailabilityQuery = z.object({ from: LocalDate, to: LocalDate });
+const SlotState = z.enum(['free', 'taken', 'unavailable']).openapi('SlotState');
+const UnavailableReason = z
+  .enum(['past', 'too_soon', 'outside_window', 'blackout', 'maintenance', 'not_bookable'])
+  .openapi('UnavailableReason');
+export const AvailabilityResponse = z
+  .object({
+    timezone: z.string(),
+    mode: BookingModeSchema,
+    capacity: z.number().int(),
+    slotMinutes: z.number().int(),
+    bufferMinutes: z.number().int(),
+    slots: z.array(
+      z.object({
+        startsAt: Instant,
+        endsAt: Instant,
+        state: SlotState,
+        reason: UnavailableReason.nullable(),
+        remainingCapacity: z.number().int().nullable(),
+      }),
+    ),
+  })
+  .openapi('AvailabilityView');
+
+export const QuoteBody = z
+  .object({
+    amenityId: UuidV7Schema,
+    startsAt: z.array(Instant).min(1).max(48),
+    headCount: z.number().int().min(1).max(500).default(1),
+  })
+  .openapi('BookingQuoteRequest');
+
+export const QuoteResponse = z
+  .object({
+    amenityId: UuidV7Schema,
+    currency: z.string(),
+    headCount: z.number().int(),
+    fee: Paise,
+    tax: Paise,
+    deposit: Paise,
+    total: Paise,
+    requiresPayment: z.boolean(),
+    lines: z.array(z.object({ code: z.enum(['fee', 'tax', 'deposit']), amount: Paise, description: z.string() })),
+    slots: z.array(z.object({ startsAt: Instant, endsAt: Instant, rateKind: RateKindSchema, amount: Paise })),
+    rulesText: z.string().nullable(),
+    cancellationPolicy: z.array(Tier),
+    termsHash: z.string().regex(/^[0-9a-f]{64}$/).openapi({ description: 'BKG-02: echo it back when booking (TERMS_CHANGED on mismatch).' }),
+  })
+  .openapi('BookingQuote');
+
+export const BookingSettingsBody = z
+  .object({
+    reminderOffsetsHours: z.array(z.number().int().min(1).max(168)).max(10).optional(),
+    graceMinutes: z.number().int().min(0).max(1440).optional(),
+    holdMinutes: z.number().int().min(1).max(60).optional(),
+    version: z.number().int().min(0),
+  })
+  .openapi('PatchBookingSettings');
+export const BookingSettingsView = z
+  .object({
+    reminderOffsetsHours: z.array(z.number().int()),
+    graceMinutes: z.number().int(),
+    holdMinutes: z.number().int(),
+    version: z.number().int(),
+  })
+  .openapi('BookingSettings');

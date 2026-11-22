@@ -9,4 +9,5 @@ export * from './v1/auth';
 export * from './v1/resources';
 export * from './v1/registry';
 export * from './v1/residency';
+export * from './v1/bookings';
 export { TenantUsersQuery, V1_ROUTES, type RouteDef } from './v1/routes';

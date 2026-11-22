@@ -2,6 +2,7 @@ import type { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
 import { API_BASE_PATH, CLIENT_VERSION_HEADER, ErrorEnvelopeSchema, UuidV7Schema } from '../common';
 import { z } from '../zod';
 import * as A from './auth';
+import * as B from './bookings';
 import * as G from './registry';
 import * as R from './resources';
 import * as RS from './residency';
@@ -39,6 +40,11 @@ function REG(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): Rou
 }
 
 const propertyId = z.object({ propertyId: UuidV7Schema });
+
+/** Bookings routes: authenticated, tagged `bookings`. */
+function BKG(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): RouteDef {
+  return { auth: true, tag: 'bookings', ...d };
+}
 
 /** Residency routes (members, occupancy, consumer self-service): authenticated, tagged `residency`. */
 function RES(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): RouteDef {
@@ -1272,6 +1278,159 @@ export const V1_ROUTES: readonly RouteDef[] = [
     body: RS.PatchResidencySettingsBody,
     response: RS.ResidencySettingsSchema,
     errors: [400, 403, 404],
+  }),
+  // ---- Bookings: amenities catalogue (AMN-01..09, AMN-13), availability and quotes (BKG-01/02), settings (BKG-10) ----
+  BKG({
+    method: 'get',
+    path: '/properties/{propertyId}/amenities',
+    operationId: 'listAmenities',
+    summary: 'List amenities of a property (consumers see bookable amenities only)',
+    requirements: ['AMN-01', 'AMN-13'],
+    params: B.AmenityParams,
+    query: B.AmenityListQuery,
+    response: B.AmenityPage,
+    errors: [400, 403, 404],
+  }),
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/amenities',
+    operationId: 'createAmenity',
+    summary: 'Create an amenity',
+    requirements: ['AMN-01', 'AMN-02', 'AMN-05', 'AMN-06', 'AMN-07', 'AMN-13'],
+    params: B.AmenityParams,
+    body: B.CreateAmenityBody,
+    response: B.AmenitySchema,
+    status: 201,
+    errors: [400, 403, 404, 409],
+  }),
+  BKG({
+    method: 'get',
+    path: '/properties/{propertyId}/amenities/{amenityId}',
+    operationId: 'getAmenity',
+    summary: 'Read an amenity with its weekly hours, price rules and cancellation policy',
+    requirements: ['AMN-01', 'AMN-03', 'AMN-04', 'AMN-08'],
+    params: B.AmenityItemParams,
+    response: B.AmenityDetailSchema,
+    errors: [403, 404],
+  }),
+  BKG({
+    method: 'patch',
+    path: '/properties/{propertyId}/amenities/{amenityId}',
+    operationId: 'updateAmenity',
+    summary: 'Update an amenity (optimistic version; the mode cannot change with future bookings)',
+    requirements: ['AMN-01', 'AMN-02', 'AMN-05', 'AMN-06', 'AMN-07', 'AMN-13'],
+    params: B.AmenityItemParams,
+    body: B.PatchAmenityBody,
+    response: B.AmenitySchema,
+    errors: [400, 403, 404, 409],
+  }),
+  BKG({
+    method: 'put',
+    path: '/properties/{propertyId}/amenities/{amenityId}/schedule',
+    operationId: 'setAmenitySchedule',
+    summary: 'Replace the weekly opening windows',
+    requirements: ['AMN-03'],
+    params: B.AmenityItemParams,
+    body: B.ScheduleBody,
+    response: B.ScheduleResponse,
+    errors: [400, 403, 404],
+  }),
+  BKG({
+    method: 'get',
+    path: '/properties/{propertyId}/amenities/{amenityId}/blackouts',
+    operationId: 'listAmenityBlackouts',
+    summary: 'List blackout periods of an amenity',
+    requirements: ['AMN-03'],
+    params: B.AmenityItemParams,
+    response: B.BlackoutList,
+    errors: [403, 404],
+  }),
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/amenities/{amenityId}/blackouts',
+    operationId: 'createAmenityBlackout',
+    summary: 'Add a blackout period with a reason',
+    requirements: ['AMN-03'],
+    params: B.AmenityItemParams,
+    body: B.BlackoutBody,
+    response: B.BlackoutSchema,
+    status: 201,
+    errors: [400, 403, 404],
+  }),
+  BKG({
+    method: 'delete',
+    path: '/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}',
+    operationId: 'deleteAmenityBlackout',
+    summary: 'Remove a future blackout period (closures are cancelled through the closure action)',
+    requirements: ['AMN-03', 'AMN-09'],
+    params: B.BlackoutItemParams,
+    response: OkSchema,
+    errors: [403, 404, 409],
+  }),
+  BKG({
+    method: 'put',
+    path: '/properties/{propertyId}/amenities/{amenityId}/price-rules',
+    operationId: 'setAmenityPriceRules',
+    summary: 'Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)',
+    requirements: ['AMN-04'],
+    params: B.AmenityItemParams,
+    body: B.PriceRulesBody,
+    response: B.PriceRulesView,
+    errors: [400, 403, 404],
+  }),
+  BKG({
+    method: 'put',
+    path: '/properties/{propertyId}/amenities/{amenityId}/cancellation-policy',
+    operationId: 'setAmenityCancellationPolicy',
+    summary: 'Replace the refund tiers by hours before start',
+    requirements: ['AMN-08', 'BR-BKG-05'],
+    params: B.AmenityItemParams,
+    body: B.CancellationPolicyBody,
+    response: B.CancellationPolicyView,
+    errors: [400, 403, 404],
+  }),
+  BKG({
+    method: 'get',
+    path: '/properties/{propertyId}/amenities/{amenityId}/availability',
+    operationId: 'getAmenityAvailability',
+    summary: 'Availability per slot for a date range in the property timezone',
+    requirements: ['BKG-01', 'BKG-05', 'AMN-03', 'BR-BKG-07'],
+    params: B.AmenityItemParams,
+    query: B.AvailabilityQuery,
+    response: B.AvailabilityResponse,
+    errors: [400, 403, 404],
+  }),
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/bookings/quote',
+    operationId: 'quoteBooking',
+    summary: 'Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)',
+    requirements: ['BKG-01', 'BKG-02', 'AMN-04', 'BR-BKG-07'],
+    params: B.AmenityParams,
+    body: B.QuoteBody,
+    response: B.QuoteResponse,
+    errors: [400, 403, 404, 422],
+  }),
+  BKG({
+    method: 'get',
+    path: '/properties/{propertyId}/booking-settings',
+    operationId: 'getBookingSettings',
+    summary: 'Read the reminder offsets, grace period and hold period of the property',
+    requirements: ['BKG-04', 'BKG-10', 'BKG-11'],
+    params: B.BookingSettingsParams,
+    response: B.BookingSettingsView,
+    errors: [403, 404],
+  }),
+  BKG({
+    method: 'patch',
+    path: '/properties/{propertyId}/booking-settings',
+    operationId: 'updateBookingSettings',
+    summary: 'Update the booking settings (optimistic version)',
+    requirements: ['BKG-04', 'BKG-10', 'BKG-11'],
+    params: B.BookingSettingsParams,
+    body: B.BookingSettingsBody,
+    response: B.BookingSettingsView,
+    errors: [400, 403, 404, 409],
   }),
 ];
 

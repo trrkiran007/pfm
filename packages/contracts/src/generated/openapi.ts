@@ -1781,6 +1781,222 @@ export interface paths {
     patch: operations['updateResidencySettings'];
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/amenities': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List amenities of a property (consumers see bookable amenities only)
+     * @description Requirements: AMN-01, AMN-13
+     */
+    get: operations['listAmenities'];
+    put?: never;
+    /**
+     * Create an amenity
+     * @description Requirements: AMN-01, AMN-02, AMN-05, AMN-06, AMN-07, AMN-13
+     */
+    post: operations['createAmenity'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read an amenity with its weekly hours, price rules and cancellation policy
+     * @description Requirements: AMN-01, AMN-03, AMN-04, AMN-08
+     */
+    get: operations['getAmenity'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Update an amenity (optimistic version; the mode cannot change with future bookings)
+     * @description Requirements: AMN-01, AMN-02, AMN-05, AMN-06, AMN-07, AMN-13
+     */
+    patch: operations['updateAmenity'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/schedule': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the weekly opening windows
+     * @description Requirements: AMN-03
+     */
+    put: operations['setAmenitySchedule'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List blackout periods of an amenity
+     * @description Requirements: AMN-03
+     */
+    get: operations['listAmenityBlackouts'];
+    put?: never;
+    /**
+     * Add a blackout period with a reason
+     * @description Requirements: AMN-03
+     */
+    post: operations['createAmenityBlackout'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove a future blackout period (closures are cancelled through the closure action)
+     * @description Requirements: AMN-03, AMN-09
+     */
+    delete: operations['deleteAmenityBlackout'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/price-rules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)
+     * @description Requirements: AMN-04
+     */
+    put: operations['setAmenityPriceRules'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/cancellation-policy': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the refund tiers by hours before start
+     * @description Requirements: AMN-08, BR-BKG-05
+     */
+    put: operations['setAmenityCancellationPolicy'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/availability': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Availability per slot for a date range in the property timezone
+     * @description Requirements: BKG-01, BKG-05, AMN-03, BR-BKG-07
+     */
+    get: operations['getAmenityAvailability'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/quote': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)
+     * @description Requirements: BKG-01, BKG-02, AMN-04, BR-BKG-07
+     */
+    post: operations['quoteBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/booking-settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read the reminder offsets, grace period and hold period of the property
+     * @description Requirements: BKG-04, BKG-10, BKG-11
+     */
+    get: operations['getBookingSettings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Update the booking settings (optimistic version)
+     * @description Requirements: BKG-04, BKG-10, BKG-11
+     */
+    patch: operations['updateBookingSettings'];
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3381,6 +3597,375 @@ export interface components {
     /** @description MEM-07: property setting family_invites_require_approval (default true). */
     PatchResidencySettings: {
       familyInvitesRequireApproval: boolean;
+    };
+    /** @enum {string} */
+    AmenityStatus: 'active' | 'under_maintenance' | 'hidden';
+    /** @enum {string} */
+    BookingMode: 'exclusive' | 'shared';
+    /** @enum {string} */
+    ApprovalMode: 'auto_confirm' | 'staff_approval';
+    AmenityEligibility: {
+      occupancyTypes: components['schemas']['OccupancyType'][];
+      memberOnly: boolean;
+      blockDefaulters: boolean;
+      defaulterDays: number;
+      reservedPlanCodes: string[];
+    };
+    AmenityLimits: {
+      advanceWindowDays: number;
+      minNoticeMinutes: number;
+      maxActivePerUnit: number | null;
+      maxActivePerMember: number | null;
+      maxHoursPerWeek: number | null;
+    };
+    Amenity: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      name: string;
+      category: string;
+      description: string | null;
+      locationText: string | null;
+      capacity: number;
+      rulesText: string | null;
+      status: components['schemas']['AmenityStatus'];
+      mode: components['schemas']['BookingMode'];
+      approvalMode: components['schemas']['ApprovalMode'];
+      slotMinutes: number;
+      bufferMinutes: number;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      structureNodeId: string | null;
+      photos: string[];
+      eligibility: components['schemas']['AmenityEligibility'];
+      limits: components['schemas']['AmenityLimits'];
+      version: number;
+    };
+    AmenityPage: {
+      items: components['schemas']['Amenity'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    /** @description AMN-05. Membership plans are reserved (OQ-37): stored, not enforced in MVP. */
+    AmenityEligibilityInput: {
+      occupancyTypes?: components['schemas']['OccupancyType'][];
+      memberOnly?: boolean;
+      blockDefaulters?: boolean;
+      defaulterDays?: number;
+      reservedPlanCodes?: string[];
+    };
+    AmenityLimitsInput: {
+      advanceWindowDays?: number;
+      minNoticeMinutes?: number;
+      maxActivePerUnit?: number | null;
+      maxActivePerMember?: number | null;
+      maxHoursPerWeek?: number | null;
+    };
+    CreateAmenity: {
+      name: string;
+      category: string;
+      description?: string | null;
+      locationText?: string | null;
+      mode: components['schemas']['BookingMode'];
+      capacity?: number;
+      rulesText?: string | null;
+      status?: components['schemas']['AmenityStatus'];
+      approvalMode?: components['schemas']['ApprovalMode'];
+      slotMinutes?: number;
+      bufferMinutes?: number;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      structureNodeId?: string | null;
+      photos?: string[];
+      eligibility?: components['schemas']['AmenityEligibilityInput'];
+      limits?: components['schemas']['AmenityLimitsInput'];
+    };
+    /** @enum {string} */
+    PriceBasis: 'free' | 'per_slot' | 'per_hour' | 'per_head';
+    AmenityPriceRulesView: {
+      basis: components['schemas']['PriceBasis'];
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      standard: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      weekend: string | null;
+      peak: {
+        weekdays: number[];
+        /** @example 06:30 */
+        from: string;
+        /** @example 06:30 */
+        to: string;
+        /**
+         * @description Integer paise (BR-MNY-01).
+         * @example 50000
+         */
+        amount: string;
+      } | null;
+      currency: string;
+    };
+    AmenityDetail: {
+      amenity: components['schemas']['Amenity'];
+      schedule: {
+        weekday: number;
+        /** @example 06:30 */
+        opens: string;
+        /** @example 06:30 */
+        closes: string;
+      }[];
+      pricing: components['schemas']['AmenityPriceRulesView'];
+      cancellationPolicy: {
+        hoursBefore: number;
+        refundPercent: number;
+      }[];
+    };
+    PatchAmenity: {
+      name?: string;
+      category?: string;
+      description?: string | null;
+      locationText?: string | null;
+      mode?: components['schemas']['BookingMode'];
+      capacity?: number;
+      rulesText?: string | null;
+      status?: components['schemas']['AmenityStatus'];
+      approvalMode?: components['schemas']['ApprovalMode'];
+      slotMinutes?: number;
+      bufferMinutes?: number;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      structureNodeId?: string | null;
+      photos?: string[];
+      eligibility?: components['schemas']['AmenityEligibilityInput'];
+      limits?: components['schemas']['AmenityLimitsInput'];
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
+    AmenityScheduleView: {
+      windows: {
+        weekday: number;
+        /** @example 06:30 */
+        opens: string;
+        /** @example 06:30 */
+        closes: string;
+      }[];
+    };
+    AmenitySchedule: {
+      windows: {
+        weekday: number;
+        /** @example 06:30 */
+        opens: string;
+        /** @example 06:30 */
+        closes: string;
+      }[];
+    };
+    AmenityBlackout: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      startsAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      endsAt: string;
+      reason: string;
+      closure: boolean;
+    };
+    AmenityBlackouts: {
+      items: components['schemas']['AmenityBlackout'][];
+    };
+    CreateAmenityBlackout: {
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      startsAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      endsAt: string;
+      reason: string;
+    };
+    PeakRate: {
+      weekdays: number[];
+      /** @example 06:30 */
+      from: string;
+      /** @example 06:30 */
+      to: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      amount: string;
+    } | null;
+    AmenityPriceRules: {
+      basis: components['schemas']['PriceBasis'];
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      standard: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit?: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      weekend?: string | null;
+      peak?: components['schemas']['PeakRate'];
+    };
+    CancellationPolicyView: {
+      tiers: {
+        hoursBefore: number;
+        refundPercent: number;
+      }[];
+    };
+    CancellationPolicy: {
+      tiers: {
+        hoursBefore: number;
+        refundPercent: number;
+      }[];
+    };
+    /** @enum {string} */
+    SlotState: 'free' | 'taken' | 'unavailable';
+    /** @enum {string|null} */
+    UnavailableReason: 'past' | 'too_soon' | 'outside_window' | 'blackout' | 'maintenance' | 'not_bookable' | null;
+    AvailabilityView: {
+      timezone: string;
+      mode: components['schemas']['BookingMode'];
+      capacity: number;
+      slotMinutes: number;
+      bufferMinutes: number;
+      slots: {
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        startsAt: string;
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        endsAt: string;
+        state: components['schemas']['SlotState'];
+        reason: components['schemas']['UnavailableReason'];
+        remainingCapacity: number | null;
+      }[];
+    };
+    /** @enum {string} */
+    RateKind: 'standard' | 'peak' | 'weekend';
+    BookingQuote: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      amenityId: string;
+      currency: string;
+      headCount: number;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      fee: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      tax: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      total: string;
+      requiresPayment: boolean;
+      lines: {
+        /** @enum {string} */
+        code: 'fee' | 'tax' | 'deposit';
+        /**
+         * @description Integer paise (BR-MNY-01).
+         * @example 50000
+         */
+        amount: string;
+        description: string;
+      }[];
+      slots: {
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        startsAt: string;
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        endsAt: string;
+        rateKind: components['schemas']['RateKind'];
+        /**
+         * @description Integer paise (BR-MNY-01).
+         * @example 50000
+         */
+        amount: string;
+      }[];
+      rulesText: string | null;
+      cancellationPolicy: {
+        hoursBefore: number;
+        refundPercent: number;
+      }[];
+      /** @description BKG-02: echo it back when booking (TERMS_CHANGED on mismatch). */
+      termsHash: string;
+    };
+    BookingQuoteRequest: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      amenityId: string;
+      startsAt: string[];
+      /** @default 1 */
+      headCount: number;
+    };
+    BookingSettings: {
+      reminderOffsetsHours: number[];
+      graceMinutes: number;
+      holdMinutes: number;
+      version: number;
+    };
+    PatchBookingSettings: {
+      reminderOffsetsHours?: number[];
+      graceMinutes?: number;
+      holdMinutes?: number;
+      version: number;
     };
   };
   responses: never;
@@ -10592,6 +11177,1033 @@ export interface operations {
       };
       /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
       404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listAmenities: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        status?: components['schemas']['AmenityStatus'];
+        structureNodeId?: string;
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List amenities of a property (consumers see bookable amenities only) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AmenityPage'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createAmenity: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateAmenity'];
+      };
+    };
+    responses: {
+      /** @description Create an amenity */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Amenity'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getAmenity: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read an amenity with its weekly hours, price rules and cancellation policy */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AmenityDetail'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateAmenity: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PatchAmenity'];
+      };
+    };
+    responses: {
+      /** @description Update an amenity (optimistic version; the mode cannot change with future bookings) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Amenity'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  setAmenitySchedule: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AmenitySchedule'];
+      };
+    };
+    responses: {
+      /** @description Replace the weekly opening windows */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AmenityScheduleView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listAmenityBlackouts: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List blackout periods of an amenity */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AmenityBlackouts'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createAmenityBlackout: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateAmenityBlackout'];
+      };
+    };
+    responses: {
+      /** @description Add a blackout period with a reason */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AmenityBlackout'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  deleteAmenityBlackout: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+        blackoutId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Remove a future blackout period (closures are cancelled through the closure action) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Ok'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  setAmenityPriceRules: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['AmenityPriceRules'];
+      };
+    };
+    responses: {
+      /** @description Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AmenityPriceRulesView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  setAmenityCancellationPolicy: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CancellationPolicy'];
+      };
+    };
+    responses: {
+      /** @description Replace the refund tiers by hours before start */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['CancellationPolicyView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getAmenityAvailability: {
+    parameters: {
+      query: {
+        from: string;
+        to: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Availability per slot for a date range in the property timezone */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['AvailabilityView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  quoteBooking: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['BookingQuoteRequest'];
+      };
+    };
+    responses: {
+      /** @description Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BookingQuote'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getBookingSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read the reminder offsets, grace period and hold period of the property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BookingSettings'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateBookingSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['PatchBookingSettings'];
+      };
+    };
+    responses: {
+      /** @description Update the booking settings (optimistic version) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BookingSettings'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
         headers: {
           [name: string]: unknown;
         };

@@ -1,4 +1,5 @@
-import type { AuditService } from '@propsquare/application-audit';
+import type { AuditService } from "@propsquare/application-audit";
+import type { CatalogueService, SlotService } from "@propsquare/application-bookings";
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
 import type { IdentityQueries } from '@propsquare/application-identity/public';
 import type { PropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
@@ -38,4 +39,6 @@ export interface AppServices {
   readonly residency: ResidencyService;
   readonly residencyQueries: ResidencyQueries;
   readonly registration: RegistrationService;
+  readonly catalogue: CatalogueService;
+  readonly slots: SlotService;
 }

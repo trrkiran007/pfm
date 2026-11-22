@@ -42,7 +42,9 @@ import {
   type ResidencyDeps,
 } from '@propsquare/application-residency';
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
-import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
+import { PgResidencyUnitOfWork } from "@propsquare/infrastructure-residency";
+import { CatalogueService, SlotService, type BookingsDeps } from "@propsquare/application-bookings";
+import { PgBookingsUnitOfWork, Sha256TermsDigest } from "@propsquare/infrastructure-bookings";
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
@@ -232,6 +234,26 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const residency = new ResidencyService(residencyDeps);
   const registration = new RegistrationService(residencyDeps);
 
+  const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
+  const bookingsDeps: BookingsDeps = {
+    uow: bookingsUow,
+    denials,
+    ids,
+    clock,
+    properties: {
+      find: async (t, p) => {
+        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
+        return brief ? { timezone: brief.timezone } : null;
+      },
+    },
+    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    structure: { ancestry: (t, p, nodeIds) => registryQueries.getStructureAncestry(t, p, nodeIds) },
+    digest: new Sha256TermsDigest(),
+  };
+  const catalogue = new CatalogueService(bookingsDeps);
+  const slots = new SlotService(bookingsDeps);
+
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
   return {
@@ -248,6 +270,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       residency,
       residencyQueries,
       registration,
+      catalogue,
+      slots,
     },
     pool,
     otpSender,
