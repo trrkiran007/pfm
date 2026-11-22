@@ -65,11 +65,66 @@ describe('RWA-01 create the first collecting entity', () => {
     ]);
   });
 
-  it('RWA-01: a back-dated first entity is accepted and its series start in that financial year', async () => {
+  it('RWA-01 / OQ-66: a back-dated first entity is accepted and its series are for the financial year of today', async () => {
     const { fake, svc } = setup();
     const r = await svc.create(ADMIN, PROPERTY, input({ effectiveFrom: '2024-04-01' }), META);
     expect(r.ok && r.value.body.effectiveFrom).toBe('2024-04-01');
-    expect(fake.state.series.every((s) => s.financialYear === 2024)).toBe(true);
+    expect(fake.state.series.every((s) => s.financialYear === 2026)).toBe(true);
+  });
+
+  it('OQ-86: a create is refused with 409 CONFLICT while an entity exists and no replacesEntityId is named; nothing is written', async () => {
+    const { fake, svc } = setup();
+    fake.seedEntity({ from: '2024-04-01' as LocalDate });
+    const before = fake.state.entities.length;
+    const r = await svc.create(
+      ADMIN,
+      PROPERTY,
+      input({ invoicePrefix: 'AA1', openingPrefix: 'AA2', idempotency: { key: 'k-again', requestHash: 'h2' } }),
+      META,
+    );
+    expect(!r.ok && r.error.code).toBe('CONFLICT');
+    expect(fake.state.entities.length).toBe(before);
+  });
+
+  it('M5 / OQ-69: an invoice prefix equal to the opening prefix is 409 CONFLICT and nothing is written', async () => {
+    const { fake, svc } = setup();
+    const r = await svc.create(ADMIN, PROPERTY, input({ invoicePrefix: 'ABC', openingPrefix: 'ABC' }), META);
+    expect(!r.ok && r.error.code).toBe('CONFLICT');
+    expect(fake.state.entities).toHaveLength(0);
+  });
+
+  it('OQ-83: with no prefix given, a second property of the tenant takes the first free default (INV2, OPN)', async () => {
+    const { fake, svc } = setup();
+    fake.state.series.push({
+      id: '0195f3a0-0000-7000-8000-0000000000e1',
+      tenantId: TENANT,
+      propertyId: OTHER_PROPERTY,
+      collectingEntityId: '0195f3a0-0000-7000-8000-0000000000e2',
+      series: 'invoice',
+      financialYear: 2026,
+      taxRegistration: null,
+      prefix: 'INV',
+      nextNumber: 1,
+      firstUsedAt: null,
+      retiredAt: null,
+      version: 1,
+    });
+    const r = await svc.create(ADMIN, PROPERTY, input({ taxRegistration: null }), META);
+    expect(r.ok).toBe(true);
+    expect(fake.state.series.filter((s) => s.propertyId === PROPERTY).map((s) => s.prefix)).toEqual(['INV2', 'OPN']);
+  });
+
+  it('OQ-86: a change names the replaced entity and its version; a stale version is 409 VERSION_CONFLICT and nothing is written', async () => {
+    const { fake, svc } = setup();
+    const e = fake.seedEntity({ from: '2024-04-01' as LocalDate, version: 3 });
+    const r = await svc.create(
+      ADMIN,
+      PROPERTY,
+      input({ taxRegistration: '07ABCDE1234F1Z5', replacesEntityId: e.id, replacesVersion: 2, idempotency: { key: 'k-stale', requestHash: 'h3' } }),
+      META,
+    );
+    expect(!r.ok && r.error.code).toBe('VERSION_CONFLICT');
+    expect(fake.state.entities).toHaveLength(1);
   });
 
   it('RWA-01: a first entity dated in the future is refused and nothing is written', async () => {
@@ -104,7 +159,12 @@ describe('OQ-67 a change while one entity is in force', () => {
     const r = await svc.create(
       ADMIN,
       PROPERTY,
-      input({ legalName: 'New Trust', idempotency: { key: 'k2', requestHash: 'h2' } }),
+      input({
+        legalName: 'New Trust',
+        replacesEntityId: old.id,
+        replacesVersion: old.version,
+        idempotency: { key: 'k2', requestHash: 'h2' },
+      }),
       META,
     );
     expect(r.ok && r.value.body.effectiveFrom).toBe('2026-11-23');
@@ -290,13 +350,23 @@ describe('RWA-01 update while unused', () => {
     expect(!r.ok && r.error.code).toBe('INVALID_STATE');
   });
 
-  it('RWA-01: the first entity may move its date within its financial year, not into another one', async () => {
+  it('M1 / RWA-01: the first entity may move its date to another financial year; its series keep their year (no edit rule)', async () => {
     const { fake, svc } = setup();
     const e = fake.seedEntity({ from: '2026-04-10' as LocalDate });
     const same = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2026-04-02' as LocalDate }, 1, META);
     expect(same.ok && same.value.effectiveFrom).toBe('2026-04-02');
     const other = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2025-06-01' as LocalDate }, 2, META);
-    expect(!other.ok && other.error.code).toBe('INVALID_STATE');
+    expect(other.ok && other.value.effectiveFrom).toBe('2025-06-01');
+    expect(fake.state.series.every((s) => s.financialYear === 2026)).toBe(true);
+  });
+
+  it('M4 / OQ-04: a patch of an unused entity is refused with ENTITY_CHANGE_BLOCKED while an account holds a balance; nothing changes', async () => {
+    const { fake, svc } = setup();
+    const e = fake.seedEntity({ from: '2024-04-01' as LocalDate });
+    fake.state.accounts.push({ balance: 100, advance: 0 });
+    const r = await svc.update(ADMIN, PROPERTY, e.id, { legalName: 'Renamed' }, 1, META);
+    expect(!r.ok && r.error.code).toBe('ENTITY_CHANGE_BLOCKED');
+    expect(fake.state.entities[0]?.version).toBe(1);
   });
 
   it('RWA-01: the first entity cannot move into the future', async () => {

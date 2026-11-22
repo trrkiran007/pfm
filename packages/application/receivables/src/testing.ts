@@ -12,7 +12,7 @@ import {
   type OutboxEvent,
 } from '@propsquare/application-kernel';
 import type { BankDetails, BillingSettings, ChangeUsage, SeriesKind } from '@propsquare/domain-receivables';
-import { DEFAULT_BILLING_SETTINGS } from '@propsquare/domain-receivables';
+import { DEFAULT_BILLING_SETTINGS, initialSeriesYear } from '@propsquare/domain-receivables';
 import type { Clock, IdGenerator, LocalDate, Uuid } from '@propsquare/shared-kernel';
 import type {
   CollectingEntityRow,
@@ -385,7 +385,7 @@ export class FakeReceivables {
     this.state.entities.push(row);
     if (this.state.settings.length === 0)
       this.state.settings.push({ propertyId: PROPERTY, settings: DEFAULT_BILLING_SETTINGS, version: 1 });
-    const startYear = Number(from.slice(0, 4)) - (Number(from.slice(5, 7)) < (opts.startMonth ?? 4) ? 1 : 0);
+    const startYear = initialSeriesYear({ effectiveFrom: from, today: TODAY, financialYearStartMonth: opts.startMonth ?? 4 });
     for (const kind of ['invoice', 'opening'] as SeriesKind[]) {
       this.state.series.push({
         id: this.ids.next(),

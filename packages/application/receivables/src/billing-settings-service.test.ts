@@ -101,6 +101,17 @@ describe('ADM-04 / OQ-68 the financial year start locks after first use', () => 
   });
 });
 
+describe('M3 / OQ-68 the start month re-keys unused series', () => {
+  it('M3: changing the start month re-keys each unused series to the year that the new start gives; used series keep their year', async () => {
+    const { fake, svc } = setup();
+    fake.seedEntity({ from: '2024-04-01' as LocalDate });
+    const r = await svc.update(ADMIN, PROPERTY, { financialYearStartMonth: 12 }, 1, META);
+    expect(r.ok).toBe(true);
+    // Today is 22 November 2026: under a December start the year began on 1 December 2025.
+    expect(fake.state.series.filter((s) => s.propertyId === PROPERTY).map((s) => s.financialYear)).toEqual([2025, 2025]);
+  });
+});
+
 describe('BR-ACC-01 / NFR-08 / ORG-04 scope', () => {
   it('@isolation NFR-08: another property of the tenant answers NOT_FOUND and the attempt is recorded after the transaction', async () => {
     const { fake, svc } = setup();
