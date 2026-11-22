@@ -50,6 +50,7 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
     properties: { find: async (t, p) => (t === tenant && properties.has(p) ? { timezone: 'Asia/Kolkata' } : null) },
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(RECEIVABLES_KEY),
+    flags: { isEnabled: async () => true },
     ...overrides,
   };
   const actor = (role: Grant['role'], propertyId: string | null = null, tenantId: string = tenant): Actor => ({

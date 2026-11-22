@@ -66,6 +66,7 @@ function world(property: string = ids.next(), tenant: string = ids.next()): Worl
     properties: { find: async (t, p) => (t === tenant && p === property ? { timezone: 'Asia/Kolkata' } : null) },
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(KEK),
+    flags: { isEnabled: async () => true },
   };
   return {
     tenant,

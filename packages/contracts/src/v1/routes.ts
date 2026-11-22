@@ -1862,7 +1862,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.updateBillingSettings,
     summary: 'Change the billing settings of a property (optimistic version)',
     description:
-      'BIL-04 / OQ-63 / OQ-68. Tenant administrator and accountant. The financial year start month locks once any number has been issued.',
+      'BIL-04 / OQ-63 / OQ-68. Tenant administrator and accountant. The financial year start month locks once any number has been issued; before that a change moves the unused series to the years it gives (409 CONFLICT on a prefix clash). A change of proRataEnabled needs flag bil.pro_rata and of parkingIncluded flag prk.billing (404 FEATURE_DISABLED when off); other settings are never blocked by them.',
     requirements: ['BIL-04', 'ADM-04', 'OQ-68', 'OQ-73'],
     params: RC.ReceivablesParams,
     body: RC.PatchBillingSettingsBody,

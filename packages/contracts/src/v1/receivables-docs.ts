@@ -85,8 +85,8 @@ export const codes = {
   updateBillingSettings: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
-    404: ['NOT_FOUND'],
-    409: ['VERSION_CONFLICT', 'NUMBER_SERIES_IN_USE'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+    409: ['VERSION_CONFLICT', 'NUMBER_SERIES_IN_USE', 'CONFLICT'],
   },
   listNumberSeries: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   openNumberSeries: {

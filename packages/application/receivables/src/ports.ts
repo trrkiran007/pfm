@@ -25,6 +25,14 @@ export interface ModuleReader {
   isEnabled(tenantId: string, propertyId: string, module: 'billing'): Promise<boolean>;
 }
 
+/** The P1 flags of receivables settings (BIL-14, PRK-09, Q-12). */
+export type BillingFlag = 'bil.pro_rata' | 'prk.billing';
+
+/** Tenant feature flags from tenancy (Q-12). Read before a transaction opens. */
+export interface FeatureFlags {
+  isEnabled(tenantId: string, flag: BillingFlag): Promise<boolean>;
+}
+
 /** Bank details sealed with a per-entity data key (ADR-0014 pattern). The bytes are opaque to the application. */
 export interface SealedBankDetails {
   /** The version of the key-encryption key that wrapped the data key (`kek_version`). */
@@ -192,6 +200,7 @@ export interface ReceivablesDeps {
   readonly properties: PropertyDirectory;
   readonly modules: ModuleReader;
   readonly bank: BankVault;
+  readonly flags: FeatureFlags;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;

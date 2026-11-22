@@ -2418,7 +2418,7 @@ export interface paths {
     head?: never;
     /**
      * Change the billing settings of a property (optimistic version)
-     * @description BIL-04 / OQ-63 / OQ-68. Tenant administrator and accountant. The financial year start month locks once any number has been issued.
+     * @description BIL-04 / OQ-63 / OQ-68. Tenant administrator and accountant. The financial year start month locks once any number has been issued; before that a change moves the unused series to the years it gives (409 CONFLICT on a prefix clash). A change of proRataEnabled needs flag bil.pro_rata and of parkingIncluded flag prk.billing (404 FEATURE_DISABLED when off); other settings are never blocked by them.
      *
      *     Requirements: BIL-04, ADM-04, OQ-68, OQ-73
      */
@@ -17454,7 +17454,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
       404: {
         headers: {
           [name: string]: unknown;
@@ -17473,7 +17473,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, NUMBER_SERIES_IN_USE. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, NUMBER_SERIES_IN_USE, CONFLICT. */
       409: {
         headers: {
           [name: string]: unknown;

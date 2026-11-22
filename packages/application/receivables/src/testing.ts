@@ -189,6 +189,8 @@ export class FakeReceivables {
   txOpen = false;
   sealCalls = 0;
   moduleEnabled = true;
+  /** The P1 flags switched off (all are on by default, migration 0028). */
+  readonly flagsOff = new Set<string>();
   readonly ids = new SequenceIds();
   readonly clock = fixedClock();
 
@@ -499,6 +501,7 @@ export class FakeReceivables {
       properties: this.properties,
       modules: this.modules,
       bank: this.bank,
+      flags: { isEnabled: async (_tenantId, flag) => !this.flagsOff.has(flag) },
     };
   }
 

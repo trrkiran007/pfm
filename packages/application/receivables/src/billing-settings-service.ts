@@ -1,4 +1,12 @@
-import { abort, abortable, auditBy, must, type RequestMeta } from '@propsquare/application-kernel';
+import {
+  abort,
+  abortable,
+  appError,
+  AppErrorCodes,
+  auditBy,
+  must,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
 import {
   changeFinancialYearStart,
   mergeBillingSettings,
@@ -11,6 +19,7 @@ import { auditDenialAfter, enter, versionConflict, type Entered } from './access
 import { DEFAULT_SETTINGS_DTO, type BillingSettingsDto } from './dto';
 import { datedHolders, holderOf, refusePrefixClash } from './prefix-rules';
 import type {
+  BillingFlag,
   CollectingEntityRow,
   NumberSeriesRow,
   R,
@@ -21,6 +30,12 @@ import type {
 
 const isLive = (entity: CollectingEntityRow): boolean => entity.cancelledAt === null;
 const registrationKey = (entity: CollectingEntityRow): string => entity.taxRegistration ?? '';
+
+/** Q-12: a P1 setting changes only while its flag is on. The flag never blocks another setting. */
+const FLAGGED_SETTINGS = [
+  { field: 'proRataEnabled', flag: 'bil.pro_rata' },
+  { field: 'parkingIncluded', flag: 'prk.billing' },
+] as const satisfies readonly { field: keyof BillingSettings; flag: BillingFlag }[];
 
 /** BIL-04 / ADM-04: the property's billing settings. Reads answer the BRD defaults when nothing is stored. */
 export class BillingSettingsService {
@@ -50,6 +65,10 @@ export class BillingSettingsService {
   ): R<BillingSettingsDto> {
     const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'billing_settings' });
     if (!e.ok) return e;
+    // Read before the transaction opens (no second connection inside one), and only for a setting the patch names.
+    const switchedOff = new Set<BillingFlag>();
+    for (const { field, flag } of FLAGGED_SETTINGS)
+      if (patch[field] !== undefined && !(await this.d.flags.isEnabled(e.value.tenantId, flag))) switchedOff.add(flag);
 
     return auditDenialAfter(this.d, actor, 'billing_setup:update', e.value, propertyId, meta, () =>
       abortable(() =>
@@ -57,6 +76,10 @@ export class BillingSettingsService {
           const current = await tx.settings.lockGateForUpdate();
           if (current.version !== expectedVersion) abort(versionConflict());
           const next = must(mergeBillingSettings(current.settings, patch));
+          // Restating the stored value is not a change (BIL-14, PRK-09).
+          for (const { field, flag } of FLAGGED_SETTINGS)
+            if (switchedOff.has(flag) && next[field] !== current.settings[field])
+              abort(appError(AppErrorCodes.FEATURE_DISABLED, 'This setting is not enabled', [{ field }]));
           const from = current.settings.financialYearStartMonth;
           const to = next.financialYearStartMonth;
           if (to !== from) {

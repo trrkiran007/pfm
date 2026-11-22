@@ -306,6 +306,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     },
     modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
     bank: new ReceivablesBankVault(receivablesKek),
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
   };
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
