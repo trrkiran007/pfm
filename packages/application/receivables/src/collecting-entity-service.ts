@@ -395,8 +395,10 @@ export class CollectingEntityService {
           const next: CollectingEntityRow = { ...row, cancelledAt: now, version: row.version + 1 };
           // The change is cancelled first: a live change would overlap the predecessor's open period (OQ-67).
           if (!(await tx.entities.update(next, expectedVersion))) abort(versionConflict());
-          if (predecessor && !(await tx.entities.setEffectiveTo(predecessor.id, null, predecessor.version)))
-            abort(versionConflict());
+          if (predecessor) await this.movePeriodEnd(tx, actor, meta, predecessor, null);
+          const retiredSeriesIds = (await tx.series.forEntity(id))
+            .filter((r) => r.retiredAt === null && r.firstUsedAt === null)
+            .map((r) => r.id);
           await tx.series.retireUnusedForEntity(id, now);
           await tx.audit.record({
             ...auditBy(actor, meta),
@@ -406,7 +408,7 @@ export class CollectingEntityService {
             tenantId: e.value.tenantId,
             propertyId,
             before: auditFields(row),
-            after: { cancelledAt: now.toISOString() },
+            after: { cancelledAt: now.toISOString(), retiredSeriesIds },
           });
           await this.event(tx, e.value.tenantId, propertyId, id, 'cancelled', next);
           const bank = await this.d.bank.open(row.sealed, id);
@@ -492,8 +494,7 @@ export class CollectingEntityService {
     const year = initialSeriesYear({ effectiveFrom, today, financialYearStartMonth });
     // The predecessor's open period ends before the new one starts: the no-overlap constraint (OQ-67) sees both at
     // once, and so does the prefix read that follows (its end is real to its own successor).
-    if (predecessor && !(await tx.entities.setEffectiveTo(predecessor.id, effectiveFrom, predecessor.version)))
-      abort(versionConflict());
+    if (predecessor) await this.movePeriodEnd(tx, actor, meta, predecessor, effectiveFrom);
     const self: PrefixHolder = {
       entityId: id,
       propertyId,
@@ -554,7 +555,13 @@ export class CollectingEntityService {
       entityId: id,
       tenantId: e.tenantId,
       propertyId,
-      after: { ...auditFields(row), ...protectedBank(input.bank), change, bankDetailsSet: true },
+      after: {
+        ...auditFields(row),
+        ...protectedBank(input.bank),
+        change,
+        bankDetailsSet: true,
+        series: series.map((s) => ({ id: s.id, series: s.series, financialYear: s.financialYear, prefix: s.prefix })),
+      },
       pii: protectedUnder(id),
     });
     await this.event(tx, e.tenantId, propertyId, id, change, row);
@@ -566,6 +573,27 @@ export class CollectingEntityService {
         wrappedDek: Array.from(sealed.wrappedDek),
         sealed: Array.from(sealed.sealed),
       },
+    });
+  }
+
+  /** OQ-67 / OQ-86 / ADM-01: sets or clears the end of a predecessor's period: its version moves and it is audited. */
+  private async movePeriodEnd(
+    tx: ReceivablesTx,
+    actor: Actor,
+    meta: RequestMeta,
+    predecessor: CollectingEntityRow,
+    effectiveTo: LocalDate | null,
+  ): Promise<void> {
+    if (!(await tx.entities.setEffectiveTo(predecessor.id, effectiveTo, predecessor.version))) abort(versionConflict());
+    await tx.audit.record({
+      ...auditBy(actor, meta),
+      action: 'receivables.collecting_entity.period_changed',
+      entityType: 'collecting_entity',
+      entityId: predecessor.id,
+      tenantId: predecessor.tenantId,
+      propertyId: predecessor.propertyId,
+      before: { effectiveTo: predecessor.effectiveTo },
+      after: { effectiveTo },
     });
   }
 
