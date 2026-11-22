@@ -1,4 +1,5 @@
 import type {
+  BlackoutImpactService,
   BookingLifecycleService,
   BookingService,
   CatalogueService,
@@ -46,6 +47,8 @@ export interface AppServices {
   readonly residencyQueries: ResidencyQueries;
   readonly registration: RegistrationService;
   readonly catalogue: CatalogueService;
+  /** OQ-53: bookings a blackout affects, staff list (read only). */
+  readonly blackoutImpact: BlackoutImpactService;
   readonly slots: SlotService;
   readonly bookings: BookingService;
   readonly lifecycle: BookingLifecycleService;

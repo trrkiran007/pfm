@@ -1,6 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
+  AffectedBookingsQuery,
   AmenityItemParams,
   AmenityListQuery,
   AvailabilityQuery,
@@ -29,6 +30,7 @@ import {
   amenityView,
   availabilityView,
   blackoutView,
+  bookingPageOut,
   priceView,
   tiersView,
   windowView,
@@ -189,6 +191,31 @@ export class AmenitiesController {
       ),
     );
     return blackoutView(created);
+  }
+
+  /** OQ-53: the slot-blocking bookings this blackout overlaps, for staff review. Read only; nothing is cancelled. */
+  @Get(':propertyId/amenities/:amenityId/blackouts/:blackoutId/affected-bookings')
+  async affectedBookings(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('amenityId', ParseUuidV7Pipe) amenityId: string,
+    @Param('blackoutId', ParseUuidV7Pipe) blackoutId: string,
+    @Query() q: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const params = parse(BlackoutItemParams, { propertyId: id, amenityId, blackoutId });
+    const query = parse(AffectedBookingsQuery, q);
+    const page = unwrap(
+      await this.s.blackoutImpact.list(
+        actor,
+        params.propertyId,
+        params.amenityId,
+        params.blackoutId,
+        { limit: query.limit, cursor: query.cursor },
+        meta,
+      ),
+    );
+    return bookingPageOut(page);
   }
 
   @Delete(':propertyId/amenities/:amenityId/blackouts/:blackoutId')

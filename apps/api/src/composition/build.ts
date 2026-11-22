@@ -46,6 +46,7 @@ import {
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import {
+  BlackoutImpactService,
   BookingLifecycleService,
   BookingService,
   CatalogueService,
@@ -275,6 +276,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const slots = new SlotService(bookingsDeps);
   const bookings = new BookingService(bookingsDeps);
   const lifecycle = new BookingLifecycleService(bookingsDeps);
+  const blackoutImpact = new BlackoutImpactService(bookingsDeps);
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
@@ -293,6 +295,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       residencyQueries,
       registration,
       catalogue,
+      blackoutImpact,
       slots,
       bookings,
       lifecycle,
