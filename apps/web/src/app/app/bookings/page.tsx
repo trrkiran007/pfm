@@ -96,6 +96,9 @@ export default function BookingsPage() {
           <Link href="/app/bookings/new" className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
             {t('staffBook.new')}
           </Link>
+          <Link href="/app/bookings/calendar" className="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800">
+            {t('calendar.title')}
+          </Link>
         </div>
       </div>
       {error && <Notice kind="error">{error}</Notice>}

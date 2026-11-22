@@ -327,5 +327,13 @@
   "staffBook.submit": "Book for this member",
   "staffBook.booked": "Booked. Status: {status}.",
   "staffBook.open": "Open the booking",
-  "book.staffOnly": "Only staff can book for a member."
+  "book.staffOnly": "Only staff can book for a member.",
+  "calendar.title": "Booking calendar",
+  "calendar.pick": "Amenity and week",
+  "calendar.from": "First day of the week",
+  "calendar.prev": "Previous week",
+  "calendar.next": "Next week",
+  "calendar.showing": "Showing {name}. Times are in the property timezone.",
+  "calendar.closed": "Closed",
+  "calendar.nothing": "No bookings."
 }
