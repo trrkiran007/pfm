@@ -70,6 +70,15 @@ export const EnvSchema = z.object({
         .map((x) => x.trim())
         .filter(Boolean),
     ),
+  /** ADR-0007: how long an Idempotency-Key stays claimed. A key used after this may be reused as new. */
+  IDEMPOTENCY_RETENTION_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 366)
+    .default(24),
+  /** ADR-0006: how often each worker replica checks for due scheduled slots (duplicates are deduplicated by job id). */
+  SCHEDULER_TICK_MS: z.coerce.number().int().min(1_000).max(600_000).default(15_000),
 });
 export type Env = z.infer<typeof EnvSchema>;
 

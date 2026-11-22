@@ -20,12 +20,15 @@
     "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json --noEmit",
     "test": "vitest run",
     "test:int": "vitest run --config vitest.int.config.mjs",
+    "test:concurrency": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @concurrency",
+    "test:isolation": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @isolation",
     "migrate": "tsx scripts/migrate.ts"
   },
   "dependencies": {
     "@opentelemetry/auto-instrumentations-node": "^0.60.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.202.0",
     "@opentelemetry/sdk-node": "^0.202.0",
+    "@propsquare/application-kernel": "workspace:*",
     "@propsquare/contracts": "workspace:*",
     "@propsquare/shared-kernel": "workspace:*",
     "@sentry/node": "^9.27.0",

@@ -14,6 +14,7 @@ import { createTenancyQueries } from '@propsquare/application-tenancy';
 import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
+import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { EventDispatcher } from '../dispatcher';
@@ -38,6 +39,11 @@ export interface WorkerDeps {
   readonly invitationSender: InvitationSender;
   /** Tenancy facts for invitations. Omitted in production (read from the tenancy context); tests may fake the port. */
   readonly tenancy?: TenancyLookup;
+  /**
+   * OQ-12 notification port. Bound to the fake adapter until I7; the reminder dispatcher (I3 slice 5) and any consumer
+   * that notifies sends through it, never through a channel SDK.
+   */
+  readonly notifications: NotificationPort;
 }
 
 /** Every event consumer of the worker, registered once. */

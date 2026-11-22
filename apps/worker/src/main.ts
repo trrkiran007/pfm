@@ -4,6 +4,7 @@ import {
   BullMqEventPublisher,
   createLogger,
   createPool,
+  FakeNotificationPort,
   initTelemetry,
   loadEnv,
   LoggingAlertSink,
@@ -18,6 +19,7 @@ import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import { Worker } from 'bullmq';
 import { buildDispatcher } from './composition/build';
 import { assertOutboxCoverage } from './dispatcher';
+import { startWorkerScheduler } from './scheduler/composition';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
@@ -71,6 +73,8 @@ async function main(): Promise<void> {
     clock: new SystemClock(),
     pepper: pepperOf(env.AUTH_OTP_PEPPER, env.NODE_ENV),
     invitationSender,
+    // OQ-12: the notification port is bound to the fake adapter until the I7 channels exist.
+    notifications: new FakeNotificationPort(),
   });
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
@@ -101,6 +105,18 @@ async function main(): Promise<void> {
   );
   const alerts = new LoggingAlertSink(logger);
   const ids = new UuidV7Generator();
+  // ADR-0006 scheduled jobs: ticks on the system clock; the job ids make each slot run once across replicas.
+  const scheduler = startWorkerScheduler({
+    connection,
+    appPool,
+    systemPool,
+    clock: new SystemClock(),
+    ids,
+    alerts,
+    tickMs: env.SCHEDULER_TICK_MS,
+    onTickError: (error) =>
+      alerts.alert('scheduler_tick_failed', { error: error instanceof Error ? error.message : String(error) }),
+  });
   worker.on('failed', (job, err) => {
     logger.error(
       { jobId: job?.id, type: job?.name, attempts: job?.attemptsMade, error: err.message },
@@ -141,6 +157,7 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutting down');
     clearInterval(partitionTimer);
     await stopRelay();
+    await scheduler.stop();
     await Promise.allSettled([worker.close(), publisher.close()]);
     await systemPool.end();
     await appPool.end();

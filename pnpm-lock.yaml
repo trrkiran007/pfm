@@ -193,6 +193,9 @@ importers:
       '@propsquare/application-identity':
         specifier: workspace:*
         version: link:../../packages/application/identity
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../packages/application/kernel
       '@propsquare/application-residency':
         specifier: workspace:*
         version: link:../../packages/application/residency
@@ -228,6 +231,9 @@ importers:
         specifier: workspace:*
         version: link:../../packages/config
       '@testcontainers/postgresql':
+        specifier: ^11.14.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      '@testcontainers/redis':
         specifier: ^11.14.0
         version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       tsx:
@@ -678,6 +684,9 @@ importers:
       '@opentelemetry/sdk-node':
         specifier: ^0.202.0
         version: 0.202.0(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../application/kernel
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../contracts

@@ -1,6 +1,6 @@
 import type { TenancyLookup } from '@propsquare/application-identity';
 import { FakeInvitationSender, type InvitationSender } from '@propsquare/infrastructure-identity';
-import { SystemClock, UuidV7Generator } from '@propsquare/platform';
+import { FakeNotificationPort, SystemClock, UuidV7Generator } from '@propsquare/platform';
 import type { WorkerDb } from './db';
 
 /** Pepper for the worker tests (at least 16 characters, as the hasher requires). */
@@ -31,5 +31,6 @@ export function workerDeps(db: WorkerDb, kek: Buffer, invitationSender: Invitati
     pepper: TEST_PEPPER,
     invitationSender,
     tenancy: fakeTenancy(),
+    notifications: new FakeNotificationPort(),
   };
 }

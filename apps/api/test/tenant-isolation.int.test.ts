@@ -313,7 +313,7 @@ const POPULATED = [
   'bookings.property_setting',
 ];
 
-describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
+describe('@isolation NFR-08 the tenant tables are discovered from the catalogue', () => {
   it('NFR-08: the discovery finds the known tenant tables of tenancy, identity and audit (and any new one is tested automatically)', () => {
     const names = tables.map((t) => t.qualified);
     expect(names).toEqual(
@@ -372,7 +372,7 @@ describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
   });
 });
 
-describe('NFR-08 ps_app with tenant A context sees ZERO rows of tenant B in every tenant table (and vice versa)', () => {
+describe('@isolation NFR-08 ps_app with tenant A context sees ZERO rows of tenant B in every tenant table (and vice versa)', () => {
   it('NFR-08: for every tenant table: no row of the other tenant is visible, in either direction', async () => {
     const leaks: string[] = [];
     for (const t of tables) {
@@ -520,7 +520,7 @@ describe('NFR-08 ps_app with tenant A context sees ZERO rows of tenant B in ever
   });
 });
 
-describe('NFR-08 property scope and own-grant policies', () => {
+describe('@isolation NFR-08 property scope and own-grant policies', () => {
   it('ADR-0004: with a property in context, tenancy.property and property_module expose only that property (RESTRICTIVE policy)', async () => {
     const ctx = { tenantId: w.alpha.tenantId, propertyId: w.alpha.p1 };
     const props = await asApp(ctx, async (q) => (await q('SELECT id FROM tenancy.property')).rows.map((r) => r.id));
@@ -613,7 +613,7 @@ describe('NFR-08 property scope and own-grant policies', () => {
   });
 });
 
-describe('NFR-08 application level: the same isolation through the API', () => {
+describe('@isolation NFR-08 application level: the same isolation through the API', () => {
   it('NFR-08: every list endpoint of Alpha excludes Beta data (properties, users, invitations, audit)', async () => {
     const betaIds = new Set([
       w.beta.tenantId,
@@ -642,7 +642,7 @@ describe('NFR-08 application level: the same isolation through the API', () => {
   });
 });
 
-describe('NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRICTIVE policy)', () => {
+describe('@isolation NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRICTIVE policy)', () => {
   const PROPERTY_SCOPED = [
     'property_registry.structure_level',
     'property_registry.structure_node',
