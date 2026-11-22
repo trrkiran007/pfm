@@ -1,4 +1,5 @@
 import {
+  abort,
   abortable,
   appError,
   AppErrorCodes,
@@ -103,12 +104,14 @@ export class CollectingEntityService {
     const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, { type: 'collecting_entity', id });
     if (!e.ok) return e;
     return auditDenialAfter(this.d, actor, 'billing_setup:read', e.value, propertyId, meta, (deny) =>
-      this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
-        const row = await tx.entities.get(id);
-        if (!row) return deny({ type: 'collecting_entity', id });
-        const [dto] = await this.view(tx, [row], e.value);
-        return ok(dto as CollectingEntityDto);
-      }),
+      abortable(() =>
+        this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          const row = await tx.entities.get(id);
+          if (!row) return deny({ type: 'collecting_entity', id });
+          const [dto] = await this.view(tx, [row as CollectingEntityRow], e.value);
+          return ok(dto as CollectingEntityDto);
+        }),
+      ),
     );
   }
 
@@ -194,7 +197,7 @@ export class CollectingEntityService {
           const rows = await tx.entities.listForProperty();
           const row = await tx.entities.get(id, { forUpdate: true });
           if (!row) return deny({ type: 'collecting_entity', id });
-          if (row.version !== expectedVersion) return err(versionConflict());
+          if (row.version !== expectedVersion) abort(versionConflict());
           const used = await tx.entities.usedIds(rows.map((r) => r.id));
           const isFirst = rows.find((r) => r.cancelledAt === null)?.id === id;
           const fields = must(editableFields(toFacts(row, used), { isFirst }));
@@ -202,12 +205,12 @@ export class CollectingEntityService {
 
           let effectiveFrom = row.effectiveFrom;
           if (checked.value.effectiveFrom !== undefined) {
-            if (!fields.effectiveFrom) return err(invalidState('Only the first collecting entity can change its start date'));
+            if (!fields.effectiveFrom) abort(invalidState('Only the first collecting entity can change its start date'));
             effectiveFrom = must(planFirstEntity({ today, requested: checked.value.effectiveFrom }));
             const series = await tx.series.forEntity(id);
             const yearNow = series[0]?.financialYear;
             if (yearNow !== undefined && startYearOn(effectiveFrom, gate.settings.financialYearStartMonth) !== yearNow)
-              return err(invalidState('The start date must stay in the financial year of the entity series'));
+              abort(invalidState('The start date must stay in the financial year of the entity series'));
           }
           const bank = checked.value.bank;
           const sealed = bank ? await this.d.bank.seal(bank, id) : row.sealed;
@@ -224,7 +227,7 @@ export class CollectingEntityService {
             version: row.version + 1,
           };
           if (taxRegistration !== row.taxRegistration) await tx.series.setTaxRegistrationForEntity(id, taxRegistration);
-          if (!(await tx.entities.update(next, expectedVersion))) return err(versionConflict());
+          if (!(await tx.entities.update(next, expectedVersion))) abort(versionConflict());
           await tx.audit.record({
             ...auditBy(actor, meta),
             action: 'receivables.collecting_entity.updated',
@@ -257,16 +260,16 @@ export class CollectingEntityService {
           const rows = await tx.entities.listForProperty();
           const row = await tx.entities.get(id, { forUpdate: true });
           if (!row) return deny({ type: 'collecting_entity', id });
-          if (row.version !== expectedVersion) return err(versionConflict());
+          if (row.version !== expectedVersion) abort(versionConflict());
           const used = await tx.entities.usedIds([id]);
           const today = localDateInZone(this.d.clock.now(), e.value.timezone);
-          if (used.has(id)) return err(invalidState('The collecting entity is in use and its change cannot be cancelled'));
+          if (used.has(id)) abort(invalidState('The collecting entity is in use and its change cannot be cancelled'));
           must(cancelPendingChange(toFacts(row, used), today));
           const predecessor = rows.find((r) => r.cancelledAt === null && r.id !== id && r.effectiveTo === row.effectiveFrom);
           if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, null);
           const now = this.d.clock.now();
           const next: CollectingEntityRow = { ...row, cancelledAt: now, version: row.version + 1 };
-          if (!(await tx.entities.update(next, expectedVersion))) return err(versionConflict());
+          if (!(await tx.entities.update(next, expectedVersion))) abort(versionConflict());
           await tx.series.retireUnusedForEntity(id, now);
           await tx.audit.record({
             ...auditBy(actor, meta),
@@ -331,7 +334,7 @@ export class CollectingEntityService {
           ]),
         );
       const inForce = effectiveOn(live, today);
-      if (!inForce) return err(invalidState('No collecting entity is in force to change'));
+      if (!inForce) abort(invalidState('No collecting entity is in force to change'));
       predecessor = rows.find((r) => r.id === inForce.id) ?? null;
       effectiveFrom = planned.value.effectiveFrom;
       change = 'scheduled';

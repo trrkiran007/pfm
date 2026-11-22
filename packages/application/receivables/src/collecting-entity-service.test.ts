@@ -214,7 +214,8 @@ describe('BR-ACC-01 / NFR-08 tenant and property scope', () => {
 
   it('@isolation NFR-08: another property of the same tenant, outside the grant, answers NOT_FOUND', async () => {
     const { fake, svc } = setup();
-    const r = await svc.list(actor('PROPERTY_MANAGER', OTHER_PROPERTY), OTHER_PROPERTY, META);
+    // The actor's grant is on PROPERTY only; OTHER_PROPERTY belongs to the same tenant but is outside the grant.
+    const r = await svc.list(actor('PROPERTY_MANAGER', PROPERTY), OTHER_PROPERTY, META);
     expect(!r.ok && r.error.code).toBe('NOT_FOUND');
     expect(fake.denials).toHaveLength(1);
   });
@@ -275,16 +276,16 @@ describe('RWA-01 update while unused', () => {
   it('RWA-01: the first entity may move its date within its financial year, not into another one', async () => {
     const { fake, svc } = setup();
     const e = fake.seedEntity({ from: '2026-04-10' as LocalDate });
-    const same = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2026-04-02' }, 1, META);
+    const same = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2026-04-02' as LocalDate }, 1, META);
     expect(same.ok && same.value.effectiveFrom).toBe('2026-04-02');
-    const other = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2025-06-01' }, 2, META);
+    const other = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2025-06-01' as LocalDate }, 2, META);
     expect(!other.ok && other.error.code).toBe('INVALID_STATE');
   });
 
   it('RWA-01: the first entity cannot move into the future', async () => {
     const { fake, svc } = setup();
     const e = fake.seedEntity({ from: '2024-04-01' as LocalDate });
-    const r = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2026-12-01' }, 1, META);
+    const r = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2026-12-01' as LocalDate }, 1, META);
     expect(!r.ok && r.error.code).toBe('VALIDATION_FAILED');
   });
 });
@@ -325,7 +326,7 @@ describe('RWA-01 reads', () => {
   it('RWA-01: a single entity read from another property answers NOT_FOUND', async () => {
     const { fake, svc } = setup();
     const e = fake.seedEntity({ from: '2024-04-01' as LocalDate });
-    const r = await svc.get(actor('PROPERTY_MANAGER', OTHER_PROPERTY), OTHER_PROPERTY, e.id, META);
+    const r = await svc.get(actor('PROPERTY_MANAGER', PROPERTY), OTHER_PROPERTY, e.id, META);
     expect(!r.ok && r.error.code).toBe('NOT_FOUND');
   });
 

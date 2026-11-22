@@ -84,7 +84,7 @@ describe('ADM-04 / OQ-68 the financial year start locks after first use', () => 
     fake.seedEntity({ from: '2024-04-01' as LocalDate, used: true });
     const r = await svc.update(ADMIN, PROPERTY, { financialYearStartMonth: 1 }, 1, META);
     expect(!r.ok && r.error.code).toBe('NUMBER_SERIES_IN_USE');
-    expect(fake.state.settings).toHaveLength(0);
+    expect(fake.state.settings[0]?.settings.financialYearStartMonth).toBe(4);
   });
 
   it('ADM-04: before any use the start month may change', async () => {
@@ -104,7 +104,7 @@ describe('ADM-04 / OQ-68 the financial year start locks after first use', () => 
 describe('BR-ACC-01 / NFR-08 / ORG-04 scope', () => {
   it('@isolation NFR-08: another property of the tenant answers NOT_FOUND and the attempt is recorded after the transaction', async () => {
     const { fake, svc } = setup();
-    const r = await svc.get(actor('PROPERTY_MANAGER', OTHER_PROPERTY), OTHER_PROPERTY, META);
+    const r = await svc.get(actor('PROPERTY_MANAGER', PROPERTY), OTHER_PROPERTY, META);
     expect(!r.ok && r.error.code).toBe('NOT_FOUND');
     expect(fake.denials).toHaveLength(1);
   });

@@ -100,7 +100,7 @@ export class FakeReceivables {
 
   readonly properties: PropertyDirectory = {
     find: async (tenantId, propertyId) =>
-      tenantId === TENANT && propertyId === PROPERTY ? { timezone: 'Asia/Kolkata' } : null,
+      tenantId === TENANT && (propertyId === PROPERTY || propertyId === OTHER_PROPERTY) ? { timezone: 'Asia/Kolkata' } : null,
   };
   readonly modules: ModuleReader = { isEnabled: async () => this.moduleEnabled };
   /** Sealed values are opaque tokens here; the plaintext is kept in this vault, as the real vault keeps ciphertext. */

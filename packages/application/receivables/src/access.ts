@@ -1,5 +1,6 @@
 import { activeTenant, guard, notFoundLogged, type RequestMeta } from '@propsquare/application-kernel';
 import { authorize, domainError, err, ok, type Actor, type DomainError, type Permission, type Result } from '@propsquare/shared-kernel';
+import { abort } from '@propsquare/application-kernel';
 import type { ReceivablesDeps, R } from './ports';
 
 /** The property a request works in: tenant, its timezone (document dates, BR-MNY-06) and whether the actor is tenant admin. */
@@ -58,7 +59,8 @@ export interface DenialTarget {
   readonly type: string;
   readonly id: string;
 }
-export type Deny = (target: DenialTarget) => Result<never, DomainError>;
+/** Inside a unit of work a denial aborts the transaction (nothing written), and is then audited after it closes. */
+export type Deny = (target: DenialTarget) => never;
 
 /**
  * A denial found inside a unit of work is audited only after the transaction has closed (see the bookings context:
@@ -76,7 +78,7 @@ export async function auditDenialAfter<T>(
   const slot: { target: DenialTarget | null } = { target: null };
   const result = await body((target) => {
     slot.target = target;
-    return err(notFound());
+    return abort(notFound());
   });
   if (!slot.target) return result;
   const { target } = slot;

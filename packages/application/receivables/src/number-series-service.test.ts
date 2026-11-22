@@ -123,7 +123,7 @@ describe('OQ-73 / BR-ACC-01 / NFR-08 who may change a series', () => {
     const { fake, svc } = setup();
     fake.seedEntity({ from: '2026-04-01' as LocalDate });
     const id = fake.state.series[0]?.id ?? '';
-    const r = await svc.update(actor('PROPERTY_MANAGER', OTHER_PROPERTY), OTHER_PROPERTY, id, { nextNumber: 3 }, 1, META);
+    const r = await svc.update(actor('ACCOUNTANT', PROPERTY), OTHER_PROPERTY, id, { nextNumber: 3 }, 1, META);
     expect(!r.ok && r.error.code).toBe('NOT_FOUND');
   });
 });
