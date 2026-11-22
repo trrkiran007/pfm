@@ -180,7 +180,7 @@ export class ReceivablesController {
     return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
   }
 
-  /** OQ-84: open the next financial year's series. Idempotency-Key required (ADR-0007). */
+  /** OQ-84: open the current or next financial year's series. Idempotency-Key required (ADR-0007). */
   @Post(':propertyId/number-series')
   @Idempotent()
   async openSeries(

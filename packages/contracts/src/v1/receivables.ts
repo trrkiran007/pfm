@@ -140,13 +140,14 @@ export const NumberSeriesView = z
 
 export const NumberSeriesList = paginated('NumberSeriesList', NumberSeriesView);
 
-/** OQ-84: opens the next financial year's series of one entity and kind (tenant administrator and accountant). */
+/** OQ-84: opens the current or next financial year's series of one entity and kind (tenant administrator and accountant). */
 export const CreateNumberSeriesBody = z
   .object({
     collectingEntityId: UuidV7Schema,
     series: z.enum(['invoice', 'opening']),
     financialYear: z.number().int().min(2000).max(2999).openapi({
-      description: 'Start year of the financial year to open: the year after the latest one of this series.',
+      description:
+        'Start year of the financial year to open: the current or the next property-local one, when it is not open yet.',
     }),
   })
   .openapi('CreateNumberSeries');

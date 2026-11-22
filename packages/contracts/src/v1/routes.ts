@@ -1888,9 +1888,9 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'openNumberSeries',
     codes: RD.codes.openNumberSeries,
     examples: RD.examples.openNumberSeries,
-    summary: 'Open the next financial year of a number series before its first use',
+    summary: 'Open the current or next financial year of a number series before its first use',
     description:
-      'OQ-84. Tenant administrator and accountant. The series takes the prefix of the latest year, starts at number 1 and is unused. Idempotent (ADR-0007).',
+      'OQ-84 / OQ-68. Tenant administrator and accountant. Only the current or the next property-local financial year, when it is absent (an existing year is 409 CONFLICT) and the collecting entity is in force in it (otherwise 409 INVALID_STATE). The series takes the prefix of the latest year, starts at number 1 and is unused. Idempotent (ADR-0007).',
     requirements: ['OQ-84', 'ADM-04', 'OQ-68', 'OQ-73'],
     params: RC.ReceivablesParams,
     body: RC.CreateNumberSeriesBody,

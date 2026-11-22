@@ -9,7 +9,13 @@ import {
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import { changeSeries, normalizePrefix, validateNextNumber, type SeriesKind } from '@propsquare/domain-receivables';
+import {
+  changeSeries,
+  normalizePrefix,
+  planOpenYear,
+  validateNextNumber,
+  type SeriesKind,
+} from '@propsquare/domain-receivables';
 import {
   domainError,
   err,
@@ -19,7 +25,7 @@ import {
   type DomainError,
   type Result,
 } from '@propsquare/shared-kernel';
-import { auditDenialAfter, enter, invalidState, versionConflict } from './access';
+import { auditDenialAfter, enter, versionConflict } from './access';
 import { startMonthOf, toSeriesDto, type NumberSeriesDto } from './dto';
 import { datedHolders, holderOf, refusePrefixClash } from './prefix-rules';
 import type { NumberSeriesRow, R, ReceivablesDeps } from './ports';
@@ -54,8 +60,10 @@ export class NumberSeriesService {
   }
 
   /**
-   * OQ-84: opens the next financial year's series of one entity and kind, with the prefix of its latest year, number 1 and
-   * nothing used. Accountant and tenant administrator (billing_setup:update). Idempotent under the key (ADR-0007).
+   * OQ-84 / OQ-68: opens the current or the next property-local financial year of one entity and kind when it is absent
+   * and the entity is live in it, with the prefix of its latest series, number 1 and nothing used. Accountant and tenant
+   * administrator (billing_setup:update). Idempotent under the key (ADR-0007): the claim comes first, as in an entity
+   * create, then the posting gate.
    */
   async open(
     actor: Actor,
@@ -92,10 +100,6 @@ export class NumberSeriesService {
     return auditDenialAfter(this.d, actor, 'billing_setup:update', e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
-          const settings = await tx.settings.lockGateForUpdate();
-          const entity = await tx.entities.get(input.collectingEntityId);
-          if (!entity || entity.cancelledAt !== null)
-            return deny({ type: 'collecting_entity', id: input.collectingEntityId });
           return ok(
             await idempotentWrite(
               tx.idempotency,
@@ -107,20 +111,21 @@ export class NumberSeriesService {
                 now: this.d.clock.now(),
               },
               async () => {
-                const sameKind = (await tx.series.forEntity(entity.id)).filter(
-                  (r) => r.series === input.series && r.retiredAt === null,
+                const settings = await tx.settings.lockGateForUpdate();
+                const entity = await tx.entities.get(input.collectingEntityId);
+                if (!entity) return deny({ type: 'collecting_entity', id: input.collectingEntityId });
+                const { prefix } = must(
+                  planOpenYear({
+                    requested: input.financialYear,
+                    today: localDateInZone(this.d.clock.now(), e.value.timezone),
+                    startMonth: settings.settings.financialYearStartMonth,
+                    period: entity,
+                    cancelled: entity.cancelledAt !== null,
+                    series: (await tx.series.forEntity(entity.id)).filter(
+                      (r) => r.series === input.series && r.retiredAt === null,
+                    ),
+                  }),
                 );
-                const latest = sameKind.reduce<NumberSeriesRow | null>(
-                  (best, r) => (best === null || r.financialYear > best.financialYear ? r : best),
-                  null,
-                );
-                if (!latest) abort(invalidState('The collecting entity has no series of this kind to open a year for'));
-                if (input.financialYear !== latest.financialYear + 1)
-                  abort(
-                    domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
-                      { field: 'financialYear', message: 'must be the year after the latest year of this series' },
-                    ]),
-                  );
                 const row: NumberSeriesRow = {
                   id: this.d.ids.next(),
                   tenantId: e.value.tenantId,
@@ -129,7 +134,7 @@ export class NumberSeriesService {
                   series: input.series,
                   financialYear: input.financialYear,
                   taxRegistration: entity.taxRegistration,
-                  prefix: latest.prefix,
+                  prefix,
                   nextNumber: 1,
                   firstUsedAt: null,
                   retiredAt: null,
@@ -143,7 +148,12 @@ export class NumberSeriesService {
                   entityId: row.id,
                   tenantId: e.value.tenantId,
                   propertyId,
-                  after: { collectingEntityId: entity.id, series: row.series, financialYear: row.financialYear },
+                  after: {
+                    collectingEntityId: entity.id,
+                    series: row.series,
+                    financialYear: row.financialYear,
+                    prefix,
+                  },
                 });
                 return { status: 201, body: toSeriesDto(row, settings.settings.financialYearStartMonth) };
               },

@@ -7303,7 +7303,7 @@
             "type": "integer",
             "minimum": 2000,
             "maximum": 2999,
-            "description": "Start year of the financial year to open: the year after the latest one of this series."
+            "description": "Start year of the financial year to open: the current or the next property-local one, when it is not open yet."
           }
         },
         "required": [
@@ -25558,8 +25558,8 @@
         "tags": [
           "billing"
         ],
-        "summary": "Open the next financial year of a number series before its first use",
-        "description": "OQ-84. Tenant administrator and accountant. The series takes the prefix of the latest year, starts at number 1 and is unused. Idempotent (ADR-0007).\n\nRequirements: OQ-84, ADM-04, OQ-68, OQ-73",
+        "summary": "Open the current or next financial year of a number series before its first use",
+        "description": "OQ-84 / OQ-68. Tenant administrator and accountant. Only the current or the next property-local financial year, when it is absent (an existing year is 409 CONFLICT) and the collecting entity is in force in it (otherwise 409 INVALID_STATE). The series takes the prefix of the latest year, starts at number 1 and is unused. Idempotent (ADR-0007).\n\nRequirements: OQ-84, ADM-04, OQ-68, OQ-73",
         "security": [
           {
             "bearerAuth": []
@@ -25615,7 +25615,7 @@
         },
         "responses": {
           "201": {
-            "description": "Open the next financial year of a number series before its first use",
+            "description": "Open the current or next financial year of a number series before its first use",
             "content": {
               "application/json": {
                 "schema": {

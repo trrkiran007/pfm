@@ -2439,8 +2439,8 @@ export interface paths {
     get: operations['listNumberSeries'];
     put?: never;
     /**
-     * Open the next financial year of a number series before its first use
-     * @description OQ-84. Tenant administrator and accountant. The series takes the prefix of the latest year, starts at number 1 and is unused. Idempotent (ADR-0007).
+     * Open the current or next financial year of a number series before its first use
+     * @description OQ-84 / OQ-68. Tenant administrator and accountant. Only the current or the next property-local financial year, when it is absent (an existing year is 409 CONFLICT) and the collecting entity is in force in it (otherwise 409 INVALID_STATE). The series takes the prefix of the latest year, starts at number 1 and is unused. Idempotent (ADR-0007).
      *
      *     Requirements: OQ-84, ADM-04, OQ-68, OQ-73
      */
@@ -4812,7 +4812,7 @@ export interface components {
       collectingEntityId: string;
       /** @enum {string} */
       series: 'invoice' | 'opening';
-      /** @description Start year of the financial year to open: the year after the latest one of this series. */
+      /** @description Start year of the financial year to open: the current or the next property-local one, when it is not open yet. */
       financialYear: number;
     };
     PatchNumberSeries: {
@@ -17664,7 +17664,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Open the next financial year of a number series before its first use */
+      /** @description Open the current or next financial year of a number series before its first use */
       201: {
         headers: {
           [name: string]: unknown;
