@@ -106,6 +106,12 @@ Two sets deliberately do not gain `checked_in`:
   (OQ-57, accepted 2026-11-22).
 - Bookings cancelled by a maintenance closure: `checked_in` → `cancelled` is not a legal transition.
 
+## Addendum OQ-67 (2026-11-22): posting gate precedes account locks
+
+The lock order gains a first step: the property's `property_billing` row (`FOR SHARE` for posting and
+cancellation, `FOR UPDATE` for a collecting-entity change), then accounts ascending id, then
+invoices, then `number_series` last. See ADR-0015.
+
 ## Related requirements
 
 BR-MNY-01 to 06, BR-BIL-01, BR-BIL-03, BR-BIL-05, BR-PAY-02, BR-PAY-04, BR-PAY-08, BR-BKG-01,

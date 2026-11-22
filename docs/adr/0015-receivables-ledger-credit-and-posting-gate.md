@@ -1,0 +1,85 @@
+# ADR-0015: Receivables ledger, advance credit and posting gate
+
+- Status: Accepted
+- Date: 2026-11-22
+- Origin: owner rulings on OQ-62, OQ-66, OQ-67, OQ-69, OQ-71, OQ-72 and OQ-78 (I4 plan)
+
+## Context
+
+ADR-0007 fixes ledger-first posting, lock order and gapless numbering. Planning I4 found gaps it does
+not answer: BR-MNY-04 has no term for advance credit, credit can exist without a payment (opening
+advances), auto-applied credit would make an invoice uncancellable (BR-BIL-08), a collecting-entity
+change can race postings (OQ-04), two properties with one GSTIN would issue the same number (OQ-01),
+and an immutable bill-to name conflicts with erasure (OQ-16).
+
+## Decision
+
+Balances (OQ-71)
+
+- `billable_account.balance` is unpaid dues: opening-due invoices (the opening-balance term, counted
+  once), plus other posted invoices, less allocations. Applied credit is an allocation.
+- `billable_account.advance_balance` is unapplied credit. The two are never netted.
+- Every `ledger_entry` carries `balance_delta`, `advance_delta`, `balance_after`, `advance_after` and
+  a per-account sequence. Both caches equal the recomputation from the ledger.
+
+Credit (OQ-62, OQ-71)
+
+- `advance_credit` is an immutable lot: account, credit date, original amount, origin. An opening
+  advance is one origin; payments add theirs in I5.
+- `credit_application` is append-only. A reversal is a new row referring to the application it
+  reverses. A lot's remainder is original amount minus net applications and is never negative.
+- Posting applies lots oldest first (credit date, then id) and never beyond the invoice total.
+- An application counts as an allocation for BR-BIL-08. An explicit reversal (reason,
+  `invoice:delete`, audited, new ledger entry) returns the amount to its original lot; the invoice can
+  then be cancelled (ADR-0011 addendum B).
+
+Posting gate and lock order (OQ-67)
+
+- `property_billing` has one row per property, the posting gate. Posting and cancellation take it
+  `FOR SHARE`; an entity change takes it `FOR UPDATE`.
+- Order: gate, then `billable_account` rows ascending id, then invoices ascending id, then
+  `number_series` last. Credit lots are protected by their account's lock.
+- An entity change takes effect the next property-local day. While one is pending, posting returns
+  409 `ENTITY_CHANGE_PENDING`. The guard (no open invoice, advance or unfinished run) is checked under
+  the gate lock.
+
+Numbering (OQ-01, OQ-69)
+
+- A series is keyed by property, collecting entity, series and financial year.
+- The prefix is also unique per tax registration, series and financial year within the tenant. A
+  formatted number has at most 16 characters from letters, digits, hyphen and slash.
+- The tenant-wide check is enforced by a database unique index, so property-scoped RLS cannot hide a
+  clash from it.
+
+Recurring invoices (OQ-03, OQ-66, OQ-72)
+
+- Unique per account, plan and period, and no overlapping period per account, among non-cancelled
+  recurring invoices.
+- A run fixes its issue date and input snapshot when posting starts; a resume uses both unchanged.
+
+Documents and personal data (OQ-78)
+
+- The bill-to name is stored on the invoice encrypted with the ADR-0014 subject key, outside the
+  fields covered by substance comparison. Erasure destroys the key and the rendered PDFs, never the
+  row. Ledger rows and events hold ids only.
+
+## Consequences
+
+- Positive: both balances are provable from one append-only table; a wrong invoice that absorbed
+  credit can be corrected without editing anything; an entity change cannot race a posting.
+- Negative: two tables beyond the BRD data model; one more lock on every posting; billing pauses for
+  up to a day during an entity change.
+- The GST defaults await accountant confirmation (launch gate LG-05).
+
+## Alternatives considered
+
+- One signed balance netting advances: rejected; hides dues and breaks oldest-first application.
+- A synthetic payment for an opening advance: rejected; it would require a receipt (BR-PAY-08).
+- Automatic credit reversal on cancel: rejected; BR-BIL-08 requires the reversal to be explicit.
+- Re-checking the entity guard only on the effective date: rejected; the change would silently not
+  happen.
+
+## Related requirements
+
+BR-MNY-03, BR-MNY-04, BR-MNY-05, BR-BIL-01, BR-BIL-03, BR-BIL-05, BR-BIL-08, BR-RWA-01, BR-RWA-02,
+BIL-10, BIL-11, BIL-12, ADM-04, RWA-01, NFR-02, NFR-10; ADR-0002, 0007, 0008, 0011, 0014.

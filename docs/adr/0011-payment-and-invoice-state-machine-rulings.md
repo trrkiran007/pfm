@@ -99,3 +99,10 @@ The follow-ups listed above were accepted with their proposed defaults:
 - OQ-07: `pending_confirmation` → `rejected` (terminal, reason required, no number consumed); a
   payment needing both a cash-limit and a back-dating approval needs each; `cleared` → `reversed`
   is allowed under PAY-07 approval.
+
+## Addendum B (2026-11-22, owner ruling R-V, OQ-62)
+
+- An advance-credit application counts as an allocation (BR-BIL-08).
+- An explicit, audited reversal of a credit application is a cause of `paid` → `partially_paid` |
+  `posted` and `partially_paid` → `posted`, alongside payment reversal and cheque bounce. No new state
+  or transition is added.
