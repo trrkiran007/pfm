@@ -103,13 +103,22 @@ const toFacts = (row: CollectingEntityRow, used: Set<string>): CollectingEntityF
   used: used.has(row.id),
 });
 
-/** Stable audit and event fields. Bank details are never in an audit entry or an event (ADR-0014, RWA-01). */
+/** The audit fields kept in clear. Bank details travel only as protected fields, see `protectedBank` (ADR-0014). */
 const auditFields = (row: CollectingEntityRow) => ({
   legalName: row.legalName,
   taxRegistration: row.taxRegistration,
   effectiveFrom: row.effectiveFrom,
   effectiveTo: row.effectiveTo,
 });
+
+/**
+ * ADR-0014 / RWA-01: bank details in audit before/after are one protected field, encrypted in the side-car under the
+ * entity as subject. The value is the masked view: audit readers are shown protected values, and OQ-85 shows no reader
+ * a full account number.
+ */
+const BANK_AUDIT_FIELD = 'bankDetails';
+const protectedBank = (bank: BankDetails) => ({ [BANK_AUDIT_FIELD]: maskBankDetails(bank) });
+const protectedUnder = (entityId: string) => ({ subjectId: entityId, fields: [BANK_AUDIT_FIELD] });
 
 /** RWA-01 / OQ-67 / OQ-73: the collecting entity of a property (create, edit while unused, cancel a change, read). */
 export class CollectingEntityService {
@@ -325,6 +334,7 @@ export class CollectingEntityService {
             await tx.series.setTaxRegistrationForEntity(id, taxRegistration);
           }
           if (!(await tx.entities.update(next, expectedVersion))) abort(versionConflict());
+          const bankBefore = await this.d.bank.open(row.sealed, id);
           await tx.audit.record({
             ...auditBy(actor, meta),
             action: 'receivables.collecting_entity.updated',
@@ -332,12 +342,12 @@ export class CollectingEntityService {
             entityId: id,
             tenantId: e.value.tenantId,
             propertyId,
-            before: auditFields(row),
-            after: { ...auditFields(next), bankDetailsChanged: bank !== undefined },
+            before: { ...auditFields(row), ...(bank && protectedBank(bankBefore)) },
+            after: { ...auditFields(next), ...(bank && protectedBank(bank)), bankDetailsChanged: bank !== undefined },
+            pii: bank ? protectedUnder(id) : null,
           });
           await this.event(tx, e.value.tenantId, propertyId, id, 'updated', next);
-          const bankNow = await this.d.bank.open(sealed, id);
-          return ok(toEntityDto(next, bankNow, used.has(id), today));
+          return ok(toEntityDto(next, bank ?? bankBefore, used.has(id), today));
         }),
       ),
     );
@@ -534,7 +544,8 @@ export class CollectingEntityService {
       entityId: id,
       tenantId: e.tenantId,
       propertyId,
-      after: { ...auditFields(row), change, bankDetailsSet: true },
+      after: { ...auditFields(row), ...protectedBank(input.bank), change, bankDetailsSet: true },
+      pii: protectedUnder(id),
     });
     await this.event(tx, e.tenantId, propertyId, id, change, row);
     const { bank: _masked, ...dto } = toEntityDto(row, input.bank, false, today);
