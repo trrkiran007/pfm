@@ -60,7 +60,9 @@ const UNIQUE_CONFLICTS: Readonly<Record<string, { field: string; message: string
   },
 };
 
-/** Database answers a use case reports as domain answers instead of 500s (ADR-0007). Anything else rethrows. */
+const SQLSTATE_RE = /^[0-9A-Z]{5}$/;
+
+/** Database answers a use case reports as domain answers instead of 500s (ADR-0007). Anything else rethrows, redacted. */
 function mapSqlError(e: unknown): never {
   const top = e as { code?: string; constraint?: string; message?: string; cause?: unknown };
   const cause = (top.cause ?? {}) as { code?: string; constraint?: string };
@@ -83,6 +85,12 @@ function mapSqlError(e: unknown): never {
   }
   if (code === '40001' || code === '40P01')
     abort(appError(AppErrorCodes.CONFLICT, 'A concurrent change collided with this one; reload and retry'));
+  // RWA-01 / CLAUDE.md section 10: the driver's error holds the parameters and the failing row, and the API logs what
+  // it catches. Only the SQLSTATE and the constraint go on.
+  if ('query' in top || (typeof code === 'string' && SQLSTATE_RE.test(code)))
+    throw new Error(
+      `receivables storage failure (${code ?? 'no SQLSTATE'}${constraint ? `, constraint ${constraint}` : ''})`,
+    );
   throw e;
 }
 
