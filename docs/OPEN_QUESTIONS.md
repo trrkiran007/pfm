@@ -10,7 +10,7 @@ Working rules:
 
 Status values: Open, Proposed (default awaiting owner), Accepted, Answered, Resolved, Launch gate.
 
-Last updated: 2026-11-22 (OQ-81 to OQ-86 accepted)
+Last updated: 2026-11-22 (OQ-81 to OQ-87 accepted)
 
 ## 1. BRD questions (section 14)
 
@@ -81,6 +81,7 @@ Last updated: 2026-11-22 (OQ-81 to OQ-86 accepted)
 | R-X | OQ-69 and OQ-70 accountant review is launch gate LG-05 and does not block I4 | this file |
 | R-Y | The BRD PDFs v0.0.1 and v0.0.2 are untracked going forward; history is not rewritten | `.gitignore`, `docs/brd/README.md` |
 | R-Z | OQ-81 to OQ-86 (found in the I4 slice 1 review) accepted with the recommended defaults; the OQ-82 number format is included under LG-05 | this file, ADR-0015 addendum A, `docs/iterations/I4.md` |
+| R-AA | OQ-87: the API-08 gap on reads released up to `v0.1.0-i3` is closed in I8 hardening | this file |
 
 ### Launch gates (must be closed before production launch, never block the build)
 
@@ -181,6 +182,7 @@ Last updated: 2026-11-22 (OQ-81 to OQ-86 accepted)
 | OQ-84 | ADM-04, OQ-68 | A new financial year's series only came to exist inside its first posting, so it could never be set before first use as OQ-68 requires | `POST /properties/{propertyId}/number-series` opens the next financial year's series (tenant admin and accountant, Idempotency-Key). If not opened, the first posting creates it with the same prefix, starting at 1 | I4 | Accepted |
 | OQ-85 | RWA-01, OQ-73 | RWA-01 does not say which bank fields are masked | The account number is masked to its last four digits. Readers of billing setup see holder name, IFSC and bank name. All bank fields stay encrypted at rest, stored idempotent responses included | I4 | Accepted |
 | OQ-86 | RWA-01, OQ-67, OQ-73 | A repeated create call silently schedules a change of collecting entity, and with it of the bank account | A change must name the replaced entity's id and version (`replacesEntityId`). Without them a create is 409 once an entity exists | I4 | Accepted |
+| OQ-87 | API-08, CLAUDE.md section 8 | 39 of the 50 GET operations released in `v0.1.0-i3` do not declare `fields`, which API-08 requires on every read | Close it in I8 hardening as an additive, non-breaking change, with a contract test over every GET in the OpenAPI document. New reads from I4 onward comply when built | I8 | Accepted |
 | OQ-22 | Section 13 repository layout | The BRD layout has no home for application and infrastructure layers shared by `apps/api` and `apps/worker` | `packages/application/<context>` and `packages/infrastructure/<context>` (ADR-0001, ADR-0003) | I0 | Accepted |
 
 ## 4. Staging deployment gate (formerly pre-I0 gate; Akamai Cloud, Mumbai)
