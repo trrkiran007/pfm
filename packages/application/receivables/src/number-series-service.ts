@@ -12,7 +12,7 @@ import {
 import { changeSeries, normalizePrefix, validateNextNumber, type SeriesKind } from '@propsquare/domain-receivables';
 import { domainError, err, ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, invalidState, versionConflict } from './access';
-import { toSeriesDto, type NumberSeriesDto } from './dto';
+import { startMonthOf, toSeriesDto, type NumberSeriesDto } from './dto';
 import type { NumberSeriesRow, R, ReceivablesDeps } from './ports';
 
 export interface OpenSeriesInput {
@@ -39,7 +39,7 @@ export class NumberSeriesService {
     const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, { type: 'number_series' });
     if (!e.ok) return e;
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
-      const startMonth = (await tx.settings.get())?.settings.financialYearStartMonth ?? DEFAULT_START_MONTH;
+      const startMonth = startMonthOf(await tx.settings.get());
       return ok((await tx.series.listForProperty()).map((r) => toSeriesDto(r, startMonth)));
     });
   }
@@ -208,15 +208,12 @@ export class NumberSeriesService {
             before: { prefix: row.prefix, nextNumber: row.nextNumber },
             after: { prefix: next.prefix, nextNumber: next.nextNumber },
           });
-          return ok(toSeriesDto(next, settings?.settings.financialYearStartMonth ?? DEFAULT_START_MONTH));
+          return ok(toSeriesDto(next, startMonthOf(settings)));
         }),
       ),
     );
   }
 }
-
-/** Until the property has a settings row, the BRD default April start applies (OQ-68). */
-const DEFAULT_START_MONTH = 4;
 
 function validatePatch(patch: NumberSeriesPatch): Result<{ prefix?: string; nextNumber?: number }, DomainError> {
   const out: { prefix?: string; nextNumber?: number } = {};

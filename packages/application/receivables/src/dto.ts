@@ -94,6 +94,10 @@ export interface BillingSettingsDto extends BillingSettings {
 
 export const DEFAULT_SETTINGS_DTO = (): BillingSettingsDto => ({ ...DEFAULT_BILLING_SETTINGS, version: 1 });
 
+/** The property's start month: the stored one, or the stored default until the property has a row (OQ-68). */
+export const startMonthOf = (stored: { readonly settings: BillingSettings } | null): number =>
+  (stored?.settings ?? DEFAULT_BILLING_SETTINGS).financialYearStartMonth;
+
 /** Start year of the financial year of `date` for a property start month (BR-MNY-05). */
 export const startYearOn = (date: LocalDate, startMonth: number): number =>
   seriesStartYear(financialYearOf(date, startMonth));

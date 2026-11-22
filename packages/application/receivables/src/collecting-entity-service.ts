@@ -43,7 +43,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, invalidState, requireTenantAdmin, versionConflict, type Entered } from './access';
 import { COLLECTING_ENTITY_CHANGED, type CollectingEntityChange, type CollectingEntityChangedPayload } from './events';
-import { toEntityDto, type CollectingEntityDto } from './dto';
+import { startMonthOf, toEntityDto, type CollectingEntityDto } from './dto';
 import type { CollectingEntityRow, NumberSeriesRow, R, ReceivablesDeps, ReceivablesTx } from './ports';
 
 export interface BankDetailsInput {
@@ -262,7 +262,7 @@ export class CollectingEntityService {
     const planned = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const settings = await tx.settings.get();
       const rows = await tx.entities.listForProperty();
-      return { startMonth: settings?.settings.financialYearStartMonth ?? DEFAULT_START_MONTH, rows };
+      return { startMonth: startMonthOf(settings), rows };
     });
     const today = localDateInZone(this.d.clock.now(), e.timezone);
     const live = planned.rows.filter((r) => r.cancelledAt === null);
@@ -613,9 +613,6 @@ interface ChosenPrefixes {
 interface SeriesWrite {
   kind: SeriesKind | null;
 }
-
-/** BRD-free default until the property's setting is read: the start month of the property (BIL-04, OQ-68). */
-const DEFAULT_START_MONTH = 4;
 
 /** OQ-69 / OQ-83: a clash on a prefix that the service chose itself is re-chosen; a clash on a prefix the user typed is 409. */
 function isDefaultClash(error: DomainError, prefixes: ChosenPrefixes, writing: SeriesWrite): boolean {
