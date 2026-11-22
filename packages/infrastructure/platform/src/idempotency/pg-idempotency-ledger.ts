@@ -54,8 +54,10 @@ export class PgIdempotencyLedger implements IdempotencyLedger {
     );
     if (inserted.rowCount === 1) return { kind: 'proceed' };
 
+    // m1: the row is locked while it is read and, on takeover, rewritten. Two racing reuses of an expired key therefore
+    // serialise: the second waits for the first to commit and then sees its response (ADR-0007).
     const { rows } = await this.client.query<ClaimRow>(
-      `SELECT request_hash, status_code, response, created_at FROM ${this.table} WHERE tenant_id = $1 AND key = $2`,
+      `SELECT request_hash, status_code, response, created_at FROM ${this.table} WHERE tenant_id = $1 AND key = $2 FOR UPDATE`,
       [claim.tenantId, storedKey],
     );
     const row = rows[0];

@@ -1,6 +1,7 @@
 import { FixedClock } from '@propsquare/shared-kernel';
 import { idempotentWrite, UseCaseAbort, type IdempotencyClaim } from '@propsquare/application-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { PoolClient } from '../src/db/pool';
 import { PgIdempotencyLedger } from '../src/idempotency/pg-idempotency-ledger';
 import { withTenantTransaction, type Pool } from '../src';
 import { createFixtureContext, FIXTURE_SCHEMA, startPostgres, uuidN, type TestDb } from './support/postgres';
@@ -179,4 +180,57 @@ describe('m2 expired idempotency keys are purged in batches on a simulated clock
     });
     expect(remaining).toEqual([expect.stringContaining('purge-live-0001')]);
   });
+});
+
+describe('m1 expired-key takeover is serialised by the claim row', () => {
+  it('ADR-0007 @concurrency (m1): Given an expired key reused by two transactions, When the early one has read the expired row before the late one takes it over, Then exactly one effect runs', async () => {
+    const key = 'expired-takeover-race-0001';
+    await writeWidget(claimOf({ key, body: { name: 'kappa' }, now: T0 }), 'kappa-old', RETENTION_MS);
+    const reuse = claimOf({ key, body: { name: 'kappa' }, now: new Date(T0.getTime() + RETENTION_MS + 60_000) });
+    const proceeded: string[] = [];
+    const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+    let markEarlyRead!: () => void;
+    const earlyRead = new Promise<void>((resolve) => (markEarlyRead = resolve));
+    let markLateReturned!: () => void;
+    const lateReturned = new Promise<void>((resolve) => (markLateReturned = resolve));
+
+    // The early claim pauses right after it has read the (expired) row, until the late claim has returned or 400 ms
+    // have passed. A correct ledger makes the late claim wait for the early transaction, so the pause then times out.
+    const early = withTenantTransaction(appPool, { tenantId: TENANT_A, propertyId: PROPERTY }, async ({ client }) => {
+      const paused = {
+        query: async (sql: string, params?: unknown[]) => {
+          const result = await client.query(sql, params as never);
+          if (/SELECT request_hash/.test(sql)) {
+            markEarlyRead();
+            await Promise.race([lateReturned, sleep(400)]);
+          }
+          return result;
+        },
+      } as unknown as PoolClient;
+      const ledger = new PgIdempotencyLedger(paused, { schema: FIXTURE_SCHEMA, retentionMs: RETENTION_MS });
+      const decision = await ledger.claim(reuse);
+      if (decision.kind === 'proceed') {
+        proceeded.push('early');
+        await ledger.complete(reuse, { status: 201, body: { id: 'w-kappa' } });
+      }
+      return decision.kind;
+    });
+
+    await earlyRead;
+    const late = withTenantTransaction(appPool, { tenantId: TENANT_A, propertyId: PROPERTY }, async ({ client }) => {
+      const ledger = new PgIdempotencyLedger(client, { schema: FIXTURE_SCHEMA, retentionMs: RETENTION_MS });
+      const decision = await ledger.claim(reuse);
+      markLateReturned();
+      if (decision.kind === 'proceed') {
+        proceeded.push('late');
+        await ledger.complete(reuse, { status: 201, body: { id: 'w-kappa' } });
+      }
+      return decision.kind;
+    });
+
+    const [earlyKind, lateKind] = await Promise.all([early, late]);
+    expect(proceeded).toHaveLength(1);
+    expect([earlyKind, lateKind].sort()).toEqual(['proceed', 'replay']);
+  }, 60_000);
 });
