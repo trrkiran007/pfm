@@ -70,7 +70,7 @@ async function main(): Promise<void> {
   });
   const kek = auditKek(env.AUDIT_KEK, env.NODE_ENV);
   // BKG-10 / BKG-04: a job slot must not be shorter than the tick that enqueues it, or a slot would be skipped.
-  if (Math.min(env.BOOKINGS_REMINDER_INTERVAL_MS, env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS) < env.SCHEDULER_TICK_MS)
+  if (Math.min(env.BOOKINGS_REMINDER_INTERVAL_MS, env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS, env.IDEMPOTENCY_PURGE_INTERVAL_MS) < env.SCHEDULER_TICK_MS)
     throw new Error('BOOKINGS_*_INTERVAL_MS must not be shorter than SCHEDULER_TICK_MS');
   const dispatcher = buildDispatcher({
     pool: appPool,
@@ -124,6 +124,8 @@ async function main(): Promise<void> {
       reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
       holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
       batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+      idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
+      idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
     }),
     tickMs: env.SCHEDULER_TICK_MS,
     onTickError: (error) =>

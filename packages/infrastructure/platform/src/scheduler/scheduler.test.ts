@@ -137,3 +137,60 @@ describe('ADR-0006 cross-tenant scheduler jobs only enumerate and fan out', () =
     expect(jobs.size).toBe(2);
   });
 });
+
+describe('m17 a tenant job drains a backlog with one transaction per batch, up to a safety cap', () => {
+  const directory: TenantDirectory = { activeTenantIds: async () => [] };
+  const slot = T0.toISOString();
+
+  /** Records the tenant of every transaction the processor opens for the job. */
+  function transactions() {
+    const opened: string[] = [];
+    const withTenant = async <T>(tenantId: string, fn: (tx: Tx) => Promise<T>): Promise<T> => {
+      opened.push(tenantId);
+      return fn({ tenantId } as unknown as Tx);
+    };
+    return { opened, withTenant };
+  }
+
+  it('m17: Given a backlog of three full batches, When processed, Then the job opens one transaction per batch and stops when a batch is not full', async () => {
+    const { queue } = memoryQueue();
+    let batch = 0;
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant',
+      name: 'bookings.backlog-test',
+      everyMs: 60_000,
+      run: async () => {
+        batch += 1;
+        return batch < 3;
+      },
+    };
+    const tx = transactions();
+    await processScheduledJob(
+      { name: def.name, slot, tenantId: 't-b' },
+      { definitions: [def], clock: new FixedClock(T0), queue, directory, withTenant: tx.withTenant },
+    );
+    expect(tx.opened).toEqual(['t-b', 't-b', 't-b']);
+  });
+
+  it('m17: Given a backlog that never ends, When processed, Then the safety cap bounds the transactions of one slot', async () => {
+    const { queue } = memoryQueue();
+    const def: ScheduledJobDefinition = { kind: 'tenant', name: 'bookings.capped-test', everyMs: 60_000, maxBatches: 4, run: async () => true };
+    const tx = transactions();
+    await processScheduledJob(
+      { name: def.name, slot, tenantId: 't-b' },
+      { definitions: [def], clock: new FixedClock(T0), queue, directory, withTenant: tx.withTenant },
+    );
+    expect(tx.opened).toHaveLength(4);
+  });
+
+  it('m17: Given no more work after the first batch, Then a single transaction runs', async () => {
+    const { queue } = memoryQueue();
+    const def: ScheduledJobDefinition = { kind: 'tenant', name: 'bookings.single-test', everyMs: 60_000, run: async () => undefined };
+    const tx = transactions();
+    await processScheduledJob(
+      { name: def.name, slot, tenantId: 't-b' },
+      { definitions: [def], clock: new FixedClock(T0), queue, directory, withTenant: tx.withTenant },
+    );
+    expect(tx.opened).toEqual(['t-b']);
+  });
+});

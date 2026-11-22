@@ -1,8 +1,7 @@
 import { expireStaleHold, reminderDisposition, type Booking } from '@propsquare/domain-bookings';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingEvents } from './events';
-import { holdExpiryAudit } from './hold-expiry';
-import { lifecyclePayload } from './lifecycle-service';
+import { recordHoldExpiry } from './hold-expiry';
 import type { BookingJobsUnitOfWork } from './ports';
 
 export interface BookingJobsDeps {
@@ -30,7 +29,16 @@ export interface ReminderDispatchOutcome {
 export class BookingScheduledJobs {
   constructor(private readonly d: BookingJobsDeps) {}
 
+  /** One reminder batch in the caller's transaction (see dispatchReminderBatch). */
   async dispatchReminders(tenantId: string): Promise<ReminderDispatchOutcome> {
+    return (await this.dispatchReminderBatch(tenantId)).outcome;
+  }
+
+  /**
+   * One reminder batch. `more` is true when the batch was full and made progress, so the caller may run another batch
+   * in a new transaction (m17). A batch that makes no progress never asks for more.
+   */
+  async dispatchReminderBatch(tenantId: string): Promise<BatchResult<ReminderDispatchOutcome>> {
     const now = this.d.clock.now();
     return this.d.uow.run(tenantId, async (tx) => {
       const due = await tx.reminders.claimDue(now, this.d.batchSize);
@@ -60,11 +68,17 @@ export class BookingScheduledJobs {
           voided += 1;
         }
       }
-      return { sent, voided };
+      const progress = sent + voided;
+      return { outcome: { sent, voided }, more: due.length === this.d.batchSize && progress > 0 };
     });
   }
 
   async sweepStaleHolds(tenantId: string): Promise<{ readonly expired: number }> {
+    return (await this.sweepStaleHoldBatch(tenantId)).outcome;
+  }
+
+  /** One stale-hold batch; `more` follows the rule of dispatchReminderBatch (m17). */
+  async sweepStaleHoldBatch(tenantId: string): Promise<BatchResult<{ readonly expired: number }>> {
     const now = this.d.clock.now();
     return this.d.uow.run(tenantId, async (tx) => {
       const lapsed = await tx.holds.claimLapsed(now, this.d.batchSize);
@@ -74,17 +88,16 @@ export class BookingScheduledJobs {
         if (!moved.ok) continue;
         const next = moved.value;
         if (!(await tx.holds.update(next, b.version, now))) continue;
-        await tx.audit.record(holdExpiryAudit(this.d.ids, next));
-        await tx.outbox.append({
-          type: BookingEvents.expired,
-          tenantId: next.tenantId,
-          propertyId: next.propertyId,
-          aggregateId: next.id,
-          payload: lifecyclePayload(next),
-        });
+        await recordHoldExpiry(tx, this.d.ids, next);
         expired += 1;
       }
-      return { expired };
+      return { outcome: { expired }, more: lapsed.length === this.d.batchSize && expired > 0 };
     });
   }
+}
+
+/** A batch result: the outcome, and whether another batch in a new transaction may find due work (m17). */
+export interface BatchResult<T> {
+  readonly outcome: T;
+  readonly more: boolean;
 }

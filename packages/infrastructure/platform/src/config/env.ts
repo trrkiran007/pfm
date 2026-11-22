@@ -87,6 +87,8 @@ export const EnvSchema = z.object({
   BOOKINGS_HOLD_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
   /** Rows per claim of the bookings scheduled jobs, so one tick never holds a long transaction (NFR-02). */
   BOOKINGS_JOB_BATCH_SIZE: z.coerce.number().int().min(1).max(1_000).default(100),
+  /** m2: how often each replica's scheduler purges expired bookings idempotency keys, per tenant. */
+  IDEMPOTENCY_PURGE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(3_600_000),
 });
 export type Env = z.infer<typeof EnvSchema>;
 

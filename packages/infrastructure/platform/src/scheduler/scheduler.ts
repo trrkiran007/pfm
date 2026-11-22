@@ -26,13 +26,20 @@ export interface SystemJobDefinition {
   readonly run: (ctx: ScheduleContext) => Promise<void>;
 }
 
+/** Safety cap on transactions of one tenant job in one slot (m17). The rest of a backlog waits for the next slot. */
+export const DEFAULT_MAX_BATCHES = 20;
+
 export interface TenantJobDefinition {
   readonly kind: 'tenant';
   readonly name: string;
   readonly everyMs: number;
   readonly attempts?: number;
-  /** Runs once per active tenant per slot, inside that tenant's RLS transaction. */
-  readonly run: (ctx: ScheduleContext & { readonly tenantId: string; readonly tx: Tx }) => Promise<void>;
+  /**
+   * Runs one batch inside that tenant's RLS transaction. Returning `true` means more due work may remain: the processor
+   * then runs the next batch in a new transaction (m17), up to `maxBatches` transactions per slot.
+   */
+  readonly run: (ctx: ScheduleContext & { readonly tenantId: string; readonly tx: Tx }) => Promise<boolean | void>;
+  readonly maxBatches?: number;
 }
 
 export type ScheduledJobDefinition = SystemJobDefinition | TenantJobDefinition;
@@ -154,7 +161,12 @@ export async function processScheduledJob(job: ScheduledJobRef, deps: ProcessorD
     return;
   }
   const tenantId = job.tenantId;
-  await deps.withTenant(tenantId, (tx) => def.run({ ...ctx, tenantId, tx }));
+  const cap = def.maxBatches ?? DEFAULT_MAX_BATCHES;
+  // m17: one transaction per batch, so a long backlog never holds one transaction open for the whole slot.
+  for (let batches = 1; ; batches++) {
+    const more = await deps.withTenant(tenantId, (tx) => def.run({ ...ctx, tenantId, tx }));
+    if (more !== true || batches >= cap) return;
+  }
 }
 
 export interface SchedulerRuntime {

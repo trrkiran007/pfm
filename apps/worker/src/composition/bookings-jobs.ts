@@ -3,11 +3,12 @@
 // inside that tenant's RLS transaction.
 import { BookingScheduledJobs } from '@propsquare/application-bookings';
 import { TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
-import { UuidV7Generator, type ScheduledJobDefinition, type Tx } from '@propsquare/platform';
+import { purgeExpiredIdempotencyKeys, UuidV7Generator, type ScheduledJobDefinition, type Tx } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 
 export const REMINDER_DISPATCH_JOB = 'bookings.reminder-dispatch';
 export const STALE_HOLD_SWEEP_JOB = 'bookings.stale-hold-sweep';
+export const IDEMPOTENCY_PURGE_JOB = 'bookings.idempotency-purge';
 
 export interface BookingJobsWorkerConfig {
   /** Audit key-encryption key (ADR-0014); the bookings audit rows are written like the API's. */
@@ -18,9 +19,13 @@ export interface BookingJobsWorkerConfig {
   readonly holdSweepEveryMs: number;
   /** Rows per claim (env BOOKINGS_JOB_BATCH_SIZE). */
   readonly batchSize: number;
+  /** How long an Idempotency-Key stays claimed (env IDEMPOTENCY_RETENTION_HOURS, ADR-0007). */
+  readonly idempotencyRetentionMs: number;
+  /** How often the idempotency purge runs per tenant (env IDEMPOTENCY_PURGE_INTERVAL_MS). */
+  readonly idempotencyPurgeEveryMs: number;
 }
 
-/** The worker's bookings scheduled jobs: reminder dispatch (BKG-10) and the stale-hold sweep (BKG-04). */
+/** The worker's bookings scheduled jobs: reminder dispatch (BKG-10), the stale-hold sweep (BKG-04) and the idempotency purge (m2). */
 export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJobDefinition[] {
   const ids = new UuidV7Generator();
   /** The jobs of one tenant child, on the transaction the scheduler opened for it (ADR-0006). */
@@ -38,16 +43,28 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
       kind: 'tenant',
       name: REMINDER_DISPATCH_JOB,
       everyMs: cfg.reminderEveryMs,
-      run: async ({ tenantId, tx, now }) => {
-        await jobsAt(now, tx).dispatchReminders(tenantId);
-      },
+      // m17: each batch is its own transaction; `more` asks the scheduler for the next one.
+      run: async ({ tenantId, tx, now }) => (await jobsAt(now, tx).dispatchReminderBatch(tenantId)).more,
     },
     {
       kind: 'tenant',
       name: STALE_HOLD_SWEEP_JOB,
       everyMs: cfg.holdSweepEveryMs,
-      run: async ({ tenantId, tx, now }) => {
-        await jobsAt(now, tx).sweepStaleHolds(tenantId);
+      run: async ({ tenantId, tx, now }) => (await jobsAt(now, tx).sweepStaleHoldBatch(tenantId)).more,
+    },
+    {
+      kind: 'tenant',
+      name: IDEMPOTENCY_PURGE_JOB,
+      everyMs: cfg.idempotencyPurgeEveryMs,
+      // m2: expired claims of this tenant's bookings schema, one batch per transaction (m17). The cutoff is the ledger's
+      // expiry rule: a claim is expired once now - created_at >= retention.
+      run: async ({ now, tx }) => {
+        const deleted = await purgeExpiredIdempotencyKeys(tx.client, {
+          schema: 'bookings',
+          cutoff: new Date(now.getTime() - cfg.idempotencyRetentionMs),
+          batchSize: cfg.batchSize,
+        });
+        return deleted === cfg.batchSize;
       },
     },
   ];

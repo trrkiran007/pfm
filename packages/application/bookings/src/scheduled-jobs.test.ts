@@ -229,3 +229,35 @@ describe('BKG-04 stale-hold sweep (simulated clock)', () => {
     expect(store.bookings.get(hold.id)!.status).toBe('held');
   });
 });
+
+describe('m17 a backlog larger than one batch is drained batch by batch', () => {
+  const batched = (store: FakeStore, now: Date, batchSize: number) =>
+    new BookingScheduledJobs({ ...deps(store, now), batchSize } as BookingJobsDeps);
+
+  it('m17: Given five due reminders and a batch of two, When dispatched batch by batch, Then each batch reports whether more may remain', async () => {
+    const store = new FakeStore();
+    const t = nextId();
+    const b = bookingFixture({ id: nextId(), tenantId: t });
+    store.bookings.set(b.id, b);
+    for (let offset = 1; offset <= 5; offset++) reminderFor(store, b, offset);
+    const jobs = batched(store, START, 2);
+    expect(await jobs.dispatchReminderBatch(t)).toEqual({ outcome: { sent: 2, voided: 0 }, more: true });
+    expect(await jobs.dispatchReminderBatch(t)).toEqual({ outcome: { sent: 2, voided: 0 }, more: true });
+    expect(await jobs.dispatchReminderBatch(t)).toEqual({ outcome: { sent: 1, voided: 0 }, more: false });
+    expect(store.outbox.filter((e) => e.type === 'bookings.booking.reminder-due.v1')).toHaveLength(5);
+  });
+
+  it('m17: Given five lapsed holds and a batch of two, When swept batch by batch, Then every hold is expired and the last batch says no more', async () => {
+    const store = new FakeStore();
+    const t = nextId();
+    for (let i = 0; i < 5; i++) {
+      const b = bookingFixture({ id: nextId(), tenantId: t, status: 'held', holdExpiresAt: new Date(START.getTime() - HOUR) });
+      store.bookings.set(b.id, b);
+    }
+    const jobs = batched(store, START, 2);
+    expect(await jobs.sweepStaleHoldBatch(t)).toEqual({ outcome: { expired: 2 }, more: true });
+    expect(await jobs.sweepStaleHoldBatch(t)).toEqual({ outcome: { expired: 2 }, more: true });
+    expect(await jobs.sweepStaleHoldBatch(t)).toEqual({ outcome: { expired: 1 }, more: false });
+    expect([...store.bookings.values()].filter((b) => b.status === 'expired')).toHaveLength(5);
+  });
+});

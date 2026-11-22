@@ -25,7 +25,7 @@ const MIN = 60_000;
 const silentAlerts = { alert: () => undefined };
 const REMINDER_EVENT = BookingEvents.reminderDue;
 const EXPIRED_EVENT = BookingEvents.expired;
-const CONFIG = { kek, reminderEveryMs: MIN, holdSweepEveryMs: MIN, batchSize: 100 };
+const CONFIG = { kek, reminderEveryMs: MIN, holdSweepEveryMs: MIN, batchSize: 100, idempotencyRetentionMs: 24 * HOUR, idempotencyPurgeEveryMs: HOUR };
 
 beforeAll(async () => {
   db = await startWorkerDb();
@@ -180,6 +180,39 @@ describe('BKG-04 stale-hold sweep on a simulated clock (worker scheduler)', () =
       await s.stop();
     }
   }, 120_000);
+});
+
+describe('m2 expired idempotency keys are purged by the bookings job on a simulated clock', () => {
+  /** An idempotency claim of the bookings schema, created at `createdAt` (test setup only). */
+  const claim = (tenant: string, createdAt: Date, key: string) =>
+    db.superPool.query(
+      `INSERT INTO bookings.idempotency_key (tenant_id, key, request_hash, status_code, response, created_at)
+       VALUES ($1, $2, 'hash', 201, '{}'::jsonb, $3)`,
+      [tenant, key, createdAt],
+    );
+  const keysOf = async (tenant: string) =>
+    (await db.superPool.query<{ key: string }>('SELECT key FROM bookings.idempotency_key WHERE tenant_id = $1 ORDER BY key', [tenant])).rows.map((r) => r.key);
+
+  it('m2: Given expired keys of tenant A and B and a live key of A, When the purge runs in batches of two, Then A keeps only its live key and B is untouched', async () => {
+    const now = new Date('2027-01-10T04:30:00Z');
+    const clock = new FixedClock(now);
+    const tenantA = await seedTenant(db);
+    const tenantB = await seedTenant(db);
+    const expired = new Date(now.getTime() - 25 * HOUR);
+    for (let i = 0; i < 5; i++) await claim(tenantA, expired, `a-expired-${i}`);
+    await claim(tenantA, new Date(now.getTime() - HOUR), 'a-live');
+    for (let i = 0; i < 2; i++) await claim(tenantB, expired, `b-expired-${i}`);
+    const deps = {
+      definitions: bookingsScheduledJobs({ ...CONFIG, batchSize: 2 }),
+      clock,
+      queue: { add: async () => undefined } as ScheduleQueue,
+      directory: new SystemTenantDirectory(db.systemPool),
+      withTenant: (t: string, fn: (tx: Tx) => Promise<unknown>) => withTenantTransaction(db.appPool, { tenantId: t }, fn),
+    };
+    await processScheduledJob({ name: 'bookings.idempotency-purge', slot: now.toISOString(), tenantId: tenantA }, deps);
+    expect(await keysOf(tenantA)).toEqual(['a-live']);
+    expect(await keysOf(tenantB)).toEqual(['b-expired-0', 'b-expired-1']);
+  });
 });
 
 describe('@isolation NFR-08 worker scheduled jobs', () => {

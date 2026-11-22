@@ -16,6 +16,7 @@ export * from './alerts';
 export * from './rate-limit';
 export * from './idempotency/fingerprint';
 export * from './idempotency/pg-idempotency-ledger';
+export * from './idempotency/purge';
 export * from './notifications/fake-notification-port';
 export * from './scheduler/scheduler';
 export * from './scheduler/bullmq-scheduler';
