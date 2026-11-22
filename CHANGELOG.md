@@ -2,6 +2,16 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## Unreleased — I4 Billing
+
+### Changed
+- Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
+
+### Added
+- CI compatibility gate: the oasdiff check runs on pushes to main as well as on pull requests, against the previous release tag, and fails closed (OQ-80, API-03).
+- Staff list of the bookings a blackout affects: `GET /api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}/affected-bookings`, staff with `booking:read` only, cursor paged, read only (nothing is cancelled and no event is written). It returns slot-blocking bookings (held and not lapsed, pending approval, confirmed, checked in) whose own time overlaps the blackout, buffers excluded (OQ-53, OQ-49, AMN-03, BKG-09). Other tenants, properties and amenities get an audited 404 (NFR-08).
+- Amenity page: each non-closure blackout opens its affected-bookings list (day, time in the property timezone, status, link to the booking), with loading, empty and error states and a load-more control; a blackout just added opens its list (OQ-53, AMN-03).
+
 ## v0.1.0-i3 — I3 Amenities & Free Bookings (2026-11-22)
 
 ### Added
