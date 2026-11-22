@@ -64,7 +64,7 @@ describe('OQ-53 affected-bookings contract', () => {
     expect(Object.keys(codes).map(Number).sort()).toEqual([400, 403, 404]);
   });
 
-  it('OQ-53: the generated document has the operation with three path parameters, limit and cursor, and the example', () => {
+  it('OQ-53: the generated document has the operation with three path parameters, limit, cursor, fields, include (API-08) and the example', () => {
     const doc = generateOpenApiDocument('0.0.0-test');
     const item = (doc.paths as Record<string, Record<string, unknown>>)[`/api/v1${PATH}`];
     expect(item).toBeDefined();
@@ -83,7 +83,7 @@ describe('OQ-53 affected-bookings contract', () => {
         .map((p) => p.name)
         .filter((n) => !n.startsWith('x-'));
     expect(named('path')).toEqual(['propertyId', 'amenityId', 'blackoutId']);
-    expect(named('query')).toEqual(['limit', 'cursor']);
+    expect(named('query')).toEqual(['limit', 'cursor', 'fields', 'include']);
     expect(op.parameters.filter((p) => p.in === 'path').every((p) => p.required)).toBe(true);
     expect(Object.keys(op.responses)).toEqual(expect.arrayContaining(['200', '400', '401', '403', '404']));
     expect(op.responses['200']!.content!['application/json'].example).toEqual(route.examples!.response);
