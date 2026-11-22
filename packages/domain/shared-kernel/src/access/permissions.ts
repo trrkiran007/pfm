@@ -25,6 +25,7 @@ export const Resources = [
   'announcement',
   'report',
   'audit',
+  'billing_setup',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
@@ -169,6 +170,15 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     TENANT_ADMIN: 'R',
     PROPERTY_MANAGER: 'R',
     ACCOUNTANT: 'R finance_events_only',
+    FRONT_DESK: '',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  },  // OQ-73 (I4): collecting entity writes are tenant admin only (the receivables use case checks the role);
+  // series and billing settings: tenant admin and accountant; property manager and auditor read.
+  billing_setup: {
+    TENANT_ADMIN: 'CRUD',
+    PROPERTY_MANAGER: 'R',
+    ACCOUNTANT: 'RU',
     FRONT_DESK: '',
     AUDITOR: 'R',
     CONSUMER: '',
