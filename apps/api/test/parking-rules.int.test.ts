@@ -57,8 +57,9 @@ describe('BR-PRK-04 matching order is observable in a draw: accessible, EV, two-
     // 101 needs two spaces, 102 needs one plain space. Five spaces for five entitlements: any order mistake shows.
     await patchSpace(pid, fx.spaces['PT-B101']!, { attributes: { accessible: true, ev: true } });
     await patchSpace(pid, fx.spaces['PT-B102']!, { attributes: { ev: true } });
-    await patchSpace(pid, fx.spaces['PT-B103']!, { attributes: { tandem: true } });
-    await patchSpace(pid, fx.spaces['PT-B104']!, { attributes: { tandem: true } });
+    // M1: a pair is two spaces that share an explicit pair key (not two tandem spaces at one location).
+    await patchSpace(pid, fx.spaces['PT-B103']!, { attributes: { tandem: true, tandemPairKey: 'PAIR-1' } });
+    await patchSpace(pid, fx.spaces['PT-B104']!, { attributes: { tandem: true, tandemPairKey: 'PAIR-1' } });
     await entitle(pid, [
       { scope: 'unit_type', scopeId: fx.flatTypeId, spaces: 1, requiresAccessible: false, requiresEv: false },
       { scope: 'unit', scopeId: fx.flats['T-G01']!, spaces: 1, requiresAccessible: true, requiresEv: false },

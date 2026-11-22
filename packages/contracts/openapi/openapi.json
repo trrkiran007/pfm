@@ -3228,6 +3228,9 @@
           {
             "type": "object",
             "properties": {
+              "occupantsVisible": {
+                "type": "boolean"
+              },
               "occupants": {
                 "type": "array",
                 "items": {
@@ -3264,6 +3267,7 @@
               }
             },
             "required": [
+              "occupantsVisible",
               "occupants",
               "invoices",
               "payments",
@@ -3413,6 +3417,13 @@
           "tandem": {
             "type": "boolean"
           },
+          "tandemPairKey": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "M1: spaces sharing a key form one tandem pair."
+          },
           "servingTowerIds": {
             "type": "array",
             "items": {
@@ -3456,6 +3467,7 @@
           "ev",
           "accessible",
           "tandem",
+          "tandemPairKey",
           "servingTowerIds",
           "status",
           "lockReason",
@@ -3687,6 +3699,14 @@
               },
               "tandem": {
                 "type": "boolean"
+              },
+              "tandemPairKey": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "minLength": 1,
+                "maxLength": 40
               }
             }
           },

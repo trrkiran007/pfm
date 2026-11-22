@@ -29,7 +29,7 @@ export interface PropertyDirectory {
 
 /** ORG-04 module state from the tenancy context; checked after authorisation so attempts stay audited 404s. */
 export interface ModuleReader {
-  isEnabled(tenantId: string, propertyId: string, module: 'structure' | 'parking'): Promise<boolean>;
+  isEnabled(tenantId: string, propertyId: string, module: 'structure' | 'parking' | 'members'): Promise<boolean>;
 }
 
 export interface NodeFilter {
@@ -90,6 +90,8 @@ export interface UnitRepository {
   existingIds(ids: readonly string[]): Promise<string[]>;
   /** Units whose code matches one of the given codes (case-insensitive), with their ids. */
   idsByCodes(codes: readonly string[]): Promise<Array<{ readonly id: string; readonly code: string }>>;
+  /** M2 / B2: row locks on the given units (null = every unit of the property), taken in ascending id order. */
+  lock(ids: readonly string[] | null): Promise<void>;
 }
 
 export interface ParkingSpaceRecord {
@@ -106,19 +108,24 @@ export interface ParkingRepository {
   insertSpace(r: ParkingSpaceRecord): Promise<void>;
   updateSpace(space: ParkingSpace, expectedVersion: number): Promise<boolean>;
   setServingTowers(spaceUnitId: string, towerIds: readonly string[]): Promise<void>;
+  /** M2: row locks on the given spaces (null = every space of the property), taken in ascending id order. */
+  lockSpaces(unitIds: readonly string[] | null): Promise<void>;
   entitlements(): Promise<EntitlementRow[]>;
   replaceEntitlements(rows: readonly EntitlementRow[]): Promise<void>;
 }
 
 export interface AllotmentRepository {
-  get(id: string): Promise<Allotment | null>;
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<Allotment | null>;
+  /** Every active allotment of the property (B2: the allotments flats already hold). */
+  activeAll(): Promise<Allotment[]>;
   /** Active allotment of a space, if any. */
   activeForSpace(spaceUnitId: string): Promise<Allotment | null>;
   /** Active allotments of the given spaces. */
   activeForSpaces(spaceUnitIds: readonly string[]): Promise<Allotment[]>;
   list(filter: { activeOnly: boolean; unitId?: string }, page: PageRequest): Promise<Page<Allotment>>;
   insert(a: Allotment): Promise<void>;
-  update(a: Allotment): Promise<void>;
+  /** Optimistic and guarded: only an active allotment at `expectedVersion` changes; false otherwise (M2). */
+  update(a: Allotment, expectedVersion: number): Promise<boolean>;
   /** Allotments active at `asOf` (allotted on or before, not yet released), optionally for some flats. */
   atTime(asOf: Date, unitIds: readonly string[] | null): Promise<Allotment[]>;
 }
@@ -139,7 +146,7 @@ export interface DrawRunRecord {
 }
 
 export interface DrawRunRepository {
-  get(id: string): Promise<DrawRunRecord | null>;
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<DrawRunRecord | null>;
   insert(r: DrawRunRecord): Promise<void>;
   /** Only previewed runs may be confirmed; the database refuses any change to a confirmed run. */
   confirm(r: DrawRunRecord): Promise<void>;

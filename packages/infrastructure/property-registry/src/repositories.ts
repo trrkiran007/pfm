@@ -398,6 +398,18 @@ export class DrizzleUnitRepository implements UnitRepository {
     await this.db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`units:${this.tenantId}`}, 0))`);
   }
 
+  async lock(ids: readonly string[] | null): Promise<void> {
+    if (ids !== null && ids.length === 0) return;
+    const conds: SQL[] = [eq(s.unit.propertyId, this.propertyId)];
+    if (ids !== null) conds.push(inArray(s.unit.id, [...ids]));
+    await this.db
+      .select({ id: s.unit.id })
+      .from(s.unit)
+      .where(and(...conds))
+      .orderBy(asc(s.unit.id))
+      .for('update');
+  }
+
   async idsByCodes(codes: readonly string[]): Promise<Array<{ id: string; code: string }>> {
     if (codes.length === 0) return [];
     const rows = await this.db
@@ -428,6 +440,7 @@ const toSpace = (r: typeof s.parkingSpace.$inferSelect, towers: string[]): Parki
   ev: r.ev,
   accessible: r.accessible,
   tandem: r.tandem,
+  tandemPairKey: r.tandemPairKey,
   servingTowerIds: towers,
   status: r.status as ParkingSpace['status'],
   lockReason: r.lockReason as ParkingSpace['lockReason'],
@@ -453,6 +466,18 @@ export class DrizzleParkingRepository implements ParkingRepository {
       );
     for (const r of rows) out.set(r.spaceUnitId, [...(out.get(r.spaceUnitId) ?? []), r.towerNodeId]);
     return out;
+  }
+
+  async lockSpaces(unitIds: readonly string[] | null): Promise<void> {
+    if (unitIds !== null && unitIds.length === 0) return;
+    const conds: SQL[] = [eq(s.parkingSpace.propertyId, this.propertyId)];
+    if (unitIds !== null) conds.push(inArray(s.parkingSpace.unitId, [...unitIds]));
+    await this.db
+      .select({ unitId: s.parkingSpace.unitId })
+      .from(s.parkingSpace)
+      .where(and(...conds))
+      .orderBy(asc(s.parkingSpace.unitId))
+      .for('update');
   }
 
   async getSpace(unitId: string, opts: { forUpdate?: boolean } = {}): Promise<ParkingSpaceRecord | null> {
@@ -529,6 +554,7 @@ export class DrizzleParkingRepository implements ParkingRepository {
       ev: sp.ev,
       accessible: sp.accessible,
       tandem: sp.tandem,
+      tandemPairKey: sp.tandemPairKey ?? null,
       status: sp.status,
       lockReason: sp.lockReason,
       version: sp.version,
@@ -548,6 +574,7 @@ export class DrizzleParkingRepository implements ParkingRepository {
         ev: space.ev,
         accessible: space.accessible,
         tandem: space.tandem,
+        tandemPairKey: space.tandemPairKey ?? null,
         status: space.status,
         lockReason: space.lockReason,
         version: space.version,
@@ -634,12 +661,23 @@ export class DrizzleAllotmentRepository implements AllotmentRepository {
     private readonly actorUserId: string | null,
   ) {}
 
-  async get(id: string): Promise<Allotment | null> {
-    const [r] = await this.db
+  async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<Allotment | null> {
+    const base = this.db
       .select()
       .from(s.parkingAllotment)
       .where(and(eq(s.parkingAllotment.id, id), eq(s.parkingAllotment.propertyId, this.propertyId)));
+    const [r] = opts.forUpdate ? await base.for('update') : await base;
     return r ? toAllotment(r) : null;
+  }
+
+  async activeAll(): Promise<Allotment[]> {
+    return (
+      await this.db
+        .select()
+        .from(s.parkingAllotment)
+        .where(and(eq(s.parkingAllotment.propertyId, this.propertyId), isNull(s.parkingAllotment.releasedAt)))
+        .orderBy(asc(s.parkingAllotment.id))
+    ).map(toAllotment);
   }
 
   async activeForSpace(spaceUnitId: string): Promise<Allotment | null> {
@@ -709,8 +747,8 @@ export class DrizzleAllotmentRepository implements AllotmentRepository {
     });
   }
 
-  async update(a: Allotment): Promise<void> {
-    await this.db
+  async update(a: Allotment, expectedVersion: number): Promise<boolean> {
+    const res = await this.db
       .update(s.parkingAllotment)
       .set({
         releasedAt: a.releasedAt,
@@ -718,7 +756,16 @@ export class DrizzleAllotmentRepository implements AllotmentRepository {
         version: a.version,
         updatedBy: this.actorUserId,
       })
-      .where(and(eq(s.parkingAllotment.id, a.id), eq(s.parkingAllotment.propertyId, this.propertyId)));
+      .where(
+        and(
+          eq(s.parkingAllotment.id, a.id),
+          eq(s.parkingAllotment.propertyId, this.propertyId),
+          eq(s.parkingAllotment.version, expectedVersion),
+          isNull(s.parkingAllotment.releasedAt),
+        ),
+      )
+      .returning({ id: s.parkingAllotment.id });
+    return res.length === 1;
   }
 
   async atTime(asOf: Date, unitIds: readonly string[] | null): Promise<Allotment[]> {
@@ -764,11 +811,12 @@ export class DrizzleDrawRunRepository implements DrawRunRepository {
     };
   }
 
-  async get(id: string): Promise<DrawRunRecord | null> {
-    const [r] = await this.db
+  async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<DrawRunRecord | null> {
+    const base = this.db
       .select()
       .from(s.parkingAllotmentRun)
       .where(and(eq(s.parkingAllotmentRun.id, id), eq(s.parkingAllotmentRun.propertyId, this.propertyId)));
+    const [r] = opts.forUpdate ? await base.for('update') : await base;
     return r ? this.toRun(r) : null;
   }
 
@@ -795,6 +843,7 @@ export class DrizzleDrawRunRepository implements DrawRunRepository {
       .update(s.parkingAllotmentRun)
       .set({
         status: 'confirmed',
+        rules: run.rules,
         result: run.result,
         excludedUnitIds: [...run.excludedUnitIds],
         confirmedAt: run.confirmedAt ? new Date(run.confirmedAt) : new Date(),

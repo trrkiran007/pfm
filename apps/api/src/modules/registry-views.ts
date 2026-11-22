@@ -30,8 +30,9 @@ export const unitView = (u: Unit) => ({
 });
 
 /** PRP-07: occupants (residency) and the dues, payment, booking and communication logs (I4-I7). */
-export const unitDetailView = (u: Unit, occupants: readonly OccupantRef[] = []) => ({
+export const unitDetailView = (u: Unit, occupants: readonly OccupantRef[] = [], occupantsVisible = true) => ({
   ...unitView(u),
+  occupantsVisible,
   occupants: occupants.map(unitOccupantView),
   invoices: [] as Record<string, unknown>[],
   payments: [] as Record<string, unknown>[],
@@ -78,6 +79,7 @@ export const spaceView = (r: ParkingSpaceRecord) => ({
   servingTowerIds: [...r.space.servingTowerIds],
   status: r.space.status,
   lockReason: r.space.lockReason,
+  tandemPairKey: r.space.tandemPairKey ?? null,
   version: r.space.version,
 });
 

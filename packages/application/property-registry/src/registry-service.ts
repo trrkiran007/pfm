@@ -63,6 +63,7 @@ import {
   type VehicleType,
 } from '@propsquare/domain-property-registry';
 import {
+  authorize,
   domainError,
   err,
   ok,
@@ -83,6 +84,37 @@ const versionConflict = () =>
 const invalid = (field: string, message: string) =>
   domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
 const notFound = () => domainError(AppErrorCodes.NOT_FOUND, 'Not found');
+/**
+ * B2: the draw-relevant part of a snapshot, normalised so that order and renames do not matter. A confirm compares
+ * the stored snapshot with a fresh one read under the locks; any difference makes the preview stale.
+ */
+function drawInputs(snap: DrawSnapshot): string {
+  const byUnit = <T extends { unitId: string }>(a: T, b: T) => (a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0);
+  return JSON.stringify({
+    towerIds: [...snap.towerIds].sort(),
+    flats: [...snap.flats].sort(byUnit).map((f) => ({
+      unitId: f.unitId,
+      towerId: f.towerId,
+      required: f.required,
+      requiresAccessible: f.requiresAccessible,
+      requiresEv: f.requiresEv,
+    })),
+    spaces: [...snap.spaces].sort(byUnit).map((x) => ({
+      unitId: x.unitId,
+      status: x.status,
+      accessible: x.accessible,
+      ev: x.ev,
+      tandem: x.tandem,
+      tandemPairKey: x.tandemPairKey ?? null,
+      locationNodeId: x.locationNodeId,
+      servingTowerIds: [...x.servingTowerIds].sort(),
+    })),
+  });
+}
+
+const staleDraw = () =>
+  appError(AppErrorCodes.DRAW_STALE, 'The flats, entitlements or spaces changed after the preview; run the draw again');
+
 const PLAN_LIMIT = (limit: number) =>
   appError(AppErrorCodes.PLAN_LIMIT_REACHED, `The plan allows at most ${limit} units`, [{ limit }]);
 
@@ -506,6 +538,21 @@ export class PropertyRegistryService {
     if (!t.ok) return t;
     // PRP-06 occupant-name filter: unit ids come from residency (another context) through a port.
     const occupantName = filter.occupantName?.trim() ?? '';
+    if (occupantName) {
+      // m3: occupant names are residency data; structure:read alone does not reveal them.
+      if (!this.occupantsPermitted(actor, t.value, propertyId))
+        return err(
+          domainError(AppErrorCodes.FORBIDDEN, 'You do not have permission for this action', [
+            { permission: 'member:read' },
+          ]),
+        );
+      if (!(await this.d.modules.isEnabled(t.value, propertyId, 'members')))
+        return err(
+          domainError(AppErrorCodes.MODULE_DISABLED, 'The members module is not enabled for this property', [
+            { module: 'members' },
+          ]),
+        );
+    }
     const unitIds = occupantName
       ? await this.d.occupants.unitIdsByOccupantName(t.value, propertyId, occupantName)
       : null;
@@ -539,17 +586,30 @@ export class PropertyRegistryService {
     return u ? ok(u) : this.notFoundFor(actor, 'structure:read', t.value, propertyId, 'unit', unitId, meta);
   }
 
-  /** PRP-07: the unit with its occupants and history (residency); dues and activity sections arrive in I4-I7. */
+  /**
+   * PRP-07: the unit with its occupants and history (residency); dues and activity sections arrive in I4-I7.
+   * m3: occupants are returned only with member:read and the members module; otherwise the list is empty and
+   * occupantsVisible is false.
+   */
   async getUnitDetail(
     actor: Actor,
     propertyId: string,
     unitId: string,
     meta: RequestMeta,
-  ): R<{ unit: Unit; occupants: OccupantRef[] }> {
+  ): R<{ unit: Unit; occupants: OccupantRef[]; occupantsVisible: boolean }> {
     const unit = await this.getUnit(actor, propertyId, unitId, meta);
     if (!unit.ok) return unit;
-    const occupants = await this.d.occupants.occupantsOfUnit(unit.value.tenantId, propertyId, unitId);
-    return ok({ unit: unit.value, occupants });
+    const visible =
+      this.occupantsPermitted(actor, unit.value.tenantId, propertyId) &&
+      (await this.d.modules.isEnabled(unit.value.tenantId, propertyId, 'members'));
+    const occupants = visible ? await this.d.occupants.occupantsOfUnit(unit.value.tenantId, propertyId, unitId) : [];
+    return ok({ unit: unit.value, occupants, occupantsVisible: visible });
+  }
+
+  /** m3 / BR-ACC-01: member:read is held unrestricted by the actor in this tenant and property. */
+  private occupantsPermitted(actor: Actor, tenantId: string, propertyId: string): boolean {
+    const decision = authorize(actor, 'member:read', { tenantId, propertyId });
+    return decision.ok && decision.value.unrestricted;
   }
 
   async createUnitRecord(
@@ -635,7 +695,9 @@ export class PropertyRegistryService {
         const unitType = must(await this.unitTypeOf(tx, typeId));
         const nodeId = patch.structureNodeId === undefined ? before.structureNodeId : patch.structureNodeId;
         const node = nodeId ? await tx.structure.node(nodeId) : null;
+        if (nodeId && !node) return err(invalid('structureNodeId', 'is not a node of this property'));
         const parent = patch.parentUnitId ? await tx.units.get(patch.parentUnitId) : null;
+        if (patch.parentUnitId && !parent) return err(invalid('parentUnitId', 'is not a unit of this property'));
         // PRP-14: a unit is not its own parent and the parent chain never loops back to it.
         if (patch.parentUnitId === unitId) return err(invalid('parentUnitId', 'a unit cannot be its own parent'));
         for (let up = parent, hops = 0; up?.parentUnitId && hops < 100; hops++) {
@@ -989,6 +1051,7 @@ export class PropertyRegistryService {
     if (!t.ok) return t;
     return abortable(() =>
       this.write(t.value, propertyId, actor, meta, async (tx) => {
+        await tx.units.lock([input.unitId]);
         const rec = await tx.parking.getSpace(input.spaceUnitId, { forUpdate: true });
         if (!rec) return err(notFound());
         const flat = await tx.units.get(input.unitId);
@@ -1025,21 +1088,24 @@ export class PropertyRegistryService {
     if (!t.ok) return t;
     const result = await abortable(() =>
       this.write(t.value, propertyId, actor, meta, async (tx) => {
-        const current = await tx.allotments.get(allotmentId);
+        // M2 lock order: allotment, then units, then spaces (all ascending); swap and confirm follow the same order.
+        const current = await tx.allotments.get(allotmentId, { forUpdate: true });
         if (!current) return err(notFound());
+        await tx.units.lock(input.transferToUnitId ? [current.unitId, input.transferToUnitId] : [current.unitId]);
         const now = this.d.clock.now();
         const closed = must(releaseAllotment(current, input.reason, now));
-        await tx.allotments.update(closed);
+        if (!(await tx.allotments.update(closed, current.version))) return err(versionConflict());
         await this.recordAllotment(tx, actor, meta, t.value, propertyId, closed, 'released');
+        await tx.parking.lockSpaces([current.spaceUnitId]);
         if (!input.transferToUnitId) {
-          const rec = await tx.parking.getSpace(current.spaceUnitId, { forUpdate: true });
+          const rec = await tx.parking.getSpace(current.spaceUnitId);
           if (rec) {
             const space = must(freeSpace(rec.space));
             if (!(await tx.parking.updateSpace(space, rec.space.version))) return err(versionConflict());
           }
           return ok(closed);
         }
-        const rec = await tx.parking.getSpace(current.spaceUnitId, { forUpdate: true });
+        const rec = await tx.parking.getSpace(current.spaceUnitId);
         if (!rec) return err(notFound());
         const flat = await tx.units.get(input.transferToUnitId);
         if (!flat) return err(invalid('transferToUnitId', 'is not a unit of this property'));
@@ -1079,14 +1145,22 @@ export class PropertyRegistryService {
     if (!t.ok) return t;
     return abortable(() =>
       this.write(t.value, propertyId, actor, meta, async (tx) => {
-        const a = await tx.allotments.get(input.firstAllotmentId);
-        const b = await tx.allotments.get(input.secondAllotmentId);
+        // M2: both allotments locked in ascending id order, then their flats, then their spaces.
+        const locked = new Map<string, Allotment>();
+        for (const id of [input.firstAllotmentId, input.secondAllotmentId].sort()) {
+          const row = await tx.allotments.get(id, { forUpdate: true });
+          if (row) locked.set(id, row);
+        }
+        const a = locked.get(input.firstAllotmentId);
+        const b = locked.get(input.secondAllotmentId);
         if (!a || !b) return err(notFound());
+        await tx.units.lock([a.unitId, b.unitId]);
         const now = this.d.clock.now();
         const swapped = must(
           swapAllotments({ tenantId: t.value, propertyId, newId: () => this.d.ids.next() }, a, b, input.reason, now),
         );
         const [closedA, closedB, newA, newB] = swapped;
+        await tx.parking.lockSpaces([a.spaceUnitId, b.spaceUnitId]);
         for (const [space, flatId] of [
           [newA.spaceUnitId, newA.unitId],
           [newB.spaceUnitId, newB.unitId],
@@ -1099,8 +1173,8 @@ export class PropertyRegistryService {
           if (!flatMatchesSpace(ancestry, rec.space))
             return err(domainError('SERVING_TAG_MISMATCH', "The space does not serve the flat's tower (BR-PRK-03)"));
         }
-        await tx.allotments.update(closedA);
-        await tx.allotments.update(closedB);
+        if (!(await tx.allotments.update(closedA, a.version))) return err(versionConflict());
+        if (!(await tx.allotments.update(closedB, b.version))) return err(versionConflict());
         await tx.allotments.insert(newA);
         await tx.allotments.insert(newB);
         for (const x of [closedA, closedB, newA, newB])
@@ -1123,6 +1197,7 @@ export class PropertyRegistryService {
     const parsed = parseCsv(csvText);
     if (!parsed.ok) return parsed;
     const body = async (tx: RegistryTx): Promise<Result<ImportOutcome, DomainError>> => {
+      await tx.units.lock(null);
       const spaces = await tx.parking.allSpaces();
       const units = await tx.units.list({}, { limit: 200 });
       const types = await tx.unitTypes.list();
@@ -1254,7 +1329,7 @@ export class PropertyRegistryService {
       : this.notFoundFor(actor, 'structure:read', t.value, propertyId, 'parking_allotment_run', runId, meta);
   }
 
-  /** PRK-07 confirm: re-checks the snapshot, blocks shortfalls (BR-PRK-05), then makes the draw immutable. */
+  /** PRK-07 confirm: re-checks the snapshot under locks (B2), blocks shortfalls (BR-PRK-05), then makes the draw immutable. */
   async confirmDraw(
     actor: Actor,
     propertyId: string,
@@ -1266,10 +1341,16 @@ export class PropertyRegistryService {
     if (!t.ok) return t;
     const result = await abortable(() =>
       this.write(t.value, propertyId, actor, meta, async (tx) => {
-        const run = await tx.runs.get(runId);
+        // Lock order: the run, then every unit, then every space (ascending within each). Concurrent confirms
+        // of one run serialise on the run row; allotment writers take units before spaces.
+        const run = await tx.runs.get(runId, { forUpdate: true });
         if (!run) return err(notFound());
         if (run.status !== 'previewed')
           return err(appError(AppErrorCodes.INVALID_STATE, 'Only a previewed draw can be confirmed'));
+        await tx.units.lock(null);
+        await tx.parking.lockSpaces(null);
+        const current = await this.buildSnapshot(tx, run.rules.towerIds);
+        if (drawInputs(current) !== drawInputs(run.snapshot as StoredSnapshot)) return err(staleDraw());
         const excluded = [...new Set([...run.excludedUnitIds, ...(input.excludedUnitIds ?? [])])];
         const rules: DrawRules = { towerIds: run.rules.towerIds, excludedUnitIds: excluded };
         const draw = runDraw(run.snapshot as StoredSnapshot, rules, run.seed);
@@ -1292,9 +1373,7 @@ export class PropertyRegistryService {
         for (const a of draw.allotments) {
           const rec = await tx.parking.getSpace(a.spaceUnitId, { forUpdate: true });
           const live = rec ? await tx.allotments.activeForSpace(a.spaceUnitId) : null;
-          if (!rec || rec.space.status !== 'assignable' || live) {
-            return err(appError(AppErrorCodes.CONFLICT, 'The spaces changed after the preview; run the draw again'));
-          }
+          if (!rec || rec.space.status !== 'assignable' || live) return err(staleDraw());
           records.push({ space: rec.space, code: rec.code, version: rec.space.version });
         }
         for (const rec of records) {
@@ -1311,9 +1390,12 @@ export class PropertyRegistryService {
           );
           await tx.allotments.insert(allotment);
         }
+        // m1: the final rules (with the exclusions added here) are stored with the result, so the stored
+        // snapshot, rules and seed reproduce the stored result.
         const confirmed: DrawRunRecord = {
           ...run,
           status: 'confirmed',
+          rules,
           result: draw,
           excludedUnitIds: excluded,
           confirmedAt: now.toISOString(),
@@ -1367,7 +1449,9 @@ export class PropertyRegistryService {
       return notFoundLogged(this.d.denials, actor, permission, target, meta);
     if (!(await this.d.modules.isEnabled(tid.value, propertyId, module)))
       return err(
-        domainError(AppErrorCodes.MODULE_DISABLED, `The  module is not enabled for this property`, [{ module }]),
+        domainError(AppErrorCodes.MODULE_DISABLED, `The ${module} module is not enabled for this property`, [
+          { module },
+        ]),
       );
     return ok(tid.value);
   }
@@ -1479,6 +1563,8 @@ export class PropertyRegistryService {
     const types = await tx.unitTypes.list();
     const typeById = new Map(types.map((x) => [x.id, x]));
     const entitlements = await tx.parking.entitlements();
+    const held = new Map<string, number>();
+    for (const a of await tx.allotments.activeAll()) held.set(a.unitId, (held.get(a.unitId) ?? 0) + 1);
     const typeRows = entitlements.filter((e) => e.scope === 'unit_type');
     const unitRows = entitlements.filter((e) => e.scope === 'unit');
     const flats: DrawFlat[] = [];
@@ -1497,12 +1583,14 @@ export class PropertyRegistryService {
         const tower = onPath[onPath.length - 1];
         if (!tower) continue;
         const e = resolveEntitlement(u, typeRows, unitRows);
-        if (e.spaces === 0) continue;
+        // BR-PRK-05: spaces the flat already holds (manual, imported or from an earlier draw) count toward it.
+        const remaining = e.spaces - (held.get(u.id) ?? 0);
+        if (remaining <= 0) continue;
         flats.push({
           unitId: u.id,
           code: u.code,
           towerId: tower,
-          required: e.spaces,
+          required: remaining,
           requiresAccessible: e.requiresAccessible,
           requiresEv: e.requiresEv,
         });
@@ -1517,6 +1605,7 @@ export class PropertyRegistryService {
       accessible: r.space.accessible,
       ev: r.space.ev,
       tandem: r.space.tandem,
+      tandemPairKey: r.space.tandemPairKey ?? null,
       locationNodeId: r.space.locationNodeId,
       servingTowerIds: [...r.space.servingTowerIds],
     }));

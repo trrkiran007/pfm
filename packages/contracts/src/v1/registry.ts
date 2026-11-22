@@ -175,6 +175,8 @@ export const UnitOccupantSchema = z
   .openapi('UnitOccupant');
 
 export const UnitDetailSchema = UnitSchema.extend({
+  /** M3/PRP-07: false when the caller may not read residency (member:read); occupants is then empty. */
+  occupantsVisible: z.boolean(),
   occupants: z.array(UnitOccupantSchema),
   invoices: z.array(z.record(z.unknown())),
   payments: z.array(z.record(z.unknown())),
@@ -246,6 +248,7 @@ export const ParkingSpaceSchema = z
     ev: z.boolean(),
     accessible: z.boolean(),
     tandem: z.boolean(),
+    tandemPairKey: z.string().nullable().openapi({ description: 'M1: spaces sharing a key form one tandem pair.' }),
     servingTowerIds: z.array(UuidV7Schema),
     status: z.enum(['assignable', 'locked', 'allotted']),
     lockReason: z.enum(['reserved', 'sold_separately', 'visitor', 'management_held']).nullable(),
@@ -310,6 +313,7 @@ export const PatchSpaceBody = z
         ev: z.boolean().optional(),
         accessible: z.boolean().optional(),
         tandem: z.boolean().optional(),
+        tandemPairKey: z.string().min(1).max(40).nullable().optional(),
       })
       .optional(),
     servingTowerIds: z.array(UuidV7Schema).min(1).max(6).optional(),

@@ -2778,6 +2778,7 @@ export interface components {
       endDate: string | null;
     };
     UnitDetail: components['schemas']['Unit'] & {
+      occupantsVisible: boolean;
       occupants: components['schemas']['UnitOccupant'][];
       invoices: {
         [key: string]: unknown;
@@ -2841,6 +2842,8 @@ export interface components {
       ev: boolean;
       accessible: boolean;
       tandem: boolean;
+      /** @description M1: spaces sharing a key form one tandem pair. */
+      tandemPairKey: string | null;
       servingTowerIds: string[];
       /** @enum {string} */
       status: 'assignable' | 'locked' | 'allotted';
@@ -2905,6 +2908,7 @@ export interface components {
         ev?: boolean;
         accessible?: boolean;
         tandem?: boolean;
+        tandemPairKey?: string | null;
       };
       servingTowerIds?: string[];
       /** @description Current version of the record (optimistic locking). */
