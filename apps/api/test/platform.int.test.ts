@@ -229,6 +229,8 @@ describe('ADM-05 feature flags', () => {
       'mem.family_invites': true,
       'amn.structure_link': true,
       'bkg.attendance': true,
+      'bil.pro_rata': true,
+      'prk.billing': true,
     });
   });
 
@@ -246,6 +248,8 @@ describe('ADM-05 feature flags', () => {
       'mem.family_invites': true,
       'amn.structure_link': true,
       'bkg.attendance': true,
+      'bil.pro_rata': true,
+      'prk.billing': true,
     });
     const terminology = await h
       .patch(`/properties/${p1}/terminology`, t.admin.accessToken, { version: 1, terminology: { unit: 'Apt' } })
