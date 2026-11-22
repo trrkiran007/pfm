@@ -140,6 +140,34 @@ describe('ADM-04 / OQ-68 a new start month re-keys the unused series in PostgreS
     expect(await auditOf(p, 'receivables.number_series.rekeyed')).toEqual([]);
   });
 
+  it('OQ-84: a clash that only a carried prefix causes, which no index can see, rolls the change back too', async () => {
+    const w = makeWorld(db, '2025-05-10T12:00:00');
+    const tax = registration();
+    // Q holds INV in 2025 only and ends on 2 December 2026, so it would carry INV into 2026 and not into 2027.
+    const q = w.property();
+    const first = value(await w.create(q, { taxRegistration: tax })).body;
+    w.setTime('2026-12-01T12:00:00');
+    value(
+      await w.create(q, {
+        taxRegistration: registration(),
+        replacesEntityId: first.id,
+        replacesVersion: first.version,
+      }),
+    );
+    w.setTime(FEBRUARY);
+    const p = w.property();
+    value(await setMonth(w, p, 1, 1));
+    value(await w.create(p, { taxRegistration: tax }));
+    expect(await years(w, p)).toEqual([
+      ['invoice', 2027, 'INV'],
+      ['opening', 2027, 'OPN'],
+    ]);
+
+    const r = await setMonth(w, p, 4, 2);
+    expect(!r.ok && r.error).toMatchObject({ code: 'CONFLICT', details: [{ field: 'prefix' }] });
+    expect((await years(w, p)).map((x) => x[1])).toEqual([2027, 2027]);
+  });
+
   it('OQ-68 @concurrency: a start-month change waits for the first number being taken, then is NUMBER_SERIES_IN_USE', async () => {
     const w = makeWorld(db, FEBRUARY);
     const p = w.property();
