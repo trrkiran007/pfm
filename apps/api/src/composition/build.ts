@@ -55,12 +55,20 @@ import {
   type BookingsDeps,
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
+import {
+  BillingSettingsService,
+  CollectingEntityService,
+  NumberSeriesService,
+  type ReceivablesDeps,
+} from '@propsquare/application-receivables';
+import { PgReceivablesUnitOfWork, ReceivablesBankVault, parseReceivablesKek } from '@propsquare/infrastructure-receivables';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
 const DEV_KEK = Buffer.alloc(32, 7).toString('base64');
 const DEV_MFA_KEY = Buffer.alloc(32, 9).toString('base64');
 const DEV_PEPPER = 'dev-only-pepper-not-a-secret';
+const DEV_RECEIVABLES_KEK = Buffer.alloc(32, 11).toString('base64');
 
 export interface BuildOptions {
   readonly env: Env;
@@ -278,6 +286,28 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const lifecycle = new BookingLifecycleService(bookingsDeps);
   const blackoutImpact = new BlackoutImpactService(bookingsDeps);
 
+  // I4 slice 1 (RWA-01): bank details are sealed with the receivables key; a development fallback only outside production.
+  const receivablesKek = parseReceivablesKek(secret(env, 'RECEIVABLES_KEK', env.RECEIVABLES_KEK, DEV_RECEIVABLES_KEK));
+  const receivablesDeps: ReceivablesDeps = {
+    uow: new PgReceivablesUnitOfWork({ pool, kek: receivablesKek, ids, clock }),
+    denials,
+    ids,
+    clock,
+    properties: {
+      find: async (t, p) => {
+        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
+        return brief ? { timezone: brief.timezone } : null;
+      },
+    },
+    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    bank: new ReceivablesBankVault(receivablesKek),
+  };
+  const receivables = {
+    entities: new CollectingEntityService(receivablesDeps),
+    settings: new BillingSettingsService(receivablesDeps),
+    series: new NumberSeriesService(receivablesDeps),
+  };
+
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
   return {
@@ -299,6 +329,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       slots,
       bookings,
       lifecycle,
+      receivables,
       notifications,
     },
     pool,

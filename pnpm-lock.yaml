@@ -65,6 +65,9 @@ importers:
       '@propsquare/application-property-registry':
         specifier: workspace:*
         version: link:../../packages/application/property-registry
+      '@propsquare/application-receivables':
+        specifier: workspace:*
+        version: link:../../packages/application/receivables
       '@propsquare/application-residency':
         specifier: workspace:*
         version: link:../../packages/application/residency
@@ -86,6 +89,9 @@ importers:
       '@propsquare/infrastructure-property-registry':
         specifier: workspace:*
         version: link:../../packages/infrastructure/property-registry
+      '@propsquare/infrastructure-receivables':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/receivables
       '@propsquare/infrastructure-residency':
         specifier: workspace:*
         version: link:../../packages/infrastructure/residency

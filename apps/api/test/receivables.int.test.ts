@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { auditRows, buildWorld, createProperty, type TenantWorld, type World } from './support/world';
+import { auditRows, buildWorld, createProperty, createStaff, type TenantWorld, type World } from './support/world';
 
 /**
  * I4 slice 1 over HTTP: collecting entity (RWA-01, OQ-67, OQ-73), billing settings (BIL-04, ADM-04) and number series
@@ -24,16 +24,34 @@ afterAll(async () => {
 
 const ACCOUNT = '123456789012';
 const bank = { accountHolderName: 'Green Meadows Maintenance Trust', accountNumber: ACCOUNT, ifsc: 'HDFC0001234', bankName: 'HDFC Bank' };
+/** OQ-69: a prefix is unique per tax registration within the tenant, so each entity gets its own registration here. */
+let gstins = 0;
+const nextGstin = () => `29ABCDE${String(++gstins).padStart(4, '0')}F1Z5`;
 const entityBody = (over: Record<string, unknown> = {}) => ({
   legalName: 'Green Meadows Maintenance Trust',
-  taxRegistration: '29ABCDE1234F1Z5',
+  taxRegistration: nextGstin(),
   bank,
   ...over,
 });
-const key = () => `key-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+const key = () => `key-${Math.random().toString(36).slice(2)}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 /** A fresh property of the tenant, so each test owns its collecting entities. */
 const freshProperty = async (token: string, tag = 'Billing') => createProperty(h, token, `${tag} ${Math.random().toString(36).slice(2, 7)}`);
+
+/** Staff granted on one fresh property: the seeded personas are scoped to the seeded properties only. */
+const staffCache = new Map<string, Record<'pm' | 'accountant' | 'auditor' | 'frontDesk', { accessToken: string }>>();
+async function staffOf(propertyId: string) {
+  const cached = staffCache.get(propertyId);
+  if (cached) return cached;
+  const made = {
+    pm: await createStaff(h, a.admin.accessToken, 'PROPERTY_MANAGER', [propertyId]),
+    accountant: await createStaff(h, a.admin.accessToken, 'ACCOUNTANT', [propertyId]),
+    auditor: await createStaff(h, a.admin.accessToken, 'AUDITOR', [propertyId]),
+    frontDesk: await createStaff(h, a.admin.accessToken, 'FRONT_DESK', [propertyId]),
+  };
+  staffCache.set(propertyId, made);
+  return made;
+}
 
 const create = (token: string, propertyId: string, body: unknown = entityBody(), idem = key()) =>
   h.req('post', `/properties/${propertyId}/collecting-entities`, { token, body, headers: { 'Idempotency-Key': idem } });
@@ -55,7 +73,7 @@ describe('RWA-01 create the collecting entity', () => {
     expect(res.status).toBe(201);
     expect(res.body).toMatchObject({
       legalName: 'Green Meadows Maintenance Trust',
-      taxRegistration: '29ABCDE1234F1Z5',
+      taxRegistration: expect.stringMatching(/^29ABCDE\d{4}F1Z5$/),
       status: 'in_force',
       used: false,
       bank: { accountNumberMasked: 'XXXXXXXX9012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' },
@@ -80,8 +98,9 @@ describe('RWA-01 create the collecting entity', () => {
   it('ADR-0007: a repeated key replays the first response and creates one entity', async () => {
     const p = await freshProperty(a.admin.accessToken);
     const idem = key();
-    const first = await create(a.admin.accessToken, p, entityBody(), idem);
-    const second = await create(a.admin.accessToken, p, entityBody(), idem);
+    const body = entityBody();
+    const first = await create(a.admin.accessToken, p, body, idem);
+    const second = await create(a.admin.accessToken, p, body, idem);
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     expect(second.body.id).toBe(first.body.id);
@@ -91,8 +110,9 @@ describe('RWA-01 create the collecting entity', () => {
   it('ADR-0007: the same key with a different body is refused (422 IDEMPOTENCY_KEY_REUSED)', async () => {
     const p = await freshProperty(a.admin.accessToken);
     const idem = key();
-    await create(a.admin.accessToken, p, entityBody(), idem);
-    const other = await create(a.admin.accessToken, p, entityBody({ legalName: 'Another Trust' }), idem);
+    const body = entityBody();
+    expect((await create(a.admin.accessToken, p, body, idem)).status).toBe(201);
+    const other = await create(a.admin.accessToken, p, { ...body, legalName: 'Another Trust' }, idem);
     expect(other.status).toBe(422);
     expect(other.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
@@ -107,8 +127,9 @@ describe('RWA-01 create the collecting entity', () => {
 
   it('RWA-01 / OQ-73: a property manager and an accountant cannot create an entity (403)', async () => {
     const p = await freshProperty(a.admin.accessToken);
-    expect((await create(a.pm.accessToken, p)).status).toBe(403);
-    expect((await create(a.accountant.accessToken, p)).status).toBe(403);
+    const st = await staffOf(p);
+    expect((await create(st.pm.accessToken, p)).status).toBe(403);
+    expect((await create(st.accountant.accessToken, p)).status).toBe(403);
     expect((await listEntities(a.admin.accessToken, p)).body.items).toEqual([]);
   });
 
@@ -167,9 +188,10 @@ describe('OQ-67 changes through the API', () => {
 
   it('OQ-73: an accountant cannot cancel a change (403)', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const st = await staffOf(p);
     expect((await create(a.admin.accessToken, p, entityBody({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
     const change = await create(a.admin.accessToken, p, entityBody({ invoicePrefix: 'IN2', openingPrefix: 'OP2' }));
-    const res = await h.post(`/properties/${p}/collecting-entities/${change.body.id}/cancel-change`, a.accountant.accessToken, { version: 1 });
+    const res = await h.post(`/properties/${p}/collecting-entities/${change.body.id}/cancel-change`, st.accountant.accessToken, { version: 1 });
     expect(res.status).toBe(403);
   });
 });
@@ -177,12 +199,13 @@ describe('OQ-67 changes through the API', () => {
 describe('RWA-01 read, edit and list the collecting entities', () => {
   it('RWA-01 / OQ-73: a property manager, an accountant and an auditor read the list; a front desk user and a consumer cannot (403)', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const st = await staffOf(p);
     await create(a.admin.accessToken, p);
-    expect((await listEntities(a.pm.accessToken, p)).status).toBe(200);
-    expect((await listEntities(a.accountant.accessToken, p)).status).toBe(200);
-    expect((await listEntities(a.auditor.accessToken, p)).status).toBe(200);
-    expect((await listEntities(a.frontDesk.accessToken, p)).status).toBe(403);
-    expect((await listEntities(a.consumer.accessToken, p)).status).toBe(403);
+    expect((await listEntities(st.pm.accessToken, p)).status).toBe(200);
+    expect((await listEntities(st.accountant.accessToken, p)).status).toBe(200);
+    expect((await listEntities(st.auditor.accessToken, p)).status).toBe(200);
+    expect((await listEntities(st.frontDesk.accessToken, p)).status).toBe(403);
+    expect((await listEntities(a.consumer.accessToken, a.p1)).status).toBe(403);
   });
 
   it('BR-ACC-01: a property manager of one property gets 404 on another property of the tenant', async () => {
@@ -192,8 +215,9 @@ describe('RWA-01 read, edit and list the collecting entities', () => {
 
   it('RWA-01: one entity is read with its masked bank; a repeat read writes nothing', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const st = await staffOf(p);
     const created = await create(a.admin.accessToken, p);
-    const res = await h.get(`/properties/${p}/collecting-entities/${created.body.id}`, a.pm.accessToken);
+    const res = await h.get(`/properties/${p}/collecting-entities/${created.body.id}`, st.pm.accessToken);
     expect(res.status).toBe(200);
     expect(res.body.bank.accountNumberMasked).toBe('XXXXXXXX9012');
     expect(JSON.stringify(res.body)).not.toContain(ACCOUNT);
@@ -229,8 +253,9 @@ describe('RWA-01 read, edit and list the collecting entities', () => {
 
   it('OQ-73: an accountant cannot edit the entity (403)', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const st = await staffOf(p);
     const created = await create(a.admin.accessToken, p);
-    const res = await h.patch(`/properties/${p}/collecting-entities/${created.body.id}`, a.accountant.accessToken, { version: 1, legalName: 'X' });
+    const res = await h.patch(`/properties/${p}/collecting-entities/${created.body.id}`, st.accountant.accessToken, { version: 1, legalName: 'X' });
     expect(res.status).toBe(403);
   });
 
@@ -245,14 +270,16 @@ describe('RWA-01 read, edit and list the collecting entities', () => {
 describe('BIL-04 / ADM-04 billing settings', () => {
   it('BIL-04: the defaults are read at version 1 (200) and a read writes nothing', async () => {
     const p = await freshProperty(a.admin.accessToken);
-    const res = await h.get(`/properties/${p}/billing-settings`, a.pm.accessToken);
+    const st = await staffOf(p);
+    const res = await h.get(`/properties/${p}/billing-settings`, st.pm.accessToken);
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ cycle: 'monthly', invoiceDay: 1, dueOffsetDays: 15, runMode: 'wait_for_approval', batchSize: 100, financialYearStartMonth: 4, version: 1 });
   });
 
   it('BIL-04 / OQ-73: an accountant changes the settings (200, version 2)', async () => {
     const p = await freshProperty(a.admin.accessToken);
-    const res = await h.patch(`/properties/${p}/billing-settings`, a.accountant.accessToken, { version: 1, cycle: 'quarterly' });
+    const st = await staffOf(p);
+    const res = await h.patch(`/properties/${p}/billing-settings`, st.accountant.accessToken, { version: 1, cycle: 'quarterly' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ cycle: 'quarterly', version: 2 });
     const rows = await auditRows(h, `action = 'receivables.billing_settings.updated' AND property_id = $1`, [p]);
@@ -261,25 +288,28 @@ describe('BIL-04 / ADM-04 billing settings', () => {
 
   it('BIL-04 / OQ-73: a property manager and a front desk user cannot change the settings (403)', async () => {
     const p = await freshProperty(a.admin.accessToken);
-    expect((await h.patch(`/properties/${p}/billing-settings`, a.pm.accessToken, { version: 1, batchSize: 10 })).status).toBe(403);
-    expect((await h.patch(`/properties/${p}/billing-settings`, a.frontDesk.accessToken, { version: 1, batchSize: 10 })).status).toBe(403);
+    const st = await staffOf(p);
+    expect((await h.patch(`/properties/${p}/billing-settings`, st.pm.accessToken, { version: 1, batchSize: 10 })).status).toBe(403);
+    expect((await h.patch(`/properties/${p}/billing-settings`, st.frontDesk.accessToken, { version: 1, batchSize: 10 })).status).toBe(403);
   });
 
   it('BIL-04: an invoice day of 40 is refused (400) and a stale version is 409', async () => {
     const p = await freshProperty(a.admin.accessToken);
-    const bad = await h.patch(`/properties/${p}/billing-settings`, a.accountant.accessToken, { version: 1, invoiceDay: 40 });
+    const st = await staffOf(p);
+    const bad = await h.patch(`/properties/${p}/billing-settings`, st.accountant.accessToken, { version: 1, invoiceDay: 40 });
     expect(bad.status).toBe(400);
     expect(bad.body.error.code).toBe('VALIDATION_FAILED');
-    const stale = await h.patch(`/properties/${p}/billing-settings`, a.accountant.accessToken, { version: 9, batchSize: 10 });
+    const stale = await h.patch(`/properties/${p}/billing-settings`, st.accountant.accessToken, { version: 9, batchSize: 10 });
     expect(stale.status).toBe(409);
     expect(stale.body.error.code).toBe('VERSION_CONFLICT');
   });
 
   it('ADM-04 / OQ-68: the financial year start cannot change once a number has been issued (409 NUMBER_SERIES_IN_USE)', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const st = await staffOf(p);
     await create(a.admin.accessToken, p);
     await h.db.superPool.query(`UPDATE receivables.number_series SET first_used_at = now() WHERE property_id = $1`, [p]);
-    const res = await h.patch(`/properties/${p}/billing-settings`, a.accountant.accessToken, { version: 1, financialYearStartMonth: 1 });
+    const res = await h.patch(`/properties/${p}/billing-settings`, st.accountant.accessToken, { version: 1, financialYearStartMonth: 1 });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('NUMBER_SERIES_IN_USE');
   });
@@ -293,8 +323,9 @@ describe('BIL-04 / ADM-04 billing settings', () => {
 describe('ADM-04 / OQ-68 / OQ-69 number series', () => {
   it('ADM-04: the series list shows the invoice and opening series with their financial year (200), and a front desk user cannot read it', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const st = await staffOf(p);
     await create(a.admin.accessToken, p);
-    const res = await h.get(`/properties/${p}/number-series`, a.auditor.accessToken);
+    const res = await h.get(`/properties/${p}/number-series`, st.auditor.accessToken);
     expect(res.status).toBe(200);
     expect(res.body.items.map((s: { series: string; financialYearLabel: string }) => [s.series, s.financialYearLabel])).toEqual(
       expect.arrayContaining([
@@ -302,32 +333,32 @@ describe('ADM-04 / OQ-68 / OQ-69 number series', () => {
         ['opening', expect.stringMatching(/^\d{4}-\d{2}$/)],
       ]),
     );
-    expect((await h.get(`/properties/${p}/number-series`, a.frontDesk.accessToken)).status).toBe(403);
+    expect((await h.get(`/properties/${p}/number-series`, st.frontDesk.accessToken)).status).toBe(403);
   });
 
   it('ADM-04 / OQ-69: an accountant changes a series prefix before its first use (200, upper case, version 2)', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const st = await staffOf(p);
     await create(a.admin.accessToken, p);
     const list = await h.get(`/properties/${p}/number-series`, a.admin.accessToken);
     const invoice = list.body.items.find((s: { series: string }) => s.series === 'invoice');
-    const res = await h.patch(`/properties/${p}/number-series/${invoice.id}`, a.accountant.accessToken, { version: 1, prefix: 'gm1' });
+    const res = await h.patch(`/properties/${p}/number-series/${invoice.id}`, st.accountant.accessToken, { version: 1, prefix: 'gm1' });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ prefix: 'GM1', version: 2 });
   });
 
   it('ADM-04 / OQ-68: a property manager cannot change a series (403) and a used series is locked (409 NUMBER_SERIES_IN_USE)', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const st = await staffOf(p);
     await create(a.admin.accessToken, p);
     const list = await h.get(`/properties/${p}/number-series`, a.admin.accessToken);
     const invoice = list.body.items.find((s: { series: string }) => s.series === 'invoice');
-    expect((await h.patch(`/properties/${p}/number-series/${invoice.id}`, a.pm.accessToken, { version: 1, nextNumber: 5 })).status).toBe(403);
+    expect((await h.patch(`/properties/${p}/number-series/${invoice.id}`, st.pm.accessToken, { version: 1, nextNumber: 5 })).status).toBe(403);
     await h.db.superPool.query(`UPDATE receivables.number_series SET first_used_at = now() WHERE id = $1`, [invoice.id]);
+    // The row version did not move (the test sets the first use directly), so the edit is current and the lock answers.
     const locked = await h.patch(`/properties/${p}/number-series/${invoice.id}`, a.admin.accessToken, { version: 1, prefix: 'NEW' });
     expect(locked.status).toBe(409);
-    expect(locked.body.error.code).toBe('VERSION_CONFLICT');
-    const fresh = await h.patch(`/properties/${p}/number-series/${invoice.id}`, a.admin.accessToken, { version: 2, prefix: 'NEW' });
-    expect(fresh.status).toBe(409);
-    expect(fresh.body.error.code).toBe('NUMBER_SERIES_IN_USE');
+    expect(locked.body.error.code).toBe('NUMBER_SERIES_IN_USE');
   });
 
   it('ADR-0008: a series is addressed by its id only; a document number in the path is refused', async () => {

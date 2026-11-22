@@ -266,10 +266,11 @@ export class CollectingEntityService {
           if (used.has(id)) abort(invalidState('The collecting entity is in use and its change cannot be cancelled'));
           must(cancelPendingChange(toFacts(row, used), today));
           const predecessor = rows.find((r) => r.cancelledAt === null && r.id !== id && r.effectiveTo === row.effectiveFrom);
-          if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, null);
           const now = this.d.clock.now();
           const next: CollectingEntityRow = { ...row, cancelledAt: now, version: row.version + 1 };
+          // The change is cancelled first: a live change would overlap the predecessor's open period (OQ-67).
           if (!(await tx.entities.update(next, expectedVersion))) abort(versionConflict());
+          if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, null);
           await tx.series.retireUnusedForEntity(id, now);
           await tx.audit.record({
             ...auditBy(actor, meta),

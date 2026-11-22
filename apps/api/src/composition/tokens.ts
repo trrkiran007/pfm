@@ -12,6 +12,11 @@ import type { IdentityQueries } from '@propsquare/application-identity/public';
 import type { PropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
 import type { RegistrationService, ResidencyQueries, ResidencyService } from '@propsquare/application-residency';
 import type { TenancyQueries, TenancyService, UploadSigner } from '@propsquare/application-tenancy';
+import type {
+  BillingSettingsService,
+  CollectingEntityService,
+  NumberSeriesService,
+} from '@propsquare/application-receivables';
 
 // DI tokens. NestJS code always uses @Inject(TOKEN): no reliance on emitted decorator metadata,
 // so tsx and Vitest (esbuild) run the app unchanged (docs/iterations/I0.md).
@@ -52,6 +57,12 @@ export interface AppServices {
   readonly slots: SlotService;
   readonly bookings: BookingService;
   readonly lifecycle: BookingLifecycleService;
+  /** I4 slice 1: collecting entity (RWA-01), billing settings (BIL-04) and number series (ADM-04). */
+  readonly receivables: {
+    readonly entities: CollectingEntityService;
+    readonly settings: BillingSettingsService;
+    readonly series: NumberSeriesService;
+  };
   /** OQ-12 notification port; bound to the fake adapter until the I7 channels exist. */
   readonly notifications: NotificationPort;
 }

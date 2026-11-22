@@ -79,6 +79,20 @@ const emptyState = (): FakeState => ({
   writes: 0,
 });
 
+/**
+ * The no-overlap exclusion of migration 0029 (OQ-67): live entities of one property never overlap. Open periods run to
+ * infinity. The check runs on every write, as the database does, so an ordering mistake fails here too.
+ */
+function assertNoOverlap(all: readonly CollectingEntityRow[], row: CollectingEntityRow): void {
+  if (row.cancelledAt) return;
+  const end = (r: CollectingEntityRow) => r.effectiveTo ?? '9999-12-31';
+  for (const other of all) {
+    if (other.id === row.id || other.cancelledAt || other.propertyId !== row.propertyId) continue;
+    if (row.effectiveFrom < end(other) && other.effectiveFrom < end(row))
+      throw Object.assign(new Error('exclusion violation'), { code: '23P01', constraint: 'collecting_entity_no_overlap' });
+  }
+}
+
 export class SequenceIds implements IdGenerator {
   private n = 0;
   next(): Uuid {
@@ -158,20 +172,23 @@ export class FakeReceivables {
         s.entities.filter((e) => e.propertyId === PROPERTY).sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : 1)),
       get: async (id) => s.entities.find((e) => e.id === id && e.propertyId === PROPERTY) ?? null,
       insert: async (row) => {
+        assertNoOverlap(s.entities, row);
         mark();
         s.entities.push(row);
       },
       update: async (row, expectedVersion) => {
         const i = s.entities.findIndex((e) => e.id === row.id);
         if (i < 0 || s.entities[i]?.version !== expectedVersion) return false;
+        assertNoOverlap(s.entities, row);
         mark();
         s.entities[i] = row;
         return true;
       },
       setEffectiveTo: async (id, effectiveTo) => {
-        mark();
         const i = s.entities.findIndex((e) => e.id === id);
         const current = s.entities[i];
+        if (current) assertNoOverlap(s.entities, { ...current, effectiveTo });
+        mark();
         if (current) s.entities[i] = { ...current, effectiveTo };
       },
       usedIds: async (ids) =>
