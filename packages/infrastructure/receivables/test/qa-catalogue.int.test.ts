@@ -292,8 +292,8 @@ describe('CLAUDE.md section 5 / BR-ACC-01 composite foreign keys', () => {
     expect(
       await code(
         db.superPool.query(
-          `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, entry_type, balance_delta, advance_delta, balance_after, advance_after, ref_type, ref_id)
-           VALUES ($1,$2,$3,$4,1,'opening_advance',0,100,0,100,'opening',$5)`,
+          `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, business_date, entry_type, balance_delta, advance_delta, balance_after, advance_after, ref_type, ref_id)
+           VALUES ($1,$2,$3,$4,1,'2026-04-01','opening_advance',0,100,0,100,'opening',$5)`,
           [ids.next(), tenantB, property, account, ids.next()],
         ),
       ),

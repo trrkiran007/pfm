@@ -259,9 +259,9 @@ describe('BR-MNY-04 / OQ-71 accounts and ledger constraints', () => {
     expect(
       await code(
         db.superPool.query(
-          `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, entry_type, balance_delta, advance_delta,
+          `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, business_date, entry_type, balance_delta, advance_delta,
              balance_after, advance_after, ref_type, ref_id)
-           VALUES ($1,$2,$3,$4,1,'opening_due',0,0,0,0,'opening',$5)`,
+           VALUES ($1,$2,$3,$4,1,'2026-04-01','opening_due',0,0,0,0,'opening',$5)`,
           [ids.next(), s.tenant, s.property, acc, ids.next()],
         ),
       ),
@@ -275,9 +275,9 @@ describe('BR-MNY-04 / OQ-71 accounts and ledger constraints', () => {
     expect(
       await code(
         db.superPool.query(
-          `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, entry_type, balance_delta, advance_delta,
+          `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, business_date, entry_type, balance_delta, advance_delta,
              balance_after, advance_after, ref_type, ref_id)
-           VALUES ($1,$2,$3,$4,1,'opening_due',5,0,5,0,'opening',$5)`,
+           VALUES ($1,$2,$3,$4,1,'2026-04-01','opening_due',5,0,5,0,'opening',$5)`,
           [ids.next(), s.tenant, s.property, acc, ids.next()],
         ),
       ),
@@ -289,9 +289,9 @@ describe('BR-MNY-04 / OQ-71 accounts and ledger constraints', () => {
     const acc = await account(s);
     const id = ids.next();
     await db.superPool.query(
-      `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, entry_type, balance_delta, advance_delta,
+      `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, business_date, entry_type, balance_delta, advance_delta,
          balance_after, advance_after, ref_type, ref_id)
-       VALUES ($1,$2,$3,$4,1,'opening_due',5,0,5,0,'opening',$5)`,
+       VALUES ($1,$2,$3,$4,1,'2026-04-01','opening_due',5,0,5,0,'opening',$5)`,
       [id, s.tenant, s.property, acc, ids.next()],
     );
     expect(

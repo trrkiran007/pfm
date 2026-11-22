@@ -196,9 +196,9 @@ async function seedReceivables(t: World['alpha']) {
     [account, t.tenantId, t.p1, h.ids.next()],
   );
   await h.db.superPool.query(
-    `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, entry_type, balance_delta, advance_delta,
+    `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, business_date, entry_type, balance_delta, advance_delta,
        balance_after, advance_after, ref_type, ref_id)
-     VALUES ($1,$2,$3,$4,1,'opening_advance',0,500,0,500,'opening',$5)`,
+     VALUES ($1,$2,$3,$4,1,'2026-04-01','opening_advance',0,500,0,500,'opening',$5)`,
     [h.ids.next(), t.tenantId, t.p1, account, h.ids.next()],
   );
   await h.db.superPool.query(
