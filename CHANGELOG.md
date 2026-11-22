@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## Unreleased — I2 Property Registry, Parking & Residency
+## v0.1.0-i2 — I2 Property Registry, Parking & Residency (2026-11-22)
 
 ### Added
 - Property registry context (PRP-01..07, PRP-09..14): structure levels (up to six, PRP-01, PRP-09),
