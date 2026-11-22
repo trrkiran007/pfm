@@ -10,7 +10,6 @@ const BANK = {
 };
 const ENTITY = '0195f3a0-0000-7000-8000-000000000011';
 const OTHER_ENTITY = '0195f3a0-0000-7000-8000-000000000012';
-const TENANT = '0195f3a0-0000-7000-8000-000000000001';
 
 describe('RWA-01 bank details envelope encryption', () => {
   it('RWA-01: the key-encryption key must be configured and decode to 32 bytes', () => {
@@ -20,7 +19,7 @@ describe('RWA-01 bank details envelope encryption', () => {
   });
 
   it('RWA-01: sealed bank details never carry the account number or the IFSC in clear', async () => {
-    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK), () => TENANT);
+    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK));
     const sealed = await vault.seal(BANK, ENTITY);
     const bytes = Buffer.concat([Buffer.from(sealed.wrappedDek), Buffer.from(sealed.sealed)]);
     expect(bytes.includes(Buffer.from('123456789012'))).toBe(false);
@@ -28,13 +27,13 @@ describe('RWA-01 bank details envelope encryption', () => {
   });
 
   it('RWA-01: open returns the sealed details', async () => {
-    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK), () => TENANT);
+    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK));
     const sealed = await vault.seal(BANK, ENTITY);
     expect(await vault.open(sealed, ENTITY)).toEqual(BANK);
   });
 
   it('RWA-01: every seal uses a new data key and nonce', async () => {
-    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK), () => TENANT);
+    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK));
     const a = await vault.seal(BANK, ENTITY);
     const b = await vault.seal(BANK, ENTITY);
     expect(Buffer.from(a.sealed).equals(Buffer.from(b.sealed))).toBe(false);
@@ -42,13 +41,13 @@ describe('RWA-01 bank details envelope encryption', () => {
   });
 
   it('RWA-01: a sealed value opened for another entity fails (the entity id is authenticated)', async () => {
-    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK), () => TENANT);
+    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK));
     const sealed = await vault.seal(BANK, ENTITY);
     await expect(vault.open(sealed, OTHER_ENTITY)).rejects.toThrow();
   });
 
   it('RWA-01: a tampered ciphertext fails to open', async () => {
-    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK), () => TENANT);
+    const vault = new ReceivablesBankVault(parseReceivablesKek(KEK));
     const sealed = await vault.seal(BANK, ENTITY);
     const tampered = Buffer.from(sealed.sealed);
     tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 1;
@@ -56,8 +55,8 @@ describe('RWA-01 bank details envelope encryption', () => {
   });
 
   it('RWA-01: a different key-encryption key cannot open the details', async () => {
-    const a = new ReceivablesBankVault(parseReceivablesKek(KEK), () => TENANT);
-    const b = new ReceivablesBankVault(parseReceivablesKek(Buffer.alloc(32, 6).toString('base64')), () => TENANT);
+    const a = new ReceivablesBankVault(parseReceivablesKek(KEK));
+    const b = new ReceivablesBankVault(parseReceivablesKek(Buffer.alloc(32, 6).toString('base64')));
     const sealed = await a.seal(BANK, ENTITY);
     await expect(b.open(sealed, ENTITY)).rejects.toThrow();
   });
