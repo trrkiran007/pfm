@@ -103,7 +103,7 @@ constraint change ships as a forward migration; 0022 is not edited.
 Two sets deliberately do not gain `checked_in`:
 
 - Booking limits: BR-BKG-04 lists held, pending and confirmed, and BRD section 7 takes precedence
-  (open as OQ-57).
+  (OQ-57, accepted 2026-11-22).
 - Bookings cancelled by a maintenance closure: `checked_in` → `cancelled` is not a legal transition.
 
 ## Related requirements
