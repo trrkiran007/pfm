@@ -1,17 +1,15 @@
-import type {
-  DrawRunRecord,
-  NodeView,
-  OccupantRef,
-  ParkingSpaceRecord,
-} from '@propsquare/application-property-registry';
-import { unitOccupantView } from './residency-views';
 import {
   formatArea,
   type Allotment,
+  type DrawRunRecord,
+  type NodeView,
+  type OccupantRef,
+  type ParkingSpaceRecord,
   type StructureLevel,
-  type UnitType,
   type Unit,
-} from '@propsquare/domain-property-registry';
+  type UnitType,
+} from '@propsquare/application-property-registry';
+import { unitOccupantView } from './residency-views';
 
 /** API views of the property registry: decimal areas, camelCase, no domain objects leave the module. */
 
