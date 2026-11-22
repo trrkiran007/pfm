@@ -11,7 +11,8 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  # A run on main always finishes, so no release goes unchecked (OQ-80).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -36,7 +37,10 @@ jobs:
       - name: OpenAPI is generated from code and committed
         run: pnpm openapi:check
       # OQ-80: runs on pushes to main as well as pull requests, against the previous release tag. Fails closed.
+      # On a push the base comes from the tip before the push, so a release tagged inside the push is itself checked.
       - name: OpenAPI breaking-change gate (oasdiff)
+        env:
+          OPENAPI_DIFF_BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: pnpm openapi:diff
       # Testcontainers: Docker is available on ubuntu-latest runners.
       - run: pnpm test:int
