@@ -355,8 +355,9 @@ export class CollectingEntityService {
       sealed,
       version: 1,
     };
-    await tx.entities.insert(row);
+    // The predecessor's open period ends before the new one starts: the no-overlap constraint (OQ-67) sees both at once.
     if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, effectiveFrom);
+    await tx.entities.insert(row);
 
     const year = startYearOn(effectiveFrom, gate.settings.financialYearStartMonth);
     const prefixes: Record<SeriesKind, string> = { invoice: input.invoicePrefix, opening: input.openingPrefix };
