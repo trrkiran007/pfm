@@ -488,6 +488,8 @@ export class DrizzleBookingRepository implements BookingRepository {
         cancellationTiers: b.cancellationTiers.map((t) => ({ ...t })),
       },
       createdByKind: b.createdByKind,
+      // BKG-04: a held booking carries its hold expiry (constraint booking_check3); other statuses carry null.
+      holdExpiresAt: b.holdExpiresAt,
       version: b.version,
       createdBy: this.actorUserId,
       updatedBy: this.actorUserId,
