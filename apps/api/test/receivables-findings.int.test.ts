@@ -75,3 +75,56 @@ describe('RWA-01 text that is not well-formed Unicode', () => {
     expect(edit.body.error.code).toBe('VALIDATION_FAILED');
   });
 });
+
+describe('ADM-01 writes to the predecessor and to the series are audited', () => {
+  const audited = async (entityId: string, action: string) =>
+    (
+      await h.db.superPool.query(
+        `SELECT actor_user_id, before, after FROM audit.audit_log WHERE entity_id = $1 AND action = $2
+          ORDER BY occurred_at, id`,
+        [entityId, action],
+      )
+    ).rows;
+  const seriesOf = async (entityId: string) =>
+    (
+      await h.db.superPool.query<{ id: string; series: string; financial_year: number; prefix: string }>(
+        `SELECT id, series, financial_year, prefix FROM receivables.number_series WHERE collecting_entity_id = $1
+          ORDER BY series`,
+        [entityId],
+      )
+    ).rows;
+
+  it('ADM-01: scheduling and cancelling audit the predecessor period, and the series created and retired', async () => {
+    const p = await property();
+    const first = await create(p);
+    expect((await audited(first.body.id, 'receivables.collecting_entity.created'))[0].after.series).toEqual(
+      (await seriesOf(first.body.id)).map((s) => ({
+        id: s.id,
+        series: s.series,
+        financialYear: s.financial_year,
+        prefix: s.prefix,
+      })),
+    );
+    const change = await create(p, { replacesEntityId: first.body.id, replacesVersion: 1 });
+    const cancelled = await h.post(`/properties/${p}/collecting-entities/${change.body.id}/cancel-change`, token, {
+      version: 1,
+    });
+    expect(cancelled.status).toBe(200);
+    expect(await audited(first.body.id, 'receivables.collecting_entity.period_changed')).toEqual([
+      {
+        actor_user_id: a.admin.userId,
+        before: { effectiveTo: null },
+        after: { effectiveTo: change.body.effectiveFrom },
+      },
+      {
+        actor_user_id: a.admin.userId,
+        before: { effectiveTo: change.body.effectiveFrom },
+        after: { effectiveTo: null },
+      },
+    ]);
+    const [cancellation] = await audited(change.body.id, 'receivables.collecting_entity.change_cancelled');
+    expect([...cancellation.after.retiredSeriesIds].sort()).toEqual(
+      (await seriesOf(change.body.id)).map((s) => s.id).sort(),
+    );
+  });
+});
