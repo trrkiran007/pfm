@@ -33,5 +33,6 @@
       "cache": false,
       "persistent": true
     }
-  }
+  },
+  "globalDependencies": ["tsconfig.depcruise.json"]
 }
