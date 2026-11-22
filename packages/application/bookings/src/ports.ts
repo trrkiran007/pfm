@@ -174,8 +174,63 @@ export interface BookingsTx {
   readonly policies: PolicyRepository;
   readonly bookings: BookingRepository;
   readonly settings: SettingsRepository;
+  /** ADR-0006: the context's inbox, checked and recorded in the same transaction as a consumer's effect. */
+  readonly inbox: BookingInbox;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
+}
+
+/** ADR-0006 inbox of the bookings context: `(consumer, event id)` is recorded once. */
+export interface BookingInbox {
+  seen(consumer: string, eventId: string): Promise<boolean>;
+  record(consumer: string, eventId: string, tenantId: string): Promise<void>;
+}
+
+/** BKG-10: a reminder that is due, with the state of its booking read under the same row locks. */
+export interface DueReminder {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly bookingId: string;
+  readonly offsetHours: number;
+  readonly dueAt: Date;
+  readonly bookingStatus: BookingState;
+  readonly amenityId: string;
+  readonly memberId: string;
+  readonly startsAt: Date;
+  readonly endsAt: Date;
+}
+
+/** Tenant-wide reminder access for the scheduled dispatcher (rows of every property of the tenant, RLS-scoped). */
+export interface ReminderJobRepository {
+  /**
+   * Unsent, uncancelled reminders due at or before `now`, oldest first, at most `limit`. The rows and their bookings
+   * are locked FOR UPDATE SKIP LOCKED, so a second replica skips what the first is dispatching (BKG-10, concurrency).
+   */
+  claimDue(now: Date, limit: number): Promise<DueReminder[]>;
+  markSent(reminderId: string, at: Date): Promise<void>;
+  void(reminderId: string, at: Date): Promise<void>;
+}
+
+/** Tenant-wide hold access for the stale-hold sweep (BKG-04). */
+export interface HoldJobRepository {
+  /** Held bookings whose hold lapsed at or before `now`, locked FOR UPDATE SKIP LOCKED, at most `limit`. */
+  claimLapsed(now: Date, limit: number): Promise<Booking[]>;
+  /** Optimistic: false when the stored version is not `expectedVersion`. The row's own property is used. */
+  update(b: Booking, expectedVersion: number, at: Date): Promise<boolean>;
+}
+
+/** What one scheduled job transaction can touch: its own schema only (CLAUDE.md section 5). */
+export interface BookingJobTx {
+  readonly reminders: ReminderJobRepository;
+  readonly holds: HoldJobRepository;
+  readonly audit: AuditRecorder;
+  readonly outbox: EventOutbox;
+}
+
+/** One transaction per tenant and job run, inside that tenant's RLS context (ADR-0004, ADR-0006). */
+export interface BookingJobsUnitOfWork {
+  run<T>(tenantId: string, fn: (tx: BookingJobTx) => Promise<T>): Promise<T>;
 }
 
 export interface BookingsScope {

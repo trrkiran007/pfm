@@ -10,6 +10,10 @@ export const BookingEvents = {
   checkedIn: 'bookings.booking.checked-in.v1',
   completed: 'bookings.booking.completed.v1',
   noShow: 'bookings.booking.no-show.v1',
+  /** BKG-04: a held booking whose hold lapsed was expired by the stale-hold sweep. */
+  expired: 'bookings.booking.expired.v1',
+  /** BKG-10: one reminder is due for a confirmed booking (emitted by the reminder dispatcher, consumed by notifications). */
+  reminderDue: 'bookings.booking.reminder-due.v1',
   /** AMN-09: one closure of an amenity period. */
   amenityClosed: 'bookings.amenity.closed.v1',
 } as const;

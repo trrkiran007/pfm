@@ -12,3 +12,4 @@ export * from './booking-state';
 export * from './limits';
 export * from './booking';
 export * from './lifecycle';
+export * from './scheduled';

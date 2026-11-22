@@ -6,3 +6,5 @@ export * from './booking-service';
 export * from './dto';
 export * from './events';
 export * from './lifecycle-service';
+export * from './scheduled-jobs';
+export * from './booking-notifier';

@@ -357,7 +357,7 @@ export class BookingLifecycleService {
 }
 
 /** Event payload of a lifecycle transition: identifiers, status, initiator and refund (no free text, CLAUDE.md section 10). */
-const lifecyclePayload = (b: Booking): Record<string, unknown> => ({
+export const lifecyclePayload = (b: Booking): Record<string, unknown> => ({
   ...bookingPayload(b),
   cancelInitiator: b.cancelInitiator,
   refundMinor: b.refundMinor.toString(),
