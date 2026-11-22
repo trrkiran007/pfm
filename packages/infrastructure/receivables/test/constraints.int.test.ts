@@ -110,18 +110,18 @@ describe('RWA-01 / OQ-67 collecting entity periods', () => {
   });
 });
 
-describe('ADM-04 / OQ-01 / OQ-69 number series', () => {
-  async function series(s: Scope, entityId: string, opts: { series?: string; fy?: number; prefix?: string; tax?: string | null; entityProperty?: string } = {}) {
-    const id = ids.next();
-    await db.superPool.query(
-      `INSERT INTO receivables.number_series (id, tenant_id, property_id, collecting_entity_id, series, financial_year,
-         tax_registration, prefix)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [id, s.tenant, s.property, entityId, opts.series ?? 'invoice', opts.fy ?? 2026, opts.tax ?? null, opts.prefix ?? 'INV'],
-    );
-    return id;
-  }
+async function series(s: Scope, entityId: string, opts: { series?: string; fy?: number; prefix?: string; tax?: string | null; entityProperty?: string } = {}) {
+  const id = ids.next();
+  await db.superPool.query(
+    `INSERT INTO receivables.number_series (id, tenant_id, property_id, collecting_entity_id, series, financial_year,
+       tax_registration, prefix)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [id, s.tenant, s.property, entityId, opts.series ?? 'invoice', opts.fy ?? 2026, opts.tax ?? null, opts.prefix ?? 'INV'],
+  );
+  return id;
+}
 
+describe('ADM-04 / OQ-01 / OQ-69 number series', () => {
   it('OQ-01: one series per property, entity, kind and financial year', async () => {
     const s = scope();
     const e = await entity(s);
@@ -147,6 +147,20 @@ describe('ADM-04 / OQ-01 / OQ-69 number series', () => {
     const eb = await entity(b, { tax: '07ABCDE1234F1Z5' });
     await series(a, ea, { tax: '29ABCDE1234F1Z5' });
     await expect(series(b, eb, { tax: '07ABCDE1234F1Z5' })).resolves.toEqual(expect.any(String));
+  });
+
+  it('OQ-69 / RWA-01: a series retired by a cancelled change releases its prefix; an unused series only', async () => {
+    const tenant = ids.next();
+    const a = { tenant, property: ids.next() };
+    const b = { tenant, property: ids.next() };
+    const ea = await entity(a, { tax: '29ABCDE1234F1Z5' });
+    const eb = await entity(b, { tax: '29ABCDE1234F1Z5' });
+    const retired = await series(a, ea, { tax: '29ABCDE1234F1Z5' });
+    await db.superPool.query(`UPDATE receivables.number_series SET retired_at = now() WHERE id = $1`, [retired]);
+    await expect(series(b, eb, { tax: '29ABCDE1234F1Z5' })).resolves.toEqual(expect.any(String));
+    const used = await series(scope(), await entity(scope()), { prefix: 'USD' });
+    await db.superPool.query(`UPDATE receivables.number_series SET first_used_at = now() WHERE id = $1`, [used]);
+    expect(await code(db.superPool.query(`UPDATE receivables.number_series SET retired_at = now() WHERE id = $1`, [used]))).toBe('23514');
   });
 
   it('OQ-69: a prefix longer than four characters or containing a slash is refused', async () => {
