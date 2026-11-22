@@ -200,6 +200,17 @@ export class FakeReceivables {
       update: async (row, expectedVersion) => {
         const i = s.series.findIndex((r) => r.id === row.id);
         if (i < 0 || s.series[i]?.version !== expectedVersion) return false;
+        const clash = s.series.some(
+          (r) =>
+            r.id !== row.id &&
+            r.retiredAt === null &&
+            r.tenantId === row.tenantId &&
+            (r.taxRegistration ?? '') === (row.taxRegistration ?? '') &&
+            r.series === row.series &&
+            r.financialYear === row.financialYear &&
+            r.prefix === row.prefix,
+        );
+        if (clash) throw Object.assign(new Error('unique'), { code: '23505' });
         mark();
         s.series[i] = row;
         return true;
