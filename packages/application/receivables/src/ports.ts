@@ -27,6 +27,8 @@ export interface ModuleReader {
 
 /** Bank details sealed with a per-entity data key (ADR-0014 pattern). The bytes are opaque to the application. */
 export interface SealedBankDetails {
+  /** The version of the key-encryption key that wrapped the data key (`kek_version`). */
+  readonly kekVersion: number;
   readonly wrappedDek: Uint8Array;
   readonly sealed: Uint8Array;
 }

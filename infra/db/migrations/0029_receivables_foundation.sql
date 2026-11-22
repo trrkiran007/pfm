@@ -25,6 +25,8 @@ CREATE TABLE receivables.collecting_entity (
   effective_to      date,
   cancelled_at      timestamptz,
   account_last4     text        NOT NULL CHECK (account_last4 ~ '^[0-9]{4}$'),
+  -- The version of the key-encryption key that wrapped wrapped_dek (rotation re-wraps, ADR-0014).
+  kek_version       integer     NOT NULL DEFAULT 1 CHECK (kek_version >= 1),
   wrapped_dek       bytea       NOT NULL,
   bank_sealed       bytea       NOT NULL,
   created_at        timestamptz NOT NULL DEFAULT now(),

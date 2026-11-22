@@ -27,6 +27,7 @@ export const collectingEntity = receivablesSchema.table('collecting_entity', {
   effectiveTo: date('effective_to', { mode: 'string' }),
   cancelledAt: ts('cancelled_at'),
   accountLast4: text('account_last4').notNull(),
+  kekVersion: integer('kek_version').notNull(),
   wrappedDek: bytea('wrapped_dek').notNull(),
   bankSealed: bytea('bank_sealed').notNull(),
   createdAt: ts('created_at').notNull().defaultNow(),

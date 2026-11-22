@@ -30,23 +30,45 @@ function open(key: Buffer, sealed: Buffer, aad: string): Buffer {
   return Buffer.concat([decipher.update(sealed.subarray(IV_LEN + TAG_LEN)), decipher.final()]);
 }
 
+/** The associated data of a wrapped data key: its key version and its entity. */
+const wrapLabel = (version: number, entityId: string) => `receivables.dek:v${version}:${entityId}`;
+
 /**
- * RWA-01 envelope encryption: a random data key per entity, wrapped by the key-encryption key; the bank details are
+ * RWA-01 envelope encryption: a random data key per entity, wrapped by the key-encryption key of a version; the bank details are
  * sealed under the data key. The entity id is authenticated, so a value cannot be moved to another
- * entity (entity ids are unique UUIDs). Plaintext never leaves this module except through `open`, which the application calls only to mask a read.
+ * entity (entity ids are unique UUIDs), and so is the key version. Plaintext never leaves this module except through `open`, which the application calls only to mask a read.
  */
 export class ReceivablesBankVault implements BankVault {
-  constructor(private readonly kek: Buffer) {}
+  private readonly keys: ReadonlyMap<number, Buffer>;
+
+  /**
+   * `kek` seals under `version` (written as `kek_version`). A value is opened with the key of its own version, so
+   * `previous` holds the keys of versions still stored (rotation by re-wrapping, ADR-0014).
+   */
+  constructor(
+    kek: Buffer,
+    private readonly version = 1,
+    previous: ReadonlyMap<number, Buffer> = new Map(),
+  ) {
+    this.keys = new Map([...previous, [version, kek]]);
+  }
+
+  private keyOf(version: number): Buffer {
+    const key = this.keys.get(version);
+    if (!key) throw new Error(`the receivables key version ${version} is not configured`);
+    return key;
+  }
 
   async seal(details: BankDetails, entityId: string): Promise<SealedBankDetails> {
     const dek = randomBytes(32);
-    const wrappedDek = seal(this.kek, dek, `receivables.dek:${entityId}`);
+    const wrappedDek = seal(this.keyOf(this.version), dek, wrapLabel(this.version, entityId));
     const sealed = seal(dek, Buffer.from(JSON.stringify(details), 'utf8'), `receivables.bank:${entityId}`);
-    return { wrappedDek: new Uint8Array(wrappedDek), sealed: new Uint8Array(sealed) };
+    return { kekVersion: this.version, wrappedDek: new Uint8Array(wrappedDek), sealed: new Uint8Array(sealed) };
   }
 
   async open(sealed: SealedBankDetails, entityId: string): Promise<BankDetails> {
-    const dek = open(this.kek, Buffer.from(sealed.wrappedDek), `receivables.dek:${entityId}`);
+    const { kekVersion } = sealed;
+    const dek = open(this.keyOf(kekVersion), Buffer.from(sealed.wrappedDek), wrapLabel(kekVersion, entityId));
     const plain = open(dek, Buffer.from(sealed.sealed), `receivables.bank:${entityId}`);
     // OQ-85: a decrypted value must still be a complete bank detail set; the error never echoes its content.
     let parsed: unknown;

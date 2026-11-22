@@ -80,7 +80,11 @@ export interface CreateCollectingEntityInput {
 
 /** The stored form of a created entity: the bank fields stay sealed, so the stored response holds no bank value in clear (OQ-85). */
 export interface StoredCollectingEntity extends Omit<CollectingEntityDto, 'bank'> {
-  readonly sealedBank: { readonly wrappedDek: readonly number[]; readonly sealed: readonly number[] };
+  readonly sealedBank: {
+    readonly kekVersion: number;
+    readonly wrappedDek: readonly number[];
+    readonly sealed: readonly number[];
+  };
 }
 
 /** OQ-83: how many times a default prefix is re-chosen after a racing property took it (the unique index decides). */
@@ -262,7 +266,11 @@ export class CollectingEntityService {
   private async unseal(stored: StoredCollectingEntity): Promise<CollectingEntityDto> {
     const { sealedBank, ...rest } = stored;
     const bank = await this.d.bank.open(
-      { wrappedDek: Uint8Array.from(sealedBank.wrappedDek), sealed: Uint8Array.from(sealedBank.sealed) },
+      {
+        kekVersion: sealedBank.kekVersion,
+        wrappedDek: Uint8Array.from(sealedBank.wrappedDek),
+        sealed: Uint8Array.from(sealedBank.sealed),
+      },
       stored.id,
     );
     return { ...rest, bank: maskBankDetails(bank) };
@@ -551,7 +559,11 @@ export class CollectingEntityService {
     const { bank: _masked, ...dto } = toEntityDto(row, input.bank, false, today);
     return ok({
       ...dto,
-      sealedBank: { wrappedDek: Array.from(sealed.wrappedDek), sealed: Array.from(sealed.sealed) },
+      sealedBank: {
+        kekVersion: sealed.kekVersion,
+        wrappedDek: Array.from(sealed.wrappedDek),
+        sealed: Array.from(sealed.sealed),
+      },
     });
   }
 

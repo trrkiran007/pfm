@@ -206,7 +206,7 @@ export class FakeReceivables {
       this.sealCalls += 1;
       const token = this.vault.size + 1;
       this.vault.set(token, details);
-      return { wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(token) };
+      return { kekVersion: 1, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(token) };
     },
     open: async (sealed: SealedBankDetails): Promise<BankDetails> => {
       const details = this.vault.get(sealed.sealed[0] ?? 0);
@@ -533,7 +533,7 @@ export class FakeReceivables {
       effectiveTo: opts.to ?? null,
       cancelledAt: opts.cancelled ? NOW : null,
       accountLast4: '9012',
-      sealed: { wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(this.sealToken(BANK)) },
+      sealed: { kekVersion: 1, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(this.sealToken(BANK)) },
       version: opts.version ?? 1,
     };
     this.state.entities.push(row);

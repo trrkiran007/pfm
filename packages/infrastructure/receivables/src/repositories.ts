@@ -34,7 +34,11 @@ const toEntity = (r: typeof s.collectingEntity.$inferSelect): CollectingEntityRo
   effectiveTo: (r.effectiveTo ?? null) as LocalDate | null,
   cancelledAt: r.cancelledAt,
   accountLast4: r.accountLast4,
-  sealed: { wrappedDek: new Uint8Array(r.wrappedDek), sealed: new Uint8Array(r.bankSealed) },
+  sealed: {
+    kekVersion: r.kekVersion,
+    wrappedDek: new Uint8Array(r.wrappedDek),
+    sealed: new Uint8Array(r.bankSealed),
+  },
   version: r.version,
 });
 
@@ -138,6 +142,7 @@ export class DrizzleEntityRepository implements EntityRepository {
       effectiveTo: row.effectiveTo,
       cancelledAt: row.cancelledAt,
       accountLast4: row.accountLast4,
+      kekVersion: row.sealed.kekVersion,
       wrappedDek: Buffer.from(row.sealed.wrappedDek),
       bankSealed: Buffer.from(row.sealed.sealed),
       version: row.version,
@@ -156,6 +161,7 @@ export class DrizzleEntityRepository implements EntityRepository {
         effectiveTo: row.effectiveTo,
         cancelledAt: row.cancelledAt,
         accountLast4: row.accountLast4,
+        kekVersion: row.sealed.kekVersion,
         wrappedDek: Buffer.from(row.sealed.wrappedDek),
         bankSealed: Buffer.from(row.sealed.sealed),
         version: row.version,

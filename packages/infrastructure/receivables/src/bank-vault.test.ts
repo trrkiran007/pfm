@@ -62,7 +62,7 @@ describe('RWA-01 bank details envelope encryption', () => {
     const sealed = await vault.seal(BANK, ENTITY);
     const tampered = Buffer.from(sealed.sealed);
     tampered[tampered.length - 1] = (tampered[tampered.length - 1] ?? 0) ^ 1;
-    await expect(vault.open({ wrappedDek: sealed.wrappedDek, sealed: tampered }, ENTITY)).rejects.toThrow();
+    await expect(vault.open({ ...sealed, sealed: tampered }, ENTITY)).rejects.toThrow();
   });
 
   it('RWA-01: a different key-encryption key cannot open the details', async () => {
