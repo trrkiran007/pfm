@@ -57,6 +57,8 @@ function text(value: unknown, field: string, max: number): Result<string, Domain
   if (v.length < 1 || v.length > max) return err(invalid(field, `must be 1 to ${max} characters`));
   // RWA-01: a NUL character is never stored (PostgreSQL text cannot hold it); it is a validation error, not a 500.
   if (v.includes('\u0000')) return err(invalid(field, 'must not contain a NUL character'));
+  // The same class: a lone surrogate is not a character (PostgreSQL JSON refuses it, UTF-8 would silently replace it).
+  if (/\p{Surrogate}/u.test(v)) return err(invalid(field, 'must be well-formed text'));
   return ok(v);
 }
 
