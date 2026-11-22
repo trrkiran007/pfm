@@ -97,8 +97,8 @@ describe('ADR-0004 the repositories persist what their ports promise', () => {
     await db.superPool.query(`UPDATE receivables.number_series SET first_used_at = now() WHERE id = $1`, [series.id]);
     const elsewhere = ids.next();
     await withTenantTransaction(db.superPool, { tenantId: w.tenant }, async (tx) => {
-      const entities = new DrizzleEntityRepository(tx.db, elsewhere);
-      const numbers = new DrizzleNumberSeriesRepository(tx.db, elsewhere);
+      const entities = new DrizzleEntityRepository(tx.db, w.tenant, elsewhere);
+      const numbers = new DrizzleNumberSeriesRepository(tx.db, w.tenant, elsewhere);
       expect(await entities.usedIds([entity.id])).toEqual(new Set());
       expect(await entities.update({ ...entity, legalName: 'Moved', version: 2 }, 1)).toBe(false);
       expect(await numbers.update({ ...series, prefix: 'MV', version: 2 }, 1)).toBe(false);
