@@ -37,3 +37,6 @@ infra/**/secrets/
 /PropSquare — Business Requirements Document v*.pdf
 /Property & Facility Management Platform — BRD v*.pdf
 /chats/
+
+# Claude Code agent worktrees
+.claude/worktrees/

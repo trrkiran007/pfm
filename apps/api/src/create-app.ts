@@ -29,6 +29,8 @@ export async function createApp(
   });
   // Client IPs for audit and rate limits come from the ingress (one proxy hop in LKE).
   app.set('trust proxy', opts.trustProxy ?? false);
+  // I2 registry CSV import: raw text bodies for text/csv only, up to 2 MB (JSON keeps the default limit).
+  app.useBodyParser('text', { type: 'text/csv', limit: '2mb' });
 
   // API-02: token auth, no cookies — so CORS never needs credentials.
   if (opts.corsOrigins?.length) {

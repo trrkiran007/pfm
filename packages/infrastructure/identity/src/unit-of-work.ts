@@ -1,8 +1,10 @@
 import type { DbScope, EventOutbox, OutboxEvent } from '@propsquare/application-kernel';
-import type { IdentityTx, IdentityUnitOfWork } from '@propsquare/application-identity';
+import type { IdentityInboxRepository, IdentityTx, IdentityUnitOfWork } from '@propsquare/application-identity';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import { appendOutboxEvent, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import { sql } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import {
   DrizzleDeviceRepository,
   DrizzleInvitationRepository,
@@ -25,6 +27,22 @@ class IdentityOutbox implements EventOutbox {
   }
 }
 
+/** ADR-0006 inbox of the identity consumers (migration 0005): one row per (consumer, event). */
+class IdentityInbox implements IdentityInboxRepository {
+  constructor(private readonly db: NodePgDatabase) {}
+  async seen(consumer: string, eventId: string): Promise<boolean> {
+    const res = await this.db.execute(
+      sql`SELECT 1 FROM identity.inbox_event WHERE consumer = ${consumer} AND event_id = ${eventId}`,
+    );
+    return res.rows.length > 0;
+  }
+  async record(consumer: string, eventId: string, tenantId: string): Promise<void> {
+    await this.db.execute(
+      sql`INSERT INTO identity.inbox_event (consumer, event_id, tenant_id) VALUES (${consumer}, ${eventId}, ${tenantId})`,
+    );
+  }
+}
+
 export class PgIdentityUnitOfWork implements IdentityUnitOfWork {
   constructor(private readonly d: { pool: Pool; kek: Buffer; ids: IdGenerator; clock: Clock }) {}
 
@@ -38,6 +56,7 @@ export class PgIdentityUnitOfWork implements IdentityUnitOfWork {
         devices: new DrizzleDeviceRepository(db),
         assignments: new DrizzleRoleAssignmentRepository(db),
         invitations: new DrizzleInvitationRepository(db),
+        inbox: new IdentityInbox(db),
         audit: new PgAuditRecorder(client, this.d),
         outbox: new IdentityOutbox(client, this.d),
       }),

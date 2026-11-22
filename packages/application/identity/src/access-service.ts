@@ -18,7 +18,9 @@ import {
   INVITATION_INVALID,
   identifierKey,
   invitationMatches,
+  isLocked,
   isStaffRole,
+  recordFailedLogin,
   newInvitation,
   newUser,
   parseIdentifier,
@@ -46,7 +48,7 @@ import {
 } from '@propsquare/shared-kernel';
 import type { AuthService, AuthTokens, DeviceInput } from './auth-service';
 import { IdentityEvents } from './events';
-import type { IdentityDeps, StaffListItem } from './ports';
+import type { IdentityDeps, SecretHasher, StaffListItem } from './ports';
 
 type R<T> = Promise<Result<T, DomainError>>;
 
@@ -338,6 +340,8 @@ export class AccessService {
       token: string;
       challengeId: string;
       code: string;
+      /** OQ-27: authenticator code, required when the accepting existing user has 2FA on. */
+      totp?: string | null;
       displayName?: string | null;
       password?: string | null;
       device: DeviceInput;
@@ -359,6 +363,25 @@ export class AccessService {
         const existing = await tx.users.findByIdentifier(inv.target);
         if (existing) {
           if (existing.status !== 'active') return err(invalidInvitation());
+          // OQ-27 (IAM-08): the OTP already proves the identifier; 2FA on the account still needs its code.
+          const mfa = this.checkAcceptMfa(existing, input.totp, now);
+          if (!mfa.ok) {
+            if (input.totp && mfa.error.code !== AppErrorCodes.ACCOUNT_LOCKED) {
+              await tx.users.update(recordFailedLogin(existing, now), existing.version);
+              await tx.audit.record({
+                action: 'identity.login.failed',
+                entityType: 'user',
+                entityId: existing.id,
+                tenantId: null,
+                propertyId: null,
+                actorUserId: existing.id,
+                actorKind: 'user',
+                meta,
+                after: { method: 'bad_totp', via: 'invitation' },
+              });
+            }
+            return mfa;
+          }
           const verifiedUser: User = {
             ...existing,
             emailVerifiedAt: inv.target.kind === 'email' ? (existing.emailVerifiedAt ?? now) : existing.emailVerifiedAt,
@@ -431,11 +454,33 @@ export class AccessService {
       }),
     );
     if (!accepted.ok) return accepted;
+    if (inv.role === 'CONSUMER' && this.d.consumerLinker) {
+      // Tolerated failure (ADR-0005): the acceptance stands; the link is retried by the residency side.
+      await this.d.consumerLinker
+        .linkInvitedMember({
+          tenantId: inv.tenantId,
+          invitationId: inv.id,
+          userId: user.value.id,
+          requestId: meta.requestId,
+        })
+        .catch(() => undefined);
+    }
     return ok(
       await this.d.uow.run({ tenantId: null }, (tx) =>
         this.auth.startSession(tx, user.value, input.device, 'invitation', meta),
       ),
     );
+  }
+
+  /** OQ-27: a 2FA user accepting an invitation must give a current code; lockout applies as at password sign-in. */
+  private checkAcceptMfa(user: User, totp: string | null | undefined, now: Date): Result<true, DomainError> {
+    if (!user.mfaEnabled) return ok(true);
+    if (isLocked(user, now))
+      return err(domainError(AppErrorCodes.ACCOUNT_LOCKED, 'Too many failed attempts; try again later'));
+    if (!totp) return err(domainError(AppErrorCodes.MFA_REQUIRED, 'Enter the code from your authenticator app'));
+    if (!user.mfaSecretEnc || !this.d.totp.verify(this.d.totp.open(user.mfaSecretEnc), totp, now))
+      return err(domainError(AppErrorCodes.INVALID_CREDENTIALS, 'Invalid credentials'));
+    return ok(true);
   }
 
   /** Staff (and optionally consumers) in the tenant, limited to the properties the actor can see. */
@@ -564,8 +609,7 @@ export class AccessService {
    * that person (ADM-08) can shred it by recomputing from their email or mobile.
    */
   private subjectFor(id: Identifier): string {
-    const h = this.d.hasher.hmac(`subject:${identifierKey(id)}`);
-    return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+    return personSubjectOf(this.d.hasher, id);
   }
 
   private async findByToken(token: string): Promise<Invitation | null> {
@@ -584,6 +628,15 @@ export class AccessService {
 const SELF_SCOPED = ['own', 'own_profile'] as const;
 const selfScoped = (d: { unrestricted: boolean; qualifiers: ReadonlySet<string> }) =>
   !d.unrestricted && SELF_SCOPED.some((q) => d.qualifiers.has(q));
+
+/**
+ * M9 / ADR-0014 addendum A: the audit subject of a person known only by an identifier (invitee, unlinked member).
+ * Deterministic from the keyed identifier, so erasing that person (ADM-08) can shred it by recomputing it.
+ */
+export function personSubjectOf(hasher: SecretHasher, id: Identifier): string {
+  const h = hasher.hmac(`subject:${identifierKey(id)}`);
+  return `${h.slice(0, 8)}-${h.slice(8, 12)}-8${h.slice(13, 16)}-a${h.slice(17, 20)}-${h.slice(20, 32)}`;
+}
 
 function view(i: Invitation, now: Date): InvitationView {
   return {

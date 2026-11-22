@@ -13,6 +13,11 @@ export interface IdentityQueries {
   resolveActor(accessToken: string): Promise<Actor | null>;
   /** ORG-06 usage: users with an active staff role in the tenant. */
   countActiveStaff(tenantId: string): Promise<number>;
+  /**
+   * M5 / ADR-0014 addendum A: the keyed audit subject of a person known only by a contact (an unlinked member).
+   * Erasing that subject (ADM-08) shreds the personal data residency wrote under it. Null without a usable contact.
+   */
+  personSubjectId(contact: { readonly mobile: string | null; readonly email: string | null }): string | null;
 }
 
 /** Published commands (ADR-0005): idempotent, own transaction, failure reported to the caller. */

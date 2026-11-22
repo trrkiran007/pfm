@@ -22,9 +22,27 @@ import {
   RfcTotpService,
 } from '@propsquare/infrastructure-identity';
 import { FakeUploadSigner, PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
-import { createPool, SystemClock, UuidV7Generator, type Env, type Logger, type Pool } from '@propsquare/platform';
+import {
+  createPool,
+  InMemoryRateLimiter,
+  SystemClock,
+  UuidV7Generator,
+  type Env,
+  type Logger,
+  type Pool,
+  type RateLimiter,
+} from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
-import { createPublicKey } from 'node:crypto';
+import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
+import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
+import {
+  createResidencyQueries,
+  RegistrationService,
+  ResidencyService,
+  type ResidencyDeps,
+} from '@propsquare/application-residency';
+import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
+import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
@@ -41,6 +59,8 @@ export interface BuildOptions {
   readonly invitationSender?: InvitationSender;
   readonly uploads?: UploadSigner;
   readonly pool?: Pool;
+  /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
+  readonly rateLimiter?: RateLimiter;
 }
 
 export interface Built {
@@ -114,6 +134,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     flagEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key as never] === true,
   };
 
+  // Residency and the registry depend on each other through ports (ADR-0005). The closures below run only
+  // after both services are built, so the cycle is resolved here and nowhere else.
   const identityDeps: IdentityDeps = {
     uow: identityUow,
     denials,
@@ -127,6 +149,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     otpSender,
     invitationSender,
     tenancy: tenancyLookup,
+    consumerLinker: { linkInvitedMember: (i) => residency.linkInvitedMember(i) },
   };
   const auth = new AuthService(identityDeps);
   const access = new AccessService(identityDeps, auth);
@@ -150,16 +173,82 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     ids,
     clock,
     staffCounter: { countActiveStaff: (t) => identityQueries.countActiveStaff(t) },
-    // Units and members arrive with I2 (property registry, residency).
-    peopleCounter: { countUnits: async () => 0, countMembers: async () => 0 },
+    peopleCounter: {
+      countUnits: (t) => registryQueries.countUnits(t),
+      countMembers: (t) => residencyQueries.countMembers(t),
+    },
     inviter: { inviteFirstTenantAdmin: (i) => access.inviteFirstTenantAdmin(i) },
     uploads,
   });
 
+  const registryUow = new PgPropertyRegistryUnitOfWork({ pool, ...auditDeps });
+  const registryQueries = createPropertyRegistryQueries(registryUow);
+  const registry = new PropertyRegistryService({
+    uow: registryUow,
+    denials,
+    ids,
+    clock,
+    limits: { unitLimit: async (t) => (await tenancyQueries.getPlanLimits(t))?.units ?? null },
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    properties: { exists: async (t, p) => (await tenancyQueries.getProperties(t, [p])).length > 0 },
+    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    seeds: { next: () => randomInt(0, 4294967296) },
+    occupants: {
+      unitIdsByOccupantName: (t, p, q) => residencyQueries.unitIdsByOccupantName(t, p, q),
+      occupantsOfUnit: async (t, p, u) => residencyQueries.occupantsOfUnit(t, p, u),
+    },
+  });
+
+  const residencyUow = new PgResidencyUnitOfWork({ pool, ...auditDeps });
+  const residencyQueries = createResidencyQueries(residencyUow, clock);
+  const residencyDeps: ResidencyDeps = {
+    uow: residencyUow,
+    denials,
+    ids,
+    clock,
+    limits: { memberLimit: async (t) => (await tenancyQueries.getPlanLimits(t))?.members ?? null },
+    properties: {
+      find: async (t, p) => {
+        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
+        return brief ? { hasUnits: brief.hasUnits } : null;
+      },
+    },
+    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    units: {
+      unitIdsByCodes: (t, p, codes) => registryQueries.unitIdsByCodes(t, p, codes),
+      existingUnitIds: (t, p, ids2) => registryQueries.unitsExist(t, p, ids2),
+      unitRefs: async (t, p, ids2) =>
+        (await registryQueries.getUnitFacts(t, p, ids2)).map((u) => ({ id: u.id, code: u.code })),
+    },
+    subjects: { forContact: (c) => identityQueries.personSubjectId(c) },
+    joinMisses: opts.rateLimiter ?? new InMemoryRateLimiter(),
+    policy: {
+      joinMissesPerHour: env.RESIDENCY_JOIN_MISSES_PER_HOUR,
+      familyInvitesPerUnitPerDay: env.RESIDENCY_FAMILY_INVITES_PER_UNIT_PER_DAY,
+    },
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    random: { bytes: (n) => new Uint8Array(randomBytes(n)) },
+  };
+  const residency = new ResidencyService(residencyDeps);
+  const registration = new RegistrationService(residencyDeps);
+
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
   return {
-    services: { tenancy, tenancyQueries, auth, access, identityQueries, audit, uploads },
+    services: {
+      tenancy,
+      tenancyQueries,
+      auth,
+      access,
+      identityQueries,
+      audit,
+      uploads,
+      registry,
+      registryQueries,
+      residency,
+      residencyQueries,
+      registration,
+    },
     pool,
     otpSender,
     invitationSender,

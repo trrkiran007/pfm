@@ -23,6 +23,11 @@ export const AppErrorCodes = {
   UNVERIFIED_IDENTIFIER: 'UNVERIFIED_IDENTIFIER',
   INVITATION_INVALID: 'INVITATION_INVALID',
   SESSION_REVOKED: 'SESSION_REVOKED',
+  SPACE_ALREADY_ALLOTTED: 'SPACE_ALREADY_ALLOTTED',
+  SPACE_NOT_ASSIGNABLE: 'SPACE_NOT_ASSIGNABLE',
+  SERVING_TAG_MISMATCH: 'SERVING_TAG_MISMATCH',
+  DRAW_SHORTFALL: 'DRAW_SHORTFALL',
+  DRAW_STALE: 'DRAW_STALE',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -49,5 +54,10 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   RATE_LIMITED: 429,
   OTP_ATTEMPTS_EXCEEDED: 429,
   ACCOUNT_LOCKED: 423,
+  // Property registry (I2): a space already allotted or no longer assignable is a conflict, not a rule failure.
+  SPACE_ALREADY_ALLOTTED: 409,
+  SPACE_NOT_ASSIGNABLE: 409,
+  // A draw previewed on flats or spaces that have since changed is re-previewed, not confirmed (B2).
+  DRAW_STALE: 409,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

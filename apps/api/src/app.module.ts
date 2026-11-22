@@ -14,6 +14,15 @@ import {
 import { HealthController } from './health/health.controller';
 import { AuthGuard } from './http/auth.guard';
 import { AuditController } from './modules/audit.controller';
+import { ParkingController } from './modules/parking.controller';
+import { StructureController } from './modules/structure.controller';
+import { UnitsController } from './modules/units.controller';
+import { MembersController } from './modules/members.controller';
+import {
+  FamilyInvitationsController,
+  JoinCodeController,
+  JoinRequestsController,
+} from './modules/registration.controller';
 import { AuthController } from './modules/auth.controller';
 import { MeController } from './modules/me.controller';
 import { PlatformController } from './modules/platform.controller';
@@ -48,6 +57,13 @@ export class AppModule {
         TenantController,
         PropertiesController,
         AuditController,
+        StructureController,
+        UnitsController,
+        ParkingController,
+        MembersController,
+        JoinCodeController,
+        JoinRequestsController,
+        FamilyInvitationsController,
       ],
       providers: [
         ...base,

@@ -221,7 +221,13 @@ describe('ADM-05 listing, detail, plans, templates', () => {
 describe('ADM-05 feature flags', () => {
   it('ADM-05: platform defaults list all flags (all P1 slices ship enabled)', async () => {
     const res = await h.get('/platform/feature-flags', PA()).expect(200);
-    expect(res.body.flags).toEqual({ 'org.terminology': true, 'org.property_archive': true, 'iam.mfa': true });
+    expect(res.body.flags).toEqual({
+      'org.terminology': true,
+      'org.property_archive': true,
+      'iam.mfa': true,
+      'prk.bulk_generation': true,
+      'mem.family_invites': true,
+    });
   });
 
   it('ADM-05: a tenant override beats the platform default in both directions and can be removed; it affects that tenant only', async () => {
@@ -230,7 +236,13 @@ describe('ADM-05 feature flags', () => {
     const set = await h
       .put('/platform/feature-flags', PA(), { key: 'org.terminology', enabled: false, tenantId: t.tenantId })
       .expect(200);
-    expect(set.body.flags).toEqual({ 'org.terminology': false, 'org.property_archive': true, 'iam.mfa': true });
+    expect(set.body.flags).toEqual({
+      'org.terminology': false,
+      'org.property_archive': true,
+      'iam.mfa': true,
+      'prk.bulk_generation': true,
+      'mem.family_invites': true,
+    });
     const terminology = await h
       .patch(`/properties/${p1}/terminology`, t.admin.accessToken, { version: 1, terminology: { unit: 'Apt' } })
       .expect(404);

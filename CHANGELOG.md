@@ -2,6 +2,55 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## v0.1.0-i2 — I2 Property Registry, Parking & Residency (2026-11-22)
+
+### Added
+- Property registry context (PRP-01..07, PRP-09..14): structure levels (up to six, PRP-01, PRP-09),
+  floor nodes with sort index and labels in physical order (PRP-10), node kinds with basement defaults
+  (PRP-11), numbering patterns with skip lists and collision preview (PRP-12), area roll-up (PRP-13),
+  units and unit types with custom attributes and parent units (PRP-02, PRP-03, PRP-05, PRP-14),
+  search and filters (PRP-06), unit detail (PRP-07), CSV import with dry run, row-level report and
+  formula-safe template (PRP-04).
+- Parking (PRK-01..08, PRK-10): spaces with attributes, explicit tandem pair keys and serving towers
+  (PRK-01, PRK-02), assignable/locked/allotted status (PRK-03), entitlements per unit type with
+  per-flat override (PRK-04), manual allotment (PRK-05), CSV allotment import validated like the draw
+  (PRK-06, BR-PRK-09), seeded reproducible draw that nets existing allotments, reports unmet
+  attributes and shortfalls, blocks confirmation on shortfall and rejects a stale preview with 409
+  `DRAW_STALE` (PRK-07, BR-PRK-02..07), release, transfer and swap with reason (PRK-08), bulk space
+  generation behind flag `prk.bulk_generation` (PRK-10).
+- Residency context (MEM-01..09): members with contact and notification preferences (MEM-01, MEM-08),
+  occupancies by type and period (MEM-02), one primary billing contact per unit by exclusion
+  constraint, history kept (MEM-03, MEM-06), member numbers for properties without units (MEM-04),
+  CSV import with duplicate detection and dry run (MEM-05), family invitations behind flag
+  `mem.family_invites` (MEM-07), member states with archive needing `member:delete` (MEM-09,
+  BR-ACC-04), `/me/units` and `/me/profile` scoped to current CONSUMER grants (BR-ACC-02).
+- IAM-04 carry-over: rotatable property join codes, self-registration join requests, staff approval;
+  CONSUMER grant and consumer invitations delivered by worker consumers of outbox events
+  (`residency.join-request.approved.v1`, `residency.member.invitation-requested.v1`,
+  `identity.invitation.created.v1`), idempotent through inboxes (ADR-0006).
+- OQ-27: optional `totp` on invitation acceptance, required when the user already has 2FA.
+- Published batch queries for I4 snapshots: `getUnitFacts`, `getStructureAncestry`,
+  `getParkingAllotments`, `countUnits`, `getPrimaryOccupants`, `getMembers`,
+  `activeUnitIdsForUser`, `countMembers`.
+- Migrations 0009–0017, 0020, 0021: registry and residency schemas with RLS on every table,
+  same-property composite foreign keys, tandem pair keys, pending family-invitation uniqueness,
+  identity invitation source event and sent marker; flags `prk.bulk_generation`, `mem.family_invites`.
+- Throttles (OQ-34): join-code misses per user, family invitations per unit.
+- Worker fails at startup when a consumer's source schema is missing from `OUTBOX_SCHEMAS`.
+
+### Fixed (I2 architecture review)
+- B1 orphan CONSUMER grant on failed or rejected join approval; B2 draw ignoring existing
+  allotments; M1 draw attribute handling and tandem pairs; M2 release/swap races; M3 member plan
+  limit counted tenant-wide under lock on every creation path (ORG-06); M4 cross-property structure
+  references; M5 member PII in audit keyed to the person so ADM-08 erasure covers it; M6 consumer
+  invitations retried through the outbox; M7 `/me` scope; M8 archive permission; m1..m7.
+- MEM-06: closed occupancies keep their primary flag so past-date primary queries answer correctly.
+- Registry domain errors that surfaced as 500 now answer 400/409; unit import template authorised.
+
+### Tests
+- E2E-01 and E2E-10 journeys; BR-PRK-01..07, 09; MEM-01..09; NFR-08 isolation extended to the new
+  schemas and worker consumers; concurrency for primaries, allotments, draw confirm and plan limits.
+
 ## v0.1.0-i1 — I1 Tenancy, Identity & Access, Audit (2026-11-22)
 
 ### Added

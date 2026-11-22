@@ -59,6 +59,12 @@ importers:
       '@propsquare/application-kernel':
         specifier: workspace:*
         version: link:../../packages/application/kernel
+      '@propsquare/application-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/application/property-registry
+      '@propsquare/application-residency':
+        specifier: workspace:*
+        version: link:../../packages/application/residency
       '@propsquare/application-tenancy':
         specifier: workspace:*
         version: link:../../packages/application/tenancy
@@ -68,6 +74,12 @@ importers:
       '@propsquare/domain-identity':
         specifier: workspace:*
         version: link:../../packages/domain/identity
+      '@propsquare/domain-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/domain/property-registry
+      '@propsquare/domain-residency':
+        specifier: workspace:*
+        version: link:../../packages/domain/residency
       '@propsquare/domain-tenancy':
         specifier: workspace:*
         version: link:../../packages/domain/tenancy
@@ -77,6 +89,12 @@ importers:
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity
+      '@propsquare/infrastructure-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/property-registry
+      '@propsquare/infrastructure-residency':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/residency
       '@propsquare/infrastructure-tenancy':
         specifier: workspace:*
         version: link:../../packages/infrastructure/tenancy
@@ -163,12 +181,36 @@ importers:
 
   apps/worker:
     dependencies:
+      '@propsquare/application-identity':
+        specifier: workspace:*
+        version: link:../../packages/application/identity
+      '@propsquare/application-residency':
+        specifier: workspace:*
+        version: link:../../packages/application/residency
+      '@propsquare/application-tenancy':
+        specifier: workspace:*
+        version: link:../../packages/application/tenancy
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@propsquare/infrastructure-audit':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/audit
+      '@propsquare/infrastructure-identity':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/identity
+      '@propsquare/infrastructure-residency':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/residency
+      '@propsquare/infrastructure-tenancy':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/tenancy
       '@propsquare/platform':
         specifier: workspace:*
         version: link:../../packages/infrastructure/platform
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../packages/domain/shared-kernel
       bullmq:
         specifier: ^5.53.0
         version: 5.81.5(supports-color@10.2.2)
@@ -176,6 +218,9 @@ importers:
       '@propsquare/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@testcontainers/postgresql':
+        specifier: ^11.14.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       tsx:
         specifier: ^4.20.0
         version: 4.23.15
@@ -229,6 +274,50 @@ importers:
 
   packages/application/kernel:
     dependencies:
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/application/property-registry:
+    dependencies:
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@propsquare/domain-property-registry':
+        specifier: workspace:*
+        version: link:../../domain/property-registry
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/application/residency:
+    dependencies:
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@propsquare/domain-residency':
+        specifier: workspace:*
+        version: link:../../domain/residency
       '@propsquare/shared-kernel':
         specifier: workspace:*
         version: link:../../domain/shared-kernel
@@ -303,6 +392,44 @@ importers:
         version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
 
   packages/domain/identity:
+    dependencies:
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@vitest/coverage-v8':
+        specifier: ^3.2.0
+        version: 3.2.7(supports-color@10.2.2)(vitest@3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1))
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/domain/property-registry:
+    dependencies:
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@vitest/coverage-v8':
+        specifier: ^3.2.0
+        version: 3.2.7(supports-color@10.2.2)(vitest@3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1))
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/domain/residency:
     dependencies:
       '@propsquare/shared-kernel':
         specifier: workspace:*
@@ -504,6 +631,98 @@ importers:
       tsx:
         specifier: ^4.20.0
         version: 4.23.15
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/infrastructure/property-registry:
+    dependencies:
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../application/kernel
+      '@propsquare/application-property-registry':
+        specifier: workspace:*
+        version: link:../../application/property-registry
+      '@propsquare/domain-property-registry':
+        specifier: workspace:*
+        version: link:../../domain/property-registry
+      '@propsquare/infrastructure-audit':
+        specifier: workspace:*
+        version: link:../audit
+      '@propsquare/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+      drizzle-orm:
+        specifier: ^0.44.0
+        version: 0.44.7(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
+      pg:
+        specifier: ^8.16.0
+        version: 8.23.1
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@testcontainers/postgresql':
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      '@types/pg':
+        specifier: ^8.15.0
+        version: 8.23.1
+      testcontainers:
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/infrastructure/residency:
+    dependencies:
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../application/kernel
+      '@propsquare/application-residency':
+        specifier: workspace:*
+        version: link:../../application/residency
+      '@propsquare/domain-residency':
+        specifier: workspace:*
+        version: link:../../domain/residency
+      '@propsquare/infrastructure-audit':
+        specifier: workspace:*
+        version: link:../audit
+      '@propsquare/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+      drizzle-orm:
+        specifier: ^0.44.0
+        version: 0.44.7(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
+      pg:
+        specifier: ^8.16.0
+        version: 8.23.1
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@testcontainers/postgresql':
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      '@types/pg':
+        specifier: ^8.15.0
+        version: 8.23.1
+      testcontainers:
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
@@ -3833,6 +4052,7 @@ packages:
 
   node-abort-controller@3.1.1:
     resolution: {integrity: sha512-AGK2yQKIjRuqnc6VkX2Xj5d+QW8xZ87pa1UK6yA6ouUyuxfHuMP6umE5QK7UmTeOAymo+Zx1Fxiuw9rVx8taHQ==}
+    deprecated: This package is no longer needed on supported Node.js versions. Node.js 16+ includes AbortController and AbortSignal as built-in globals. All Node.js versions requiring this polyfill are end-of-life. Use the built-in globals instead.
 
   node-fetch@2.7.0:
     resolution: {integrity: sha512-c4FRfUm/dbcWZ7U+1Wq0AwCyFL+3nt2bEw05wfxSz+DWpWsitgmSgYmy2dQdWyKC1694ELPqMs/YzUSNozLt8A==}

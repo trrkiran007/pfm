@@ -76,6 +76,10 @@ export const InvitationAcceptBody = z
     code: OtpCode,
     displayName: z.string().min(1).max(120).optional(),
     password: z.string().min(10).max(128).optional(),
+    totp: Totp.openapi({
+      description:
+        'OQ-27 / IAM-08: authenticator code. Required (401 MFA_REQUIRED) when the accepting user already has 2FA on; a wrong code counts as a failed attempt.',
+    }),
     device: DeviceSchema,
   })
   .openapi('InvitationAccept');

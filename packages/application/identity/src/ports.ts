@@ -106,7 +106,12 @@ export interface RoleAssignmentRepository {
 }
 
 export interface InvitationRepository {
-  insert(inv: Invitation, tokenHash: string): Promise<void>;
+  /** M6: `sourceEventId` is the residency request this invitation answers (unique when set). */
+  insert(inv: Invitation, tokenHash: string, sourceEventId?: string): Promise<void>;
+  /** M6: the invitation created for a request event, with its send marker (null until delivered). */
+  findBySourceEvent(eventId: string): Promise<{ invitation: Invitation; sentAt: Date | null } | null>;
+  /** M6: records the delivery; a retry sends only invitations without this marker. */
+  markSent(id: string, at: Date): Promise<void>;
   get(id: string): Promise<Invitation | null>;
   /** Global hash lookup → tenant (ADR-0004 narrow lookup for an unauthenticated entry point). */
   resolveToken(tokenHash: string): Promise<{ invitationId: string; tenantId: string } | null>;
@@ -125,8 +130,15 @@ export interface IdentityTx {
   readonly devices: DeviceRepository;
   readonly assignments: RoleAssignmentRepository;
   readonly invitations: InvitationRepository;
+  /** Inbox of identity's consumers (ADR-0006): one row per (consumer, event). */
+  readonly inbox: IdentityInboxRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
+}
+
+export interface IdentityInboxRepository {
+  seen(consumer: string, eventId: string): Promise<boolean>;
+  record(consumer: string, eventId: string, tenantId: string): Promise<void>;
 }
 
 export interface IdentityUnitOfWork {
@@ -212,4 +224,19 @@ export interface IdentityDeps {
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
   readonly tenancy: TenancyLookup;
+  /**
+   * Optional caller-owned hook (ADR-0005): links the member created from a consumer invitation once it
+   * is accepted (IAM-04). Bound in the composition root; identity never imports residency. Failures are
+   * tolerated: the acceptance stands and the link is retried by the consumer side.
+   */
+  readonly consumerLinker?: ConsumerLinker;
+}
+
+export interface ConsumerLinker {
+  linkInvitedMember(input: {
+    tenantId: string;
+    invitationId: string;
+    userId: string;
+    requestId: string;
+  }): Promise<unknown>;
 }

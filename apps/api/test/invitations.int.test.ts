@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { totpAt } from '@propsquare/infrastructure-identity';
 import { DEVICE, startHarness, type Harness } from './support/harness';
 import {
   acceptInviteRaw,
@@ -540,5 +541,126 @@ describe('IAM-03 invitation list', () => {
     const betaTargets = beta.body.items.map((i: { target: string }) => i.target);
     expect(betaTargets).not.toContain(mine);
     expect(betaTargets).not.toContain(theirs);
+  });
+});
+
+describe('OQ-27 invitation acceptance with two-factor authentication (IAM-08)', () => {
+  /** An existing staff user with 2FA on (enrolled and activated through the API). */
+  async function existingWithMfa(prefix: string) {
+    const u = await createStaff(h, adminTok(), 'FRONT_DESK', [w.alpha.p1], prefix);
+    const s = await h.post('/auth/login', null, { email: u.email, password: u.password, device: DEVICE }).expect(200);
+    const enroll = await h.post('/auth/mfa/enroll', s.body.accessToken).expect(200);
+    await h
+      .post('/auth/mfa/activate', s.body.accessToken, { code: totpAt(enroll.body.secret, h.clock.now()) })
+      .expect(200);
+    return { u, secret: enroll.body.secret as string };
+  }
+
+  /** Invite the user to a second property and start acceptance with a fresh OTP. */
+  async function secondInvitation(email: string) {
+    await invite(adminTok(), { email, role: 'AUDITOR', propertyIds: [w.alpha.p2] }).expect(201);
+    const token = lastInviteToken(h, email);
+    const otp = await h.post('/invitations/otp', null, { token }).expect(200);
+    return { token, challengeId: otp.body.challengeId as string };
+  }
+
+  it('OQ-27: an existing user with 2FA on who accepts without the authenticator code gets 401 MFA_REQUIRED', async () => {
+    const { u } = await existingWithMfa('oq27missing');
+    const { token, challengeId } = await secondInvitation(u.email);
+    const res = await h
+      .post('/invitations/accept', null, {
+        token,
+        challengeId,
+        code: lastCode(h, u.email, 'invitation'),
+        device: DEVICE,
+      })
+      .expect(401);
+    expect(res.body.error.code).toBe('MFA_REQUIRED');
+    const grants = await h.db.superPool.query(
+      `SELECT count(*)::int AS n FROM identity.role_assignment WHERE user_id = $1`,
+      [u.userId],
+    );
+    expect(grants.rows[0].n).toBe(1);
+  });
+
+  it('OQ-27: a wrong authenticator code is 401 INVALID_CREDENTIALS, counts as a failed attempt and grants nothing', async () => {
+    const { u, secret } = await existingWithMfa('oq27wrong');
+    const { token, challengeId } = await secondInvitation(u.email);
+    const wrong = totpAt(secret, h.clock.now()) === '000000' ? '111111' : '000000';
+    const res = await h
+      .post('/invitations/accept', null, {
+        token,
+        challengeId,
+        code: lastCode(h, u.email, 'invitation'),
+        totp: wrong,
+        device: DEVICE,
+      })
+      .expect(401);
+    expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+    const row = await h.db.superPool.query(`SELECT failed_login_count FROM identity."user" WHERE id = $1`, [u.userId]);
+    expect(row.rows[0].failed_login_count).toBe(1);
+    const grants = await h.db.superPool.query(
+      `SELECT count(*)::int AS n FROM identity.role_assignment WHERE user_id = $1`,
+      [u.userId],
+    );
+    expect(grants.rows[0].n).toBe(1);
+  });
+
+  it('OQ-27: with the current authenticator code the existing 2FA user accepts, gains the grant and signs in', async () => {
+    const { u, secret } = await existingWithMfa('oq27good');
+    const { token, challengeId } = await secondInvitation(u.email);
+    const res = await h
+      .post('/invitations/accept', null, {
+        token,
+        challengeId,
+        code: lastCode(h, u.email, 'invitation'),
+        totp: totpAt(secret, h.clock.now()),
+        device: DEVICE,
+      })
+      .expect(200);
+    expect(res.body.userId).toBe(u.userId);
+    const grants = await h.db.superPool.query(
+      `SELECT count(*)::int AS n FROM identity.role_assignment WHERE user_id = $1`,
+      [u.userId],
+    );
+    expect(grants.rows[0].n).toBe(2);
+  });
+
+  it('OQ-27: a user without 2FA ignores a supplied totp and accepts as before', async () => {
+    const u = await createStaff(h, adminTok(), 'FRONT_DESK', [w.alpha.p1], 'oq27plain');
+    const { token, challengeId } = await secondInvitation(u.email);
+    await h
+      .post('/invitations/accept', null, {
+        token,
+        challengeId,
+        code: lastCode(h, u.email, 'invitation'),
+        totp: '123456',
+        device: DEVICE,
+      })
+      .expect(200);
+  });
+
+  it('OQ-27: a malformed totp is a 400 VALIDATION_FAILED and the invitation stays usable', async () => {
+    const { u, secret } = await existingWithMfa('oq27shape');
+    const { token, challengeId } = await secondInvitation(u.email);
+    await h
+      .post('/invitations/accept', null, {
+        token,
+        challengeId,
+        code: lastCode(h, u.email, 'invitation'),
+        totp: 'abc',
+        device: DEVICE,
+      })
+      .expect(400);
+    const otp = await h.post('/invitations/otp', null, { token }).expect(200);
+    await h
+      .post('/invitations/accept', null, {
+        token,
+        challengeId: otp.body.challengeId,
+        code: lastCode(h, u.email, 'invitation'),
+        totp: totpAt(secret, h.clock.now()),
+        device: DEVICE,
+      })
+      .expect(200);
   });
 });

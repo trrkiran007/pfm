@@ -109,4 +109,8 @@ export const invitation = identity.table('invitation', {
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   version: integer('version').notNull(),
+  /** M6: the residency request event this invitation answers (migration 0021). */
+  sourceEventId: uuid('source_event_id'),
+  /** M6: set once the invitation has been delivered (migration 0021). */
+  sentAt: ts('sent_at'),
 });
