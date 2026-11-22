@@ -21,6 +21,7 @@ import { buildDispatcher } from './composition/build';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
 import { bookingsScheduledJobs } from './composition/bookings-jobs';
+import { notificationAttempts } from './bookings/notification-attempts';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
@@ -84,7 +85,8 @@ async function main(): Promise<void> {
   });
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
-  const publisher = new BullMqEventPublisher(connection);
+  // m4 / BR-COM-04: the bookings notifier's events are retried 3 times, then dead-lettered.
+  const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, { attemptsFor: notificationAttempts });
 
   const stopRelay = startOutboxRelay({
     systemPool,
