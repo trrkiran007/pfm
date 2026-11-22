@@ -532,6 +532,17 @@ describe('BKG-09 staff calendar and daily list with the lifecycle states', () =>
   });
 });
 
+  it('BKG-09 / permission: an accountant and an auditor read the calendar (200) and cannot change a booking', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '09:00')]);
+    for (const token of [a.accountant.accessToken, a.auditor.accessToken]) {
+      const list = await h.get(`/properties/${a.p1}/bookings`, token, { amenityId: amenities.court, from: day, to: day });
+      expect(list.status, JSON.stringify(list.body)).toBe(200);
+      expect(list.body.items.map((i: { id: string }) => i.id)).toContain(own.id);
+    }
+    expect((await hp(bookingPath(own.id, 'check-in'), a.auditor.accessToken, { version: own.version })).status).toBe(403);
+  });
+
 describe('NFR-08 I3 lifecycle endpoints: other tenants and other properties get 404', () => {
   it('NFR-08: beta staff cannot check in or complete an alpha booking (404)', async () => {
     const day = freshDay();

@@ -759,3 +759,56 @@ describe('@isolation NFR-08 I3 booking endpoints: other tenants and other proper
     expect((await h.get('/me/bookings', w.beta.consumer.accessToken, { propertyId: w.alpha.p1 })).status).toBe(404);
   });
 });
+
+describe('@isolation NFR-08 I3 lifecycle endpoints: other tenants and other properties get 404 NOT_FOUND', () => {
+  // The record ids are syntactically valid and do not exist: the access check runs before any record is read.
+  const BOOKING = '0195f3a0-0000-7000-8000-0000000000bb';
+  const AMENITY = '0195f3a0-0000-7000-8000-000000000123';
+  const KEY = '0195f3a0-0000-7000-8000-0000000000ee';
+  const expectNotFound = (res: { status: number; body: unknown }) => {
+    expect(res.status).toBe(404);
+    expect((res.body as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+  };
+
+  it('NFR-08: beta staff cannot approve, reject, cancel, check in, complete, no-show or close in an alpha property (404)', async () => {
+    const token = w.beta.frontDesk.accessToken;
+    const base = `/properties/${w.alpha.p1}`;
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/approve`, { token, body: { version: 1 } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/reject`, { token, body: { version: 1, reason: 'x' } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/cancel`, { token, body: { version: 1, reason: 'x' }, headers: { 'Idempotency-Key': KEY } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/check-in`, { token, body: { version: 1 } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/complete`, { token, body: { version: 1 } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/no-show`, { token, body: { version: 1 } }));
+    expectNotFound(
+      await h.req('post', `${base}/amenities/${AMENITY}/closures`, {
+        token: w.beta.pm.accessToken,
+        body: { startsAt: '2030-01-07T03:30:00Z', endsAt: '2030-01-07T04:30:00Z', reason: 'x' },
+        headers: { 'Idempotency-Key': KEY },
+      }),
+    );
+  });
+
+  it('NFR-08: a manager of another property of the same tenant cannot cancel or close in Green Meadows (404)', async () => {
+    const token = w.alpha.pm2.accessToken;
+    expectNotFound(
+      await h.req('post', `/properties/${w.alpha.p1}/bookings/${BOOKING}/cancel`, { token, body: { version: 1, reason: 'x' }, headers: { 'Idempotency-Key': KEY } }),
+    );
+    expectNotFound(
+      await h.req('post', `/properties/${w.alpha.p1}/amenities/${AMENITY}/closures`, {
+        token,
+        body: { startsAt: '2030-01-07T03:30:00Z', endsAt: '2030-01-07T04:30:00Z', reason: 'x' },
+        headers: { 'Idempotency-Key': KEY },
+      }),
+    );
+  });
+
+  it('NFR-08: a beta consumer cannot cancel an alpha booking through the property route (404)', async () => {
+    expectNotFound(
+      await h.req('post', `/properties/${w.alpha.p1}/bookings/${BOOKING}/cancel`, {
+        token: w.beta.consumer.accessToken,
+        body: { version: 1, reason: 'x' },
+        headers: { 'Idempotency-Key': KEY },
+      }),
+    );
+  });
+});
