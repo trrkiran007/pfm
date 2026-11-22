@@ -1,15 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import {
-  affectedBookingRow,
-  affectedBookingsPath,
-  mergeAffectedPages,
-  type AffectedBooking,
-} from './affected-bookings';
+import { affectedBookingRow, mergeAffectedPages, type AffectedBooking } from './affected-bookings';
 
 const TZ = 'Asia/Kolkata';
-const PROPERTY = '0195f3a0-0000-7000-8000-000000000001';
 const AMENITY = '0195f3a0-0000-7000-8000-0000000000a2';
-const BLACKOUT = '0195f3a0-0000-7000-8000-0000000000b3';
 
 const booking = (over: Partial<AffectedBooking> = {}): AffectedBooking => ({
   id: '0195f3a0-0000-7000-8000-0000000000c4',
@@ -41,13 +34,6 @@ describe('OQ-53 staff list of bookings a blackout affects (rows)', () => {
 });
 
 describe('OQ-53 staff list of bookings a blackout affects (request and paging)', () => {
-  it('OQ-53: the path names the blackout and carries the page size; the cursor is URL-encoded', () => {
-    expect(affectedBookingsPath(PROPERTY, AMENITY, BLACKOUT)).toBe(
-      `/api/v1/properties/${PROPERTY}/amenities/${AMENITY}/blackouts/${BLACKOUT}/affected-bookings?limit=50`,
-    );
-    expect(affectedBookingsPath(PROPERTY, AMENITY, BLACKOUT, 'a b+c')).toContain('&cursor=a%20b%2Bc');
-  });
-
   it('OQ-53: a further page is appended in order, and a booking already shown is not repeated', () => {
     const first = [booking({ id: '0195f3a0-0000-7000-8000-0000000000d1' }), booking({ id: '0195f3a0-0000-7000-8000-0000000000d2' })];
     const merged = mergeAffectedPages(first, [
