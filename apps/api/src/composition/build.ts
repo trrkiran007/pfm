@@ -45,7 +45,7 @@ import {
 } from '@propsquare/application-residency';
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
 import { PgResidencyUnitOfWork } from "@propsquare/infrastructure-residency";
-import { BookingService, CatalogueService, SlotService, type BookingsDeps } from "@propsquare/application-bookings";
+import { BookingLifecycleService, BookingService, CatalogueService, SlotService, type BookingsDeps } from "@propsquare/application-bookings";
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from "@propsquare/infrastructure-bookings";
 import type { AppServices } from './tokens';
 
@@ -261,6 +261,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const catalogue = new CatalogueService(bookingsDeps);
   const slots = new SlotService(bookingsDeps);
   const bookings = new BookingService(bookingsDeps);
+  const lifecycle = new BookingLifecycleService(bookingsDeps);
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
@@ -281,6 +282,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       catalogue,
       slots,
       bookings,
+      lifecycle,
       notifications,
     },
     pool,

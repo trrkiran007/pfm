@@ -5,8 +5,12 @@ import {
   BookingParams,
   BookingSettingsBody,
   BookingSettingsParams,
+  CancelBody,
+  ClosureBody,
   CreateBookingBody,
   QuoteBody,
+  RejectBody,
+  VersionBody,
 } from '@propsquare/contracts';
 import { parseLocalDate, type Actor, type LocalDate } from '@propsquare/shared-kernel';
 import { ApiError } from '../http/api-error';
@@ -119,6 +123,130 @@ export class BookingsController {
   ) {
     const p = parse(BookingParams, { propertyId: id, bookingId });
     return bookingView(unwrap(await this.s.bookings.get(actor, p.propertyId, p.bookingId, meta)));
+  }
+
+  /** BKG-07: approve a pending booking (booking:update, OQ-38). */
+  @Post(':propertyId/bookings/:bookingId/approve')
+  @HttpCode(200)
+  async approve(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(VersionBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.approve(actor, id, bookingId, b.version, meta)));
+  }
+
+  /** BKG-07: reject a pending booking with a reason (booking:update, OQ-38). */
+  @Post(':propertyId/bookings/:bookingId/reject')
+  @HttpCode(200)
+  async reject(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(RejectBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.reject(actor, id, bookingId, { version: b.version, reason: b.reason }, meta)));
+  }
+
+  /** BKG-08 / BR-BKG-05: cancel (consumer own, or staff). Idempotent (ADR-0007); records the refund. */
+  @Post(':propertyId/bookings/:bookingId/cancel')
+  @HttpCode(200)
+  @Idempotent()
+  async cancel(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const b = parse(CancelBody, body);
+    const r = unwrap(
+      await this.s.lifecycle.cancel(
+        actor,
+        id,
+        bookingId,
+        { version: b.version, reason: b.reason ?? null, idempotency: { key: idem.key, requestHash: idem.requestHash } },
+        meta,
+      ),
+    );
+    return bookingView(r.body);
+  }
+
+  /** BKG-11: check-in (booking:update; flag bkg.attendance). */
+  @Post(':propertyId/bookings/:bookingId/check-in')
+  @HttpCode(200)
+  async checkIn(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(VersionBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.checkIn(actor, id, bookingId, b.version, meta)));
+  }
+
+  /** BKG-11: complete a checked-in booking (booking:update; flag bkg.attendance). */
+  @Post(':propertyId/bookings/:bookingId/complete')
+  @HttpCode(200)
+  async complete(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(VersionBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.complete(actor, id, bookingId, b.version, meta)));
+  }
+
+  /** BKG-11: mark a no-show after the grace period (booking:update; flag bkg.attendance). */
+  @Post(':propertyId/bookings/:bookingId/no-show')
+  @HttpCode(200)
+  async noShow(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(VersionBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.noShow(actor, id, bookingId, b.version, meta)));
+  }
+
+  /** AMN-09: close an amenity for a period (amenity:update). Idempotent (ADR-0007). */
+  @Post(':propertyId/amenities/:amenityId/closures')
+  @Idempotent()
+  async close(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('amenityId', ParseUuidV7Pipe) amenityId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const b = parse(ClosureBody, body);
+    const r = unwrap(
+      await this.s.lifecycle.close(
+        actor,
+        id,
+        amenityId,
+        {
+          startsAt: new Date(b.startsAt),
+          endsAt: new Date(b.endsAt),
+          reason: b.reason,
+          idempotency: { key: idem.key, requestHash: idem.requestHash },
+        },
+        meta,
+      ),
+    );
+    return r.body;
   }
 
   @Get(':propertyId/booking-settings')

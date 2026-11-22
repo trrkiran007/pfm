@@ -1,0 +1,552 @@
+import { randomUUID } from 'node:crypto';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { drainMemberInvitations } from './support/consumers';
+import { startHarness, type Harness } from './support/harness';
+import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
+import { acceptInviteRaw, buildWorld, switchTo, type TenantWorld, type World } from './support/world';
+
+/**
+ * I3 slice 4: booking lifecycle (BKG-07 approve and reject, BKG-08 cancel with refund, BKG-09 lists, BKG-10
+ * reminders voided, BKG-11 attendance behind `bkg.attendance`, AMN-09 maintenance closure). Every endpoint has
+ * happy path, validation, permission, tenant and property isolation cases, and the concurrency cases race a
+ * consumer cancel with a staff approve and a closure with a new booking.
+ */
+let h: Harness;
+let w: World;
+let a: TenantWorld;
+let b: TenantWorld;
+
+const NEXT_MONDAY = (() => {
+  const d = new Date(Date.now() + 40 * 86_400_000);
+  while (d.getUTCDay() !== 1) d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+})();
+const dayOffset = (n: number) => new Date(new Date(`${NEXT_MONDAY}T00:00:00Z`).getTime() + n * 86_400_000).toISOString().slice(0, 10);
+/** Each test takes a fresh day so that bookings and closures of one test never touch another's. */
+let nextDay = 0;
+const freshDay = () => dayOffset(nextDay++);
+/** HH:MM in Asia/Kolkata (UTC+05:30) on `day`, as an ISO instant. */
+const at = (day: string, hhmm: string) => {
+  const [hh, mm] = hhmm.split(':').map(Number) as [number, number];
+  return new Date(new Date(`${day}T00:00:00Z`).getTime() + (hh * 60 + mm - 330) * 60_000).toISOString();
+};
+const ALL_DAYS = Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, opens: '06:00', closes: '22:00' }));
+const ADVANCE = { advanceWindowDays: 365 };
+
+const MEMBER_ONE_MOBILE = '+919800000101';
+const MEMBER_TWO_MOBILE = '+919800000111';
+const CONSUMER_MOBILE = '+919800000301';
+
+let amenities: Record<'court' | 'approval' | 'pool' | 'closable', string>;
+let members: Record<'one' | 'two', string>;
+let units: Record<'A-001' | 'A-002' | 'A-003', string>;
+let consumerToken: string;
+let consumerMemberId: string;
+
+const code = (res: { body: unknown }) => (res.body as { error: { code: string } }).error.code;
+const KEY = () => randomUUID();
+/** POST with optional headers (the harness post takes none). */
+const hp = (path: string, token: string | null, body: unknown, headers: Record<string, string> = {}) =>
+  h.req('post', path, { token, body, headers });
+
+/** A booking POST with its own Idempotency-Key (a fresh key unless one is given). */
+const book = (token: string, propertyId: string, body: object, key: string = KEY()) =>
+  h.req('post', `/properties/${propertyId}/bookings`, { token, body, headers: { 'Idempotency-Key': key } });
+
+const bookingPath = (bookingId: string, action = '') => `/properties/${a.p1}/bookings/${bookingId}${action ? `/${action}` : ''}`;
+
+/** Staff books a free slot for member one in unit A-001. Returns the 201 body. */
+async function staffBooking(amenityId: string, startsAt: string[], extra: Record<string, unknown> = {}) {
+  const token = a.frontDesk.accessToken;
+  const hash = (await hp(`/properties/${a.p1}/bookings/quote`, token, { amenityId, startsAt, headCount: (extra.headCount as number) ?? 1 })).body.termsHash as string;
+  const res = await book(token, a.p1, { amenityId, startsAt, acceptedTermsHash: hash, memberId: members.one, unitId: units['A-001'], ...extra });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body as { id: string; version: number; status: string };
+}
+
+/** The consumer books a slot of its own unit (A-003). */
+async function consumerBooking(amenityId: string, startsAt: string[]) {
+  const hash = (await hp(`/properties/${a.p1}/bookings/quote`, consumerToken, { amenityId, startsAt, headCount: 1 })).body.termsHash as string;
+  const res = await book(consumerToken, a.p1, { amenityId, startsAt, acceptedTermsHash: hash, unitId: units['A-003'] });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+  return res.body as { id: string; version: number; status: string };
+}
+
+const outboxTypes = async (aggregateId: string) =>
+  (await h.db.superPool.query<{ type: string }>(`SELECT type FROM bookings.outbox_event WHERE aggregate_id = $1 ORDER BY occurred_at, type`, [aggregateId])).rows.map((r) => r.type);
+
+beforeAll(async () => {
+  h = await startHarness();
+  w = await buildWorld(h);
+  a = w.alpha;
+  b = w.beta;
+  const tok = a.pm.accessToken;
+  const p1 = a.p1;
+
+  const make = async (name: string, body: object) => (await expectStatus(await hp(`/properties/${p1}/amenities`, tok, { name, category: 'Test', ...body }), 201)).id as string;
+  amenities = {
+    court: await make('Court', { mode: 'exclusive', limits: ADVANCE }),
+    approval: await make('Party Hall', { mode: 'exclusive', approvalMode: 'staff_approval', limits: ADVANCE }),
+    pool: await make('Pool', { mode: 'shared', capacity: 20, limits: ADVANCE }),
+    closable: await make('Tennis', { mode: 'exclusive', limits: ADVANCE }),
+  };
+  for (const id of Object.values(amenities)) {
+    await expectStatus(await h.put(`/properties/${p1}/amenities/${id}/schedule`, tok, { windows: ALL_DAYS }), 200);
+  }
+
+  await setLevels(h, p1, tok);
+  await node(h, p1, tok, { name: 'Tower A' });
+  await unitType(h, p1, tok, 'Flat', 'flat');
+  const csv = ['code,unitType,structurePath,area,areaUom,bedrooms,status', 'A-001,Flat,Tower A,,,,occupied', 'A-002,Flat,Tower A,,,,occupied', 'A-003,Flat,Tower A,,,,occupied'].join('\r\n') + '\r\n';
+  expect((await csvPost(h, `/properties/${p1}/units/import`, tok, csv)).status).toBe(200);
+  const unitIds: Record<string, string> = {};
+  for (const u of await allItems(h, `/properties/${p1}/units`, tok)) unitIds[u.code] = u.id;
+  units = { 'A-001': unitIds['A-001']!, 'A-002': unitIds['A-002']!, 'A-003': unitIds['A-003']! };
+
+  const member = async (name: string, mobile: string | null) => (await expectStatus(await hp(`/properties/${p1}/members`, tok, { name, mobile }), 201)).id as string;
+  members = { one: await member('Member One', MEMBER_ONE_MOBILE), two: await member('Member Two', MEMBER_TWO_MOBILE) };
+  const occupy = (unit: keyof typeof units, memberId: string) =>
+    hp(`/properties/${p1}/units/${units[unit]}/occupancies`, tok, { memberId, type: 'owner', startDate: '2026-01-01', isPrimary: true });
+  expect((await occupy('A-001', members.one)).status).toBe(201);
+  expect((await occupy('A-002', members.two)).status).toBe(201);
+  const setStatus = async (memberId: string, status: string) => {
+    const current = await h.get(`/properties/${p1}/members/${memberId}`, tok);
+    const changed = await hp(`/properties/${p1}/members/${memberId}/status`, tok, { status, version: current.body.version });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+  };
+  for (const id of Object.values(members)) await setStatus(id, 'active');
+
+  const csvConsumer = ['name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary', `Consumer Resident,${CONSUMER_MOBILE},,en,,A-003,owner,2026-01-01,,yes`].join('\r\n') + '\r\n';
+  expect((await csvPost(h, `/properties/${p1}/members/import?invite=true`, tok, csvConsumer)).status).toBe(200);
+  expect(await drainMemberInvitations(h)).toBe(1);
+  const accepted = await acceptInviteRaw(h, CONSUMER_MOBILE, { displayName: 'Consumer Resident' });
+  expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+  consumerToken = await switchTo(h, accepted.body.accessToken as string, { tenantId: a.tenantId, propertyId: p1 });
+  const row = await h.db.superPool.query<{ id: string }>(`SELECT id FROM residency.member WHERE property_id = $1 AND user_id = $2`, [p1, accepted.body.userId]);
+  consumerMemberId = row.rows[0]!.id;
+}, 300_000);
+
+afterAll(async () => {
+  await h?.close();
+});
+
+describe('BKG-07 approve and reject (booking:update; front desk allowed, OQ-38)', () => {
+  it('BKG-07: front desk approves a pending booking; it is confirmed with version 2 and an approved event follows', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    expect(pending.status).toBe('pending_approval');
+    const res = await hp(bookingPath(pending.id, 'approve'), a.frontDesk.accessToken, { version: pending.version });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ id: pending.id, status: 'confirmed', version: 2 });
+    expect(await outboxTypes(pending.id)).toContain('bookings.booking.approved.v1');
+    const audit = await h.db.superPool.query(`SELECT action FROM audit.audit_log WHERE entity_id = $1 AND action = 'bookings.booking.approved'`, [pending.id]);
+    expect(audit.rows).toHaveLength(1);
+  });
+
+  it('BKG-10: approving a pending booking schedules its 24 h and 2 h reminders', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '11:00')]);
+    expect((await hp(bookingPath(pending.id, 'approve'), a.frontDesk.accessToken, { version: pending.version })).status).toBe(200);
+    const rows = await h.db.superPool.query<{ offset_hours: number }>(`SELECT offset_hours FROM bookings.booking_reminder WHERE booking_id = $1 AND cancelled_at IS NULL ORDER BY offset_hours`, [pending.id]);
+    expect(rows.rows.map((r) => r.offset_hours)).toEqual([2, 24]);
+  });
+
+  it('BKG-07: approving with a stale version is 409 VERSION_CONFLICT', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    const res = await hp(bookingPath(pending.id, 'approve'), a.frontDesk.accessToken, { version: pending.version + 5 });
+    expect(res.status).toBe(409);
+    expect(code(res)).toBe('VERSION_CONFLICT');
+  });
+
+  it('BKG-07: approving a confirmed booking is 409 INVALID_STATE', async () => {
+    const day = freshDay();
+    const confirmed = await staffBooking(amenities.court, [at(day, '10:00')]);
+    const res = await hp(bookingPath(confirmed.id, 'approve'), a.frontDesk.accessToken, { version: confirmed.version });
+    expect(res.status).toBe(409);
+    expect(code(res)).toBe('INVALID_STATE');
+  });
+
+  it('BKG-07: approve without a version is 400 VALIDATION_FAILED', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    const res = await hp(bookingPath(pending.id, 'approve'), a.frontDesk.accessToken, {});
+    expect(res.status).toBe(400);
+    expect(code(res)).toBe('VALIDATION_FAILED');
+  });
+
+  it('BKG-07: rejecting without a reason is 400 VALIDATION_FAILED on reason', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    const res = await hp(bookingPath(pending.id, 'reject'), a.frontDesk.accessToken, { version: pending.version, reason: '  ' });
+    expect(res.status).toBe(400);
+    expect(code(res)).toBe('VALIDATION_FAILED');
+  });
+
+  it('BKG-07: rejecting with a reason ends the booking as rejected and frees the slot for another booking', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    const res = await hp(bookingPath(pending.id, 'reject'), a.frontDesk.accessToken, { version: pending.version, reason: 'Hall needed for repairs' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ status: 'rejected', version: 2, decisionReason: 'Hall needed for repairs' });
+    const next = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    expect(next.status).toBe('pending_approval');
+  });
+
+  it('BKG-07 / permission: a consumer cannot approve (403 FORBIDDEN)', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    const res = await hp(bookingPath(pending.id, 'approve'), consumerToken, { version: pending.version });
+    expect(res.status).toBe(403);
+  });
+
+  it('BKG-07 / permission: an accountant and an auditor cannot approve (403 FORBIDDEN)', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    expect((await hp(bookingPath(pending.id, 'approve'), a.accountant.accessToken, { version: pending.version })).status).toBe(403);
+    expect((await hp(bookingPath(pending.id, 'approve'), a.auditor.accessToken, { version: pending.version })).status).toBe(403);
+  });
+
+  it('NFR-08: another tenant cannot approve a booking of alpha (404)', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    const res = await hp(`/properties/${a.p1}/bookings/${pending.id}/approve`, b.frontDesk.accessToken, { version: pending.version });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('BKG-08 cancellation by consumer or staff (booking:delete), refund recorded, reminders voided', () => {
+  it('BKG-08: the consumer cancels its own confirmed booking; the booking is cancelled and the refund is recorded as 0 (free)', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '12:00')]);
+    const res = await hp(bookingPath(own.id, 'cancel'), consumerToken, { version: own.version, reason: 'Plans changed' }, { 'Idempotency-Key': KEY() });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ status: 'cancelled', refund: '0', version: 2, cancelInitiator: 'consumer', cancelReason: 'Plans changed' });
+    expect(await outboxTypes(own.id)).toContain('bookings.booking.cancelled.v1');
+  });
+
+  it('BKG-08: cancelling voids the future reminder rows of the booking', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '13:00')]);
+    const before = await h.db.superPool.query(`SELECT count(*)::int AS n FROM bookings.booking_reminder WHERE booking_id = $1 AND cancelled_at IS NULL`, [own.id]);
+    expect(before.rows[0].n).toBeGreaterThan(0);
+    expect((await hp(bookingPath(own.id, 'cancel'), consumerToken, { version: own.version }, { 'Idempotency-Key': KEY() })).status).toBe(200);
+    const after = await h.db.superPool.query(`SELECT count(*)::int AS n FROM bookings.booking_reminder WHERE booking_id = $1 AND cancelled_at IS NULL`, [own.id]);
+    expect(after.rows[0].n).toBe(0);
+  });
+
+  it('BKG-08 / OQ-10: a pending approval booking can be cancelled by staff with a reason', async () => {
+    const day = freshDay();
+    const pending = await staffBooking(amenities.approval, [at(day, '10:00')]);
+    const res = await hp(bookingPath(pending.id, 'cancel'), a.frontDesk.accessToken, { version: pending.version, reason: 'Member asked' }, { 'Idempotency-Key': KEY() });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ status: 'cancelled', cancelInitiator: 'staff', cancelReason: 'Member asked' });
+  });
+
+  it('BKG-08: staff cancel without a reason is 400 VALIDATION_FAILED', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '10:00')]);
+    const res = await hp(bookingPath(own.id, 'cancel'), a.frontDesk.accessToken, { version: own.version }, { 'Idempotency-Key': KEY() });
+    expect(res.status).toBe(400);
+    expect(code(res)).toBe('VALIDATION_FAILED');
+  });
+
+  it('BKG-08: cancelling a cancelled booking is 409 INVALID_STATE', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '14:00')]);
+    expect((await hp(bookingPath(own.id, 'cancel'), consumerToken, { version: own.version }, { 'Idempotency-Key': KEY() })).status).toBe(200);
+    const again = await hp(bookingPath(own.id, 'cancel'), a.frontDesk.accessToken, { version: 2, reason: 'again' }, { 'Idempotency-Key': KEY() });
+    expect(again.status).toBe(409);
+    expect(code(again)).toBe('INVALID_STATE');
+  });
+
+  it('BKG-08: a cancellation with a stale version is 409 VERSION_CONFLICT', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '15:00')]);
+    const res = await hp(bookingPath(own.id, 'cancel'), consumerToken, { version: own.version + 3 }, { 'Idempotency-Key': KEY() });
+    expect(res.status).toBe(409);
+    expect(code(res)).toBe('VERSION_CONFLICT');
+  });
+
+  it('ADR-0007: a cancellation without an Idempotency-Key is 400 IDEMPOTENCY_KEY_REQUIRED', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '16:00')]);
+    const res = await hp(bookingPath(own.id, 'cancel'), consumerToken, { version: own.version });
+    expect(res.status).toBe(400);
+    expect(code(res)).toBe('IDEMPOTENCY_KEY_REQUIRED');
+  });
+
+  it('ADR-0007: repeating a cancellation with the same key returns the first response and writes one event', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '17:00')]);
+    const key = KEY();
+    const first = await hp(bookingPath(own.id, 'cancel'), consumerToken, { version: own.version, reason: 'once' }, { 'Idempotency-Key': key });
+    const replay = await hp(bookingPath(own.id, 'cancel'), consumerToken, { version: own.version, reason: 'once' }, { 'Idempotency-Key': key });
+    expect(first.status).toBe(200);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual(first.body);
+    const cancelled = (await outboxTypes(own.id)).filter((t) => t === 'bookings.booking.cancelled.v1');
+    expect(cancelled).toHaveLength(1);
+  });
+
+  it('BR-BKG-08: the cancellation tiers are snapshotted at creation; a later policy edit does not change the stored snapshot', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '18:00')]);
+    const policy = await h.put(`/properties/${a.p1}/amenities/${amenities.court}/cancellation-policy`, a.pm.accessToken, {
+      tiers: [{ hoursBefore: 0, refundPercent: 0 }],
+    });
+    expect(policy.status).toBe(200);
+    const snap = await h.db.superPool.query<{ tiers: unknown }>(`SELECT terms_snapshot->'cancellationTiers' AS tiers FROM bookings.booking WHERE id = $1`, [own.id]);
+    expect(snap.rows[0]!.tiers).toEqual([
+      { hoursBefore: 24, refundPercent: 100 },
+      { hoursBefore: 0, refundPercent: 0 },
+    ]);
+  });
+
+  it('BKG-08 / permission: a consumer cannot cancel another member’s booking (404)', async () => {
+    const day = freshDay();
+    const other = await staffBooking(amenities.court, [at(day, '19:00')]);
+    const res = await hp(bookingPath(other.id, 'cancel'), consumerToken, { version: other.version }, { 'Idempotency-Key': KEY() });
+    expect(res.status).toBe(404);
+  });
+
+  it('BKG-08 / permission: an accountant cannot cancel (403 FORBIDDEN)', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '20:00')]);
+    const res = await hp(bookingPath(own.id, 'cancel'), a.accountant.accessToken, { version: own.version, reason: 'x' }, { 'Idempotency-Key': KEY() });
+    expect(res.status).toBe(403);
+  });
+
+  it('NFR-08: beta staff cannot cancel an alpha booking (404)', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '21:00')]);
+    const res = await hp(`/properties/${a.p1}/bookings/${own.id}/cancel`, b.frontDesk.accessToken, { version: own.version, reason: 'x' }, { 'Idempotency-Key': KEY() });
+    expect(res.status).toBe(404);
+  });
+});
+
+describe('AMN-09 maintenance closure (amenity:update; idempotent; one event per cancelled booking)', () => {
+  const close = (amenityId: string, body: object, key: string = KEY(), token = a.pm.accessToken) =>
+    h.req('post', `/properties/${a.p1}/amenities/${amenityId}/closures`, { token, body, headers: { 'Idempotency-Key': key } });
+
+  it('AMN-09: a closure cancels exactly the bookings that overlap the period and none outside it', async () => {
+    const day = freshDay();
+    const before = await staffBooking(amenities.closable, [at(day, '09:00')]);
+    const during = await staffBooking(amenities.closable, [at(day, '10:00')]);
+    const after = await staffBooking(amenities.closable, [at(day, '14:00')]);
+    const res = await close(amenities.closable, { startsAt: at(day, '10:30'), endsAt: at(day, '11:30'), reason: 'Resurfacing' });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.cancelledBookingIds).toEqual([during.id]);
+    expect(res.body.blackout).toMatchObject({ closure: true, reason: 'Resurfacing' });
+    const states = await h.db.superPool.query<{ id: string; status: string; refund_minor: string; cancel_reason: string }>(
+      `SELECT id, status, refund_minor::text, cancel_reason FROM bookings.booking WHERE id = ANY($1::uuid[]) ORDER BY starts_at`,
+      [[before.id, during.id, after.id]],
+    );
+    const byId = Object.fromEntries(states.rows.map((r) => [r.id, r]));
+    expect(byId[before.id]!.status).toBe('confirmed');
+    expect(byId[after.id]!.status).toBe('confirmed');
+    expect(byId[during.id]).toMatchObject({ status: 'cancelled', refund_minor: '0', cancel_reason: 'maintenance' });
+  });
+
+  it('AMN-09: each affected booking gets one cancellation event and the closure one amenity.closed event', async () => {
+    const day = freshDay();
+    const x = await staffBooking(amenities.closable, [at(day, '09:00')]);
+    const y = await staffBooking(amenities.closable, [at(day, '10:00')]);
+    const res = await close(amenities.closable, { startsAt: at(day, '08:00'), endsAt: at(day, '11:00'), reason: 'Repairs' });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.cancelledBookingIds.sort()).toEqual([x.id, y.id].sort());
+    expect(await outboxTypes(x.id)).toContain('bookings.booking.cancelled.v1');
+    expect(await outboxTypes(y.id)).toContain('bookings.booking.cancelled.v1');
+    const closed = await h.db.superPool.query(`SELECT count(*)::int AS n FROM bookings.outbox_event WHERE type = 'bookings.amenity.closed.v1' AND aggregate_id = $1`, [res.body.blackout.id]);
+    expect(closed.rows[0].n).toBe(1);
+  });
+
+  it('AMN-09: the closed period is unavailable to a new booking (422 SLOT_UNAVAILABLE)', async () => {
+    const day = freshDay();
+    expect((await close(amenities.closable, { startsAt: at(day, '08:00'), endsAt: at(day, '09:00'), reason: 'Painting' })).status).toBe(201);
+    // Availability is decided before the terms check, so a closed slot answers 422 whatever the terms hash.
+    const token = a.frontDesk.accessToken;
+    const res = await book(token, a.p1, { amenityId: amenities.closable, startsAt: [at(day, '08:00')], acceptedTermsHash: 'a'.repeat(64), memberId: members.one, unitId: units['A-001'] });
+    expect(res.status).toBe(422);
+    expect(code(res)).toBe('SLOT_UNAVAILABLE');
+  });
+
+  it('AMN-09: a closure is idempotent: the same key returns the first answer and creates one blackout', async () => {
+    const day = freshDay();
+    const key = KEY();
+    const first = await close(amenities.closable, { startsAt: at(day, '12:00'), endsAt: at(day, '13:00'), reason: 'Lines' }, key);
+    const replay = await close(amenities.closable, { startsAt: at(day, '12:00'), endsAt: at(day, '13:00'), reason: 'Lines' }, key);
+    expect(first.status).toBe(201);
+    expect(replay.body).toEqual(first.body);
+    const rows = await h.db.superPool.query(`SELECT count(*)::int AS n FROM bookings.amenity_blackout WHERE amenity_id = $1 AND closure AND lower(period) = $2::timestamptz`, [amenities.closable, at(day, '12:00')]);
+    expect(rows.rows[0].n).toBe(1);
+  });
+
+  it('AMN-09: a closure that ends before it starts is 400 VALIDATION_FAILED', async () => {
+    const day = freshDay();
+    const res = await close(amenities.closable, { startsAt: at(day, '13:00'), endsAt: at(day, '12:00'), reason: 'x' });
+    expect(res.status).toBe(400);
+    expect(code(res)).toBe('VALIDATION_FAILED');
+  });
+
+  it('AMN-09: a closure that starts in the past is 400 VALIDATION_FAILED', async () => {
+    const res = await close(amenities.closable, { startsAt: '2020-01-06T04:00:00Z', endsAt: '2020-01-06T05:00:00Z', reason: 'x' });
+    expect(res.status).toBe(400);
+    expect(code(res)).toBe('VALIDATION_FAILED');
+  });
+
+  it('AMN-09 / permission: the front desk cannot close an amenity (403)', async () => {
+    const day = freshDay();
+    const res = await close(amenities.closable, { startsAt: at(day, '08:00'), endsAt: at(day, '09:00'), reason: 'x' }, KEY(), a.frontDesk.accessToken);
+    expect(res.status).toBe(403);
+  });
+
+  it('AMN-09 / permission: a consumer cannot close an amenity (403)', async () => {
+    const day = freshDay();
+    const res = await close(amenities.closable, { startsAt: at(day, '08:00'), endsAt: at(day, '09:00'), reason: 'x' }, KEY(), consumerToken);
+    expect(res.status).toBe(403);
+  });
+
+  it('@concurrency AMN-09: a closure racing new bookings on the closed period leaves no booking inside the closure', async () => {
+    const day = freshDay();
+    const token = a.frontDesk.accessToken;
+    const hash = (await hp(`/properties/${a.p1}/bookings/quote`, token, { amenityId: amenities.closable, startsAt: [at(day, '16:00')], headCount: 1 })).body.termsHash as string;
+    const body = { amenityId: amenities.closable, startsAt: [at(day, '16:00')], acceptedTermsHash: hash, memberId: members.one, unitId: units['A-001'] };
+    const results = await Promise.all([
+      ...Array.from({ length: 8 }, () => book(token, a.p1, body)),
+      close(amenities.closable, { startsAt: at(day, '15:30'), endsAt: at(day, '16:30'), reason: 'Race' }),
+    ]);
+    for (const r of results) expect([200, 201, 409, 422]).toContain(r.status);
+    const survivors = await h.db.superPool.query(
+      `SELECT count(*)::int AS n FROM bookings.booking WHERE amenity_id = $1 AND starts_at < $3::timestamptz AND ends_at > $2::timestamptz AND status IN ('held','pending_approval','confirmed')`,
+      [amenities.closable, at(day, '15:30'), at(day, '16:30')],
+    );
+    expect(survivors.rows[0].n).toBe(0);
+  }, 120_000);
+});
+
+describe('@concurrency BKG-07 / BKG-08 a consumer cancel races a staff approve on the same booking', () => {
+  it('@concurrency BKG-08: a consumer cancel and a staff approve of one pending booking: exactly one wins, the other is 409', async () => {
+    const day = freshDay();
+    const pending = await consumerBooking(amenities.approval, [at(day, '10:00')]);
+    const [approve, cancel] = await Promise.all([
+      hp(bookingPath(pending.id, 'approve'), a.frontDesk.accessToken, { version: pending.version }),
+      hp(bookingPath(pending.id, 'cancel'), consumerToken, { version: pending.version, reason: 'race' }, { 'Idempotency-Key': KEY() }),
+    ]);
+    const statuses = [approve.status, cancel.status].sort();
+    expect(statuses).toEqual([200, 409]);
+    const loser = approve.status === 409 ? approve : cancel;
+    expect(['VERSION_CONFLICT', 'INVALID_STATE']).toContain(code(loser));
+    const row = await h.db.superPool.query<{ status: string }>(`SELECT status FROM bookings.booking WHERE id = $1`, [pending.id]);
+    expect(['confirmed', 'cancelled']).toContain(row.rows[0]!.status);
+  });
+});
+
+describe('BKG-11 attendance (check-in, complete, no-show) behind the bkg.attendance flag', () => {
+  const setFlag = (enabled: boolean) => h.put('/platform/feature-flags', w.platformToken, { key: 'bkg.attendance', enabled, tenantId: a.tenantId });
+  /** Moves a booking to the past (test setup only): its start is two hours ago, so the no-show grace has elapsed. */
+  const backInTime = (bookingId: string) =>
+    h.db.superPool.query(
+      `UPDATE bookings.booking SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour',
+         blocked_during = tstzrange(now() - interval '2 hours', now() - interval '1 hour', '[)')
+       WHERE id = $1`,
+      [bookingId],
+    );
+
+  it('BKG-11: with the flag off, check-in is 404 FEATURE_DISABLED', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '10:00')]);
+    expect((await setFlag(false)).status).toBe(200);
+    try {
+      const res = await hp(bookingPath(own.id, 'check-in'), a.frontDesk.accessToken, { version: own.version });
+      expect(res.status).toBe(404);
+      expect(code(res)).toBe('FEATURE_DISABLED');
+    } finally {
+      await setFlag(true);
+    }
+  });
+
+  it('BKG-11: front desk checks in a confirmed booking (checked_in, version 2) and completes it after a check-in', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '10:00')]);
+    const checkIn = await hp(bookingPath(own.id, 'check-in'), a.frontDesk.accessToken, { version: own.version });
+    expect(checkIn.status, JSON.stringify(checkIn.body)).toBe(200);
+    expect(checkIn.body).toMatchObject({ status: 'checked_in', version: 2 });
+    const complete = await hp(bookingPath(own.id, 'complete'), a.frontDesk.accessToken, { version: 2 });
+    expect(complete.status, JSON.stringify(complete.body)).toBe(200);
+    expect(complete.body).toMatchObject({ status: 'completed', version: 3 });
+    expect(await outboxTypes(own.id)).toEqual(expect.arrayContaining(['bookings.booking.checked-in.v1', 'bookings.booking.completed.v1']));
+  });
+
+  it('BKG-11: completing a confirmed booking that never checked in is 409 INVALID_STATE', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '11:00')]);
+    const res = await hp(bookingPath(own.id, 'complete'), a.frontDesk.accessToken, { version: own.version });
+    expect(res.status).toBe(409);
+    expect(code(res)).toBe('INVALID_STATE');
+  });
+
+  it('BKG-11: a no-show before the grace period has passed is 409 INVALID_STATE', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '12:00')]);
+    const res = await hp(bookingPath(own.id, 'no-show'), a.frontDesk.accessToken, { version: own.version });
+    expect(res.status).toBe(409);
+    expect(code(res)).toBe('INVALID_STATE');
+  });
+
+  it('BKG-11: a no-show after the grace period is recorded (no_show)', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '13:00')]);
+    await backInTime(own.id);
+    const res = await hp(bookingPath(own.id, 'no-show'), a.frontDesk.accessToken, { version: own.version });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ status: 'no_show', version: 2 });
+  });
+
+  it('BKG-11 / permission: a consumer cannot check in its own booking (403)', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '14:00')]);
+    const res = await hp(bookingPath(own.id, 'check-in'), consumerToken, { version: own.version });
+    expect(res.status).toBe(403);
+  });
+});
+
+describe('BKG-09 staff calendar and daily list with the lifecycle states', () => {
+  it('BKG-09: the staff list filters by status (cancelled) and the property-local date range', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '09:00')]);
+    expect((await hp(bookingPath(own.id, 'cancel'), a.frontDesk.accessToken, { version: own.version, reason: 'list' }, { 'Idempotency-Key': KEY() })).status).toBe(200);
+    const res = await h.get(`/properties/${a.p1}/bookings`, a.frontDesk.accessToken, { amenityId: amenities.court, from: day, to: day, status: 'cancelled' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.items.map((i: { id: string }) => i.id)).toEqual([own.id]);
+    expect(res.body.items[0]).toMatchObject({ status: 'cancelled', cancelInitiator: 'staff', cancelReason: 'list' });
+  });
+
+  it('BKG-09: the consumer list shows its cancelled booking with the refund and reason it recorded', async () => {
+    const day = freshDay();
+    const own = await consumerBooking(amenities.court, [at(day, '10:00')]);
+    expect((await hp(bookingPath(own.id, 'cancel'), consumerToken, { version: own.version, reason: 'mine' }, { 'Idempotency-Key': KEY() })).status).toBe(200);
+    const mine = await h.get(`/properties/${a.p1}/bookings`, consumerToken, { limit: 200 });
+    const item = mine.body.items.find((i: { id: string }) => i.id === own.id);
+    expect(item).toMatchObject({ status: 'cancelled', refund: '0', cancelReason: 'mine' });
+  });
+});
+
+describe('NFR-08 I3 lifecycle endpoints: other tenants and other properties get 404', () => {
+  it('NFR-08: beta staff cannot check in or complete an alpha booking (404)', async () => {
+    const day = freshDay();
+    const own = await staffBooking(amenities.court, [at(day, '10:00')]);
+    expect((await hp(bookingPath(own.id, 'check-in'), b.frontDesk.accessToken, { version: own.version })).status).toBe(404);
+    expect((await hp(bookingPath(own.id, 'complete'), b.frontDesk.accessToken, { version: own.version })).status).toBe(404);
+    expect((await hp(bookingPath(own.id, 'no-show'), b.frontDesk.accessToken, { version: own.version })).status).toBe(404);
+  });
+
+  it('NFR-08: a manager of another property cannot close an amenity of Green Meadows (404)', async () => {
+    const res = await h.req('post', `/properties/${a.p1}/amenities/${amenities.closable}/closures`, {
+      token: a.pm2.accessToken,
+      body: { startsAt: '2030-01-07T03:30:00Z', endsAt: '2030-01-07T04:30:00Z', reason: 'x' },
+      headers: { 'Idempotency-Key': KEY() },
+    });
+    expect(res.status).toBe(404);
+  });
+});

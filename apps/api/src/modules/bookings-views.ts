@@ -130,6 +130,9 @@ export const bookingView = (b: BookingDto) => ({
   currency: b.currency,
   termsHash: b.termsHash,
   createdByKind: b.createdByKind,
+  decisionReason: b.decisionReason,
+  cancelInitiator: b.cancelInitiator,
+  cancelReason: b.cancelReason,
   version: b.version,
 });
 

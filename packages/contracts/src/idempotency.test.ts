@@ -30,10 +30,14 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
     expect(header?.required).toBe(true);
   });
 
-  it('ADR-0007: Given the route table, Then only the booking creation route is marked and documents the header', () => {
-    // I3 slice 3 marks POST /properties/{propertyId}/bookings, the first write that creates bookings. Every other route
-    // stays unmarked until it creates money or bookings.
+  it('ADR-0007: Given the route table, Then only the writes that create bookings or record refunds are marked and document the header', () => {
+    // I3 slice 3 marks POST /properties/{propertyId}/bookings. Slice 4 marks the cancellation (it records a refund)
+    // and the maintenance closure (it creates a blackout and cancels bookings). Every other route stays unmarked.
     const marked = V1_ROUTES.filter((route) => idempotencyHeaderOf(route) !== undefined);
-    expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual(['POST /properties/{propertyId}/bookings']);
+    expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual([
+      'POST /properties/{propertyId}/bookings',
+      'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
+      'POST /properties/{propertyId}/amenities/{amenityId}/closures',
+    ]);
   });
 });

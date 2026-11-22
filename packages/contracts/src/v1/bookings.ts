@@ -307,6 +307,9 @@ export const BookingSchema = z
     currency: z.string(),
     termsHash: z.string(),
     createdByKind: z.enum(['consumer', 'staff']),
+    decisionReason: z.string().nullable(),
+    cancelInitiator: z.enum(['consumer', 'staff', 'property']).nullable(),
+    cancelReason: z.string().nullable(),
     version: z.number().int(),
   })
   .openapi('Booking');
@@ -330,3 +333,30 @@ export const MyBookingsQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(500).optional(),
 });
+
+/** Optimistic lifecycle write (BKG-07, BKG-11): the version the caller read (CLAUDE.md section 8). */
+export const VersionBody = z.object({ version: VersionSchema }).openapi('VersionedWrite');
+/** BKG-07: rejection needs a reason (400 when blank). */
+export const RejectBody = z
+  .object({ version: VersionSchema, reason: z.string().trim().min(1).max(300) })
+  .openapi('RejectBooking');
+/** BKG-08: a staff or property cancellation needs a reason; a consumer may leave it empty (the domain decides). */
+export const CancelBody = z
+  .object({ version: VersionSchema, reason: z.string().trim().max(300).nullable().optional() })
+  .openapi('CancelBooking');
+/** AMN-09: a maintenance closure of a period (start in the future, end after start). */
+export const ClosureBody = z
+  .object({ startsAt: Instant, endsAt: Instant, reason: z.string().trim().min(1).max(300) })
+  .openapi('AmenityClosure');
+export const ClosureView = z
+  .object({
+    blackout: z.object({
+      id: UuidV7Schema,
+      startsAt: Instant,
+      endsAt: Instant,
+      reason: z.string(),
+      closure: z.literal(true),
+    }),
+    cancelledBookingIds: z.array(UuidV7Schema),
+  })
+  .openapi('AmenityClosureView');

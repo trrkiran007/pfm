@@ -1,4 +1,4 @@
-import type { BookingService, CatalogueService, SlotService } from '@propsquare/application-bookings';
+import type { BookingLifecycleService, BookingService, CatalogueService, SlotService } from '@propsquare/application-bookings';
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { AuditService } from '@propsquare/application-audit';
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
@@ -43,6 +43,7 @@ export interface AppServices {
   readonly catalogue: CatalogueService;
   readonly slots: SlotService;
   readonly bookings: BookingService;
+  readonly lifecycle: BookingLifecycleService;
   /** OQ-12 notification port; bound to the fake adapter until the I7 channels exist. */
   readonly notifications: NotificationPort;
 }
