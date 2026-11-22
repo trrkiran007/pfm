@@ -313,10 +313,12 @@ describe('NFR-08 / BR-ACC-01 tenant isolation through the use cases', () => {
     const intruder = actorOf(ids.next(), 'TENANT_ADMIN', null);
     const r = await w.svc.entities.list(intruder, w.property, META);
     expect(!r.ok && r.error.code).toBe('NOT_FOUND');
-    const { rows } = await db.superPool.query(`SELECT count(*)::int AS n FROM audit.audit_log WHERE request_id = $1`, [
-      META.requestId,
-    ]);
-    expect(rows[0]?.n).toBeGreaterThan(0);
+    // The denial is one audit row: action access.denied, the collecting entity type, the intruder and this request.
+    const { rows } = await db.superPool.query(
+      `SELECT action, entity_type, actor_user_id FROM audit.audit_log WHERE request_id = $1 AND action = 'access.denied'`,
+      [META.requestId],
+    );
+    expect(rows).toEqual([{ action: 'access.denied', entity_type: 'collecting_entity', actor_user_id: intruder.userId }]);
   });
 
   it('@isolation NFR-08: a series list for a property of another tenant is empty: the policy hides every row', async () => {
