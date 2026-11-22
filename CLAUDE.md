@@ -187,7 +187,7 @@ Decisions inside these rules:
 - Optimistic concurrency: updates include `version`; stale → 409 `VERSION_CONFLICT`.
 - Timestamps stored in UTC (`timestamptz`); document dates computed in the property timezone (BR-MNY-06).
 - Bookings: exclusion constraint on `tstzrange` including buffers for statuses `held`,
-  `pending_approval`, `confirmed`. The insert transaction first expires stale holds for that amenity.
+  `pending_approval`, `confirmed`, `checked_in` (OQ-52). The insert transaction first expires stale holds for that amenity.
   Availability reads treat an expired hold as free even before it is swept (BKG-04).
 - Parking: one active allotment per space enforced by a database constraint (BR-PRK-01).
 
