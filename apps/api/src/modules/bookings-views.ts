@@ -1,7 +1,6 @@
 import type { Page } from '@propsquare/application-kernel';
 import type { AmenityDetail, AvailabilityView, BookingDto, QuoteView } from "@propsquare/application-bookings";
-import type { Amenity, Blackout, CancellationTier, PriceTable, WeeklyWindow } from "@propsquare/domain-bookings";
-import { formatMinute } from "@propsquare/domain-bookings";
+import { formatMinute, type Amenity, type Blackout, type CancellationTier, type PriceTable, type WeeklyWindow } from "@propsquare/application-bookings";
 
 /** Presentation mapping: domain objects to the contract shapes (no domain entities leave the API, CLAUDE.md section 4). */
 

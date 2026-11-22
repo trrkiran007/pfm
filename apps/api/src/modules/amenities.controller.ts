@@ -16,7 +16,7 @@ import {
   PriceRulesBody,
   ScheduleBody,
 } from '@propsquare/contracts';
-import { parseHhmm, type WeeklyWindow, type Weekday } from '@propsquare/domain-bookings';
+import { parseHhmm, type WeeklyWindow, type Weekday } from '@propsquare/application-bookings';
 import { parseLocalDate, type Actor } from '@propsquare/shared-kernel';
 import { ApiError } from '../http/api-error';
 import { CurrentActor, Meta } from '../http/decorators';

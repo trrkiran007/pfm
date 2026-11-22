@@ -9,3 +9,4 @@ export * from './lifecycle-service';
 export * from './scheduled-jobs';
 export * from './hold-expiry';
 export * from './booking-notifier';
+export * from './presentation-values';
