@@ -98,9 +98,11 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
 
     async memberIdForUser({ tenantId, propertyId, userId }) {
       return uow.run({ tenantId, propertyId: null, userId, tenantWide: true }, async (tx) => {
-        const live = (await tx.members.byUserInTenant(userId)).filter(
-          (m) => m.propertyId === propertyId && m.status !== 'archived',
-        );
+        // m12: an active member first, then the oldest by created_at, id. The port returns members in that order, and
+        // the stable sort keeps it within each group, so the choice does not depend on row order.
+        const live = (await tx.members.byUserInTenant(userId))
+          .filter((m) => m.propertyId === propertyId && m.status !== 'archived')
+          .sort((x, y) => Number(y.status === 'active') - Number(x.status === 'active'));
         return live[0]?.id ?? null;
       });
     },

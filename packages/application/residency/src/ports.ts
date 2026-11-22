@@ -125,6 +125,7 @@ export interface MemberRepository {
   get(id: string): Promise<Member | null>;
   getMany(ids: readonly string[]): Promise<Member[]>;
   /** Members of the tenant linked to a user (consumer own profile, BR-ACC-02). */
+  /** The user's members in the tenant, oldest first by created_at, id (callers rely on this order, m12). */
   byUserInTenant(userId: string): Promise<Member[]>;
   /** The member created from a consumer invitation, if any. */
   byInvitation(invitationId: string): Promise<Member | null>;
