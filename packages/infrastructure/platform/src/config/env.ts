@@ -101,5 +101,10 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
     const names = parsed.error.issues.map((i) => i.path.join('.')).join(', ');
     throw new Error(`Invalid environment configuration: ${names}`);
   }
+  // RWA-01 / OQ-85: the bank-details key is vault-sourced outside development; a deployment without it does not start.
+  const missing: string[] = [];
+  if ((parsed.data.NODE_ENV === 'staging' || parsed.data.NODE_ENV === 'production') && !parsed.data.RECEIVABLES_KEK)
+    missing.push('RECEIVABLES_KEK');
+  if (missing.length > 0) throw new Error(`Invalid environment configuration: ${missing.join(', ')}`);
   return parsed.data;
 }
