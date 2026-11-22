@@ -5,10 +5,7 @@ import type { TenantDirectory } from './scheduler';
  * Enumerates active tenants on the `ps_system` pool (BYPASSRLS, ADR-0004). Read-only and ids only; no tenant data
  * leaves this query.
  *
- * REQUIRES A GRANT that no migration in this repository gives yet: `GRANT SELECT (id, status) ON tenancy.tenant TO
- * ps_system`. Until it is granted this query fails with permission denied and the parent job dead-letters (no silent
- * fan-out). The grant is recorded as an I3 open item; it is not added here because migrations are forward-only and
- * owned by the migration stream.
+ * Column-level grant from migration 0024: ps_system reads `tenancy.tenant (id, status)` only.
  */
 export class SystemTenantDirectory implements TenantDirectory {
   constructor(private readonly systemPool: Pool) {}
