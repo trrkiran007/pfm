@@ -145,6 +145,8 @@ export interface BookingTermsSnapshot {
     readonly bufferMinutes: number;
     readonly approvalMode: 'auto_confirm' | 'staff_approval';
   };
+  /** BR-BKG-08: the cancellation tiers in force at creation (slice 4). */
+  readonly cancellationTiers: ReadonlyArray<{ readonly hoursBefore: number; readonly refundPercent: number }>;
 }
 
 /** BKG-10: reminder rows (migration 0022). The worker sends them in slice 5. */

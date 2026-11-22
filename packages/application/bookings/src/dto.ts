@@ -22,6 +22,9 @@ export interface BookingDto {
   readonly currency: string;
   readonly termsHash: string;
   readonly createdByKind: Booking['createdByKind'];
+  readonly decisionReason: string | null;
+  readonly cancelInitiator: Booking['cancelInitiator'];
+  readonly cancelReason: string | null;
   readonly version: number;
 }
 
@@ -44,6 +47,9 @@ export function toBookingDto(b: Booking): BookingDto {
     currency: b.currency,
     termsHash: b.termsHash,
     createdByKind: b.createdByKind,
+    decisionReason: b.decisionReason,
+    cancelInitiator: b.cancelInitiator,
+    cancelReason: b.cancelReason,
     version: b.version,
   };
 }

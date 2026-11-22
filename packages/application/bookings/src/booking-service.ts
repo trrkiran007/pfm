@@ -354,6 +354,7 @@ export class BookingService {
         bufferMinutes: amenity.bufferMinutes,
         approvalMode: amenity.approvalMode,
       },
+      cancellationTiers: ctx.policy,
       createdByKind: scope.own ? 'consumer' : 'staff',
     });
     if (!created.ok) return created;
@@ -435,10 +436,10 @@ export class BookingService {
   }
 }
 
-const validation = (field: string, message: string): DomainError =>
+export const validation = (field: string, message: string): DomainError =>
   domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
 
-const bookingAudit = (b: Booking) => ({
+export const bookingAudit = (b: Booking) => ({
   amenityId: b.amenityId,
   unitId: b.unitId,
   memberId: b.memberId,
@@ -454,7 +455,7 @@ const bookingAudit = (b: Booking) => ({
 });
 
 /** Event payload: identifiers and facts only; no names, contacts or free text (CLAUDE.md section 10). */
-const bookingPayload = (b: Booking): Record<string, unknown> => ({
+export const bookingPayload = (b: Booking): Record<string, unknown> => ({
   bookingId: b.id,
   amenityId: b.amenityId,
   memberId: b.memberId,

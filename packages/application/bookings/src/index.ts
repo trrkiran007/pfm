@@ -5,3 +5,4 @@ export * from './slot-service';
 export * from './booking-service';
 export * from './dto';
 export * from './events';
+export * from './lifecycle-service';

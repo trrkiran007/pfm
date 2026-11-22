@@ -390,7 +390,11 @@ const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
     termsHash: snap.termsHash,
     canonicalTerms: snap.canonicalTerms,
     amenitySnapshot: { ...snap.amenity },
+    cancellationTiers: snap.cancellationTiers.map((t) => ({ ...t })),
     createdByKind: r.createdByKind as Booking['createdByKind'],
+    decisionReason: r.decisionReason,
+    cancelInitiator: r.cancelInitiator as Booking['cancelInitiator'],
+    cancelReason: r.cancelReason,
     version: r.version,
   };
 };
@@ -472,7 +476,12 @@ export class DrizzleBookingRepository implements BookingRepository {
       depositMinor: b.depositMinor,
       refundMinor: b.refundMinor,
       currency: b.currency,
-      termsSnapshot: { termsHash: b.termsHash, canonicalTerms: b.canonicalTerms, amenity: { ...b.amenitySnapshot } },
+      termsSnapshot: {
+        termsHash: b.termsHash,
+        canonicalTerms: b.canonicalTerms,
+        amenity: { ...b.amenitySnapshot },
+        cancellationTiers: b.cancellationTiers.map((t) => ({ ...t })),
+      },
       createdByKind: b.createdByKind,
       version: b.version,
       createdBy: this.actorUserId,
@@ -480,9 +489,68 @@ export class DrizzleBookingRepository implements BookingRepository {
     });
   }
 
-  async get(id: string): Promise<Booking | null> {
-    const [r] = await this.select().from(s.booking).where(and(eq(s.booking.id, id), eq(s.booking.propertyId, this.propertyId)));
+  async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<Booking | null> {
+    const q = this.select().from(s.booking).where(and(eq(s.booking.id, id), eq(s.booking.propertyId, this.propertyId)));
+    const [r] = opts.forUpdate ? await q.for('update') : await q;
     return r ? toBooking(r) : null;
+  }
+
+  async update(b: Booking, expectedVersion: number, at: Date): Promise<boolean> {
+    // The timestamp of the transition that changed the row; other timestamps stay as they were.
+    const stamps = {
+      ...(b.status === 'confirmed' || b.status === 'rejected' ? { decidedAt: at, decidedBy: this.actorUserId } : {}),
+      ...(b.status === 'cancelled' ? { cancelledAt: at, cancelledBy: this.actorUserId } : {}),
+      ...(b.status === 'checked_in' ? { checkedInAt: at } : {}),
+      ...(b.status === 'completed' ? { completedAt: at } : {}),
+      ...(b.status === 'no_show' ? { noShowAt: at } : {}),
+    };
+    const rows = await this.db
+      .update(s.booking)
+      .set({
+        status: b.status,
+        version: b.version,
+        refundMinor: b.refundMinor,
+        decisionReason: b.decisionReason,
+        cancelInitiator: b.cancelInitiator,
+        cancelReason: b.cancelReason,
+        ...stamps,
+        updatedAt: at,
+        updatedBy: this.actorUserId,
+      })
+      .where(and(eq(s.booking.id, b.id), eq(s.booking.propertyId, this.propertyId), eq(s.booking.version, expectedVersion)))
+      .returning({ id: s.booking.id });
+    return rows.length === 1;
+  }
+
+  async lockBlockingOverlapping(amenityId: string, from: Date, to: Date): Promise<Booking[]> {
+    const rows = await this.select()
+      .from(s.booking)
+      .where(
+        and(
+          eq(s.booking.amenityId, amenityId),
+          eq(s.booking.propertyId, this.propertyId),
+          inArray(s.booking.status, [...ACTIVE_HOLD_STATUSES]),
+          lt(s.booking.startsAt, to),
+          gt(s.booking.endsAt, from),
+        ),
+      )
+      .orderBy(asc(s.booking.startsAt), asc(s.booking.id))
+      .for('update');
+    return rows.map(toBooking);
+  }
+
+  async voidReminders(bookingId: string, at: Date): Promise<void> {
+    await this.db
+      .update(s.bookingReminder)
+      .set({ cancelledAt: at })
+      .where(
+        and(
+          eq(s.bookingReminder.bookingId, bookingId),
+          eq(s.bookingReminder.propertyId, this.propertyId),
+          isNull(s.bookingReminder.sentAt),
+          isNull(s.bookingReminder.cancelledAt),
+        ),
+      );
   }
 
   async list(filter: BookingListFilter, page: PageRequest): Promise<Page<Booking>> {

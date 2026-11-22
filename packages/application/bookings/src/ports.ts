@@ -123,7 +123,20 @@ export interface BookingRepository {
   countFutureBlocking(amenityId: string, now: Date): Promise<number>;
   /** Writes a new booking. A violated exclusion constraint surfaces as BOOKING_SLOT_TAKEN (BR-BKG-01). */
   insert(b: Booking): Promise<void>;
-  get(id: string): Promise<Booking | null>;
+  /** One booking; `forUpdate` takes the row lock for a lifecycle write (slice 4: the race between two writers). */
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<Booking | null>;
+  /**
+   * Optimistic update of a lifecycle write: the stored version must be `expectedVersion` (false otherwise). Stamps the
+   * timestamp of the transition that changed the row (decided, cancelled, checked-in, completed, no-show) with `at`.
+   */
+  update(b: Booking, expectedVersion: number, at: Date): Promise<boolean>;
+  /**
+   * AMN-09: the blocking bookings (held, pending approval, confirmed) whose own time overlaps [from, to), locked
+   * FOR UPDATE in one statement so a concurrent write waits for the closure to commit.
+   */
+  lockBlockingOverlapping(amenityId: string, from: Date, to: Date): Promise<Booking[]>;
+  /** BKG-10: marks the booking's unsent reminders as cancelled, so the worker sends none (slice 5 re-checks too). */
+  voidReminders(bookingId: string, at: Date): Promise<void>;
   /** Keyset-paginated list (starts, then id). */
   list(filter: BookingListFilter, page: PageRequest): Promise<Page<Booking>>;
   /** BKG-04 step 2: expires held bookings of the amenity whose hold has lapsed at `now`. Returns the count. */
