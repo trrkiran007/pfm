@@ -46,7 +46,10 @@ export const MaskedBankView = z
 const PrefixSchema = z
   .string()
   .regex(/^[A-Za-z0-9-]{1,4}$/, 'must be 1 to 4 letters, digits or hyphens')
-  .openapi({ description: 'OQ-69: unique per tax registration, series and financial year within the tenant.' });
+  .openapi({
+    description:
+      'OQ-69: unique per tax registration and financial year within the tenant, across both series and counting prefixes that will be carried forward (OQ-84).',
+  });
 
 export const CreateCollectingEntityBody = z
   .object({

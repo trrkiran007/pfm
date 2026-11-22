@@ -1791,7 +1791,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.createCollectingEntity,
     summary: 'Create the first collecting entity, or schedule a change for the next property-local day',
     description:
-      'RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances or unfinished runs (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). Idempotent (ADR-0007).',
+      'RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances or unfinished runs (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). A change names replacesEntityId and replacesVersion (OQ-86). A prefix that another entity of the tenant holds, or will carry forward, under the registration is 409 CONFLICT on field prefix, as is having no default left to choose (OQ-83). Idempotent (ADR-0007).',
     requirements: ['RWA-01', 'OQ-67', 'OQ-73', 'ADM-04', 'OQ-69'],
     params: RC.ReceivablesParams,
     body: RC.CreateCollectingEntityBody,
@@ -1821,7 +1821,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.updateCollectingEntity,
     summary: 'Edit a collecting entity while it is unused (optimistic version)',
     description:
-      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued. The bank details are re-sealed and never returned in clear.',
+      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance or unfinished run exists (OQ-04). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear.',
     requirements: ['RWA-01', 'OQ-73'],
     params: RC.CollectingEntityItemParams,
     body: RC.PatchCollectingEntityBody,
@@ -1907,7 +1907,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.updateNumberSeries,
     summary: 'Change the prefix or next number of a series before its first use (optimistic version)',
     description:
-      'ADM-04 / OQ-68 / OQ-69. Tenant administrator and accountant. Locked with NUMBER_SERIES_IN_USE after the first number is issued. Numbers are display data; the series is addressed by its id only (ADR-0008).',
+      'ADM-04 / OQ-68 / OQ-69. Tenant administrator and accountant. A prefix that another holds, or will carry forward, under the registration is 409 CONFLICT (OQ-84). Locked with NUMBER_SERIES_IN_USE after the first number is issued. Numbers are display data; the series is addressed by its id only (ADR-0008).',
     requirements: ['ADM-04', 'OQ-68', 'OQ-69', 'OQ-73'],
     params: RC.NumberSeriesItemParams,
     body: RC.PatchNumberSeriesBody,

@@ -2342,7 +2342,7 @@ export interface paths {
     put?: never;
     /**
      * Create the first collecting entity, or schedule a change for the next property-local day
-     * @description RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances or unfinished runs (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). Idempotent (ADR-0007).
+     * @description RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances or unfinished runs (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). A change names replacesEntityId and replacesVersion (OQ-86). A prefix that another entity of the tenant holds, or will carry forward, under the registration is 409 CONFLICT on field prefix, as is having no default left to choose (OQ-83). Idempotent (ADR-0007).
      *
      *     Requirements: RWA-01, OQ-67, OQ-73, ADM-04, OQ-69
      */
@@ -2372,7 +2372,7 @@ export interface paths {
     head?: never;
     /**
      * Edit a collecting entity while it is unused (optimistic version)
-     * @description RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued. The bank details are re-sealed and never returned in clear.
+     * @description RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance or unfinished run exists (OQ-04). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear.
      *
      *     Requirements: RWA-01, OQ-73
      */
@@ -2466,7 +2466,7 @@ export interface paths {
     head?: never;
     /**
      * Change the prefix or next number of a series before its first use (optimistic version)
-     * @description ADM-04 / OQ-68 / OQ-69. Tenant administrator and accountant. Locked with NUMBER_SERIES_IN_USE after the first number is issued. Numbers are display data; the series is addressed by its id only (ADR-0008).
+     * @description ADM-04 / OQ-68 / OQ-69. Tenant administrator and accountant. A prefix that another holds, or will carry forward, under the registration is 409 CONFLICT (OQ-84). Locked with NUMBER_SERIES_IN_USE after the first number is issued. Numbers are display data; the series is addressed by its id only (ADR-0008).
      *
      *     Requirements: ADM-04, OQ-68, OQ-69, OQ-73
      */
@@ -4717,9 +4717,9 @@ export interface components {
        * @example 2026-11-23
        */
       effectiveFrom?: string;
-      /** @description OQ-69: unique per tax registration, series and financial year within the tenant. */
+      /** @description OQ-69: unique per tax registration and financial year within the tenant, across both series and counting prefixes that will be carried forward (OQ-84). */
       invoicePrefix?: string;
-      /** @description OQ-69: unique per tax registration, series and financial year within the tenant. */
+      /** @description OQ-69: unique per tax registration and financial year within the tenant, across both series and counting prefixes that will be carried forward (OQ-84). */
       openingPrefix?: string;
       /**
        * Format: uuid
@@ -4818,7 +4818,7 @@ export interface components {
     PatchNumberSeries: {
       /** @description Current version of the record (optimistic locking). */
       version: number;
-      /** @description OQ-69: unique per tax registration, series and financial year within the tenant. */
+      /** @description OQ-69: unique per tax registration and financial year within the tenant, across both series and counting prefixes that will be carried forward (OQ-84). */
       prefix?: string;
       nextNumber?: number;
     };
@@ -16815,7 +16815,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: ENTITY_CHANGE_PENDING, ENTITY_CHANGE_BLOCKED, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: ENTITY_CHANGE_PENDING, ENTITY_CHANGE_BLOCKED, CONFLICT, INVALID_STATE, VERSION_CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -17085,7 +17085,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, CONFLICT. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, ENTITY_CHANGE_BLOCKED, CONFLICT. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -17752,7 +17752,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT, INVALID_STATE, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT, INVALID_STATE, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;
