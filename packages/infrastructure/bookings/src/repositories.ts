@@ -1,8 +1,12 @@
 import type {
   AmenityRepository,
   BlackoutRepository,
+  BookingInbox,
   BookingListFilter,
   BookingRepository,
+  DueReminder,
+  HoldJobRepository,
+  ReminderJobRepository,
   PolicyRepository,
   PriceRepository,
   ScheduleRepository,
@@ -392,6 +396,7 @@ const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
     amenitySnapshot: { ...snap.amenity },
     cancellationTiers: snap.cancellationTiers.map((t) => ({ ...t })),
     createdByKind: r.createdByKind as Booking['createdByKind'],
+    holdExpiresAt: r.holdExpiresAt ? new Date(r.holdExpiresAt) : null,
     decisionReason: r.decisionReason,
     cancelInitiator: r.cancelInitiator as Booking['cancelInitiator'],
     cancelReason: r.cancelReason,
@@ -661,6 +666,114 @@ export class DrizzleBookingRepository implements BookingRepository {
         dueAt: new Date(r.dueAt.getTime()),
       })),
     );
+  }
+}
+
+/**
+ * Tenant-wide reminder access for the scheduled dispatcher (BKG-10). The reminder row and its booking are locked in one
+ * statement with SKIP LOCKED: a replica that finds a row locked skips it, so two replicas never dispatch one reminder.
+ */
+export class DrizzleReminderJobRepository implements ReminderJobRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async claimDue(now: Date, limit: number): Promise<DueReminder[]> {
+    const { rows } = await this.db.execute<{
+      id: string;
+      tenant_id: string;
+      property_id: string;
+      booking_id: string;
+      offset_hours: number;
+      due_at: Date;
+      booking_status: string;
+      amenity_id: string;
+      member_id: string;
+      starts_at: Date;
+      ends_at: Date;
+    }>(sql`
+      SELECT r.id, r.tenant_id, r.property_id, r.booking_id, r.offset_hours, r.due_at,
+             b.status AS booking_status, b.amenity_id, b.member_id, b.starts_at, b.ends_at
+        FROM bookings.booking_reminder r
+        JOIN bookings.booking b
+          ON b.tenant_id = r.tenant_id AND b.property_id = r.property_id AND b.id = r.booking_id
+       WHERE r.sent_at IS NULL AND r.cancelled_at IS NULL AND r.due_at <= ${now}
+       ORDER BY r.due_at, r.id
+       LIMIT ${limit}
+         FOR UPDATE OF r, b SKIP LOCKED`);
+    return rows.map((r) => ({
+      id: r.id,
+      tenantId: r.tenant_id,
+      propertyId: r.property_id,
+      bookingId: r.booking_id,
+      offsetHours: Number(r.offset_hours),
+      dueAt: new Date(r.due_at),
+      bookingStatus: r.booking_status as BookingState,
+      amenityId: r.amenity_id,
+      memberId: r.member_id,
+      startsAt: new Date(r.starts_at),
+      endsAt: new Date(r.ends_at),
+    }));
+  }
+
+  async markSent(reminderId: string, at: Date): Promise<void> {
+    await this.db.update(s.bookingReminder).set({ sentAt: at }).where(eq(s.bookingReminder.id, reminderId));
+  }
+
+  async void(reminderId: string, at: Date): Promise<void> {
+    await this.db.update(s.bookingReminder).set({ cancelledAt: at }).where(eq(s.bookingReminder.id, reminderId));
+  }
+}
+
+/** Tenant-wide hold access for the stale-hold sweep (BKG-04). Rows are locked SKIP LOCKED, as the reminders are. */
+export class DrizzleHoldJobRepository implements HoldJobRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async claimLapsed(now: Date, limit: number): Promise<Booking[]> {
+    const rows = await this.db
+      .select({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` })
+      .from(s.booking)
+      .where(and(eq(s.booking.status, 'held'), lte(s.booking.holdExpiresAt, now)))
+      .orderBy(asc(s.booking.holdExpiresAt), asc(s.booking.id))
+      .limit(limit)
+      .for('update', { skipLocked: true });
+    return rows.map(toBooking);
+  }
+
+  async update(b: Booking, expectedVersion: number, at: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(s.booking)
+      .set({ status: b.status, version: expectedVersion + 1, updatedAt: at, updatedBy: this.actorUserId })
+      .where(and(eq(s.booking.id, b.id), eq(s.booking.propertyId, b.propertyId), eq(s.booking.version, expectedVersion)))
+      .returning({ id: s.booking.id });
+    return rows.length === 1;
+  }
+}
+
+/** ADR-0006 inbox of the bookings context (tenant-scoped by RLS). */
+export class DrizzleInboxRepository implements BookingInbox {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+  ) {}
+
+  async seen(consumer: string, eventId: string): Promise<boolean> {
+    const rows = await this.db
+      .select({ eventId: s.inboxEvent.eventId })
+      .from(s.inboxEvent)
+      .where(and(eq(s.inboxEvent.consumer, consumer), eq(s.inboxEvent.eventId, eventId)));
+    return rows.length > 0;
+  }
+
+  async record(consumer: string, eventId: string, tenantId: string): Promise<void> {
+    if (tenantId !== this.tenantId) throw new Error('inbox record for another tenant');
+    await this.db.insert(s.inboxEvent).values({ consumer, eventId, tenantId }).onConflictDoNothing();
   }
 }
 

@@ -1,4 +1,4 @@
-import { bigint, boolean, customType, integer, jsonb, pgSchema, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, customType, integer, jsonb, pgSchema, primaryKey, smallint, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 /** Drizzle mapping of the `bookings` schema. Migration 0022 is authoritative (CLAUDE.md section 6). */
 export const bookingsSchema = pgSchema('bookings');
@@ -175,3 +175,15 @@ export const propertySetting = bookingsSchema.table('property_setting', {
   updatedBy: uuid('updated_by'),
   version: integer('version').notNull(),
 });
+
+/** ADR-0006 inbox: a consumer's `(consumer, event id)` is recorded in the same transaction as its effect (migration 0022). */
+export const inboxEvent = bookingsSchema.table(
+  'inbox_event',
+  {
+    consumer: text('consumer').notNull(),
+    eventId: uuid('event_id').notNull(),
+    tenantId: uuid('tenant_id').notNull(),
+    processedAt: ts('processed_at').notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.consumer, t.eventId] })],
+);

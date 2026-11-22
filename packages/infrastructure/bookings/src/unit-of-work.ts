@@ -6,16 +6,34 @@ import {
   type OutboxEvent,
 } from '@propsquare/application-kernel';
 import { BookingErrorCodes } from '@propsquare/domain-bookings';
-import type { BookingsScope, BookingsTx, BookingsUnitOfWork, StoredIdempotency } from '@propsquare/application-bookings';
+import type {
+  BookingJobTx,
+  BookingJobsUnitOfWork,
+  BookingsScope,
+  BookingsTx,
+  BookingsUnitOfWork,
+  StoredIdempotency,
+} from '@propsquare/application-bookings';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
-import { appendOutboxEvent, PgIdempotencyLedger, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
+import {
+  appendOutboxEvent,
+  PgIdempotencyLedger,
+  withRequestTransaction,
+  withTenantTransaction,
+  type Pool,
+  type PoolClient,
+  type Tx,
+} from '@propsquare/platform';
 import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
 import {
   DrizzleAmenityRepository,
   DrizzleBlackoutRepository,
   DrizzleBookingRepository,
+  DrizzleHoldJobRepository,
+  DrizzleInboxRepository,
   DrizzlePolicyRepository,
   DrizzlePriceRepository,
+  DrizzleReminderJobRepository,
   DrizzleScheduleRepository,
   DrizzleSettingsRepository,
 } from './repositories';
@@ -113,6 +131,7 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
           policies: new DrizzlePolicyRepository(db, tenantId, propertyId, actor, this.d.ids),
           bookings: new DrizzleBookingRepository(db, tenantId, propertyId, actor, this.d.ids),
           settings: new DrizzleSettingsRepository(db, tenantId, propertyId, actor, this.d.ids),
+          inbox: new DrizzleInboxRepository(db, tenantId),
           audit: new PgAuditRecorder(client, this.d),
           outbox: new SchemaOutbox(client, BOOKINGS_SCHEMA, this.d),
         });
@@ -120,5 +139,42 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
         mapSqlError(e);
       }
     });
+  }
+}
+
+/** The scheduled jobs' dependencies, without a pool: the transaction is supplied by the caller (ADR-0006). */
+export type BookingJobsInfraDeps = Omit<BookingsInfraDeps, 'pool'>;
+
+/** The job repositories and the audit and outbox adapters of one tenant transaction on `tx` (RLS already set). */
+export function bookingJobTxOn(tx: Tx, tenantId: string, d: BookingJobsInfraDeps): BookingJobTx {
+  return {
+    reminders: new DrizzleReminderJobRepository(tx.db, tenantId, null),
+    holds: new DrizzleHoldJobRepository(tx.db, tenantId, null),
+    audit: new PgAuditRecorder(tx.client, d),
+    outbox: new SchemaOutbox(tx.client, BOOKINGS_SCHEMA, d),
+  };
+}
+
+/** Scheduled jobs on their own tenant transactions (ps_app pool, RLS per tenant, ADR-0004). */
+export class PgBookingJobsUnitOfWork implements BookingJobsUnitOfWork {
+  constructor(private readonly d: BookingsInfraDeps) {}
+
+  run<T>(tenantId: string, fn: (tx: BookingJobTx) => Promise<T>): Promise<T> {
+    return withTenantTransaction(this.d.pool, { tenantId }, (tx) => fn(bookingJobTxOn(tx, tenantId, this.d)));
+  }
+}
+
+/**
+ * Scheduled jobs inside the transaction the worker scheduler already opened for the tenant (the tenant child of a
+ * scheduled job runs in one RLS transaction, ADR-0006). Only that tenant can be used.
+ */
+export class TenantTxBookingJobsUnitOfWork implements BookingJobsUnitOfWork {
+  constructor(
+    private readonly tx: Tx,
+    private readonly d: BookingJobsInfraDeps,
+  ) {}
+
+  async run<T>(tenantId: string, fn: (tx: BookingJobTx) => Promise<T>): Promise<T> {
+    return fn(bookingJobTxOn(this.tx, tenantId, this.d));
   }
 }
