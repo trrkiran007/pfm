@@ -73,6 +73,9 @@ CREATE TABLE receivables.number_series (
   prefix                text        NOT NULL CHECK (prefix ~ '^[A-Z0-9-]{1,4}$'),
   next_number           integer     NOT NULL DEFAULT 1 CHECK (next_number BETWEEN 1 AND 1000000),
   first_used_at         timestamptz,
+  -- Set only when the entity's change is cancelled before any number was issued; a retired series holds no prefix.
+  retired_at            timestamptz,
+  CONSTRAINT number_series_retired_only_unused CHECK (retired_at IS NULL OR first_used_at IS NULL),
   created_at            timestamptz NOT NULL DEFAULT now(),
   updated_at            timestamptz NOT NULL DEFAULT now(),
   created_by            uuid,
@@ -88,7 +91,8 @@ CREATE TABLE receivables.number_series (
 -- registration share the empty key, which is the conservative reading. Enforced here so property-scoped RLS cannot
 -- hide a clash from it.
 CREATE UNIQUE INDEX number_series_prefix_per_registration
-  ON receivables.number_series (tenant_id, COALESCE(tax_registration, ''), series, financial_year, prefix);
+  ON receivables.number_series (tenant_id, COALESCE(tax_registration, ''), series, financial_year, prefix)
+  WHERE retired_at IS NULL;
 
 -- ---------- Advance credit (BIL-12, OQ-71): immutable lots of unapplied credit ----------
 CREATE TABLE receivables.advance_credit (

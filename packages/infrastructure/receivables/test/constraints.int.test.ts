@@ -158,7 +158,8 @@ describe('ADM-04 / OQ-01 / OQ-69 number series', () => {
     const retired = await series(a, ea, { tax: '29ABCDE1234F1Z5' });
     await db.superPool.query(`UPDATE receivables.number_series SET retired_at = now() WHERE id = $1`, [retired]);
     await expect(series(b, eb, { tax: '29ABCDE1234F1Z5' })).resolves.toEqual(expect.any(String));
-    const used = await series(scope(), await entity(scope()), { prefix: 'USD' });
+    const u = scope();
+    const used = await series(u, await entity(u), { prefix: 'USD' });
     await db.superPool.query(`UPDATE receivables.number_series SET first_used_at = now() WHERE id = $1`, [used]);
     expect(await code(db.superPool.query(`UPDATE receivables.number_series SET retired_at = now() WHERE id = $1`, [used]))).toBe('23514');
   });
