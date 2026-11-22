@@ -5,8 +5,8 @@ const KEK = Buffer.alloc(32, 5).toString('base64');
 const BANK = {
   accountHolderName: 'Green Meadows Maintenance Trust',
   accountNumber: '123456789012',
-  ifsc: 'HDFC0001234',
-  bankName: 'HDFC Bank',
+  ifsc: 'TEST0001234',
+  bankName: 'Synthetic Test Bank',
 };
 const ENTITY = '0195f3a0-0000-7000-8000-000000000011';
 const OTHER_ENTITY = '0195f3a0-0000-7000-8000-000000000012';
@@ -23,7 +23,18 @@ describe('RWA-01 bank details envelope encryption', () => {
     const sealed = await vault.seal(BANK, ENTITY);
     const bytes = Buffer.concat([Buffer.from(sealed.wrappedDek), Buffer.from(sealed.sealed)]);
     expect(bytes.includes(Buffer.from('123456789012'))).toBe(false);
-    expect(bytes.includes(Buffer.from('HDFC0001234'))).toBe(false);
+    expect(bytes.includes(Buffer.from('TEST0001234'))).toBe(false);
+  });
+
+  it('RWA-01 / OQ-85: a decrypted value that is not a bank detail set is refused, and the error names no value', async () => {
+    const vault = new ReceivablesBankVault(Buffer.from(KEK, 'base64'));
+    const sealed = await vault.seal({ accountHolderName: 'Synthetic Holder' } as unknown as typeof BANK, ENTITY);
+    const err = await vault.open(sealed, ENTITY).then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(err).toBeInstanceOf(Error);
+    expect(err?.message).not.toContain('Synthetic Holder');
   });
 
   it('RWA-01: open returns the sealed details', async () => {
