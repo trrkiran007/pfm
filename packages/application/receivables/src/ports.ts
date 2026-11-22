@@ -99,6 +99,7 @@ export interface NumberSeriesRepository {
 
 /** The property's billing settings row and posting gate (ADR-0015). */
 export interface SettingsRecord {
+  readonly propertyId: string;
   readonly settings: BillingSettings;
   readonly version: number;
 }

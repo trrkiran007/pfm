@@ -51,9 +51,11 @@ describe('RWA-01 create the first collecting entity', () => {
       ['invoice', 'INV', 2026],
       ['opening', 'OPN', 2026],
     ]);
-    const serialised = JSON.stringify([fake.state.audit, fake.state.outbox, r.value.body]);
-    expect(serialised).not.toContain('123456789012');
-    expect(serialised).not.toContain('HDFC0001234');
+    // The response body carries the masked view (IFSC and bank name are shown); the account number never appears.
+    expect(JSON.stringify(r.value.body)).not.toContain('123456789012');
+    const persisted = JSON.stringify([fake.state.audit, fake.state.outbox]);
+    expect(persisted).not.toContain('123456789012');
+    expect(persisted).not.toContain('HDFC0001234');
     expect(fake.state.audit.map((a) => a.action)).toEqual(['receivables.collecting_entity.created']);
     expect(fake.state.outbox.map((e) => [e.type, e.payload])).toEqual([
       [COLLECTING_ENTITY_CHANGED, { collectingEntityId: fake.state.entities[0]?.id, change: 'created', effectiveFrom: TODAY, effectiveTo: null }],
@@ -239,7 +241,7 @@ describe('RWA-01 update while unused', () => {
       META,
     );
     expect(r.ok).toBe(true);
-    expect(r.ok && r.value.body).toMatchObject({ legalName: 'Renamed Trust', version: 2, bank: { accountNumberMasked: 'XXXXXXXX1098' } });
+    expect(r.ok && r.value).toMatchObject({ legalName: 'Renamed Trust', version: 2, bank: { accountNumberMasked: 'XXXXXXXX1098' } });
     expect(fake.sealCalls).toBe(1);
     expect(JSON.stringify(fake.state.audit)).not.toContain('987654321098');
     expect(fake.state.audit.at(-1)?.action).toBe('receivables.collecting_entity.updated');
@@ -274,7 +276,7 @@ describe('RWA-01 update while unused', () => {
     const { fake, svc } = setup();
     const e = fake.seedEntity({ from: '2026-04-10' as LocalDate });
     const same = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2026-04-02' }, 1, META);
-    expect(same.ok && same.value.body.effectiveFrom).toBe('2026-04-02');
+    expect(same.ok && same.value.effectiveFrom).toBe('2026-04-02');
     const other = await svc.update(ADMIN, PROPERTY, e.id, { effectiveFrom: '2025-06-01' }, 2, META);
     expect(!other.ok && other.error.code).toBe('INVALID_STATE');
   });
@@ -293,7 +295,7 @@ describe('OQ-67 cancel a pending change', () => {
     const old = fake.seedEntity({ from: '2024-04-01' as LocalDate, to: '2026-11-23' as LocalDate });
     const pending = fake.seedEntity({ from: '2026-11-23' as LocalDate });
     const r = await svc.cancelChange(ADMIN, PROPERTY, pending.id, 1, META);
-    expect(r.ok && r.value.body.status).toBe('cancelled');
+    expect(r.ok && r.value.status).toBe('cancelled');
     expect(fake.state.entities.find((e) => e.id === old.id)?.effectiveTo).toBeNull();
     expect(fake.state.series.filter((s) => s.collectingEntityId === pending.id).every((s) => s.retiredAt !== null)).toBe(true);
     expect(fake.state.outbox.at(-1)?.payload).toMatchObject({ change: 'cancelled', collectingEntityId: pending.id });

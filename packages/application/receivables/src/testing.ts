@@ -6,7 +6,7 @@
 import { abort, appError, AppErrorCodes, type AccessDenialLog, type AuditEntry, type OutboxEvent } from '@propsquare/application-kernel';
 import type { BankDetails, BillingSettings, ChangeUsage, SeriesKind } from '@propsquare/domain-receivables';
 import { DEFAULT_BILLING_SETTINGS } from '@propsquare/domain-receivables';
-import type { Clock, IdGenerator, LocalDate } from '@propsquare/shared-kernel';
+import type { Clock, IdGenerator, LocalDate, Uuid } from '@propsquare/shared-kernel';
 import type {
   CollectingEntityRow,
   EntityRepository,
@@ -54,6 +54,19 @@ export interface FakeState {
   writes: number;
 }
 
+/** Copies the state one level down: every row is a new object, so a working copy never shares a mutable row. */
+const cloneState = (s: FakeState): FakeState => ({
+  entities: s.entities.map((e) => ({ ...e })),
+  series: s.series.map((r) => ({ ...r })),
+  settings: s.settings.map((r) => ({ ...r })),
+  accounts: s.accounts.map((a) => ({ ...a })),
+  runs: s.runs,
+  idem: s.idem.map((r) => ({ ...r })),
+  audit: [...s.audit],
+  outbox: [...s.outbox],
+  writes: s.writes,
+});
+
 const emptyState = (): FakeState => ({
   entities: [],
   series: [],
@@ -68,9 +81,9 @@ const emptyState = (): FakeState => ({
 
 export class SequenceIds implements IdGenerator {
   private n = 0;
-  next(): string {
+  next(): Uuid {
     this.n += 1;
-    return `0195f3a0-0000-7000-8000-${String(this.n).padStart(12, '0')}`;
+    return `0195f3a0-0000-7000-8000-${String(this.n).padStart(12, '0')}` as Uuid;
   }
 }
 
@@ -90,13 +103,20 @@ export class FakeReceivables {
       tenantId === TENANT && propertyId === PROPERTY ? { timezone: 'Asia/Kolkata' } : null,
   };
   readonly modules: ModuleReader = { isEnabled: async () => this.moduleEnabled };
+  /** Sealed values are opaque tokens here; the plaintext is kept in this vault, as the real vault keeps ciphertext. */
+  private readonly vault = new Map<number, BankDetails>();
   readonly bank: BankVault = {
     seal: async (details: BankDetails): Promise<SealedBankDetails> => {
       this.sealCalls += 1;
-      return { wrappedDek: Uint8Array.of(1), sealed: new TextEncoder().encode(JSON.stringify(details)) };
+      const token = this.vault.size + 1;
+      this.vault.set(token, details);
+      return { wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(token) };
     },
-    open: async (sealed: SealedBankDetails): Promise<BankDetails> =>
-      JSON.parse(new TextDecoder().decode(sealed.sealed)) as BankDetails,
+    open: async (sealed: SealedBankDetails): Promise<BankDetails> => {
+      const details = this.vault.get(sealed.sealed[0] ?? 0);
+      if (!details) throw new Error('unknown sealed value');
+      return details;
+    },
   };
   readonly denialLog: AccessDenialLog = {
     recordDenied: async (input) => {
@@ -106,7 +126,7 @@ export class FakeReceivables {
 
   readonly uow: ReceivablesUnitOfWork = {
     run: async <T>(_scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> => {
-      const work = structuredClone(this.state);
+      const work = cloneState(this.state);
       const wasOpen = this.txOpen;
       this.txOpen = true;
       try {
@@ -275,6 +295,11 @@ export class FakeReceivables {
     };
   }
 
+  private sealToken(details: BankDetails): number {
+    this.vault.set(this.vault.size + 1, details);
+    return this.vault.size;
+  }
+
   /** Seeds one collecting entity with its default series for the financial year of its start date. */
   seedEntity(opts: {
     id?: string;
@@ -299,12 +324,12 @@ export class FakeReceivables {
       effectiveTo: opts.to ?? null,
       cancelledAt: opts.cancelled ? NOW : null,
       accountLast4: '9012',
-      sealed: { wrappedDek: Uint8Array.of(1), sealed: new TextEncoder().encode(JSON.stringify(BANK)) },
+      sealed: { wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(this.sealToken(BANK)) },
       version: opts.version ?? 1,
     };
     this.state.entities.push(row);
     if (this.state.settings.length === 0)
-      this.state.settings.push({ propertyId: PROPERTY, settings: DEFAULT_BILLING_SETTINGS, version: 1 } as SettingsRecord);
+      this.state.settings.push({ propertyId: PROPERTY, settings: DEFAULT_BILLING_SETTINGS, version: 1 });
     const startYear = Number(from.slice(0, 4)) - (Number(from.slice(5, 7)) < (opts.startMonth ?? 4) ? 1 : 0);
     for (const kind of ['invoice', 'opening'] as SeriesKind[]) {
       this.state.series.push({
