@@ -56,3 +56,22 @@ describe('RWA-01 the start date of an entity that has an end', () => {
     },
   );
 });
+
+describe('RWA-01 text that is not well-formed Unicode', () => {
+  it.each([
+    ['legalName', { legalName: 'Trust \ud800 Name' }],
+    ['accountHolderName', { bank: { ...bank, accountHolderName: 'Holder \udc00' } }],
+    ['bankName', { bank: { ...bank, bankName: 'Bank \ud800' } }],
+  ])('RWA-01: a lone surrogate in %s is 400 VALIDATION_FAILED on create and on edit, never a 500', async (_n, over) => {
+    const p = await property();
+    const refused = await create(p, over);
+    expect(refused.status, JSON.stringify(refused.body)).toBe(400);
+    expect(refused.body.error.code).toBe('VALIDATION_FAILED');
+    const q = await property();
+    const first = await create(q);
+    expect(first.status).toBe(201);
+    const edit = await h.patch(`/properties/${q}/collecting-entities/${first.body.id}`, token, { version: 1, ...over });
+    expect(edit.status, JSON.stringify(edit.body)).toBe(400);
+    expect(edit.body.error.code).toBe('VALIDATION_FAILED');
+  });
+});
