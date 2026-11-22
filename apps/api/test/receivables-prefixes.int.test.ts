@@ -75,3 +75,56 @@ describe('OQ-83 when no default prefix is free', () => {
     expect(rows).toEqual([]);
   });
 });
+
+describe('OQ-83 / OQ-84 a roll-over over two properties', () => {
+  const series = async (p: string) =>
+    (await h.get(`/properties/${p}/number-series`, token)).body.items as {
+      id: string;
+      series: string;
+      financialYear: number;
+      prefix: string;
+      version: number;
+    }[];
+
+  it('OQ-84: the April property skips the carried prefixes, typed and patched ones are 409, and the March property rolls over', async () => {
+    h.clock.reset();
+    await at('2027-03-25T12:00:00');
+    const tax = registration();
+    const p = await property();
+    const ep = await create(p, tax);
+    expect(ep.status).toBe(201);
+
+    await at('2027-04-05T12:00:00');
+    const q = await property();
+    const typed = await create(q, tax, { invoicePrefix: 'INV' });
+    expect(typed.status, JSON.stringify(typed.body)).toBe(409);
+    expect(typed.body.error).toMatchObject({ code: 'CONFLICT', details: [{ field: 'prefix' }] });
+
+    const eq = await create(q, tax);
+    expect(eq.status, JSON.stringify(eq.body)).toBe(201);
+    const invoice = (await series(q)).find((s) => s.series === 'invoice')!;
+    expect(invoice).toMatchObject({ financialYear: 2027, prefix: 'INV2' });
+    const patched = await h.patch(`/properties/${q}/number-series/${invoice.id}`, token, {
+      version: invoice.version,
+      prefix: 'INV',
+    });
+    expect(patched.status).toBe(409);
+
+    const r = await property();
+    const er = await create(r, registration());
+    expect(er.status).toBe(201);
+    const moved = await h.patch(`/properties/${r}/collecting-entities/${er.body.id}`, token, {
+      version: 1,
+      taxRegistration: tax,
+    });
+    expect(moved.status).toBe(409);
+
+    const opened = await h.req('post', `/properties/${p}/number-series`, {
+      token,
+      body: { collectingEntityId: ep.body.id, series: 'invoice', financialYear: 2027 },
+      headers: { 'Idempotency-Key': key() },
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    expect(opened.body).toMatchObject({ financialYear: 2027, prefix: 'INV', nextNumber: 1 });
+  });
+});
