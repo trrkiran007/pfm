@@ -256,6 +256,21 @@ export interface BookingsUnitOfWork {
   storedIdempotency(scope: { tenantId: string; propertyId: string }, actorId: string, key: string): Promise<StoredIdempotency | null>;
 }
 
+/**
+ * AMN-01 photo storage (API-07): signed upload and download links, plus a HEAD of the stored object so a confirm
+ * checks what the browser really stored. Declared here so this context never imports tenancy or infrastructure.
+ */
+export interface AmenityPhotoStorage {
+  presignUpload(input: { key: string; contentType: string; maxBytes: number; expiresInSeconds: number }): Promise<{
+    url: string;
+    fields: Record<string, string>;
+    expiresAt: string;
+  }>;
+  /** The stored object's content type and size, or null when no object exists under the key. */
+  inspectObject(key: string): Promise<{ readonly contentType: string; readonly sizeBytes: number } | null>;
+  presignDownload(key: string, expiresInSeconds: number): Promise<string>;
+}
+
 export interface BookingsDeps {
   readonly uow: BookingsUnitOfWork;
   readonly denials: AccessDenialLog;
@@ -267,6 +282,8 @@ export interface BookingsDeps {
   readonly structure: StructureDirectory;
   readonly digest: TermsDigest;
   readonly members: BookingMembers;
+  /** AMN-01: amenity photo storage (object keys are UUID paths, never names or numbers). */
+  readonly photos: AmenityPhotoStorage;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;

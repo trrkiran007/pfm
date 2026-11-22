@@ -57,6 +57,21 @@ const CONSUMER_STATUSES: readonly AmenityStatus[] = ['active', 'under_maintenanc
 const invalidField = (field: string, message: string): DomainError =>
   domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
 
+/** AMN-01 photo formats and limits (API-07 signed uploads enforce them again at the store). */
+export const PHOTO_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+export const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+const PHOTO_UPLOAD_TTL_SECONDS = 600;
+const PHOTO_DOWNLOAD_TTL_SECONDS = 300;
+
+const isPhotoType = (value: string): value is (typeof PHOTO_TYPES)[number] =>
+  (PHOTO_TYPES as readonly string[]).includes(value);
+const invalidContentType = (): DomainError =>
+  invalidField('contentType', `must be one of ${PHOTO_TYPES.join(', ')}`);
+
+/** Object key of an amenity photo: UUID path segments only, never a file name or a number (ADR-0008). */
+const photoKey = (tenantId: string, propertyId: string, amenityId: string, photoId: string): string =>
+  `bookings/${tenantId}/${propertyId}/amenities/${amenityId}/${photoId}`;
+
 /** Amenity catalogue, schedules, blackouts, price rules, cancellation policy and booking settings (AMN-01..08, BKG-10). */
 export class CatalogueService {
   constructor(private readonly d: BookingsDeps) {}
@@ -124,6 +139,134 @@ export class CatalogueService {
       });
       return ok(after.value);
     });
+  }
+
+  // ---------------- Amenity photos (AMN-01, API-07) ----------------
+
+  /**
+   * AMN-01: signed upload for one photo. The object key is built from UUIDs (tenant, property, amenity, photo) and
+   * the photo is attached only by `confirmPhoto` after the stored object has been checked.
+   */
+  async requestPhotoUpload(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    contentType: string,
+    meta: RequestMeta,
+  ): R<{ photoId: string; key: string; url: string; fields: Record<string, string>; expiresAt: string; maxBytes: number }> {
+    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    if (!e.ok) return e;
+    if (!isPhotoType(contentType)) return err(invalidContentType());
+    const exists = await this.read(e.value, propertyId, actor, (tx) => tx.amenities.get(amenityId));
+    if (!exists) return err(notFound());
+    const photoId = this.d.ids.next();
+    const key = photoKey(e.value.tenantId, propertyId, amenityId, photoId);
+    const signed = await this.d.photos.presignUpload({
+      key,
+      contentType,
+      maxBytes: PHOTO_MAX_BYTES,
+      expiresInSeconds: PHOTO_UPLOAD_TTL_SECONDS,
+    });
+    return ok({ photoId, key, ...signed, maxBytes: PHOTO_MAX_BYTES });
+  }
+
+  /**
+   * AMN-01: attaches an uploaded photo. The stored object must exist under the key, carry the declared type and be
+   * within the size limit (400 otherwise, 404 when there is no object). Attaching an attached photo is a no-op.
+   */
+  async confirmPhoto(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    photoId: string,
+    input: { readonly contentType: string; readonly expectedVersion: number },
+    meta: RequestMeta,
+  ): R<Amenity> {
+    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    if (!e.ok) return e;
+    if (!isPhotoType(input.contentType)) return err(invalidContentType());
+    const before = await this.read(e.value, propertyId, actor, (tx) => tx.amenities.get(amenityId));
+    if (!before) return err(notFound());
+    if (before.photos.includes(photoId)) return ok(before);
+    const stored = await this.d.photos.inspectObject(photoKey(e.value.tenantId, propertyId, amenityId, photoId));
+    if (!stored) return err(notFound());
+    if (stored.contentType !== input.contentType || stored.sizeBytes < 1 || stored.sizeBytes > PHOTO_MAX_BYTES) {
+      return err(invalidField('file', `the uploaded file must be ${input.contentType} and at most 5 MB`));
+    }
+    return this.write(e.value, propertyId, actor, async (tx) => {
+      const current = await tx.amenities.get(amenityId, { forUpdate: true });
+      if (!current) return err(notFound());
+      if (current.photos.includes(photoId)) return ok(current);
+      if (current.version !== input.expectedVersion) return err(versionConflict());
+      const after = updateAmenity(current, { photos: [...current.photos, photoId] }, 0);
+      if (!after.ok) return after;
+      if (!(await tx.amenities.update(after.value, input.expectedVersion))) return err(versionConflict());
+      await tx.audit.record({
+        ...auditBy(actor, meta),
+        action: 'bookings.amenity.photos_changed',
+        entityType: 'amenity',
+        entityId: amenityId,
+        tenantId: e.value.tenantId,
+        propertyId,
+        before: { photos: [...current.photos] },
+        after: { photos: [...after.value.photos] },
+      });
+      return ok(after.value);
+    });
+  }
+
+  /** AMN-01: reorder or remove photos. The list must name attached photos only, each once, in display order. */
+  async orderPhotos(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    photos: readonly string[],
+    expectedVersion: number,
+    meta: RequestMeta,
+  ): R<Amenity> {
+    const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    if (!e.ok) return e;
+    return this.write(e.value, propertyId, actor, async (tx) => {
+      const current = await tx.amenities.get(amenityId, { forUpdate: true });
+      if (!current) return err(notFound());
+      if (current.version !== expectedVersion) return err(versionConflict());
+      const attached = new Set(current.photos);
+      if (new Set(photos).size !== photos.length || photos.some((p) => !attached.has(p))) {
+        return err(invalidField('photos', 'must list attached photos only, each once'));
+      }
+      const after = updateAmenity(current, { photos: [...photos] }, 0);
+      if (!after.ok) return after;
+      if (!(await tx.amenities.update(after.value, expectedVersion))) return err(versionConflict());
+      await tx.audit.record({
+        ...auditBy(actor, meta),
+        action: 'bookings.amenity.photos_changed',
+        entityType: 'amenity',
+        entityId: amenityId,
+        tenantId: e.value.tenantId,
+        propertyId,
+        before: { photos: [...current.photos] },
+        after: { photos: [...after.value.photos] },
+      });
+      return ok(after.value);
+    });
+  }
+
+  /** API-07: a short-lived signed download link for an attached photo. Consumers see photos of bookable amenities only. */
+  async photoLink(
+    actor: Actor,
+    propertyId: string,
+    amenityId: string,
+    photoId: string,
+    meta: RequestMeta,
+  ): R<{ url: string; expiresAt: string }> {
+    const e = await enter(this.d, actor, propertyId, 'amenity:read', meta, { type: 'amenity', id: amenityId }, 'amenities');
+    if (!e.ok) return e;
+    const amenity = await this.read(e.value, propertyId, actor, (tx) => tx.amenities.get(amenityId));
+    if (!amenity || !amenity.photos.includes(photoId)) return err(notFound());
+    if (!e.value.staff && !CONSUMER_STATUSES.includes(amenity.status)) return err(notFound());
+    const url = await this.d.photos.presignDownload(photoKey(e.value.tenantId, propertyId, amenityId, photoId), PHOTO_DOWNLOAD_TTL_SECONDS);
+    const expiresAt = new Date(this.d.clock.now().getTime() + PHOTO_DOWNLOAD_TTL_SECONDS * 1000).toISOString();
+    return ok({ url, expiresAt });
   }
 
   /** Staff see every amenity; consumers see active and under-maintenance amenities (hidden ones are not found). */

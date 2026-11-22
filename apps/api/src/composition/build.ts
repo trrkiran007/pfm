@@ -45,7 +45,7 @@ import {
 } from '@propsquare/application-residency';
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
 import { PgResidencyUnitOfWork } from "@propsquare/infrastructure-residency";
-import { BookingLifecycleService, BookingService, CatalogueService, SlotService, type BookingsDeps } from "@propsquare/application-bookings";
+import { BookingLifecycleService, BookingService, CatalogueService, SlotService, type AmenityPhotoStorage, type BookingsDeps } from "@propsquare/application-bookings";
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from "@propsquare/infrastructure-bookings";
 import type { AppServices } from './tokens';
 
@@ -61,7 +61,7 @@ export interface BuildOptions {
   /** Tests inject fakes to read delivered codes and invitation tokens. */
   readonly otpSender?: OtpSender;
   readonly invitationSender?: InvitationSender;
-  readonly uploads?: UploadSigner;
+  readonly uploads?: UploadSigner & AmenityPhotoStorage;
   readonly pool?: Pool;
   /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
   readonly rateLimiter?: RateLimiter;
@@ -257,6 +257,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     structure: { ancestry: (t, p, nodeIds) => registryQueries.getStructureAncestry(t, p, nodeIds) },
     digest: new Sha256TermsDigest(),
     members: residencyQueries,
+    photos: uploads,
   };
   const catalogue = new CatalogueService(bookingsDeps);
   const slots = new SlotService(bookingsDeps);

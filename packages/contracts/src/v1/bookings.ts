@@ -360,3 +360,35 @@ export const ClosureView = z
     cancelledBookingIds: z.array(UuidV7Schema),
   })
   .openapi('AmenityClosureView');
+
+// ---------------- Amenity photos (AMN-01, API-07) ----------------
+
+/** AMN-01: photo formats accepted for amenity photos (the signed upload enforces the type and size). */
+export const PHOTO_CONTENT_TYPES = ['image/png', 'image/jpeg', 'image/webp'] as const;
+const PhotoContentType = z.enum(PHOTO_CONTENT_TYPES).openapi('PhotoContentType');
+
+export const PhotoItemParams = AmenityItemParams.extend({ photoId: UuidV7Schema });
+export const PhotoUploadBody = z.object({ contentType: PhotoContentType }).openapi('PhotoUploadRequest');
+export const PhotoUploadView = z
+  .object({
+    photoId: UuidV7Schema,
+    key: z.string(),
+    url: z.string(),
+    fields: z.record(z.string()),
+    expiresAt: z.string(),
+    maxBytes: z.number().int(),
+  })
+  .openapi('PhotoUpload', {
+    description: 'API-07: POST the file as multipart form-data to `url` with `fields`, then confirm the photo with its id.',
+  });
+/** Confirms an uploaded object: the version the caller read and the content type it uploaded (checked against the store). */
+export const PhotoConfirmBody = z
+  .object({ version: VersionSchema, contentType: PhotoContentType })
+  .openapi('ConfirmAmenityPhoto');
+/** Reorders or removes attached photos: the full new list, a subset of the attached photos, in display order. */
+export const PhotoOrderBody = z
+  .object({ photos: z.array(UuidV7Schema).max(10), version: VersionSchema })
+  .openapi('OrderAmenityPhotos');
+export const PhotoLinkView = z
+  .object({ url: z.string(), expiresAt: z.string() })
+  .openapi('PhotoDownloadLink', { description: 'API-07: a short-lived signed download link.' });

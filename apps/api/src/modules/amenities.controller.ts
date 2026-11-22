@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Inject, Param, Patch, Post, Put, Query } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Post, Put, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   AmenityItemParams,
@@ -9,6 +9,10 @@ import {
   CancellationPolicyBody,
   CreateAmenityBody,
   PatchAmenityBody,
+  PhotoConfirmBody,
+  PhotoItemParams,
+  PhotoOrderBody,
+  PhotoUploadBody,
   PriceRulesBody,
   ScheduleBody,
 } from '@propsquare/contracts';
@@ -268,5 +272,74 @@ export class AmenitiesController {
       ),
     );
     return availabilityView(view);
+  }
+
+  /** AMN-01 / API-07: signed upload for one photo; the object key is UUID-only. Staff with amenity:update. */
+  @Post(':propertyId/amenities/:amenityId/photos/upload-url')
+  @HttpCode(200)
+  async requestPhotoUpload(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('amenityId', ParseUuidV7Pipe) amenityId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    parse(AmenityItemParams, { propertyId: id, amenityId });
+    const b = parse(PhotoUploadBody, body);
+    return unwrap(await this.s.catalogue.requestPhotoUpload(actor, id, amenityId, b.contentType, meta));
+  }
+
+  /** AMN-01: attaches an uploaded photo after the stored object is checked (type, size). Idempotent per photo. */
+  @Post(':propertyId/amenities/:amenityId/photos/:photoId/confirm')
+  @HttpCode(200)
+  async confirmPhoto(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('amenityId', ParseUuidV7Pipe) amenityId: string,
+    @Param('photoId', ParseUuidV7Pipe) photoId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    parse(PhotoItemParams, { propertyId: id, amenityId, photoId });
+    const b = parse(PhotoConfirmBody, body);
+    const amenity = unwrap(
+      await this.s.catalogue.confirmPhoto(
+        actor,
+        id,
+        amenityId,
+        photoId,
+        { contentType: b.contentType, expectedVersion: b.version },
+        meta,
+      ),
+    );
+    return amenityView(amenity);
+  }
+
+  /** AMN-01: reorders or removes attached photos (the full new list, a subset of the attached photos). */
+  @Put(':propertyId/amenities/:amenityId/photos')
+  async orderPhotos(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('amenityId', ParseUuidV7Pipe) amenityId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    parse(AmenityItemParams, { propertyId: id, amenityId });
+    const b = parse(PhotoOrderBody, body);
+    const amenity = unwrap(await this.s.catalogue.orderPhotos(actor, id, amenityId, b.photos, b.version, meta));
+    return amenityView(amenity);
+  }
+
+  /** API-07: short-lived signed download link for an attached photo (consumers: bookable amenities only). */
+  @Get(':propertyId/amenities/:amenityId/photos/:photoId/download-url')
+  async photoLink(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('amenityId', ParseUuidV7Pipe) amenityId: string,
+    @Param('photoId', ParseUuidV7Pipe) photoId: string,
+    @Meta() meta: RequestMeta,
+  ) {
+    parse(PhotoItemParams, { propertyId: id, amenityId, photoId });
+    return unwrap(await this.s.catalogue.photoLink(actor, id, amenityId, photoId, meta));
   }
 }

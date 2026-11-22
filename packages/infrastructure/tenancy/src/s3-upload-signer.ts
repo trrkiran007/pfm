@@ -1,4 +1,4 @@
-import { GetObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { UploadSigner } from '@propsquare/application-tenancy';
@@ -42,6 +42,19 @@ export class S3UploadSigner implements UploadSigner {
     return { url, fields, expiresAt: new Date(Date.now() + input.expiresInSeconds * 1000).toISOString() };
   }
 
+  /** AMN-01: the stored object's type and size (HEAD), or null when no object exists under the key. */
+  async inspectObject(key: string): Promise<{ contentType: string; sizeBytes: number } | null> {
+    try {
+      const head = await this.s3.send(new HeadObjectCommand({ Bucket: this.cfg.bucket, Key: key }));
+      return { contentType: head.ContentType ?? '', sizeBytes: Number(head.ContentLength ?? 0) };
+    } catch (e) {
+      const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+      const name = (e as { name?: string }).name;
+      if (status === 404 || name === 'NotFound' || name === 'NoSuchKey') return null;
+      throw e;
+    }
+  }
+
   presignDownload(key: string, expiresInSeconds: number): Promise<string> {
     return getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.cfg.bucket, Key: key }), {
       expiresIn: expiresInSeconds,
@@ -49,8 +62,10 @@ export class S3UploadSigner implements UploadSigner {
   }
 }
 
-/** Test/dev fake: deterministic URLs, no network. */
+/** Test/dev fake: deterministic URLs, no network. `stored` plays the browser's upload into the fake store. */
 export class FakeUploadSigner implements UploadSigner {
+  private readonly objects = new Map<string, { contentType: string; sizeBytes: number }>();
+
   async presignUpload(input: { key: string; contentType: string; maxBytes: number; expiresInSeconds: number }) {
     return {
       url: `https://uploads.invalid/${input.key}`,
@@ -60,5 +75,12 @@ export class FakeUploadSigner implements UploadSigner {
   }
   async presignDownload(key: string) {
     return `https://downloads.invalid/${key}`;
+  }
+  async inspectObject(key: string): Promise<{ contentType: string; sizeBytes: number } | null> {
+    return this.objects.get(key) ?? null;
+  }
+  /** Test helper: the object now exists in the store under `key`. */
+  stored(key: string, object: { contentType: string; sizeBytes: number }): void {
+    this.objects.set(key, { ...object });
   }
 }
