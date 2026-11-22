@@ -38,3 +38,12 @@ export function formatDay(ymd: string): string {
     new Date(`${ymd}T00:00:00Z`),
   );
 }
+
+/** BR-BKG-07: a period in the property's timezone; the end repeats the date only when it falls on another local day. */
+export function formatRange(startIso: string, endIso: string, timeZone: string): string {
+  const day = (iso: string) =>
+    new Intl.DateTimeFormat('en-IN', { timeZone, day: 'numeric', month: 'short', year: 'numeric' }).format(new Date(iso));
+  const start = `${day(startIso)}, ${timeOfDay(startIso, timeZone)}`;
+  const end = timeOfDay(endIso, timeZone);
+  return dayKey(startIso, timeZone) === dayKey(endIso, timeZone) ? `${start}–${end}` : `${start} – ${day(endIso)}, ${end}`;
+}

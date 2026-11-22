@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { Fragment, useCallback, useEffect, useState } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder, StatusBadge } from '../../../../components/booking-ui';
 import { Button, Card, Field, Notice } from '../../../../components/ui';
@@ -29,6 +29,7 @@ export default function BookingDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [reason, setReason] = useState('');
+  const [names, setNames] = useState<{ amenity?: string; member?: string; unit?: string }>({});
   const [cancelAttempt] = useState(() => createAttempt());
   const canAct = me?.grants.some((g) => ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'FRONT_DESK'].includes(g.role)) ?? false;
 
@@ -43,6 +44,25 @@ export default function BookingDetailPage() {
     } else setError(apiMessage(err));
   }, [propertyId, bookingId]);
   useEffect(() => void load(), [load]);
+
+  const amenityId = booking?.amenityId;
+  const memberId = booking?.memberId;
+  const unitId = booking?.unitId;
+  /** BKG-09: what is booked and for whom. A role that may not read one of these simply does not see that line. */
+  useEffect(() => {
+    if (!propertyId || !amenityId || !memberId) return;
+    void api
+      .GET('/api/v1/properties/{propertyId}/amenities/{amenityId}', { params: { path: { propertyId, amenityId } } })
+      .then(({ data }) => data && setNames((n) => ({ ...n, amenity: data.amenity.name })));
+    void api
+      .GET('/api/v1/properties/{propertyId}/members/{memberId}', { params: { path: { propertyId, memberId } } })
+      .then(({ data }) => data && setNames((n) => ({ ...n, member: data.name })));
+    if (unitId) {
+      void api
+        .GET('/api/v1/properties/{propertyId}/units/{unitId}', { params: { path: { propertyId, unitId } } })
+        .then(({ data }) => data && setNames((n) => ({ ...n, unit: data.code })));
+    }
+  }, [propertyId, amenityId, memberId, unitId]);
 
   /** The state machine decides which actions exist (CLAUDE.md section 12); the server answers any illegal one with 409. */
   const actions = (b: Booking): Action[] => {
@@ -71,14 +91,14 @@ export default function BookingDetailPage() {
       case 'cancel':
         return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/cancel', {
           params: { path, header: { 'idempotency-key': cancelAttempt.key() } },
-          body: { version, reason: reason.trim() === '' ? null : reason },
+          body: { version, reason },
         });
     }
   }
 
   async function run(action: Action) {
     if (!booking || !propertyId) return;
-    if (action === 'reject' && reason.trim() === '') return setError(t('bookings.reasonRequired'));
+    if ((action === 'reject' || action === 'cancel') && reason.trim() === '') return setError(t('bookings.reasonRequired'));
     setError(null);
     setNotice(null);
     try {
@@ -111,6 +131,15 @@ export default function BookingDetailPage() {
       {notice && <Notice kind="info">{notice}</Notice>}
       <Card title={t('booking.details')}>
         <dl className="grid gap-2 text-sm sm:grid-cols-2">
+          {(['amenity', 'member', 'unit'] as const).map(
+            (k) =>
+              names[k] && (
+                <Fragment key={k}>
+                  <dt className="font-medium">{t(`booking.${k}`)}</dt>
+                  <dd>{names[k]}</dd>
+                </Fragment>
+              ),
+          )}
           <dt className="font-medium">{t('booking.starts')}</dt>
           <dd>{formatInstant(booking.startsAt, tz)}</dd>
           <dt className="font-medium">{t('booking.ends')}</dt>

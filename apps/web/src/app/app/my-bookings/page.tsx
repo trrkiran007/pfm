@@ -111,7 +111,7 @@ export default function MyBookingsPage() {
                           {t('myBookings.cancelNow')}
                         </Button>
                         <Button type="button" variant="secondary" onClick={() => setConfirming(null)}>
-                          {t('common.cancel')}
+                          {t('myBookings.keep')}
                         </Button>
                       </>
                     ) : (

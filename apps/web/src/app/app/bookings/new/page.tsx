@@ -52,6 +52,7 @@ export default function NewBookingPage() {
   const [accepted, setAccepted] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [booked, setBooked] = useState<Booking | null>(null);
+  const [bookedCount, setBookedCount] = useState(0);
   const [attempt] = useState(() => createAttempt());
   const [busy, setBusy] = useState(false);
   const currentDay = day || todayIn(tz);
@@ -99,7 +100,7 @@ export default function NewBookingPage() {
         params: { path: { propertyId, amenityId }, query: { from: currentDay, to: currentDay } },
       })
       .then(({ data, error: err }) => (data ? setAvailability(data) : setError(apiMessage(err))));
-  }, [propertyId, amenityId, currentDay]);
+  }, [propertyId, amenityId, currentDay, bookedCount]);
 
   /** Any change to what is booked is a new request: the quote and the attempt no longer apply. */
   function changed() {
@@ -157,6 +158,8 @@ export default function NewBookingPage() {
       attempt.settle(res.response.status < 500 ? 'final' : 'retryable');
       if (res.data) {
         setBooked(res.data);
+        setBookedCount((n) => n + 1);
+        window.scrollTo({ top: 0 });
         setQuote(null);
         setSelected([]);
         setSelectedDay(null);

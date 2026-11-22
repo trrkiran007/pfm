@@ -183,6 +183,50 @@ async function main() {
       await acceptLatest(u.email, u.name);
     }
 
+    // 4a. A unit in Green Meadows with the seeded resident living in it, so the booking journeys work (BKG-03, BKG-06).
+    //     Uses the public join flow (IAM-04). Idempotent: skipped once the property has the demo unit's resident.
+    const demoUnit = 'A-101';
+    const members = must(await s.residency.listMembers(ta, green, {}, { limit: 200 }, meta), 'list members');
+    const residentEmail = 'resident@propsquare.test';
+    if (!members.items.some((m) => m.email === residentEmail)) {
+      const units = must(await s.registry.listUnits(ta, green, { code: demoUnit }, { limit: 200 }, meta), 'list units');
+      if (!units.items.some((u) => u.code === demoUnit)) {
+        const types = must(await s.registry.listUnitTypes(ta, green, meta), 'list unit types');
+        const type =
+          types.find((x) => x.kind === 'flat') ??
+          must(await s.registry.createUnitType(ta, green, { name: 'Demo flat', kind: 'flat' }, meta), 'unit type');
+        must(
+          await s.registry.createUnitRecord(
+            ta,
+            green,
+            { code: demoUnit, unitTypeId: type.id, structureNodeId: null, status: 'occupied' },
+            meta,
+          ),
+          'demo unit',
+        );
+      }
+      const current = await s.registration.getJoinCode(ta, green, meta);
+      const joinCode = current.ok ? current.value : must(await s.registration.issueJoinCode(ta, green, meta), 'join code');
+      const request = must(
+        await s.registration.submitJoinRequest(
+          await signIn(residentEmail),
+          { code: joinCode.code, unitCode: demoUnit, name: 'Ravi Resident', email: residentEmail },
+          meta,
+        ),
+        'join request',
+      );
+      must(
+        await s.registration.approveJoinRequest(
+          ta,
+          green,
+          request.id,
+          { version: request.version, occupancyType: 'owner', startDate: '2026-01-01' },
+          meta,
+        ),
+        'approve resident',
+      );
+    }
+
     // 5. Amenities (I3, AMN-01..08): six synthetic amenities with weekly hours, prices, a policy and one blackout.
     //    Idempotent: an amenity with the same name is kept as it is.
     const ensureAmenity = async (propertyId: string, input: CreateAmenityInput): Promise<{ id: string; version: number }> => {

@@ -9,6 +9,7 @@ import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { OCCUPANCY_TYPES, fromAmenityRules, toRulesBody, type OccupancyType, type RulesForm } from '../../../../lib/amenity-rules';
 import { createAttempt } from '../../../../lib/idempotency';
+import { formatRange } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
 import { formatMinor, parseRupeesToPaise } from '../../../../lib/money';
@@ -390,7 +391,7 @@ function BlackoutsPanel({
           {items.map((b) => (
             <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
               <span>
-                {b.reason} · {b.startsAt} → {b.endsAt}
+                {b.reason} · {formatRange(b.startsAt, b.endsAt, tz)}
               </span>
               {!readOnly && !b.closure && (
                 <Button type="button" variant="secondary" onClick={() => void remove(b.id)}>

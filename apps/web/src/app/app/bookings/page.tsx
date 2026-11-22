@@ -6,7 +6,7 @@ import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder, StatusBadge } from '../../../components/booking-ui';
 import { Button, Card, Field, Notice, Select } from '../../../components/ui';
 import { api } from '../../../lib/api';
-import { addDays, dayKey, timeOfDay, todayIn } from '../../../lib/format';
+import { addDays, dayKey, formatDay, timeOfDay, todayIn } from '../../../lib/format';
 import { t } from '../../../lib/i18n';
 import { apiMessage } from '../../../lib/messages';
 import { formatMinor } from '../../../lib/money';
@@ -142,7 +142,7 @@ export default function BookingsPage() {
       ) : (
         <div className="flex flex-col gap-4">
           {days.map(([day, list]) => (
-            <Card key={day} title={day}>
+            <Card key={day} title={formatDay(day)}>
               <ul className="flex flex-col gap-2">
                 {list.map((b) => (
                   <li key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-slate-200 p-3 dark:border-slate-800">
