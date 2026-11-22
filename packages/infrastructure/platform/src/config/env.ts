@@ -10,6 +10,8 @@ export const EnvSchema = z.object({
   DATABASE_SYSTEM_URL: z.string().url().optional(),
   DATABASE_MIGRATOR_URL: z.string().url().optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  /** B2: how long a request waits for a pooled connection before failing (ms). */
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(100).max(120_000).default(10_000),
   REDIS_URL: z.string().url(),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   MIN_CLIENT_VERSION: z

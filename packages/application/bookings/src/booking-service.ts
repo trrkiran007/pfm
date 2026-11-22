@@ -39,7 +39,7 @@ import {
   type DomainError,
   type LocalDate,
 } from '@propsquare/shared-kernel';
-import { enterBooking, notFoundAudited, type BookingEntered } from './access';
+import { auditDenialAfter, enterBooking, notFoundAudited, type BookingEntered, type Deny } from './access';
 import { BookingEvents } from './events';
 import { toBookingDto, type BookingDto } from './dto';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R } from './ports';
@@ -123,22 +123,24 @@ export class BookingService {
     const booker = await this.resolveBooker(actor, scope, propertyId, input, meta);
     if (!booker.ok) return booker;
 
-    return abortable(() =>
-      this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
-        ok(
-          await idempotentWrite(
-            tx.idempotency,
-            {
-              key: input.idempotency.key,
-              tenantId: scope.tenantId,
-              actorId: actor.userId,
-              requestHash: input.idempotency.requestHash,
-              now: this.d.clock.now(),
-            },
-            async () => {
-              const booking = must(await this.book(tx, actor, propertyId, scope, input, booker.value, meta));
-              return { status: 201, body: toBookingDto(booking) };
-            },
+    return auditDenialAfter(this.d, actor, 'booking:create', scope, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
+          ok(
+            await idempotentWrite(
+              tx.idempotency,
+              {
+                key: input.idempotency.key,
+                tenantId: scope.tenantId,
+                actorId: actor.userId,
+                requestHash: input.idempotency.requestHash,
+                now: this.d.clock.now(),
+              },
+              async () => {
+                const booking = must(await this.book(tx, actor, propertyId, scope, input, booker.value, meta, deny));
+                return { status: 201, body: toBookingDto(booking) };
+              },
+            ),
           ),
         ),
       ),
@@ -239,6 +241,7 @@ export class BookingService {
     input: CreateBookingInput,
     booker: Booker,
     meta: RequestMeta,
+    deny: Deny,
   ): R<Booking> {
     const tenantId = scope.tenantId;
     const zone = scope.timezone;
@@ -249,7 +252,7 @@ export class BookingService {
     // 1. Lock the amenity row: serialises shared-capacity checks and the expiry below for this amenity (ADR-0007).
     const amenity = await tx.amenities.get(amenityId, { forUpdate: true });
     if (!amenity || (scope.own && amenity.status === 'hidden')) {
-      return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'amenity', id: amenityId }, meta);
+      return deny({ type: 'amenity', id: amenityId });
     }
 
     // 2. Expire lapsed holds for this amenity (BKG-04), so they do not block the insert below.

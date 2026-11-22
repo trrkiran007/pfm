@@ -558,3 +558,36 @@ describe('NFR-08 I3 lifecycle endpoints: other tenants and other properties get 
     expect(res.status).toBe(404);
   });
 });
+
+describe('@concurrency B2 pool headroom: more parallel writes and denials than pool connections', () => {
+  // Pool max is 10 (DATABASE_POOL_MAX default). Each request holds one connection for its unit of work, so 25 at once
+  // only complete if no request waits for a second connection while holding its first (Given/When/Then below).
+  it('@concurrency B2: Given 25 consumer bookings of distinct slots, When the consumer cancels all 25 at once, Then every cancel is 200 and all 25 are cancelled', async () => {
+    const dayA = freshDay();
+    const dayB = freshDay();
+    const slots = [...Array.from({ length: 13 }, (_, i) => at(dayA, `${String(7 + i).padStart(2, '0')}:00`)), ...Array.from({ length: 12 }, (_, i) => at(dayB, `${String(7 + i).padStart(2, '0')}:00`))];
+    const bookings: { id: string; version: number }[] = [];
+    for (const slot of slots) bookings.push(await consumerBooking(amenities.court, [slot]));
+    const results = await Promise.all(
+      bookings.map((bk) => hp(bookingPath(bk.id, 'cancel'), consumerToken, { version: bk.version, reason: 'pool' }, { 'Idempotency-Key': KEY() })),
+    );
+    expect(results.map((r) => r.status)).toEqual(Array(25).fill(200));
+    const rows = await h.db.superPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM bookings.booking WHERE id = ANY($1::uuid[]) AND status = 'cancelled'`,
+      [bookings.map((x) => x.id)],
+    );
+    expect(rows.rows[0]!.n).toBe(25);
+  }, 120_000);
+
+  it('@concurrency B2: Given one booking of another resident, When 25 parallel cancels by the consumer are denied, Then every one is 404 NOT_FOUND and the booking is unchanged', async () => {
+    const day = freshDay();
+    const other = await staffBooking(amenities.court, [at(day, '20:00')]);
+    const results = await Promise.all(
+      Array.from({ length: 25 }, () => hp(bookingPath(other.id, 'cancel'), consumerToken, { version: other.version, reason: 'denied' }, { 'Idempotency-Key': KEY() })),
+    );
+    expect(results.map((r) => r.status)).toEqual(Array(25).fill(404));
+    expect(new Set(results.map((r) => code(r)))).toEqual(new Set(['NOT_FOUND']));
+    const row = await h.db.superPool.query<{ status: string; version: number }>(`SELECT status, version FROM bookings.booking WHERE id = $1`, [other.id]);
+    expect(row.rows[0]).toEqual({ status: 'confirmed', version: other.version });
+  }, 120_000);
+});

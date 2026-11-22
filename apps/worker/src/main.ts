@@ -59,6 +59,7 @@ async function main(): Promise<void> {
   const appPool = createPool({
     connectionString: env.DATABASE_URL,
     max: env.DATABASE_POOL_MAX,
+    connectionTimeoutMs: env.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
     applicationName: 'propsquare-worker',
   });
   const dev = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';

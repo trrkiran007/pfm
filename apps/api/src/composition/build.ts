@@ -88,7 +88,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const { env } = opts;
   const pool =
     opts.pool ??
-    createPool({ connectionString: env.DATABASE_URL, max: env.DATABASE_POOL_MAX, applicationName: 'propsquare-api' });
+    createPool({
+      connectionString: env.DATABASE_URL,
+      max: env.DATABASE_POOL_MAX,
+      connectionTimeoutMs: env.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
+      applicationName: 'propsquare-api',
+    });
   const ids = new UuidV7Generator();
   const clock = opts.clock ?? new SystemClock();
   // OQ-12: the notification port is bound here; the fake records deliveries until the I7 channels exist.

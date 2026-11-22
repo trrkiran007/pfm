@@ -26,8 +26,8 @@ import {
   type PriceTable,
   type WeeklyWindow,
 } from '@propsquare/domain-bookings';
-import { domainError, err, ok, type Actor, type DomainError, type Result, isUuid } from '@propsquare/shared-kernel';
-import { enter, invalidState, notFound, notFoundAudited, versionConflict, type Entered } from './access';
+import { domainError, err, ok, isUuid, type Actor, type DomainError, type Permission, type Result } from '@propsquare/shared-kernel';
+import { auditDenialAfter, enter, invalidState, notFound, notFoundAudited, versionConflict, type Deny, type Entered } from './access';
 import type { BookingsDeps, BookingsTx, R } from './ports';
 
 export interface AmenityDetail {
@@ -88,7 +88,7 @@ export class CatalogueService {
     const created = createAmenity(input, { id: this.d.ids.next(), tenantId: e.value.tenantId, propertyId });
     if (!created.ok) return created;
     const amenity = created.value;
-    return this.write(e.value, propertyId, actor, async (tx) => {
+    return this.write(e.value, propertyId, actor, meta, 'amenity:create', async (tx) => {
       await tx.amenities.insert(amenity);
       await tx.audit.record({
         ...auditBy(actor, meta),
@@ -117,7 +117,7 @@ export class CatalogueService {
       const node = await this.structureNode(e.value, propertyId, patch.structureNodeId);
       if (!node.ok) return node;
     }
-    return this.write(e.value, propertyId, actor, async (tx) => {
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx) => {
       const before = await tx.amenities.get(amenityId, { forUpdate: true });
       if (!before) return err(notFound());
       if (before.version !== expectedVersion) return err(versionConflict());
@@ -193,7 +193,7 @@ export class CatalogueService {
     if (stored.contentType !== input.contentType || stored.sizeBytes < 1 || stored.sizeBytes > PHOTO_MAX_BYTES) {
       return err(invalidField('file', `the uploaded file must be ${input.contentType} and at most 5 MB`));
     }
-    return this.write(e.value, propertyId, actor, async (tx) => {
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx) => {
       const current = await tx.amenities.get(amenityId, { forUpdate: true });
       if (!current) return err(notFound());
       if (current.photos.includes(photoId)) return ok(current);
@@ -226,7 +226,7 @@ export class CatalogueService {
   ): R<Amenity> {
     const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
     if (!e.ok) return e;
-    return this.write(e.value, propertyId, actor, async (tx) => {
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx) => {
       const current = await tx.amenities.get(amenityId, { forUpdate: true });
       if (!current) return err(notFound());
       if (current.version !== expectedVersion) return err(versionConflict());
@@ -313,8 +313,8 @@ export class CatalogueService {
     if (!e.ok) return e;
     const valid = validateWeeklyWindows(windows);
     if (!valid.ok) return valid;
-    return this.write(e.value, propertyId, actor, async (tx) => {
-      if (!(await tx.amenities.get(amenityId))) return notFoundAudited(this.d, actor, 'amenity:update', e.value, propertyId, { type: 'amenity', id: amenityId }, meta);
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
+      if (!(await tx.amenities.get(amenityId))) return deny({ type: 'amenity', id: amenityId });
       const before = await tx.schedules.list(amenityId);
       await tx.schedules.replace(amenityId, valid.value);
       await tx.audit.record({
@@ -356,8 +356,9 @@ export class CatalogueService {
     const created = newBlackout({ id: this.d.ids.next(), startsAt: input.startsAt, endsAt: input.endsAt, reason: input.reason, closure: false });
     if (!created.ok) return created;
     const blackout = created.value;
-    return this.write(e.value, propertyId, actor, async (tx) => {
-      if (!(await tx.amenities.get(amenityId))) return notFoundAudited(this.d, actor, 'amenity:update', e.value, propertyId, { type: 'amenity', id: amenityId }, meta);
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
+      // m9: the same amenity lock as booking creation, so a concurrent create cannot land inside the new blackout.
+      if (!(await tx.amenities.get(amenityId, { forUpdate: true }))) return deny({ type: 'amenity', id: amenityId });
       await tx.blackouts.insert(amenityId, blackout);
       await tx.audit.record({
         ...auditBy(actor, meta),
@@ -375,9 +376,9 @@ export class CatalogueService {
   async deleteBlackout(actor: Actor, propertyId: string, amenityId: string, blackoutId: string, meta: RequestMeta): R<true> {
     const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'amenity', id: amenityId }, 'amenities');
     if (!e.ok) return e;
-    return this.write(e.value, propertyId, actor, async (tx) => {
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
       const b = await tx.blackouts.get(blackoutId);
-      if (!b || b.amenityId !== amenityId) return notFoundAudited(this.d, actor, 'amenity:update', e.value, propertyId, { type: 'amenity_blackout', id: blackoutId }, meta);
+      if (!b || b.amenityId !== amenityId) return deny({ type: 'amenity_blackout', id: blackoutId });
       if (b.closure) return err(invalidState('A maintenance closure is cancelled through the closure action, not deleted'));
       if (b.startsAt.getTime() <= this.d.clock.now().getTime()) return err(invalidState('Only future blackout periods can be removed'));
       await tx.blackouts.delete(blackoutId);
@@ -409,8 +410,8 @@ export class CatalogueService {
     };
     const valid = validatePriceTable(table);
     if (!valid.ok) return valid;
-    return this.write(e.value, propertyId, actor, async (tx) => {
-      if (!(await tx.amenities.get(amenityId))) return notFoundAudited(this.d, actor, 'amenity:update', e.value, propertyId, { type: 'amenity', id: amenityId }, meta);
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
+      if (!(await tx.amenities.get(amenityId))) return deny({ type: 'amenity', id: amenityId });
       const before = (await tx.prices.get(amenityId)) ?? defaultPriceTable();
       await tx.prices.replace(amenityId, valid.value);
       await tx.audit.record({
@@ -432,8 +433,8 @@ export class CatalogueService {
     if (!e.ok) return e;
     const valid = validateCancellationTiers(tiers);
     if (!valid.ok) return valid;
-    return this.write(e.value, propertyId, actor, async (tx) => {
-      if (!(await tx.amenities.get(amenityId))) return notFoundAudited(this.d, actor, 'amenity:update', e.value, propertyId, { type: 'amenity', id: amenityId }, meta);
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
+      if (!(await tx.amenities.get(amenityId))) return deny({ type: 'amenity', id: amenityId });
       const before = (await tx.policies.get(amenityId)) ?? [...DEFAULT_CANCELLATION_TIERS];
       await tx.policies.replace(amenityId, valid.value);
       await tx.audit.record({
@@ -468,7 +469,7 @@ export class CatalogueService {
   ): R<BookingSettings & { version: number }> {
     const e = await enter(this.d, actor, propertyId, 'amenity:update', meta, { type: 'property_setting' }, 'booking');
     if (!e.ok) return e;
-    return this.write(e.value, propertyId, actor, async (tx) => {
+    return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx) => {
       const current = await tx.settings.get();
       if ((current?.version ?? 0) !== expectedVersion) return err(versionConflict());
       const base: BookingSettings = current ?? DEFAULT_BOOKING_SETTINGS;
@@ -515,9 +516,13 @@ export class CatalogueService {
     e: Entered,
     propertyId: string,
     actor: Actor,
-    fn: (tx: BookingsTx) => Promise<Result<T, DomainError>>,
+    meta: RequestMeta,
+    permission: Permission,
+    fn: (tx: BookingsTx, deny: Deny) => Promise<Result<T, DomainError>>,
   ): Promise<Result<T, DomainError>> {
-    return abortable(() => this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, fn));
+    return auditDenialAfter(this.d, actor, permission, e, propertyId, meta, (deny) =>
+      abortable(() => this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, (tx) => fn(tx, deny))),
+    );
   }
 }
 

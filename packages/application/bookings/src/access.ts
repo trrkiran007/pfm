@@ -75,6 +75,37 @@ export function notFoundAudited(
   );
 }
 
+/** The record a denial refers to (identifiers only). */
+export interface DenialTarget {
+  readonly type: string;
+  readonly id: string;
+}
+
+/** Inside a unit of work: marks the denial and answers NOT_FOUND; the caller's transaction then rolls back or commits. */
+export type Deny = (target: DenialTarget) => Result<never, DomainError>;
+
+/**
+ * B2: a denial found inside a unit of work is audited only after the transaction has closed. Recording it inside
+ * the transaction would take a second pool connection while the first is held, and with the pool saturated every
+ * request waits for a connection that none of them can release.
+ */
+export async function auditDenialAfter<T>(
+  d: BookingsDeps,
+  actor: Actor,
+  permission: Permission,
+  e: Entered,
+  propertyId: string,
+  meta: RequestMeta,
+  body: (deny: Deny) => Promise<Result<T, DomainError>>,
+): Promise<Result<T, DomainError>> {
+  const slot: { target: DenialTarget | null } = { target: null };
+  const result = await body((target) => {
+    slot.target = target;
+    return err(notFound());
+  });
+  return slot.target ? notFoundAudited(d, actor, permission, e, propertyId, slot.target, meta) : result;
+}
+
 export const notFound = (): DomainError => domainError('NOT_FOUND', 'Not found');
 export const invalidState = (message: string, details?: Record<string, unknown>[]): DomainError =>
   domainError('INVALID_STATE', message, details);
