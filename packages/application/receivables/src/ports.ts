@@ -1,0 +1,166 @@
+import type {
+  AccessDenialLog,
+  AuditRecorder,
+  EventOutbox,
+  IdempotencyLedger,
+} from '@propsquare/application-kernel';
+import type {
+  BankDetails,
+  BillingSettings,
+  ChangeUsage,
+  CollectingEntityFacts,
+  SeriesKind,
+} from '@propsquare/domain-receivables';
+import type { Clock, DomainError, IdGenerator, LocalDate, Result } from '@propsquare/shared-kernel';
+
+/** Property facts from the tenancy published query (ADR-0005): existence and the timezone of document dates. */
+export interface PropertyDirectory {
+  find(tenantId: string, propertyId: string): Promise<{ readonly timezone: string } | null>;
+}
+
+/** ORG-04 module state from tenancy. Checked after authorisation so denied attempts stay audited 404s. */
+export interface ModuleReader {
+  isEnabled(tenantId: string, propertyId: string, module: 'billing'): Promise<boolean>;
+}
+
+/** Bank details sealed with a per-entity data key (ADR-0014 pattern). The bytes are opaque to the application. */
+export interface SealedBankDetails {
+  readonly wrappedDek: Uint8Array;
+  readonly sealed: Uint8Array;
+}
+
+/** RWA-01: envelope encryption of bank details. Infrastructure implements it with the receivables key from the environment. */
+export interface BankVault {
+  seal(details: BankDetails, entityId: string): Promise<SealedBankDetails>;
+  open(sealed: SealedBankDetails, entityId: string): Promise<BankDetails>;
+}
+
+/** One stored collecting entity (no bank plaintext: `sealed` is opened only to mask a read). */
+export interface CollectingEntityRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly legalName: string;
+  readonly taxRegistration: string | null;
+  readonly effectiveFrom: LocalDate;
+  readonly effectiveTo: LocalDate | null;
+  readonly cancelledAt: Date | null;
+  readonly accountLast4: string;
+  readonly sealed: SealedBankDetails;
+  readonly version: number;
+}
+
+export interface EntityRepository {
+  /** Every entity of the property (cancelled included), oldest effective date first. */
+  listForProperty(): Promise<CollectingEntityRow[]>;
+  /** One entity; `forUpdate` takes the row lock. */
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<CollectingEntityRow | null>;
+  insert(row: CollectingEntityRow): Promise<void>;
+  /** Optimistic update: false when the stored version is not `expectedVersion`. */
+  update(row: CollectingEntityRow, expectedVersion: number): Promise<boolean>;
+  /** OQ-67: sets (or clears) the end of an entity's period when a change is scheduled or cancelled. */
+  setEffectiveTo(id: string, effectiveTo: LocalDate | null): Promise<void>;
+  /** True once any number series of the entity has issued a number (the entity is in use). */
+  isUsed(id: string): Promise<boolean>;
+}
+
+/** The stored series row (ADM-04, OQ-01). */
+export interface NumberSeriesRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly collectingEntityId: string;
+  readonly series: SeriesKind;
+  /** Start year of the financial year. */
+  readonly financialYear: number;
+  readonly taxRegistration: string | null;
+  readonly prefix: string;
+  readonly nextNumber: number;
+  readonly firstUsedAt: Date | null;
+  readonly retiredAt: Date | null;
+  readonly version: number;
+}
+
+export interface NumberSeriesRepository {
+  listForProperty(): Promise<NumberSeriesRow[]>;
+  forEntity(collectingEntityId: string): Promise<NumberSeriesRow[]>;
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<NumberSeriesRow | null>;
+  /** Inserts series rows of a new entity (one per kind for its financial year). */
+  insert(rows: readonly NumberSeriesRow[]): Promise<void>;
+  /** Optimistic update of prefix and next number (false when stale). */
+  update(row: NumberSeriesRow, expectedVersion: number): Promise<boolean>;
+  /** Retires the unused series of an entity whose change was cancelled (OQ-69). */
+  retireUnusedForEntity(collectingEntityId: string, at: Date): Promise<void>;
+  /** The tax registration copy of the entity's series follows an entity edit while nothing is used. */
+  setTaxRegistrationForEntity(collectingEntityId: string, taxRegistration: string | null): Promise<void>;
+  /** ADM-04 / OQ-68: any series of the property has issued a number. */
+  anyUsedInProperty(): Promise<boolean>;
+}
+
+/** The property's billing settings row and posting gate (ADR-0015). */
+export interface SettingsRecord {
+  readonly settings: BillingSettings;
+  readonly version: number;
+}
+
+export interface SettingsRepository {
+  /** The stored settings, or null when the property has none yet. */
+  get(): Promise<SettingsRecord | null>;
+  /**
+   * Creates the property's row with the defaults when absent, then takes the posting gate row FOR UPDATE (OQ-67). The
+   * row is the gate for collecting-entity changes; posting takes it FOR SHARE from slice 2.
+   */
+  lockGateForUpdate(): Promise<SettingsRecord>;
+  /** Optimistic: false when the stored version is not `expectedVersion` (0 means insert). */
+  save(settings: BillingSettings, expectedVersion: number): Promise<boolean>;
+}
+
+/**
+ * ADR-0015 / OQ-67 guard inputs: accounts with balance or advance, and unfinished invoice runs. Runs join from slice 5
+ * (the seam is `unfinishedRuns`, zero until then).
+ */
+export interface ChangeUsageRepository {
+  usage(): Promise<ChangeUsage>;
+}
+
+/** Everything one receivables transaction can touch (its own schema only, CLAUDE.md section 5). */
+export interface ReceivablesTx {
+  readonly idempotency: IdempotencyLedger;
+  readonly entities: EntityRepository;
+  readonly series: NumberSeriesRepository;
+  readonly settings: SettingsRepository;
+  readonly usage: ChangeUsageRepository;
+  readonly audit: AuditRecorder;
+  readonly outbox: EventOutbox;
+}
+
+/** Scope of one unit of work: the tenant and property (RLS, ADR-0004) and the acting user, when there is one. */
+export interface ReceivablesScope {
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly userId?: string | null;
+}
+
+export interface StoredIdempotency {
+  readonly requestHash: string;
+  readonly statusCode: number | null;
+  readonly response: unknown;
+}
+
+export interface ReceivablesUnitOfWork {
+  run<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T>;
+  /** Read-only lookup of a key's stored claim before the transaction opens (ADR-0007). */
+  storedIdempotency(scope: { tenantId: string; propertyId: string }, actorId: string, key: string): Promise<StoredIdempotency | null>;
+}
+
+export interface ReceivablesDeps {
+  readonly uow: ReceivablesUnitOfWork;
+  readonly denials: AccessDenialLog;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly properties: PropertyDirectory;
+  readonly modules: ModuleReader;
+  readonly bank: BankVault;
+}
+
+export type R<T> = Promise<Result<T, DomainError>>;
