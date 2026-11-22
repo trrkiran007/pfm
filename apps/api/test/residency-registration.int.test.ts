@@ -128,7 +128,7 @@ async function requestJoin(code: string, persona: Persona, extra: Record<string,
 
 describe('m4 / IAM-04: join misses are limited per user', () => {
   it('m4 / IAM-04: the 11th miss in an hour by one user is 429 RATE_LIMITED; earlier misses are the same 404; another user is unaffected', async () => {
-    const { propertyId } = await residentialProperty('Miss Limit Green', []);
+    await residentialProperty('Miss Limit Green', []);
     const missing = 'AAAAAAAAAAAA';
     const persona = await signedInResident('misslimit');
     for (let i = 0; i < 10; i++) {
@@ -142,7 +142,6 @@ describe('m4 / IAM-04: join misses are limited per user', () => {
     const other = await signedInResident('misslimitother');
     const fine = await submit(other.accessToken, { code: missing, name: 'Miss', mobile: newMobile() });
     expect(fine.status).toBe(404);
-    expect(propertyId).toBeTruthy();
   });
 });
 
@@ -784,7 +783,7 @@ describe('MEM-07 family invitations (flag mem.family_invites)', () => {
   });
 
   it('m5 / MEM-07: a second pending family invitation to the same unit and contact is 409 (one pending per unit and target)', async () => {
-    const { propertyId, unitId, owner } = await fixtures('Pending Target Green', 'P-301');
+    const { unitId, owner } = await fixtures('Pending Target Green', 'P-301');
     const mobile = newMobile();
     const first = await h.post(`/me/units/${unitId}/family-invitations`, owner.token, { name: 'Pending One', mobile });
     expect(first.status, JSON.stringify(first.body)).toBe(201);
