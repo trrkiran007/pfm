@@ -1,0 +1,17 @@
+/**
+ * Stable receivables error codes (CLAUDE.md section 8). Presentation maps them to HTTP statuses through the
+ * application kernel's table; the codes themselves are documented per operation in the contract.
+ */
+export const ReceivablesErrorCodes = {
+  /** RWA-01 / OQ-67: a change is refused while an account holds balance or advance, or a run is unfinished. */
+  ENTITY_CHANGE_BLOCKED: 'ENTITY_CHANGE_BLOCKED',
+  /** OQ-67: a change is already scheduled, or posting waits for one to take effect. */
+  ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',
+  /** ADM-04 / OQ-68: prefix or next number is locked after first use. */
+  NUMBER_SERIES_IN_USE: 'NUMBER_SERIES_IN_USE',
+  /** BR-MNY-05: the 6-digit sequence of one series and year is used up. Proposed OQ-81; never reached in practice. */
+  NUMBER_SERIES_EXHAUSTED: 'NUMBER_SERIES_EXHAUSTED',
+  /** BR-MNY-05 / ADR-0007: no collecting entity is in force on the issue date (posting refuses). */
+  NO_COLLECTING_ENTITY: 'NO_COLLECTING_ENTITY',
+} as const;
+export type ReceivablesErrorCode = (typeof ReceivablesErrorCodes)[keyof typeof ReceivablesErrorCodes];
