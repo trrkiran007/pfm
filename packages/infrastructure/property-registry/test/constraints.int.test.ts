@@ -219,3 +219,64 @@ describe('BR-PRK-07 a confirmed draw run is immutable in every column (trigger) 
     ).rejects.toSatisfy((e) => code(e) === '42501');
   });
 });
+
+describe('M4 / BR-ACC-01 references stay inside one property (composite foreign keys)', () => {
+  it('M4 / BR-ACC-01: a unit of one property cannot reference a structure node of another property of the same tenant (23503)', async () => {
+    const f = await fixture();
+    const other = ids.next();
+    const otherType = ids.next();
+    await db.superPool.query(
+      `INSERT INTO property_registry.unit_type (id, tenant_id, property_id, name, kind, version) VALUES ($1,$2,$3,'Flat','flat',1)`,
+      [otherType, f.tenant, other],
+    );
+    const cross = db.superPool.query(
+      `INSERT INTO property_registry.unit (id, tenant_id, property_id, code, unit_type_id, structure_node_id, status, version) VALUES ($1,$2,$3,'X-1',$4,$5,'vacant',1)`,
+      [ids.next(), f.tenant, other, otherType, f.node],
+    );
+    await expect(cross).rejects.toMatchObject({ code: '23503' });
+  });
+
+  it('M4 / BR-ACC-01: a unit cannot reference a unit type of another property (23503); a consistent reference is accepted', async () => {
+    const f = await fixture();
+    const other = ids.next();
+    const otherNode = ids.next();
+    await db.superPool.query(
+      `INSERT INTO property_registry.structure_node (id, tenant_id, property_id, parent_id, level, name, kind, path, version)
+       VALUES ($1,$2,$3,NULL,1,'Other','other',$4,1)`,
+      [otherNode, f.tenant, other, `/${otherNode}/`],
+    );
+    const cross = db.superPool.query(
+      `INSERT INTO property_registry.unit (id, tenant_id, property_id, code, unit_type_id, structure_node_id, status, version) VALUES ($1,$2,$3,'X-2',$4,$5,'vacant',1)`,
+      [ids.next(), f.tenant, other, f.flatType, otherNode],
+    );
+    await expect(cross).rejects.toMatchObject({ code: '23503' });
+    await expect(unit(f, 'OK-1')).resolves.toEqual(expect.any(String));
+  });
+});
+
+describe('M1 / PRK-02 a tandem pair key: at most two spaces share it per property, and a key needs tandem', () => {
+  it('M1 / PRK-02: a third space with the same pair key is refused by the database; a key without tandem is refused', async () => {
+    const f = await fixture();
+    const a = await space(f, 'PK-1');
+    const b = await space(f, 'PK-2');
+    const c = await space(f, 'PK-3');
+    await db.superPool.query(
+      `UPDATE property_registry.parking_space SET tandem = true, tandem_pair_key = 'PAIR-A' WHERE unit_id = $1`,
+      [a],
+    );
+    await db.superPool.query(
+      `UPDATE property_registry.parking_space SET tandem = true, tandem_pair_key = 'PAIR-A' WHERE unit_id = $1`,
+      [b],
+    );
+    const third = db.superPool.query(
+      `UPDATE property_registry.parking_space SET tandem = true, tandem_pair_key = 'PAIR-A' WHERE unit_id = $1`,
+      [c],
+    );
+    await expect(third).rejects.toSatisfy((e) => code(e) === '23514' && /pair key/.test((e as Error).message));
+    const noTandem = db.superPool.query(
+      `UPDATE property_registry.parking_space SET tandem_pair_key = 'PAIR-B' WHERE unit_id = $1`,
+      [c],
+    );
+    await expect(noTandem).rejects.toMatchObject({ code: '23514' });
+  });
+});

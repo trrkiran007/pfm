@@ -22,9 +22,14 @@ export interface DrawSpace {
   readonly accessible: boolean;
   readonly ev: boolean;
   readonly tandem: boolean;
+  /** M1: spaces sharing a key form one tandem pair (at most two). Absent in snapshots made before migration 0016. */
+  readonly tandemPairKey?: string | null;
   readonly locationNodeId: string;
   readonly servingTowerIds: readonly string[];
 }
+
+/** Attributes a flat can require of its spaces (BR-PRK-04). */
+export type RequiredAttribute = 'accessible' | 'ev';
 
 /** Eligible flats and spaces at the moment the draw was previewed (stored with the run). */
 export interface DrawSnapshot {
@@ -60,6 +65,8 @@ export interface UnmatchedFlat {
   readonly required: number;
   readonly allotted: number;
   readonly shortfall: number;
+  /** M1: attribute needs that no free space could meet; such a flat receives no space and blocks confirmation. */
+  readonly unmetAttributes: readonly RequiredAttribute[];
 }
 
 export interface DrawResult {
@@ -112,19 +119,31 @@ export function runDraw(snapshot: DrawSnapshot, rules: DrawRules, seed: number):
     let got = 0;
     for (const flat of ordered) {
       required += flat.required;
-      const picks = pickSpaces(flat, pool, taken);
-      for (const s of picks) {
-        taken.add(s.unitId);
-        allotments.push({ unitId: flat.unitId, spaceUnitId: s.unitId, towerId });
-      }
-      got += picks.length;
-      if (picks.length < flat.required) {
+      const plan = planFlat(flat, pool, taken);
+      if (plan.unmet.length > 0) {
         unmatched.push({
           unitId: flat.unitId,
           towerId,
           required: flat.required,
-          allotted: picks.length,
-          shortfall: flat.required - picks.length,
+          allotted: 0,
+          shortfall: flat.required,
+          unmetAttributes: plan.unmet,
+        });
+        continue;
+      }
+      for (const s of plan.picks) {
+        taken.add(s.unitId);
+        allotments.push({ unitId: flat.unitId, spaceUnitId: s.unitId, towerId });
+      }
+      got += plan.picks.length;
+      if (plan.picks.length < flat.required) {
+        unmatched.push({
+          unitId: flat.unitId,
+          towerId,
+          required: flat.required,
+          allotted: plan.picks.length,
+          shortfall: flat.required - plan.picks.length,
+          unmetAttributes: [],
         });
       }
     }
@@ -166,44 +185,67 @@ function orderFlats(flats: readonly DrawFlat[], rng: () => number): DrawFlat[] {
   return out;
 }
 
-/** Pick the spaces for one flat from the tower's shuffled pool, honouring its attribute needs. */
-function pickSpaces(flat: DrawFlat, pool: readonly DrawSpace[], taken: ReadonlySet<string>): DrawSpace[] {
+const hasPairKey = (s: DrawSpace) => typeof s.tandemPairKey === 'string' && s.tandemPairKey !== '';
+const meets = (s: DrawSpace, a: RequiredAttribute) => (a === 'accessible' ? s.accessible : s.ev);
+
+interface FlatPlan {
+  readonly picks: DrawSpace[];
+  readonly unmet: RequiredAttribute[];
+}
+
+/**
+ * Spaces for one flat from the tower's shuffled pool (BR-PRK-04). Never more than `required`; a pair half is never
+ * handed out singly; a flat whose attribute needs cannot be met gets no space (and names what is unmet).
+ */
+function planFlat(flat: DrawFlat, pool: readonly DrawSpace[], taken: ReadonlySet<string>): FlatPlan {
   const free = pool.filter((s) => !taken.has(s.unitId));
+  const used = new Set<string>();
   const picks: DrawSpace[] = [];
   const take = (s: DrawSpace) => {
     picks.push(s);
-    const i = free.indexOf(s);
-    if (i >= 0) free.splice(i, 1);
+    used.add(s.unitId);
   };
-  if (flat.requiresAccessible) {
-    const s = free.find((x) => x.accessible);
-    if (s) take(s);
-  }
-  if (flat.requiresEv) {
-    const s = free.find((x) => x.ev && !picks.includes(x));
-    if (s) take(s);
-  }
-  const need = flat.required;
-  if (need - picks.length >= 2) {
-    const pair = tandemPair(free);
-    if (pair) for (const s of pair) take(s);
-  }
-  while (picks.length < need) {
-    // Keep specialised spaces for the flats that need them: plain spaces first.
-    const idx = free.findIndex((x) => !x.accessible && !x.ev);
-    const next = idx >= 0 ? free[idx] : free[0];
+  const wanted: RequiredAttribute[] = [
+    ...(flat.requiresAccessible ? (['accessible'] as const) : []),
+    ...(flat.requiresEv ? (['ev'] as const) : []),
+  ];
+  const unmetNow = () => wanted.filter((a) => !picks.some((p) => meets(p, a)));
+  const candidates = () => free.filter((s) => !used.has(s.unitId) && !hasPairKey(s));
+
+  // One space that meets every outstanding need beats one that meets only some of them.
+  while (unmetNow().length > 0 && picks.length < flat.required) {
+    const need = unmetNow();
+    const next =
+      candidates().find((s) => need.every((a) => meets(s, a))) ??
+      candidates().find((s) => need.some((a) => meets(s, a)));
     if (!next) break;
     take(next);
   }
-  return picks;
+  const unmet = unmetNow();
+  if (unmet.length > 0) return { picks: [], unmet };
+
+  // A two-space flat takes a whole tandem pair (both halves share a key) before single spaces.
+  if (flat.required - picks.length >= 2) {
+    const pair = findPair(free.filter((s) => !used.has(s.unitId)));
+    if (pair) for (const s of pair) take(s);
+  }
+  // Keep specialised spaces for the flats that need them: plain spaces first.
+  while (picks.length < flat.required) {
+    const next = candidates().find((s) => !s.accessible && !s.ev) ?? candidates()[0];
+    if (!next) break;
+    take(next);
+  }
+  return { picks, unmet: [] };
 }
 
-/** Two tandem spaces at the same location, in pool order. */
-function tandemPair(free: readonly DrawSpace[]): [DrawSpace, DrawSpace] | null {
-  const tandem = free.filter((s) => s.tandem);
-  for (const a of tandem) {
-    const b = tandem.find((x) => x !== a && x.locationNodeId === a.locationNodeId);
-    if (b) return [a, b];
+/** Two spaces that share a pair key and are both free (a half whose partner is unavailable is not a pair). */
+function findPair(free: readonly DrawSpace[]): [DrawSpace, DrawSpace] | null {
+  const byKey = new Map<string, DrawSpace[]>();
+  for (const s of free) {
+    if (!hasPairKey(s)) continue;
+    const key = s.tandemPairKey as string;
+    byKey.set(key, [...(byKey.get(key) ?? []), s]);
   }
+  for (const members of byKey.values()) if (members.length === 2) return [members[0]!, members[1]!];
   return null;
 }

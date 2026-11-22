@@ -96,6 +96,7 @@ export const parkingSpace = registry.table('parking_space', {
   ev: boolean('ev').notNull(),
   accessible: boolean('accessible').notNull(),
   tandem: boolean('tandem').notNull(),
+  tandemPairKey: text('tandem_pair_key'),
   status: text('status').notNull(),
   lockReason: text('lock_reason'),
   createdAt: ts('created_at').notNull().defaultNow(),

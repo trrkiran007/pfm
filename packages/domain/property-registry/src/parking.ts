@@ -36,6 +36,8 @@ export interface ParkingSpace {
   readonly ev: boolean;
   readonly accessible: boolean;
   readonly tandem: boolean;
+  /** M1: spaces that share this key form one tandem pair (at most two per property); null when unpaired. */
+  readonly tandemPairKey?: string | null;
   /** PRK-02: structure nodes (towers) this space serves; a podium space may list several. */
   readonly servingTowerIds: readonly string[];
   readonly status: SpaceStatus;
@@ -50,6 +52,7 @@ export interface SpaceAttributes {
   readonly ev?: boolean;
   readonly accessible?: boolean;
   readonly tandem?: boolean;
+  readonly tandemPairKey?: string | null;
 }
 
 export function setServingTowers(space: ParkingSpace, towerIds: readonly string[]): Result<ParkingSpace, DomainError> {
@@ -65,6 +68,12 @@ export function setSpaceAttributes(space: ParkingSpace, patch: SpaceAttributes):
     issues.add('vehicle', 'must be car or two_wheeler');
   if (patch.sizeLabel !== undefined && patch.sizeLabel !== null && patch.sizeLabel.length > 40)
     issues.add('sizeLabel', 'is at most 40 characters');
+  const tandem = patch.tandem ?? space.tandem;
+  const pairKey = patch.tandemPairKey === undefined ? (space.tandemPairKey ?? null) : patch.tandemPairKey;
+  if (pairKey !== null) {
+    if (pairKey.trim() === '' || pairKey.length > 40) issues.add('tandemPairKey', 'is 1 to 40 characters');
+    if (!tandem) issues.add('tandemPairKey', 'needs tandem to be true');
+  }
   return issues.result({
     ...space,
     covered: patch.covered ?? space.covered,
@@ -72,7 +81,8 @@ export function setSpaceAttributes(space: ParkingSpace, patch: SpaceAttributes):
     sizeLabel: patch.sizeLabel === undefined ? space.sizeLabel : patch.sizeLabel,
     ev: patch.ev ?? space.ev,
     accessible: patch.accessible ?? space.accessible,
-    tandem: patch.tandem ?? space.tandem,
+    tandem,
+    tandemPairKey: pairKey,
     version: space.version + 1,
   });
 }

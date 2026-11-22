@@ -6,6 +6,7 @@ import {
   lockSpace,
   resolveEntitlement,
   setEntitlements,
+  setSpaceAttributes,
   setServingTowers,
   unlockSpace,
   validateManualAllotment,
@@ -74,6 +75,18 @@ describe('PRK-03 status assignable, locked, allotted', () => {
 
   it('PRK-03: a space that is assignable cannot be released again', () => {
     expect(freeSpace(space()).ok).toBe(false);
+  });
+});
+
+describe('M1 / PRK-02 tandem pair keys', () => {
+  it('M1 / PRK-02: a pair key needs tandem true and at most 40 characters; an empty key is refused', () => {
+    expect(setSpaceAttributes(space({ tandem: false }), { tandemPairKey: 'K1' }).ok).toBe(false);
+    const ok = setSpaceAttributes(space({ tandem: true }), { tandemPairKey: 'K1' });
+    expect(ok.ok && ok.value.tandemPairKey).toBe('K1');
+    expect(setSpaceAttributes(space({ tandem: true }), { tandemPairKey: '' }).ok).toBe(false);
+    expect(setSpaceAttributes(space({ tandem: true }), { tandemPairKey: 'x'.repeat(41) }).ok).toBe(false);
+    const cleared = setSpaceAttributes(space({ tandem: true, tandemPairKey: 'K1' }), { tandemPairKey: null });
+    expect(cleared.ok && cleared.value.tandemPairKey).toBe(null);
   });
 });
 

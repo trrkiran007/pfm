@@ -23,6 +23,7 @@ const space = (n: number, serves: string[], over: Partial<DrawSpace> = {}): Draw
   accessible: false,
   ev: false,
   tandem: false,
+  tandemPairKey: null,
   locationNodeId: LOC,
   servingTowerIds: serves,
   ...over,
@@ -89,19 +90,80 @@ describe('BR-PRK-04 matching order: accessible, EV, two-space (tandem first), ot
     expect(accessibleFlat?.spaceUnitId).toBe(id(10));
   });
 
-  it('BR-PRK-04: a two-space flat takes a tandem pair at one location before others', () => {
+  it('BR-PRK-04: a two-space flat takes a tandem pair (same pair key) before others', () => {
     const snap: DrawSnapshot = {
       towerIds: [TOWER_A],
       flats: [flat(1, TOWER_A, { required: 2 })],
       spaces: [
-        space(10, [TOWER_A], { tandem: true, locationNodeId: id(7) }),
-        space(11, [TOWER_A], { tandem: true, locationNodeId: id(8) }),
-        space(12, [TOWER_A], { tandem: true, locationNodeId: id(8) }),
+        space(10, [TOWER_A], { tandem: true, tandemPairKey: null, locationNodeId: id(8) }),
+        space(11, [TOWER_A], { tandem: true, tandemPairKey: 'K1', locationNodeId: id(8) }),
+        space(12, [TOWER_A], { tandem: true, tandemPairKey: 'K1', locationNodeId: id(8) }),
       ],
     };
     const r = runDraw(snap, { towerIds: [TOWER_A], excludedUnitIds: [] }, 4);
     const got = r.allotments.map((a) => a.spaceUnitId).sort();
     expect(got).toEqual([id(11), id(12)]);
+  });
+
+  it('M1 / BR-PRK-04: a tandem space without a pair key is not a pair: two-space flats do not get two halves', () => {
+    const snap: DrawSnapshot = {
+      towerIds: [TOWER_A],
+      flats: [flat(1, TOWER_A, { required: 2 })],
+      spaces: [
+        space(10, [TOWER_A], { tandem: true, locationNodeId: id(8) }),
+        space(11, [TOWER_A], { tandem: true, locationNodeId: id(8) }),
+        space(12, [TOWER_A], { locationNodeId: id(8) }),
+      ],
+    };
+    const r = runDraw(snap, { towerIds: [TOWER_A], excludedUnitIds: [] }, 4);
+    expect(r.allotments).toHaveLength(2);
+    expect(r.canConfirm).toBe(true);
+  });
+
+  it('M1 / BR-PRK-04: a pair half whose partner is not free is never handed out singly', () => {
+    const snap: DrawSnapshot = {
+      towerIds: [TOWER_A],
+      flats: [flat(1, TOWER_A, { required: 1 })],
+      spaces: [
+        space(10, [TOWER_A], { tandem: true, tandemPairKey: 'K2', locationNodeId: id(8) }),
+        space(11, [TOWER_A], { tandem: true, tandemPairKey: 'K2', locationNodeId: id(8), status: 'locked' }),
+        space(12, [TOWER_A], { locationNodeId: id(8) }),
+      ],
+    };
+    for (let seed = 1; seed <= 6; seed++) {
+      const r = runDraw(snap, { towerIds: [TOWER_A], excludedUnitIds: [] }, seed);
+      expect(r.allotments.map((a) => a.spaceUnitId)).toEqual([id(12)]);
+    }
+  });
+
+  it('M1 / BR-PRK-04: one space that is both accessible and EV serves a flat needing both; never more than required', () => {
+    const snap: DrawSnapshot = {
+      towerIds: [TOWER_A],
+      flats: [flat(1, TOWER_A, { required: 1, requiresAccessible: true, requiresEv: true })],
+      spaces: [
+        space(10, [TOWER_A], { accessible: true, ev: false }),
+        space(11, [TOWER_A], { ev: true, accessible: false }),
+        space(12, [TOWER_A], { accessible: true, ev: true }),
+      ],
+    };
+    const r = runDraw(snap, { towerIds: [TOWER_A], excludedUnitIds: [] }, 2);
+    expect(r.allotments.map((a) => a.spaceUnitId)).toEqual([id(12)]);
+    expect(r.unmatchedFlats).toEqual([]);
+    expect(r.towers[0]).toMatchObject({ requiredSpaces: 1, allottedSpaces: 1, shortfall: 0, canConfirm: true });
+  });
+
+  it('M1 / BR-PRK-04: a flat whose attribute no free space meets gets no space and the unmet attribute is named', () => {
+    const snap: DrawSnapshot = {
+      towerIds: [TOWER_A],
+      flats: [flat(1, TOWER_A, { required: 1, requiresAccessible: true })],
+      spaces: [space(10, [TOWER_A]), space(11, [TOWER_A])],
+    };
+    const r = runDraw(snap, { towerIds: [TOWER_A], excludedUnitIds: [] }, 2);
+    expect(r.allotments).toEqual([]);
+    expect(r.unmatchedFlats).toEqual([
+      { unitId: id(1), towerId: TOWER_A, required: 1, allotted: 0, shortfall: 1, unmetAttributes: ['accessible'] },
+    ]);
+    expect(r.canConfirm).toBe(false);
   });
 
   it('BR-PRK-04: the order within a group is random but reproducible', () => {
