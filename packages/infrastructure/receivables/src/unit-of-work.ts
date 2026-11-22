@@ -1,10 +1,4 @@
-import {
-  abort,
-  appError,
-  AppErrorCodes,
-  type EventOutbox,
-  type OutboxEvent,
-} from '@propsquare/application-kernel';
+import { abort, appError, AppErrorCodes, type EventOutbox, type OutboxEvent } from '@propsquare/application-kernel';
 import type {
   ReceivablesScope,
   ReceivablesTx,
@@ -64,7 +58,9 @@ function mapSqlError(e: unknown): never {
   const constraint = top.constraint ?? cause.constraint;
   // Two live collecting entities would overlap (OQ-67): the change is pending, not a server error.
   if (code === '23P01' && constraint === 'collecting_entity_no_overlap')
-    abort(domainError(ReceivablesErrorCodes.ENTITY_CHANGE_PENDING, 'A collecting entity change overlaps another period'));
+    abort(
+      domainError(ReceivablesErrorCodes.ENTITY_CHANGE_PENDING, 'A collecting entity change overlaps another period'),
+    );
   if (code === '23505')
     abort(
       appError(AppErrorCodes.CONFLICT, UNIQUE_MESSAGES[constraint ?? ''] ?? 'A record with this value already exists', [
@@ -101,7 +97,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
         );
         const row = rows[0];
         if (!row) return null;
-        if (this.d.clock.now().getTime() - new Date(row.created_at).getTime() >= RECEIVABLES_IDEMPOTENCY_RETENTION_MS) return null;
+        if (this.d.clock.now().getTime() - new Date(row.created_at).getTime() >= RECEIVABLES_IDEMPOTENCY_RETENTION_MS)
+          return null;
         return { requestHash: row.request_hash, statusCode: row.status_code, response: row.response };
       },
     );

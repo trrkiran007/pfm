@@ -45,22 +45,28 @@ describe('BR-MNY-05 gapless allocation (row lock, never a sequence)', () => {
     const results = await Promise.all(Array.from({ length: 50 }, () => alloc(s)));
     const sequences = results.map((r) => r.sequence).sort((a, b) => a - b);
     expect(sequences).toEqual(Array.from({ length: 50 }, (_, i) => i + 1));
-    const { rows } = await db.superPool.query('SELECT next_number, first_used_at FROM receivables.number_series WHERE id = $1', [s.series]);
+    const { rows } = await db.superPool.query(
+      'SELECT next_number, first_used_at FROM receivables.number_series WHERE id = $1',
+      [s.series],
+    );
     expect(rows[0]?.next_number).toBe(51);
     expect(rows[0]?.first_used_at).not.toBeNull();
   });
 
   it('BR-MNY-05 @concurrency: with injected rollbacks the committed numbers stay consecutive', async () => {
     const s = await seedSeries();
-    const outcomes = await Promise.allSettled(
-      Array.from({ length: 50 }, (_, i) => alloc(s, i % 2 === 1)),
-    );
+    const outcomes = await Promise.allSettled(Array.from({ length: 50 }, (_, i) => alloc(s, i % 2 === 1)));
     const committed = outcomes
-      .filter((o): o is PromiseFulfilledResult<{ sequence: number; prefix: string; financialYear: number }> => o.status === 'fulfilled')
+      .filter(
+        (o): o is PromiseFulfilledResult<{ sequence: number; prefix: string; financialYear: number }> =>
+          o.status === 'fulfilled',
+      )
       .map((o) => o.value.sequence)
       .sort((a, b) => a - b);
     expect(committed).toEqual(Array.from({ length: 25 }, (_, i) => i + 1));
-    const { rows } = await db.superPool.query('SELECT next_number FROM receivables.number_series WHERE id = $1', [s.series]);
+    const { rows } = await db.superPool.query('SELECT next_number FROM receivables.number_series WHERE id = $1', [
+      s.series,
+    ]);
     expect(rows[0]?.next_number).toBe(26);
   });
 

@@ -67,11 +67,7 @@ export class ReceivablesController {
   }
 
   @Get(':propertyId/collecting-entities/:entityId')
-  async getEntity(
-    @CurrentActor() actor: Actor,
-    @Param() params: unknown,
-    @Meta() meta: RequestMeta,
-  ) {
+  async getEntity(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
     const p = parse(CollectingEntityItemParams, params);
     return unwrap(await this.s.receivables.entities.get(actor, p.propertyId, p.entityId, meta));
   }

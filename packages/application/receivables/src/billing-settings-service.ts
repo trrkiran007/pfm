@@ -1,9 +1,5 @@
 import { abort, abortable, auditBy, must, type RequestMeta } from '@propsquare/application-kernel';
-import {
-  changeFinancialYearStart,
-  mergeBillingSettings,
-  type BillingSettings,
-} from '@propsquare/domain-receivables';
+import { changeFinancialYearStart, mergeBillingSettings, type BillingSettings } from '@propsquare/domain-receivables';
 import { ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict } from './access';
 
@@ -69,4 +65,3 @@ export class BillingSettingsService {
     );
   }
 }
-

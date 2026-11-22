@@ -176,8 +176,13 @@ async function seedReceivables(t: World['alpha']) {
   const tok = t.admin.accessToken;
   const body = {
     legalName: `${t.name} Trust`,
-    taxRegistration: `29ABCDE${String(t.tenantId.charCodeAt(0) % 9000 + 1000).padStart(4, '0')}F1Z5`,
-    bank: { accountHolderName: `${t.name} Trust`, accountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' },
+    taxRegistration: `29ABCDE${String((t.tenantId.charCodeAt(0) % 9000) + 1000).padStart(4, '0')}F1Z5`,
+    bank: {
+      accountHolderName: `${t.name} Trust`,
+      accountNumber: '123456789012',
+      ifsc: 'HDFC0001234',
+      bankName: 'HDFC Bank',
+    },
   };
   const created = await h.req('post', `/properties/${t.p1}/collecting-entities`, {
     token: tok,

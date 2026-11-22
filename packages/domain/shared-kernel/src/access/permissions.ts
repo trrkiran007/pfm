@@ -173,7 +173,7 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     FRONT_DESK: '',
     AUDITOR: 'R',
     CONSUMER: '',
-  },  // OQ-73 (I4): collecting entity writes are tenant admin only (the receivables use case checks the role);
+  }, // OQ-73 (I4): collecting entity writes are tenant admin only (the receivables use case checks the role);
   // series and billing settings: tenant admin and accountant; property manager and auditor read.
   billing_setup: {
     TENANT_ADMIN: 'CRUD',

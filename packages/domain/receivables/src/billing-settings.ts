@@ -66,9 +66,11 @@ export function mergeBillingSettings(
   patch: Partial<Record<keyof BillingSettings, unknown>>,
 ): Result<BillingSettings, DomainError> {
   const next = { ...current, ...patch } as Record<string, unknown>;
-  if (!(CYCLES as readonly string[]).includes(next.cycle as string)) return err(invalid('cycle', 'is not a billing cycle'));
+  if (!(CYCLES as readonly string[]).includes(next.cycle as string))
+    return err(invalid('cycle', 'is not a billing cycle'));
   if (!isInt(next.invoiceDay, 1, 28)) return err(invalid('invoiceDay', 'must be a day from 1 to 28'));
-  if (!isInt(next.dueOffsetDays, 0, 90)) return err(invalid('dueOffsetDays', 'must be a whole number of days from 0 to 90'));
+  if (!isInt(next.dueOffsetDays, 0, 90))
+    return err(invalid('dueOffsetDays', 'must be a whole number of days from 0 to 90'));
   for (const flag of ['skipVacantUnits', 'roundOffEnabled', 'proRataEnabled', 'parkingIncluded'] as const) {
     if (typeof next[flag] !== 'boolean') return err(invalid(flag, 'must be true or false'));
   }

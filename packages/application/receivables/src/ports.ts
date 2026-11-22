@@ -1,16 +1,5 @@
-import type {
-  AccessDenialLog,
-  AuditRecorder,
-  EventOutbox,
-  IdempotencyLedger,
-} from '@propsquare/application-kernel';
-import type {
-  BankDetails,
-  BillingSettings,
-  ChangeUsage,
-  CollectingEntityFacts,
-  SeriesKind,
-} from '@propsquare/domain-receivables';
+import type { AccessDenialLog, AuditRecorder, EventOutbox, IdempotencyLedger } from '@propsquare/application-kernel';
+import type { BankDetails, BillingSettings, ChangeUsage, SeriesKind } from '@propsquare/domain-receivables';
 import type { Clock, DomainError, IdGenerator, LocalDate, Result } from '@propsquare/shared-kernel';
 
 /** Property facts from the tenancy published query (ADR-0005): existence and the timezone of document dates. */
@@ -151,7 +140,11 @@ export interface StoredIdempotency {
 export interface ReceivablesUnitOfWork {
   run<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T>;
   /** Read-only lookup of a key's stored claim before the transaction opens (ADR-0007). */
-  storedIdempotency(scope: { tenantId: string; propertyId: string }, actorId: string, key: string): Promise<StoredIdempotency | null>;
+  storedIdempotency(
+    scope: { tenantId: string; propertyId: string },
+    actorId: string,
+    key: string,
+  ): Promise<StoredIdempotency | null>;
 }
 
 export interface ReceivablesDeps {

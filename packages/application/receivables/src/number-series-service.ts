@@ -31,7 +31,10 @@ export class NumberSeriesService {
     expectedVersion: number,
     meta: RequestMeta,
   ): R<NumberSeriesDto> {
-    const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'number_series', id: seriesId });
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, {
+      type: 'number_series',
+      id: seriesId,
+    });
     if (!e.ok) return e;
     const checked = validatePatch(patch);
     if (!checked.ok) return checked;
@@ -48,7 +51,12 @@ export class NumberSeriesService {
               checked.value,
             ),
           );
-          const next: NumberSeriesRow = { ...row, prefix: changed.prefix, nextNumber: changed.nextNumber, version: row.version + 1 };
+          const next: NumberSeriesRow = {
+            ...row,
+            prefix: changed.prefix,
+            nextNumber: changed.nextNumber,
+            version: row.version + 1,
+          };
           if (!(await tx.series.update(next, expectedVersion))) abort(versionConflict());
           await tx.audit.record({
             ...auditBy(actor, meta),
@@ -80,6 +88,8 @@ function validatePatch(patch: NumberSeriesPatch): Result<{ prefix?: string; next
     out.nextNumber = n.value;
   }
   if (out.prefix === undefined && out.nextNumber === undefined)
-    return err(domainError('VALIDATION_FAILED', 'Validation failed', [{ field: 'body', message: 'nothing to change' }]));
+    return err(
+      domainError('VALIDATION_FAILED', 'Validation failed', [{ field: 'body', message: 'nothing to change' }]),
+    );
   return ok(out);
 }

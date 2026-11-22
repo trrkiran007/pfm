@@ -3,7 +3,14 @@
  * when the run returns, so a use case that aborts leaves nothing behind (as a rolled-back transaction does). A unique
  * violation maps to a 409 the same way the infrastructure maps it (ADR-0007).
  */
-import { abort, appError, AppErrorCodes, type AccessDenialLog, type AuditEntry, type OutboxEvent } from '@propsquare/application-kernel';
+import {
+  abort,
+  appError,
+  AppErrorCodes,
+  type AccessDenialLog,
+  type AuditEntry,
+  type OutboxEvent,
+} from '@propsquare/application-kernel';
 import type { BankDetails, BillingSettings, ChangeUsage, SeriesKind } from '@propsquare/domain-receivables';
 import { DEFAULT_BILLING_SETTINGS } from '@propsquare/domain-receivables';
 import type { Clock, IdGenerator, LocalDate, Uuid } from '@propsquare/shared-kernel';
@@ -89,7 +96,10 @@ function assertNoOverlap(all: readonly CollectingEntityRow[], row: CollectingEnt
   for (const other of all) {
     if (other.id === row.id || other.cancelledAt || other.propertyId !== row.propertyId) continue;
     if (row.effectiveFrom < end(other) && other.effectiveFrom < end(row))
-      throw Object.assign(new Error('exclusion violation'), { code: '23P01', constraint: 'collecting_entity_no_overlap' });
+      throw Object.assign(new Error('exclusion violation'), {
+        code: '23P01',
+        constraint: 'collecting_entity_no_overlap',
+      });
   }
 }
 
@@ -114,7 +124,9 @@ export class FakeReceivables {
 
   readonly properties: PropertyDirectory = {
     find: async (tenantId, propertyId) =>
-      tenantId === TENANT && (propertyId === PROPERTY || propertyId === OTHER_PROPERTY) ? { timezone: 'Asia/Kolkata' } : null,
+      tenantId === TENANT && (propertyId === PROPERTY || propertyId === OTHER_PROPERTY)
+        ? { timezone: 'Asia/Kolkata' }
+        : null,
   };
   readonly modules: ModuleReader = { isEnabled: async () => this.moduleEnabled };
   /** Sealed values are opaque tokens here; the plaintext is kept in this vault, as the real vault keeps ciphertext. */
@@ -149,8 +161,7 @@ export class FakeReceivables {
         return result;
       } catch (e) {
         const code = (e as { code?: string }).code;
-        if (code === '23505')
-          abort(appError(AppErrorCodes.CONFLICT, 'A record with this value already exists'));
+        if (code === '23505') abort(appError(AppErrorCodes.CONFLICT, 'A record with this value already exists'));
         throw e;
       } finally {
         this.txOpen = wasOpen;
@@ -169,7 +180,9 @@ export class FakeReceivables {
     };
     const entities: EntityRepository = {
       listForProperty: async () =>
-        s.entities.filter((e) => e.propertyId === PROPERTY).sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : 1)),
+        s.entities
+          .filter((e) => e.propertyId === PROPERTY)
+          .sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? -1 : 1)),
       get: async (id) => s.entities.find((e) => e.id === id && e.propertyId === PROPERTY) ?? null,
       insert: async (row) => {
         assertNoOverlap(s.entities, row);
@@ -275,11 +288,23 @@ export class FakeReceivables {
           const row = s.idem.find((r) => r.tenantId === c.tenantId && r.key === `${c.actorId}:${c.key}`);
           if (!row) {
             mark();
-            s.idem.push({ tenantId: c.tenantId, key: `${c.actorId}:${c.key}`, actorId: c.actorId, requestHash: c.requestHash, status: null, body: null });
+            s.idem.push({
+              tenantId: c.tenantId,
+              key: `${c.actorId}:${c.key}`,
+              actorId: c.actorId,
+              requestHash: c.requestHash,
+              status: null,
+              body: null,
+            });
             return { kind: 'proceed' };
           }
           if (row.requestHash !== c.requestHash)
-            abort(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+            abort(
+              appError(
+                AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+                'This Idempotency-Key was already used for a different request',
+              ),
+            );
           if (row.status === null) return { kind: 'proceed' };
           return { kind: 'replay', status: row.status, body: row.body };
         },
@@ -329,17 +354,19 @@ export class FakeReceivables {
   }
 
   /** Seeds one collecting entity with its default series for the financial year of its start date. */
-  seedEntity(opts: {
-    id?: string;
-    legalName?: string;
-    tax?: string | null;
-    from?: LocalDate;
-    to?: LocalDate | null;
-    cancelled?: boolean;
-    used?: boolean;
-    version?: number;
-    startMonth?: number;
-  } = {}): CollectingEntityRow {
+  seedEntity(
+    opts: {
+      id?: string;
+      legalName?: string;
+      tax?: string | null;
+      from?: LocalDate;
+      to?: LocalDate | null;
+      cancelled?: boolean;
+      used?: boolean;
+      version?: number;
+      startMonth?: number;
+    } = {},
+  ): CollectingEntityRow {
     const id = opts.id ?? this.ids.next();
     const from = opts.from ?? ('2024-04-01' as LocalDate);
     const row: CollectingEntityRow = {

@@ -16,12 +16,15 @@ describe('ADM-04 / OQ-69 prefix format', () => {
     expect(normalizePrefix('GM-1')).toEqual({ ok: true, value: 'GM-1' });
   });
 
-  it.each([['empty', ''], ['five characters', 'ABCDE'], ['a slash', 'A/B'], ['a space', 'A B'], ['a dot', 'A.B']])(
-    'OQ-69: rejects a prefix with %s',
-    (_label, value) => {
-      expect(normalizePrefix(value).ok).toBe(false);
-    },
-  );
+  it.each([
+    ['empty', ''],
+    ['five characters', 'ABCDE'],
+    ['a slash', 'A/B'],
+    ['a space', 'A B'],
+    ['a dot', 'A.B'],
+  ])('OQ-69: rejects a prefix with %s', (_label, value) => {
+    expect(normalizePrefix(value).ok).toBe(false);
+  });
 });
 
 describe('BR-MNY-05 financial year of a series (property-local dates, OQ-01)', () => {

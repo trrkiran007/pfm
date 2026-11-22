@@ -54,7 +54,8 @@ export const CreateCollectingEntityBody = z
     taxRegistration: z.string().trim().max(15).nullable().optional(),
     bank: BankDetailsBody,
     effectiveFrom: LocalDateSchema.optional().openapi({
-      description: 'Only for the first entity, not in the future. A change takes effect the next property-local day (OQ-67).',
+      description:
+        'Only for the first entity, not in the future. A change takes effect the next property-local day (OQ-67).',
     }),
     invoicePrefix: PrefixSchema.optional(),
     openingPrefix: PrefixSchema.optional(),
@@ -110,14 +111,19 @@ export const PatchBillingSettingsBody = BillingSettingsFields.partial()
   .extend({ version: VersionSchema })
   .openapi('PatchBillingSettings');
 
-export const BillingSettingsView = BillingSettingsFields.extend({ version: z.number().int() }).openapi('BillingSettings');
+export const BillingSettingsView = BillingSettingsFields.extend({ version: z.number().int() }).openapi(
+  'BillingSettings',
+);
 
 export const NumberSeriesView = z
   .object({
     id: UuidV7Schema,
     collectingEntityId: UuidV7Schema,
     series: z.enum(['invoice', 'opening']),
-    financialYear: z.number().int().openapi({ description: 'Start year of the financial year, e.g. 2026 for 2026-27.' }),
+    financialYear: z
+      .number()
+      .int()
+      .openapi({ description: 'Start year of the financial year, e.g. 2026 for 2026-27.' }),
     financialYearLabel: z.string().openapi({ example: '2026-27' }),
     prefix: z.string(),
     nextNumber: z.number().int(),
@@ -135,4 +141,3 @@ export const PatchNumberSeriesBody = z
     nextNumber: z.number().int().min(1).max(1000000).optional(),
   })
   .openapi('PatchNumberSeries');
-

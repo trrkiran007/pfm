@@ -41,7 +41,9 @@ describe('C1 receivables error codes are documented per operation', () => {
 
   it('C1 / RWA-01: the entity create lists the change guard and the pending code (409)', () => {
     const create = RCV_OPERATIONS.find((r) => r.operationId === 'createCollectingEntity')!;
-    expect(create.codes?.[409]).toEqual(expect.arrayContaining(['ENTITY_CHANGE_BLOCKED', 'ENTITY_CHANGE_PENDING', 'CONFLICT']));
+    expect(create.codes?.[409]).toEqual(
+      expect.arrayContaining(['ENTITY_CHANGE_BLOCKED', 'ENTITY_CHANGE_PENDING', 'CONFLICT']),
+    );
     expect(create.idempotent).toBe(true);
   });
 
@@ -49,7 +51,10 @@ describe('C1 receivables error codes are documented per operation', () => {
     for (const route of RCV_OPERATIONS.filter((r) => r.method !== 'get')) {
       expect(route.examples?.response, route.operationId).toBeDefined();
       const op = opOf(route.path, route.method);
-      expect(op.responses?.[String(route.status ?? 200)]?.content?.['application/json']?.example, route.operationId).toBeDefined();
+      expect(
+        op.responses?.[String(route.status ?? 200)]?.content?.['application/json']?.example,
+        route.operationId,
+      ).toBeDefined();
     }
   });
 
@@ -58,12 +63,18 @@ describe('C1 receivables error codes are documented per operation', () => {
       const response = route.examples?.response;
       if (response !== undefined) {
         const parsed = route.response.safeParse(response);
-        expect(parsed.success, `${route.operationId} response example: ${parsed.success ? '' : parsed.error.message}`).toBe(true);
+        expect(
+          parsed.success,
+          `${route.operationId} response example: ${parsed.success ? '' : parsed.error.message}`,
+        ).toBe(true);
       }
       const request = route.examples?.request;
       if (request !== undefined && route.body) {
         const parsed = route.body.safeParse(request);
-        expect(parsed.success, `${route.operationId} request example: ${parsed.success ? '' : parsed.error.message}`).toBe(true);
+        expect(
+          parsed.success,
+          `${route.operationId} request example: ${parsed.success ? '' : parsed.error.message}`,
+        ).toBe(true);
       }
     }
   });

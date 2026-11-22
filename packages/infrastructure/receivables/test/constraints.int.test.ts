@@ -110,13 +110,26 @@ describe('RWA-01 / OQ-67 collecting entity periods', () => {
   });
 });
 
-async function series(s: Scope, entityId: string, opts: { series?: string; fy?: number; prefix?: string; tax?: string | null; entityProperty?: string } = {}) {
+async function series(
+  s: Scope,
+  entityId: string,
+  opts: { series?: string; fy?: number; prefix?: string; tax?: string | null; entityProperty?: string } = {},
+) {
   const id = ids.next();
   await db.superPool.query(
     `INSERT INTO receivables.number_series (id, tenant_id, property_id, collecting_entity_id, series, financial_year,
        tax_registration, prefix)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-    [id, s.tenant, s.property, entityId, opts.series ?? 'invoice', opts.fy ?? 2026, opts.tax ?? null, opts.prefix ?? 'INV'],
+    [
+      id,
+      s.tenant,
+      s.property,
+      entityId,
+      opts.series ?? 'invoice',
+      opts.fy ?? 2026,
+      opts.tax ?? null,
+      opts.prefix ?? 'INV',
+    ],
   );
   return id;
 }
@@ -161,7 +174,9 @@ describe('ADM-04 / OQ-01 / OQ-69 number series', () => {
     const u = scope();
     const used = await series(u, await entity(u), { prefix: 'USD' });
     await db.superPool.query(`UPDATE receivables.number_series SET first_used_at = now() WHERE id = $1`, [used]);
-    expect(await code(db.superPool.query(`UPDATE receivables.number_series SET retired_at = now() WHERE id = $1`, [used]))).toBe('23514');
+    expect(
+      await code(db.superPool.query(`UPDATE receivables.number_series SET retired_at = now() WHERE id = $1`, [used])),
+    ).toBe('23514');
   });
 
   it('OQ-69: a prefix longer than four characters or containing a slash is refused', async () => {
@@ -175,9 +190,9 @@ describe('ADM-04 / OQ-01 / OQ-69 number series', () => {
     const s = scope();
     const e = await entity(s);
     const id = await series(s, e);
-    expect(await code(db.superPool.query(`UPDATE receivables.number_series SET next_number = 0 WHERE id = $1`, [id]))).toBe(
-      '23514',
-    );
+    expect(
+      await code(db.superPool.query(`UPDATE receivables.number_series SET next_number = 0 WHERE id = $1`, [id])),
+    ).toBe('23514');
   });
 
   it('OQ-01: a series may refer only to an entity of its own property (23503)', async () => {
@@ -234,7 +249,8 @@ describe('BR-MNY-04 / OQ-71 accounts and ledger constraints', () => {
        WHERE table_schema = 'receivables' AND (column_name ~ '(_minor|_delta|_after)$')`,
     );
     expect(rows.length).toBeGreaterThanOrEqual(8);
-    for (const r of rows) expect([r.table_name, r.column_name, r.data_type]).toEqual([r.table_name, r.column_name, 'bigint']);
+    for (const r of rows)
+      expect([r.table_name, r.column_name, r.data_type]).toEqual([r.table_name, r.column_name, 'bigint']);
   });
 
   it('BR-MNY-03: a ledger entry must move something', async () => {
@@ -278,7 +294,9 @@ describe('BR-MNY-04 / OQ-71 accounts and ledger constraints', () => {
        VALUES ($1,$2,$3,$4,1,'opening_due',5,0,5,0,'opening',$5)`,
       [id, s.tenant, s.property, acc, ids.next()],
     );
-    expect(await code(db.superPool.query(`UPDATE receivables.ledger_entry SET balance_after = 0 WHERE id = $1`, [id]))).toBe('42501');
+    expect(
+      await code(db.superPool.query(`UPDATE receivables.ledger_entry SET balance_after = 0 WHERE id = $1`, [id])),
+    ).toBe('42501');
     expect(await code(db.superPool.query(`DELETE FROM receivables.ledger_entry WHERE id = $1`, [id]))).toBe('42501');
   });
 
@@ -291,7 +309,9 @@ describe('BR-MNY-04 / OQ-71 accounts and ledger constraints', () => {
        VALUES ($1,$2,$3,$4,'2026-04-01',100,'opening_advance','opening',$5)`,
       [lot, s.tenant, s.property, acc, ids.next()],
     );
-    expect(await code(db.superPool.query(`UPDATE receivables.advance_credit SET original_minor = 1 WHERE id = $1`, [lot]))).toBe('42501');
+    expect(
+      await code(db.superPool.query(`UPDATE receivables.advance_credit SET original_minor = 1 WHERE id = $1`, [lot])),
+    ).toBe('42501');
     expect(await code(db.superPool.query(`DELETE FROM receivables.advance_credit WHERE id = $1`, [lot]))).toBe('42501');
   });
 
@@ -347,7 +367,11 @@ describe('ADR-0004 grants and roles for receivables', () => {
     const e = await entity(s);
     const ctx = { tenantId: s.tenant, propertyId: s.property };
     expect(
-      await code(withTenantTransaction(db.appPool, ctx, (tx) => tx.client.query(`DELETE FROM receivables.collecting_entity WHERE id = $1`, [e]))),
+      await code(
+        withTenantTransaction(db.appPool, ctx, (tx) =>
+          tx.client.query(`DELETE FROM receivables.collecting_entity WHERE id = $1`, [e]),
+        ),
+      ),
     ).toBe('42501');
   });
 
@@ -356,10 +380,16 @@ describe('ADR-0004 grants and roles for receivables', () => {
     const ctx = { tenantId: s.tenant, propertyId: s.property };
     // One statement per transaction: a failed statement aborts its transaction, and the helper rolls it back.
     expect(
-      await code(withTenantTransaction(db.appPool, ctx, (tx) => tx.client.query(`UPDATE receivables.ledger_entry SET balance_after = 0`))),
+      await code(
+        withTenantTransaction(db.appPool, ctx, (tx) =>
+          tx.client.query(`UPDATE receivables.ledger_entry SET balance_after = 0`),
+        ),
+      ),
     ).toBe('42501');
     expect(
-      await code(withTenantTransaction(db.appPool, ctx, (tx) => tx.client.query(`DELETE FROM receivables.advance_credit`))),
+      await code(
+        withTenantTransaction(db.appPool, ctx, (tx) => tx.client.query(`DELETE FROM receivables.advance_credit`)),
+      ),
     ).toBe('42501');
   });
 
@@ -385,11 +415,10 @@ describe('ADR-0004 grants and roles for receivables', () => {
   it('BIL-04 / ADM-04: the database defaults are the BRD defaults stored as data', async () => {
     const s = scope();
     const id = ids.next();
-    await db.superPool.query(`INSERT INTO receivables.property_billing (id, tenant_id, property_id) VALUES ($1,$2,$3)`, [
-      id,
-      s.tenant,
-      s.property,
-    ]);
+    await db.superPool.query(
+      `INSERT INTO receivables.property_billing (id, tenant_id, property_id) VALUES ($1,$2,$3)`,
+      [id, s.tenant, s.property],
+    );
     const { rows } = await db.superPool.query(
       `SELECT cycle, invoice_day, due_offset_days, skip_vacant_units, round_off_enabled, run_mode, batch_size,
               pro_rata_enabled, parking_included, financial_year_start_month
@@ -424,8 +453,10 @@ describe('ADR-0004 @isolation NFR-08 row-level security on receivables', () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(seen.every((t) => t === a.tenant)).toBe(true);
 
-    const rows = await withRequestTransaction(db.appPool, { tenantId: null }, async ({ client }) =>
-      (await client.query(`SELECT 1 FROM receivables.collecting_entity`)).rows,
+    const rows = await withRequestTransaction(
+      db.appPool,
+      { tenantId: null },
+      async ({ client }) => (await client.query(`SELECT 1 FROM receivables.collecting_entity`)).rows,
     );
     expect(rows).toHaveLength(0);
   });

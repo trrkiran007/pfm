@@ -59,7 +59,9 @@ function text(value: unknown, field: string, max: number): Result<string, Domain
 }
 
 /** RWA-01: account holder, account number (6 to 18 digits), IFSC (fifth character 0) and bank name. */
-export function validateBankDetails(input: Partial<Record<keyof BankDetails, unknown>>): Result<BankDetails, DomainError> {
+export function validateBankDetails(
+  input: Partial<Record<keyof BankDetails, unknown>>,
+): Result<BankDetails, DomainError> {
   const holder = text(input.accountHolderName, 'accountHolderName', NAME_MAX);
   if (!holder.ok) return holder;
   const bank = text(input.bankName, 'bankName', NAME_MAX);
@@ -133,7 +135,9 @@ export function planChange(input: {
   if (live(input.live).length === 0)
     return err(domainError('INVALID_STATE', 'The property has no collecting entity yet; create the first one'));
   if (pendingOf(input.live, input.today))
-    return err(domainError(ReceivablesErrorCodes.ENTITY_CHANGE_PENDING, 'A collecting entity change is already scheduled'));
+    return err(
+      domainError(ReceivablesErrorCodes.ENTITY_CHANGE_PENDING, 'A collecting entity change is already scheduled'),
+    );
   return ok({ effectiveFrom: addDays(input.today, 1) });
 }
 

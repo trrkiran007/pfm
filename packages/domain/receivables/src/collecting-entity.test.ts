@@ -15,7 +15,11 @@ import {
 } from './collecting-entity';
 
 const d = (s: string): LocalDate => parseLocalDate(s);
-const fact = (id: string, effectiveFrom: string, extra: Partial<CollectingEntityFacts> = {}): CollectingEntityFacts => ({
+const fact = (
+  id: string,
+  effectiveFrom: string,
+  extra: Partial<CollectingEntityFacts> = {},
+): CollectingEntityFacts => ({
   id,
   effectiveFrom: d(effectiveFrom),
   cancelled: false,

@@ -1,4 +1,9 @@
-import { CollectingEntityService, BillingSettingsService, NumberSeriesService, type ReceivablesDeps } from '@propsquare/application-receivables';
+import {
+  CollectingEntityService,
+  BillingSettingsService,
+  NumberSeriesService,
+  type ReceivablesDeps,
+} from '@propsquare/application-receivables';
 import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
 import { UuidV7Generator, withRequestTransaction } from '@propsquare/platform';
 import type { Actor, Grant } from '@propsquare/shared-kernel';
@@ -17,7 +22,12 @@ const ids = new UuidV7Generator();
 const KEK = parseReceivablesKek(Buffer.alloc(32, 9).toString('base64'));
 const NOW = new Date('2026-11-22T10:00:00Z');
 const clock = { now: () => NOW };
-const BANK = { accountHolderName: 'Green Meadows Maintenance Trust', accountNumber: '123456789012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' };
+const BANK = {
+  accountHolderName: 'Green Meadows Maintenance Trust',
+  accountNumber: '123456789012',
+  ifsc: 'HDFC0001234',
+  bankName: 'HDFC Bank',
+};
 const META = { requestId: '0195f3a0-0000-7000-8000-0000000000ff', ip: null, userAgent: null };
 
 beforeAll(async () => {
@@ -47,7 +57,7 @@ const actorOf = (tenant: string, role: Grant['role'], propertyId: string | null)
 });
 
 /** A tenant with one property, the billing module on, and a deps bundle over the runtime pool (ps_app, RLS on). */
-function world(property = ids.next(), tenant = ids.next()): World {
+function world(property: string = ids.next(), tenant: string = ids.next()): World {
   const deps: ReceivablesDeps = {
     uow: new PgReceivablesUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock }),
     denials: new PgAccessDenialLog(db.appPool, { kek: KEK, ids, clock }),
@@ -64,7 +74,11 @@ function world(property = ids.next(), tenant = ids.next()): World {
     accountant: actorOf(tenant, 'ACCOUNTANT', property),
     pm: actorOf(tenant, 'PROPERTY_MANAGER', property),
     deps,
-    svc: { entities: new CollectingEntityService(deps), settings: new BillingSettingsService(deps), series: new NumberSeriesService(deps) },
+    svc: {
+      entities: new CollectingEntityService(deps),
+      settings: new BillingSettingsService(deps),
+      series: new NumberSeriesService(deps),
+    },
   };
 }
 
@@ -105,7 +119,10 @@ describe('RWA-01 create and read the collecting entity under RLS', () => {
     const w = world();
     const results = await Promise.all(Array.from({ length: 20 }, () => create(w, 'same-key')));
     expect(results.every((r) => r.ok)).toBe(true);
-    const { rows } = await db.superPool.query('SELECT count(*)::int AS n FROM receivables.collecting_entity WHERE property_id = $1', [w.property]);
+    const { rows } = await db.superPool.query(
+      'SELECT count(*)::int AS n FROM receivables.collecting_entity WHERE property_id = $1',
+      [w.property],
+    );
     expect(rows[0]?.n).toBe(1);
     expect(results.filter((r) => r.ok && r.value.replayed)).toHaveLength(19);
   });
@@ -113,7 +130,12 @@ describe('RWA-01 create and read the collecting entity under RLS', () => {
   it('ADR-0007: the same key with another request is IDEMPOTENCY_KEY_REUSED', async () => {
     const w = world();
     await create(w, 'reuse-1');
-    const r = await w.svc.entities.create(w.admin, w.property, { legalName: 'Other', bank: BANK, idempotency: { key: 'reuse-1', requestHash: 'different' } }, META);
+    const r = await w.svc.entities.create(
+      w.admin,
+      w.property,
+      { legalName: 'Other', bank: BANK, idempotency: { key: 'reuse-1', requestHash: 'different' } },
+      META,
+    );
     expect(!r.ok && r.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 
@@ -149,10 +171,14 @@ describe('OQ-67 changes, the gate and the change guard', () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
-    const holder = withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, async ({ client }) => {
-      await client.query('SELECT 1 FROM receivables.property_billing WHERE property_id = $1 FOR SHARE', [w.property]);
-      await held;
-    });
+    const holder = withRequestTransaction(
+      db.appPool,
+      { tenantId: w.tenant, propertyId: w.property },
+      async ({ client }) => {
+        await client.query('SELECT 1 FROM receivables.property_billing WHERE property_id = $1 FOR SHARE', [w.property]);
+        await held;
+      },
+    );
     let finished = false;
     let change: Promise<unknown> = Promise.resolve(undefined);
     try {
@@ -188,7 +214,10 @@ describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
     const w = world();
     const before = await w.svc.settings.get(w.pm, w.property, META);
     expect(before.ok && before.value.version).toBe(1);
-    const { rows: none } = await db.superPool.query('SELECT count(*)::int AS n FROM receivables.property_billing WHERE property_id = $1', [w.property]);
+    const { rows: none } = await db.superPool.query(
+      'SELECT count(*)::int AS n FROM receivables.property_billing WHERE property_id = $1',
+      [w.property],
+    );
     expect(none[0]?.n).toBe(0);
     const r = await w.svc.settings.update(w.accountant, w.property, { cycle: 'quarterly' }, 1, META);
     expect(r.ok && r.value.version).toBe(2);
@@ -197,12 +226,19 @@ describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
   it('OQ-68 @concurrency: a series edit racing the first use waits, then answers NUMBER_SERIES_IN_USE', async () => {
     const w = world();
     expect((await create(w, 'use-first')).ok).toBe(true);
-    const { rows } = await db.superPool.query(`SELECT id FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`, [w.property]);
+    const { rows } = await db.superPool.query(
+      `SELECT id FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`,
+      [w.property],
+    );
     const seriesId = rows[0]?.id as string;
-    const holder = withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, async ({ client }) => {
-      await allocateSeriesNumber(client, { seriesId });
-      await sleep(300);
-    });
+    const holder = withRequestTransaction(
+      db.appPool,
+      { tenantId: w.tenant, propertyId: w.property },
+      async ({ client }) => {
+        await allocateSeriesNumber(client, { seriesId });
+        await sleep(300);
+      },
+    );
     await sleep(100);
     const stale = await w.svc.series.update(w.accountant, w.property, seriesId, { prefix: 'NEW' }, 1, META);
     await holder;
@@ -215,10 +251,15 @@ describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
   it('ADM-04 / OQ-68: an edit before the first use lets the year start at the edited number', async () => {
     const w = world();
     expect((await create(w, 'edit-first')).ok).toBe(true);
-    const { rows } = await db.superPool.query(`SELECT id FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`, [w.property]);
+    const { rows } = await db.superPool.query(
+      `SELECT id FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`,
+      [w.property],
+    );
     const seriesId = rows[0]?.id as string;
     expect((await w.svc.series.update(w.accountant, w.property, seriesId, { nextNumber: 50 }, 1, META)).ok).toBe(true);
-    const n = await withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, ({ client }) => allocateSeriesNumber(client, { seriesId }));
+    const n = await withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, ({ client }) =>
+      allocateSeriesNumber(client, { seriesId }),
+    );
     expect(n.sequence).toBe(50);
   });
 
@@ -237,7 +278,9 @@ describe('NFR-08 / BR-ACC-01 tenant isolation through the use cases', () => {
     const intruder = actorOf(ids.next(), 'TENANT_ADMIN', null);
     const r = await w.svc.entities.list(intruder, w.property, META);
     expect(!r.ok && r.error.code).toBe('NOT_FOUND');
-    const { rows } = await db.superPool.query(`SELECT count(*)::int AS n FROM audit.audit_log WHERE request_id = $1`, [META.requestId]);
+    const { rows } = await db.superPool.query(`SELECT count(*)::int AS n FROM audit.audit_log WHERE request_id = $1`, [
+      META.requestId,
+    ]);
     expect(rows[0]?.n).toBeGreaterThan(0);
   });
 
@@ -249,4 +292,3 @@ describe('NFR-08 / BR-ACC-01 tenant isolation through the use cases', () => {
     expect(r.ok && r.value).toEqual([]);
   });
 });
-

@@ -26,9 +26,12 @@ describe('BIL-04 / ADM-04 billing settings defaults are stored data', () => {
 
   it('BIL-04: the cycle is one of monthly, quarterly, half-yearly or yearly, with its length in months', () => {
     expect(CYCLES).toEqual(['monthly', 'quarterly', 'half_yearly', 'yearly']);
-    expect([cycleMonths('monthly'), cycleMonths('quarterly'), cycleMonths('half_yearly'), cycleMonths('yearly')]).toEqual(
-      [1, 3, 6, 12],
-    );
+    expect([
+      cycleMonths('monthly'),
+      cycleMonths('quarterly'),
+      cycleMonths('half_yearly'),
+      cycleMonths('yearly'),
+    ]).toEqual([1, 3, 6, 12]);
   });
 
   it('BIL-04: the run mode is wait for approval or auto post, per property', () => {
@@ -59,7 +62,9 @@ describe('BIL-04 settings validation', () => {
   });
 
   it('BIL-04: the limits themselves are accepted at their edges', () => {
-    expect(mergeBillingSettings(DEFAULT_BILLING_SETTINGS, { invoiceDay: 28, dueOffsetDays: 0, batchSize: 1 }).ok).toBe(true);
+    expect(mergeBillingSettings(DEFAULT_BILLING_SETTINGS, { invoiceDay: 28, dueOffsetDays: 0, batchSize: 1 }).ok).toBe(
+      true,
+    );
     expect(mergeBillingSettings(DEFAULT_BILLING_SETTINGS, { dueOffsetDays: 90, batchSize: 1000 }).ok).toBe(true);
   });
 });

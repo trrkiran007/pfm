@@ -7,11 +7,14 @@ import { UuidSchema } from '../common';
  * additive; a breaking change is a new `v<n>`.
  */
 
-const LocalDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a calendar date YYYY-MM-DD').refine((v) => {
-  const [y, m, d] = v.split('-').map(Number) as [number, number, number];
-  const t = new Date(Date.UTC(y, m - 1, d));
-  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
-}, 'must be a real calendar date');
+const LocalDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a calendar date YYYY-MM-DD')
+  .refine((v) => {
+    const [y, m, d] = v.split('-').map(Number) as [number, number, number];
+    const t = new Date(Date.UTC(y, m - 1, d));
+    return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+  }, 'must be a real calendar date');
 
 /** collecting-entity.changed.v1: created, scheduled (a change for the next local day), updated or cancelled (OQ-67). */
 export const CollectingEntityChangedPayloadSchema = z.object({

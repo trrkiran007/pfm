@@ -11,8 +11,11 @@ describe('I4 receivables error codes and their HTTP statuses (CLAUDE.md section 
     expect(httpStatusFor(code)).toBe(status);
   });
 
-  it.each(['NUMBER_SERIES_EXHAUSTED', 'NO_COLLECTING_ENTITY'])('BR-MNY-05 / RWA-01: %s is a business rule violation (422)', (code) => {
-    expect((AppErrorCodes as Record<string, string>)[code]).toBe(code);
-    expect(httpStatusFor(code)).toBe(422);
-  });
+  it.each(['NUMBER_SERIES_EXHAUSTED', 'NO_COLLECTING_ENTITY'])(
+    'BR-MNY-05 / RWA-01: %s is a business rule violation (422)',
+    (code) => {
+      expect((AppErrorCodes as Record<string, string>)[code]).toBe(code);
+      expect(httpStatusFor(code)).toBe(422);
+    },
+  );
 });

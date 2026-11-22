@@ -1,4 +1,15 @@
-import { boolean, customType, date, integer, pgSchema, smallint, text, timestamp, uuid, bigint } from 'drizzle-orm/pg-core';
+import {
+  boolean,
+  customType,
+  date,
+  integer,
+  pgSchema,
+  smallint,
+  text,
+  timestamp,
+  uuid,
+  bigint,
+} from 'drizzle-orm/pg-core';
 
 /** Drizzle mapping of the `receivables` schema. Migrations 0029 and 0030 are authoritative (CLAUDE.md section 6). */
 export const receivablesSchema = pgSchema('receivables');

@@ -26,14 +26,22 @@ export interface CollectingEntityDto {
 }
 
 /** Status on `today` (property-local). An entity is in force from its start until its end (exclusive). */
-export function statusOf(row: Pick<CollectingEntityRow, 'effectiveFrom' | 'effectiveTo' | 'cancelledAt'>, today: LocalDate): EntityStatus {
+export function statusOf(
+  row: Pick<CollectingEntityRow, 'effectiveFrom' | 'effectiveTo' | 'cancelledAt'>,
+  today: LocalDate,
+): EntityStatus {
   if (row.cancelledAt) return 'cancelled';
   if (compareLocalDate(row.effectiveFrom, today) > 0) return 'scheduled';
   if (row.effectiveTo && compareLocalDate(row.effectiveTo, today) <= 0) return 'ended';
   return 'in_force';
 }
 
-export function toEntityDto(row: CollectingEntityRow, bank: BankDetails, used: boolean, today: LocalDate): CollectingEntityDto {
+export function toEntityDto(
+  row: CollectingEntityRow,
+  bank: BankDetails,
+  used: boolean,
+  today: LocalDate,
+): CollectingEntityDto {
   return {
     id: row.id,
     propertyId: row.propertyId,

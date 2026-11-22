@@ -115,7 +115,10 @@ export const examples = {
   },
   cancelCollectingEntityChange: { request: { version: 1 }, response: { ...entity, status: 'cancelled', version: 2 } },
   getBillingSettings: { response: settings },
-  updateBillingSettings: { request: { version: 1, cycle: 'quarterly' }, response: { ...settings, cycle: 'quarterly', version: 2 } },
+  updateBillingSettings: {
+    request: { version: 1, cycle: 'quarterly' },
+    response: { ...settings, cycle: 'quarterly', version: 2 },
+  },
   listNumberSeries: {
     response: { items: [series(SERIES, 'invoice', 'INV'), series(SERIES_OPENING, 'opening', 'OPN')] },
   },

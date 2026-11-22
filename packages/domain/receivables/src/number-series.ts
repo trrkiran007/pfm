@@ -42,7 +42,9 @@ export function formatNumber(input: {
   sequence: number;
 }): Result<string, DomainError> {
   if (!Number.isInteger(input.sequence) || input.sequence < 1 || input.sequence > SEQUENCE_MAX)
-    return err(domainError(ReceivablesErrorCodes.NUMBER_SERIES_EXHAUSTED, 'The number series is used up for this year'));
+    return err(
+      domainError(ReceivablesErrorCodes.NUMBER_SERIES_EXHAUSTED, 'The number series is used up for this year'),
+    );
   const value = `${input.prefix}/${input.financialYearCode}/${String(input.sequence).padStart(SEQUENCE_DIGITS, '0')}`;
   if (value.length > NUMBER_MAX_LENGTH) return err(invalid('prefix', 'the formatted number exceeds 16 characters'));
   return ok(value);
@@ -51,7 +53,9 @@ export function formatNumber(input: {
 /** BR-MNY-05: the number taken by an allocation and the next one to store (the caller holds the row lock). */
 export function allocateSequence(nextNumber: number): Result<{ sequence: number; nextNumber: number }, DomainError> {
   if (!Number.isInteger(nextNumber) || nextNumber < 1 || nextNumber > SEQUENCE_MAX)
-    return err(domainError(ReceivablesErrorCodes.NUMBER_SERIES_EXHAUSTED, 'The number series is used up for this year'));
+    return err(
+      domainError(ReceivablesErrorCodes.NUMBER_SERIES_EXHAUSTED, 'The number series is used up for this year'),
+    );
   return ok({ sequence: nextNumber, nextNumber: nextNumber + 1 });
 }
 
@@ -90,6 +94,11 @@ export function changeSeries(
   }
   const changed = prefix !== current.prefix || nextNumber !== current.nextNumber;
   if (changed && current.firstUsedAt !== null)
-    return err(domainError(ReceivablesErrorCodes.NUMBER_SERIES_IN_USE, 'The series has issued numbers; its prefix and next number are locked'));
+    return err(
+      domainError(
+        ReceivablesErrorCodes.NUMBER_SERIES_IN_USE,
+        'The series has issued numbers; its prefix and next number are locked',
+      ),
+    );
   return ok({ prefix, nextNumber });
 }

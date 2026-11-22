@@ -1,5 +1,14 @@
 import { activeTenant, guard, notFoundLogged, type RequestMeta } from '@propsquare/application-kernel';
-import { authorize, domainError, err, ok, type Actor, type DomainError, type Permission, type Result } from '@propsquare/shared-kernel';
+import {
+  authorize,
+  domainError,
+  err,
+  ok,
+  type Actor,
+  type DomainError,
+  type Permission,
+  type Result,
+} from '@propsquare/shared-kernel';
 import { abort } from '@propsquare/application-kernel';
 import type { ReceivablesDeps, R } from './ports';
 
@@ -35,7 +44,9 @@ export async function enter(
   const property = await d.properties.find(tid.value, propertyId);
   if (!property) return notFoundLogged(d.denials, actor, permission, target, meta);
   if (!(await d.modules.isEnabled(tid.value, propertyId, 'billing'))) {
-    return err(domainError('MODULE_DISABLED', 'The billing module is not enabled for this property', [{ module: 'billing' }]));
+    return err(
+      domainError('MODULE_DISABLED', 'The billing module is not enabled for this property', [{ module: 'billing' }]),
+    );
   }
   const isTenantAdmin = actor.grants.some((x) => x.tenantId === tid.value && x.role === 'TENANT_ADMIN');
   return ok({ tenantId: tid.value, timezone: property.timezone, isTenantAdmin });
@@ -44,9 +55,7 @@ export async function enter(
 /** OQ-73: only the tenant administrator changes the collecting entity. */
 export function requireTenantAdmin(e: Entered, permission: Permission): Result<true, DomainError> {
   if (e.isTenantAdmin) return ok(true);
-  return err(
-    domainError('FORBIDDEN', 'Only the tenant administrator changes the collecting entity', [{ permission }]),
-  );
+  return err(domainError('FORBIDDEN', 'Only the tenant administrator changes the collecting entity', [{ permission }]));
 }
 
 export const notFound = (): DomainError => domainError('NOT_FOUND', 'Not found');
@@ -82,7 +91,13 @@ export async function auditDenialAfter<T>(
   });
   if (!slot.target) return result;
   const { target } = slot;
-  return notFoundLogged(d.denials, actor, permission, { tenantId: e.tenantId, propertyId, entityType: target.type, entityId: target.id }, meta);
+  return notFoundLogged(
+    d.denials,
+    actor,
+    permission,
+    { tenantId: e.tenantId, propertyId, entityType: target.type, entityId: target.id },
+    meta,
+  );
 }
 
 /** Read-only checks: authorisation and scope are the same as for writes; no transaction is opened here. */

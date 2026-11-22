@@ -35,7 +35,12 @@ describe('RWA-01 receivables event payloads (ADR-0006, CLAUDE.md section 9)', ()
 
   it('RWA-01: a date that is not a calendar date is rejected', () => {
     expect(() =>
-      CollectingEntityChangedPayloadSchema.parse({ collectingEntityId: ID, change: 'updated', effectiveFrom: '2026-13-01', effectiveTo: null }),
+      CollectingEntityChangedPayloadSchema.parse({
+        collectingEntityId: ID,
+        change: 'updated',
+        effectiveFrom: '2026-13-01',
+        effectiveTo: null,
+      }),
     ).toThrow();
   });
 });

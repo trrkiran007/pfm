@@ -1818,7 +1818,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: RD.codes.updateCollectingEntity,
     examples: RD.examples.updateCollectingEntity,
     summary: 'Edit a collecting entity while it is unused (optimistic version)',
-    description: 'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued. The bank details are re-sealed and never returned in clear.',
+    description:
+      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued. The bank details are re-sealed and never returned in clear.',
     requirements: ['RWA-01', 'OQ-73'],
     params: RC.CollectingEntityItemParams,
     body: RC.PatchCollectingEntityBody,
@@ -1857,7 +1858,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: RD.codes.updateBillingSettings,
     examples: RD.examples.updateBillingSettings,
     summary: 'Change the billing settings of a property (optimistic version)',
-    description: 'BIL-04 / OQ-63 / OQ-68. Tenant administrator and accountant. The financial year start month locks once any number has been issued.',
+    description:
+      'BIL-04 / OQ-63 / OQ-68. Tenant administrator and accountant. The financial year start month locks once any number has been issued.',
     requirements: ['BIL-04', 'ADM-04', 'OQ-68', 'OQ-73'],
     params: RC.ReceivablesParams,
     body: RC.PatchBillingSettingsBody,
@@ -1883,7 +1885,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: RD.codes.updateNumberSeries,
     examples: RD.examples.updateNumberSeries,
     summary: 'Change the prefix or next number of a series before its first use (optimistic version)',
-    description: 'ADM-04 / OQ-68 / OQ-69. Tenant administrator and accountant. Locked with NUMBER_SERIES_IN_USE after the first number is issued. Numbers are display data; the series is addressed by its id only (ADR-0008).',
+    description:
+      'ADM-04 / OQ-68 / OQ-69. Tenant administrator and accountant. Locked with NUMBER_SERIES_IN_USE after the first number is issued. Numbers are display data; the series is addressed by its id only (ADR-0008).',
     requirements: ['ADM-04', 'OQ-68', 'OQ-69', 'OQ-73'],
     params: RC.NumberSeriesItemParams,
     body: RC.PatchNumberSeriesBody,

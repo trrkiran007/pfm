@@ -81,7 +81,13 @@ export class DrizzleEntityRepository implements EntityRepository {
     const q = this.db
       .select()
       .from(s.collectingEntity)
-      .where(and(eq(s.collectingEntity.id, id), eq(s.collectingEntity.propertyId, this.propertyId), isNull(s.collectingEntity.deletedAt)));
+      .where(
+        and(
+          eq(s.collectingEntity.id, id),
+          eq(s.collectingEntity.propertyId, this.propertyId),
+          isNull(s.collectingEntity.deletedAt),
+        ),
+      );
     const [r] = opts.forUpdate ? await q.for('update') : await q;
     return r ? toEntity(r) : null;
   }
@@ -159,7 +165,9 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     const rows = await this.db
       .select()
       .from(s.numberSeries)
-      .where(and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)))
+      .where(
+        and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)),
+      )
       .orderBy(asc(s.numberSeries.series));
     return rows.map(toSeries);
   }
@@ -168,7 +176,13 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     const q = this.db
       .select()
       .from(s.numberSeries)
-      .where(and(eq(s.numberSeries.id, id), eq(s.numberSeries.propertyId, this.propertyId), isNull(s.numberSeries.retiredAt)));
+      .where(
+        and(
+          eq(s.numberSeries.id, id),
+          eq(s.numberSeries.propertyId, this.propertyId),
+          isNull(s.numberSeries.retiredAt),
+        ),
+      );
     const [r] = opts.forUpdate ? await q.for('update') : await q;
     return r ? toSeries(r) : null;
   }
@@ -218,7 +232,9 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     await this.db
       .update(s.numberSeries)
       .set({ taxRegistration, updatedAt: sql`now()` })
-      .where(and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)));
+      .where(
+        and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)),
+      );
   }
 
   async anyUsedInProperty(): Promise<boolean> {
@@ -240,10 +256,7 @@ export class DrizzleSettingsRepository implements SettingsRepository {
   ) {}
 
   async get(): Promise<SettingsRecord | null> {
-    const [r] = await this.db
-      .select()
-      .from(s.propertyBilling)
-      .where(eq(s.propertyBilling.propertyId, this.propertyId));
+    const [r] = await this.db.select().from(s.propertyBilling).where(eq(s.propertyBilling.propertyId, this.propertyId));
     return r ? toSettings(r) : null;
   }
 
@@ -251,7 +264,13 @@ export class DrizzleSettingsRepository implements SettingsRepository {
   async lockGateForUpdate(): Promise<SettingsRecord> {
     await this.db
       .insert(s.propertyBilling)
-      .values({ id: this.ids.next(), tenantId: this.tenantId, propertyId: this.propertyId, ...defaultsRow(), version: 1 })
+      .values({
+        id: this.ids.next(),
+        tenantId: this.tenantId,
+        propertyId: this.propertyId,
+        ...defaultsRow(),
+        version: 1,
+      })
       .onConflictDoNothing({ target: [s.propertyBilling.tenantId, s.propertyBilling.propertyId] });
     const [r] = await this.db
       .select()

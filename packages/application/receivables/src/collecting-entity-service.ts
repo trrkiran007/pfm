@@ -134,10 +134,19 @@ export class CollectingEntityService {
     if (!checked.ok) return checked;
     const { legalName, taxRegistration, bank, invoicePrefix, openingPrefix } = checked.value;
 
-    const stored = await this.d.uow.storedIdempotency({ tenantId: e.value.tenantId, propertyId }, actor.userId, input.idempotency.key);
+    const stored = await this.d.uow.storedIdempotency(
+      { tenantId: e.value.tenantId, propertyId },
+      actor.userId,
+      input.idempotency.key,
+    );
     if (stored && stored.statusCode !== null) {
       if (stored.requestHash !== input.idempotency.requestHash)
-        return err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
       return ok({ status: stored.statusCode, body: stored.response as CollectingEntityDto, replayed: true });
     }
 
@@ -205,7 +214,8 @@ export class CollectingEntityService {
 
           let effectiveFrom = row.effectiveFrom;
           if (checked.value.effectiveFrom !== undefined) {
-            if (!fields.effectiveFrom) abort(invalidState('Only the first collecting entity can change its start date'));
+            if (!fields.effectiveFrom)
+              abort(invalidState('Only the first collecting entity can change its start date'));
             effectiveFrom = must(planFirstEntity({ today, requested: checked.value.effectiveFrom }));
             const series = await tx.series.forEntity(id);
             const yearNow = series[0]?.financialYear;
@@ -247,7 +257,13 @@ export class CollectingEntityService {
   }
 
   /** OQ-67: cancel a scheduled change before its date. Its unused series are retired, the predecessor runs on. */
-  async cancelChange(actor: Actor, propertyId: string, id: string, expectedVersion: number, meta: RequestMeta): R<CollectingEntityDto> {
+  async cancelChange(
+    actor: Actor,
+    propertyId: string,
+    id: string,
+    expectedVersion: number,
+    meta: RequestMeta,
+  ): R<CollectingEntityDto> {
     const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'collecting_entity', id });
     if (!e.ok) return e;
     const admin = requireTenantAdmin(e.value, 'billing_setup:update');
@@ -265,7 +281,9 @@ export class CollectingEntityService {
           const today = localDateInZone(this.d.clock.now(), e.value.timezone);
           if (used.has(id)) abort(invalidState('The collecting entity is in use and its change cannot be cancelled'));
           must(cancelPendingChange(toFacts(row, used), today));
-          const predecessor = rows.find((r) => r.cancelledAt === null && r.id !== id && r.effectiveTo === row.effectiveFrom);
+          const predecessor = rows.find(
+            (r) => r.cancelledAt === null && r.id !== id && r.effectiveTo === row.effectiveFrom,
+          );
           const now = this.d.clock.now();
           const next: CollectingEntityRow = { ...row, cancelledAt: now, version: row.version + 1 };
           // The change is cancelled first: a live change would overlap the predecessor's open period (OQ-67).
@@ -330,9 +348,11 @@ export class CollectingEntityService {
       const blockers = blockersOfChange(await tx.usage.usage());
       if (blockers.length > 0)
         return err(
-          domainError(ReceivablesErrorCodes.ENTITY_CHANGE_BLOCKED, 'The collecting entity cannot change while the property has open balances, advances or unfinished runs', [
-            { blockers },
-          ]),
+          domainError(
+            ReceivablesErrorCodes.ENTITY_CHANGE_BLOCKED,
+            'The collecting entity cannot change while the property has open balances, advances or unfinished runs',
+            [{ blockers }],
+          ),
         );
       const inForce = effectiveOn(live, today);
       if (!inForce) abort(invalidState('No collecting entity is in force to change'));
@@ -443,7 +463,13 @@ function validateCreate(input: CreateCollectingEntityInput): Result<
   if (!opening.ok) return opening;
   if (input.effectiveFrom !== undefined && !isLocalDate(input.effectiveFrom))
     return err(invalid('effectiveFrom', 'must be a date YYYY-MM-DD'));
-  return ok({ legalName: legal.value, taxRegistration: tax.value, bank: bank.value, invoicePrefix: invoice.value, openingPrefix: opening.value });
+  return ok({
+    legalName: legal.value,
+    taxRegistration: tax.value,
+    bank: bank.value,
+    invoicePrefix: invoice.value,
+    openingPrefix: opening.value,
+  });
 }
 
 function validatePatch(patch: UpdateCollectingEntityPatch): Result<
@@ -455,7 +481,8 @@ function validatePatch(patch: UpdateCollectingEntityPatch): Result<
   },
   DomainError
 > {
-  const out: { legalName?: string; taxRegistration?: string | null; bank?: BankDetails; effectiveFrom?: LocalDate } = {};
+  const out: { legalName?: string; taxRegistration?: string | null; bank?: BankDetails; effectiveFrom?: LocalDate } =
+    {};
   if (patch.legalName !== undefined) {
     const legal = validateLegalName(patch.legalName);
     if (!legal.ok) return legal;

@@ -61,7 +61,11 @@ import {
   NumberSeriesService,
   type ReceivablesDeps,
 } from '@propsquare/application-receivables';
-import { PgReceivablesUnitOfWork, ReceivablesBankVault, parseReceivablesKek } from '@propsquare/infrastructure-receivables';
+import {
+  PgReceivablesUnitOfWork,
+  ReceivablesBankVault,
+  parseReceivablesKek,
+} from '@propsquare/infrastructure-receivables';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.

@@ -58,7 +58,10 @@ describe('RWA-01 create the first collecting entity', () => {
     expect(persisted).not.toContain('HDFC0001234');
     expect(fake.state.audit.map((a) => a.action)).toEqual(['receivables.collecting_entity.created']);
     expect(fake.state.outbox.map((e) => [e.type, e.payload])).toEqual([
-      [COLLECTING_ENTITY_CHANGED, { collectingEntityId: fake.state.entities[0]?.id, change: 'created', effectiveFrom: TODAY, effectiveTo: null }],
+      [
+        COLLECTING_ENTITY_CHANGED,
+        { collectingEntityId: fake.state.entities[0]?.id, change: 'created', effectiveFrom: TODAY, effectiveTo: null },
+      ],
     ]);
   });
 
@@ -98,7 +101,12 @@ describe('OQ-67 a change while one entity is in force', () => {
   it('OQ-67: the change is effective the next property-local day, the predecessor ends that day, and the event says scheduled', async () => {
     const { fake, svc } = setup();
     const old = fake.seedEntity({ from: '2024-04-01' as LocalDate });
-    const r = await svc.create(ADMIN, PROPERTY, input({ legalName: 'New Trust', idempotency: { key: 'k2', requestHash: 'h2' } }), META);
+    const r = await svc.create(
+      ADMIN,
+      PROPERTY,
+      input({ legalName: 'New Trust', idempotency: { key: 'k2', requestHash: 'h2' } }),
+      META,
+    );
     expect(r.ok && r.value.body.effectiveFrom).toBe('2026-11-23');
     expect(fake.state.entities.find((e) => e.id === old.id)?.effectiveTo).toBe('2026-11-23');
     expect(fake.state.outbox.at(-1)?.payload).toMatchObject({ change: 'scheduled', effectiveFrom: '2026-11-23' });
@@ -154,7 +162,12 @@ describe('ADR-0007 idempotent create', () => {
   it('ADR-0007: the same key with another request is IDEMPOTENCY_KEY_REUSED', async () => {
     const { svc } = setup();
     await svc.create(ADMIN, PROPERTY, input(), META);
-    const r = await svc.create(ADMIN, PROPERTY, input({ idempotency: { key: 'k-create-1', requestHash: 'other' } }), META);
+    const r = await svc.create(
+      ADMIN,
+      PROPERTY,
+      input({ idempotency: { key: 'k-create-1', requestHash: 'other' } }),
+      META,
+    );
     expect(!r.ok && r.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 });
@@ -242,7 +255,11 @@ describe('RWA-01 update while unused', () => {
       META,
     );
     expect(r.ok).toBe(true);
-    expect(r.ok && r.value).toMatchObject({ legalName: 'Renamed Trust', version: 2, bank: { accountNumberMasked: 'XXXXXXXX1098' } });
+    expect(r.ok && r.value).toMatchObject({
+      legalName: 'Renamed Trust',
+      version: 2,
+      bank: { accountNumberMasked: 'XXXXXXXX1098' },
+    });
     expect(fake.sealCalls).toBe(1);
     expect(JSON.stringify(fake.state.audit)).not.toContain('987654321098');
     expect(fake.state.audit.at(-1)?.action).toBe('receivables.collecting_entity.updated');
@@ -298,7 +315,9 @@ describe('OQ-67 cancel a pending change', () => {
     const r = await svc.cancelChange(ADMIN, PROPERTY, pending.id, 1, META);
     expect(r.ok && r.value.status).toBe('cancelled');
     expect(fake.state.entities.find((e) => e.id === old.id)?.effectiveTo).toBeNull();
-    expect(fake.state.series.filter((s) => s.collectingEntityId === pending.id).every((s) => s.retiredAt !== null)).toBe(true);
+    expect(
+      fake.state.series.filter((s) => s.collectingEntityId === pending.id).every((s) => s.retiredAt !== null),
+    ).toBe(true);
     expect(fake.state.outbox.at(-1)?.payload).toMatchObject({ change: 'cancelled', collectingEntityId: pending.id });
   });
 
