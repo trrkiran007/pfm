@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { auditRows, buildWorld, createProperty, createStaff, type TenantWorld, type World } from './support/world';
+import { type TenantWorld, type World, auditRows, buildWorld, createProperty, createStaff, withReplacedEntity } from './support/world';
 
 /**
  * I4 slice 1 over HTTP: collecting entity (RWA-01, OQ-67, OQ-73), billing settings (BIL-04, ADM-04) and number series
@@ -26,8 +26,8 @@ const ACCOUNT = '123456789012';
 const bank = {
   accountHolderName: 'Green Meadows Maintenance Trust',
   accountNumber: ACCOUNT,
-  ifsc: 'HDFC0001234',
-  bankName: 'HDFC Bank',
+  ifsc: 'TEST0001234',
+  bankName: 'Synthetic Test Bank',
 };
 /** OQ-69: a prefix is unique per tax registration within the tenant, so each entity gets its own registration here. */
 let gstins = 0;
@@ -59,8 +59,12 @@ async function staffOf(propertyId: string) {
   return made;
 }
 
-const create = (token: string, propertyId: string, body: unknown = entityBody(), idem = key()) =>
-  h.req('post', `/properties/${propertyId}/collecting-entities`, { token, body, headers: { 'Idempotency-Key': idem } });
+const create = async (token: string, propertyId: string, body: unknown = entityBody(), idem = key()) =>
+  h.req('post', `/properties/${propertyId}/collecting-entities`, {
+    token,
+    body: await withReplacedEntity(h, propertyId, token, body),
+    headers: { 'Idempotency-Key': idem },
+  });
 
 const listEntities = (token: string | null, propertyId: string) =>
   h.get(`/properties/${propertyId}/collecting-entities`, token);
@@ -88,7 +92,7 @@ describe('RWA-01 create the collecting entity', () => {
       taxRegistration: expect.stringMatching(/^29ABCDE\d{4}F1Z5$/),
       status: 'in_force',
       used: false,
-      bank: { accountNumberMasked: 'XXXXXXXX9012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' },
+      bank: { accountNumberMasked: 'XXXXXXXX9012', ifsc: 'TEST0001234', bankName: 'Synthetic Test Bank' },
       version: 1,
     });
     expect(JSON.stringify(res.body)).not.toContain(ACCOUNT);
@@ -114,7 +118,11 @@ describe('RWA-01 create the collecting entity', () => {
     const idem = key();
     const body = entityBody();
     const first = await create(a.admin.accessToken, p, body, idem);
-    const second = await create(a.admin.accessToken, p, body, idem);
+    const second = await h.req('post', `/properties/${p}/collecting-entities`, {
+      token: a.admin.accessToken,
+      body,
+      headers: { 'Idempotency-Key': idem },
+    });
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     expect(second.body.id).toBe(first.body.id);
@@ -133,7 +141,7 @@ describe('RWA-01 create the collecting entity', () => {
 
   it('RWA-01: an invalid IFSC is refused with 400 VALIDATION_FAILED before anything is written', async () => {
     const p = await freshProperty(a.admin.accessToken);
-    const res = await create(a.admin.accessToken, p, entityBody({ bank: { ...bank, ifsc: 'HDFC1001234' } }));
+    const res = await create(a.admin.accessToken, p, entityBody({ bank: { ...bank, ifsc: 'TEST1000001' } }));
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
     expect((await listEntities(a.admin.accessToken, p)).body.items).toEqual([]);

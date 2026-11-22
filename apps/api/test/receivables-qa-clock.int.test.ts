@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { address, buildWorld, freshToken, type TenantWorld, type World } from './support/world';
+import { type TenantWorld, type World, address, buildWorld, freshToken, withReplacedEntity } from './support/world';
 
 /**
  * Independent contract-tester suite, I4 slice 1 on a simulated clock (OQ-67, BR-MNY-05, BR-MNY-06, RWA-01): the change
@@ -50,8 +50,12 @@ const body = (over: Record<string, unknown> = {}) => ({
   bank,
   ...over,
 });
-const post = (p: string, b: unknown) =>
-  h.req('post', `/properties/${p}/collecting-entities`, { token, body: b, headers: { 'Idempotency-Key': key() } });
+const post = async (p: string, b: unknown) =>
+  h.req('post', `/properties/${p}/collecting-entities`, {
+    token,
+    body: await withReplacedEntity(h, p, token, b),
+    headers: { 'Idempotency-Key': key() },
+  });
 const prop = async (tag: string) => {
   const r = await h.post('/properties', token, {
     templateCode: 'RESIDENTIAL_COMMUNITY',
@@ -142,7 +146,8 @@ describe('OQ-67 / BR-MNY-05 the financial year turns over at local midnight on 1
     expect((await post(p3, body({ effectiveFrom: '2027-04-02' }))).status).toBe(400);
     const back = await post(p3, body({ effectiveFrom: '2027-03-31' }));
     expect(back.status, JSON.stringify(back.body)).toBe(201);
-    expect((await series(p3)).map((s) => s.financialYearLabel)).toEqual(['2026-27', '2026-27']);
+    // M1: at 00:00:30 on 1 April 2027 the series are for the financial year of today (2027-28), not of the back-dated start.
+    expect((await series(p3)).map((s) => s.financialYearLabel)).toEqual(['2027-28', '2027-28']);
   });
 });
 

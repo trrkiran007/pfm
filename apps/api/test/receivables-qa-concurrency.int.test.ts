@@ -97,27 +97,29 @@ describe('OQ-67 / ADR-0015 @concurrency the posting gate serialises entity chang
     );
     no5xx(rs);
     const t = tally(rs);
-    expect(t['201'], JSON.stringify(t)).toBe(2);
-    expect(t['409 ENTITY_CHANGE_PENDING'], JSON.stringify(t)).toBe(6);
+    // OQ-86 (before: 2 created and 6 ENTITY_CHANGE_PENDING): the creates name no entity to replace, so only the first is
+    // created and each of the other seven is 409 CONFLICT (a change must name the entity it replaces). Nothing is pending.
+    expect(t['201'], JSON.stringify(t)).toBe(1);
+    expect(t['409 CONFLICT'], JSON.stringify(t)).toBe(7);
     const rows = await sql<{ effective_from: string; effective_to: string | null }>(
       `SELECT effective_from::text, effective_to::text FROM receivables.collecting_entity WHERE property_id = $1 AND cancelled_at IS NULL ORDER BY effective_from`,
       [p],
     );
-    expect(rows).toHaveLength(2);
-    expect(rows[0]!.effective_to).toBe(rows[1]!.effective_from);
-    expect(rows[1]!.effective_to).toBeNull();
-    expect((await sql(`SELECT 1 FROM receivables.number_series WHERE property_id = $1`, [p])).length).toBe(4);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.effective_to).toBeNull();
+    expect((await sql(`SELECT 1 FROM receivables.number_series WHERE property_id = $1`, [p])).length).toBe(2);
   });
 
   it('OQ-67 @concurrency: a cancellation racing a new change leaves at most one pending change and no overlap', async () => {
     const p = await prop();
-    await post(p, body({ effectiveFrom: '2024-04-01' }));
-    const c1 = await post(p, body({ invoicePrefix: 'RC1', openingPrefix: 'RC2' }));
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    const named = { replacesEntityId: first.body.id, replacesVersion: first.body.version };
+    const c1 = await post(p, body({ invoicePrefix: 'RC1', openingPrefix: 'RC2', ...named }));
     expect(c1.status).toBe(201);
     const rs = await Promise.all([
       h.post(`/properties/${p}/collecting-entities/${c1.body.id}/cancel-change`, admin(), { version: 1 }),
-      post(p, body({ invoicePrefix: 'RC3', openingPrefix: 'RC4' })),
-      post(p, body({ invoicePrefix: 'RC5', openingPrefix: 'RC6' })),
+      post(p, body({ invoicePrefix: 'RC3', openingPrefix: 'RC4', ...named })),
+      post(p, body({ invoicePrefix: 'RC5', openingPrefix: 'RC6', ...named })),
     ]);
     no5xx(rs);
     const live = await sql<{ id: string; effective_from: string; effective_to: string | null }>(
@@ -189,8 +191,16 @@ describe('ADR-0007 @concurrency optimistic versions', () => {
 
   it('ADR-0007 @concurrency: 6 cancellations of one change with one version: one 200, the others 409, and one cancelled event', async () => {
     const p = await prop();
-    await post(p, body({ effectiveFrom: '2024-04-01' }));
-    const c = await post(p, body({ invoicePrefix: 'CC1', openingPrefix: 'CC2' }));
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    const c = await post(
+      p,
+      body({
+        invoicePrefix: 'CC1',
+        openingPrefix: 'CC2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     const rs = await Promise.all(
       Array.from({ length: 6 }, () =>
         h.post(`/properties/${p}/collecting-entities/${c.body.id}/cancel-change`, admin(), { version: 1 }),

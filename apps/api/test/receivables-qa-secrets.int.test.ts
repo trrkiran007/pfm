@@ -3,7 +3,7 @@ import { loadEnv } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServices } from '../src/composition/build';
 import { startLoggedHarness, type LoggedHarness } from './support/logged-harness';
-import { buildWorld, createProperty, type TenantWorld, type World } from './support/world';
+import { type TenantWorld, type World, buildWorld, createProperty, withReplacedEntity } from './support/world';
 
 /**
  * Independent contract-tester suite, I4 slice 1 secrets (RWA-01, ADR-0014 pattern, CLAUDE.md sections 10 and 11): what
@@ -40,8 +40,12 @@ const body = (over: Record<string, unknown> = {}) => ({
   effectiveFrom: '2025-01-15',
   ...over,
 });
-const post = (p: string, b: unknown, token = admin()) =>
-  h.req('post', `/properties/${p}/collecting-entities`, { token, body: b, headers: { 'Idempotency-Key': key() } });
+const post = async (p: string, b: unknown, token = admin()) =>
+  h.req('post', `/properties/${p}/collecting-entities`, {
+    token,
+    body: await withReplacedEntity(h, p, token, b),
+    headers: { 'Idempotency-Key': key() },
+  });
 
 describe('CLAUDE.md section 10 no bank details, names or tokens in logs', () => {
   it('RWA-01: across success, validation, conflict, forbidden, not-found and server-error paths no log line holds bank details', async () => {

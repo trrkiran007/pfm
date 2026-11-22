@@ -4,7 +4,15 @@ import { withRequestTransaction } from '@propsquare/platform';
 import { financialYearOf, type LocalDate } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { address, auditRows, buildWorld, createProperty, type TenantWorld, type World } from './support/world';
+import {
+  address,
+  auditRows,
+  buildWorld,
+  createProperty,
+  withReplacedEntity,
+  type TenantWorld,
+  type World,
+} from './support/world';
 
 /**
  * Independent contract-tester suite, I4 slice 1 business rules (RWA-01, OQ-04, OQ-67, OQ-01, OQ-68, OQ-69, ADM-04,
@@ -43,10 +51,10 @@ const body = (over: Record<string, unknown> = {}) => ({
 });
 /** Defaults only: no registration, no prefixes, no date. */
 const defaults = () => ({ legalName: 'Rules Trust', bank });
-const post = (propertyId: string, b: unknown, idem: string = key(), token: string = admin()) =>
+const post = async (propertyId: string, b: unknown, idem: string = key(), token: string = admin()) =>
   h.req('post', `/properties/${propertyId}/collecting-entities`, {
     token,
-    body: b,
+    body: await withReplacedEntity(h, propertyId, token, b),
     headers: { 'Idempotency-Key': idem },
   });
 const prop = (tag = 'Rules', tz = 'Asia/Kolkata') =>
@@ -101,14 +109,16 @@ const useNumber = (p: string, seriesId: string) =>
   );
 
 describe('OQ-67 the first entity and the change date', () => {
-  it('RWA-01 / OQ-67: the first entity may be back-dated and starts its series in the financial year of that date', async () => {
+  it('RWA-01 / OQ-66: the first entity may be back-dated; its series are for the financial year of today (M1, not of the start date)', async () => {
     const p = await prop();
     const res = await post(p, body({ effectiveFrom: '2024-04-01' }));
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body).toMatchObject({ effectiveFrom: '2024-04-01', status: 'in_force', effectiveTo: null });
+    const today = financialYearOf(localDay('Asia/Kolkata', 0) as LocalDate, 4);
+    const year = Number(today.start.slice(0, 4));
     expect((await series(p)).map((s) => [s.series, s.financialYear, s.financialYearLabel]).sort()).toEqual([
-      ['invoice', 2024, '2024-25'],
-      ['opening', 2024, '2024-25'],
+      ['invoice', year, today.label],
+      ['opening', year, today.label],
     ]);
   });
 
@@ -248,7 +258,14 @@ describe('OQ-01 / OQ-69 what a tenant gets with default settings', () => {
     const p2 = await prop('SameRegB');
     const reg = gstin();
     expect((await post(p1, { legalName: 'Shared GSTIN', taxRegistration: reg, bank })).status).toBe(201);
-    const clash = await post(p2, { legalName: 'Shared GSTIN', taxRegistration: reg, bank });
+    // Setup (OQ-83): the defaults of p2 would be free (INV2, OPN2), so the clash is made by naming p1's prefixes.
+    const clash = await post(p2, {
+      legalName: 'Shared GSTIN',
+      taxRegistration: reg,
+      bank,
+      invoicePrefix: 'INV',
+      openingPrefix: 'OPN',
+    });
     expect(clash.status).toBe(409);
     expect(clash.body.error.code).toBe('CONFLICT');
     expect(clash.body.error.message).toMatch(/prefix/i);
@@ -503,18 +520,19 @@ describe('RWA-01 editing an entity', () => {
   it('RWA-01: the first entity cannot move its date into another financial year or into the future', async () => {
     const p = await prop('Edit2');
     const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    // M1: the start date may move to another financial year; the series keep their year (no edit rule).
     const otherYear = await h.patch(`/properties/${p}/collecting-entities/${first.body.id}`, admin(), {
       version: 1,
       effectiveFrom: '2024-03-31',
     });
-    expect(otherYear.status).toBe(409);
+    expect(otherYear.status, JSON.stringify(otherYear.body)).toBe(200);
     const future = await h.patch(`/properties/${p}/collecting-entities/${first.body.id}`, admin(), {
-      version: 1,
+      version: 2,
       effectiveFrom: localDay('Asia/Kolkata', 1),
     });
     expect(future.status).toBe(400);
     const outOfRange = await h.patch(`/properties/${p}/collecting-entities/${first.body.id}`, admin(), {
-      version: 1,
+      version: 2,
       effectiveFrom: '1999-04-01',
     });
     expect([400, 409], `date before the supported years: ${outOfRange.status}`).toContain(outOfRange.status);
@@ -586,7 +604,8 @@ describe('ADM-04 / OQ-68 lock after first use', () => {
       (await series(p)).find((s) => s.series === 'opening')!,
     ];
     const n = await useNumber(p, inv.id);
-    expect(n).toMatchObject({ sequence: 1, prefix: 'LK1', financialYear: 2024 });
+    // M1: the series is for the financial year of today, whatever the start date.
+    expect(n).toMatchObject({ sequence: 1, prefix: 'LK1', financialYear: Number(financialYearOf(localDay('Asia/Kolkata', 0) as LocalDate, 4).start.slice(0, 4)) });
 
     const after = (await series(p)).find((s) => s.id === inv.id)!;
     expect(after).toMatchObject({ used: true, nextNumber: 2 });
@@ -681,10 +700,14 @@ describe('BR-MNY-05 / ADM-04 the financial year follows the start month', () => 
     ]);
   });
 
-  it('BR-MNY-05: with the default April start the label is the start and end years (2024-25)', async () => {
+  it('BR-MNY-05: with the default April start the label is the start and end years', async () => {
     const p = await prop('Fy3');
     await post(p, body({ effectiveFrom: '2024-04-01' }));
-    expect((await series(p)).map((s) => s.financialYearLabel)).toEqual(['2024-25', '2024-25']);
+    // M1: the series are for the financial year of today (April start), labelled start-end.
+    expect((await series(p)).map((s) => s.financialYearLabel)).toEqual([
+      financialYearOf(localDay('Asia/Kolkata', 0) as LocalDate, 4).label,
+      financialYearOf(localDay('Asia/Kolkata', 0) as LocalDate, 4).label,
+    ]);
   });
 
   it('OQ-68: a first entity back-dated to an earlier year still leaves a series for the current financial year whose prefix and number can be set before its first use', async () => {

@@ -180,8 +180,8 @@ async function seedReceivables(t: World['alpha']) {
     bank: {
       accountHolderName: `${t.name} Trust`,
       accountNumber: '123456789012',
-      ifsc: 'HDFC0001234',
-      bankName: 'HDFC Bank',
+      ifsc: 'TEST0001234',
+      bankName: 'Synthetic Test Bank',
     },
   };
   const created = await h.req('post', `/properties/${t.p1}/collecting-entities`, {

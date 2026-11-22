@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { auditRows, buildWorld, createProperty, createStaff, type TenantWorld, type World } from './support/world';
+import { type TenantWorld, type World, auditRows, buildWorld, createProperty, createStaff, withReplacedEntity } from './support/world';
 
 /**
  * Independent contract-tester suite, I4 slice 1 over HTTP (RWA-01, BIL-04, ADM-04, OQ-67, OQ-73, BR-ACC-01, NFR-08,
@@ -39,11 +39,19 @@ const entityBody = (over: Record<string, unknown> = {}) => ({
   effectiveFrom: '2025-01-15',
   ...over,
 });
-const post = (token: string | null, propertyId: string, body: unknown = entityBody(), idem: string | null = key()) =>
+/** Setup for the owner's tenant administrator names the in-force entity a change replaces (OQ-86); other callers and replays send the body as given. */
+const post = async (token: string | null, propertyId: string, body: unknown = entityBody(), idem: string | null = key()) =>
+  h.req('post', `/properties/${propertyId}/collecting-entities`, {
+    token,
+    body: token === a.admin.accessToken ? await withReplacedEntity(h, propertyId, token, body) : body,
+    headers: idem ? { 'Idempotency-Key': idem } : {},
+  });
+/** A repeated request exactly as sent the first time (a replay is compared with the stored request, unchanged). */
+const rawReplay = (token: string | null, propertyId: string, body: unknown, idem: string) =>
   h.req('post', `/properties/${propertyId}/collecting-entities`, {
     token,
     body,
-    headers: idem ? { 'Idempotency-Key': idem } : {},
+    headers: { 'Idempotency-Key': idem },
   });
 const newProperty = (tag = 'Qa') =>
   createProperty(h, a.admin.accessToken, `${tag} ${Math.random().toString(36).slice(2, 8)}`);
@@ -496,7 +504,7 @@ describe('RWA-01 / ADM-04 validation tables (400 VALIDATION_FAILED, nothing writ
     ['16 character taxRegistration', { taxRegistration: '29ABCDE1234F1Z55' }],
     ['taxRegistration of the wrong shape', { taxRegistration: 'ABCDEFGHIJKLMNO' }],
     ['missing bank', { bank: undefined }],
-    ['bank as a string', { bank: 'HDFC' }],
+    ['bank as a string', { bank: 'SYNTHETIC' }],
     ['five digit account number', { bank: { ...bank, accountNumber: '12345' } }],
     ['nineteen digit account number', { bank: { ...bank, accountNumber: '1'.repeat(19) } }],
     ['lettered account number', { bank: { ...bank, accountNumber: '9182736A5012' } }],
@@ -683,7 +691,7 @@ describe('ADR-0007 idempotency of the entity create', () => {
     const body = entityBody();
     const idem = key();
     const first = await post(a.admin.accessToken, p, body, idem);
-    const second = await post(a.admin.accessToken, p, body, idem);
+    const second = await rawReplay(a.admin.accessToken, p, body, idem);
     expect(first.status).toBe(201);
     expect(second.status).toBe(201);
     expect(second.body).toEqual(first.body);
@@ -698,7 +706,7 @@ describe('ADR-0007 idempotency of the entity create', () => {
     const body = entityBody();
     const reordered = Object.fromEntries(Object.entries(body).reverse());
     const first = await post(a.admin.accessToken, p, body, idem);
-    const second = await post(
+    const second = await rawReplay(
       a.admin.accessToken,
       p,
       { ...reordered, bank: Object.fromEntries(Object.entries(bank).reverse()) },
