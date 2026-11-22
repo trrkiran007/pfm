@@ -13,6 +13,15 @@ describe('I4 configuration for receivables', () => {
     expect(loadEnv({ ...BASE, RECEIVABLES_KEK: 'AAAA' }).RECEIVABLES_KEK).toBe('AAAA');
   });
 
+  it.each(['staging', 'production'])(
+    'RWA-01 / OQ-85: %s refuses to start without RECEIVABLES_KEK (the bank key comes from the vault), naming only the variable',
+    (env) => {
+      const bad = () => loadEnv({ ...BASE, NODE_ENV: env });
+      expect(bad).toThrow(/RECEIVABLES_KEK/);
+      expect(() => loadEnv({ ...BASE, NODE_ENV: env, RECEIVABLES_KEK: 'AAAA' })).not.toThrow();
+    },
+  );
+
   it('OQ-12 / ADR-0006: the outbox relay drains the receivables schema by default', () => {
     expect(loadEnv({ ...BASE }).OUTBOX_SCHEMAS).toContain('receivables');
   });
