@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { address, buildWorld, createStaff, type TenantWorld, type World } from './support/world';
+import { address, buildWorld, createStaff, freshToken, type TenantWorld, type World } from './support/world';
 
 /**
  * Independent contract-tester suite for the owner rulings OQ-83, OQ-84, OQ-85 and OQ-86 (accepted after the slice was
@@ -27,7 +27,20 @@ const bank = {
 };
 let keys = 0;
 const key = () => `qa-ruling-key-${Date.now().toString(36)}-${++keys}-${Math.random().toString(36).slice(2, 10)}`;
-const admin = () => a.admin.accessToken;
+/** The token in use: on a moved clock the administrator signs in again (access tokens last 15 minutes). */
+let clockToken: string | null = null;
+const admin = () => clockToken ?? a.admin.accessToken;
+/** Runs `fn` with the server clock at a fixed instant given as IST wall-clock time. */
+async function onClock(istIso: string, fn: () => Promise<void>): Promise<void> {
+  h.clock.advanceMs(Date.parse(`${istIso}+05:30`) - h.clock.now().getTime());
+  try {
+    clockToken = await freshToken(h, a.admin);
+    await fn();
+  } finally {
+    clockToken = null;
+    h.clock.reset();
+  }
+}
 const prop = async () => {
   const r = await h.post('/properties', admin(), {
     templateCode: 'RESIDENTIAL_COMMUNITY',
@@ -134,25 +147,32 @@ describe('OQ-86 a change names the entity it replaces', () => {
 
 describe("OQ-84 opening the next financial year's series", () => {
   it('OQ-84: POST /number-series exists for the tenant administrator and the accountant, needs an Idempotency-Key, and is refused to a property manager', async () => {
-    const p = await prop();
-    const e = await post(p, { effectiveFrom: '2025-04-01', taxRegistration: '24RULEF0001A1Z5' });
-    expect(e.status).toBe(201);
-    const pm = await createStaff(h, admin(), 'PROPERTY_MANAGER', [p]);
-    const acc = await createStaff(h, admin(), 'ACCOUNTANT', [p]);
-    const body = { collectingEntityId: e.body.id, series: 'invoice', financialYear: 2026 };
-    const call = (token: string, idem: string | null) =>
-      h.req('post', `/properties/${p}/number-series`, {
-        token,
-        body,
-        headers: idem ? { 'Idempotency-Key': idem } : {},
-      });
-    expect((await call(admin(), null)).status).toBe(400);
-    expect((await call(pm.accessToken, key())).status).toBe(403);
-    const ok = await call(acc.accessToken, key());
-    expect(ok.status, JSON.stringify(ok.body)).toBe(201);
-    expect(ok.body).toMatchObject({ financialYear: 2026, nextNumber: 1, used: false });
-    const rows = await series(p);
-    expect(rows.some((s) => s.financialYear === 2026 && s.series === 'invoice')).toBe(true);
+    await onClock('2027-02-15T12:00:00', async () => {
+      const p = await prop();
+      const e = await post(p, { effectiveFrom: '2025-04-01', taxRegistration: '24RULEF0001A1Z5' });
+      expect(e.status).toBe(201);
+      const pm = await createStaff(h, admin(), 'PROPERTY_MANAGER', [p]);
+      const acc = await createStaff(h, admin(), 'ACCOUNTANT', [p]);
+      // 15 February 2027 is in the financial year 2026 (April start): the year after it is 2027.
+      const body = { collectingEntityId: e.body.id, series: 'invoice', financialYear: 2027 };
+      const call = (token: string, idem: string | null, sent: Record<string, unknown> = body) =>
+        h.req('post', `/properties/${p}/number-series`, {
+          token,
+          body: sent,
+          headers: idem ? { 'Idempotency-Key': idem } : {},
+        });
+      expect((await call(admin(), null)).status).toBe(400);
+      expect((await call(pm.accessToken, key())).status).toBe(403);
+      const ok = await call(acc.accessToken, key());
+      expect(ok.status, JSON.stringify(ok.body)).toBe(201);
+      expect(ok.body).toMatchObject({ financialYear: 2027, nextNumber: 1, used: false });
+      const rows = await series(p);
+      expect(rows.some((s) => s.financialYear === 2027 && s.series === 'invoice')).toBe(true);
+      // The current year was created with the entity, so opening it again is a conflict.
+      const current = await call(acc.accessToken, key(), { ...body, financialYear: 2026 });
+      expect(current.status, JSON.stringify(current.body)).toBe(409);
+      expect(current.body.error.code).toBe('CONFLICT');
+    });
   });
 });
 
