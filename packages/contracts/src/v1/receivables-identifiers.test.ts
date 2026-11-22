@@ -24,7 +24,8 @@ describe('ADR-0008 numbers are never identifiers (contract)', () => {
     (_id, route: RouteDef) => {
       const names = [...fieldsOf(route.params), ...fieldsOf(route.query), ...fieldsOf(route.body)];
       expect(names.filter((n) => DOCUMENT_NUMBER_NAME.test(n))).toEqual([]);
-      expect(route.path).not.toMatch(/number|invoiceNo|receiptNo/i);
+      // A path segment named for a document number (not a resource such as `number-series`, which is a counter set).
+      expect(route.path.split('/').filter((seg) => /^(number|invoiceNumber|receiptNumber|invoiceNo|receiptNo)$/i.test(seg))).toEqual([]);
     },
   );
 

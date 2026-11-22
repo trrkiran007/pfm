@@ -34,10 +34,13 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
     // I3 slice 3 marks POST /properties/{propertyId}/bookings. Slice 4 marks the cancellation (it records a refund)
     // and the maintenance closure (it creates a blackout and cancels bookings). Every other route stays unmarked.
     const marked = V1_ROUTES.filter((route) => idempotencyHeaderOf(route) !== undefined);
+    // I4 slice 1 (approved plan, RWA-01): creating a collecting entity schedules a change of the account that receives
+    // money, so a repeated request must not schedule a second change. It is the only I4 addition to this list.
     expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual([
       'POST /properties/{propertyId}/bookings',
       'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
       'POST /properties/{propertyId}/amenities/{amenityId}/closures',
+      'POST /properties/{propertyId}/collecting-entities',
     ]);
   });
 });

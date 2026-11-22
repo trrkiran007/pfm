@@ -52,4 +52,19 @@ describe('C1 receivables error codes are documented per operation', () => {
       expect(op.responses?.[String(route.status ?? 200)]?.content?.['application/json']?.example, route.operationId).toBeDefined();
     }
   });
+
+  it('C2: every example is checked against the schemas of its own operation', () => {
+    for (const route of RCV_OPERATIONS) {
+      const response = route.examples?.response;
+      if (response !== undefined) {
+        const parsed = route.response.safeParse(response);
+        expect(parsed.success, `${route.operationId} response example: ${parsed.success ? '' : parsed.error.message}`).toBe(true);
+      }
+      const request = route.examples?.request;
+      if (request !== undefined && route.body) {
+        const parsed = route.body.safeParse(request);
+        expect(parsed.success, `${route.operationId} request example: ${parsed.success ? '' : parsed.error.message}`).toBe(true);
+      }
+    }
+  });
 });

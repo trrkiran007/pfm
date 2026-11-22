@@ -14,6 +14,8 @@ import * as BD from './bookings-docs';
 import * as G from './registry';
 import * as R from './resources';
 import * as RS from './residency';
+import * as RC from './receivables';
+import * as RD from './receivables-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -94,6 +96,11 @@ const propertyId = z.object({ propertyId: UuidV7Schema });
 /** Bookings routes: authenticated, tagged `bookings`. */
 function BKG(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): RouteDef {
   return { auth: true, tag: 'bookings', ...d };
+}
+
+/** Receivables routes (I4 slice 1: collecting entity, billing settings, number series): authenticated, tagged `billing`. */
+function RCV(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): RouteDef {
+  return { auth: true, tag: 'billing', ...d };
 }
 
 /** Residency routes (members, occupancy, consumer self-service): authenticated, tagged `residency`. */
@@ -1762,7 +1769,131 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: B.BookingSettingsView,
     errors: [400, 403, 404, 409],
   }),
+  // ---- Receivables, slice 1: collecting entity (RWA-01, OQ-67, OQ-73), billing settings (BIL-04), number series (ADM-04) ----
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/collecting-entities',
+    operationId: 'listCollectingEntities',
+    codes: RD.codes.listCollectingEntities,
+    examples: RD.examples.listCollectingEntities,
+    summary: 'List the collecting entities of a property with status and masked bank details',
+    requirements: ['RWA-01', 'OQ-73'],
+    params: RC.ReceivablesParams,
+    response: RC.CollectingEntityList,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/collecting-entities',
+    operationId: 'createCollectingEntity',
+    codes: RD.codes.createCollectingEntity,
+    examples: RD.examples.createCollectingEntity,
+    summary: 'Create the first collecting entity, or schedule a change for the next property-local day',
+    description:
+      'RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances or unfinished runs (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). Idempotent (ADR-0007).',
+    requirements: ['RWA-01', 'OQ-67', 'OQ-73', 'ADM-04', 'OQ-69'],
+    params: RC.ReceivablesParams,
+    body: RC.CreateCollectingEntityBody,
+    response: RC.CollectingEntityView,
+    status: 201,
+    errors: [400, 403, 404, 409],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/collecting-entities/{entityId}',
+    operationId: 'getCollectingEntity',
+    codes: RD.codes.getCollectingEntity,
+    examples: RD.examples.getCollectingEntity,
+    summary: 'Read one collecting entity (masked bank details)',
+    requirements: ['RWA-01'],
+    params: RC.CollectingEntityItemParams,
+    response: RC.CollectingEntityView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/collecting-entities/{entityId}',
+    operationId: 'updateCollectingEntity',
+    codes: RD.codes.updateCollectingEntity,
+    examples: RD.examples.updateCollectingEntity,
+    summary: 'Edit a collecting entity while it is unused (optimistic version)',
+    description: 'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued. The bank details are re-sealed and never returned in clear.',
+    requirements: ['RWA-01', 'OQ-73'],
+    params: RC.CollectingEntityItemParams,
+    body: RC.PatchCollectingEntityBody,
+    response: RC.CollectingEntityView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/collecting-entities/{entityId}/cancel-change',
+    operationId: 'cancelCollectingEntityChange',
+    codes: RD.codes.cancelCollectingEntityChange,
+    examples: RD.examples.cancelCollectingEntityChange,
+    summary: 'Cancel a scheduled collecting entity change before its date',
+    requirements: ['OQ-67', 'OQ-73'],
+    params: RC.CollectingEntityItemParams,
+    body: RC.VersionOnlyBody,
+    response: RC.CollectingEntityView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/billing-settings',
+    operationId: 'getBillingSettings',
+    codes: RD.codes.getBillingSettings,
+    examples: RD.examples.getBillingSettings,
+    summary: 'Read the billing settings of a property (BRD defaults until changed)',
+    requirements: ['BIL-04', 'ADM-04'],
+    params: RC.ReceivablesParams,
+    response: RC.BillingSettingsView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/billing-settings',
+    operationId: 'updateBillingSettings',
+    codes: RD.codes.updateBillingSettings,
+    examples: RD.examples.updateBillingSettings,
+    summary: 'Change the billing settings of a property (optimistic version)',
+    description: 'BIL-04 / OQ-63 / OQ-68. Tenant administrator and accountant. The financial year start month locks once any number has been issued.',
+    requirements: ['BIL-04', 'ADM-04', 'OQ-68', 'OQ-73'],
+    params: RC.ReceivablesParams,
+    body: RC.PatchBillingSettingsBody,
+    response: RC.BillingSettingsView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/number-series',
+    operationId: 'listNumberSeries',
+    codes: RD.codes.listNumberSeries,
+    examples: RD.examples.listNumberSeries,
+    summary: 'List the number series of a property (prefix, next number, financial year)',
+    requirements: ['ADM-04', 'OQ-01'],
+    params: RC.ReceivablesParams,
+    response: RC.NumberSeriesList,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/number-series/{seriesId}',
+    operationId: 'updateNumberSeries',
+    codes: RD.codes.updateNumberSeries,
+    examples: RD.examples.updateNumberSeries,
+    summary: 'Change the prefix or next number of a series before its first use (optimistic version)',
+    description: 'ADM-04 / OQ-68 / OQ-69. Tenant administrator and accountant. Locked with NUMBER_SERIES_IN_USE after the first number is issued. Numbers are display data; the series is addressed by its id only (ADR-0008).',
+    requirements: ['ADM-04', 'OQ-68', 'OQ-69', 'OQ-73'],
+    params: RC.NumberSeriesItemParams,
+    body: RC.PatchNumberSeriesBody,
+    response: RC.NumberSeriesView,
+    errors: [400, 403, 404, 409],
+  }),
 ];
+
+/** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */
+export const RCV_OPERATIONS: readonly RouteDef[] = V1_ROUTES.filter((r) => r.tag === 'billing');
 
 /** The I3 bookings and amenity operations (tag `bookings`, and the consumer's `/me/bookings`): the C1 and C2 scope. */
 export const I3_OPERATIONS: readonly RouteDef[] = V1_ROUTES.filter(
