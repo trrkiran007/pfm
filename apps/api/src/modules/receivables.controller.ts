@@ -1,21 +1,31 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   CollectingEntityItemParams,
   CreateCollectingEntityBody,
+  CreateNumberSeriesBody,
+  ListParamsSchema,
   NumberSeriesItemParams,
   PatchBillingSettingsBody,
   PatchCollectingEntityBody,
   PatchNumberSeriesBody,
+  ReadParamsSchema,
   ReceivablesParams,
   VersionOnlyBody,
 } from '@propsquare/contracts';
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { CurrentActor, Meta } from '../http/decorators';
+import { paginate } from '../http/cursor';
 import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
 import { parse, unwrap } from '../http/result';
+import { pageInfo, parseList, shape } from '../http/shape';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
 import { SERVICES, type AppServices } from '../composition/tokens';
+
+/** API-08 projection of a typed view: the shape helper takes plain records. */
+function project<T extends object>(value: T, fields: Set<string>): Partial<T> {
+  return shape(value as unknown as Record<string, unknown>, fields) as Partial<T>;
+}
 
 /**
  * I4 slice 1 receivables: collecting entity (RWA-01, OQ-67, OQ-73), billing settings (BIL-04, ADM-04) and number series
@@ -26,14 +36,19 @@ import { SERVICES, type AppServices } from '../composition/tokens';
 export class ReceivablesController {
   constructor(@Inject(SERVICES) private readonly s: AppServices) {}
 
-  /** RWA-01: the collecting entities of the property, with status and masked bank details. */
+  /** RWA-01 / API-08: the collecting entities of the property, with status and masked bank details, one cursor page. */
   @Get(':propertyId/collecting-entities')
   async listEntities(
     @CurrentActor() actor: Actor,
     @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Query() query: unknown,
     @Meta() meta: RequestMeta,
   ) {
-    return { items: unwrap(await this.s.receivables.entities.list(actor, id, meta)) };
+    const q = parse(ListParamsSchema, query);
+    const all = unwrap(await this.s.receivables.entities.list(actor, id, meta));
+    const page = paginate(all, q.limit, q.cursor);
+    const fields = parseList(q.fields);
+    return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
   }
 
   /** RWA-01 / OQ-67: the first entity, or a change for the next local day. Idempotency-Key required (ADR-0007). */
@@ -58,6 +73,8 @@ export class ReceivablesController {
           effectiveFrom: b.effectiveFrom as LocalDate | undefined,
           invoicePrefix: b.invoicePrefix,
           openingPrefix: b.openingPrefix,
+          replacesEntityId: b.replacesEntityId,
+          replacesVersion: b.replacesVersion,
           idempotency: { key: idem.key, requestHash: idem.requestHash },
         },
         meta,
@@ -67,9 +84,16 @@ export class ReceivablesController {
   }
 
   @Get(':propertyId/collecting-entities/:entityId')
-  async getEntity(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
+  async getEntity(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(CollectingEntityItemParams, params);
-    return unwrap(await this.s.receivables.entities.get(actor, p.propertyId, p.entityId, meta));
+    const q = parse(ReadParamsSchema, query);
+    const entity = unwrap(await this.s.receivables.entities.get(actor, p.propertyId, p.entityId, meta));
+    return project(entity, parseList(q.fields));
   }
 
   /** RWA-01: edit while unused. Optimistic version in the body. */
@@ -115,9 +139,16 @@ export class ReceivablesController {
 
   /** BIL-04: the billing settings of the property (BRD defaults until changed). */
   @Get(':propertyId/billing-settings')
-  async getSettings(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
+  async getSettings(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(ReceivablesParams, params);
-    return unwrap(await this.s.receivables.settings.get(actor, p.propertyId, meta));
+    const q = parse(ReadParamsSchema, query);
+    const settings = unwrap(await this.s.receivables.settings.get(actor, p.propertyId, meta));
+    return project(settings, parseList(q.fields));
   }
 
   /** BIL-04 / ADM-04 / OQ-68: change the settings the patch names. */
@@ -133,11 +164,43 @@ export class ReceivablesController {
     return unwrap(await this.s.receivables.settings.update(actor, p.propertyId, patch, version, meta));
   }
 
-  /** ADM-04: the number series of the property. */
+  /** ADM-04 / API-08: the number series of the property, one cursor page. */
   @Get(':propertyId/number-series')
-  async listSeries(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
+  async listSeries(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(ReceivablesParams, params);
-    return { items: unwrap(await this.s.receivables.series.list(actor, p.propertyId, meta)) };
+    const q = parse(ListParamsSchema, query);
+    const all = unwrap(await this.s.receivables.series.list(actor, p.propertyId, meta));
+    const page = paginate(all, q.limit, q.cursor);
+    const fields = parseList(q.fields);
+    return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  /** OQ-84: open the next financial year's series. Idempotency-Key required (ADR-0007). */
+  @Post(':propertyId/number-series')
+  @Idempotent()
+  async openSeries(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const b = parse(CreateNumberSeriesBody, body);
+    const r = unwrap(
+      await this.s.receivables.series.open(
+        actor,
+        id,
+        { collectingEntityId: b.collectingEntityId, series: b.series, financialYear: b.financialYear },
+        { key: idem.key, requestHash: idem.requestHash },
+        meta,
+      ),
+    );
+    return r.body;
   }
 
   /** ADM-04 / OQ-68 / OQ-69: the prefix or next number, until the series first issues a number. */
