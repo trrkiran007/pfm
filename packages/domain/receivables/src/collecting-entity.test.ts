@@ -10,6 +10,7 @@ import {
   planChange,
   planFirstEntity,
   validateBankDetails,
+  validateLegalName,
   validateTaxRegistration,
   type CollectingEntityFacts,
 } from './collecting-entity';
@@ -205,5 +206,27 @@ describe('ADM-04 / RWA-01 an entity is editable only while unused', () => {
   it('RWA-01: the first entity may move its effective date, not into the future', () => {
     const r = editableFields(fact('e1', '2026-04-01'), { isFirst: true });
     expect(r.ok && r.value.effectiveFrom).toBe(true);
+  });
+});
+
+describe('RWA-01 text is free of NUL characters and years are supported (400, never a database error)', () => {
+  it('RWA-01: a legal name with a NUL character is refused by the domain', () => {
+    expect(validateLegalName('Rules\u0000Trust').ok).toBe(false);
+  });
+
+  it('RWA-01: a bank field with a NUL character is refused by the domain', () => {
+    expect(
+      validateBankDetails({
+        accountHolderName: 'Holder',
+        accountNumber: '100200300400',
+        ifsc: 'TEST0000001',
+        bankName: 'Synthetic\u0000Bank',
+      }).ok,
+    ).toBe(false);
+  });
+
+  it('RWA-01: an effective date before the supported years (2000) is refused by the domain', () => {
+    const r = planFirstEntity({ today: parseLocalDate('2026-11-22'), requested: parseLocalDate('1999-04-01') });
+    expect(r.ok).toBe(false);
   });
 });

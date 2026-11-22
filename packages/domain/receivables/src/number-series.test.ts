@@ -4,7 +4,10 @@ import {
   allocateSequence,
   changeSeries,
   financialYearCode,
+  financialYearLabel,
+  firstFreeDefaultPrefix,
   formatNumber,
+  initialSeriesYear,
   normalizePrefix,
   seriesStartYear,
   validateNextNumber,
@@ -108,5 +111,52 @@ describe('ADM-04 / OQ-68 series settings are locked after first use', () => {
     expect(validateNextNumber(0).ok).toBe(false);
     expect(validateNextNumber(1.5).ok).toBe(false);
     expect(validateNextNumber(1_000_001).ok).toBe(false);
+  });
+});
+
+describe('OQ-83 default prefixes: the first free of the pattern', () => {
+  it('OQ-83: with nothing taken the invoice default is INV and the opening default is OPN', () => {
+    expect(firstFreeDefaultPrefix('invoice', new Set())).toBe('INV');
+    expect(firstFreeDefaultPrefix('opening', new Set())).toBe('OPN');
+  });
+
+  it('OQ-83: the invoice pattern runs INV, INV2 to INV9, then IN10 to IN99; the opening pattern runs OPN, OPN2 to OPN9, then OP10 to OP99', () => {
+    const invoice = ['INV', ...Array.from({ length: 8 }, (_, i) => `INV${i + 2}`)];
+    expect(firstFreeDefaultPrefix('invoice', new Set(invoice))).toBe('IN10');
+    expect(firstFreeDefaultPrefix('invoice', new Set(['INV']))).toBe('INV2');
+    const opening = ['OPN', ...Array.from({ length: 8 }, (_, i) => `OPN${i + 2}`)];
+    expect(firstFreeDefaultPrefix('opening', new Set(opening))).toBe('OP10');
+  });
+
+  it('OQ-83: a taken prefix is skipped whatever its series kind, and the pattern ends with no default left', () => {
+    const everyInvoiceDefault = new Set<string>([
+      'INV',
+      ...Array.from({ length: 8 }, (_, i) => `INV${i + 2}`),
+      ...Array.from({ length: 90 }, (_, i) => `IN${i + 10}`),
+    ]);
+    expect(firstFreeDefaultPrefix('invoice', everyInvoiceDefault)).toBeNull();
+    expect(firstFreeDefaultPrefix('opening', new Set(['OPN']))).toBe('OPN2');
+  });
+});
+
+describe('OQ-82 financial year code and label honour the start month', () => {
+  it('OQ-82: a January start labels the year with its one calendar year; April labels start-end', () => {
+    expect(financialYearLabel(2025, 1)).toBe('2025');
+    expect(financialYearLabel(2024, 4)).toBe('2024-25');
+    expect(financialYearLabel(2099, 4)).toBe('2099-00');
+  });
+});
+
+describe('OQ-66 / BR-MNY-05 the initial series is for the year of the later of the start date and today', () => {
+  it('OQ-66: a back-dated first entity takes the financial year of today, not of its start date', () => {
+    expect(
+      initialSeriesYear({ effectiveFrom: '2024-04-01', today: '2026-11-22', financialYearStartMonth: 4 }),
+    ).toBe(2026);
+  });
+
+  it('OQ-66: a start date after today takes the year of the start date', () => {
+    expect(
+      initialSeriesYear({ effectiveFrom: '2027-01-15', today: '2026-11-22', financialYearStartMonth: 1 }),
+    ).toBe(2027);
   });
 });
