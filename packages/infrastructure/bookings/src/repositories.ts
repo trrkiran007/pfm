@@ -1,0 +1,459 @@
+import type {
+  AmenityRepository,
+  BlackoutRepository,
+  BookingRepository,
+  PolicyRepository,
+  PriceRepository,
+  ScheduleRepository,
+  SettingsRepository,
+} from '@propsquare/application-bookings';
+import type { ActiveBooking } from '@propsquare/domain-bookings';
+import type { Page, PageRequest } from '@propsquare/application-kernel';
+import {
+  type Amenity,
+  type AmenityStatus,
+  type Blackout,
+  type BookingLimits,
+  type BookingMode,
+  type CancellationTier,
+  type ApprovalMode,
+  type Eligibility,
+  type PriceTable,
+  type WeeklyWindow,
+  type Weekday,
+} from '@propsquare/domain-bookings';
+import type { IdGenerator } from '@propsquare/shared-kernel';
+import { and, asc, eq, gt, inArray, isNull, sql, type SQL } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import * as s from './schema';
+
+type Db = NodePgDatabase;
+
+const CLAMP = (n: number) => Math.min(Math.max(Math.trunc(n) || 50, 1), 200);
+const encodeCursor = (name: string, id: string) => Buffer.from(JSON.stringify([name, id])).toString('base64url');
+const decodeCursor = (c: string | undefined): [string, string] | null => {
+  if (!c) return null;
+  try {
+    const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as unknown;
+    return Array.isArray(v) && typeof v[0] === 'string' && typeof v[1] === 'string' ? [v[0], v[1]] : null;
+  } catch {
+    return null;
+  }
+};
+
+const toAmenity = (r: typeof s.amenity.$inferSelect): Amenity => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  propertyId: r.propertyId,
+  name: r.name,
+  category: r.category,
+  description: r.description,
+  locationText: r.locationText,
+  capacity: r.capacity,
+  rulesText: r.rulesText,
+  status: r.status as AmenityStatus,
+  mode: r.mode as BookingMode,
+  approvalMode: r.approvalMode as ApprovalMode,
+  slotMinutes: r.slotMinutes,
+  bufferMinutes: r.bufferMinutes,
+  structureNodeId: r.structureNodeId,
+  photos: [...r.photos],
+  eligibility: r.eligibility as unknown as Eligibility,
+  limits: r.limits as unknown as BookingLimits,
+  version: r.version,
+});
+
+export class DrizzleAmenityRepository implements AmenityRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<Amenity | null> {
+    const q = this.db
+      .select()
+      .from(s.amenity)
+      .where(and(eq(s.amenity.id, id), eq(s.amenity.propertyId, this.propertyId), isNull(s.amenity.deletedAt)));
+    const [r] = opts.forUpdate ? await q.for('update') : await q;
+    return r ? toAmenity(r) : null;
+  }
+
+  async list(filter: { statuses?: readonly AmenityStatus[] }, page: PageRequest): Promise<Page<Amenity>> {
+    const limit = CLAMP(page.limit);
+    const conds: SQL[] = [eq(s.amenity.propertyId, this.propertyId), isNull(s.amenity.deletedAt)];
+    if (filter.statuses) conds.push(inArray(s.amenity.status, [...filter.statuses]));
+    const cursor = decodeCursor(page.cursor);
+    if (cursor) conds.push(sql`(${s.amenity.name}, ${s.amenity.id}) > (${cursor[0]}, ${cursor[1]})`);
+    const rows = await this.db
+      .select()
+      .from(s.amenity)
+      .where(and(...conds))
+      .orderBy(asc(s.amenity.name), asc(s.amenity.id))
+      .limit(limit + 1);
+    const items = rows.slice(0, limit).map(toAmenity);
+    const last = items[items.length - 1];
+    return { items, nextCursor: rows.length > limit && last ? encodeCursor(last.name, last.id) : null };
+  }
+
+  async all(): Promise<Amenity[]> {
+    const rows = await this.db
+      .select()
+      .from(s.amenity)
+      .where(and(eq(s.amenity.propertyId, this.propertyId), isNull(s.amenity.deletedAt)))
+      .orderBy(asc(s.amenity.name), asc(s.amenity.id));
+    return rows.map(toAmenity);
+  }
+
+  async insert(a: Amenity): Promise<void> {
+    await this.db.insert(s.amenity).values({
+      id: a.id,
+      tenantId: this.tenantId,
+      propertyId: this.propertyId,
+      name: a.name,
+      category: a.category,
+      description: a.description,
+      locationText: a.locationText,
+      capacity: a.capacity,
+      rulesText: a.rulesText,
+      status: a.status,
+      mode: a.mode,
+      approvalMode: a.approvalMode,
+      slotMinutes: a.slotMinutes,
+      bufferMinutes: a.bufferMinutes,
+      structureNodeId: a.structureNodeId,
+      photos: [...a.photos],
+      eligibility: { ...a.eligibility, occupancyTypes: [...a.eligibility.occupancyTypes], reservedPlanCodes: [...a.eligibility.reservedPlanCodes] },
+      limits: { ...a.limits },
+      version: a.version,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+    });
+  }
+
+  async update(a: Amenity, expectedVersion: number): Promise<boolean> {
+    const rows = await this.db
+      .update(s.amenity)
+      .set({
+        name: a.name,
+        category: a.category,
+        description: a.description,
+        locationText: a.locationText,
+        capacity: a.capacity,
+        rulesText: a.rulesText,
+        status: a.status,
+        mode: a.mode,
+        approvalMode: a.approvalMode,
+        slotMinutes: a.slotMinutes,
+        bufferMinutes: a.bufferMinutes,
+        structureNodeId: a.structureNodeId,
+        photos: [...a.photos],
+        eligibility: { ...a.eligibility, occupancyTypes: [...a.eligibility.occupancyTypes], reservedPlanCodes: [...a.eligibility.reservedPlanCodes] },
+        limits: { ...a.limits },
+        version: a.version,
+        updatedAt: sql`now()`,
+        updatedBy: this.actorUserId,
+      })
+      .where(and(eq(s.amenity.id, a.id), eq(s.amenity.propertyId, this.propertyId), eq(s.amenity.version, expectedVersion)))
+      .returning({ id: s.amenity.id });
+    return rows.length === 1;
+  }
+}
+
+export class DrizzleScheduleRepository implements ScheduleRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async list(amenityId: string): Promise<WeeklyWindow[]> {
+    const rows = await this.db
+      .select()
+      .from(s.amenitySchedule)
+      .where(and(eq(s.amenitySchedule.amenityId, amenityId), eq(s.amenitySchedule.propertyId, this.propertyId)))
+      .orderBy(asc(s.amenitySchedule.weekday), asc(s.amenitySchedule.openMinute));
+    return rows.map((r) => ({ weekday: r.weekday as Weekday, openMinute: r.openMinute, closeMinute: r.closeMinute }));
+  }
+
+  async replace(amenityId: string, windows: readonly WeeklyWindow[]): Promise<void> {
+    await this.db
+      .delete(s.amenitySchedule)
+      .where(and(eq(s.amenitySchedule.amenityId, amenityId), eq(s.amenitySchedule.propertyId, this.propertyId)));
+    if (windows.length === 0) return;
+    await this.db.insert(s.amenitySchedule).values(
+      windows.map((w) => ({
+        id: this.ids.next(),
+        tenantId: this.tenantId,
+        propertyId: this.propertyId,
+        amenityId,
+        weekday: w.weekday,
+        openMinute: w.openMinute,
+        closeMinute: w.closeMinute,
+        createdBy: this.actorUserId,
+      })),
+    );
+  }
+}
+
+export class DrizzleBlackoutRepository implements BlackoutRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  private select() {
+    return this.db.select({
+      id: s.amenityBlackout.id,
+      amenityId: s.amenityBlackout.amenityId,
+      reason: s.amenityBlackout.reason,
+      closure: s.amenityBlackout.closure,
+      startsAt: sql<Date>`lower(${s.amenityBlackout.period})`,
+      endsAt: sql<Date>`upper(${s.amenityBlackout.period})`,
+    });
+  }
+
+  async list(amenityId: string): Promise<Blackout[]> {
+    const rows = await this.select()
+      .from(s.amenityBlackout)
+      .where(and(eq(s.amenityBlackout.amenityId, amenityId), eq(s.amenityBlackout.propertyId, this.propertyId)))
+      .orderBy(asc(sql`lower(${s.amenityBlackout.period})`), asc(s.amenityBlackout.id));
+    return rows.map(toBlackout);
+  }
+
+  async get(id: string): Promise<(Blackout & { readonly amenityId: string }) | null> {
+    const [r] = await this.select()
+      .from(s.amenityBlackout)
+      .where(and(eq(s.amenityBlackout.id, id), eq(s.amenityBlackout.propertyId, this.propertyId)));
+    return r ? { ...toBlackout(r), amenityId: r.amenityId } : null;
+  }
+
+  async insert(amenityId: string, b: Blackout): Promise<void> {
+    await this.db.insert(s.amenityBlackout).values({
+      id: b.id,
+      tenantId: this.tenantId,
+      propertyId: this.propertyId,
+      amenityId,
+      period: sql`tstzrange(${b.startsAt}, ${b.endsAt}, '[)')`,
+      reason: b.reason,
+      closure: b.closure,
+      version: 1,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+    });
+  }
+
+  async delete(id: string): Promise<void> {
+    await this.db
+      .delete(s.amenityBlackout)
+      .where(and(eq(s.amenityBlackout.id, id), eq(s.amenityBlackout.propertyId, this.propertyId)));
+  }
+}
+
+const toBlackout = (r: { id: string; reason: string; closure: boolean; startsAt: Date; endsAt: Date }): Blackout => ({
+  id: r.id,
+  startsAt: new Date(r.startsAt),
+  endsAt: new Date(r.endsAt),
+  reason: r.reason,
+  closure: r.closure,
+});
+
+/** Price rules: the standard row carries the deposit; peak and weekend rows are optional (AMN-04). */
+export class DrizzlePriceRepository implements PriceRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async get(amenityId: string): Promise<PriceTable | null> {
+    const rows = await this.db
+      .select()
+      .from(s.amenityPriceRule)
+      .where(and(eq(s.amenityPriceRule.amenityId, amenityId), eq(s.amenityPriceRule.propertyId, this.propertyId)));
+    const standard = rows.find((r) => r.kind === 'standard');
+    if (!standard) return null;
+    const peak = rows.find((r) => r.kind === 'peak');
+    const weekend = rows.find((r) => r.kind === 'weekend');
+    return {
+      basis: standard.basis as PriceTable['basis'],
+      standardMinor: standard.amountMinor,
+      depositMinor: standard.depositMinor,
+      weekendMinor: weekend ? weekend.amountMinor : null,
+      peak:
+        peak && peak.weekdays && peak.fromMinute !== null && peak.toMinute !== null
+          ? {
+              weekdays: peak.weekdays.map((d) => d as Weekday),
+              fromMinute: peak.fromMinute,
+              toMinute: peak.toMinute,
+              amountMinor: peak.amountMinor,
+            }
+          : null,
+      currency: standard.currency,
+    };
+  }
+
+  async replace(amenityId: string, t: PriceTable): Promise<void> {
+    await this.db
+      .delete(s.amenityPriceRule)
+      .where(and(eq(s.amenityPriceRule.amenityId, amenityId), eq(s.amenityPriceRule.propertyId, this.propertyId)));
+    const base = { tenantId: this.tenantId, propertyId: this.propertyId, amenityId, basis: t.basis, currency: t.currency, version: 1, createdBy: this.actorUserId, updatedBy: this.actorUserId };
+    const values = [
+      { ...base, id: this.ids.next(), kind: 'standard', amountMinor: t.standardMinor, depositMinor: t.depositMinor },
+      ...(t.weekendMinor !== null ? [{ ...base, id: this.ids.next(), kind: 'weekend', amountMinor: t.weekendMinor, depositMinor: 0n }] : []),
+      ...(t.peak
+        ? [{ ...base, id: this.ids.next(), kind: 'peak', amountMinor: t.peak.amountMinor, depositMinor: 0n, weekdays: [...t.peak.weekdays], fromMinute: t.peak.fromMinute, toMinute: t.peak.toMinute }]
+        : []),
+    ];
+    await this.db.insert(s.amenityPriceRule).values(values);
+  }
+}
+
+/** AMN-08: one row per amenity; a replacement is an update that bumps the version. */
+export class DrizzlePolicyRepository implements PolicyRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async get(amenityId: string): Promise<CancellationTier[] | null> {
+    const [r] = await this.db
+      .select({ tiers: s.cancellationPolicy.tiers })
+      .from(s.cancellationPolicy)
+      .where(and(eq(s.cancellationPolicy.amenityId, amenityId), eq(s.cancellationPolicy.propertyId, this.propertyId)));
+    return r ? r.tiers.map((t) => ({ hoursBefore: t.hoursBefore, refundPercent: t.refundPercent })) : null;
+  }
+
+  async replace(amenityId: string, tiers: readonly CancellationTier[]): Promise<void> {
+    const existing = await this.db
+      .select({ version: s.cancellationPolicy.version })
+      .from(s.cancellationPolicy)
+      .where(and(eq(s.cancellationPolicy.amenityId, amenityId), eq(s.cancellationPolicy.propertyId, this.propertyId)));
+    const rows = existing[0];
+    if (rows) {
+      await this.db
+        .update(s.cancellationPolicy)
+        .set({ tiers: tiers.map((t) => ({ ...t })), version: rows.version + 1, updatedAt: sql`now()`, updatedBy: this.actorUserId })
+        .where(and(eq(s.cancellationPolicy.amenityId, amenityId), eq(s.cancellationPolicy.propertyId, this.propertyId)));
+      return;
+    }
+    await this.db.insert(s.cancellationPolicy).values({
+      id: this.ids.next(),
+      tenantId: this.tenantId,
+      propertyId: this.propertyId,
+      amenityId,
+      tiers: tiers.map((t) => ({ ...t })),
+      version: 1,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+    });
+  }
+}
+
+const ACTIVE_HOLD_STATUSES = ['held', 'pending_approval', 'confirmed'] as const;
+
+export class DrizzleBookingRepository implements BookingRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly propertyId: string,
+  ) {}
+
+  async overlapping(amenityId: string, from: Date, to: Date): Promise<ActiveBooking[]> {
+    const rows = await this.db
+      .select({
+        startsAt: s.booking.startsAt,
+        blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})`,
+        headCount: s.booking.headCount,
+        status: s.booking.status,
+        holdExpiresAt: s.booking.holdExpiresAt,
+        exclusive: s.booking.exclusive,
+      })
+      .from(s.booking)
+      .where(
+        and(
+          eq(s.booking.amenityId, amenityId),
+          eq(s.booking.propertyId, this.propertyId),
+          sql`${s.booking.blockedDuring} && tstzrange(${from}, ${to}, '[)')`,
+        ),
+      );
+    return rows.map((r) => ({
+      startsAt: new Date(r.startsAt),
+      blockedUntil: new Date(r.blockedUntil),
+      headCount: r.headCount,
+      status: r.status as ActiveBooking['status'],
+      holdExpiresAt: r.holdExpiresAt ? new Date(r.holdExpiresAt) : null,
+      exclusive: r.exclusive,
+    }));
+  }
+
+  async countFutureBlocking(amenityId: string, now: Date): Promise<number> {
+    const [r] = await this.db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(s.booking)
+      .where(
+        and(
+          eq(s.booking.amenityId, amenityId),
+          eq(s.booking.propertyId, this.propertyId),
+          gt(s.booking.startsAt, now),
+          inArray(s.booking.status, [...ACTIVE_HOLD_STATUSES]),
+        ),
+      );
+    return r?.n ?? 0;
+  }
+}
+
+export class DrizzleSettingsRepository implements SettingsRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async get() {
+    const [r] = await this.db
+      .select()
+      .from(s.propertySetting)
+      .where(eq(s.propertySetting.propertyId, this.propertyId));
+    if (!r) return null;
+    return {
+      reminderOffsetsHours: r.reminderOffsetsHours.map(Number).sort((a, b) => b - a),
+      graceMinutes: r.graceMinutes,
+      holdMinutes: r.holdMinutes,
+      version: r.version,
+    };
+  }
+
+  async save(v: { reminderOffsetsHours: readonly number[]; graceMinutes: number; holdMinutes: number }, expectedVersion: number): Promise<boolean> {
+    const values = {
+      reminderOffsetsHours: [...v.reminderOffsetsHours],
+      graceMinutes: v.graceMinutes,
+      holdMinutes: v.holdMinutes,
+    };
+    if (expectedVersion === 0) {
+      const rows = await this.db
+        .insert(s.propertySetting)
+        .values({ id: this.ids.next(), tenantId: this.tenantId, propertyId: this.propertyId, ...values, version: 1, createdBy: this.actorUserId, updatedBy: this.actorUserId })
+        .onConflictDoNothing()
+        .returning({ id: s.propertySetting.id });
+      return rows.length === 1;
+    }
+    const rows = await this.db
+      .update(s.propertySetting)
+      .set({ ...values, version: expectedVersion + 1, updatedAt: sql`now()`, updatedBy: this.actorUserId })
+      .where(and(eq(s.propertySetting.propertyId, this.propertyId), eq(s.propertySetting.version, expectedVersion)))
+      .returning({ id: s.propertySetting.id });
+    return rows.length === 1;
+  }
+}

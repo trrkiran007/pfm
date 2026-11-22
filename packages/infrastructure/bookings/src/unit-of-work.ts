@@ -1,0 +1,93 @@
+import {
+  abort,
+  appError,
+  AppErrorCodes,
+  type EventOutbox,
+  type OutboxEvent,
+} from '@propsquare/application-kernel';
+import type { BookingsScope, BookingsTx, BookingsUnitOfWork } from '@propsquare/application-bookings';
+import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
+import { appendOutboxEvent, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
+import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import {
+  DrizzleAmenityRepository,
+  DrizzleBlackoutRepository,
+  DrizzleBookingRepository,
+  DrizzlePolicyRepository,
+  DrizzlePriceRepository,
+  DrizzleScheduleRepository,
+  DrizzleSettingsRepository,
+} from './repositories';
+
+export const BOOKINGS_SCHEMA = 'bookings';
+
+export interface BookingsInfraDeps {
+  readonly pool: Pool;
+  readonly kek: Buffer;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+}
+
+/** Outbox adapter for one transaction (ADR-0006): the event row commits with the change. */
+export class SchemaOutbox implements EventOutbox {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly schema: string,
+    private readonly deps: { ids: IdGenerator; clock: Clock },
+  ) {}
+
+  async append(event: OutboxEvent): Promise<void> {
+    await appendOutboxEvent(this.client, this.schema, event, this.deps);
+  }
+}
+
+const UNIQUE_MESSAGES: Readonly<Record<string, string>> = {
+  amenity_name_per_property: 'An amenity with this name already exists in this property',
+};
+
+function sqlError(e: unknown): { code?: string; constraint?: string; message: string } {
+  const top = e as { code?: string; constraint?: string; message?: string; cause?: unknown };
+  const cause = (top.cause ?? {}) as { code?: string; constraint?: string; message?: string };
+  return { code: top.code ?? cause.code, constraint: top.constraint ?? cause.constraint, message: `${top.message ?? ''}` };
+}
+
+/** Database answers that a use case reports as domain answers instead of 500s (ADR-0007). Anything else rethrows. */
+function mapSqlError(e: unknown): never {
+  const { code, constraint } = sqlError(e);
+  if (code === '23505')
+    abort(
+      appError(AppErrorCodes.CONFLICT, UNIQUE_MESSAGES[constraint ?? ''] ?? 'A record with this value already exists', [
+        { constraint: constraint ?? null },
+      ]),
+    );
+  if (code === '40001' || code === '40P01')
+    abort(appError(AppErrorCodes.CONFLICT, 'A concurrent change collided with this one; reload and retry'));
+  throw e;
+}
+
+/** Every bookings unit of work is one PostgreSQL transaction with the RLS context of its scope (ADR-0004). */
+export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
+  constructor(private readonly d: BookingsInfraDeps) {}
+
+  run<T>(scope: BookingsScope, fn: (tx: BookingsTx) => Promise<T>): Promise<T> {
+    const { tenantId, propertyId } = scope;
+    const actor = scope.userId ?? null;
+    return withRequestTransaction(this.d.pool, { tenantId, propertyId, userId: actor }, async ({ client, db }) => {
+      try {
+        return await fn({
+          amenities: new DrizzleAmenityRepository(db, tenantId, propertyId, actor),
+          schedules: new DrizzleScheduleRepository(db, tenantId, propertyId, actor, this.d.ids),
+          blackouts: new DrizzleBlackoutRepository(db, tenantId, propertyId, actor),
+          prices: new DrizzlePriceRepository(db, tenantId, propertyId, actor, this.d.ids),
+          policies: new DrizzlePolicyRepository(db, tenantId, propertyId, actor, this.d.ids),
+          bookings: new DrizzleBookingRepository(db, propertyId),
+          settings: new DrizzleSettingsRepository(db, tenantId, propertyId, actor, this.d.ids),
+          audit: new PgAuditRecorder(client, this.d),
+          outbox: new SchemaOutbox(client, BOOKINGS_SCHEMA, this.d),
+        });
+      } catch (e) {
+        mapSqlError(e);
+      }
+    });
+  }
+}

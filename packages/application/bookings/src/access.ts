@@ -1,0 +1,81 @@
+import {
+  activeTenant,
+  guard,
+  notFoundLogged,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
+import {
+  authorize,
+  domainError,
+  err,
+  ok,
+  type Actor,
+  type DomainError,
+  type Permission,
+  type Result,
+} from '@propsquare/shared-kernel';
+import type { BookingsDeps, R } from './ports';
+
+/** The property a request works in: tenant, timezone for booking times, and whether the actor manages the catalogue. */
+export interface Entered {
+  readonly tenantId: string;
+  readonly timezone: string;
+  /** Staff (amenity:update) see hidden amenities and every status; consumers see bookable amenities only. */
+  readonly staff: boolean;
+}
+
+/**
+ * BR-ACC-01 for one property: authorise (out of scope is an audited NOT_FOUND), then the property must exist in
+ * the tenant, then its module must be enabled (ORG-04). Qualified grants (CONSUMER `own`) are not used by the
+ * catalogue and slot reads of I3; booking actions that need them arrive with the booking core (slice 3).
+ */
+export async function enter(
+  d: BookingsDeps,
+  actor: Actor,
+  propertyId: string,
+  permission: Permission,
+  meta: RequestMeta,
+  entity: { readonly type: string; readonly id?: string | null },
+  module: 'amenities' | 'booking',
+): R<Entered> {
+  const tid = activeTenant(actor);
+  if (!tid.ok) return tid;
+  const target = { tenantId: tid.value, propertyId, entityType: entity.type, entityId: entity.id ?? null };
+  const g = await guard(d.denials, actor, permission, target, meta);
+  if (!g.ok) return g;
+  if (!g.value.unrestricted) {
+    return err(domainError('FORBIDDEN', 'You do not have permission for this action', [{ permission }]));
+  }
+  const property = await d.properties.find(tid.value, propertyId);
+  if (!property) return notFoundLogged(d.denials, actor, permission, target, meta);
+  if (!(await d.modules.isEnabled(tid.value, propertyId, module))) {
+    return err(domainError('MODULE_DISABLED', `The ${module} module is not enabled for this property`, [{ module }]));
+  }
+  const staff = authorize(actor, 'amenity:update', { tenantId: tid.value, propertyId }).ok;
+  return ok({ tenantId: tid.value, timezone: property.timezone, staff });
+}
+
+/** A missing or out-of-scope record: answered as NOT_FOUND and recorded as an access attempt (BR-ACC-01). */
+export function notFoundAudited(
+  d: BookingsDeps,
+  actor: Actor,
+  permission: Permission,
+  e: Entered,
+  propertyId: string,
+  entity: { readonly type: string; readonly id: string },
+  meta: RequestMeta,
+): Promise<Result<never, DomainError>> {
+  return notFoundLogged(
+    d.denials,
+    actor,
+    permission,
+    { tenantId: e.tenantId, propertyId, entityType: entity.type, entityId: entity.id },
+    meta,
+  );
+}
+
+export const notFound = (): DomainError => domainError('NOT_FOUND', 'Not found');
+export const invalidState = (message: string, details?: Record<string, unknown>[]): DomainError =>
+  domainError('INVALID_STATE', message, details);
+export const versionConflict = (): DomainError =>
+  domainError('VERSION_CONFLICT', 'The record was changed by someone else; reload and retry');
