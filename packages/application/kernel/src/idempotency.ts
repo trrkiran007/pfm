@@ -4,10 +4,15 @@
  * back together with the effect. A key therefore never records a response for an effect that did not happen.
  *
  * How to use it (slice 3 marks `POST /bookings` this way):
- *   1. Mark the route `idempotent` in the contract route table and `@Idempotent()` in the controller.
- *   2. The controller reads the bound `{ key, requestHash }` and passes it into the use case input.
- *   3. In the use case: `uow.run(scope, (tx) => idempotentWrite(tx.idempotency, { ...input, tenantId, actorId, now }, effect))`
- *      where `effect` returns `{ status, body }`. A replay returns `{ replayed: true }` with the first response.
+ *   1. Mark the route `idempotent: true` in the contract route table and `@Idempotent()` on the controller method.
+ *   2. The controller takes `@IdempotencyKey() idem: BoundIdempotency` (apps/api/src/http/idempotency.ts) and passes
+ *      `{ key, requestHash }` into the use case input, with the tenant and actor from the active context.
+ *   3. The use case runs the write in one unit of work and wraps the effect:
+ *        const ledger = new PgIdempotencyLedger(tx.client, { schema: 'bookings', retentionMs });  // platform
+ *        return idempotentWrite(ledger, { key, requestHash, tenantId, actorId, now }, async () => ({ status: 201, body }));
+ *      A replay returns `{ replayed: true, status, body }` with the first response and runs no effect.
+ *   4. Wrap the unit of work in `abortable(...)` so IDEMPOTENCY_KEY_REUSED (422) and IDEMPOTENCY_IN_PROGRESS (409)
+ *      come back as Results.
  */
 
 /** Identity of one idempotent write. Keys never cross tenants or actors (scoped by both). */
