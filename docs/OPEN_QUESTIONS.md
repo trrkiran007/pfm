@@ -10,7 +10,7 @@ Working rules:
 
 Status values: Open, Proposed (default awaiting owner), Accepted, Answered, Resolved, Launch gate.
 
-Last updated: 2026-11-21 (second owner ruling batch applied)
+Last updated: 2026-11-22 (OQ-81 to OQ-86 accepted)
 
 ## 1. BRD questions (section 14)
 
@@ -80,6 +80,7 @@ Last updated: 2026-11-21 (second owner ruling batch applied)
 | R-W | OQ-79: download of a version-pinned Chromium (about 150 MB, Playwright CDN) approved for local, CI and the worker image | this file |
 | R-X | OQ-69 and OQ-70 accountant review is launch gate LG-05 and does not block I4 | this file |
 | R-Y | The BRD PDFs v0.0.1 and v0.0.2 are untracked going forward; history is not rewritten | `.gitignore`, `docs/brd/README.md` |
+| R-Z | OQ-81 to OQ-86 (found in the I4 slice 1 review) accepted with the recommended defaults; the OQ-82 number format is included under LG-05 | this file, ADR-0015 addendum A, `docs/iterations/I4.md` |
 
 ### Launch gates (must be closed before production launch, never block the build)
 
@@ -89,7 +90,7 @@ Last updated: 2026-11-21 (second owner ruling batch applied)
 | LG-02 | OQ-17 written data-residency confirmation from Touchbaze Engage and the SMS provider |
 | LG-03 | OQ-19 SMS provider chosen and DLT sender/template registration complete (started in I1) |
 | LG-04 | Q-08 DPDP legal review; Q-09 retention period confirmed |
-| LG-05 | Chartered-accountant confirmation of GST invoice numbering (OQ-69) and tax split, exemption and place-of-supply defaults (OQ-70) |
+| LG-05 | Chartered-accountant confirmation of GST invoice numbering (OQ-69) and format (OQ-82), and tax split, exemption and place-of-supply defaults (OQ-70) |
 
 ## 3. New questions found while reading the BRD
 
@@ -174,6 +175,12 @@ Last updated: 2026-11-21 (second owner ruling batch applied)
 | OQ-78 | BR-ACC-02, ADM-08, BR-MNY-03, OQ-16 | A new occupant sees the unit's earlier invoices, which can name the previous occupant. An immutable bill-to name also conflicts with later erasure | Follow BR-ACC-02: every active occupant sees the unit's documents. Documents carry name and unit, never contact details. The bill-to name is encrypted with the ADR-0014 subject key; erasure in R1 shreds it and removes rendered PDFs | I4 | Accepted |
 | OQ-79 | ADR-0003, BIL-07, BIL-13, E2E-02 | PDF rendering and the Playwright journey need a Chromium binary, which is a download of roughly 150 MB from the Playwright CDN | Owner approves installing a version-pinned Playwright Chromium locally, in CI and in the worker image | I4 | Accepted |
 | OQ-80 | OQ-53, NFR-17, CI | The staff list of bookings affected by a blackout (OQ-53) has no iteration. The oasdiff gate runs only on pull requests, and releases are pushed straight to main, so it has never guarded a release | Add both to I4 slice 0: the list, and the oasdiff gate on pushes to main against the previous release tag | I4 | Accepted |
+| OQ-81 | BIL-04, PRK-09, Q-14 | The BRD gives no default invoice day, due-date offset or parking mode, and no limits for them or for the run batch size | Invoice day 1 (allowed 1 to 28); due 15 days later (allowed 0 to 90); batch 100 (allowed 1 to 1,000); parking included in the plan, subject to pilot confirmation under Q-14 | I4 | Accepted |
+| OQ-82 | ADM-04, BR-MNY-05, OQ-69, LG-05 | OQ-69 fixes the length and characters of a number but not its format. The first issued number freezes it | `PREFIX/YYYY/NNNNNN`, for example `INV/2627/000001`: prefix of up to 4 characters, two-digit start and end year (`2626` for a January start), 6 digits. After 999,999 in one series and year: 422 `NUMBER_SERIES_EXHAUSTED`. Included under LG-05 | I4 | Accepted |
+| OQ-83 | RWA-01, BR-RWA-02, OQ-69 | The default prefixes collide for a second property or a same-year entity change under one GSTIN. The scope of the check for entities without a GSTIN is unstated | A default is the first free of `INV`, `INV2` to `INV9`, `IN10` to `IN99` (same pattern for `OPN`). A prefix entered by the user that clashes stays 409. Entities without a GSTIN share one tenant-wide check | I4 | Accepted |
+| OQ-84 | ADM-04, OQ-68 | A new financial year's series only came to exist inside its first posting, so it could never be set before first use as OQ-68 requires | `POST /properties/{propertyId}/number-series` opens the next financial year's series (tenant admin and accountant, Idempotency-Key). If not opened, the first posting creates it with the same prefix, starting at 1 | I4 | Accepted |
+| OQ-85 | RWA-01, OQ-73 | RWA-01 does not say which bank fields are masked | The account number is masked to its last four digits. Readers of billing setup see holder name, IFSC and bank name. All bank fields stay encrypted at rest, stored idempotent responses included | I4 | Accepted |
+| OQ-86 | RWA-01, OQ-67, OQ-73 | A repeated create call silently schedules a change of collecting entity, and with it of the bank account | A change must name the replaced entity's id and version (`replacesEntityId`). Without them a create is 409 once an entity exists | I4 | Accepted |
 | OQ-22 | Section 13 repository layout | The BRD layout has no home for application and infrastructure layers shared by `apps/api` and `apps/worker` | `packages/application/<context>` and `packages/infrastructure/<context>` (ADR-0001, ADR-0003) | I0 | Accepted |
 
 ## 4. Staging deployment gate (formerly pre-I0 gate; Akamai Cloud, Mumbai)
@@ -201,3 +208,4 @@ service plan, command output summary) against each item.
 | PI-13 | Monthly cost of the full footprint against NFR-20 | NFR-20, OQ-18 | Open (staging gate) |
 | PI-14 | Stable egress IP if the gateway or Touchbaze Engage require allow-listing | PAY-01, COM-15 | Open (staging gate) |
 | PI-15 | `AUTH_OTP_PEPPER` is the same secret on every API and worker deployment (vault-sourced, one value per environment); a worker-sent invitation token verifies on the API | OQ-36, IAM-03, IAM-04 | Open (staging gate) |
+| PI-16 | `RECEIVABLES_KEK` is vault-sourced, one value per environment and different from every other key; a deployment without it refuses to start | RWA-01, OQ-85, NFR-06 | Open (staging gate) |

@@ -1,8 +1,9 @@
 # ADR-0015: Receivables ledger, advance credit and posting gate
 
-- Status: Accepted
+- Status: Accepted (addendum A)
 - Date: 2026-11-22
-- Origin: owner rulings on OQ-62, OQ-66, OQ-67, OQ-69, OQ-71, OQ-72 and OQ-78 (I4 plan)
+- Origin: owner rulings on OQ-62, OQ-66, OQ-67, OQ-69, OQ-71, OQ-72 and OQ-78 (I4 plan); addendum A
+  from the rulings on OQ-81 to OQ-86
 
 ## Context
 
@@ -78,6 +79,43 @@ Documents and personal data (OQ-78)
 - Automatic credit reversal on cancel: rejected; BR-BIL-08 requires the reversal to be explicit.
 - Re-checking the entity guard only on the effective date: rejected; the change would silently not
   happen.
+
+## Addendum A: setup defaults, number format and entity replacement (2026-11-22, R-Z)
+
+Defaults (OQ-81)
+
+- Invoice day 1 (1 to 28), due offset 15 days (0 to 90), batch 100 (1 to 1,000), parking included.
+  They are stored settings, never constants in a rule.
+
+Number format (OQ-82, under LG-05)
+
+- `PREFIX/YYYY/NNNNNN`, for example `INV/2627/000001`. Prefix of up to 4 characters; the year part is
+  the two-digit start and end year (`2626` for a January start); 6 digits.
+- After 999,999 in one series and year, allocation fails with 422 `NUMBER_SERIES_EXHAUSTED`. The
+  number is never lengthened or wrapped.
+
+Prefix defaults (OQ-83)
+
+- A default prefix is the first free of `INV`, `INV2` to `INV9`, `IN10` to `IN99`; the same pattern
+  applies to `OPN`. A clashing prefix entered by the user is 409.
+- Entities without a tax registration share one uniqueness key per tenant.
+
+Opening a financial year (OQ-84)
+
+- `POST /properties/{propertyId}/number-series` opens the next year's series so that it can be set
+  before first use. Otherwise the first posting creates it with the same prefix, starting at 1, and
+  then takes the same row lock.
+
+Bank details (OQ-85)
+
+- Only the account number is masked (last four digits) for readers of billing setup. All bank fields
+  are envelope-encrypted under `RECEIVABLES_KEK` wherever they are persisted, stored idempotent
+  responses included, and never appear in events, logs or errors.
+
+Replacing an entity (OQ-86)
+
+- A change names `replacesEntityId` and that entity's version. A create without them is 409 once an
+  entity exists. The posting gate and the OQ-67 timing are unchanged.
 
 ## Related requirements
 
