@@ -165,10 +165,6 @@ async function seedRegistryAndResidency(t: World['alpha']) {
 }
 
 /**
- * NFR-08 (I3): the bookings schema holds rows of BOTH tenants: amenities, hours, blackouts, prices, policy and settings
- * through the API, and booking and reminder rows written with the owner connection (the booking core is slice 3).
- */
-/**
  * I4 (NFR-08): receivables rows for one tenant, through the API where the API writes them (entity, settings) and
  * through the owner for the ledger, lots and applications, which no endpoint writes yet.
  */
@@ -217,6 +213,10 @@ async function seedReceivables(t: World['alpha']) {
   );
 }
 
+/**
+ * NFR-08 (I3): the bookings schema holds rows of BOTH tenants: amenities, hours, blackouts, prices, policy and settings
+ * through the API, and booking and reminder rows written with the owner connection (the booking core is slice 3).
+ */
 async function seedBookings(t: World['alpha']) {
   const tok = t.admin.accessToken;
   const amenity = await h.post(`/properties/${t.p1}/amenities`, tok, {

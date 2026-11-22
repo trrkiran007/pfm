@@ -26,8 +26,9 @@ export class BillingSettingsService {
   }
 
   /**
-   * BIL-04 / OQ-73: change any settings field the patch names. Optimistic version (0 is the defaults row, which the first
-   * change creates). The start of the financial year locks once any series has issued a number (OQ-68).
+   * BIL-04 / OQ-73: change any settings field the patch names. Optimistic version: the defaults are read at version 1
+   * and the first change creates the stored row at version 2. The start of the financial year locks once any series has
+   * issued a number (OQ-68).
    */
   async update(
     actor: Actor,

@@ -101,7 +101,7 @@ export interface SettingsRepository {
    * row is the gate for collecting-entity changes; posting takes it FOR SHARE from slice 2.
    */
   lockGateForUpdate(): Promise<SettingsRecord>;
-  /** Optimistic: false when the stored version is not `expectedVersion` (0 means insert). */
+  /** Optimistic: false when the stored version is not `expectedVersion`. The first change of a property inserts the row. */
   save(settings: BillingSettings, expectedVersion: number): Promise<boolean>;
 }
 
