@@ -539,11 +539,12 @@ export class CollectingEntityService {
     }));
     // A3 / OQ-83: typed prefixes are written first and one at a time, so a clash names the series that met it: a typed
     // one is 409 at once and only one the service chose is chosen again.
-    for (const row of [...series].sort(
+    const typedFirst = [...series].sort(
       (x, y) => Number(typed[x.series] === undefined) - Number(typed[y.series] === undefined),
-    )) {
-      writing.kind = row.series;
-      await tx.series.insert([row]);
+    );
+    for (const seriesRow of typedFirst) {
+      writing.kind = seriesRow.series;
+      await tx.series.insert([seriesRow]);
     }
     writing.kind = null;
 
