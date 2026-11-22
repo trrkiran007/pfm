@@ -20,6 +20,7 @@ import { Worker } from 'bullmq';
 import { buildDispatcher } from './composition/build';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
+import { bookingsScheduledJobs } from './composition/bookings-jobs';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
@@ -66,9 +67,13 @@ async function main(): Promise<void> {
     if (dev) logger.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
     else logger.warn({ role: m.role }, 'Invitation delivery adapter not configured');
   });
+  const kek = auditKek(env.AUDIT_KEK, env.NODE_ENV);
+  // BKG-10 / BKG-04: a job slot must not be shorter than the tick that enqueues it, or a slot would be skipped.
+  if (Math.min(env.BOOKINGS_REMINDER_INTERVAL_MS, env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS) < env.SCHEDULER_TICK_MS)
+    throw new Error('BOOKINGS_*_INTERVAL_MS must not be shorter than SCHEDULER_TICK_MS');
   const dispatcher = buildDispatcher({
     pool: appPool,
-    kek: auditKek(env.AUDIT_KEK, env.NODE_ENV),
+    kek,
     ids: new UuidV7Generator(),
     clock: new SystemClock(),
     pepper: pepperOf(env.AUTH_OTP_PEPPER, env.NODE_ENV),
@@ -113,6 +118,12 @@ async function main(): Promise<void> {
     clock: new SystemClock(),
     ids,
     alerts,
+    definitions: bookingsScheduledJobs({
+      kek,
+      reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
+      holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
+      batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+    }),
     tickMs: env.SCHEDULER_TICK_MS,
     onTickError: (error) =>
       alerts.alert('scheduler_tick_failed', { error: error instanceof Error ? error.message : String(error) }),

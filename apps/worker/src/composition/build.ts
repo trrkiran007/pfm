@@ -12,11 +12,14 @@ import {
 } from '@propsquare/application-residency';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
 import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
+import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import { BookingNotifier } from '@propsquare/application-bookings';
+import { bookingNotificationHandlers } from '../bookings/notification-handlers';
 import { EventDispatcher } from '../dispatcher';
 import { JoinApprovalGrantHandler } from '../identity/join-approval-grant.handler';
 import { MemberInvitationRequestHandler } from '../identity/member-invitation-request.handler';
@@ -64,11 +67,16 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     tenancy,
     targets: { invitationTargetOfMember: (input) => residencyQueries.invitationTargetOfMember(input) },
   });
-  return new EventDispatcher()
+  const bookingsUow = new PgBookingsUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
+  const bookingNotifier = new BookingNotifier({ uow: bookingsUow, notifications: deps.notifications });
+  const dispatcher = new EventDispatcher()
     .register(new InvitationAcceptedLinkHandler(linker))
     .register(new JoinApprovalGrantHandler(grant))
     .register(new MemberInvitationRequestHandler(invitations))
     .register(new InvitationCreatedCorrelationHandler(correlator));
+  // BKG-10: member notifications for the bookings events (ADR-0006 inbox; channels bind in I7).
+  for (const handler of bookingNotificationHandlers(bookingNotifier)) dispatcher.register(handler);
+  return dispatcher;
 }
 
 /** The identity port bound to the tenancy context's published queries (ADR-0005). */

@@ -1,5 +1,5 @@
-// Composition of the worker's scheduler (ADR-0006). Slice 5 adds the reminder dispatcher and the stale-hold sweep to
-// WORKER_SCHEDULED_JOBS; until then the scheduler runs with no business jobs, which is a valid, tested state.
+// Composition of the worker's scheduler (ADR-0006). The business jobs are passed in: they need the audit KEK and the
+// intervals from the environment (bookings jobs: src/bookings/scheduled-jobs.ts).
 import {
   BullMqScheduleQueue,
   startScheduledJobWorker,
@@ -14,9 +14,6 @@ import {
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import type { ConnectionOptions } from 'bullmq';
 
-/** Business scheduled jobs of the worker. Empty in I3 slices 1 to 4 (see the iteration plan, slice 5). */
-export const WORKER_SCHEDULED_JOBS: readonly ScheduledJobDefinition[] = [];
-
 export interface WorkerSchedulerDeps {
   readonly connection: ConnectionOptions;
   /** ps_app pool: tenant children open their RLS transaction on it. */
@@ -26,7 +23,7 @@ export interface WorkerSchedulerDeps {
   readonly clock: Clock;
   readonly ids: IdGenerator;
   readonly alerts: AlertSink;
-  readonly definitions?: readonly ScheduledJobDefinition[];
+  readonly definitions: readonly ScheduledJobDefinition[];
   /** How often every replica checks for due slots. Must not exceed the smallest interval. */
   readonly tickMs: number;
   readonly onTickError: (error: unknown) => void;
@@ -39,7 +36,7 @@ export interface WorkerScheduler {
 }
 
 export function startWorkerScheduler(deps: WorkerSchedulerDeps): WorkerScheduler {
-  const definitions = deps.definitions ?? WORKER_SCHEDULED_JOBS;
+  const definitions = deps.definitions;
   const queue = new BullMqScheduleQueue(deps.connection);
   const processor = {
     definitions,

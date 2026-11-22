@@ -190,6 +190,9 @@ importers:
 
   apps/worker:
     dependencies:
+      '@propsquare/application-bookings':
+        specifier: workspace:*
+        version: link:../../packages/application/bookings
       '@propsquare/application-identity':
         specifier: workspace:*
         version: link:../../packages/application/identity
@@ -208,6 +211,9 @@ importers:
       '@propsquare/infrastructure-audit':
         specifier: workspace:*
         version: link:../../packages/infrastructure/audit
+      '@propsquare/infrastructure-bookings':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/bookings
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity

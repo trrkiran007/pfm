@@ -13,12 +13,14 @@
     "test:isolation": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @isolation"
   },
   "dependencies": {
+    "@propsquare/application-bookings": "workspace:*",
     "@propsquare/application-identity": "workspace:*",
     "@propsquare/application-kernel": "workspace:*",
     "@propsquare/application-residency": "workspace:*",
     "@propsquare/application-tenancy": "workspace:*",
     "@propsquare/contracts": "workspace:*",
     "@propsquare/infrastructure-audit": "workspace:*",
+    "@propsquare/infrastructure-bookings": "workspace:*",
     "@propsquare/infrastructure-identity": "workspace:*",
     "@propsquare/infrastructure-residency": "workspace:*",
     "@propsquare/infrastructure-tenancy": "workspace:*",

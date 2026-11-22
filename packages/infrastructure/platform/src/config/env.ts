@@ -79,6 +79,12 @@ export const EnvSchema = z.object({
     .default(24),
   /** ADR-0006: how often each worker replica checks for due scheduled slots (duplicates are deduplicated by job id). */
   SCHEDULER_TICK_MS: z.coerce.number().int().min(1_000).max(600_000).default(15_000),
+  /** BKG-10: how often each replica's scheduler runs the reminder dispatcher, per tenant. Must be >= SCHEDULER_TICK_MS. */
+  BOOKINGS_REMINDER_INTERVAL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  /** BKG-04: how often the stale-hold sweep runs, per tenant. Must be >= SCHEDULER_TICK_MS. */
+  BOOKINGS_HOLD_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  /** Rows per claim of the bookings scheduled jobs, so one tick never holds a long transaction (NFR-02). */
+  BOOKINGS_JOB_BATCH_SIZE: z.coerce.number().int().min(1).max(1_000).default(100),
 });
 export type Env = z.infer<typeof EnvSchema>;
 
