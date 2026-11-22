@@ -66,6 +66,8 @@ export class DrizzleEntityRepository implements EntityRepository {
   constructor(
     private readonly db: Db,
     private readonly propertyId: string,
+    /** The acting user for the common columns created_by and updated_by (CLAUDE.md section 6). */
+    private readonly userId: string | null = null,
   ) {}
 
   async listForProperty(): Promise<CollectingEntityRow[]> {
@@ -106,6 +108,8 @@ export class DrizzleEntityRepository implements EntityRepository {
       wrappedDek: Buffer.from(row.sealed.wrappedDek),
       bankSealed: Buffer.from(row.sealed.sealed),
       version: row.version,
+      createdBy: this.userId,
+      updatedBy: this.userId,
     });
   }
 
@@ -123,6 +127,7 @@ export class DrizzleEntityRepository implements EntityRepository {
         bankSealed: Buffer.from(row.sealed.sealed),
         version: row.version,
         updatedAt: sql`now()`,
+        updatedBy: this.userId,
       })
       .where(and(eq(s.collectingEntity.id, row.id), eq(s.collectingEntity.version, expectedVersion)))
       .returning({ id: s.collectingEntity.id });
@@ -132,7 +137,7 @@ export class DrizzleEntityRepository implements EntityRepository {
   async setEffectiveTo(id: string, effectiveTo: LocalDate | null): Promise<void> {
     await this.db
       .update(s.collectingEntity)
-      .set({ effectiveTo, updatedAt: sql`now()` })
+      .set({ effectiveTo, updatedAt: sql`now()`, updatedBy: this.userId })
       .where(and(eq(s.collectingEntity.id, id), eq(s.collectingEntity.propertyId, this.propertyId)));
   }
 
@@ -150,6 +155,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
   constructor(
     private readonly db: Db,
     private readonly propertyId: string,
+    private readonly userId: string | null = null,
   ) {}
 
   async listForProperty(): Promise<NumberSeriesRow[]> {
@@ -201,6 +207,8 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
         prefix: r.prefix,
         nextNumber: r.nextNumber,
         version: r.version,
+        createdBy: this.userId,
+        updatedBy: this.userId,
       })),
     );
   }
@@ -208,7 +216,13 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
   async update(row: NumberSeriesRow, expectedVersion: number): Promise<boolean> {
     const done = await this.db
       .update(s.numberSeries)
-      .set({ prefix: row.prefix, nextNumber: row.nextNumber, version: row.version, updatedAt: sql`now()` })
+      .set({
+        prefix: row.prefix,
+        nextNumber: row.nextNumber,
+        version: row.version,
+        updatedAt: sql`now()`,
+        updatedBy: this.userId,
+      })
       .where(and(eq(s.numberSeries.id, row.id), eq(s.numberSeries.version, expectedVersion)))
       .returning({ id: s.numberSeries.id });
     return done.length === 1;
@@ -217,7 +231,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
   async retireUnusedForEntity(collectingEntityId: string, at: Date): Promise<void> {
     await this.db
       .update(s.numberSeries)
-      .set({ retiredAt: at, updatedAt: sql`now()` })
+      .set({ retiredAt: at, updatedAt: sql`now()`, updatedBy: this.userId })
       .where(
         and(
           eq(s.numberSeries.collectingEntityId, collectingEntityId),
@@ -231,7 +245,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
   async setTaxRegistrationForEntity(collectingEntityId: string, taxRegistration: string | null): Promise<void> {
     await this.db
       .update(s.numberSeries)
-      .set({ taxRegistration, updatedAt: sql`now()` })
+      .set({ taxRegistration, updatedAt: sql`now()`, updatedBy: this.userId })
       .where(
         and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)),
       );
@@ -253,6 +267,7 @@ export class DrizzleSettingsRepository implements SettingsRepository {
     private readonly tenantId: string,
     private readonly propertyId: string,
     private readonly ids: IdGenerator,
+    private readonly userId: string | null = null,
   ) {}
 
   async get(): Promise<SettingsRecord | null> {
@@ -270,6 +285,8 @@ export class DrizzleSettingsRepository implements SettingsRepository {
         propertyId: this.propertyId,
         ...defaultsRow(),
         version: 1,
+        createdBy: this.userId,
+        updatedBy: this.userId,
       })
       .onConflictDoNothing({ target: [s.propertyBilling.tenantId, s.propertyBilling.propertyId] });
     const [r] = await this.db
@@ -284,7 +301,7 @@ export class DrizzleSettingsRepository implements SettingsRepository {
   async save(settings: BillingSettings, expectedVersion: number): Promise<boolean> {
     const done = await this.db
       .update(s.propertyBilling)
-      .set({ ...toRow(settings), version: expectedVersion + 1, updatedAt: sql`now()` })
+      .set({ ...toRow(settings), version: expectedVersion + 1, updatedAt: sql`now()`, updatedBy: this.userId })
       .where(and(eq(s.propertyBilling.propertyId, this.propertyId), eq(s.propertyBilling.version, expectedVersion)))
       .returning({ id: s.propertyBilling.id });
     return done.length === 1;
