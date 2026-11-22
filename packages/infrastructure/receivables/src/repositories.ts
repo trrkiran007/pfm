@@ -1,3 +1,4 @@
+import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
   ChangeUsageRepository,
   CollectingEntityRow,
@@ -15,8 +16,9 @@ import {
   type SeriesKind,
   type SeriesPrefix,
 } from '@propsquare/domain-receivables';
+import { checkedCursor } from '@propsquare/platform';
 import type { IdGenerator, LocalDate } from '@propsquare/shared-kernel';
-import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -68,20 +70,50 @@ const toSettings = (r: typeof s.propertyBilling.$inferSelect): SettingsRecord =>
   },
 });
 
+/** API-08 cursors: the id of the last row returned, opaque to clients. An invalid one is the first page, as on every list. */
+const encodeCursor = (id: string) => Buffer.from(id).toString('base64url');
+const decodeCursor = (cursor: string | undefined): string | null =>
+  cursor ? (checkedCursor([Buffer.from(cursor, 'base64url').toString('utf8')], ['uuid'])?.[0] ?? null) : null;
+
+/** The page of `limit + 1` rows read; the extra row only says that another page follows. */
+function pageOf<R extends { id: string }, T>(rows: R[], limit: number, map: (row: R) => T): Page<T> {
+  const shown = rows.slice(0, limit);
+  const last = shown[shown.length - 1];
+  return { items: shown.map(map), nextCursor: rows.length > limit && last ? encodeCursor(last.id) : null };
+}
+
 /** Every query is scoped to one tenant and property by the RLS context of the transaction and by these filters. */
 export class DrizzleEntityRepository implements EntityRepository {
   constructor(
     private readonly db: Db,
+    private readonly tenantId: string,
     private readonly propertyId: string,
     /** The acting user for the common columns created_by and updated_by (CLAUDE.md section 6). */
     private readonly userId: string | null = null,
   ) {}
 
+  private inScope() {
+    return and(eq(s.collectingEntity.tenantId, this.tenantId), eq(s.collectingEntity.propertyId, this.propertyId));
+  }
+
+  async page(request: PageRequest): Promise<Page<CollectingEntityRow>> {
+    const after = decodeCursor(request.cursor);
+    const rows = await this.db
+      .select()
+      .from(s.collectingEntity)
+      .where(
+        and(this.inScope(), isNull(s.collectingEntity.deletedAt), after ? gt(s.collectingEntity.id, after) : undefined),
+      )
+      .orderBy(asc(s.collectingEntity.id))
+      .limit(request.limit + 1);
+    return pageOf(rows, request.limit, toEntity);
+  }
+
   async listForProperty(): Promise<CollectingEntityRow[]> {
     const rows = await this.db
       .select()
       .from(s.collectingEntity)
-      .where(and(eq(s.collectingEntity.propertyId, this.propertyId), isNull(s.collectingEntity.deletedAt)))
+      .where(and(this.inScope(), isNull(s.collectingEntity.deletedAt)))
       .orderBy(asc(s.collectingEntity.effectiveFrom), asc(s.collectingEntity.id));
     return rows.map(toEntity);
   }
@@ -90,13 +122,7 @@ export class DrizzleEntityRepository implements EntityRepository {
     const q = this.db
       .select()
       .from(s.collectingEntity)
-      .where(
-        and(
-          eq(s.collectingEntity.id, id),
-          eq(s.collectingEntity.propertyId, this.propertyId),
-          isNull(s.collectingEntity.deletedAt),
-        ),
-      );
+      .where(and(eq(s.collectingEntity.id, id), this.inScope(), isNull(s.collectingEntity.deletedAt)));
     const [r] = opts.forUpdate ? await q.for('update') : await q;
     return r ? toEntity(r) : null;
   }
@@ -136,13 +162,7 @@ export class DrizzleEntityRepository implements EntityRepository {
         updatedAt: sql`now()`,
         updatedBy: this.userId,
       })
-      .where(
-        and(
-          eq(s.collectingEntity.id, row.id),
-          eq(s.collectingEntity.propertyId, this.propertyId),
-          eq(s.collectingEntity.version, expectedVersion),
-        ),
-      )
+      .where(and(eq(s.collectingEntity.id, row.id), this.inScope(), eq(s.collectingEntity.version, expectedVersion)))
       .returning({ id: s.collectingEntity.id });
     return done.length === 1;
   }
@@ -151,7 +171,7 @@ export class DrizzleEntityRepository implements EntityRepository {
     await this.db
       .update(s.collectingEntity)
       .set({ effectiveTo, updatedAt: sql`now()`, updatedBy: this.userId })
-      .where(and(eq(s.collectingEntity.id, id), eq(s.collectingEntity.propertyId, this.propertyId)));
+      .where(and(eq(s.collectingEntity.id, id), this.inScope()));
   }
 
   async usedIds(ids: readonly string[]): Promise<Set<string>> {
@@ -162,6 +182,7 @@ export class DrizzleEntityRepository implements EntityRepository {
       .where(
         and(
           inArray(s.numberSeries.collectingEntityId, [...ids]),
+          eq(s.numberSeries.tenantId, this.tenantId),
           eq(s.numberSeries.propertyId, this.propertyId),
           isNotNull(s.numberSeries.firstUsedAt),
         ),
@@ -173,15 +194,31 @@ export class DrizzleEntityRepository implements EntityRepository {
 export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
   constructor(
     private readonly db: Db,
+    private readonly tenantId: string,
     private readonly propertyId: string,
     private readonly userId: string | null = null,
   ) {}
+
+  private inScope() {
+    return and(eq(s.numberSeries.tenantId, this.tenantId), eq(s.numberSeries.propertyId, this.propertyId));
+  }
+
+  async page(request: PageRequest): Promise<Page<NumberSeriesRow>> {
+    const after = decodeCursor(request.cursor);
+    const rows = await this.db
+      .select()
+      .from(s.numberSeries)
+      .where(and(this.inScope(), isNull(s.numberSeries.retiredAt), after ? gt(s.numberSeries.id, after) : undefined))
+      .orderBy(asc(s.numberSeries.id))
+      .limit(request.limit + 1);
+    return pageOf(rows, request.limit, toSeries);
+  }
 
   async listForProperty(opts: { forUpdate?: boolean } = {}): Promise<NumberSeriesRow[]> {
     const q = this.db
       .select()
       .from(s.numberSeries)
-      .where(and(eq(s.numberSeries.propertyId, this.propertyId), isNull(s.numberSeries.retiredAt)))
+      .where(and(this.inScope(), isNull(s.numberSeries.retiredAt)))
       .orderBy(asc(s.numberSeries.financialYear), asc(s.numberSeries.series), asc(s.numberSeries.id));
     const rows = opts.forUpdate ? await q.for('update') : await q;
     return rows.map(toSeries);
@@ -191,9 +228,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     const rows = await this.db
       .select()
       .from(s.numberSeries)
-      .where(
-        and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)),
-      )
+      .where(and(eq(s.numberSeries.collectingEntityId, collectingEntityId), this.inScope()))
       .orderBy(asc(s.numberSeries.series), asc(s.numberSeries.financialYear), asc(s.numberSeries.id));
     return rows.map(toSeries);
   }
@@ -202,13 +237,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     const q = this.db
       .select()
       .from(s.numberSeries)
-      .where(
-        and(
-          eq(s.numberSeries.id, id),
-          eq(s.numberSeries.propertyId, this.propertyId),
-          isNull(s.numberSeries.retiredAt),
-        ),
-      );
+      .where(and(eq(s.numberSeries.id, id), this.inScope(), isNull(s.numberSeries.retiredAt)));
     const [r] = opts.forUpdate ? await q.for('update') : await q;
     return r ? toSeries(r) : null;
   }
@@ -247,7 +276,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
       .where(
         and(
           eq(s.numberSeries.id, row.id),
-          eq(s.numberSeries.propertyId, this.propertyId),
+          this.inScope(),
           isNull(s.numberSeries.retiredAt),
           eq(s.numberSeries.version, expectedVersion),
         ),
@@ -263,7 +292,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
       .where(
         and(
           eq(s.numberSeries.collectingEntityId, collectingEntityId),
-          eq(s.numberSeries.propertyId, this.propertyId),
+          this.inScope(),
           isNull(s.numberSeries.firstUsedAt),
           isNull(s.numberSeries.retiredAt),
         ),
@@ -274,16 +303,14 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     await this.db
       .update(s.numberSeries)
       .set({ taxRegistration, updatedAt: sql`now()`, updatedBy: this.userId })
-      .where(
-        and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)),
-      );
+      .where(and(eq(s.numberSeries.collectingEntityId, collectingEntityId), this.inScope()));
   }
 
   async anyUsedInProperty(): Promise<boolean> {
     const rows = await this.db
       .select({ id: s.numberSeries.id })
       .from(s.numberSeries)
-      .where(and(eq(s.numberSeries.propertyId, this.propertyId), isNotNull(s.numberSeries.firstUsedAt)))
+      .where(and(this.inScope(), isNotNull(s.numberSeries.firstUsedAt)))
       .limit(1);
     return rows.length > 0;
   }
@@ -360,8 +387,12 @@ export class DrizzleSettingsRepository implements SettingsRepository {
     private readonly userId: string | null = null,
   ) {}
 
+  private inScope() {
+    return and(eq(s.propertyBilling.tenantId, this.tenantId), eq(s.propertyBilling.propertyId, this.propertyId));
+  }
+
   async get(): Promise<SettingsRecord | null> {
-    const [r] = await this.db.select().from(s.propertyBilling).where(eq(s.propertyBilling.propertyId, this.propertyId));
+    const [r] = await this.db.select().from(s.propertyBilling).where(this.inScope());
     return r ? toSettings(r) : null;
   }
 
@@ -379,11 +410,7 @@ export class DrizzleSettingsRepository implements SettingsRepository {
         updatedBy: this.userId,
       })
       .onConflictDoNothing({ target: [s.propertyBilling.tenantId, s.propertyBilling.propertyId] });
-    const [r] = await this.db
-      .select()
-      .from(s.propertyBilling)
-      .where(eq(s.propertyBilling.propertyId, this.propertyId))
-      .for('update');
+    const [r] = await this.db.select().from(s.propertyBilling).where(this.inScope()).for('update');
     if (!r) throw new Error('property billing row missing after insert');
     return toSettings(r);
   }
@@ -392,7 +419,7 @@ export class DrizzleSettingsRepository implements SettingsRepository {
     const done = await this.db
       .update(s.propertyBilling)
       .set({ ...toRow(settings), version: expectedVersion + 1, updatedAt: sql`now()`, updatedBy: this.userId })
-      .where(and(eq(s.propertyBilling.propertyId, this.propertyId), eq(s.propertyBilling.version, expectedVersion)))
+      .where(and(this.inScope(), eq(s.propertyBilling.version, expectedVersion)))
       .returning({ id: s.propertyBilling.id });
     return done.length === 1;
   }
@@ -418,6 +445,7 @@ function toRow(v: BillingSettings) {
 export class DrizzleChangeUsageRepository implements ChangeUsageRepository {
   constructor(
     private readonly db: Db,
+    private readonly tenantId: string,
     private readonly propertyId: string,
   ) {}
 
@@ -430,7 +458,7 @@ export class DrizzleChangeUsageRepository implements ChangeUsageRepository {
       SELECT count(*) FILTER (WHERE balance_minor > 0)::int AS bal,
              count(*) FILTER (WHERE advance_balance_minor > 0)::int AS adv
         FROM receivables.billable_account
-       WHERE property_id = ${this.propertyId} AND deleted_at IS NULL`);
+       WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId} AND deleted_at IS NULL`);
     const row = result.rows[0] ?? { bal: 0, adv: 0 };
     return { accountsWithBalance: row.bal, accountsWithAdvance: row.adv, unfinishedRuns: 0 };
   }

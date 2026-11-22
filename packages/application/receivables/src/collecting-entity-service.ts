@@ -7,6 +7,8 @@ import {
   idempotentWrite,
   must,
   type IdempotentResponse,
+  type Page,
+  type PageRequest,
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import {
@@ -120,6 +122,16 @@ export class CollectingEntityService {
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const rows = await tx.entities.listForProperty();
       return ok(await this.view(tx, rows, e.value));
+    });
+  }
+
+  /** API-08: one keyset page by id. Only the rows of the page are decrypted. */
+  async page(actor: Actor, propertyId: string, request: PageRequest, meta: RequestMeta): R<Page<CollectingEntityDto>> {
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, { type: 'collecting_entity' });
+    if (!e.ok) return e;
+    return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const { items, nextCursor } = await tx.entities.page(request);
+      return ok({ items: await this.view(tx, [...items], e.value), nextCursor });
     });
   }
 

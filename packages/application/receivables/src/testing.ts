@@ -11,6 +11,8 @@ import {
   type AccessDenialLog,
   type AuditEntry,
   type OutboxEvent,
+  type Page,
+  type PageRequest,
 } from '@propsquare/application-kernel';
 import type { BankDetails, BillingSettings, ChangeUsage, SeriesKind } from '@propsquare/domain-receivables';
 import { DEFAULT_BILLING_SETTINGS, initialSeriesYear } from '@propsquare/domain-receivables';
@@ -165,6 +167,10 @@ function mapViolation(e: unknown): never {
   throw e;
 }
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** An invalid cursor is the first page, as in the adapters. */
+const decodeCursor = (cursor: string | undefined) => (cursor && UUID_RE.test(cursor) ? cursor : null);
+
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export class SequenceIds implements IdGenerator {
@@ -244,7 +250,15 @@ export class FakeReceivables {
     const { propertyId } = scope;
     const here = (r: { tenantId: string; propertyId: string }) =>
       r.tenantId === scope.tenantId && r.propertyId === propertyId;
+    const pageOf = <T extends { id: string }>(rows: T[], request: PageRequest): Page<T> => {
+      const after = decodeCursor(request.cursor);
+      const sorted = rows.filter((r) => !after || r.id > after).sort((a, b) => a.id.localeCompare(b.id));
+      const items = sorted.slice(0, request.limit);
+      const last = items[items.length - 1];
+      return { items, nextCursor: sorted.length > request.limit && last ? last.id : null };
+    };
     const entities: EntityRepository = {
+      page: async (request) => pageOf(s.entities.filter(here), request),
       listForProperty: async () =>
         s.entities
           .filter(here)
@@ -293,6 +307,11 @@ export class FakeReceivables {
         ),
     };
     const series: NumberSeriesRepository = {
+      page: async (request) =>
+        pageOf(
+          s.series.filter((r) => here(r) && r.retiredAt === null),
+          request,
+        ),
       listForProperty: async () =>
         s.series
           .filter((r) => here(r) && r.retiredAt === null)

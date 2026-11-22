@@ -1,4 +1,11 @@
-import type { AccessDenialLog, AuditRecorder, EventOutbox, IdempotencyLedger } from '@propsquare/application-kernel';
+import type {
+  AccessDenialLog,
+  AuditRecorder,
+  EventOutbox,
+  IdempotencyLedger,
+  Page,
+  PageRequest,
+} from '@propsquare/application-kernel';
 import type {
   BankDetails,
   BillingSettings,
@@ -48,6 +55,8 @@ export interface CollectingEntityRow {
 export interface EntityRepository {
   /** Every entity of the property (cancelled included), oldest effective date first. */
   listForProperty(): Promise<CollectingEntityRow[]>;
+  /** API-08: one keyset page by id (tenant and property scoped, limit + 1). An invalid cursor gives the first page. */
+  page(request: PageRequest): Promise<Page<CollectingEntityRow>>;
   /** One entity; `forUpdate` takes the row lock. */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<CollectingEntityRow | null>;
   insert(row: CollectingEntityRow): Promise<void>;
@@ -79,6 +88,8 @@ export interface NumberSeriesRow {
 export interface NumberSeriesRepository {
   /** The live (not retired) series of the property by year; `forUpdate` takes their row locks (ADM-04). */
   listForProperty(opts?: { forUpdate?: boolean }): Promise<NumberSeriesRow[]>;
+  /** API-08: one keyset page of the live series by id, as for the entities. */
+  page(request: PageRequest): Promise<Page<NumberSeriesRow>>;
   forEntity(collectingEntityId: string): Promise<NumberSeriesRow[]>;
   get(id: string, opts?: { forUpdate?: boolean }): Promise<NumberSeriesRow | null>;
   /** Inserts series rows of a new entity (one per kind for its financial year). */

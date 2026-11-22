@@ -15,7 +15,6 @@ import {
 } from '@propsquare/contracts';
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { CurrentActor, Meta } from '../http/decorators';
-import { paginate } from '../http/cursor';
 import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
 import { parse, unwrap } from '../http/result';
 import { pageInfo, parseList, shape } from '../http/shape';
@@ -45,8 +44,7 @@ export class ReceivablesController {
     @Meta() meta: RequestMeta,
   ) {
     const q = parse(ListParamsSchema, query);
-    const all = unwrap(await this.s.receivables.entities.list(actor, id, meta));
-    const page = paginate(all, q.limit, q.cursor);
+    const page = unwrap(await this.s.receivables.entities.page(actor, id, { limit: q.limit, cursor: q.cursor }, meta));
     const fields = parseList(q.fields);
     return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
   }
@@ -174,8 +172,9 @@ export class ReceivablesController {
   ) {
     const p = parse(ReceivablesParams, params);
     const q = parse(ListParamsSchema, query);
-    const all = unwrap(await this.s.receivables.series.list(actor, p.propertyId, meta));
-    const page = paginate(all, q.limit, q.cursor);
+    const page = unwrap(
+      await this.s.receivables.series.page(actor, p.propertyId, { limit: q.limit, cursor: q.cursor }, meta),
+    );
     const fields = parseList(q.fields);
     return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
   }

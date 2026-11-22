@@ -7,6 +7,8 @@ import {
   idempotentWrite,
   must,
   type IdempotentResponse,
+  type Page,
+  type PageRequest,
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import {
@@ -56,6 +58,17 @@ export class NumberSeriesService {
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const startMonth = startMonthOf(await tx.settings.get());
       return ok((await tx.series.listForProperty()).map((r) => toSeriesDto(r, startMonth)));
+    });
+  }
+
+  /** API-08: one keyset page by id. */
+  async page(actor: Actor, propertyId: string, request: PageRequest, meta: RequestMeta): R<Page<NumberSeriesDto>> {
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, { type: 'number_series' });
+    if (!e.ok) return e;
+    return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const startMonth = startMonthOf(await tx.settings.get());
+      const { items, nextCursor } = await tx.series.page(request);
+      return ok({ items: items.map((r) => toSeriesDto(r, startMonth)), nextCursor });
     });
   }
 
