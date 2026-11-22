@@ -21,8 +21,8 @@ const entity = {
   bank: {
     accountHolderName: 'Green Meadows Maintenance Trust',
     accountNumberMasked: 'XXXXXXXX9012',
-    ifsc: 'HDFC0001234',
-    bankName: 'HDFC Bank',
+    ifsc: 'TEST0000001',
+    bankName: 'Synthetic Test Bank',
   },
   version: 1,
 };
@@ -30,8 +30,8 @@ const entity = {
 const bankInput = {
   accountHolderName: 'Green Meadows Maintenance Trust',
   accountNumber: '123456789012',
-  ifsc: 'HDFC0001234',
-  bankName: 'HDFC Bank',
+  ifsc: 'TEST0000001',
+  bankName: 'Synthetic Test Bank',
 };
 
 const settings = {
@@ -61,7 +61,7 @@ const series = (id: string, kind: 'invoice' | 'opening', prefix: string) => ({
 });
 
 export const codes = {
-  listCollectingEntities: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  listCollectingEntities: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   createCollectingEntity: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
@@ -88,7 +88,13 @@ export const codes = {
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'NUMBER_SERIES_IN_USE'],
   },
-  listNumberSeries: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  listNumberSeries: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  openNumberSeries: {
+    400: ['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['CONFLICT', 'INVALID_STATE', 'IDEMPOTENCY_KEY_REUSED'],
+  },
   updateNumberSeries: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
@@ -98,7 +104,7 @@ export const codes = {
 } as const;
 
 export const examples = {
-  listCollectingEntities: { response: { items: [entity] } },
+  listCollectingEntities: { response: { items: [entity], pageInfo: { nextCursor: null, hasNextPage: false } } },
   createCollectingEntity: {
     request: {
       legalName: 'Green Meadows Maintenance Trust',
@@ -120,7 +126,14 @@ export const examples = {
     response: { ...settings, cycle: 'quarterly', version: 2 },
   },
   listNumberSeries: {
-    response: { items: [series(SERIES, 'invoice', 'INV'), series(SERIES_OPENING, 'opening', 'OPN')] },
+    response: {
+      items: [series(SERIES, 'invoice', 'INV'), series(SERIES_OPENING, 'opening', 'OPN')],
+      pageInfo: { nextCursor: null, hasNextPage: false },
+    },
+  },
+  openNumberSeries: {
+    request: { collectingEntityId: ENTITY, series: 'invoice', financialYear: 2027 },
+    response: { ...series(SERIES, 'invoice', 'INV'), financialYear: 2027, financialYearLabel: '2027-28' },
   },
   updateNumberSeries: {
     request: { version: 1, nextNumber: 50 },

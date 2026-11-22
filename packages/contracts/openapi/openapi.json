@@ -6938,10 +6938,14 @@
             "items": {
               "$ref": "#/components/schemas/CollectingEntity"
             }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
           }
         },
         "required": [
-          "items"
+          "items",
+          "pageInfo"
         ]
       },
       "BankDetailsInput": {
@@ -6960,7 +6964,7 @@
           "ifsc": {
             "type": "string",
             "pattern": "^[A-Za-z]{4}0[A-Za-z0-9]{6}$",
-            "example": "HDFC0001234"
+            "example": "TEST0000001"
           },
           "bankName": {
             "type": "string",
@@ -7009,6 +7013,18 @@
             "type": "string",
             "pattern": "^[A-Za-z0-9-]{1,4}$",
             "description": "OQ-69: unique per tax registration, series and financial year within the tenant."
+          },
+          "replacesEntityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "OQ-86: required for a change once an entity exists: the collecting entity the change replaces.",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "replacesVersion": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "OQ-86: the version of the replaced entity as last read; a stale version is 409 VERSION_CONFLICT."
           }
         },
         "required": [
@@ -7257,10 +7273,43 @@
             "items": {
               "$ref": "#/components/schemas/NumberSeries"
             }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
           }
         },
         "required": [
-          "items"
+          "items",
+          "pageInfo"
+        ]
+      },
+      "CreateNumberSeries": {
+        "type": "object",
+        "properties": {
+          "collectingEntityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "series": {
+            "type": "string",
+            "enum": [
+              "invoice",
+              "opening"
+            ]
+          },
+          "financialYear": {
+            "type": "integer",
+            "minimum": 2000,
+            "maximum": 2999,
+            "description": "Start year of the financial year to open: the year after the latest one of this series."
+          }
+        },
+        "required": [
+          "collectingEntityId",
+          "series",
+          "financialYear"
         ]
       },
       "PatchNumberSeries": {
@@ -24105,7 +24154,7 @@
           "billing"
         ],
         "summary": "List the collecting entities of a property with status and masked bank details",
-        "description": "Requirements: RWA-01, OQ-73",
+        "description": "Requirements: RWA-01, OQ-73, API-08",
         "security": [
           {
             "bearerAuth": []
@@ -24122,6 +24171,46 @@
             "required": true,
             "name": "propertyId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
           },
           {
             "schema": {
@@ -24155,12 +24244,34 @@
                       "bank": {
                         "accountHolderName": "Green Meadows Maintenance Trust",
                         "accountNumberMasked": "XXXXXXXX9012",
-                        "ifsc": "HDFC0001234",
-                        "bankName": "HDFC Bank"
+                        "ifsc": "TEST0000001",
+                        "bankName": "Synthetic Test Bank"
                       },
                       "version": 1
                     }
-                  ]
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -24281,8 +24392,8 @@
                 "bank": {
                   "accountHolderName": "Green Meadows Maintenance Trust",
                   "accountNumber": "123456789012",
-                  "ifsc": "HDFC0001234",
-                  "bankName": "HDFC Bank"
+                  "ifsc": "TEST0000001",
+                  "bankName": "Synthetic Test Bank"
                 },
                 "effectiveFrom": "2026-04-01"
               }
@@ -24309,8 +24420,8 @@
                   "bank": {
                     "accountHolderName": "Green Meadows Maintenance Trust",
                     "accountNumberMasked": "XXXXXXXX9012",
-                    "ifsc": "HDFC0001234",
-                    "bankName": "HDFC Bank"
+                    "ifsc": "TEST0000001",
+                    "bankName": "Synthetic Test Bank"
                   },
                   "version": 1
                 }
@@ -24437,7 +24548,7 @@
           "billing"
         ],
         "summary": "Read one collecting entity (masked bank details)",
-        "description": "Requirements: RWA-01",
+        "description": "Requirements: RWA-01, API-08",
         "security": [
           {
             "bearerAuth": []
@@ -24469,6 +24580,26 @@
           {
             "schema": {
               "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Client semver (API-05)."
             },
             "required": false,
@@ -24496,8 +24627,8 @@
                   "bank": {
                     "accountHolderName": "Green Meadows Maintenance Trust",
                     "accountNumberMasked": "XXXXXXXX9012",
-                    "ifsc": "HDFC0001234",
-                    "bankName": "HDFC Bank"
+                    "ifsc": "TEST0000001",
+                    "bankName": "Synthetic Test Bank"
                   },
                   "version": 1
                 }
@@ -24641,8 +24772,8 @@
                   "bank": {
                     "accountHolderName": "Green Meadows Maintenance Trust",
                     "accountNumberMasked": "XXXXXXXX9012",
-                    "ifsc": "HDFC0001234",
-                    "bankName": "HDFC Bank"
+                    "ifsc": "TEST0000001",
+                    "bankName": "Synthetic Test Bank"
                   },
                   "version": 2
                 }
@@ -24823,8 +24954,8 @@
                   "bank": {
                     "accountHolderName": "Green Meadows Maintenance Trust",
                     "accountNumberMasked": "XXXXXXXX9012",
-                    "ifsc": "HDFC0001234",
-                    "bankName": "HDFC Bank"
+                    "ifsc": "TEST0000001",
+                    "bankName": "Synthetic Test Bank"
                   },
                   "version": 2
                 }
@@ -24933,7 +25064,7 @@
           "billing"
         ],
         "summary": "Read the billing settings of a property (BRD defaults until changed)",
-        "description": "Requirements: BIL-04, ADM-04",
+        "description": "Requirements: BIL-04, ADM-04, API-08",
         "security": [
           {
             "bearerAuth": []
@@ -24950,6 +25081,26 @@
             "required": true,
             "name": "propertyId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
           },
           {
             "schema": {
@@ -25217,7 +25368,7 @@
           "billing"
         ],
         "summary": "List the number series of a property (prefix, next number, financial year)",
-        "description": "Requirements: ADM-04, OQ-01",
+        "description": "Requirements: ADM-04, OQ-01, API-08",
         "security": [
           {
             "bearerAuth": []
@@ -25234,6 +25385,46 @@
             "required": true,
             "name": "propertyId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
           },
           {
             "schema": {
@@ -25277,7 +25468,29 @@
                       "used": false,
                       "version": 1
                     }
-                  ]
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }
@@ -25320,6 +25533,200 @@
                 "example": {
                   "error": {
                     "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "openNumberSeries",
+        "tags": [
+          "billing"
+        ],
+        "summary": "Open the next financial year of a number series before its first use",
+        "description": "OQ-84. Tenant administrator and accountant. The series takes the prefix of the latest year, starts at number 1 and is unused. Idempotent (ADR-0007).\n\nRequirements: OQ-84, ADM-04, OQ-68, OQ-73",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateNumberSeries"
+              },
+              "example": {
+                "collectingEntityId": "0196f4e0-5555-7fff-8aaa-000000000005",
+                "series": "invoice",
+                "financialYear": 2027
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Open the next financial year of a number series before its first use",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NumberSeries"
+                },
+                "example": {
+                  "id": "0196f4f0-6666-7aaa-8bbb-000000000006",
+                  "collectingEntityId": "0196f4e0-5555-7fff-8aaa-000000000005",
+                  "series": "invoice",
+                  "financialYear": 2027,
+                  "financialYearLabel": "2027-28",
+                  "prefix": "INV",
+                  "nextNumber": 1,
+                  "used": false,
+                  "version": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT, INVALID_STATE, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "IDEMPOTENCY_KEY_REUSED",
                     "message": "The request was refused; see the stable code.",
                     "details": [],
                     "requestId": "req-example-0001"

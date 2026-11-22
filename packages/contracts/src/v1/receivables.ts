@@ -1,6 +1,6 @@
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
-import { VersionSchema } from './shared';
+import { paginated, VersionSchema } from './shared';
 
 /**
  * Receivables contract, I4 slice 1: collecting entity (RWA-01, OQ-67, OQ-73), billing settings (BIL-04, ADM-04) and
@@ -28,7 +28,7 @@ export const BankDetailsBody = z
     ifsc: z
       .string()
       .regex(/^[A-Za-z]{4}0[A-Za-z0-9]{6}$/, 'must be an IFSC code')
-      .openapi({ example: 'HDFC0001234' }),
+      .openapi({ example: 'TEST0000001' }),
     bankName: z.string().trim().min(1).max(120),
   })
   .openapi('BankDetailsInput');
@@ -59,6 +59,12 @@ export const CreateCollectingEntityBody = z
     }),
     invoicePrefix: PrefixSchema.optional(),
     openingPrefix: PrefixSchema.optional(),
+    replacesEntityId: UuidV7Schema.optional().openapi({
+      description: 'OQ-86: required for a change once an entity exists: the collecting entity the change replaces.',
+    }),
+    replacesVersion: VersionSchema.optional().openapi({
+      description: 'OQ-86: the version of the replaced entity as last read; a stale version is 409 VERSION_CONFLICT.',
+    }),
   })
   .openapi('CreateCollectingEntity');
 
@@ -89,7 +95,7 @@ export const CollectingEntityView = z
   })
   .openapi('CollectingEntity');
 
-export const CollectingEntityList = z.object({ items: z.array(CollectingEntityView) }).openapi('CollectingEntityList');
+export const CollectingEntityList = paginated('CollectingEntityList', CollectingEntityView);
 
 export const BillingCycleSchema = z.enum(['monthly', 'quarterly', 'half_yearly', 'yearly']);
 export const RunModeSchema = z.enum(['wait_for_approval', 'auto_post']);
@@ -132,7 +138,21 @@ export const NumberSeriesView = z
   })
   .openapi('NumberSeries');
 
-export const NumberSeriesList = z.object({ items: z.array(NumberSeriesView) }).openapi('NumberSeriesList');
+export const NumberSeriesList = paginated('NumberSeriesList', NumberSeriesView);
+
+/** OQ-84: opens the next financial year's series of one entity and kind (tenant administrator and accountant). */
+export const CreateNumberSeriesBody = z
+  .object({
+    collectingEntityId: UuidV7Schema,
+    series: z.enum(['invoice', 'opening']),
+    financialYear: z
+      .number()
+      .int()
+      .min(2000)
+      .max(2999)
+      .openapi({ description: 'Start year of the financial year to open: the year after the latest one of this series.' }),
+  })
+  .openapi('CreateNumberSeries');
 
 export const PatchNumberSeriesBody = z
   .object({

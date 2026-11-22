@@ -2336,7 +2336,7 @@ export interface paths {
     };
     /**
      * List the collecting entities of a property with status and masked bank details
-     * @description Requirements: RWA-01, OQ-73
+     * @description Requirements: RWA-01, OQ-73, API-08
      */
     get: operations['listCollectingEntities'];
     put?: never;
@@ -2362,7 +2362,7 @@ export interface paths {
     };
     /**
      * Read one collecting entity (masked bank details)
-     * @description Requirements: RWA-01
+     * @description Requirements: RWA-01, API-08
      */
     get: operations['getCollectingEntity'];
     put?: never;
@@ -2408,7 +2408,7 @@ export interface paths {
     };
     /**
      * Read the billing settings of a property (BRD defaults until changed)
-     * @description Requirements: BIL-04, ADM-04
+     * @description Requirements: BIL-04, ADM-04, API-08
      */
     get: operations['getBillingSettings'];
     put?: never;
@@ -2434,11 +2434,17 @@ export interface paths {
     };
     /**
      * List the number series of a property (prefix, next number, financial year)
-     * @description Requirements: ADM-04, OQ-01
+     * @description Requirements: ADM-04, OQ-01, API-08
      */
     get: operations['listNumberSeries'];
     put?: never;
-    post?: never;
+    /**
+     * Open the next financial year of a number series before its first use
+     * @description OQ-84. Tenant administrator and accountant. The series takes the prefix of the latest year, starts at number 1 and is unused. Idempotent (ADR-0007).
+     *
+     *     Requirements: OQ-84, ADM-04, OQ-68, OQ-73
+     */
+    post: operations['openNumberSeries'];
     delete?: never;
     options?: never;
     head?: never;
@@ -4691,12 +4697,13 @@ export interface components {
     };
     CollectingEntityList: {
       items: components['schemas']['CollectingEntity'][];
+      pageInfo: components['schemas']['PageInfo'];
     };
     BankDetailsInput: {
       accountHolderName: string;
       /** @description Written once; never returned. Only the last four digits are shown. */
       accountNumber: string;
-      /** @example HDFC0001234 */
+      /** @example TEST0000001 */
       ifsc: string;
       bankName: string;
     };
@@ -4714,6 +4721,14 @@ export interface components {
       invoicePrefix?: string;
       /** @description OQ-69: unique per tax registration, series and financial year within the tenant. */
       openingPrefix?: string;
+      /**
+       * Format: uuid
+       * @description OQ-86: required for a change once an entity exists: the collecting entity the change replaces.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      replacesEntityId?: string;
+      /** @description OQ-86: the version of the replaced entity as last read; a stale version is 409 VERSION_CONFLICT. */
+      replacesVersion?: number;
     };
     PatchCollectingEntity: {
       /** @description Current version of the record (optimistic locking). */
@@ -4787,6 +4802,18 @@ export interface components {
     };
     NumberSeriesList: {
       items: components['schemas']['NumberSeries'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    CreateNumberSeries: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      collectingEntityId: string;
+      /** @enum {string} */
+      series: 'invoice' | 'opening';
+      /** @description Start year of the financial year to open: the year after the latest one of this series. */
+      financialYear: number;
     };
     PatchNumberSeries: {
       /** @description Current version of the record (optimistic locking). */
@@ -16534,7 +16561,12 @@ export interface operations {
   };
   listCollectingEntities: {
     parameters: {
-      query?: never;
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+      };
       header?: {
         'x-client-version'?: string;
       };
@@ -16566,15 +16598,38 @@ export interface operations {
            *           "bank": {
            *             "accountHolderName": "Green Meadows Maintenance Trust",
            *             "accountNumberMasked": "XXXXXXXX9012",
-           *             "ifsc": "HDFC0001234",
-           *             "bankName": "HDFC Bank"
+           *             "ifsc": "TEST0000001",
+           *             "bankName": "Synthetic Test Bank"
            *           },
            *           "version": 1
            *         }
-           *       ]
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
            *     }
            */
           'application/json': components['schemas']['CollectingEntityList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
       /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
@@ -16656,8 +16711,8 @@ export interface operations {
          *       "bank": {
          *         "accountHolderName": "Green Meadows Maintenance Trust",
          *         "accountNumber": "123456789012",
-         *         "ifsc": "HDFC0001234",
-         *         "bankName": "HDFC Bank"
+         *         "ifsc": "TEST0000001",
+         *         "bankName": "Synthetic Test Bank"
          *       },
          *       "effectiveFrom": "2026-04-01"
          *     }
@@ -16685,8 +16740,8 @@ export interface operations {
            *       "bank": {
            *         "accountHolderName": "Green Meadows Maintenance Trust",
            *         "accountNumberMasked": "XXXXXXXX9012",
-           *         "ifsc": "HDFC0001234",
-           *         "bankName": "HDFC Bank"
+           *         "ifsc": "TEST0000001",
+           *         "bankName": "Synthetic Test Bank"
            *       },
            *       "version": 1
            *     }
@@ -16811,7 +16866,10 @@ export interface operations {
   };
   getCollectingEntity: {
     parameters: {
-      query?: never;
+      query?: {
+        fields?: string;
+        include?: string;
+      };
       header?: {
         'x-client-version'?: string;
       };
@@ -16842,8 +16900,8 @@ export interface operations {
            *       "bank": {
            *         "accountHolderName": "Green Meadows Maintenance Trust",
            *         "accountNumberMasked": "XXXXXXXX9012",
-           *         "ifsc": "HDFC0001234",
-           *         "bankName": "HDFC Bank"
+           *         "ifsc": "TEST0000001",
+           *         "bankName": "Synthetic Test Bank"
            *       },
            *       "version": 1
            *     }
@@ -16952,8 +17010,8 @@ export interface operations {
            *       "bank": {
            *         "accountHolderName": "Green Meadows Maintenance Trust",
            *         "accountNumberMasked": "XXXXXXXX9012",
-           *         "ifsc": "HDFC0001234",
-           *         "bankName": "HDFC Bank"
+           *         "ifsc": "TEST0000001",
+           *         "bankName": "Synthetic Test Bank"
            *       },
            *       "version": 2
            *     }
@@ -17099,8 +17157,8 @@ export interface operations {
            *       "bank": {
            *         "accountHolderName": "Green Meadows Maintenance Trust",
            *         "accountNumberMasked": "XXXXXXXX9012",
-           *         "ifsc": "HDFC0001234",
-           *         "bankName": "HDFC Bank"
+           *         "ifsc": "TEST0000001",
+           *         "bankName": "Synthetic Test Bank"
            *       },
            *       "version": 2
            *     }
@@ -17206,7 +17264,10 @@ export interface operations {
   };
   getBillingSettings: {
     parameters: {
-      query?: never;
+      query?: {
+        fields?: string;
+        include?: string;
+      };
       header?: {
         'x-client-version'?: string;
       };
@@ -17444,7 +17505,12 @@ export interface operations {
   };
   listNumberSeries: {
     parameters: {
-      query?: never;
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+      };
       header?: {
         'x-client-version'?: string;
       };
@@ -17486,10 +17552,33 @@ export interface operations {
            *           "used": false,
            *           "version": 1
            *         }
-           *       ]
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
            *     }
            */
           'application/json': components['schemas']['NumberSeriesList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
       /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
@@ -17530,6 +17619,168 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  openNumberSeries: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "collectingEntityId": "0196f4e0-5555-7fff-8aaa-000000000005",
+         *       "series": "invoice",
+         *       "financialYear": 2027
+         *     }
+         */
+        'application/json': components['schemas']['CreateNumberSeries'];
+      };
+    };
+    responses: {
+      /** @description Open the next financial year of a number series before its first use */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4f0-6666-7aaa-8bbb-000000000006",
+           *       "collectingEntityId": "0196f4e0-5555-7fff-8aaa-000000000005",
+           *       "series": "invoice",
+           *       "financialYear": 2027,
+           *       "financialYearLabel": "2027-28",
+           *       "prefix": "INV",
+           *       "nextNumber": 1,
+           *       "used": false,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['NumberSeries'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT, INVALID_STATE, IDEMPOTENCY_KEY_REUSED, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "IDEMPOTENCY_KEY_REUSED",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
