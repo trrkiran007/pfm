@@ -1,0 +1,34 @@
+import { describe, expect, it } from 'vitest';
+import { V1_ROUTES, type RouteDef } from './routes';
+
+/**
+ * ADR-0008 contract rule: a human-visible document number is never a lookup key. No path parameter, query parameter or
+ * request body field of any operation carries a document number. The one allowance (addendum A1) is the `number` query
+ * filter on the staff list endpoints of invoices and receipts, and it is not in this slice yet.
+ */
+const DOCUMENT_NUMBER_NAME = /^(number|invoiceNumber|receiptNumber|documentNumber|invoiceNo|receiptNo)$/i;
+const RCV = V1_ROUTES.filter((r) => r.tag === 'billing');
+
+const fieldsOf = (schema: unknown): string[] => {
+  const shape = (schema as { shape?: Record<string, unknown> } | undefined)?.shape;
+  return shape ? Object.keys(shape) : [];
+};
+
+describe('ADR-0008 numbers are never identifiers (contract)', () => {
+  it('ADR-0008: the receivables operations are present in the contract', () => {
+    expect(RCV.length).toBeGreaterThanOrEqual(9);
+  });
+
+  it.each(V1_ROUTES.map((r) => [r.operationId, r] as const))(
+    'ADR-0008: %s has no path, query or body field named for a document number',
+    (_id, route: RouteDef) => {
+      const names = [...fieldsOf(route.params), ...fieldsOf(route.query), ...fieldsOf(route.body)];
+      expect(names.filter((n) => DOCUMENT_NUMBER_NAME.test(n))).toEqual([]);
+      expect(route.path).not.toMatch(/number|invoiceNo|receiptNo/i);
+    },
+  );
+
+  it('ADR-0008: no operation uses the number filter yet (it arrives with the invoice list, addendum A1)', () => {
+    expect(V1_ROUTES.filter((r) => fieldsOf(r.query).includes('number'))).toEqual([]);
+  });
+});
