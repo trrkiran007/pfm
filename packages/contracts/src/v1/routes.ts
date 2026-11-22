@@ -1,5 +1,12 @@
 import type { OpenAPIRegistry } from '@asteasolutions/zod-to-openapi';
-import { API_BASE_PATH, CLIENT_VERSION_HEADER, ErrorEnvelopeSchema, UuidV7Schema } from '../common';
+import {
+  API_BASE_PATH,
+  CLIENT_VERSION_HEADER,
+  ErrorEnvelopeSchema,
+  IDEMPOTENCY_KEY_HEADER,
+  IdempotencyKeyHeaderSchema,
+  UuidV7Schema,
+} from '../common';
 import { z } from '../zod';
 import * as A from './auth';
 import * as G from './registry';
@@ -31,6 +38,22 @@ export interface RouteDef {
   readonly status?: 200 | 201;
   /** Error statuses this operation documents (401/429 are added for authenticated/auth routes). */
   readonly errors: readonly number[];
+  /**
+   * ADR-0007: the write creates money or bookings and requires an `Idempotency-Key` header. The controller uses
+   * `@Idempotent()`; the API rejects a missing key with 400 IDEMPOTENCY_KEY_REQUIRED before the use case runs.
+   */
+  readonly idempotent?: boolean;
+}
+
+/** The documented `Idempotency-Key` header of a route marked idempotent, otherwise undefined (ADR-0007). */
+export function idempotencyHeaderOf(route: RouteDef) {
+  if (!route.idempotent) return undefined;
+  return {
+    name: 'Idempotency-Key',
+    in: 'header' as const,
+    required: true,
+    schema: IdempotencyKeyHeaderSchema,
+  };
 }
 
 /** Property-registry routes: authenticated, tagged `property-registry`, 403/404 always documented. */
@@ -1297,7 +1320,10 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       426,
       ...(r.auth ? [401] : []),
       ...(r.path.startsWith('/auth') || r.path.startsWith('/invitations') ? [429] : []),
+      // ADR-0007: idempotent writes can answer a missing key (400), a reused key (422) and an in-progress key (409).
+      ...(r.idempotent ? [400, 409, 422] : []),
     ]);
+    const idempotencyHeader = r.idempotent ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema } : {};
     const responses: Record<string, unknown> = {
       [r.status ?? 200]:
         r.operationId === 'exportAuditLog' || r.responseType === 'text/csv'
@@ -1318,7 +1344,7 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       description: [r.description, `Requirements: ${r.requirements.join(', ')}`].filter(Boolean).join('\n\n'),
       ...(r.auth ? { security: [{ bearerAuth: [] }] } : {}),
       request: {
-        headers,
+        headers: headers.extend(idempotencyHeader),
         ...(r.params ? { params: r.params } : {}),
         ...(r.query ? { query: r.query } : {}),
         ...(r.body

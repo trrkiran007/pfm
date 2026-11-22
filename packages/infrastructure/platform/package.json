@@ -26,6 +26,7 @@
     "@opentelemetry/auto-instrumentations-node": "^0.60.0",
     "@opentelemetry/exporter-trace-otlp-http": "^0.202.0",
     "@opentelemetry/sdk-node": "^0.202.0",
+    "@propsquare/application-kernel": "workspace:*",
     "@propsquare/contracts": "workspace:*",
     "@propsquare/shared-kernel": "workspace:*",
     "@sentry/node": "^9.27.0",

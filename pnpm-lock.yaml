@@ -582,6 +582,9 @@ importers:
       '@opentelemetry/sdk-node':
         specifier: ^0.202.0
         version: 0.202.0(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../application/kernel
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../contracts
