@@ -25,8 +25,8 @@ const clock = { now: () => NOW };
 const BANK = {
   accountHolderName: 'Green Meadows Maintenance Trust',
   accountNumber: '123456789012',
-  ifsc: 'HDFC0001234',
-  bankName: 'HDFC Bank',
+  ifsc: 'TEST0001234',
+  bankName: 'Synthetic Test Bank',
 };
 const META = { requestId: '0195f3a0-0000-7000-8000-0000000000ff', ip: null, userAgent: null };
 
@@ -105,6 +105,32 @@ const replaces = (r: unknown) => ({
 });
 
 describe('RWA-01 create and read the collecting entity under RLS', () => {
+  it('ADM-01 / BR-ACC-01: the common columns carry the acting user: created_by and updated_by on the entity and its series, updated_by moves on an edit', async () => {
+    const w = world();
+    const r = await create(w, 'common-1');
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const actor = w.admin.userId;
+    const entity = await db.superPool.query(
+      'SELECT created_by, updated_by FROM receivables.collecting_entity WHERE id = $1',
+      [r.value.body.id],
+    );
+    expect(entity.rows[0]).toEqual({ created_by: actor, updated_by: actor });
+    const series = await db.superPool.query(
+      'SELECT created_by, updated_by FROM receivables.number_series WHERE collecting_entity_id = $1',
+      [r.value.body.id],
+    );
+    expect(series.rows.every((x) => x.created_by === actor && x.updated_by === actor)).toBe(true);
+    const other = { ...w.admin, userId: ids.next() };
+    const edit = await w.svc.entities.update(other, w.property, r.value.body.id, { legalName: 'Renamed Trust' }, 1, META);
+    expect(edit.ok).toBe(true);
+    const after = await db.superPool.query(
+      'SELECT created_by, updated_by FROM receivables.collecting_entity WHERE id = $1',
+      [r.value.body.id],
+    );
+    expect(after.rows[0]).toEqual({ created_by: actor, updated_by: other.userId });
+  });
+
   it('RWA-01 @isolation NFR-08: the first entity is stored for its tenant and property, the account number is sealed, and the list is masked', async () => {
     const w = world();
     const r = await create(w, 'create-1');
