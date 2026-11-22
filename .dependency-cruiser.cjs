@@ -70,7 +70,7 @@ module.exports = {
     {
       name: 'presentation-no-domain',
       comment:
-        'Presentation reaches domain types and helpers through the application package (CLAUDE.md §4, OQ-61). Type-only imports count.',
+        'Presentation reaches domain types and helpers through the application package (CLAUDE.md §4, OQ-61). Type-only imports count. apps/*/scripts and apps/*/test are not presentation: the seed and the tests may use domain packages.',
       severity: 'error',
       from: { path: '^apps/(api|worker)/src/', pathNot: '^apps/(api|worker)/src/(main\\.ts|composition/)' },
       to: { path: '^packages/domain/(?!shared-kernel/)' },

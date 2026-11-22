@@ -74,21 +74,6 @@ importers:
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
-      '@propsquare/domain-bookings':
-        specifier: workspace:*
-        version: link:../../packages/domain/bookings
-      '@propsquare/domain-identity':
-        specifier: workspace:*
-        version: link:../../packages/domain/identity
-      '@propsquare/domain-property-registry':
-        specifier: workspace:*
-        version: link:../../packages/domain/property-registry
-      '@propsquare/domain-residency':
-        specifier: workspace:*
-        version: link:../../packages/domain/residency
-      '@propsquare/domain-tenancy':
-        specifier: workspace:*
-        version: link:../../packages/domain/tenancy
       '@propsquare/infrastructure-audit':
         specifier: workspace:*
         version: link:../../packages/infrastructure/audit
@@ -129,6 +114,15 @@ importers:
       '@propsquare/config':
         specifier: workspace:*
         version: link:../../packages/config
+      '@propsquare/domain-bookings':
+        specifier: workspace:*
+        version: link:../../packages/domain/bookings
+      '@propsquare/domain-identity':
+        specifier: workspace:*
+        version: link:../../packages/domain/identity
+      '@propsquare/domain-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/domain/property-registry
       '@testcontainers/postgresql':
         specifier: ^11.14.0
         version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
