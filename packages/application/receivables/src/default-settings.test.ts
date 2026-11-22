@@ -1,5 +1,8 @@
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { describe, expect, it, vi } from 'vitest';
+import { CollectingEntityService } from './collecting-entity-service';
+import { NumberSeriesService } from './number-series-service';
+import { BANK, FakeReceivables, META, OTHER_PROPERTY, PROPERTY, TENANT, fixedClock } from './testing';
 
 // A property without a stored row follows the one stored default: here it is January, so a hard-coded April shows.
 vi.mock('@propsquare/domain-receivables', async (original) => {
@@ -9,10 +12,6 @@ vi.mock('@propsquare/domain-receivables', async (original) => {
     DEFAULT_BILLING_SETTINGS: { ...domain.DEFAULT_BILLING_SETTINGS, financialYearStartMonth: 1 },
   };
 });
-
-const { CollectingEntityService } = await import('./collecting-entity-service');
-const { NumberSeriesService } = await import('./number-series-service');
-const { BANK, FakeReceivables, META, OTHER_PROPERTY, PROPERTY, TENANT, fixedClock } = await import('./testing');
 
 const ADMIN: Actor = {
   userId: '0195f3a0-0000-7000-8000-0000000000a1',
