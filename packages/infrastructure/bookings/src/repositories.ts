@@ -46,6 +46,7 @@ import {
   isNull,
   lt,
   lte,
+  or,
   sql,
   type SQL,
 } from 'drizzle-orm';
@@ -666,6 +667,43 @@ export class DrizzleBookingRepository implements BookingRepository {
         desc ? desc_(s.booking.startsAt) : asc(s.booking.startsAt),
         desc ? desc_(s.booking.id) : asc(s.booking.id),
       )
+      .limit(limit + 1);
+    const items = rows.slice(0, limit).map(toBooking);
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: rows.length > limit && last ? encodeCursor(last.startsAt.toISOString(), last.id) : null,
+    };
+  }
+
+  /**
+   * OQ-53: slot-blocking bookings (held and not lapsed at `now`, pending approval, confirmed, checked in) whose own
+   * period overlaps [from, to), buffers excluded (OQ-49). Same keyset order as `list`. Reads only.
+   */
+  async affectedByBlackout(
+    input: { amenityId: string; from: Date; to: Date; now: Date },
+    page: PageRequest,
+  ): Promise<Page<Booking>> {
+    const limit = CLAMP(page.limit);
+    const blocking = or(
+      inArray(s.booking.status, ['pending_approval', 'confirmed', 'checked_in']),
+      and(eq(s.booking.status, 'held'), or(isNull(s.booking.holdExpiresAt), gt(s.booking.holdExpiresAt, input.now))),
+    );
+    const conds: SQL[] = [
+      eq(s.booking.propertyId, this.propertyId),
+      eq(s.booking.amenityId, input.amenityId),
+      lt(s.booking.startsAt, input.to),
+      gt(s.booking.endsAt, input.from),
+      sql`(${blocking})`,
+    ];
+    const cursor = decodeCursor(page.cursor);
+    if (cursor) {
+      conds.push(sql`(${s.booking.startsAt}, ${s.booking.id}) > (${cursor[0]}::timestamptz, ${cursor[1]}::uuid)`);
+    }
+    const rows = await this.select()
+      .from(s.booking)
+      .where(and(...conds))
+      .orderBy(asc(s.booking.startsAt), asc(s.booking.id))
       .limit(limit + 1);
     const items = rows.slice(0, limit).map(toBooking);
     const last = items[items.length - 1];
