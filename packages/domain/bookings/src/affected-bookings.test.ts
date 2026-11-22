@@ -89,3 +89,35 @@ describe('OQ-53 bookings affected by a blackout', () => {
     expect(out[0]).toBe(a);
   });
 });
+
+describe('OQ-53 verification: hold expiry edge, identical periods and a zero-length overlap', () => {
+  it('OQ-53: a hold that lapses exactly now is not affected, one millisecond later it is (BKG-04: lapsed at now frees the slot)', () => {
+    const atNow = booking({ status: 'held', holdExpiresAt: NOW });
+    const later = booking({ status: 'held', holdExpiresAt: new Date(NOW.getTime() + 1) });
+    const earlier = booking({ status: 'held', holdExpiresAt: new Date(NOW.getTime() - 1) });
+    expect(isAffectedByBlackout(atNow, blackout, NOW)).toBe(false);
+    expect(isAffectedByBlackout(later, blackout, NOW)).toBe(true);
+    expect(isAffectedByBlackout(earlier, blackout, NOW)).toBe(false);
+  });
+
+  it('OQ-53: a booking with the same period as the blackout is affected', () => {
+    const same = booking({ startsAt: blackout.startsAt, endsAt: blackout.endsAt });
+    expect(isAffectedByBlackout(same, blackout, NOW)).toBe(true);
+  });
+
+  it('OQ-53: the answer depends on the clock only through the hold; a confirmed booking is affected at any now', () => {
+    const confirmed = booking();
+    for (const now of [at('2020-01-01T00:00:00Z'), NOW, at('2030-01-01T00:00:00Z')]) {
+      expect(isAffectedByBlackout(confirmed, blackout, now)).toBe(true);
+    }
+  });
+
+  it('OQ-53: the predicate ignores whether the blackout is a closure (the caller decides what a closure does)', () => {
+    const closure: Blackout = { ...blackout, closure: true };
+    expect(isAffectedByBlackout(booking(), closure, NOW)).toBe(true);
+  });
+
+  it('OQ-53: an empty list gives an empty list', () => {
+    expect(bookingsAffectedByBlackout([], blackout, NOW)).toEqual([]);
+  });
+});
