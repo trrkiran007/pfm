@@ -71,7 +71,10 @@ export interface NumberSeriesDto {
 }
 
 /** OQ-82: the label follows the property's financial-year start month (a January start is one calendar year). */
-export function toSeriesDto(row: NumberSeriesRow, startMonth: number): NumberSeriesDto {
+export function toSeriesDto(
+  row: NumberSeriesRow,
+  startMonth: number = DEFAULT_BILLING_SETTINGS.financialYearStartMonth,
+): NumberSeriesDto {
   return {
     id: row.id,
     collectingEntityId: row.collectingEntityId,

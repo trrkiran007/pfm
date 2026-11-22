@@ -31,8 +31,8 @@ const fact = (
 const BANK = {
   accountHolderName: 'Green Meadows Maintenance Trust',
   accountNumber: '123456789012',
-  ifsc: 'HDFC0001234',
-  bankName: 'HDFC Bank',
+  ifsc: 'TEST0001234',
+  bankName: 'Synthetic Test Bank',
 };
 
 describe('RWA-01 bank details (validation and masking)', () => {
@@ -42,8 +42,8 @@ describe('RWA-01 bank details (validation and masking)', () => {
   });
 
   it.each([
-    ['IFSC without the fifth zero', { ifsc: 'HDFC1001234' }],
-    ['IFSC too short', { ifsc: 'HDFC0001' }],
+    ['IFSC without the fifth zero', { ifsc: 'TEST1000001' }],
+    ['IFSC too short', { ifsc: 'TEST0001' }],
     ['account number with letters', { accountNumber: '12345678ABCD' }],
     ['account number too short', { accountNumber: '12345' }],
     ['account number too long', { accountNumber: '1234567890123456789' }],

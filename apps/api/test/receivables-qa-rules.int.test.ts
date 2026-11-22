@@ -605,7 +605,11 @@ describe('ADM-04 / OQ-68 lock after first use', () => {
     ];
     const n = await useNumber(p, inv.id);
     // M1: the series is for the financial year of today, whatever the start date.
-    expect(n).toMatchObject({ sequence: 1, prefix: 'LK1', financialYear: Number(financialYearOf(localDay('Asia/Kolkata', 0) as LocalDate, 4).start.slice(0, 4)) });
+    expect(n).toMatchObject({
+      sequence: 1,
+      prefix: 'LK1',
+      financialYear: Number(financialYearOf(localDay('Asia/Kolkata', 0) as LocalDate, 4).start.slice(0, 4)),
+    });
 
     const after = (await series(p)).find((s) => s.id === inv.id)!;
     expect(after).toMatchObject({ used: true, nextNumber: 2 });

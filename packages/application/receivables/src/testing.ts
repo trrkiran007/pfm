@@ -44,8 +44,8 @@ export const TODAY = '2026-11-22' as LocalDate;
 export const BANK: BankDetails = {
   accountHolderName: 'Green Meadows Maintenance Trust',
   accountNumber: '123456789012',
-  ifsc: 'HDFC0001234',
-  bankName: 'HDFC Bank',
+  ifsc: 'TEST0001234',
+  bankName: 'Synthetic Test Bank',
 };
 
 export interface FakeState {
@@ -395,7 +395,11 @@ export class FakeReceivables {
     this.state.entities.push(row);
     if (this.state.settings.length === 0)
       this.state.settings.push({ propertyId: PROPERTY, settings: DEFAULT_BILLING_SETTINGS, version: 1 });
-    const startYear = initialSeriesYear({ effectiveFrom: from, today: TODAY, financialYearStartMonth: opts.startMonth ?? 4 });
+    const startYear = initialSeriesYear({
+      effectiveFrom: from,
+      today: TODAY,
+      financialYearStartMonth: opts.startMonth ?? 4,
+    });
     for (const kind of ['invoice', 'opening'] as SeriesKind[]) {
       this.state.series.push({
         id: this.ids.next(),

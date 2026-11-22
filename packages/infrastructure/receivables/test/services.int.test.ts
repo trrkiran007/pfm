@@ -122,7 +122,14 @@ describe('RWA-01 create and read the collecting entity under RLS', () => {
     );
     expect(series.rows.every((x) => x.created_by === actor && x.updated_by === actor)).toBe(true);
     const other = { ...w.admin, userId: ids.next() };
-    const edit = await w.svc.entities.update(other, w.property, r.value.body.id, { legalName: 'Renamed Trust' }, 1, META);
+    const edit = await w.svc.entities.update(
+      other,
+      w.property,
+      r.value.body.id,
+      { legalName: 'Renamed Trust' },
+      1,
+      META,
+    );
     expect(edit.ok).toBe(true);
     const after = await db.superPool.query(
       'SELECT created_by, updated_by FROM receivables.collecting_entity WHERE id = $1',
@@ -217,10 +224,12 @@ describe('OQ-67 changes, the gate and the change guard', () => {
     let change: Promise<unknown> = Promise.resolve(undefined);
     try {
       await sleep(100);
-      change = create(w, 'gate-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2', ...replaces(gateFirst) }).then((r) => {
-        finished = true;
-        return r;
-      });
+      change = create(w, 'gate-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2', ...replaces(gateFirst) }).then(
+        (r) => {
+          finished = true;
+          return r;
+        },
+      );
       await sleep(300);
       expect(finished).toBe(false);
     } finally {
@@ -239,7 +248,11 @@ describe('OQ-67 changes, the gate and the change guard', () => {
       `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor) VALUES ($1,$2,$3,$4,15000)`,
       [ids.next(), w.tenant, w.property, ids.next()],
     );
-    const r = await create(w, 'blocked-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2', ...replaces(blockedFirst) });
+    const r = await create(w, 'blocked-change', {
+      invoicePrefix: 'IN2',
+      openingPrefix: 'OP2',
+      ...replaces(blockedFirst),
+    });
     expect(!r.ok && r.error.code).toBe('ENTITY_CHANGE_BLOCKED');
   });
 });
@@ -318,7 +331,9 @@ describe('NFR-08 / BR-ACC-01 tenant isolation through the use cases', () => {
       `SELECT action, entity_type, actor_user_id FROM audit.audit_log WHERE request_id = $1 AND action = 'access.denied'`,
       [META.requestId],
     );
-    expect(rows).toEqual([{ action: 'access.denied', entity_type: 'collecting_entity', actor_user_id: intruder.userId }]);
+    expect(rows).toEqual([
+      { action: 'access.denied', entity_type: 'collecting_entity', actor_user_id: intruder.userId },
+    ]);
   });
 
   it('@isolation NFR-08: a series list for a property of another tenant is empty: the policy hides every row', async () => {

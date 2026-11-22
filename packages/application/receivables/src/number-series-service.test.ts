@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import { NumberSeriesService } from './number-series-service';
 import { FakeReceivables, META, OTHER_PROPERTY, PROPERTY, TENANT } from './testing';
 
-
 const actor = (role: Grant['role'], propertyId: string | null = PROPERTY): Actor => ({
   userId: '0195f3a0-0000-7000-8000-0000000000a1',
   sessionId: '0195f3a0-0000-7000-8000-0000000000a2',
@@ -134,7 +133,13 @@ describe('OQ-84 opening the next financial year', () => {
     const { fake, svc } = setup();
     fake.seedEntity({ from: '2024-04-01' as LocalDate, tax: null });
     const entity = fake.state.entities[0]!;
-    const r = await svc.open(ACCOUNTANT, PROPERTY, { collectingEntityId: entity.id, series: 'invoice', financialYear: 2027 }, { key: 'k-open-1', requestHash: 'h1' }, META);
+    const r = await svc.open(
+      ACCOUNTANT,
+      PROPERTY,
+      { collectingEntityId: entity.id, series: 'invoice', financialYear: 2027 },
+      { key: 'k-open-1', requestHash: 'h1' },
+      META,
+    );
     expect(r.ok, JSON.stringify(r)).toBe(true);
     expect(fake.state.series.filter((s) => s.financialYear === 2027)).toMatchObject([
       { series: 'invoice', prefix: 'INV', nextNumber: 1, firstUsedAt: null },
@@ -144,7 +149,13 @@ describe('OQ-84 opening the next financial year', () => {
   it('OQ-73: a property manager cannot open a year (FORBIDDEN)', async () => {
     const { fake, svc } = setup();
     const entity = fake.seedEntity({ from: '2024-04-01' as LocalDate });
-    const r = await svc.open(PM, PROPERTY, { collectingEntityId: entity.id, series: 'invoice', financialYear: 2027 }, { key: 'k-open-2', requestHash: 'h2' }, META);
+    const r = await svc.open(
+      PM,
+      PROPERTY,
+      { collectingEntityId: entity.id, series: 'invoice', financialYear: 2027 },
+      { key: 'k-open-2', requestHash: 'h2' },
+      META,
+    );
     expect(!r.ok && r.error.code).toBe('FORBIDDEN');
   });
 });

@@ -78,11 +78,7 @@ export class BillingSettingsService {
    * entity's initial date (OQ-66). Used series keep their year (the start month is locked once any series is used).
    * Runs in the settings transaction under the posting gate, so no posting sees a half-moved year.
    */
-  private async rekeyUnusedSeries(
-    tx: ReceivablesTx,
-    timezone: string,
-    startMonth: number,
-  ): Promise<void> {
+  private async rekeyUnusedSeries(tx: ReceivablesTx, timezone: string, startMonth: number): Promise<void> {
     const today = localDateInZone(this.d.clock.now(), timezone);
     const entities = new Map((await tx.entities.listForProperty()).map((r) => [r.id, r]));
     for (const row of await tx.series.listForProperty()) {

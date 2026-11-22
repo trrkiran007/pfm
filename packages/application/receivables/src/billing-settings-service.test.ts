@@ -108,7 +108,9 @@ describe('M3 / OQ-68 the start month re-keys unused series', () => {
     const r = await svc.update(ADMIN, PROPERTY, { financialYearStartMonth: 12 }, 1, META);
     expect(r.ok).toBe(true);
     // Today is 22 November 2026: under a December start the year began on 1 December 2025.
-    expect(fake.state.series.filter((s) => s.propertyId === PROPERTY).map((s) => s.financialYear)).toEqual([2025, 2025]);
+    expect(fake.state.series.filter((s) => s.propertyId === PROPERTY).map((s) => s.financialYear)).toEqual([
+      2025, 2025,
+    ]);
   });
 });
 

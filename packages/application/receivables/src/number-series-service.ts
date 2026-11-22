@@ -9,12 +9,7 @@ import {
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import {
-  changeSeries,
-  normalizePrefix,
-  validateNextNumber,
-  type SeriesKind,
-} from '@propsquare/domain-receivables';
+import { changeSeries, normalizePrefix, validateNextNumber, type SeriesKind } from '@propsquare/domain-receivables';
 import { domainError, err, ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, invalidState, versionConflict } from './access';
 import { toSeriesDto, type NumberSeriesDto } from './dto';
@@ -63,7 +58,11 @@ export class NumberSeriesService {
     const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'number_series' });
     if (!e.ok) return e;
     if (!Number.isInteger(input.financialYear) || input.financialYear < 2000 || input.financialYear > 2999)
-      return err(domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field: 'financialYear', message: 'must be a year from 2000 to 2999' }]));
+      return err(
+        domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+          { field: 'financialYear', message: 'must be a year from 2000 to 2999' },
+        ]),
+      );
 
     const stored = await this.d.uow.storedIdempotency(
       { tenantId: e.value.tenantId, propertyId },
@@ -73,7 +72,10 @@ export class NumberSeriesService {
     if (stored && stored.statusCode !== null) {
       if (stored.requestHash !== idempotency.requestHash)
         return err(
-          appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'),
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
         );
       return ok({ status: stored.statusCode, body: stored.response as NumberSeriesDto, replayed: true });
     }
@@ -83,7 +85,8 @@ export class NumberSeriesService {
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const settings = await tx.settings.lockGateForUpdate();
           const entity = await tx.entities.get(input.collectingEntityId);
-          if (!entity || entity.cancelledAt !== null) return deny({ type: 'collecting_entity', id: input.collectingEntityId });
+          if (!entity || entity.cancelledAt !== null)
+            return deny({ type: 'collecting_entity', id: input.collectingEntityId });
           return ok(
             await idempotentWrite(
               tx.idempotency,
@@ -102,8 +105,7 @@ export class NumberSeriesService {
                   (best, r) => (best === null || r.financialYear > best.financialYear ? r : best),
                   null,
                 );
-                if (!latest)
-                  abort(invalidState('The collecting entity has no series of this kind to open a year for'));
+                if (!latest) abort(invalidState('The collecting entity has no series of this kind to open a year for'));
                 if (input.financialYear !== latest.financialYear + 1)
                   abort(
                     domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
@@ -183,9 +185,11 @@ export class NumberSeriesService {
           );
           if (sibling)
             abort(
-              domainError(AppErrorCodes.CONFLICT, 'The other series of this collecting entity already uses this prefix', [
-                { field: 'prefix' },
-              ]),
+              domainError(
+                AppErrorCodes.CONFLICT,
+                'The other series of this collecting entity already uses this prefix',
+                [{ field: 'prefix' }],
+              ),
             );
           const next: NumberSeriesRow = {
             ...row,

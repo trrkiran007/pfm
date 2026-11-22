@@ -177,7 +177,11 @@ export class CollectingEntityService {
       const result = await this.createOnce(actor, propertyId, e.value, checked.value, input, prefixes.value, meta);
       if (result.ok || attempt >= MAX_DEFAULT_ATTEMPTS || !isPrefixClash(result.error, prefixes.value)) {
         if (!result.ok) return result;
-        return ok({ status: result.value.status, body: await this.unseal(result.value.body), replayed: result.value.replayed });
+        return ok({
+          status: result.value.status,
+          body: await this.unseal(result.value.body),
+          replayed: result.value.replayed,
+        });
       }
     }
   }
@@ -259,7 +263,12 @@ export class CollectingEntityService {
     const invoice = checked.invoicePrefix ?? firstFreeDefaultPrefix('invoice', taken);
     const opening = checked.openingPrefix ?? firstFreeDefaultPrefix('opening', taken);
     if (invoice === null || opening === null)
-      return err(domainError(ReceivablesErrorCodes.NUMBER_SERIES_EXHAUSTED, 'No default prefix is free for this registration and year'));
+      return err(
+        domainError(
+          ReceivablesErrorCodes.NUMBER_SERIES_EXHAUSTED,
+          'No default prefix is free for this registration and year',
+        ),
+      );
     return ok({
       invoice,
       opening,
@@ -610,14 +619,13 @@ function validateCreate(input: CreateCollectingEntityInput): Result<ValidCreate,
   // OQ-69 / OQ-82 (M5): the two series of one registration and year need distinct prefixes.
   if (invoice?.ok && opening?.ok && invoice.value === opening.value)
     return err(
-      domainError(AppErrorCodes.CONFLICT, 'The invoice and opening prefixes must differ', [{ field: PREFIX_CONSTRAINT_FIELD }]),
+      domainError(AppErrorCodes.CONFLICT, 'The invoice and opening prefixes must differ', [
+        { field: PREFIX_CONSTRAINT_FIELD },
+      ]),
     );
   if (input.effectiveFrom !== undefined && !isLocalDate(input.effectiveFrom))
     return err(invalid('effectiveFrom', 'must be a date YYYY-MM-DD'));
-  if (
-    input.replacesVersion !== undefined &&
-    (!Number.isInteger(input.replacesVersion) || input.replacesVersion < 1)
-  )
+  if (input.replacesVersion !== undefined && (!Number.isInteger(input.replacesVersion) || input.replacesVersion < 1))
     return err(invalid('replacesVersion', 'must be a whole number of 1 or more'));
   return ok({
     legalName: legal.value,

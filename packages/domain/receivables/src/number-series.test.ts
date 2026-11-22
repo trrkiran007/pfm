@@ -150,13 +150,21 @@ describe('OQ-82 financial year code and label honour the start month', () => {
 describe('OQ-66 / BR-MNY-05 the initial series is for the year of the later of the start date and today', () => {
   it('OQ-66: a back-dated first entity takes the financial year of today, not of its start date', () => {
     expect(
-      initialSeriesYear({ effectiveFrom: '2024-04-01', today: '2026-11-22', financialYearStartMonth: 4 }),
+      initialSeriesYear({
+        effectiveFrom: parseLocalDate('2024-04-01'),
+        today: parseLocalDate('2026-11-22'),
+        financialYearStartMonth: 4,
+      }),
     ).toBe(2026);
   });
 
   it('OQ-66: a start date after today takes the year of the start date', () => {
     expect(
-      initialSeriesYear({ effectiveFrom: '2027-01-15', today: '2026-11-22', financialYearStartMonth: 1 }),
+      initialSeriesYear({
+        effectiveFrom: parseLocalDate('2027-01-15'),
+        today: parseLocalDate('2026-11-22'),
+        financialYearStartMonth: 1,
+      }),
     ).toBe(2027);
   });
 });

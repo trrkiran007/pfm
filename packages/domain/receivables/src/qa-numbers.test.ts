@@ -39,7 +39,7 @@ describe('RWA-01 bank and tax input', () => {
   const good = {
     accountHolderName: 'Synthetic Trust',
     accountNumber: '123456789012',
-    ifsc: 'HDFC0001234',
+    ifsc: 'TEST0001234',
     bankName: 'Bank',
   };
   it.each([
@@ -47,8 +47,8 @@ describe('RWA-01 bank and tax input', () => {
     ['nineteen digit account', { accountNumber: '1'.repeat(19) }],
     ['lettered account', { accountNumber: '12345A789' }],
     ['arabic-indic digits', { accountNumber: '١٢٣٤٥٦' }],
-    ['ifsc without the zero', { ifsc: 'HDFC1001234' }],
-    ['ifsc too short', { ifsc: 'HDFC000123' }],
+    ['ifsc without the zero', { ifsc: 'TEST1000001' }],
+    ['ifsc too short', { ifsc: 'TEST000123' }],
     ['blank holder', { accountHolderName: '   ' }],
   ])('RWA-01: %s is refused', (_name, over) => {
     expect(validateBankDetails({ ...good, ...over }).ok).toBe(false);

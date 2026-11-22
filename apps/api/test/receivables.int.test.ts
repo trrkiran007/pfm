@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { type TenantWorld, type World, auditRows, buildWorld, createProperty, createStaff, withReplacedEntity } from './support/world';
+import {
+  type TenantWorld,
+  type World,
+  auditRows,
+  buildWorld,
+  createProperty,
+  createStaff,
+  withReplacedEntity,
+} from './support/world';
 
 /**
  * I4 slice 1 over HTTP: collecting entity (RWA-01, OQ-67, OQ-73), billing settings (BIL-04, ADM-04) and number series
@@ -159,9 +167,11 @@ describe('RWA-01 create the collecting entity', () => {
     const p = await freshProperty(a.admin.accessToken);
     const res = await create(b.admin.accessToken, p);
     expect(res.status).toBe(404);
-    const rows = await auditRows(h, `actor_user_id = $1 AND action = 'access.denied' AND entity_type = 'collecting_entity'`, [
-      b.admin.userId,
-    ]);
+    const rows = await auditRows(
+      h,
+      `actor_user_id = $1 AND action = 'access.denied' AND entity_type = 'collecting_entity'`,
+      [b.admin.userId],
+    );
     expect(rows.length).toBeGreaterThan(0);
     expect(rows.every((r) => (r as { entity_type?: string }).entity_type === 'collecting_entity')).toBe(true);
   });

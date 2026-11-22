@@ -145,12 +145,9 @@ export const CreateNumberSeriesBody = z
   .object({
     collectingEntityId: UuidV7Schema,
     series: z.enum(['invoice', 'opening']),
-    financialYear: z
-      .number()
-      .int()
-      .min(2000)
-      .max(2999)
-      .openapi({ description: 'Start year of the financial year to open: the year after the latest one of this series.' }),
+    financialYear: z.number().int().min(2000).max(2999).openapi({
+      description: 'Start year of the financial year to open: the year after the latest one of this series.',
+    }),
   })
   .openapi('CreateNumberSeries');
 

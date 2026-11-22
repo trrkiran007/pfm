@@ -44,7 +44,7 @@ describe('RWA-01 create the first collecting entity', () => {
       taxRegistration: '29ABCDE1234F1Z5',
       effectiveFrom: TODAY,
       status: 'in_force',
-      bank: { accountNumberMasked: 'XXXXXXXX9012', ifsc: 'HDFC0001234', bankName: 'HDFC Bank' },
+      bank: { accountNumberMasked: 'XXXXXXXX9012', ifsc: 'TEST0001234', bankName: 'Synthetic Test Bank' },
     });
     expect(fake.state.entities).toHaveLength(1);
     expect(fake.state.series.map((s) => [s.series, s.prefix, s.financialYear]).sort()).toEqual([
@@ -55,7 +55,7 @@ describe('RWA-01 create the first collecting entity', () => {
     expect(JSON.stringify(r.value.body)).not.toContain('123456789012');
     const persisted = JSON.stringify([fake.state.audit, fake.state.outbox]);
     expect(persisted).not.toContain('123456789012');
-    expect(persisted).not.toContain('HDFC0001234');
+    expect(persisted).not.toContain('TEST0001234');
     expect(fake.state.audit.map((a) => a.action)).toEqual(['receivables.collecting_entity.created']);
     expect(fake.state.outbox.map((e) => [e.type, e.payload])).toEqual([
       [
@@ -120,7 +120,12 @@ describe('RWA-01 create the first collecting entity', () => {
     const r = await svc.create(
       ADMIN,
       PROPERTY,
-      input({ taxRegistration: '07ABCDE1234F1Z5', replacesEntityId: e.id, replacesVersion: 2, idempotency: { key: 'k-stale', requestHash: 'h3' } }),
+      input({
+        taxRegistration: '07ABCDE1234F1Z5',
+        replacesEntityId: e.id,
+        replacesVersion: 2,
+        idempotency: { key: 'k-stale', requestHash: 'h3' },
+      }),
       META,
     );
     expect(!r.ok && r.error.code).toBe('VERSION_CONFLICT');

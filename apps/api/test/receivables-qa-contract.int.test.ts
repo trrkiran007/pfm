@@ -1,6 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { type TenantWorld, type World, auditRows, buildWorld, createProperty, createStaff, withReplacedEntity } from './support/world';
+import {
+  type TenantWorld,
+  type World,
+  auditRows,
+  buildWorld,
+  createProperty,
+  createStaff,
+  withReplacedEntity,
+} from './support/world';
 
 /**
  * Independent contract-tester suite, I4 slice 1 over HTTP (RWA-01, BIL-04, ADM-04, OQ-67, OQ-73, BR-ACC-01, NFR-08,
@@ -40,7 +48,12 @@ const entityBody = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 /** Setup for the owner's tenant administrator names the in-force entity a change replaces (OQ-86); other callers and replays send the body as given. */
-const post = async (token: string | null, propertyId: string, body: unknown = entityBody(), idem: string | null = key()) =>
+const post = async (
+  token: string | null,
+  propertyId: string,
+  body: unknown = entityBody(),
+  idem: string | null = key(),
+) =>
   h.req('post', `/properties/${propertyId}/collecting-entities`, {
     token,
     body: token === a.admin.accessToken ? await withReplacedEntity(h, propertyId, token, body) : body,
