@@ -238,7 +238,9 @@ describe('MEM-01 / MEM-09 / BR-ACC-04 members: update, status, archive', () => {
     const m = await member(p1(), tok(), { name: 'Audited Person' });
     const rows = await auditRows(h, `action = 'residency.member.created' AND entity_id = $1`, [m.id]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]?.pii_subject_id).toBe(m.id);
+    // M5 (ADR-0014 addendum A): an unlinked member is keyed to the person subject, not the member id.
+    expect(rows[0]?.pii_subject_id).toBeTruthy();
+    expect(rows[0]?.pii_subject_id).not.toBe(m.id);
     expect(JSON.stringify(rows[0]?.after)).not.toContain('Audited Person');
   });
 });
