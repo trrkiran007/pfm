@@ -195,9 +195,12 @@ describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
       await sleep(300);
     });
     await sleep(100);
-    const edit = await w.svc.series.update(w.accountant, w.property, seriesId, { prefix: 'NEW' }, 1, META);
+    const stale = await w.svc.series.update(w.accountant, w.property, seriesId, { prefix: 'NEW' }, 1, META);
     await holder;
-    expect(!edit.ok && edit.error.code).toBe('NUMBER_SERIES_IN_USE');
+    // The allocation bumped the row version, so the edit based on version 1 is stale; a fresh read sees the lock.
+    expect(!stale.ok && stale.error.code).toBe('VERSION_CONFLICT');
+    const fresh = await w.svc.series.update(w.accountant, w.property, seriesId, { prefix: 'NEW' }, 2, META);
+    expect(!fresh.ok && fresh.error.code).toBe('NUMBER_SERIES_IN_USE');
   });
 
   it('ADM-04 / OQ-68: an edit before the first use lets the year start at the edited number', async () => {
