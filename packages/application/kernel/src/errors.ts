@@ -33,6 +33,11 @@ export const AppErrorCodes = {
   IDEMPOTENCY_KEY_INVALID: 'IDEMPOTENCY_KEY_INVALID',
   IDEMPOTENCY_KEY_REUSED: 'IDEMPOTENCY_KEY_REUSED',
   IDEMPOTENCY_IN_PROGRESS: 'IDEMPOTENCY_IN_PROGRESS',
+  // Bookings (I3): documented in the booking contract (BR-BKG-01, BKG-02, AMN-05).
+  BOOKING_SLOT_TAKEN: 'BOOKING_SLOT_TAKEN',
+  TERMS_CHANGED: 'TERMS_CHANGED',
+  TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
+  NOT_ELIGIBLE: 'NOT_ELIGIBLE',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
