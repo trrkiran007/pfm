@@ -1,5 +1,7 @@
 import {
   abortable,
+  appError,
+  AppErrorCodes,
   auditBy,
   idempotentWrite,
   must,
@@ -24,6 +26,7 @@ import {
   type Amenity,
   type Booking,
   type BookingState,
+  type OccupancyType,
 } from '@propsquare/domain-bookings';
 import {
   addDays,
@@ -43,6 +46,12 @@ import type { BookingListFilter, BookingsDeps, BookingsTx, R } from './ports';
 
 const HOUR_MS = 3_600_000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
+
+/** Who books, resolved before the transaction (AMN-05, BKG-06). */
+interface Booker {
+  readonly memberId: string;
+  readonly occupancy: { readonly type: OccupancyType; readonly isPrimary: boolean } | null;
+}
 
 export interface CreateBookingInput {
   readonly amenityId: string;
@@ -94,6 +103,26 @@ export class BookingService {
     const e = await enterBooking(this.d, actor, propertyId, 'booking:create', meta, { type: 'booking' });
     if (!e.ok) return e;
     const scope = e.value;
+
+    // A repeated key answers with the first response before any other check (ADR-0007).
+    const stored = await this.d.uow.storedIdempotency({ tenantId: scope.tenantId, propertyId }, actor.userId, input.idempotency.key);
+    if (stored && stored.statusCode !== null) {
+      if (stored.requestHash !== input.idempotency.requestHash) {
+        return err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+      }
+      return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
+    }
+    if (!input.acceptedTermsHash) {
+      return err(domainError(BookingErrorCodes.TERMS_NOT_ACCEPTED, 'The booking terms must be accepted first'));
+    }
+    if (scope.hasUnits && input.unitId === null) return err(validation('unitId', 'required in a property with units'));
+    if (input.unitId !== null && !isUuid(input.unitId)) return err(validation('unitId', 'must be a UUID or null'));
+
+    // Cross-context reads run before the booking transaction opens, so no pool connection is waited on while the
+    // amenity lock is held (residency answers in its own transaction, ADR-0005).
+    const booker = await this.resolveBooker(actor, scope, propertyId, input, meta);
+    if (!booker.ok) return booker;
+
     return abortable(() =>
       this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
         ok(
@@ -107,7 +136,7 @@ export class BookingService {
               now: this.d.clock.now(),
             },
             async () => {
-              const booking = must(await this.book(tx, actor, propertyId, scope, input, meta));
+              const booking = must(await this.book(tx, actor, propertyId, scope, input, booker.value, meta));
               return { status: 201, body: toBookingDto(booking) };
             },
           ),
@@ -163,6 +192,44 @@ export class BookingService {
 
   // ---------------- internals ----------------
 
+  /**
+   * Who books and whether the member may (AMN-05, MEM-09): a consumer books for its own member, staff name the member
+   * (BKG-06). Runs before the transaction; the occupancy type is checked against the amenity inside it.
+   */
+  private async resolveBooker(
+    actor: Actor,
+    scope: BookingEntered,
+    propertyId: string,
+    input: CreateBookingInput,
+    meta: RequestMeta,
+  ): R<Booker> {
+    const tenantId = scope.tenantId;
+    let memberId: string;
+    if (scope.own) {
+      const own = await this.d.members.memberIdForUser({ tenantId, propertyId, userId: actor.userId });
+      if (own === null) return err(domainError('NOT_ELIGIBLE', 'Only residents of this property can book its amenities'));
+      if (input.memberId !== null && input.memberId !== own) {
+        return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'member', id: input.memberId }, meta);
+      }
+      memberId = own;
+    } else {
+      if (input.memberId === null || !isUuid(input.memberId)) return err(validation('memberId', 'staff bookings name the member'));
+      memberId = input.memberId;
+    }
+    if (input.startsAt.length === 0) return err(validation('startsAt', 'select at least one slot'));
+    const days = [...new Set(input.startsAt.map((s) => localDateInZone(s, scope.timezone)))];
+    const eligibility = await this.d.members.bookingEligibility({
+      tenantId,
+      propertyId,
+      memberId,
+      unitId: input.unitId,
+      onDate: days[0]!,
+    });
+    if (!eligibility) return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'member', id: memberId }, meta);
+    if (eligibility.memberStatus !== 'active') return err(domainError('NOT_ELIGIBLE', 'Only active members can book amenities'));
+    return ok({ memberId, occupancy: eligibility.occupancy });
+  }
+
   /** The booking transaction body (runs inside the idempotent write). Failures are returned, then aborted by the caller. */
   private async book(
     tx: BookingsTx,
@@ -170,15 +237,14 @@ export class BookingService {
     propertyId: string,
     scope: BookingEntered,
     input: CreateBookingInput,
+    booker: Booker,
     meta: RequestMeta,
   ): R<Booking> {
     const tenantId = scope.tenantId;
     const zone = scope.timezone;
     const now = this.d.clock.now();
     const amenityId = input.amenityId;
-    if (!input.acceptedTermsHash) {
-      return err(domainError(BookingErrorCodes.TERMS_NOT_ACCEPTED, 'The booking terms must be accepted first'));
-    }
+    const memberId = booker.memberId;
 
     // 1. Lock the amenity row: serialises shared-capacity checks and the expiry below for this amenity (ADR-0007).
     const amenity = await tx.amenities.get(amenityId, { forUpdate: true });
@@ -189,50 +255,20 @@ export class BookingService {
     // 2. Expire lapsed holds for this amenity (BKG-04), so they do not block the insert below.
     await tx.bookings.expireStaleHolds(amenityId, now);
 
-    // 3. Who books. A consumer books for its own member; staff name the member (BKG-06).
-    let memberId: string;
-    if (scope.own) {
-      const own = await this.d.members.memberIdForUser({ tenantId, propertyId, userId: actor.userId });
-      if (own === null) {
-        return err(domainError('NOT_ELIGIBLE', 'Only residents of this property can book its amenities'));
-      }
-      if (input.memberId !== null && input.memberId !== own) {
-        return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'member', id: input.memberId }, meta);
-      }
-      memberId = own;
-    } else {
-      if (input.memberId === null || !isUuid(input.memberId)) return err(validation('memberId', 'staff bookings name the member'));
-      memberId = input.memberId;
-    }
-    if (scope.hasUnits && input.unitId === null) return err(validation('unitId', 'required in a property with units'));
-    if (input.unitId !== null && !isUuid(input.unitId)) return err(validation('unitId', 'must be a UUID or null'));
-
-    // 4. Advisory locks for the unit and the member, ascending, so concurrent bookings of one unit or member serialise
-    //    their limit checks (BR-BKG-04). Key order is fixed to avoid deadlocks.
+    // 3. Advisory locks for the member and the unit, ascending, so concurrent bookings of one member or unit serialise
+    //    their limit checks (BR-BKG-04). The key order is fixed to avoid deadlocks.
     await tx.bookings.lock(
       [`${tenantId}:member:${memberId}`, ...(input.unitId ? [`${tenantId}:unit:${input.unitId}`] : [])].sort(),
     );
 
-    // 5. Eligibility (AMN-05, MEM-09): active member, and an occupancy type the amenity admits when a unit is named.
-    if (input.startsAt.length === 0) return err(validation('startsAt', 'select at least one slot'));
-    const days = [...new Set(input.startsAt.map((s) => localDateInZone(s, zone)))];
-    const eligibility = await this.d.members.bookingEligibility({
-      tenantId,
-      propertyId,
-      memberId,
-      unitId: input.unitId,
-      onDate: days[0]!,
-    });
-    if (!eligibility) return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'member', id: memberId }, meta);
-    if (eligibility.memberStatus !== 'active') {
-      return err(domainError('NOT_ELIGIBLE', 'Only active members can book amenities'));
-    }
+    // 4. The occupancy type must be one the amenity admits (AMN-05).
     if (input.unitId !== null) {
-      if (!eligibility.occupancy) return err(domainError('NOT_ELIGIBLE', 'The member has no active occupancy of this unit'));
-      if (!amenity.eligibility.occupancyTypes.includes(eligibility.occupancy.type)) {
+      if (!booker.occupancy) return err(domainError('NOT_ELIGIBLE', 'The member has no active occupancy of this unit'));
+      if (!amenity.eligibility.occupancyTypes.includes(booker.occupancy.type)) {
         return err(domainError('NOT_ELIGIBLE', 'This amenity is not open to the occupancy type of the unit'));
       }
     }
+    const days = [...new Set(input.startsAt.map((s) => localDateInZone(s, zone)))];
 
     // 6. Availability and quote, recomputed on the server (API-04).
     if (amenity.status !== 'active') {
@@ -268,11 +304,12 @@ export class BookingService {
       zone,
     });
     if (!quoted.ok) return quoted;
+    // Slot decisions first: a slot outside the window or taken is reported as such, whatever the terms say.
+    const decided = decideSlotAvailability(views, { mode: amenity.mode, headCount: input.headCount });
+    if (!decided.ok) return decided;
     const termsHash = this.d.digest.sha256Hex(quoted.value.canonicalTerms);
     const terms = checkAcceptedTerms(input.acceptedTermsHash, termsHash);
     if (!terms.ok) return terms;
-    const decided = decideSlotAvailability(views, { mode: amenity.mode, headCount: input.headCount });
-    if (!decided.ok) return decided;
 
     // 7. Limits (BR-BKG-04, AMN-06): per unit, per member and weekly hours, counted under the locks above.
     const usage = await tx.bookings.limitUsage({

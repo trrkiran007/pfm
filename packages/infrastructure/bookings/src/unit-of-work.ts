@@ -6,7 +6,7 @@ import {
   type OutboxEvent,
 } from '@propsquare/application-kernel';
 import { BookingErrorCodes } from '@propsquare/domain-bookings';
-import type { BookingsScope, BookingsTx, BookingsUnitOfWork } from '@propsquare/application-bookings';
+import type { BookingsScope, BookingsTx, BookingsUnitOfWork, StoredIdempotency } from '@propsquare/application-bookings';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import { appendOutboxEvent, PgIdempotencyLedger, withRequestTransaction, type Pool, type PoolClient } from '@propsquare/platform';
 import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
@@ -76,6 +76,28 @@ function mapSqlError(e: unknown): never {
 /** Every bookings unit of work is one PostgreSQL transaction with the RLS context of its scope (ADR-0004). */
 export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
   constructor(private readonly d: BookingsInfraDeps) {}
+
+  /** Same key layout as PgIdempotencyLedger: `<actor>:<key>` under the tenant; an expired claim is not a record. */
+  storedIdempotency(
+    scope: { tenantId: string; propertyId: string },
+    actorId: string,
+    key: string,
+  ): Promise<StoredIdempotency | null> {
+    return withRequestTransaction(
+      this.d.pool,
+      { tenantId: scope.tenantId, propertyId: scope.propertyId, userId: actorId },
+      async ({ client }) => {
+        const { rows } = await client.query<{ request_hash: string; status_code: number | null; response: unknown; created_at: Date }>(
+          `SELECT request_hash, status_code, response, created_at FROM bookings.idempotency_key WHERE tenant_id = $1 AND key = $2`,
+          [scope.tenantId, `${actorId}:${key}`],
+        );
+        const row = rows[0];
+        if (!row) return null;
+        if (this.d.clock.now().getTime() - new Date(row.created_at).getTime() >= BOOKINGS_IDEMPOTENCY_RETENTION_MS) return null;
+        return { requestHash: row.request_hash, statusCode: row.status_code, response: row.response };
+      },
+    );
+  }
 
   run<T>(scope: BookingsScope, fn: (tx: BookingsTx) => Promise<T>): Promise<T> {
     const { tenantId, propertyId } = scope;

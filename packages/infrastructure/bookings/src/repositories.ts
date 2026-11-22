@@ -362,7 +362,6 @@ export class DrizzlePolicyRepository implements PolicyRepository {
 }
 
 const ACTIVE_HOLD_STATUSES = ['held', 'pending_approval', 'confirmed'] as const;
-const HOUR_MS = 3_600_000;
 
 type BookingRow = typeof s.booking.$inferSelect;
 

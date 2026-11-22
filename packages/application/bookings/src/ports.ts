@@ -171,8 +171,21 @@ export interface BookingsScope {
   readonly userId?: string | null;
 }
 
+/** A completed idempotent response as stored by the ledger (ADR-0007). */
+export interface StoredIdempotency {
+  readonly requestHash: string;
+  /** Null while the first request is still in progress. */
+  readonly statusCode: number | null;
+  readonly response: unknown;
+}
+
 export interface BookingsUnitOfWork {
   run<T>(scope: BookingsScope, fn: (tx: BookingsTx) => Promise<T>): Promise<T>;
+  /**
+   * Read-only lookup of a key's stored claim, before any cross-context read (so a replay never waits on a pool
+   * connection held by a booking transaction). Null when the key is unused or its claim has expired.
+   */
+  storedIdempotency(scope: { tenantId: string; propertyId: string }, actorId: string, key: string): Promise<StoredIdempotency | null>;
 }
 
 export interface BookingsDeps {
