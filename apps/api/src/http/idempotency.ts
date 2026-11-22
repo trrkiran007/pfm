@@ -25,7 +25,9 @@ import { ApiError } from './api-error';
  * Checks, in order, after authentication (guards run first, so an anonymous caller gets 401, not 400):
  *   missing or empty header   -> 400 IDEMPOTENCY_KEY_REQUIRED
  *   malformed header          -> 400 IDEMPOTENCY_KEY_INVALID
- * The request hash covers method, route template and canonical body. Tenant and actor scope the stored key
+ * The request hash covers method, the concrete path (path parameters included, query string excluded) and the
+ * canonical body. The same key on another booking, amenity or property is therefore a reuse (M1), and a replay
+ * returns only the first response for that same resource. Tenant and actor scope the stored key
  * (see PgIdempotencyLedger), so a key never crosses users or tenants.
  */
 export const IDEMPOTENT = 'propsquare:idempotent';
@@ -67,8 +69,8 @@ export class IdempotencyInterceptor implements NestInterceptor {
       key: check.key,
       requestHash: requestFingerprint({
         method: req.method,
-        // The route template (with :params), not the concrete path: the same key on another resource is a reuse.
-        route: req.route?.path ?? req.path,
+        // The concrete path, parameters included (M1): the same key on another resource is a reuse. req.path has no query.
+        route: req.path,
         body: req.body,
       }),
     };

@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { Body, Controller, Inject, Module, Post, Res, type DynamicModule, type INestApplication } from '@nestjs/common';
+import { Body, Controller, Inject, Module, Param, Post, Res, type DynamicModule, type INestApplication } from '@nestjs/common';
 import { APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
 import { abortable, idempotentWrite, type IdempotentResponse } from '@propsquare/application-kernel';
 import { ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
@@ -85,6 +85,21 @@ class ProbeController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const r = unwrap(await this.writes.record(actor, idem, body));
+    res.status(r.status);
+    return r.body;
+  }
+
+  /** A marked route with a path parameter: the same key on another item is a different request (M1). */
+  @Post('items/:itemId/writes')
+  @Idempotent()
+  async writeOn(
+    @Param('itemId') itemId: string,
+    @Body() body: Record<string, unknown>,
+    @IdempotencyKey() idem: BoundIdempotency,
+    @CurrentActor() actor: Actor,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const r = unwrap(await this.writes.record(actor, { ...idem }, { ...body, itemId }));
     res.status(r.status);
     return r.body;
   }
@@ -189,6 +204,22 @@ describe('ADR-0007 Idempotency-Key on a marked route (HTTP)', () => {
     const res = await write(USER_1, TENANT_A, key, { name: 'beta-changed' });
     expect(res.status).toBe(422);
     expect(res.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+  });
+
+  it('M1 / ADR-0007: Given a key used on item A, When the same key and body are sent for item B, Then 422 IDEMPOTENCY_KEY_REUSED and nothing is replayed', async () => {
+    const key = 'http-m1-path-param-0004';
+    const post = (item: string, name: string) =>
+      request(server).post(`/api/probe/items/${item}/writes`).set('x-test-user', USER_1).set('x-test-tenant', TENANT_A).set('Idempotency-Key', key).send({ name });
+    const itemA = '0193a1c2-7b4e-7c1d-9f00-00000000001a';
+    const itemB = '0193a1c2-7b4e-7c1d-9f00-00000000001b';
+    const first = await post(itemA, 'same');
+    expect(first.status).toBe(201);
+    const other = await post(itemB, 'same');
+    expect(other.status).toBe(422);
+    expect(other.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    const replayA = await post(itemA, 'same');
+    expect(replayA.status).toBe(201);
+    expect(replayA.body).toEqual(first.body);
   });
 
   it('ADR-0007: Given one key used by another user of the same tenant, Then keys are scoped per actor and the write proceeds', async () => {
