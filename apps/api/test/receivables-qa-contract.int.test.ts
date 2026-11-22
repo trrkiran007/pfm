@@ -203,7 +203,7 @@ describe('OQ-73 / BR-ACC-01 the full role table, every endpoint', () => {
   it.each(NAMES)(
     'OQ-73: %s answers 401 without a token and never a 2xx or 5xx for a platform administrator',
     async (name) => {
-      const ops = operations(f, { entity: 1, change: 1, settings: 1, series: 1 });
+      const ops = operations(f, { entity: 2, change: 1, settings: 1, series: 1 });
       expect((await ops[name]!.call(null)).status).toBe(401);
       const platform = await ops[name]!.call(w.platformToken);
       expect([403, 404], `${name}: ${platform.status}`).toContain(platform.status);
@@ -211,7 +211,7 @@ describe('OQ-73 / BR-ACC-01 the full role table, every endpoint', () => {
   );
 
   it.each(NAMES)('OQ-73: %s refuses every role outside its row with 403 and changes nothing', async (name) => {
-    const ops = operations(f, { entity: 1, change: 1, settings: 1, series: 1 });
+    const ops = operations(f, { entity: 2, change: 1, settings: 1, series: 1 });
     const op = ops[name]!;
     const before = {
       audit: await receivablesAudit(f.p),
@@ -246,7 +246,7 @@ describe('OQ-73 / BR-ACC-01 the full role table, every endpoint', () => {
   it.each(NAMES.filter((n) => n.startsWith('GET')))(
     'OQ-73: %s answers 200 to the tenant administrator, property manager, accountant and auditor',
     async (name) => {
-      const ops = operations(f, { entity: 1, change: 1, settings: 1, series: 1 });
+      const ops = operations(f, { entity: 2, change: 1, settings: 1, series: 1 });
       for (const role of ['admin', 'pm', 'accountant', 'auditor'] as const) {
         const res = await ops[name]!.call(tokens()[role]);
         expect(res.status, `${name} as ${role}`).toBe(200);
@@ -255,7 +255,8 @@ describe('OQ-73 / BR-ACC-01 the full role table, every endpoint', () => {
   );
 
   it('OQ-73: the accountant changes settings and a series (200) and the administrator does too; the entity stays administrator-only', async () => {
-    const v = { entity: 1, change: 1, settings: 1, series: 1 };
+    // The scheduled change of the fixture moved its predecessor to version 2.
+    const v = { entity: 2, change: 1, settings: 1, series: 1 };
     const ops = () => operations(f, v);
     const s1 = await ops()['PATCH billing-settings']!.call(f.staff.accountant.accessToken);
     expect(s1.status).toBe(200);
@@ -300,7 +301,7 @@ describe('BR-ACC-01 / NFR-08 other tenants, other properties and unknown ids ans
         outbox: await outboxCount(p1.p),
       };
       for (const who of attackers()) {
-        const ops = operations(p1, { entity: 1, change: 1, settings: 1, series: 1 });
+        const ops = operations(p1, { entity: 2, change: 1, settings: 1, series: 1 });
         const denied = await denials(who.userId);
         const res = await ops[name]!.call(who.token);
         expect(res.status, `${name} by ${who.name}: ${JSON.stringify(res.body)}`).toBe(404);
@@ -320,18 +321,16 @@ describe('BR-ACC-01 / NFR-08 other tenants, other properties and unknown ids ans
 
   it('@isolation BR-ACC-01: an entity or series of property 1 requested under property 2 (same tenant, tenant-wide administrator) is 404 and audited with the id', async () => {
     const admin = a.admin.accessToken;
+    // An entity without a scheduled change: it stays at version 1 unless a probe below changes it.
+    const loneProperty = await newProperty('Lone');
+    const lone = (await post(admin, loneProperty)).body.id as string;
     const probes: [string, () => Promise<{ status: number; body: { error?: { code?: string } } }>, string, string][] = [
-      [
-        'GET entity',
-        () => h.get(`/properties/${p2.p}/collecting-entities/${p1.entity}`, admin),
-        'collecting_entity',
-        p1.entity,
-      ],
+      ['GET entity', () => h.get(`/properties/${p2.p}/collecting-entities/${lone}`, admin), 'collecting_entity', lone],
       [
         'PATCH entity',
-        () => h.patch(`/properties/${p2.p}/collecting-entities/${p1.entity}`, admin, { version: 1, legalName: 'X' }),
+        () => h.patch(`/properties/${p2.p}/collecting-entities/${lone}`, admin, { version: 1, legalName: 'X' }),
         'collecting_entity',
-        p1.entity,
+        lone,
       ],
       [
         'cancel-change',
@@ -358,7 +357,7 @@ describe('BR-ACC-01 / NFR-08 other tenants, other properties and unknown ids ans
       (
         await sql<{ legal_name: string; version: number }>(
           `SELECT legal_name, version FROM receivables.collecting_entity WHERE id = $1`,
-          [p1.entity],
+          [lone],
         )
       )[0],
     ).toMatchObject({ version: 1 });

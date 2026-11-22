@@ -183,7 +183,7 @@ describe('OQ-67 the cancellation window closes at local midnight', () => {
         invoicePrefix: 'WN3',
         openingPrefix: 'WN4',
         replacesEntityId: base.body.id,
-        replacesVersion: base.body.version,
+        replacesVersion: 2,
       }),
     );
     expect(early.status).toBe(201);
@@ -200,7 +200,7 @@ describe('OQ-67 the cancellation window closes at local midnight', () => {
         invoicePrefix: 'WN5',
         openingPrefix: 'WN6',
         replacesEntityId: base.body.id,
-        replacesVersion: base.body.version,
+        replacesVersion: 3,
       }),
     );
     expect(again.status, JSON.stringify(again.body)).toBe(201);

@@ -260,7 +260,8 @@ describe('OQ-67 changes through the API', () => {
         invoicePrefix: 'IN3',
         openingPrefix: 'OP3',
         replacesEntityId: first.body.id,
-        replacesVersion: first.body.version,
+        // Scheduling the first change moved the predecessor to version 2.
+        replacesVersion: 2,
       }),
     );
     expect(res.status).toBe(409);

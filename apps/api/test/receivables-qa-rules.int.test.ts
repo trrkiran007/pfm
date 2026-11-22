@@ -515,7 +515,8 @@ describe('OQ-67 cancelling a scheduled change', () => {
       invoicePrefix: 'CN1',
       openingPrefix: 'CN2',
       replacesEntityId: first.body.id,
-      replacesVersion: first.body.version,
+      // Scheduling and then cancelling moved the predecessor to version 3.
+      replacesVersion: 3,
     });
     expect(again.status, JSON.stringify(again.body)).toBe(201);
   });
@@ -567,7 +568,7 @@ describe('OQ-67 cancelling a scheduled change', () => {
         invoicePrefix: 'CX3',
         openingPrefix: 'CX4',
         replacesEntityId: first.body.id,
-        replacesVersion: first.body.version,
+        replacesVersion: 3,
       }),
     );
     expect(c2.status, JSON.stringify(c2.body)).toBe(201);
@@ -604,7 +605,8 @@ describe('RWA-01 editing an entity', () => {
     expect(move.status).toBe(409);
     expect(move.body.error.code).toBe('INVALID_STATE');
     const moveFirst = await h.patch(`/properties/${p}/collecting-entities/${first.body.id}`, admin(), {
-      version: 1,
+      // Scheduling the change moved the first entity to version 2.
+      version: 2,
       effectiveFrom: '2024-05-01',
     });
     expect(moveFirst.status, JSON.stringify(moveFirst.body)).toBe(200);

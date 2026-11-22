@@ -147,10 +147,12 @@ describe('OQ-67 / ADR-0015 @concurrency the posting gate serialises entity chang
     const named = { replacesEntityId: first.body.id, replacesVersion: first.body.version };
     const c1 = await post(p, body({ invoicePrefix: 'RC1', openingPrefix: 'RC2', ...named }));
     expect(c1.status).toBe(201);
+    // A cancellation leaves the predecessor at version 3: only with it can a change that follows one succeed.
+    const afterCancel = { ...named, replacesVersion: 3 };
     const rs = await Promise.all([
       h.post(`/properties/${p}/collecting-entities/${c1.body.id}/cancel-change`, admin(), { version: 1 }),
-      post(p, body({ invoicePrefix: 'RC3', openingPrefix: 'RC4', ...named })),
-      post(p, body({ invoicePrefix: 'RC5', openingPrefix: 'RC6', ...named })),
+      post(p, body({ invoicePrefix: 'RC3', openingPrefix: 'RC4', ...afterCancel })),
+      post(p, body({ invoicePrefix: 'RC5', openingPrefix: 'RC6', ...afterCancel })),
     ]);
     no5xx(rs);
     const live = await sql<{ id: string; effective_from: string; effective_to: string | null }>(
