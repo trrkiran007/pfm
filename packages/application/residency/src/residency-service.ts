@@ -39,6 +39,7 @@ import {
   memberCreatedEffects,
   memberUpdatedAudit,
   occupancyEffects,
+  subjectOfMember,
   type LinkInvitedMemberInput,
 } from './effects';
 import { invalid, notFound, planLimit, versionConflict } from './errors';
@@ -635,7 +636,7 @@ export class ResidencyService {
   // ---------------- internals ----------------
 
   private memberCreatedEffects(tx: ResidencyTx, member: Member, actor: Actor, meta: RequestMeta): Promise<void> {
-    return memberCreatedEffects(tx, member, auditBy(actor, meta));
+    return memberCreatedEffects(tx, member, auditBy(actor, meta), subjectOfMember(member, this.d.subjects));
   }
 
   private memberUpdatedAudit(
@@ -646,7 +647,7 @@ export class ResidencyService {
     meta: RequestMeta,
     action: string,
   ): Promise<void> {
-    return memberUpdatedAudit(tx, before, after, auditBy(actor, meta), action);
+    return memberUpdatedAudit(tx, before, after, auditBy(actor, meta), action, subjectOfMember(after, this.d.subjects));
   }
 
   private occupancyEffects(

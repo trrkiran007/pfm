@@ -45,7 +45,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { consumerAccess, readIn, staffAccess, writeIn } from './context';
 import { residencyToday } from './dates';
-import { memberCreatedEffects, occupancyEffects, type AuditBy } from './effects';
+import { memberCreatedEffects, occupancyEffects, subjectOfMember, type AuditBy } from './effects';
 import { conflict, featureDisabled, invalid, notFound, planLimit, rateLimited, versionConflict } from './errors';
 import { ResidencyEvents } from './events';
 import type { FamilyInvitationFilter, JoinRequestFilter, ResidencyDeps, ResidencyTx, R } from './ports';
@@ -220,8 +220,15 @@ export class RegistrationService {
           entityId: built.value.id,
           tenantId: target.tenantId,
           propertyId: target.propertyId,
-          after: { unitCode: built.value.unitCode, status: 'pending' },
-          pii: { subjectId: built.value.id, fields: ['name', 'mobile', 'email'] },
+          // M5: the requester is the subject (known user); the contact fields are in `after` so they are protected.
+          after: {
+            unitCode: built.value.unitCode,
+            status: 'pending',
+            name: built.value.name,
+            mobile: built.value.mobile,
+            email: built.value.email,
+          },
+          pii: { subjectId: actor.userId, fields: ['name', 'mobile', 'email'] },
         });
         return ok(built.value);
       }),
@@ -657,7 +664,7 @@ export class RegistrationService {
     if (!built.ok) return built;
     const member: Member = link ? { ...built.value, userId: link.userId, status: 'active' } : built.value;
     await tx.members.insert(member);
-    await memberCreatedEffects(tx, member, by);
+    await memberCreatedEffects(tx, member, by, subjectOfMember(member, this.d.subjects));
     return ok(member);
   }
 
@@ -739,8 +746,18 @@ export class RegistrationService {
       entityId: f.id,
       tenantId: f.tenantId,
       propertyId: f.propertyId,
-      after: { unitId: f.unitId, status: f.status },
-      pii: { subjectId: f.id, fields: ['inviteeName', 'inviteeMobile', 'inviteeEmail'] },
+      // M5: the invitee is keyed by the contact subject (linked later under the user); the PII fields are in `after`.
+      after: {
+        unitId: f.unitId,
+        status: f.status,
+        inviteeName: f.inviteeName,
+        inviteeMobile: f.inviteeMobile,
+        inviteeEmail: f.inviteeEmail,
+      },
+      pii: {
+        subjectId: this.d.subjects.forContact({ mobile: f.inviteeMobile, email: f.inviteeEmail }) ?? f.id,
+        fields: ['inviteeName', 'inviteeMobile', 'inviteeEmail'],
+      },
     });
   }
 

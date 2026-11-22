@@ -14,6 +14,14 @@ import type { Clock, DomainError, IdGenerator, Result } from '@propsquare/shared
  * these to the published interfaces of tenancy, property-registry and identity.
  */
 
+/**
+ * ADR-0014 addendum A: the audit subject of a person known only by a contact, computed the way identity keys
+ * invitations (identity's keyed subject). Null when the contact is unusable.
+ */
+export interface PersonSubjects {
+  forContact(contact: { readonly mobile: string | null; readonly email: string | null }): string | null;
+}
+
 /** ORG-06 member limit from the tenancy plan (null = unlimited). */
 export interface MemberLimitReader {
   memberLimit(tenantId: string): Promise<number | null>;
@@ -220,6 +228,7 @@ export interface ResidencyDeps {
   readonly modules: ModuleReader;
   readonly units: UnitDirectory;
   readonly consumers: ConsumerInviter;
+  readonly subjects: PersonSubjects;
   readonly flags: FeatureFlagReader;
   readonly random: RandomBytes;
 }

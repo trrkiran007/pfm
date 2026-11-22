@@ -1,12 +1,22 @@
-import { toGrant, isSessionUsable } from '@propsquare/domain-identity';
+import { parseIdentifier, toGrant, isSessionUsable } from '@propsquare/domain-identity';
 import type { Actor } from '@propsquare/shared-kernel';
+import { personSubjectOf } from './access-service';
 import type { IdentityDeps } from './ports';
 import type { IdentityQueries, UserProfile } from './public';
 
-export function createIdentityQueries(d: Pick<IdentityDeps, 'uow' | 'tokens' | 'clock'>): IdentityQueries & {
+export function createIdentityQueries(
+  d: Pick<IdentityDeps, 'uow' | 'tokens' | 'clock' | 'hasher'>,
+): IdentityQueries & {
   profile(userId: string): Promise<UserProfile | null>;
 } {
   return {
+    personSubjectId(contact) {
+      // Same identifier choice as invitations to a member's contact (mobile first), so both use one subject.
+      const target = parseIdentifier(
+        contact.mobile ? { mobile: contact.mobile, email: null } : { mobile: null, email: contact.email },
+      );
+      return target.ok ? personSubjectOf(d.hasher, target.value) : null;
+    },
     async resolveActor(accessToken) {
       const claims = await d.tokens.verify(accessToken);
       if (!claims) return null;

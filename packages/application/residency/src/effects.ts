@@ -3,13 +3,30 @@ import type { Member, Occupancy } from '@propsquare/domain-residency';
 import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
 import { AppErrorCodes } from '@propsquare/application-kernel';
 import { ResidencyEvents } from './events';
-import type { ResidencyTx } from './ports';
+import type { PersonSubjects, ResidencyTx } from './ports';
 
 /** Who acted, as recorded on an audit row (see `auditBy` in the kernel). */
 export type AuditBy = Pick<AuditEntry, 'actorUserId' | 'actorKind' | 'meta'>;
 
+/**
+ * M5 / ADR-0014 addendum A: the audit subject of a member's personal data. The linked user when there is one;
+ * otherwise the keyed contact subject that identity uses for the same person (erasure shreds both); the member id
+ * only when the member has no contact at all.
+ */
+export function subjectOfMember(
+  m: Pick<Member, 'id' | 'userId' | 'mobile' | 'email'>,
+  subjects: PersonSubjects,
+): string {
+  return m.userId ?? subjects.forContact({ mobile: m.mobile, email: m.email }) ?? m.id;
+}
+
 /** Audit and outbox effects of a member being created (MEM-01, ADR-0006). Personal data is a PII side-car (ADR-0014). */
-export async function memberCreatedEffects(tx: ResidencyTx, member: Member, by: AuditBy): Promise<void> {
+export async function memberCreatedEffects(
+  tx: ResidencyTx,
+  member: Member,
+  by: AuditBy,
+  subjectId: string,
+): Promise<void> {
   await tx.audit.record({
     ...by,
     action: 'residency.member.created',
@@ -24,7 +41,7 @@ export async function memberCreatedEffects(tx: ResidencyTx, member: Member, by: 
       memberNo: member.memberNo,
       status: member.status,
     },
-    pii: { subjectId: member.id, fields: ['name', 'mobile', 'email'] },
+    pii: { subjectId, fields: ['name', 'mobile', 'email'] },
   });
   await tx.outbox.append({
     type: ResidencyEvents.MemberCreated,
@@ -42,6 +59,7 @@ export async function memberUpdatedAudit(
   after: Member,
   by: AuditBy,
   action: string,
+  subjectId: string,
 ): Promise<void> {
   const pick = (m: Member) => ({
     name: m.name,
@@ -59,7 +77,7 @@ export async function memberUpdatedAudit(
     propertyId: after.propertyId,
     before: pick(before),
     after: pick(after),
-    pii: { subjectId: after.id, fields: ['name', 'mobile', 'email'] },
+    pii: { subjectId, fields: ['name', 'mobile', 'email'] },
   });
 }
 
@@ -145,6 +163,8 @@ export async function linkInvitedMemberTx(
   };
   if (!(await tx.members.update(next, m.version)))
     return err(domainError(AppErrorCodes.VERSION_CONFLICT, 'The record was changed by someone else; reload and retry'));
+  // M5: from here on the member's personal data is also keyed to the linked user (ADR-0014 addendum A), so
+  // erasing the user shreds it; the earlier rows keep their contact-keyed subject.
   await tx.audit.record({
     actorUserId: input.userId,
     actorKind: 'user',
@@ -155,7 +175,8 @@ export async function linkInvitedMemberTx(
     tenantId: input.tenantId,
     propertyId: m.propertyId,
     before: { userId: null, status: m.status },
-    after: { userId: input.userId, status: next.status },
+    after: { userId: input.userId, status: next.status, name: m.name, mobile: m.mobile, email: m.email },
+    pii: { subjectId: input.userId, fields: ['name', 'mobile', 'email'] },
   });
   return ok({ memberId: m.id });
 }
