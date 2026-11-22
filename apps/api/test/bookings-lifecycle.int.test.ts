@@ -742,3 +742,34 @@ describe('OQ-52 (B1) checked_in blocks its slot, capacity, mode, limits and clos
     }
   }, 120_000);
 });
+
+describe('m9 a plain blackout and booking creation for one amenity serialise on the amenity lock (AMN-03, BR-BKG-02)', () => {
+  it('m9 @concurrency: Given creates racing a blackout over the same slot, Then the blackout is accepted, every create is a booking or a business refusal, and a later create is refused', async () => {
+    const amenity = await expectStatus(await hp(`/properties/${a.p1}/amenities`, a.pm.accessToken, { name: 'B1 Blackout Race', category: 'B1', mode: 'exclusive', limits: ADVANCE }), 201);
+    await expectStatus(await h.put(`/properties/${a.p1}/amenities/${amenity.id}/schedule`, a.pm.accessToken, { windows: ALL_DAYS }), 200);
+    const amenityId = amenity.id as string;
+    for (let round = 0; round < 3; round++) {
+      const day = freshDay();
+      const startsAt = [at(day, '17:00')];
+      const hash = (await hp(`/properties/${a.p1}/bookings/quote`, a.frontDesk.accessToken, { amenityId, startsAt, headCount: 1 })).body.termsHash as string;
+      const creates = Array.from({ length: 6 }, (_, i) =>
+        book(a.frontDesk.accessToken, a.p1, { amenityId, startsAt, acceptedTermsHash: hash, memberId: i % 2 ? members.one : members.two, unitId: i % 2 ? units['A-001'] : units['A-002'] }),
+      );
+      const blackout = hp(`/properties/${a.p1}/amenities/${amenityId}/blackouts`, a.pm.accessToken, {
+        startsAt: at(day, '17:00'),
+        endsAt: at(day, '18:00'),
+        reason: 'Pump repair',
+      });
+      const [blackoutRes, ...results] = await Promise.all([blackout, ...creates]);
+      expect(blackoutRes!.status, JSON.stringify(blackoutRes!.body)).toBe(201);
+      for (const r of results) {
+        expect(r!.status, JSON.stringify(r!.body)).toBeLessThan(500);
+        if (r!.status !== 201) expect(code(r!)).not.toBe('INTERNAL');
+      }
+      // Once the blackout has committed, a new create in the window is refused.
+      const late = await book(a.frontDesk.accessToken, a.p1, { amenityId, startsAt, acceptedTermsHash: hash, memberId: members.two, unitId: units['A-002'] });
+      expect(late.status, JSON.stringify(late.body)).toBeGreaterThanOrEqual(400);
+      expect(late.status).toBeLessThan(500);
+    }
+  }, 120_000);
+});
