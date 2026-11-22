@@ -39,6 +39,8 @@ CREATE TABLE receivables.ledger_entry (
   property_id    uuid        NOT NULL,
   account_id     uuid        NOT NULL,
   seq            bigint      NOT NULL CHECK (seq > 0),
+  -- BR-MNY-06: the property-local date of the change, given by the writer. No default: the database day is not local.
+  business_date  date        NOT NULL,
   entry_type     text        NOT NULL CHECK (entry_type IN (
                    'opening_due', 'opening_advance', 'invoice_posted', 'invoice_cancelled',
                    'credit_applied', 'credit_reversed')),
