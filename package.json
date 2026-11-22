@@ -16,6 +16,7 @@
     "test:concurrency": "turbo run test:concurrency --concurrency=1",
     "test:isolation": "turbo run test:isolation --concurrency=1",
     "openapi:generate": "turbo run openapi:generate --filter=@propsquare/contracts",
+    "openapi:diff": "bash infra/ci/openapi-diff.sh",
     "openapi:check": "pnpm openapi:generate && git diff --exit-code -- packages/contracts/openapi packages/contracts/src/generated",
     "db:migrate": "pnpm --filter @propsquare/platform run migrate",
     "db:seed": "pnpm --filter @propsquare/api run seed",

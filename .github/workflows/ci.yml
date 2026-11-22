@@ -35,10 +35,8 @@ jobs:
       - run: pnpm test
       - name: OpenAPI is generated from code and committed
         run: pnpm openapi:check
+      # OQ-80: runs on pushes to main as well as pull requests, against the previous release tag. Fails closed.
       - name: OpenAPI breaking-change gate (oasdiff)
-        if: github.event_name == 'pull_request'
-        run: |
-          git show origin/${{ github.base_ref }}:packages/contracts/openapi/openapi.json > /tmp/base-openapi.json || exit 0
-          docker run --rm -v /tmp:/base -v "$PWD/packages/contracts/openapi:/head" tufin/oasdiff breaking /base/base-openapi.json /head/openapi.json --fail-on ERR
+        run: pnpm openapi:diff
       # Testcontainers: Docker is available on ubuntu-latest runners.
       - run: pnpm test:int
