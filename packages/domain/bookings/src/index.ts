@@ -7,3 +7,4 @@ export * from './policy';
 export * from './slots';
 export * from './availability';
 export * from './quote';
+export * from './settings';
