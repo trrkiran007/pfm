@@ -1,0 +1,311 @@
+import type {
+  ChangeUsageRepository,
+  CollectingEntityRow,
+  EntityRepository,
+  NumberSeriesRepository,
+  NumberSeriesRow,
+  SettingsRecord,
+  SettingsRepository,
+} from '@propsquare/application-receivables';
+import { DEFAULT_BILLING_SETTINGS, type BillingSettings, type SeriesKind } from '@propsquare/domain-receivables';
+import type { IdGenerator, LocalDate } from '@propsquare/shared-kernel';
+import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
+import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
+import * as s from './schema';
+
+type Db = NodePgDatabase;
+
+const toEntity = (r: typeof s.collectingEntity.$inferSelect): CollectingEntityRow => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  propertyId: r.propertyId,
+  legalName: r.legalName,
+  taxRegistration: r.taxRegistration,
+  effectiveFrom: r.effectiveFrom as LocalDate,
+  effectiveTo: (r.effectiveTo ?? null) as LocalDate | null,
+  cancelledAt: r.cancelledAt,
+  accountLast4: r.accountLast4,
+  sealed: { wrappedDek: new Uint8Array(r.wrappedDek), sealed: new Uint8Array(r.bankSealed) },
+  version: r.version,
+});
+
+const toSeries = (r: typeof s.numberSeries.$inferSelect): NumberSeriesRow => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  propertyId: r.propertyId,
+  collectingEntityId: r.collectingEntityId,
+  series: r.series as SeriesKind,
+  financialYear: r.financialYear,
+  taxRegistration: r.taxRegistration,
+  prefix: r.prefix,
+  nextNumber: r.nextNumber,
+  firstUsedAt: r.firstUsedAt,
+  retiredAt: r.retiredAt,
+  version: r.version,
+});
+
+const toSettings = (r: typeof s.propertyBilling.$inferSelect): SettingsRecord => ({
+  propertyId: r.propertyId,
+  version: r.version,
+  settings: {
+    cycle: r.cycle as BillingSettings['cycle'],
+    invoiceDay: r.invoiceDay,
+    dueOffsetDays: r.dueOffsetDays,
+    skipVacantUnits: r.skipVacantUnits,
+    roundOffEnabled: r.roundOffEnabled,
+    runMode: r.runMode as BillingSettings['runMode'],
+    batchSize: r.batchSize,
+    proRataEnabled: r.proRataEnabled,
+    parkingIncluded: r.parkingIncluded,
+    financialYearStartMonth: r.financialYearStartMonth,
+  },
+});
+
+/** Every query is scoped to one tenant and property by the RLS context of the transaction and by these filters. */
+export class DrizzleEntityRepository implements EntityRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly propertyId: string,
+  ) {}
+
+  async listForProperty(): Promise<CollectingEntityRow[]> {
+    const rows = await this.db
+      .select()
+      .from(s.collectingEntity)
+      .where(and(eq(s.collectingEntity.propertyId, this.propertyId), isNull(s.collectingEntity.deletedAt)))
+      .orderBy(asc(s.collectingEntity.effectiveFrom), asc(s.collectingEntity.id));
+    return rows.map(toEntity);
+  }
+
+  async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<CollectingEntityRow | null> {
+    const q = this.db
+      .select()
+      .from(s.collectingEntity)
+      .where(and(eq(s.collectingEntity.id, id), eq(s.collectingEntity.propertyId, this.propertyId), isNull(s.collectingEntity.deletedAt)));
+    const [r] = opts.forUpdate ? await q.for('update') : await q;
+    return r ? toEntity(r) : null;
+  }
+
+  async insert(row: CollectingEntityRow): Promise<void> {
+    await this.db.insert(s.collectingEntity).values({
+      id: row.id,
+      tenantId: row.tenantId,
+      propertyId: row.propertyId,
+      legalName: row.legalName,
+      taxRegistration: row.taxRegistration,
+      effectiveFrom: row.effectiveFrom,
+      effectiveTo: row.effectiveTo,
+      cancelledAt: row.cancelledAt,
+      accountLast4: row.accountLast4,
+      wrappedDek: Buffer.from(row.sealed.wrappedDek),
+      bankSealed: Buffer.from(row.sealed.sealed),
+      version: row.version,
+    });
+  }
+
+  async update(row: CollectingEntityRow, expectedVersion: number): Promise<boolean> {
+    const done = await this.db
+      .update(s.collectingEntity)
+      .set({
+        legalName: row.legalName,
+        taxRegistration: row.taxRegistration,
+        effectiveFrom: row.effectiveFrom,
+        effectiveTo: row.effectiveTo,
+        cancelledAt: row.cancelledAt,
+        accountLast4: row.accountLast4,
+        wrappedDek: Buffer.from(row.sealed.wrappedDek),
+        bankSealed: Buffer.from(row.sealed.sealed),
+        version: row.version,
+        updatedAt: sql`now()`,
+      })
+      .where(and(eq(s.collectingEntity.id, row.id), eq(s.collectingEntity.version, expectedVersion)))
+      .returning({ id: s.collectingEntity.id });
+    return done.length === 1;
+  }
+
+  async setEffectiveTo(id: string, effectiveTo: LocalDate | null): Promise<void> {
+    await this.db
+      .update(s.collectingEntity)
+      .set({ effectiveTo, updatedAt: sql`now()` })
+      .where(and(eq(s.collectingEntity.id, id), eq(s.collectingEntity.propertyId, this.propertyId)));
+  }
+
+  async usedIds(ids: readonly string[]): Promise<Set<string>> {
+    if (ids.length === 0) return new Set();
+    const rows = await this.db
+      .selectDistinct({ id: s.numberSeries.collectingEntityId })
+      .from(s.numberSeries)
+      .where(and(inArray(s.numberSeries.collectingEntityId, [...ids]), isNotNull(s.numberSeries.firstUsedAt)));
+    return new Set(rows.map((r) => r.id));
+  }
+}
+
+export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly propertyId: string,
+  ) {}
+
+  async listForProperty(): Promise<NumberSeriesRow[]> {
+    const rows = await this.db
+      .select()
+      .from(s.numberSeries)
+      .where(and(eq(s.numberSeries.propertyId, this.propertyId), isNull(s.numberSeries.retiredAt)))
+      .orderBy(asc(s.numberSeries.financialYear), asc(s.numberSeries.series), asc(s.numberSeries.id));
+    return rows.map(toSeries);
+  }
+
+  async forEntity(collectingEntityId: string): Promise<NumberSeriesRow[]> {
+    const rows = await this.db
+      .select()
+      .from(s.numberSeries)
+      .where(and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)))
+      .orderBy(asc(s.numberSeries.series));
+    return rows.map(toSeries);
+  }
+
+  async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<NumberSeriesRow | null> {
+    const q = this.db
+      .select()
+      .from(s.numberSeries)
+      .where(and(eq(s.numberSeries.id, id), eq(s.numberSeries.propertyId, this.propertyId), isNull(s.numberSeries.retiredAt)));
+    const [r] = opts.forUpdate ? await q.for('update') : await q;
+    return r ? toSeries(r) : null;
+  }
+
+  async insert(rows: readonly NumberSeriesRow[]): Promise<void> {
+    if (rows.length === 0) return;
+    await this.db.insert(s.numberSeries).values(
+      rows.map((r) => ({
+        id: r.id,
+        tenantId: r.tenantId,
+        propertyId: r.propertyId,
+        collectingEntityId: r.collectingEntityId,
+        series: r.series,
+        financialYear: r.financialYear,
+        taxRegistration: r.taxRegistration,
+        prefix: r.prefix,
+        nextNumber: r.nextNumber,
+        version: r.version,
+      })),
+    );
+  }
+
+  async update(row: NumberSeriesRow, expectedVersion: number): Promise<boolean> {
+    const done = await this.db
+      .update(s.numberSeries)
+      .set({ prefix: row.prefix, nextNumber: row.nextNumber, version: row.version, updatedAt: sql`now()` })
+      .where(and(eq(s.numberSeries.id, row.id), eq(s.numberSeries.version, expectedVersion)))
+      .returning({ id: s.numberSeries.id });
+    return done.length === 1;
+  }
+
+  async retireUnusedForEntity(collectingEntityId: string, at: Date): Promise<void> {
+    await this.db
+      .update(s.numberSeries)
+      .set({ retiredAt: at, updatedAt: sql`now()` })
+      .where(
+        and(
+          eq(s.numberSeries.collectingEntityId, collectingEntityId),
+          eq(s.numberSeries.propertyId, this.propertyId),
+          isNull(s.numberSeries.firstUsedAt),
+          isNull(s.numberSeries.retiredAt),
+        ),
+      );
+  }
+
+  async setTaxRegistrationForEntity(collectingEntityId: string, taxRegistration: string | null): Promise<void> {
+    await this.db
+      .update(s.numberSeries)
+      .set({ taxRegistration, updatedAt: sql`now()` })
+      .where(and(eq(s.numberSeries.collectingEntityId, collectingEntityId), eq(s.numberSeries.propertyId, this.propertyId)));
+  }
+
+  async anyUsedInProperty(): Promise<boolean> {
+    const rows = await this.db
+      .select({ id: s.numberSeries.id })
+      .from(s.numberSeries)
+      .where(and(eq(s.numberSeries.propertyId, this.propertyId), isNotNull(s.numberSeries.firstUsedAt)))
+      .limit(1);
+    return rows.length > 0;
+  }
+}
+
+export class DrizzleSettingsRepository implements SettingsRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly ids: IdGenerator,
+  ) {}
+
+  async get(): Promise<SettingsRecord | null> {
+    const [r] = await this.db
+      .select()
+      .from(s.propertyBilling)
+      .where(eq(s.propertyBilling.propertyId, this.propertyId));
+    return r ? toSettings(r) : null;
+  }
+
+  /** The row exists from the first write; the gate lock is taken FOR UPDATE (ADR-0015, OQ-67). */
+  async lockGateForUpdate(): Promise<SettingsRecord> {
+    await this.db
+      .insert(s.propertyBilling)
+      .values({ id: this.ids.next(), tenantId: this.tenantId, propertyId: this.propertyId, ...defaultsRow(), version: 1 })
+      .onConflictDoNothing({ target: [s.propertyBilling.tenantId, s.propertyBilling.propertyId] });
+    const [r] = await this.db
+      .select()
+      .from(s.propertyBilling)
+      .where(eq(s.propertyBilling.propertyId, this.propertyId))
+      .for('update');
+    if (!r) throw new Error('property billing row missing after insert');
+    return toSettings(r);
+  }
+
+  async save(settings: BillingSettings, expectedVersion: number): Promise<boolean> {
+    const done = await this.db
+      .update(s.propertyBilling)
+      .set({ ...toRow(settings), version: expectedVersion + 1, updatedAt: sql`now()` })
+      .where(and(eq(s.propertyBilling.propertyId, this.propertyId), eq(s.propertyBilling.version, expectedVersion)))
+      .returning({ id: s.propertyBilling.id });
+    return done.length === 1;
+  }
+}
+
+const defaultsRow = () => toRow(DEFAULT_BILLING_SETTINGS);
+
+function toRow(v: BillingSettings) {
+  return {
+    cycle: v.cycle,
+    invoiceDay: v.invoiceDay,
+    dueOffsetDays: v.dueOffsetDays,
+    skipVacantUnits: v.skipVacantUnits,
+    roundOffEnabled: v.roundOffEnabled,
+    runMode: v.runMode,
+    batchSize: v.batchSize,
+    proRataEnabled: v.proRataEnabled,
+    parkingIncluded: v.parkingIncluded,
+    financialYearStartMonth: v.financialYearStartMonth,
+  };
+}
+
+export class DrizzleChangeUsageRepository implements ChangeUsageRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly propertyId: string,
+  ) {}
+
+  /**
+   * ADR-0015 / OQ-67 guard: accounts with balance or advance. Unfinished invoice runs join from slice 5 (the seam is the
+   * `unfinishedRuns` count, zero until the runs table exists).
+   */
+  async usage(): Promise<{ accountsWithBalance: number; accountsWithAdvance: number; unfinishedRuns: number }> {
+    const result = await this.db.execute<{ bal: number; adv: number }>(sql`
+      SELECT count(*) FILTER (WHERE balance_minor > 0)::int AS bal,
+             count(*) FILTER (WHERE advance_balance_minor > 0)::int AS adv
+        FROM receivables.billable_account
+       WHERE property_id = ${this.propertyId} AND deleted_at IS NULL`);
+    const row = result.rows[0] ?? { bal: 0, adv: 0 };
+    return { accountsWithBalance: row.bal, accountsWithAdvance: row.adv, unfinishedRuns: 0 };
+  }
+}

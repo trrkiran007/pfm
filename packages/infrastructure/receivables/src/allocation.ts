@@ -1,1 +1,35 @@
-export {};
+import { abort } from '@propsquare/application-kernel';
+import { allocateSequence } from '@propsquare/domain-receivables';
+import type { PoolClient } from '@propsquare/platform';
+
+export interface AllocatedNumber {
+  /** The sequence within the series and financial year; the caller formats it (ADR-0008: display only). */
+  readonly sequence: number;
+  readonly prefix: string;
+  /** Start year of the financial year of the series. */
+  readonly financialYear: number;
+}
+
+/**
+ * BR-MNY-05 / ADR-0007: takes the next number of a series. The row is locked FOR UPDATE and advanced in the caller's
+ * transaction; the caller must be inside one (the client is only handed out by a unit of work). Never a sequence: a
+ * rollback gives the number back, so the committed numbers stay consecutive. The first use locks the series' prefix
+ * and next number (ADM-04, OQ-68).
+ */
+export async function allocateSeriesNumber(client: PoolClient, input: { seriesId: string }): Promise<AllocatedNumber> {
+  const { rows } = await client.query<{ prefix: string; financial_year: number; next_number: number }>(
+    `SELECT prefix, financial_year, next_number FROM receivables.number_series WHERE id = $1 AND retired_at IS NULL FOR UPDATE`,
+    [input.seriesId],
+  );
+  const row = rows[0];
+  if (!row) throw new Error('number series not found');
+  const next = allocateSequence(row.next_number);
+  if (!next.ok) abort(next.error);
+  await client.query(
+    `UPDATE receivables.number_series
+        SET next_number = $2, first_used_at = COALESCE(first_used_at, now()), updated_at = now(), version = version + 1
+      WHERE id = $1`,
+    [input.seriesId, next.value.nextNumber],
+  );
+  return { sequence: next.value.sequence, prefix: row.prefix, financialYear: row.financial_year };
+}

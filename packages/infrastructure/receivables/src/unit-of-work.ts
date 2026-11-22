@@ -1,1 +1,132 @@
-export {};
+import {
+  abort,
+  appError,
+  AppErrorCodes,
+  type EventOutbox,
+  type OutboxEvent,
+} from '@propsquare/application-kernel';
+import type {
+  ReceivablesScope,
+  ReceivablesTx,
+  ReceivablesUnitOfWork,
+  StoredIdempotency,
+} from '@propsquare/application-receivables';
+import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
+import {
+  appendOutboxEvent,
+  PgIdempotencyLedger,
+  withRequestTransaction,
+  type Pool,
+  type PoolClient,
+} from '@propsquare/platform';
+import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
+import { ReceivablesErrorCodes } from '@propsquare/domain-receivables';
+import {
+  DrizzleChangeUsageRepository,
+  DrizzleEntityRepository,
+  DrizzleNumberSeriesRepository,
+  DrizzleSettingsRepository,
+} from './repositories';
+
+export const RECEIVABLES_SCHEMA = 'receivables';
+/** ADR-0007 retention of idempotency claims: a repeated key after a day is a new request. */
+export const RECEIVABLES_IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
+
+export interface ReceivablesInfraDeps {
+  readonly pool: Pool;
+  readonly kek: Buffer;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+}
+
+/** Outbox adapter for one transaction (ADR-0006): the event row commits with the change. */
+export class SchemaOutbox implements EventOutbox {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly schema: string,
+    private readonly deps: { ids: IdGenerator; clock: Clock },
+  ) {}
+
+  async append(event: OutboxEvent): Promise<void> {
+    await appendOutboxEvent(this.client, this.schema, event, this.deps);
+  }
+}
+
+const UNIQUE_MESSAGES: Readonly<Record<string, string>> = {
+  number_series_prefix_per_registration: 'This prefix is already used for this tax registration and financial year',
+};
+
+/** Database answers a use case reports as domain answers instead of 500s (ADR-0007). Anything else rethrows. */
+function mapSqlError(e: unknown): never {
+  const top = e as { code?: string; constraint?: string; message?: string; cause?: unknown };
+  const cause = (top.cause ?? {}) as { code?: string; constraint?: string };
+  const code = top.code ?? cause.code;
+  const constraint = top.constraint ?? cause.constraint;
+  // Two live collecting entities would overlap (OQ-67): the change is pending, not a server error.
+  if (code === '23P01' && constraint === 'collecting_entity_no_overlap')
+    abort(domainError(ReceivablesErrorCodes.ENTITY_CHANGE_PENDING, 'A collecting entity change overlaps another period'));
+  if (code === '23505')
+    abort(
+      appError(AppErrorCodes.CONFLICT, UNIQUE_MESSAGES[constraint ?? ''] ?? 'A record with this value already exists', [
+        { constraint: constraint ?? null },
+      ]),
+    );
+  if (code === '40001' || code === '40P01')
+    abort(appError(AppErrorCodes.CONFLICT, 'A concurrent change collided with this one; reload and retry'));
+  throw e;
+}
+
+/** Every receivables unit of work is one PostgreSQL transaction with the RLS context of its scope (ADR-0004). */
+export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
+  constructor(private readonly d: ReceivablesInfraDeps) {}
+
+  /** Read-only lookup of a key's claim before any transaction opens (same key layout as the platform ledger). */
+  storedIdempotency(
+    scope: { tenantId: string; propertyId: string },
+    actorId: string,
+    key: string,
+  ): Promise<StoredIdempotency | null> {
+    return withRequestTransaction(
+      this.d.pool,
+      { tenantId: scope.tenantId, propertyId: scope.propertyId, userId: actorId },
+      async ({ client }) => {
+        const { rows } = await client.query<{
+          request_hash: string;
+          status_code: number | null;
+          response: unknown;
+          created_at: Date;
+        }>(
+          `SELECT request_hash, status_code, response, created_at FROM receivables.idempotency_key WHERE tenant_id = $1 AND key = $2`,
+          [scope.tenantId, `${actorId}:${key}`],
+        );
+        const row = rows[0];
+        if (!row) return null;
+        if (this.d.clock.now().getTime() - new Date(row.created_at).getTime() >= RECEIVABLES_IDEMPOTENCY_RETENTION_MS) return null;
+        return { requestHash: row.request_hash, statusCode: row.status_code, response: row.response };
+      },
+    );
+  }
+
+  run<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> {
+    const { tenantId, propertyId } = scope;
+    const actor = scope.userId ?? null;
+    return withRequestTransaction(this.d.pool, { tenantId, propertyId, userId: actor }, async ({ client, db }) => {
+      try {
+        return await fn({
+          idempotency: new PgIdempotencyLedger(client, {
+            schema: RECEIVABLES_SCHEMA,
+            retentionMs: RECEIVABLES_IDEMPOTENCY_RETENTION_MS,
+          }),
+          entities: new DrizzleEntityRepository(db, propertyId),
+          series: new DrizzleNumberSeriesRepository(db, propertyId),
+          settings: new DrizzleSettingsRepository(db, tenantId, propertyId, this.d.ids),
+          usage: new DrizzleChangeUsageRepository(db, propertyId),
+          audit: new PgAuditRecorder(client, this.d),
+          outbox: new SchemaOutbox(client, RECEIVABLES_SCHEMA, this.d),
+        });
+      } catch (e) {
+        mapSqlError(e);
+      }
+    });
+  }
+}

@@ -131,7 +131,11 @@ describe('OQ-67 changes, the gate and the change guard', () => {
   it('OQ-67 @concurrency: two changes at once: exactly one is scheduled, the other answers ENTITY_CHANGE_PENDING', async () => {
     const w = world();
     expect((await create(w, 'first')).ok).toBe(true);
-    const results = await Promise.all([create(w, 'change-a'), create(w, 'change-b')]);
+    // A change under the same registration and year needs its own prefixes (OQ-69): the default INV and OPN are taken.
+    const results = await Promise.all([
+      create(w, 'change-a', { invoicePrefix: 'IN2', openingPrefix: 'OP2' }),
+      create(w, 'change-b', { invoicePrefix: 'IN3', openingPrefix: 'OP3' }),
+    ]);
     const ok = results.filter((r) => r.ok);
     const pending = results.filter((r) => !r.ok && r.error.code === 'ENTITY_CHANGE_PENDING');
     expect(ok).toHaveLength(1);
@@ -149,17 +153,22 @@ describe('OQ-67 changes, the gate and the change guard', () => {
       await client.query('SELECT 1 FROM receivables.property_billing WHERE property_id = $1 FOR SHARE', [w.property]);
       await held;
     });
-    await sleep(100);
     let finished = false;
-    const change = create(w, 'gate-change').then((r) => {
-      finished = true;
-      return r;
-    });
-    await sleep(300);
-    expect(finished).toBe(false);
-    release();
-    await holder;
-    expect((await change).ok).toBe(true);
+    let change: Promise<unknown> = Promise.resolve(undefined);
+    try {
+      await sleep(100);
+      change = create(w, 'gate-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2' }).then((r) => {
+        finished = true;
+        return r;
+      });
+      await sleep(300);
+      expect(finished).toBe(false);
+    } finally {
+      // Always release the holder, so a failing run cannot leave a transaction (and a pool connection) open.
+      release();
+      await holder.catch(() => undefined);
+    }
+    expect(((await change) as { ok: boolean }).ok).toBe(true);
   });
 
   it('OQ-71 / OQ-04: a change is refused with ENTITY_CHANGE_BLOCKED while an account holds a balance', async () => {
@@ -169,7 +178,7 @@ describe('OQ-67 changes, the gate and the change guard', () => {
       `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor) VALUES ($1,$2,$3,$4,15000)`,
       [ids.next(), w.tenant, w.property, ids.next()],
     );
-    const r = await create(w, 'blocked-change');
+    const r = await create(w, 'blocked-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2' });
     expect(!r.ok && r.error.code).toBe('ENTITY_CHANGE_BLOCKED');
   });
 });
@@ -232,12 +241,12 @@ describe('NFR-08 / BR-ACC-01 tenant isolation through the use cases', () => {
     expect(rows[0]?.n).toBeGreaterThan(0);
   });
 
-  it('@isolation NFR-08: a series list answers nothing for another tenant on the same property id', async () => {
+  it('@isolation NFR-08: a series list for a property of another tenant is empty: the policy hides every row', async () => {
     const w = world();
     expect((await create(w, 'iso-second')).ok).toBe(true);
     const other = world(w.property, ids.next());
     const r = await other.svc.series.list(other.pm, w.property, META);
-    expect(!r.ok && r.error.code).toBe('NOT_FOUND');
+    expect(r.ok && r.value).toEqual([]);
   });
 });
 
