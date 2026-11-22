@@ -1,3 +1,4 @@
+import { checkedCursor, type CursorKind } from '@propsquare/platform';
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
   AllotmentRepository,
@@ -28,10 +29,9 @@ import * as s from './schema';
 type Db = NodePgDatabase;
 
 const encodeCursor = (parts: string[]) => Buffer.from(parts.join('\u0000')).toString('base64url');
-const decodeCursor = (c: string | undefined, n: number): string[] | null => {
+const decodeCursor = (c: string | undefined, kinds: readonly CursorKind[]): string[] | null => {
   if (!c) return null;
-  const parts = Buffer.from(c, 'base64url').toString('utf8').split('\u0000');
-  return parts.length === n ? parts : null;
+  return checkedCursor(Buffer.from(c, 'base64url').toString('utf8').split('\u0000'), kinds);
 };
 const clampLimit = (n: number) => Math.min(Math.max(Math.trunc(n) || 50, 1), 200);
 /** LIKE-free prefix match: the value is a bound parameter, never interpolated. */
@@ -299,7 +299,7 @@ export class DrizzleUnitRepository implements UnitRepository {
 
   async list(filter: UnitFilter, page: PageRequest): Promise<Page<Unit>> {
     const limit = clampLimit(page.limit);
-    const c = decodeCursor(page.cursor, 2);
+    const c = decodeCursor(page.cursor, ['text', 'uuid']);
     const conds: SQL[] = [eq(s.unit.propertyId, this.propertyId)];
     if (filter.excludeParking)
       conds.push(
@@ -497,7 +497,7 @@ export class DrizzleParkingRepository implements ParkingRepository {
     page: PageRequest,
   ): Promise<Page<ParkingSpaceRecord>> {
     const limit = clampLimit(page.limit);
-    const c = decodeCursor(page.cursor, 2);
+    const c = decodeCursor(page.cursor, ['text', 'uuid']);
     const conds: SQL[] = [eq(s.parkingSpace.propertyId, this.propertyId)];
     if (filter.status) conds.push(eq(s.parkingSpace.status, filter.status));
     if (filter.servingTowerId)
@@ -712,7 +712,7 @@ export class DrizzleAllotmentRepository implements AllotmentRepository {
 
   async list(filter: { activeOnly: boolean; unitId?: string }, page: PageRequest): Promise<Page<Allotment>> {
     const limit = clampLimit(page.limit);
-    const c = decodeCursor(page.cursor, 1);
+    const c = decodeCursor(page.cursor, ['uuid']);
     const conds: SQL[] = [eq(s.parkingAllotment.propertyId, this.propertyId)];
     if (filter.activeOnly) conds.push(isNull(s.parkingAllotment.releasedAt));
     if (filter.unitId) conds.push(eq(s.parkingAllotment.unitId, filter.unitId));
