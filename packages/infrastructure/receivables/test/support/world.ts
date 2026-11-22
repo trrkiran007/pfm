@@ -1,0 +1,126 @@
+import {
+  BillingSettingsService,
+  CollectingEntityService,
+  NumberSeriesService,
+  type CreateCollectingEntityInput,
+  type ReceivablesDeps,
+} from '@propsquare/application-receivables';
+import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
+import { UuidV7Generator } from '@propsquare/platform';
+import type { Actor, DomainError, Grant, Result } from '@propsquare/shared-kernel';
+import { ReceivablesBankVault } from '../../src/bank-vault';
+import { PgReceivablesUnitOfWork } from '../../src/unit-of-work';
+import type { TestDb } from './db';
+
+/** The two keys are different, as they are in every environment (PI-16). */
+export const RECEIVABLES_KEY = Buffer.alloc(32, 9);
+export const AUDIT_KEY = Buffer.alloc(32, 5);
+
+export const BANK = {
+  accountHolderName: 'Synthetic Holder One',
+  accountNumber: '123456789012',
+  ifsc: 'TEST0000001',
+  bankName: 'Synthetic Test Bank',
+};
+
+const ids = new UuidV7Generator();
+let sequence = 0;
+/** A syntactically valid, synthetic registration that no other test uses. */
+export const registration = () => `37SYNTH${String(++sequence).padStart(4, '0')}S1Z5`;
+
+export function value<T>(result: Result<T, DomainError>): T {
+  if (!result.ok) throw new Error(`setup failed: ${JSON.stringify(result.error)}`);
+  return result.value;
+}
+
+/**
+ * One tenant with any number of properties over the runtime role (RLS on) and a clock the test sets as IST wall-clock
+ * time. The use cases are the production ones; only tenancy's directory and module answers are substituted.
+ */
+export function makeWorld(db: TestDb, startIst: string, overrides: Partial<ReceivablesDeps> = {}) {
+  const tenant = ids.next();
+  let now = new Date(`${startIst}+05:30`);
+  const clock = { now: () => now };
+  const properties = new Set<string>();
+  const deps: ReceivablesDeps = {
+    uow: new PgReceivablesUnitOfWork({ pool: db.appPool, kek: AUDIT_KEY, ids, clock }),
+    denials: new PgAccessDenialLog(db.appPool, { kek: AUDIT_KEY, ids, clock }),
+    ids,
+    clock,
+    properties: { find: async (t, p) => (t === tenant && properties.has(p) ? { timezone: 'Asia/Kolkata' } : null) },
+    modules: { isEnabled: async () => true },
+    bank: new ReceivablesBankVault(RECEIVABLES_KEY),
+    ...overrides,
+  };
+  const actor = (role: Grant['role'], propertyId: string | null = null, tenantId: string = tenant): Actor => ({
+    userId: ids.next(),
+    sessionId: ids.next(),
+    isPlatformAdmin: false,
+    activeTenantId: tenantId,
+    activePropertyId: propertyId,
+    grants: [{ role, tenantId, propertyId }],
+  });
+  const admin = actor('TENANT_ADMIN');
+  const meta = { requestId: ids.next() as string, ip: null, userAgent: null };
+  const entities = new CollectingEntityService(deps);
+  const settings = new BillingSettingsService(deps);
+  const series = new NumberSeriesService(deps);
+  return {
+    tenant,
+    deps,
+    admin,
+    actor,
+    meta,
+    svc: { entities, settings, series },
+    setTime(ist: string) {
+      now = new Date(`${ist}+05:30`);
+    },
+    property(): string {
+      const id = ids.next();
+      properties.add(id);
+      return id;
+    },
+    create(propertyId: string, over: Partial<CreateCollectingEntityInput> = {}) {
+      return entities.create(
+        admin,
+        propertyId,
+        {
+          legalName: 'Synthetic Maintenance Trust',
+          taxRegistration: null,
+          bank: BANK,
+          idempotency: { key: `create-${ids.next()}`, requestHash: 'create' },
+          ...over,
+        },
+        meta,
+      );
+    },
+    open(propertyId: string, collectingEntityId: string, kind: 'invoice' | 'opening', financialYear: number) {
+      return series.open(
+        admin,
+        propertyId,
+        { collectingEntityId, series: kind, financialYear },
+        { key: `open-${ids.next()}`, requestHash: 'open' },
+        meta,
+      );
+    },
+    /** The stored series of a property as the superuser reads them, never through a repository. */
+    async stored(propertyId: string) {
+      const { rows } = await db.superPool.query<{
+        id: string;
+        collecting_entity_id: string;
+        series: 'invoice' | 'opening';
+        financial_year: number;
+        prefix: string;
+        version: number;
+        retired_at: Date | null;
+      }>(
+        `SELECT id, collecting_entity_id, series, financial_year, prefix, version, retired_at
+           FROM receivables.number_series WHERE property_id = $1 ORDER BY series, financial_year, prefix`,
+        [propertyId],
+      );
+      return rows;
+    },
+  };
+}
+
+export type TestWorld = ReturnType<typeof makeWorld>;
