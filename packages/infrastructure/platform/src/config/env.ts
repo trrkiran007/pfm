@@ -36,6 +36,8 @@ export const EnvSchema = z.object({
   AUTH_OTP_PEPPER: z.string().min(16).optional(),
   /** Base64 32-byte key-encryption key for audit PII (ADR-0014). */
   AUDIT_KEK: z.string().optional(),
+  /** RWA-01: base64 32-byte key-encryption key for collecting-entity bank details (ADR-0014 pattern). Vault outside development. */
+  RECEIVABLES_KEK: z.string().optional(),
   /** Base64 32-byte key for encrypting TOTP secrets at rest (IAM-08). */
   MFA_SECRET_KEY: z.string().optional(),
   S3_ENDPOINT: z.string().url().optional(),
@@ -65,7 +67,7 @@ export const EnvSchema = z.object({
    */
   OUTBOX_SCHEMAS: z
     .string()
-    .default('tenancy,identity,property_registry,residency,bookings')
+    .default('tenancy,identity,property_registry,residency,bookings,receivables')
     .transform((s) =>
       s
         .split(',')
