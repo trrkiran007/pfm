@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { type TenantWorld, type World, address, buildWorld, freshToken, withReplacedEntity } from './support/world';
+import { type TenantWorld, type World, address, buildWorld, freshToken } from './support/world';
 
 /**
  * Independent contract-tester suite, I4 slice 1 on a simulated clock (OQ-67, BR-MNY-05, BR-MNY-06, RWA-01): the change
@@ -50,10 +50,10 @@ const body = (over: Record<string, unknown> = {}) => ({
   bank,
   ...over,
 });
-const post = async (p: string, b: unknown) =>
+const post = (p: string, b: unknown) =>
   h.req('post', `/properties/${p}/collecting-entities`, {
     token,
-    body: await withReplacedEntity(h, p, token, b),
+    body: b,
     headers: { 'Idempotency-Key': key() },
   });
 const prop = async (tag: string) => {
@@ -95,7 +95,15 @@ describe('OQ-67 / BR-MNY-05 the financial year turns over at local midnight on 1
     expect(f.status, JSON.stringify(f.body)).toBe(201);
     first = f.body.id;
     expect(f.body.effectiveFrom).toBe('2027-03-31');
-    const c = await post(p1, body({ invoicePrefix: 'NY1', openingPrefix: 'NY2' }));
+    const c = await post(
+      p1,
+      body({
+        invoicePrefix: 'NY1',
+        openingPrefix: 'NY2',
+        replacesEntityId: f.body.id,
+        replacesVersion: f.body.version,
+      }),
+    );
     expect(c.status, JSON.stringify(c.body)).toBe(201);
     change = c.body.id;
     expect(c.body).toMatchObject({ status: 'scheduled', effectiveFrom: '2027-04-01' });
@@ -136,7 +144,10 @@ describe('OQ-67 / BR-MNY-05 the financial year turns over at local midnight on 1
   });
 
   it('OQ-67: once the change is in force a further change is allowed and starts the next local day (2 April)', async () => {
-    const res = await post(p1, body({ invoicePrefix: 'NY3', openingPrefix: 'NY4' }));
+    const res = await post(
+      p1,
+      body({ invoicePrefix: 'NY3', openingPrefix: 'NY4', replacesEntityId: change, replacesVersion: 1 }),
+    );
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expect(res.body).toMatchObject({ status: 'scheduled', effectiveFrom: '2027-04-02' });
   });
@@ -155,9 +166,26 @@ describe('OQ-67 the cancellation window closes at local midnight', () => {
   it('OQ-67: a change cancelled at 23:59:50 local succeeds; the same cancellation at 00:00:10 is 409 INVALID_STATE', async () => {
     await jumpTo('2027-06-10T23:59:20');
     const p = await prop('Win');
-    expect((await post(p, body({ effectiveFrom: '2027-01-01' }))).status).toBe(201);
-    const early = await post(p, body({ invoicePrefix: 'WN1', openingPrefix: 'WN2' }));
-    const late = await post(p, body({ invoicePrefix: 'WN3', openingPrefix: 'WN4' }));
+    const base = await post(p, body({ effectiveFrom: '2027-01-01' }));
+    expect(base.status).toBe(201);
+    const early = await post(
+      p,
+      body({
+        invoicePrefix: 'WN1',
+        openingPrefix: 'WN2',
+        replacesEntityId: base.body.id,
+        replacesVersion: base.body.version,
+      }),
+    );
+    const late = await post(
+      p,
+      body({
+        invoicePrefix: 'WN3',
+        openingPrefix: 'WN4',
+        replacesEntityId: base.body.id,
+        replacesVersion: base.body.version,
+      }),
+    );
     expect(early.status).toBe(201);
     // One change at a time: the second is refused while the first is pending.
     expect(late.status).toBe(409);
@@ -166,7 +194,15 @@ describe('OQ-67 the cancellation window closes at local midnight', () => {
       version: 1,
     });
     expect(inTime.status, JSON.stringify(inTime.body)).toBe(200);
-    const again = await post(p, body({ invoicePrefix: 'WN5', openingPrefix: 'WN6' }));
+    const again = await post(
+      p,
+      body({
+        invoicePrefix: 'WN5',
+        openingPrefix: 'WN6',
+        replacesEntityId: base.body.id,
+        replacesVersion: base.body.version,
+      }),
+    );
     expect(again.status, JSON.stringify(again.body)).toBe(201);
     expect(again.body.effectiveFrom).toBe('2027-06-11');
     await wait(25_000);

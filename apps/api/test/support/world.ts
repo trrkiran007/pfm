@@ -257,22 +257,3 @@ export const auditRows = async (h: Harness, where: string, params: unknown[] = [
     pii_subject_id: string | null;
     occurred_at: Date;
   }>;
-
-/**
- * Test setup for OQ-86: a change must name the collecting entity it replaces and that entity's version. A test that
- * schedules a change through a plain body gets the in-force entity named here; the expected outcome is not touched.
- * A body that already names a replacement, or a property with no entity in force, is returned unchanged.
- */
-export async function withReplacedEntity(
-  h: Harness,
-  propertyId: string,
-  token: string | null,
-  body: unknown,
-): Promise<unknown> {
-  if (!body || typeof body !== 'object' || 'replacesEntityId' in body) return body;
-  const r = await h.get(`/properties/${propertyId}/collecting-entities`, token);
-  const items = (r.body?.items ?? []) as { id: string; status: string; version: number }[];
-  const inForce = items.find((i) => i.status === 'in_force');
-  if (!inForce) return body;
-  return { ...(body as Record<string, unknown>), replacesEntityId: inForce.id, replacesVersion: inForce.version };
-}

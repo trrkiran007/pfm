@@ -10,7 +10,6 @@ import {
   buildWorld,
   createProperty,
   freshToken,
-  withReplacedEntity,
   type TenantWorld,
   type World,
 } from './support/world';
@@ -65,10 +64,10 @@ const body = (over: Record<string, unknown> = {}) => ({
 });
 /** Defaults only: no registration, no prefixes, no date. */
 const defaults = () => ({ legalName: 'Rules Trust', bank });
-const post = async (propertyId: string, b: unknown, idem: string = key(), token: string = admin()) =>
+const post = (propertyId: string, b: unknown, idem: string = key(), token: string = admin()) =>
   h.req('post', `/properties/${propertyId}/collecting-entities`, {
     token,
-    body: await withReplacedEntity(h, propertyId, token, b),
+    body: b,
     headers: { 'Idempotency-Key': idem },
   });
 const prop = (tag = 'Rules', tz = 'Asia/Kolkata') =>
@@ -146,10 +145,17 @@ describe('OQ-67 the first entity and the change date', () => {
 
   it('OQ-67: a change cannot carry its own date (400): it always takes effect the next property-local day', async () => {
     const p = await prop();
-    expect((await post(p, body({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
     const res = await post(
       p,
-      body({ effectiveFrom: localDay('Asia/Kolkata', 5), invoicePrefix: 'CH1', openingPrefix: 'CH2' }),
+      body({
+        effectiveFrom: localDay('Asia/Kolkata', 5),
+        invoicePrefix: 'CH1',
+        openingPrefix: 'CH2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
     );
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_FAILED');
@@ -158,7 +164,15 @@ describe('OQ-67 the first entity and the change date', () => {
   it('BR-RWA-02: a change starts new series at number 1 beside the old ones, and the old entity ends on the change date', async () => {
     const p = await prop();
     const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
-    const change = await post(p, body({ invoicePrefix: 'NW1', openingPrefix: 'NW2' }));
+    const change = await post(
+      p,
+      body({
+        invoicePrefix: 'NW1',
+        openingPrefix: 'NW2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     expect(change.status, JSON.stringify(change.body)).toBe(201);
     expect(change.body).toMatchObject({ status: 'scheduled', effectiveFrom: localDay('Asia/Kolkata', 1) });
     const list = await entities(p);
@@ -175,7 +189,15 @@ describe('OQ-67 the first entity and the change date', () => {
   it('RWA-01: every change emits collecting-entity.changed.v1 that matches its published schema and carries ids and dates only', async () => {
     const p = await prop();
     const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
-    const change = await post(p, body({ invoicePrefix: 'EV1', openingPrefix: 'EV2' }));
+    const change = await post(
+      p,
+      body({
+        invoicePrefix: 'EV1',
+        openingPrefix: 'EV2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     await h.patch(`/properties/${p}/collecting-entities/${change.body.id}`, admin(), {
       version: 1,
       legalName: 'Edited',
@@ -255,15 +277,27 @@ describe('OQ-01 / OQ-69 what a tenant gets with default settings', () => {
 
   it('BR-RWA-02: a change of entity works with the defaults when neither entity has a tax registration', async () => {
     const p = await prop('DefaultsChange');
-    expect((await post(p, { ...defaults(), effectiveFrom: '2024-04-01' })).status).toBe(201);
-    const change = await post(p, defaults());
+    const first = await post(p, { ...defaults(), effectiveFrom: '2024-04-01' });
+    expect(first.status).toBe(201);
+    const change = await post(p, {
+      ...defaults(),
+      replacesEntityId: first.body.id,
+      replacesVersion: first.body.version,
+    });
     expect(change.status, `the change with defaults is refused: ${JSON.stringify(change.body)}`).toBe(201);
   });
 
   it('BR-RWA-02: a change to an entity with its own tax registration works with default prefixes', async () => {
     const p = await prop('DefaultsReg');
-    expect((await post(p, body({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
-    const change = await post(p, { legalName: 'Successor Trust', taxRegistration: gstin(), bank });
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
+    const change = await post(p, {
+      legalName: 'Successor Trust',
+      taxRegistration: gstin(),
+      bank,
+      replacesEntityId: first.body.id,
+      replacesVersion: first.body.version,
+    });
     expect(change.status, JSON.stringify(change.body)).toBe(201);
   });
 
@@ -376,13 +410,15 @@ describe('OQ-04 / OQ-71 the change guard', () => {
       `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor, advance_balance_minor) VALUES ($1,$2,$3,$4,$5,$6)`,
       [h.ids.next(), a.tenantId, p, h.ids.next(), balance, advance],
     );
-  const change = (p: string, n: number) => post(p, body({ invoicePrefix: `G${n}A`, openingPrefix: `G${n}B` }));
+  const change = (p: string, n: number, replaced: { replacesEntityId: string; replacesVersion: number }) =>
+    post(p, body({ invoicePrefix: `G${n}A`, openingPrefix: `G${n}B`, ...replaced }));
 
   it('OQ-04: an advance balance blocks the change with 409 ENTITY_CHANGE_BLOCKED naming the blocker', async () => {
     const p = await prop('GuardAdvance');
-    expect((await post(p, body({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
     await account(p, 0, 500);
-    const res = await change(p, 1);
+    const res = await change(p, 1, { replacesEntityId: first.body.id, replacesVersion: first.body.version });
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('ENTITY_CHANGE_BLOCKED');
     expect(JSON.stringify(res.body.error.details)).toContain('advance');
@@ -392,10 +428,11 @@ describe('OQ-04 / OQ-71 the change guard', () => {
 
   it('OQ-04: a balance and an advance together name both blockers', async () => {
     const p = await prop('GuardBoth');
-    expect((await post(p, body({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
     await account(p, 100, 0);
     await account(p, 0, 100);
-    const res = await change(p, 2);
+    const res = await change(p, 2, { replacesEntityId: first.body.id, replacesVersion: first.body.version });
     expect(res.status).toBe(409);
     expect(JSON.stringify(res.body.error.details)).toContain('balance');
     expect(JSON.stringify(res.body.error.details)).toContain('advance');
@@ -404,23 +441,30 @@ describe('OQ-04 / OQ-71 the change guard', () => {
   it('OQ-04: accounts at zero do not block, nor do balances of another property of the tenant', async () => {
     const p = await prop('GuardClear');
     const other = await prop('GuardOther');
-    expect((await post(p, body({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
     await account(p, 0, 0);
     await account(other, 9900, 9900);
-    const res = await change(p, 3);
+    const res = await change(p, 3, { replacesEntityId: first.body.id, replacesVersion: first.body.version });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
   });
 
   it('OQ-04: a refused change leaves the idempotency key free: after the balance is cleared the same key and body succeed', async () => {
     const p = await prop('GuardRetry');
-    expect((await post(p, body({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
     const accountId = h.ids.next();
     await h.db.superPool.query(
       `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor) VALUES ($1,$2,$3,$4,700)`,
       [accountId, a.tenantId, p, h.ids.next()],
     );
     const idem = key();
-    const b = body({ invoicePrefix: 'GR1', openingPrefix: 'GR2' });
+    const b = body({
+      invoicePrefix: 'GR1',
+      openingPrefix: 'GR2',
+      replacesEntityId: first.body.id,
+      replacesVersion: first.body.version,
+    });
     expect((await post(p, b, idem)).status).toBe(409);
     await h.db.superPool.query(`UPDATE receivables.billable_account SET balance_minor = 0 WHERE id = $1`, [accountId]);
     const again = await post(p, b, idem);
@@ -439,6 +483,8 @@ describe('OQ-67 cancelling a scheduled change', () => {
       bank,
       invoicePrefix: 'CN1',
       openingPrefix: 'CN2',
+      replacesEntityId: first.body.id,
+      replacesVersion: first.body.version,
     });
     const cancelled = await h.post(`/properties/${p}/collecting-entities/${change.body.id}/cancel-change`, admin(), {
       version: 1,
@@ -468,6 +514,8 @@ describe('OQ-67 cancelling a scheduled change', () => {
       bank,
       invoicePrefix: 'CN1',
       openingPrefix: 'CN2',
+      replacesEntityId: first.body.id,
+      replacesVersion: first.body.version,
     });
     expect(again.status, JSON.stringify(again.body)).toBe(201);
   });
@@ -480,7 +528,15 @@ describe('OQ-67 cancelling a scheduled change', () => {
     });
     expect(inForce.status).toBe(409);
     expect(inForce.body.error.code).toBe('INVALID_STATE');
-    const change = await post(p, body({ invoicePrefix: 'CT1', openingPrefix: 'CT2' }));
+    const change = await post(
+      p,
+      body({
+        invoicePrefix: 'CT1',
+        openingPrefix: 'CT2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     expect(
       (await h.post(`/properties/${p}/collecting-entities/${change.body.id}/cancel-change`, admin(), { version: 1 }))
         .status,
@@ -494,10 +550,26 @@ describe('OQ-67 cancelling a scheduled change', () => {
 
   it('OQ-67: after the cancellation another change can be scheduled and the no-overlap rule holds in the database', async () => {
     const p = await prop('Cancel3');
-    await post(p, body({ effectiveFrom: '2024-04-01' }));
-    const c1 = await post(p, body({ invoicePrefix: 'CX1', openingPrefix: 'CX2' }));
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    const c1 = await post(
+      p,
+      body({
+        invoicePrefix: 'CX1',
+        openingPrefix: 'CX2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     await h.post(`/properties/${p}/collecting-entities/${c1.body.id}/cancel-change`, admin(), { version: 1 });
-    const c2 = await post(p, body({ invoicePrefix: 'CX3', openingPrefix: 'CX4' }));
+    const c2 = await post(
+      p,
+      body({
+        invoicePrefix: 'CX3',
+        openingPrefix: 'CX4',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     expect(c2.status, JSON.stringify(c2.body)).toBe(201);
     const live = await sql<{ n: number }>(
       `SELECT count(*)::int AS n FROM receivables.collecting_entity WHERE property_id = $1 AND cancelled_at IS NULL`,
@@ -511,7 +583,15 @@ describe('RWA-01 editing an entity', () => {
   it('RWA-01: a scheduled change can be edited, but only the first entity may move its date (409 INVALID_STATE)', async () => {
     const p = await prop('Edit1');
     const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
-    const change = await post(p, body({ invoicePrefix: 'ED1', openingPrefix: 'ED2' }));
+    const change = await post(
+      p,
+      body({
+        invoicePrefix: 'ED1',
+        openingPrefix: 'ED2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     const rename = await h.patch(`/properties/${p}/collecting-entities/${change.body.id}`, admin(), {
       version: 1,
       legalName: 'Successor Renamed',
@@ -531,7 +611,7 @@ describe('RWA-01 editing an entity', () => {
     expect(moveFirst.body.effectiveFrom).toBe('2024-05-01');
   });
 
-  it('RWA-01: the first entity cannot move its date into another financial year or into the future', async () => {
+  it('RWA-01 / OQ-66: the first entity may move its date into another financial year, but not into the future or before the year 2000', async () => {
     const p = await prop('Edit2');
     const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
     // M1: the start date may move to another financial year; the series keep their year (no edit rule).
@@ -549,13 +629,21 @@ describe('RWA-01 editing an entity', () => {
       version: 2,
       effectiveFrom: '1999-04-01',
     });
-    expect([400, 409], `date before the supported years: ${outOfRange.status}`).toContain(outOfRange.status);
+    expect(outOfRange.status, `date before the supported years: ${outOfRange.status}`).toBe(400);
   });
 
   it('RWA-01: a cancelled change cannot be edited (409 INVALID_STATE)', async () => {
     const p = await prop('Edit3');
-    await post(p, body({ effectiveFrom: '2024-04-01' }));
-    const change = await post(p, body({ invoicePrefix: 'ED5', openingPrefix: 'ED6' }));
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    const change = await post(
+      p,
+      body({
+        invoicePrefix: 'ED5',
+        openingPrefix: 'ED6',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     await h.post(`/properties/${p}/collecting-entities/${change.body.id}/cancel-change`, admin(), { version: 1 });
     const res = await h.patch(`/properties/${p}/collecting-entities/${change.body.id}`, admin(), {
       version: 2,
@@ -813,7 +901,15 @@ describe('BR-MNY-06 the property-local day in unusual timezones', () => {
       const first = await post(p, body({ effectiveFrom: localDay(tz, 0) }));
       expect(first.status, `${tz} local today ${localDay(tz, 0)}: ${JSON.stringify(first.body)}`).toBe(201);
       expect(first.body.effectiveFrom).toBe(localDay(tz, 0));
-      const change = await post(p, body({ invoicePrefix: 'TZ1', openingPrefix: 'TZ2' }));
+      const change = await post(
+        p,
+        body({
+          invoicePrefix: 'TZ1',
+          openingPrefix: 'TZ2',
+          replacesEntityId: first.body.id,
+          replacesVersion: first.body.version,
+        }),
+      );
       expect(change.status, JSON.stringify(change.body)).toBe(201);
       expect(change.body.effectiveFrom).toBe(localDay(tz, 1));
       const list = await entities(p);

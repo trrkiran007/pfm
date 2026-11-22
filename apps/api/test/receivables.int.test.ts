@@ -1,14 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import {
-  type TenantWorld,
-  type World,
-  auditRows,
-  buildWorld,
-  createProperty,
-  createStaff,
-  withReplacedEntity,
-} from './support/world';
+import { type TenantWorld, type World, auditRows, buildWorld, createProperty, createStaff } from './support/world';
 
 /**
  * I4 slice 1 over HTTP: collecting entity (RWA-01, OQ-67, OQ-73), billing settings (BIL-04, ADM-04) and number series
@@ -67,10 +59,10 @@ async function staffOf(propertyId: string) {
   return made;
 }
 
-const create = async (token: string, propertyId: string, body: unknown = entityBody(), idem = key()) =>
+const create = (token: string, propertyId: string, body: unknown = entityBody(), idem = key()) =>
   h.req('post', `/properties/${propertyId}/collecting-entities`, {
     token,
-    body: await withReplacedEntity(h, propertyId, token, body),
+    body,
     headers: { 'Idempotency-Key': idem },
   });
 
@@ -165,15 +157,35 @@ describe('RWA-01 create the collecting entity', () => {
 
   it('@isolation NFR-08 / BR-ACC-01: another tenant gets 404 on the property, and the attempt is audited', async () => {
     const p = await freshProperty(a.admin.accessToken);
+    const deniedSoFar = () =>
+      h.db.superPool.query<{
+        id: string;
+        action: string;
+        entity_type: string;
+        actor_user_id: string;
+        request_id: string;
+        target_property: string;
+      }>(
+        `SELECT id, action, entity_type, actor_user_id, request_id, after->>'targetPropertyId' AS target_property
+           FROM audit.audit_log WHERE actor_user_id = $1 AND action = 'access.denied'`,
+        [b.admin.userId],
+      );
+    const before = (await deniedSoFar()).rows;
     const res = await create(b.admin.accessToken, p);
     expect(res.status).toBe(404);
-    const rows = await auditRows(
-      h,
-      `actor_user_id = $1 AND action = 'access.denied' AND entity_type = 'collecting_entity'`,
-      [b.admin.userId],
-    );
-    expect(rows.length).toBeGreaterThan(0);
-    expect(rows.every((r) => (r as { entity_type?: string }).entity_type === 'collecting_entity')).toBe(true);
+    const after = (await deniedSoFar()).rows;
+    expect(after).toHaveLength(before.length + 1);
+    const seen = new Set(before.map((r) => r.id));
+    expect(after.filter((r) => !seen.has(r.id))).toEqual([
+      {
+        id: expect.any(String),
+        action: 'access.denied',
+        entity_type: 'collecting_entity',
+        actor_user_id: b.admin.userId,
+        request_id: res.body.error.requestId,
+        target_property: p,
+      },
+    ]);
   });
 });
 
@@ -185,7 +197,13 @@ describe('OQ-67 changes through the API', () => {
     const change = await create(
       a.admin.accessToken,
       p,
-      entityBody({ legalName: 'New Trust', invoicePrefix: 'IN2', openingPrefix: 'OP2' }),
+      entityBody({
+        legalName: 'New Trust',
+        invoicePrefix: 'IN2',
+        openingPrefix: 'OP2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
     );
     expect(change.status).toBe(201);
     expect(change.body).toMatchObject({ status: 'scheduled', effectiveFrom: localDay(1) });
@@ -197,23 +215,54 @@ describe('OQ-67 changes through the API', () => {
 
   it('OQ-71 / OQ-04: a change is refused with 409 ENTITY_CHANGE_BLOCKED while an account holds a balance', async () => {
     const p = await freshProperty(a.admin.accessToken);
-    expect((await create(a.admin.accessToken, p, entityBody({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
+    const first = await create(a.admin.accessToken, p, entityBody({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
     await h.db.superPool.query(
       `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor) VALUES ($1,$2,$3,$4,15000)`,
       [h.ids.next(), a.tenantId, p, h.ids.next()],
     );
-    const res = await create(a.admin.accessToken, p, entityBody({ invoicePrefix: 'IN2', openingPrefix: 'OP2' }));
+    const res = await create(
+      a.admin.accessToken,
+      p,
+      entityBody({
+        invoicePrefix: 'IN2',
+        openingPrefix: 'OP2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('ENTITY_CHANGE_BLOCKED');
   });
 
   it('OQ-67: a second change while one is pending answers 409 ENTITY_CHANGE_PENDING', async () => {
     const p = await freshProperty(a.admin.accessToken);
-    expect((await create(a.admin.accessToken, p, entityBody({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
+    const first = await create(a.admin.accessToken, p, entityBody({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
     expect(
-      (await create(a.admin.accessToken, p, entityBody({ invoicePrefix: 'IN2', openingPrefix: 'OP2' }))).status,
+      (
+        await create(
+          a.admin.accessToken,
+          p,
+          entityBody({
+            invoicePrefix: 'IN2',
+            openingPrefix: 'OP2',
+            replacesEntityId: first.body.id,
+            replacesVersion: first.body.version,
+          }),
+        )
+      ).status,
     ).toBe(201);
-    const res = await create(a.admin.accessToken, p, entityBody({ invoicePrefix: 'IN3', openingPrefix: 'OP3' }));
+    const res = await create(
+      a.admin.accessToken,
+      p,
+      entityBody({
+        invoicePrefix: 'IN3',
+        openingPrefix: 'OP3',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('ENTITY_CHANGE_PENDING');
   });
@@ -221,7 +270,16 @@ describe('OQ-67 changes through the API', () => {
   it('OQ-67: cancelling the pending change restores the predecessor (200, cancelled)', async () => {
     const p = await freshProperty(a.admin.accessToken);
     const first = await create(a.admin.accessToken, p, entityBody({ effectiveFrom: '2024-04-01' }));
-    const change = await create(a.admin.accessToken, p, entityBody({ invoicePrefix: 'IN2', openingPrefix: 'OP2' }));
+    const change = await create(
+      a.admin.accessToken,
+      p,
+      entityBody({
+        invoicePrefix: 'IN2',
+        openingPrefix: 'OP2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     const res = await h.post(
       `/properties/${p}/collecting-entities/${change.body.id}/cancel-change`,
       a.admin.accessToken,
@@ -239,8 +297,18 @@ describe('OQ-67 changes through the API', () => {
   it('OQ-73: an accountant cannot cancel a change (403)', async () => {
     const p = await freshProperty(a.admin.accessToken);
     const st = await staffOf(p);
-    expect((await create(a.admin.accessToken, p, entityBody({ effectiveFrom: '2024-04-01' }))).status).toBe(201);
-    const change = await create(a.admin.accessToken, p, entityBody({ invoicePrefix: 'IN2', openingPrefix: 'OP2' }));
+    const first = await create(a.admin.accessToken, p, entityBody({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
+    const change = await create(
+      a.admin.accessToken,
+      p,
+      entityBody({
+        invoicePrefix: 'IN2',
+        openingPrefix: 'OP2',
+        replacesEntityId: first.body.id,
+        replacesVersion: first.body.version,
+      }),
+    );
     const res = await h.post(
       `/properties/${p}/collecting-entities/${change.body.id}/cancel-change`,
       st.accountant.accessToken,

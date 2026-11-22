@@ -3,7 +3,7 @@ import { loadEnv } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildServices } from '../src/composition/build';
 import { startLoggedHarness, type LoggedHarness } from './support/logged-harness';
-import { type TenantWorld, type World, buildWorld, createProperty, withReplacedEntity } from './support/world';
+import { type TenantWorld, type World, buildWorld, createProperty } from './support/world';
 
 /**
  * Independent contract-tester suite, I4 slice 1 secrets (RWA-01, ADR-0014 pattern, CLAUDE.md sections 10 and 11): what
@@ -40,10 +40,10 @@ const body = (over: Record<string, unknown> = {}) => ({
   effectiveFrom: '2025-01-15',
   ...over,
 });
-const post = async (p: string, b: unknown, token = admin()) =>
+const post = (p: string, b: unknown, token = admin()) =>
   h.req('post', `/properties/${p}/collecting-entities`, {
     token,
-    body: await withReplacedEntity(h, p, token, b),
+    body: b,
     headers: { 'Idempotency-Key': key() },
   });
 
