@@ -1,5 +1,5 @@
 import { BookingEvents } from '@propsquare/application-bookings';
-import { FakeNotificationPort, processScheduledJob, redisConnectionFromUrl, SystemTenantDirectory, Tx, UuidV7Generator, withTenantTransaction, type ScheduleQueue } from '@propsquare/platform';
+import { FakeNotificationPort, processScheduledJob, redisConnectionFromUrl, SystemTenantDirectory, type Tx, UuidV7Generator, withTenantTransaction, type ScheduleQueue } from '@propsquare/platform';
 import { FixedClock } from '@propsquare/shared-kernel';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import { randomBytes } from 'node:crypto';
