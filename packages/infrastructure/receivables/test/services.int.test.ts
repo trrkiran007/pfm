@@ -98,6 +98,12 @@ const create = (w: World, key: string, over: Record<string, unknown> = {}) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/** OQ-86: the id of a created entity, named by a later change (replacesEntityId with its version 1). */
+const replaces = (r: unknown) => ({
+  replacesEntityId: (r as { value: { body: { id: string } } }).value.body.id,
+  replacesVersion: 1,
+});
+
 describe('RWA-01 create and read the collecting entity under RLS', () => {
   it('RWA-01 @isolation NFR-08: the first entity is stored for its tenant and property, the account number is sealed, and the list is masked', async () => {
     const w = world();
@@ -139,12 +145,12 @@ describe('RWA-01 create and read the collecting entity under RLS', () => {
     expect(!r.ok && r.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 
-  it('OQ-69 (tenant-wide prefix rule, enforced by the index): a second property of the tenant under the same registration and default prefix answers CONFLICT', async () => {
+  it('OQ-69 (tenant-wide prefix rule, enforced by the index): a second property of the tenant under the same registration and an explicit prefix already held answers CONFLICT', async () => {
     const tenant = ids.next();
     const a = world(ids.next(), tenant);
     const b = world(ids.next(), tenant);
     expect((await create(a, 'prefix-a')).ok).toBe(true);
-    const r = await create(b, 'prefix-b');
+    const r = await create(b, 'prefix-b', { invoicePrefix: 'INV', openingPrefix: 'OPN' });
     expect(!r.ok && r.error.code).toBe('CONFLICT');
   });
 });
@@ -152,11 +158,12 @@ describe('RWA-01 create and read the collecting entity under RLS', () => {
 describe('OQ-67 changes, the gate and the change guard', () => {
   it('OQ-67 @concurrency: two changes at once: exactly one is scheduled, the other answers ENTITY_CHANGE_PENDING', async () => {
     const w = world();
-    expect((await create(w, 'first')).ok).toBe(true);
+    const first = await create(w, 'first');
+    expect(first.ok).toBe(true);
     // A change under the same registration and year needs its own prefixes (OQ-69): the default INV and OPN are taken.
     const results = await Promise.all([
-      create(w, 'change-a', { invoicePrefix: 'IN2', openingPrefix: 'OP2' }),
-      create(w, 'change-b', { invoicePrefix: 'IN3', openingPrefix: 'OP3' }),
+      create(w, 'change-a', { invoicePrefix: 'IN2', openingPrefix: 'OP2', ...replaces(first) }),
+      create(w, 'change-b', { invoicePrefix: 'IN3', openingPrefix: 'OP3', ...replaces(first) }),
     ]);
     const ok = results.filter((r) => r.ok);
     const pending = results.filter((r) => !r.ok && r.error.code === 'ENTITY_CHANGE_PENDING');
@@ -166,7 +173,8 @@ describe('OQ-67 changes, the gate and the change guard', () => {
 
   it('OQ-67 @concurrency: a change waits for a posting that holds the gate for share, then completes', async () => {
     const w = world();
-    expect((await create(w, 'gate-first')).ok).toBe(true);
+    const gateFirst = await create(w, 'gate-first');
+    expect(gateFirst.ok).toBe(true);
     let release: () => void = () => undefined;
     const held = new Promise<void>((resolve) => {
       release = resolve;
@@ -183,7 +191,7 @@ describe('OQ-67 changes, the gate and the change guard', () => {
     let change: Promise<unknown> = Promise.resolve(undefined);
     try {
       await sleep(100);
-      change = create(w, 'gate-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2' }).then((r) => {
+      change = create(w, 'gate-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2', ...replaces(gateFirst) }).then((r) => {
         finished = true;
         return r;
       });
@@ -199,12 +207,13 @@ describe('OQ-67 changes, the gate and the change guard', () => {
 
   it('OQ-71 / OQ-04: a change is refused with ENTITY_CHANGE_BLOCKED while an account holds a balance', async () => {
     const w = world();
-    expect((await create(w, 'blocked-first')).ok).toBe(true);
+    const blockedFirst = await create(w, 'blocked-first');
+    expect(blockedFirst.ok).toBe(true);
     await db.superPool.query(
       `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor) VALUES ($1,$2,$3,$4,15000)`,
       [ids.next(), w.tenant, w.property, ids.next()],
     );
-    const r = await create(w, 'blocked-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2' });
+    const r = await create(w, 'blocked-change', { invoicePrefix: 'IN2', openingPrefix: 'OP2', ...replaces(blockedFirst) });
     expect(!r.ok && r.error.code).toBe('ENTITY_CHANGE_BLOCKED');
   });
 });

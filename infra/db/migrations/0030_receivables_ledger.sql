@@ -87,11 +87,11 @@ CREATE TABLE receivables.number_series (
     FOREIGN KEY (tenant_id, property_id, collecting_entity_id)
     REFERENCES receivables.collecting_entity (tenant_id, property_id, id)
 );
--- OQ-69: a prefix is unique per tax registration, series and financial year within the tenant. Entities without a
--- registration share the empty key, which is the conservative reading. Enforced here so property-scoped RLS cannot
--- hide a clash from it.
+-- OQ-69 / M5: a prefix is unique per tax registration and financial year within the tenant, across both series kinds,
+-- so an invoice and an opening series of one year can never print the same number. Entities without a registration
+-- share the empty key (OQ-83). Enforced here so property-scoped RLS cannot hide a clash from it.
 CREATE UNIQUE INDEX number_series_prefix_per_registration
-  ON receivables.number_series (tenant_id, COALESCE(tax_registration, ''), series, financial_year, prefix)
+  ON receivables.number_series (tenant_id, COALESCE(tax_registration, ''), financial_year, prefix)
   WHERE retired_at IS NULL;
 
 -- ---------- Advance credit (BIL-12, OQ-71): immutable lots of unapplied credit ----------
