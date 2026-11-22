@@ -21,6 +21,7 @@ import type {
   ModuleReader,
   NumberSeriesRepository,
   NumberSeriesRow,
+  PrefixRepository,
   PropertyDirectory,
   ReceivablesDeps,
   ReceivablesTx,
@@ -233,18 +234,6 @@ export class FakeReceivables {
       if (!row || this.clock.now().getTime() - row.at.getTime() >= RETENTION_MS) return null;
       return { requestHash: row.requestHash, statusCode: row.status, response: row.body };
     },
-    takenPrefixes: async (tenantId, taxRegistration, financialYear) =>
-      new Set(
-        this.state.series
-          .filter(
-            (r) =>
-              r.tenantId === tenantId &&
-              r.retiredAt === null &&
-              (r.taxRegistration ?? '') === (taxRegistration ?? '') &&
-              r.financialYear === financialYear,
-          )
-          .map((r) => r.prefix),
-      ),
   };
 
   /** A transaction over a working copy of the state in the scope of one property (see `uow.run`). */
@@ -352,6 +341,30 @@ export class FakeReceivables {
       },
       anyUsedInProperty: async () => s.series.some((r) => here(r) && r.firstUsedAt !== null),
     };
+    const prefixes: PrefixRepository = {
+      lockHolders: async (taxRegistration) => {
+        const held = new Map<string, NumberSeriesRow[]>();
+        for (const r of s.series) {
+          if (r.tenantId !== scope.tenantId || r.retiredAt) continue;
+          if ((r.taxRegistration ?? '') !== (taxRegistration ?? '')) continue;
+          held.set(r.collectingEntityId, [...(held.get(r.collectingEntityId) ?? []), r]);
+        }
+        return [...held].map(([entityId, rows]) => {
+          const property = rows[0]!.propertyId;
+          const entity = s.entities.find((e) => e.id === entityId);
+          const stored = s.settings.find((r) => r.propertyId === property)?.settings ?? DEFAULT_BILLING_SETTINGS;
+          return {
+            entityId,
+            propertyId: property,
+            // A series fixture without its entity (the database forbids one) holds its own year and carries nothing.
+            effectiveFrom: entity?.effectiveFrom ?? ('2000-01-01' as LocalDate),
+            effectiveTo: entity ? entity.effectiveTo : ('2000-01-02' as LocalDate),
+            financialYearStartMonth: stored.financialYearStartMonth,
+            series: rows.map((r) => ({ series: r.series, financialYear: r.financialYear, prefix: r.prefix })),
+          };
+        });
+      },
+    };
     const settings: SettingsRepository = {
       get: async () => s.settings.find((r) => r.propertyId === propertyId) ?? null,
       lockGateForUpdate: async () => {
@@ -422,6 +435,7 @@ export class FakeReceivables {
       },
       entities,
       series,
+      prefixes,
       settings,
       usage,
       audit: {

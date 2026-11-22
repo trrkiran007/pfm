@@ -14,7 +14,6 @@ import {
   cancelPendingChange,
   editableFields,
   effectiveOn,
-  firstFreeDefaultPrefix,
   initialSeriesYear,
   maskBankDetails,
   normalizePrefix,
@@ -27,6 +26,7 @@ import {
   validateTaxRegistration,
   type BankDetails,
   type CollectingEntityFacts,
+  type PrefixHolder,
   type SeriesKind,
 } from '@propsquare/domain-receivables';
 import {
@@ -43,7 +43,15 @@ import {
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, invalidState, requireTenantAdmin, versionConflict, type Entered } from './access';
 import { COLLECTING_ENTITY_CHANGED, type CollectingEntityChange, type CollectingEntityChangedPayload } from './events';
-import { startMonthOf, toEntityDto, type CollectingEntityDto } from './dto';
+import { toEntityDto, type CollectingEntityDto } from './dto';
+import {
+  choosePrefixes,
+  holderOf,
+  lockOtherHolders,
+  PREFIX_FIELD,
+  prefixConflict,
+  refusePrefixClash,
+} from './prefix-rules';
 import type { CollectingEntityRow, NumberSeriesRow, R, ReceivablesDeps, ReceivablesTx } from './ports';
 
 export interface BankDetailsInput {
@@ -75,7 +83,6 @@ export interface StoredCollectingEntity extends Omit<CollectingEntityDto, 'bank'
 
 /** OQ-83: how many times a default prefix is re-chosen after a racing property took it (the unique index decides). */
 const MAX_DEFAULT_ATTEMPTS = 8;
-const PREFIX_CONSTRAINT_FIELD = 'prefix';
 
 export interface UpdateCollectingEntityPatch {
   readonly legalName?: string | undefined;
@@ -134,9 +141,10 @@ export class CollectingEntityService {
   /**
    * RWA-01 / OQ-67 / OQ-86: create the first entity (back-dated allowed) or schedule a change for the next property-local
    * day, naming the entity it replaces. One transaction under the idempotency ledger (ADR-0007): the posting gate first,
-   * then the entities and the change guard, then the rows, the two series of the financial year, audit and event.
-   * Default prefixes (OQ-83) are chosen from a tenant-wide read first; a racing property that takes one makes the
-   * unique index refuse the write, and the default is re-chosen (never a 500).
+   * then the entities and the change guard, then the registration's prefix lock, the rows, the two series of the
+   * financial year, audit and event. Prefixes are chosen and checked under that lock against what every other entity
+   * holds or will carry forward (OQ-83, OQ-84). The unique index still decides against a writer outside the lock: a
+   * default that it refuses is chosen again, a typed prefix is 409 at once (never a 500).
    */
   async create(
     actor: Actor,
@@ -172,20 +180,9 @@ export class CollectingEntityService {
     }
 
     for (let attempt = 1; ; attempt++) {
-      const prefixes = await this.choosePrefixes(actor, propertyId, e.value, checked.value, input);
-      if (!prefixes.ok) return prefixes;
       const writing: SeriesWrite = { kind: null };
-      const result = await this.createOnce(
-        actor,
-        propertyId,
-        e.value,
-        checked.value,
-        input,
-        prefixes.value,
-        writing,
-        meta,
-      );
-      if (result.ok || attempt >= MAX_DEFAULT_ATTEMPTS || !isDefaultClash(result.error, prefixes.value, writing)) {
+      const result = await this.createOnce(actor, propertyId, e.value, checked.value, input, writing, meta);
+      if (result.ok || attempt >= MAX_DEFAULT_ATTEMPTS || !isDefaultClash(result.error, checked.value, writing)) {
         if (!result.ok) return result;
         return ok({
           status: result.value.status,
@@ -202,7 +199,6 @@ export class CollectingEntityService {
     e: Entered,
     checked: ValidCreate,
     input: CreateCollectingEntityInput,
-    prefixes: ChosenPrefixes,
     writing: SeriesWrite,
     meta: RequestMeta,
   ): R<IdempotentResponse<StoredCollectingEntity>> {
@@ -226,7 +222,7 @@ export class CollectingEntityService {
                     taxRegistration: checked.taxRegistration,
                     bank: checked.bank,
                     effectiveFrom: input.effectiveFrom,
-                    prefixes,
+                    typed: checked.typed,
                     writing,
                     replacesEntityId: input.replacesEntityId,
                     replacesVersion: input.replacesVersion,
@@ -239,51 +235,6 @@ export class CollectingEntityService {
         ),
       ),
     );
-  }
-
-  /**
-   * OQ-83 / OQ-69: the prefixes of the new series. A prefix the user gives is kept (a clash is 409); an omitted one is the
-   * first free default of the tenant under the same registration and financial year. The read is tenant-wide (no
-   * property scope), taken before the write transaction opens.
-   */
-  private async choosePrefixes(
-    actor: Actor,
-    propertyId: string,
-    e: Entered,
-    checked: ValidCreate,
-    input: CreateCollectingEntityInput,
-  ): R<ChosenPrefixes> {
-    if (checked.invoicePrefix !== undefined && checked.openingPrefix !== undefined)
-      return ok({
-        invoice: checked.invoicePrefix,
-        opening: checked.openingPrefix,
-        chosen: { invoice: false, opening: false },
-      });
-    const planned = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, async (tx) => {
-      const settings = await tx.settings.get();
-      const rows = await tx.entities.listForProperty();
-      return { startMonth: startMonthOf(settings), rows };
-    });
-    const today = localDateInZone(this.d.clock.now(), e.timezone);
-    const live = planned.rows.filter((r) => r.cancelledAt === null);
-    const effectiveFrom = live.length === 0 ? (input.effectiveFrom ?? today) : addDays(today, 1);
-    const year = initialSeriesYear({ effectiveFrom, today, financialYearStartMonth: planned.startMonth });
-    const taken = await this.d.uow.takenPrefixes(e.tenantId, checked.taxRegistration, year);
-    for (const p of [checked.invoicePrefix, checked.openingPrefix]) if (p !== undefined) taken.add(p);
-    const invoice = checked.invoicePrefix ?? firstFreeDefaultPrefix('invoice', taken);
-    const opening = checked.openingPrefix ?? firstFreeDefaultPrefix('opening', taken);
-    if (invoice === null || opening === null)
-      // OQ-82 keeps NUMBER_SERIES_EXHAUSTED for the sequence: no free default is a conflict on the prefix (OQ-83).
-      return err(
-        domainError(AppErrorCodes.CONFLICT, 'No default prefix is free for this registration and year; enter one', [
-          { field: PREFIX_CONSTRAINT_FIELD },
-        ]),
-      );
-    return ok({
-      invoice,
-      opening,
-      chosen: { invoice: checked.invoicePrefix === undefined, opening: checked.openingPrefix === undefined },
-    });
   }
 
   /** OQ-85: the stored response is sealed; the answer shows the masked view, opened from the seal (never stored in clear). */
@@ -315,7 +266,7 @@ export class CollectingEntityService {
     return auditDenialAfter(this.d, actor, 'billing_setup:update', e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
-          await tx.settings.lockGateForUpdate();
+          const gate = await tx.settings.lockGateForUpdate();
           const rows = await tx.entities.listForProperty();
           const row = await tx.entities.get(id, { forUpdate: true });
           if (!row) return deny({ type: 'collecting_entity', id });
@@ -355,7 +306,12 @@ export class CollectingEntityService {
             accountLast4: bank ? bank.accountNumber.slice(-4) : row.accountLast4,
             version: row.version + 1,
           };
-          if (taxRegistration !== row.taxRegistration) await tx.series.setTaxRegistrationForEntity(id, taxRegistration);
+          if (taxRegistration !== row.taxRegistration) {
+            // OQ-69 / OQ-84: under the new registration every year the entity holds or will carry must be free.
+            const self = holderOf(next, await tx.series.forEntity(id), gate.settings.financialYearStartMonth, today);
+            refusePrefixClash(self, await lockOtherHolders(tx, taxRegistration, self, this.d.clock.now()));
+            await tx.series.setTaxRegistrationForEntity(id, taxRegistration);
+          }
           if (!(await tx.entities.update(next, expectedVersion))) abort(versionConflict());
           await tx.audit.record({
             ...auditBy(actor, meta),
@@ -439,7 +395,7 @@ export class CollectingEntityService {
       taxRegistration: string | null;
       bank: BankDetails;
       effectiveFrom: LocalDate | undefined;
-      prefixes: ChosenPrefixes;
+      typed: Readonly<Record<SeriesKind, string | undefined>>;
       writing: SeriesWrite;
       replacesEntityId: string | undefined;
       replacesVersion: number | undefined;
@@ -498,6 +454,24 @@ export class CollectingEntityService {
     }
 
     const id = this.d.ids.next();
+    // OQ-66 / BR-MNY-05: the series are for the financial year of the later of the start date and today.
+    const financialYearStartMonth = gate.settings.financialYearStartMonth;
+    const year = initialSeriesYear({ effectiveFrom, today, financialYearStartMonth });
+    // The predecessor's open period ends before the new one starts: the no-overlap constraint (OQ-67) sees both at
+    // once, and so does the prefix read that follows (its end is real to its own successor).
+    if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, effectiveFrom);
+    const self: PrefixHolder = {
+      entityId: id,
+      propertyId,
+      effectiveFrom,
+      effectiveTo: null,
+      financialYearStartMonth,
+      today,
+      series: SERIES_KINDS.map((kind) => ({ series: kind, financialYear: year, prefix: '' })),
+    };
+    const others = await lockOtherHolders(tx, input.taxRegistration, self, now);
+    const prefixes = choosePrefixes(self, others, input.typed);
+
     const sealed = await this.d.bank.seal(input.bank, id);
     const row: CollectingEntityRow = {
       id,
@@ -512,17 +486,9 @@ export class CollectingEntityService {
       sealed,
       version: 1,
     };
-    // The predecessor's open period ends before the new one starts: the no-overlap constraint (OQ-67) sees both at once.
-    if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, effectiveFrom);
     await tx.entities.insert(row);
 
-    // OQ-66 / BR-MNY-05: the series are for the financial year of the later of the start date and today.
-    const year = initialSeriesYear({
-      effectiveFrom,
-      today,
-      financialYearStartMonth: gate.settings.financialYearStartMonth,
-    });
-    const { prefixes, writing } = input;
+    const { typed, writing } = input;
     const series: NumberSeriesRow[] = SERIES_KINDS.map((kind) => ({
       id: this.d.ids.next(),
       tenantId: e.tenantId,
@@ -540,7 +506,7 @@ export class CollectingEntityService {
     // A3 / OQ-83: typed prefixes are written first and one at a time, so a clash names the series that met it: a typed
     // one is 409 at once and only one the service chose is chosen again.
     for (const row of [...series].sort(
-      (x, y) => Number(prefixes.chosen[x.series]) - Number(prefixes.chosen[y.series]),
+      (x, y) => Number(typed[x.series] === undefined) - Number(typed[y.series] === undefined),
     )) {
       writing.kind = row.series;
       await tx.series.insert([row]);
@@ -598,15 +564,8 @@ interface ValidCreate {
   readonly legalName: string;
   readonly taxRegistration: string | null;
   readonly bank: BankDetails;
-  readonly invoicePrefix: string | undefined;
-  readonly openingPrefix: string | undefined;
-}
-
-interface ChosenPrefixes {
-  readonly invoice: string;
-  readonly opening: string;
-  /** True for a prefix the service chose (a default), false for one the caller typed. */
-  readonly chosen: Readonly<Record<SeriesKind, boolean>>;
+  /** The prefixes the caller typed; an absent one is chosen by the service (OQ-83). */
+  readonly typed: Readonly<Record<SeriesKind, string | undefined>>;
 }
 
 /** The series whose row is being written, so a failed write can be told apart by who chose its prefix. */
@@ -614,14 +573,14 @@ interface SeriesWrite {
   kind: SeriesKind | null;
 }
 
-/** OQ-69 / OQ-83: a clash on a prefix that the service chose itself is re-chosen; a clash on a prefix the user typed is 409. */
-function isDefaultClash(error: DomainError, prefixes: ChosenPrefixes, writing: SeriesWrite): boolean {
+/** OQ-69 / OQ-83: only a clash on a prefix that the service chose is re-chosen; a typed one is 409. */
+function isDefaultClash(error: DomainError, checked: ValidCreate, writing: SeriesWrite): boolean {
   const detail = (error.details?.[0] ?? {}) as { field?: unknown };
   return (
     error.code === AppErrorCodes.CONFLICT &&
-    detail.field === PREFIX_CONSTRAINT_FIELD &&
+    detail.field === PREFIX_FIELD &&
     writing.kind !== null &&
-    prefixes.chosen[writing.kind]
+    checked.typed[writing.kind] === undefined
   );
 }
 
@@ -638,11 +597,7 @@ function validateCreate(input: CreateCollectingEntityInput): Result<ValidCreate,
   if (opening && !opening.ok) return opening;
   // OQ-69 / OQ-82 (M5): the two series of one registration and year need distinct prefixes.
   if (invoice?.ok && opening?.ok && invoice.value === opening.value)
-    return err(
-      domainError(AppErrorCodes.CONFLICT, 'The invoice and opening prefixes must differ', [
-        { field: PREFIX_CONSTRAINT_FIELD },
-      ]),
-    );
+    return err(prefixConflict('The invoice and opening prefixes must differ'));
   if (input.effectiveFrom !== undefined && !isLocalDate(input.effectiveFrom))
     return err(invalid('effectiveFrom', 'must be a date YYYY-MM-DD'));
   if (input.replacesVersion !== undefined && (!Number.isInteger(input.replacesVersion) || input.replacesVersion < 1))
@@ -651,8 +606,7 @@ function validateCreate(input: CreateCollectingEntityInput): Result<ValidCreate,
     legalName: legal.value,
     taxRegistration: tax.value,
     bank: bank.value,
-    invoicePrefix: invoice?.ok ? invoice.value : undefined,
-    openingPrefix: opening?.ok ? opening.value : undefined,
+    typed: { invoice: invoice?.ok ? invoice.value : undefined, opening: opening?.ok ? opening.value : undefined },
   });
 }
 

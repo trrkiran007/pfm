@@ -1,5 +1,11 @@
 import type { AccessDenialLog, AuditRecorder, EventOutbox, IdempotencyLedger } from '@propsquare/application-kernel';
-import type { BankDetails, BillingSettings, ChangeUsage, SeriesKind } from '@propsquare/domain-receivables';
+import type {
+  BankDetails,
+  BillingSettings,
+  ChangeUsage,
+  PrefixHolder,
+  SeriesKind,
+} from '@propsquare/domain-receivables';
 import type { Clock, DomainError, IdGenerator, LocalDate, Result } from '@propsquare/shared-kernel';
 
 /** Property facts from the tenancy published query (ADR-0005): existence and the timezone of document dates. */
@@ -114,11 +120,25 @@ export interface ChangeUsageRepository {
   usage(): Promise<ChangeUsage>;
 }
 
+/** One collecting entity with its live series, as the tenant-wide prefix read returns it. */
+export type StoredPrefixHolder = Omit<PrefixHolder, 'today'>;
+
+/**
+ * OQ-69 / OQ-83 / OQ-84: the holders of prefixes under one registration (null: entities without one) across every
+ * property of the tenant. Carried prefixes exist in no row, so no index can decide them: the registration is locked
+ * until the transaction ends, and every writer of a prefix, year or registration reads through here first.
+ * Lock order: the posting gate, then registrations (ascending), then the series rows.
+ */
+export interface PrefixRepository {
+  lockHolders(taxRegistration: string | null): Promise<StoredPrefixHolder[]>;
+}
+
 /** Everything one receivables transaction can touch (its own schema only, CLAUDE.md section 5). */
 export interface ReceivablesTx {
   readonly idempotency: IdempotencyLedger;
   readonly entities: EntityRepository;
   readonly series: NumberSeriesRepository;
+  readonly prefixes: PrefixRepository;
   readonly settings: SettingsRepository;
   readonly usage: ChangeUsageRepository;
   readonly audit: AuditRecorder;
@@ -146,11 +166,6 @@ export interface ReceivablesUnitOfWork {
     actorId: string,
     key: string,
   ): Promise<StoredIdempotency | null>;
-  /**
-   * OQ-69 / OQ-83: the prefixes held in the tenant for one registration (null: entities without one) and financial year,
-   * across every property. A tenant-scope read outside any property's context; the unique index still decides.
-   */
-  takenPrefixes(tenantId: string, taxRegistration: string | null, financialYear: number): Promise<Set<string>>;
 }
 
 export interface ReceivablesDeps {

@@ -9,7 +9,18 @@ import { localDateInZone, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
 
 import { DEFAULT_SETTINGS_DTO, type BillingSettingsDto } from './dto';
-import type { NumberSeriesRow, R, ReceivablesDeps, ReceivablesTx } from './ports';
+import { datedHolders, holderOf, refusePrefixClash } from './prefix-rules';
+import type {
+  CollectingEntityRow,
+  NumberSeriesRow,
+  R,
+  ReceivablesDeps,
+  ReceivablesTx,
+  StoredPrefixHolder,
+} from './ports';
+
+const isLive = (entity: CollectingEntityRow): boolean => entity.cancelledAt === null;
+const registrationKey = (entity: CollectingEntityRow): string => entity.taxRegistration ?? '';
 
 /** BIL-04 / ADM-04: the property's billing settings. Reads answer the BRD defaults when nothing is stored. */
 export class BillingSettingsService {
@@ -49,10 +60,15 @@ export class BillingSettingsService {
           const from = current.settings.financialYearStartMonth;
           const to = next.financialYearStartMonth;
           if (to !== from) {
+            const entities = await tx.entities.listForProperty();
+            // Lock order: the gate, the registrations (ascending), then the series rows last (ADR-0015).
+            const holders = new Map<string, StoredPrefixHolder[]>();
+            for (const key of [...new Set(entities.filter(isLive).map(registrationKey))].sort())
+              holders.set(key, await tx.prefixes.lockHolders(key === '' ? null : key));
             // OQ-68: the rows are locked before the check, so a number being taken is seen as the first use.
             const series = await tx.series.listForProperty({ forUpdate: true });
             must(changeFinancialYearStart({ from, to, anySeriesUsed: await tx.series.anyUsedInProperty() }));
-            await this.rekeyUnusedSeries(tx, actor, e.value, propertyId, meta, { from, to, series });
+            await this.rekeyUnusedSeries(tx, actor, e.value, propertyId, meta, { from, to, series, entities, holders });
           }
           if (!(await tx.settings.save(next, expectedVersion))) abort(versionConflict());
           await tx.audit.record({
@@ -82,15 +98,38 @@ export class BillingSettingsService {
     e: Entered,
     propertyId: string,
     meta: RequestMeta,
-    change: { from: number; to: number; series: readonly NumberSeriesRow[] },
+    change: {
+      from: number;
+      to: number;
+      series: readonly NumberSeriesRow[];
+      entities: readonly CollectingEntityRow[];
+      holders: ReadonlyMap<string, readonly StoredPrefixHolder[]>;
+    },
   ): Promise<void> {
+    const now = this.d.clock.now();
+    const today = localDateInZone(now, e.timezone);
     const steps = rekeyPlan({
-      today: localDateInZone(this.d.clock.now(), e.timezone),
+      today,
       fromMonth: change.from,
       toMonth: change.to,
-      entities: await tx.entities.listForProperty(),
+      entities: change.entities,
       series: change.series.map((r) => ({ id: r.id, entityId: r.collectingEntityId, financialYear: r.financialYear })),
     });
+    // OQ-69 / OQ-84: judged on the years as they will be, carried prefixes included, before anything is written.
+    const yearOf = new Map(steps.map((s) => [s.id, s.to]));
+    const after = change.series.map((r) => ({ ...r, financialYear: yearOf.get(r.id) ?? r.financialYear }));
+    const live = change.entities.filter(isLive);
+    for (const [key, stored] of change.holders) {
+      const own = live
+        .filter((entity) => registrationKey(entity) === key)
+        .map((entity) => holderOf(entity, after, change.to, today));
+      const elsewhere = datedHolders(
+        stored.filter((h) => h.propertyId !== propertyId),
+        { propertyId, today },
+        now,
+      );
+      for (const self of own) refusePrefixClash(self, [...elsewhere, ...own.filter((other) => other !== self)]);
+    }
     const rows = new Map(change.series.map((r) => [r.id, r]));
     for (const step of steps) {
       const row = rows.get(step.id) as NumberSeriesRow;

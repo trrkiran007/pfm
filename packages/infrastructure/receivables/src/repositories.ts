@@ -4,10 +4,17 @@ import type {
   EntityRepository,
   NumberSeriesRepository,
   NumberSeriesRow,
+  PrefixRepository,
   SettingsRecord,
   SettingsRepository,
+  StoredPrefixHolder,
 } from '@propsquare/application-receivables';
-import { DEFAULT_BILLING_SETTINGS, type BillingSettings, type SeriesKind } from '@propsquare/domain-receivables';
+import {
+  DEFAULT_BILLING_SETTINGS,
+  type BillingSettings,
+  type SeriesKind,
+  type SeriesPrefix,
+} from '@propsquare/domain-receivables';
 import type { IdGenerator, LocalDate } from '@propsquare/shared-kernel';
 import { and, asc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
@@ -279,6 +286,68 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
       .where(and(eq(s.numberSeries.propertyId, this.propertyId), isNotNull(s.numberSeries.firstUsedAt)))
       .limit(1);
     return rows.length > 0;
+  }
+}
+
+/**
+ * OQ-69 / OQ-83 / OQ-84 tenant-wide read under a per-registration lock (held until commit). It runs in the caller's
+ * transaction (a second connection while one is held could starve the pool), so for this one SELECT the transaction's
+ * property setting is cleared, as ADR-0004 allows for tenant-wide reads: the tenant policy and the explicit tenant
+ * filter still apply, and the property scope is set again before anything else runs. If a statement fails the
+ * transaction is aborted, so nothing can run in the wider scope.
+ */
+export class DrizzlePrefixRepository implements PrefixRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+  ) {}
+
+  async lockHolders(taxRegistration: string | null): Promise<StoredPrefixHolder[]> {
+    const registration = taxRegistration ?? '';
+    const lockKey = `receivables.prefix:${this.tenantId}:${registration}`;
+    await this.db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
+    await this.db.execute(sql`SELECT set_config('app.property_id', '', true)`);
+    const { rows } = await this.db.execute<{
+      entity_id: string;
+      property_id: string;
+      effective_from: string;
+      effective_to: string | null;
+      start_month: number | null;
+      series: SeriesKind;
+      financial_year: number;
+      prefix: string;
+    }>(sql`
+      SELECT e.id AS entity_id, e.property_id, e.effective_from::text AS effective_from,
+             e.effective_to::text AS effective_to, b.financial_year_start_month AS start_month,
+             n.series, n.financial_year, n.prefix
+        FROM receivables.number_series n
+        JOIN receivables.collecting_entity e
+          ON e.tenant_id = n.tenant_id AND e.property_id = n.property_id AND e.id = n.collecting_entity_id
+        LEFT JOIN receivables.property_billing b ON b.tenant_id = n.tenant_id AND b.property_id = n.property_id
+       WHERE n.tenant_id = ${this.tenantId}
+         AND COALESCE(n.tax_registration, '') = ${registration}
+         AND n.retired_at IS NULL
+       ORDER BY e.id, n.series, n.financial_year`);
+    await this.db.execute(sql`SELECT set_config('app.property_id', ${this.propertyId}, true)`);
+
+    const holders = new Map<string, StoredPrefixHolder & { series: SeriesPrefix[] }>();
+    for (const r of rows) {
+      let holder = holders.get(r.entity_id);
+      if (!holder) {
+        holder = {
+          entityId: r.entity_id,
+          propertyId: r.property_id,
+          effectiveFrom: r.effective_from as LocalDate,
+          effectiveTo: r.effective_to as LocalDate | null,
+          financialYearStartMonth: r.start_month ?? DEFAULT_BILLING_SETTINGS.financialYearStartMonth,
+          series: [],
+        };
+        holders.set(r.entity_id, holder);
+      }
+      holder.series.push({ series: r.series, financialYear: r.financial_year, prefix: r.prefix });
+    }
+    return [...holders.values()];
   }
 }
 

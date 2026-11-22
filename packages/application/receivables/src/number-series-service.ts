@@ -10,9 +10,18 @@ import {
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import { changeSeries, normalizePrefix, validateNextNumber, type SeriesKind } from '@propsquare/domain-receivables';
-import { domainError, err, ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
+import {
+  domainError,
+  err,
+  localDateInZone,
+  ok,
+  type Actor,
+  type DomainError,
+  type Result,
+} from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, invalidState, versionConflict } from './access';
 import { startMonthOf, toSeriesDto, type NumberSeriesDto } from './dto';
+import { datedHolders, holderOf, refusePrefixClash } from './prefix-rules';
 import type { NumberSeriesRow, R, ReceivablesDeps } from './ports';
 
 export interface OpenSeriesInput {
@@ -165,7 +174,15 @@ export class NumberSeriesService {
     return auditDenialAfter(this.d, actor, 'billing_setup:update', e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
-          const settings = await tx.settings.get();
+          // The gate serialises this with opening a year and with an entity edit: both read the latest prefix.
+          const settings = await tx.settings.lockGateForUpdate();
+          const found = await tx.series.get(seriesId);
+          if (!found) return deny({ type: 'number_series', id: seriesId });
+          // Lock order: the gate, the registration's prefixes, the series row last (ADR-0015).
+          const holders =
+            checked.value.prefix !== undefined && checked.value.prefix !== found.prefix
+              ? await tx.prefixes.lockHolders(found.taxRegistration)
+              : null;
           const row = await tx.series.get(seriesId, { forUpdate: true });
           if (!row) return deny({ type: 'number_series', id: seriesId });
           if (row.version !== expectedVersion) abort(versionConflict());
@@ -175,22 +192,23 @@ export class NumberSeriesService {
               checked.value,
             ),
           );
-          // OQ-69 / OQ-82 (M5): the other series of the same entity and year keep a different prefix.
-          const sibling = (await tx.series.forEntity(row.collectingEntityId)).some(
-            (r) =>
-              r.id !== row.id &&
-              r.retiredAt === null &&
-              r.financialYear === row.financialYear &&
-              r.prefix === changed.prefix,
-          );
-          if (sibling)
-            abort(
-              domainError(
-                AppErrorCodes.CONFLICT,
-                'The other series of this collecting entity already uses this prefix',
-                [{ field: 'prefix' }],
-              ),
+          if (holders) {
+            // OQ-69 / OQ-84 / M5: free in every year in which this prefix will be held or carried, by either kind.
+            const entity = await tx.entities.get(row.collectingEntityId);
+            if (!entity) return deny({ type: 'number_series', id: seriesId });
+            const now = this.d.clock.now();
+            const today = localDateInZone(now, e.value.timezone);
+            const after = (await tx.series.forEntity(entity.id)).map((r) =>
+              r.id === row.id ? { ...r, prefix: changed.prefix } : r,
             );
+            const self = holderOf(entity, after, settings.settings.financialYearStartMonth, today);
+            const others = datedHolders(
+              holders.filter((h) => h.entityId !== entity.id),
+              self,
+              now,
+            );
+            refusePrefixClash(self, others, new Set([changed.prefix]));
+          }
           const next: NumberSeriesRow = {
             ...row,
             prefix: changed.prefix,
@@ -208,7 +226,7 @@ export class NumberSeriesService {
             before: { prefix: row.prefix, nextNumber: row.nextNumber },
             after: { prefix: next.prefix, nextNumber: next.nextNumber },
           });
-          return ok(toSeriesDto(next, startMonthOf(settings)));
+          return ok(toSeriesDto(next, settings.settings.financialYearStartMonth));
         }),
       ),
     );

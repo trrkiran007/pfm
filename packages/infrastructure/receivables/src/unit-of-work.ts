@@ -19,6 +19,7 @@ import {
   DrizzleChangeUsageRepository,
   DrizzleEntityRepository,
   DrizzleNumberSeriesRepository,
+  DrizzlePrefixRepository,
   DrizzleSettingsRepository,
 } from './repositories';
 
@@ -116,18 +117,6 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
     );
   }
 
-  /** OQ-69 / OQ-83: tenant-wide read of the prefixes under one registration and year (no property scope). */
-  takenPrefixes(tenantId: string, taxRegistration: string | null, financialYear: number): Promise<Set<string>> {
-    return withRequestTransaction(this.d.pool, { tenantId }, async ({ client }) => {
-      const { rows } = await client.query<{ prefix: string }>(
-        `SELECT prefix FROM receivables.number_series
-          WHERE tenant_id = $1 AND COALESCE(tax_registration, '') = $2 AND financial_year = $3 AND retired_at IS NULL`,
-        [tenantId, taxRegistration ?? '', financialYear],
-      );
-      return new Set(rows.map((r) => r.prefix));
-    });
-  }
-
   run<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> {
     const { tenantId, propertyId } = scope;
     const actor = scope.userId ?? null;
@@ -140,6 +129,7 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
           }),
           entities: new DrizzleEntityRepository(db, propertyId, actor),
           series: new DrizzleNumberSeriesRepository(db, propertyId, actor),
+          prefixes: new DrizzlePrefixRepository(db, tenantId, propertyId),
           settings: new DrizzleSettingsRepository(db, tenantId, propertyId, this.d.ids, actor),
           usage: new DrizzleChangeUsageRepository(db, propertyId),
           audit: new PgAuditRecorder(client, this.d),
