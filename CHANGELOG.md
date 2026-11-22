@@ -12,6 +12,19 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Routes: `GET|POST /properties/{propertyId}/collecting-entities`, `GET|PATCH .../collecting-entities/{entityId}`, `POST .../cancel-change`, `GET|PATCH /billing-settings`, `GET /number-series`, `PATCH /number-series/{seriesId}`; events `receivables.collecting-entity.changed.v1` (ids and dates only). Idempotency-Key on the entity POST (ADR-0007).
 - Tests: domain rules, PostgreSQL constraints, grants and RLS, gapless allocation and lock proofs under concurrency, HTTP suites, and extended tenant-isolation and DB-role suites (NFR-08, ADR-0004, ADR-0008).
 
+### Fixed (I4 slice 1 review: RWA-01, ADM-04, OQ-66, OQ-82 to OQ-86, BR-MNY-05, NFR-08, API-08)
+- Series year (OQ-66, BR-MNY-05, M1): the initial series of a first entity are for the financial year of the later of its start date and today; the start date may move to another year. Start-month change re-keys unused series in the same transaction under the posting gate (M3).
+- Entity PATCH is refused with ENTITY_CHANGE_BLOCKED while any balance, advance or unfinished run exists, under the gate (OQ-04, OQ-67, M4).
+- Distinct invoice and opening prefixes per registration and year, in the use case and in the unique index, which no longer keys on the series kind (OQ-69, M5). Migration 0030 is amended in place; 0001 to 0027 are untouched.
+- Default prefixes: the first free of INV, INV2 to INV9, IN10 to IN99 (OPN pattern for openings); a default that a racing property takes is re-chosen, never a 500 (OQ-83).
+- Opening a financial year: `POST /properties/{propertyId}/number-series` (tenant administrator and accountant, Idempotency-Key) (OQ-84, ADM-04).
+- A change names the entity it replaces with `replacesEntityId` and `replacesVersion`; a create while an entity exists is 409 CONFLICT, a stale version is 409 VERSION_CONFLICT (OQ-86, RWA-01).
+- Bank details: a stored idempotent response keeps the bank fields sealed and a replay opens them to the masked view (OQ-85, ADR-0014). A decrypted value of the wrong shape is refused without echoing it. Staging and production refuse to start without `RECEIVABLES_KEK` (RWA-01, NFR-06).
+- Number format and setup defaults cite OQ-82 and OQ-81; financial-year labels follow the start month (OQ-82); a year before 2000 and a NUL character in text are 400 VALIDATION_FAILED, never 500 (RWA-01).
+- Reads and lists accept `fields`, `include`, `limit` and `cursor`; lists answer `pageInfo`; a bad limit or cursor is 400 (API-08, CLAUDE.md section 8).
+- Common columns: created_by and updated_by carry the acting user on entity, series and settings writes (ADM-01, CLAUDE.md section 6).
+- Sample bank data is synthetic everywhere (`Synthetic Test Bank`, `TEST0000001`).
+
 ### Changed
 - Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
 
