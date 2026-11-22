@@ -319,7 +319,9 @@ export class CollectingEntityService {
           if (checked.value.effectiveFrom !== undefined) {
             if (!fields.effectiveFrom)
               abort(invalidState('Only the first collecting entity can change its start date'));
-            effectiveFrom = must(planFirstEntity({ today, requested: checked.value.effectiveFrom }));
+            effectiveFrom = must(
+              planFirstEntity({ today, requested: checked.value.effectiveFrom, endsOn: row.effectiveTo }),
+            );
           }
           const bank = checked.value.bank;
           const sealed = bank ? await this.d.bank.seal(bank, id) : row.sealed;

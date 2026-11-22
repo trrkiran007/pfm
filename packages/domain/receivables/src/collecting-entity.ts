@@ -100,12 +100,18 @@ export function validateLegalName(value: unknown): Result<string, DomainError> {
 
 /**
  * RWA-01: the first entity of a property may be back-dated, but not dated in the future, because postings before it
- * would have no entity. Defaults to the property-local today.
+ * would have no entity. Defaults to the property-local today. When it already has an end (OQ-67), it starts before it.
  */
-export function planFirstEntity(input: { today: LocalDate; requested?: LocalDate }): Result<LocalDate, DomainError> {
+export function planFirstEntity(input: {
+  today: LocalDate;
+  requested?: LocalDate;
+  endsOn?: LocalDate | null;
+}): Result<LocalDate, DomainError> {
   const effective = input.requested ?? input.today;
   if (compareLocalDate(effective, input.today) > 0)
     return err(invalid('effectiveFrom', 'the first collecting entity cannot start in the future'));
+  if (input.endsOn && compareLocalDate(effective, input.endsOn) >= 0)
+    return err(invalid('effectiveFrom', 'must be before the end of the collecting entity'));
   // OQ-82: financial-year codes and series rows cover 2000 to 2999; an earlier date is a validation error.
   if (effective.slice(0, 4) < '2000') return err(invalid('effectiveFrom', 'must be in the year 2000 or later'));
   return ok(effective);
