@@ -29,6 +29,7 @@ export const RECEIVABLES_IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
 
 export interface ReceivablesInfraDeps {
   readonly pool: Pool;
+  /** The audit key (AUDIT_KEK) of the PII side-car (ADR-0014). The receivables key belongs to the bank vault alone. */
   readonly kek: Buffer;
   readonly ids: IdGenerator;
   readonly clock: Clock;

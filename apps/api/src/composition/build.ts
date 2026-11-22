@@ -293,7 +293,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   // I4 slice 1 (RWA-01): bank details are sealed with the receivables key; a development fallback only outside production.
   const receivablesKek = parseReceivablesKek(secret(env, 'RECEIVABLES_KEK', env.RECEIVABLES_KEK, DEV_RECEIVABLES_KEK));
   const receivablesDeps: ReceivablesDeps = {
-    uow: new PgReceivablesUnitOfWork({ pool, kek: receivablesKek, ids, clock }),
+    // The audit side-car is under AUDIT_KEK, as in every context: the receivables key only seals bank details (PI-16).
+    uow: new PgReceivablesUnitOfWork({ pool, ...auditDeps }),
     denials,
     ids,
     clock,
