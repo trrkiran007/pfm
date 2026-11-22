@@ -73,8 +73,11 @@ export interface TermsDigest {
 
 export interface AmenityRepository {
   get(id: string, opts?: { forUpdate?: boolean }): Promise<Amenity | null>;
-  /** Amenities of the property ordered by name, optionally by status; keyset paginated. */
-  list(filter: { statuses?: readonly AmenityStatus[] }, page: PageRequest): Promise<Page<Amenity>>;
+  /**
+   * Amenities of the property ordered by name, optionally by status and by a set of ids (m16: the amenities under a
+   * structure node); keyset paginated. An empty `ids` list is an empty page.
+   */
+  list(filter: { statuses?: readonly AmenityStatus[]; ids?: readonly string[] }, page: PageRequest): Promise<Page<Amenity>>;
   all(): Promise<Amenity[]>;
   insert(a: Amenity): Promise<void>;
   /** Optimistic: false when the stored version is not `expectedVersion`. */

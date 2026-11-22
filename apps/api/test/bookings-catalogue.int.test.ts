@@ -283,6 +283,35 @@ describe('m13 amenity bodies carry no photos (AMN-01)', () => {
   });
 });
 
+describe('m16 browse by structure node pages through every match (AMN-13)', () => {
+  it('m16: five amenities under one node, limit 2: three pages, every match once, the last page has no cursor', async () => {
+    await h.put(`/properties/${a.p1}/structure-levels`, a.admin.accessToken, { levels: [{ level: 1, name: 'Wing' }] });
+    const wing = await h.post(`/properties/${a.p1}/structure-nodes`, a.admin.accessToken, { name: 'Wing M16', parentId: null });
+    expect(wing.status).toBe(201);
+    const names = ['M16 Alpha', 'M16 Bravo', 'M16 Charlie', 'M16 Delta', 'M16 Echo'];
+    for (const name of names) {
+      expect((await createAs(a.pm.accessToken, a.p1, { name, structureNodeId: wing.body.id })).status).toBe(201);
+    }
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    const pageSizes: number[] = [];
+    for (let page = 0; page < 5; page++) {
+      const res = await h.get(`/properties/${a.p1}/amenities`, a.pm.accessToken, {
+        structureNodeId: wing.body.id,
+        limit: 2,
+        ...(cursor ? { cursor } : {}),
+      });
+      expect(res.status).toBe(200);
+      pageSizes.push(res.body.items.length);
+      seen.push(...(res.body.items as Array<{ name: string }>).map((x) => x.name));
+      cursor = res.body.pageInfo.nextCursor ?? undefined;
+      if (!cursor) break;
+    }
+    expect(pageSizes).toEqual([2, 2, 1]);
+    expect(seen).toEqual(names);
+  });
+});
+
 describe('AMN-03 weekly hours (schedule)', () => {
   it('AMN-03: a manager sets several windows per day; the response lists them in order (200)', async () => {
     const id = await amenityIdOf(a.pm.accessToken, a.p1, 'Tennis Court');

@@ -281,11 +281,19 @@ export class CatalogueService {
     }
     const flag = await this.d.flags.isEnabled(e.value.tenantId, 'amn.structure_link');
     if (!flag) return err(domainError(AppErrorCodes.FEATURE_DISABLED, 'Structure links are not enabled'));
+    // m16: the matching ids are found first (ancestry is another context's query, so it runs outside the transaction),
+    // then the page is read with the keyset cursor, so every match is reachable and nextCursor is set when more follow.
     const items = await this.read(e.value, propertyId, actor, async (tx) => (await tx.amenities.all()).filter((a) => !statuses || statuses.includes(a.status)));
     const nodeIds = items.map((a) => a.structureNodeId).filter((x): x is string => x !== null);
     const ancestry = nodeIds.length ? await this.d.structure.ancestry(e.value.tenantId, propertyId, [...new Set(nodeIds)]) : {};
-    const matching = items.filter((a) => a.structureNodeId !== null && (ancestry[a.structureNodeId] ?? []).includes(q.structureNodeId!));
-    return ok({ items: matching.slice(0, q.limit), nextCursor: null });
+    const ids = items
+      .filter((a) => a.structureNodeId !== null && (ancestry[a.structureNodeId] ?? []).includes(q.structureNodeId!))
+      .map((a) => a.id);
+    return ok(
+      await this.read(e.value, propertyId, actor, (tx) =>
+        tx.amenities.list({ ...(statuses ? { statuses } : {}), ids }, { limit: q.limit, ...(q.cursor ? { cursor: q.cursor } : {}) }),
+      ),
+    );
   }
 
   async getAmenity(actor: Actor, propertyId: string, amenityId: string, meta: RequestMeta): R<AmenityDetail> {

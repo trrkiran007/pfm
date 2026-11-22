@@ -85,10 +85,12 @@ export class DrizzleAmenityRepository implements AmenityRepository {
     return r ? toAmenity(r) : null;
   }
 
-  async list(filter: { statuses?: readonly AmenityStatus[] }, page: PageRequest): Promise<Page<Amenity>> {
+  async list(filter: { statuses?: readonly AmenityStatus[]; ids?: readonly string[] }, page: PageRequest): Promise<Page<Amenity>> {
     const limit = CLAMP(page.limit);
+    if (filter.ids?.length === 0) return { items: [], nextCursor: null };
     const conds: SQL[] = [eq(s.amenity.propertyId, this.propertyId), isNull(s.amenity.deletedAt)];
     if (filter.statuses) conds.push(inArray(s.amenity.status, [...filter.statuses]));
+    if (filter.ids) conds.push(inArray(s.amenity.id, [...filter.ids]));
     const cursor = decodeCursor(page.cursor);
     if (cursor) conds.push(sql`(${s.amenity.name}, ${s.amenity.id}) > (${cursor[0]}, ${cursor[1]})`);
     const rows = await this.db
