@@ -110,6 +110,37 @@ describe('OQ-67 / ADR-0015 @concurrency the posting gate serialises entity chang
     expect((await sql(`SELECT 1 FROM receivables.number_series WHERE property_id = $1`, [p])).length).toBe(2);
   });
 
+  it('OQ-67 / OQ-86 @concurrency: 8 changes at once that all name the entity in force give 1 created and 7 ENTITY_CHANGE_PENDING, two adjoining periods and four series', async () => {
+    const p = await prop();
+    const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
+    expect(first.status).toBe(201);
+    const rs = await Promise.all(
+      Array.from({ length: 8 }, (_, i) =>
+        post(
+          p,
+          body({
+            invoicePrefix: `N${i}A`,
+            openingPrefix: `N${i}B`,
+            replacesEntityId: first.body.id,
+            replacesVersion: first.body.version,
+          }),
+        ),
+      ),
+    );
+    no5xx(rs);
+    expect(tally(rs)).toEqual({ '201': 1, '409 ENTITY_CHANGE_PENDING': 7 });
+    const change = rs.find((r) => r.status === 201)!.body as { id: string; effectiveFrom: string };
+    const rows = await sql<{ id: string; effective_from: string; effective_to: string | null }>(
+      `SELECT id, effective_from::text, effective_to::text FROM receivables.collecting_entity WHERE property_id = $1 ORDER BY effective_from`,
+      [p],
+    );
+    expect(rows).toEqual([
+      { id: first.body.id, effective_from: '2024-04-01', effective_to: change.effectiveFrom },
+      { id: change.id, effective_from: change.effectiveFrom, effective_to: null },
+    ]);
+    expect((await sql(`SELECT 1 FROM receivables.number_series WHERE property_id = $1`, [p])).length).toBe(4);
+  });
+
   it('OQ-67 @concurrency: a cancellation racing a new change leaves at most one pending change and no overlap', async () => {
     const p = await prop();
     const first = await post(p, body({ effectiveFrom: '2024-04-01' }));
