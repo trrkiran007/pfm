@@ -1,4 +1,4 @@
-import { expireStaleHold, reminderDisposition, type Booking } from '@propsquare/domain-bookings';
+import { expireStaleHold, reminderDisposition } from '@propsquare/domain-bookings';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingEvents } from './events';
 import { recordHoldExpiry } from './hold-expiry';

@@ -23,9 +23,9 @@ import {
   type CancelInitiator,
 } from '@propsquare/domain-bookings';
 import { auditDenialAfter, enter, enterBooking, versionConflict, type BookingEntered, type Deny, type Entered } from './access';
-import { BookingEvents } from './events';
+import { BookingEvents, lifecyclePayload } from './events';
 import { toBookingDto, type BookingDto } from './dto';
-import { bookingAudit, bookingPayload } from './booking-service';
+import { bookingAudit } from './booking-service';
 import type { BookingsDeps, BookingsTx, R } from './ports';
 
 const HOUR_MS = 3_600_000;
@@ -368,9 +368,3 @@ export class BookingLifecycleService {
   }
 }
 
-/** Event payload of a lifecycle transition: identifiers, status, initiator and refund (no free text, CLAUDE.md section 10). */
-export const lifecyclePayload = (b: Booking): Record<string, unknown> => ({
-  ...bookingPayload(b),
-  cancelInitiator: b.cancelInitiator,
-  refundMinor: b.refundMinor.toString(),
-});

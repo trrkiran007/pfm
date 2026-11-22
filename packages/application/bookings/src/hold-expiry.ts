@@ -1,8 +1,7 @@
 import { systemRequest, type AuditEntry, type AuditRecorder, type EventOutbox } from '@propsquare/application-kernel';
 import type { Booking } from '@propsquare/domain-bookings';
 import type { IdGenerator } from '@propsquare/shared-kernel';
-import { BookingEvents } from './events';
-import { lifecyclePayload } from './lifecycle-service';
+import { BookingEvents, lifecyclePayload } from './events';
 
 /**
  * BKG-04 / m5: a lapsed hold moved to `expired` is audited and announced the same way whichever path moved it: the

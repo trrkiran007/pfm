@@ -40,7 +40,7 @@ import {
   type LocalDate,
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enterBooking, notFoundAudited, type BookingEntered, type Deny } from './access';
-import { BookingEvents } from './events';
+import { BookingEvents, bookingPayload } from './events';
 import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R } from './ports';
@@ -462,15 +462,4 @@ export const bookingAudit = (b: Booking) => ({
 });
 
 /** Event payload: identifiers and facts only; no names, contacts or free text (CLAUDE.md section 10). */
-export const bookingPayload = (b: Booking): Record<string, unknown> => ({
-  bookingId: b.id,
-  amenityId: b.amenityId,
-  memberId: b.memberId,
-  unitId: b.unitId,
-  startsAt: b.startsAt.toISOString(),
-  endsAt: b.endsAt.toISOString(),
-  headCount: b.headCount,
-  status: b.status,
-  createdByKind: b.createdByKind,
-});
 

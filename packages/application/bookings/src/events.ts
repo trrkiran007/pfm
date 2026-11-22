@@ -1,3 +1,5 @@
+import type { Booking } from '@propsquare/domain-bookings';
+
 /** Outbox event types of the bookings context (CLAUDE.md section 9, I3 plan "Events"). */
 export const BookingEvents = {
   created: 'bookings.booking.created.v1',
@@ -17,3 +19,22 @@ export const BookingEvents = {
   /** AMN-09: one closure of an amenity period. */
   amenityClosed: 'bookings.amenity.closed.v1',
 } as const;
+
+export const bookingPayload = (b: Booking): Record<string, unknown> => ({
+  bookingId: b.id,
+  amenityId: b.amenityId,
+  memberId: b.memberId,
+  unitId: b.unitId,
+  startsAt: b.startsAt.toISOString(),
+  endsAt: b.endsAt.toISOString(),
+  headCount: b.headCount,
+  status: b.status,
+  createdByKind: b.createdByKind,
+});
+
+/** Event payload of a lifecycle transition: identifiers, status, initiator and refund (no free text, CLAUDE.md section 10). */
+export const lifecyclePayload = (b: Booking): Record<string, unknown> => ({
+  ...bookingPayload(b),
+  cancelInitiator: b.cancelInitiator,
+  refundMinor: b.refundMinor.toString(),
+});
