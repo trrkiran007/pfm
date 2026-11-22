@@ -76,6 +76,7 @@ export const numberSeries = receivablesSchema.table('number_series', {
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),
   updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
   version: integer('version').notNull(),
 });
 

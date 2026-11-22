@@ -51,7 +51,12 @@ CREATE TABLE receivables.ledger_entry (
   ref_type       text        NOT NULL CHECK (char_length(ref_type) BETWEEN 1 AND 40),
   ref_id         uuid        NOT NULL,
   created_at     timestamptz NOT NULL DEFAULT now(),
+  -- Common columns (BRD section 8). The row is append-only, so these keep their first values.
+  updated_at     timestamptz NOT NULL DEFAULT now(),
   created_by     uuid,
+  updated_by     uuid,
+  deleted_at     timestamptz CHECK (deleted_at IS NULL),
+  version        integer     NOT NULL DEFAULT 1,
   CHECK (balance_delta <> 0 OR advance_delta <> 0),
   UNIQUE (tenant_id, property_id, id),
   UNIQUE (account_id, seq),
@@ -82,6 +87,8 @@ CREATE TABLE receivables.number_series (
   updated_at            timestamptz NOT NULL DEFAULT now(),
   created_by            uuid,
   updated_by            uuid,
+  -- A financial row is never deleted, softly or otherwise (BR-ACC-04, CLAUDE.md section 6): retired_at is the only exit.
+  deleted_at            timestamptz CHECK (deleted_at IS NULL),
   version               integer     NOT NULL DEFAULT 1,
   UNIQUE (tenant_id, property_id, id),
   CONSTRAINT number_series_one_per_year UNIQUE (property_id, collecting_entity_id, series, financial_year),
@@ -108,8 +115,14 @@ CREATE TABLE receivables.advance_credit (
   ref_type        text        NOT NULL CHECK (char_length(ref_type) BETWEEN 1 AND 40),
   ref_id          uuid        NOT NULL,
   created_at      timestamptz NOT NULL DEFAULT now(),
+  -- Common columns (BRD section 8). The row is immutable, so these keep their first values.
+  updated_at      timestamptz NOT NULL DEFAULT now(),
   created_by      uuid,
+  updated_by      uuid,
+  deleted_at      timestamptz CHECK (deleted_at IS NULL),
+  version         integer     NOT NULL DEFAULT 1,
   UNIQUE (tenant_id, property_id, id),
+  UNIQUE (tenant_id, property_id, account_id, id),
   CONSTRAINT advance_credit_account_same_property
     FOREIGN KEY (tenant_id, property_id, account_id) REFERENCES receivables.billable_account (tenant_id, property_id, id)
 );
@@ -130,15 +143,25 @@ CREATE TABLE receivables.credit_application (
   amount_minor   bigint      NOT NULL,
   reason         text        CHECK (reason IS NULL OR char_length(reason) <= 300),
   created_at     timestamptz NOT NULL DEFAULT now(),
+  -- Common columns (BRD section 8). The row is append-only, so these keep their first values.
+  updated_at     timestamptz NOT NULL DEFAULT now(),
   created_by     uuid,
+  updated_by     uuid,
+  deleted_at     timestamptz CHECK (deleted_at IS NULL),
+  version        integer     NOT NULL DEFAULT 1,
   CHECK ((reverses_id IS NULL AND amount_minor > 0) OR (reverses_id IS NOT NULL AND amount_minor < 0)),
   UNIQUE (tenant_id, property_id, id),
+  UNIQUE (tenant_id, property_id, account_id, lot_id, id),
   CONSTRAINT credit_application_account_same_property
     FOREIGN KEY (tenant_id, property_id, account_id) REFERENCES receivables.billable_account (tenant_id, property_id, id),
-  CONSTRAINT credit_application_lot_same_property
-    FOREIGN KEY (tenant_id, property_id, lot_id) REFERENCES receivables.advance_credit (tenant_id, property_id, id),
-  CONSTRAINT credit_application_reverses_same_property
-    FOREIGN KEY (tenant_id, property_id, reverses_id) REFERENCES receivables.credit_application (tenant_id, property_id, id)
+  -- ADR-0015: a lot is protected by its account's lock, so it is applied only on that account, and a reversal (OQ-62)
+  -- returns to the same account and lot as the application it reverses.
+  CONSTRAINT credit_application_lot_same_account
+    FOREIGN KEY (tenant_id, property_id, account_id, lot_id)
+    REFERENCES receivables.advance_credit (tenant_id, property_id, account_id, id),
+  CONSTRAINT credit_application_reverses_same_lot
+    FOREIGN KEY (tenant_id, property_id, account_id, lot_id, reverses_id)
+    REFERENCES receivables.credit_application (tenant_id, property_id, account_id, lot_id, id)
 );
 -- An application is reversed at most once.
 CREATE UNIQUE INDEX credit_application_reversed_once ON receivables.credit_application (reverses_id)
