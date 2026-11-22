@@ -375,7 +375,8 @@ export class CollectingEntityService {
           const next: CollectingEntityRow = { ...row, cancelledAt: now, version: row.version + 1 };
           // The change is cancelled first: a live change would overlap the predecessor's open period (OQ-67).
           if (!(await tx.entities.update(next, expectedVersion))) abort(versionConflict());
-          if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, null);
+          if (predecessor && !(await tx.entities.setEffectiveTo(predecessor.id, null, predecessor.version)))
+            abort(versionConflict());
           await tx.series.retireUnusedForEntity(id, now);
           await tx.audit.record({
             ...auditBy(actor, meta),
@@ -471,7 +472,8 @@ export class CollectingEntityService {
     const year = initialSeriesYear({ effectiveFrom, today, financialYearStartMonth });
     // The predecessor's open period ends before the new one starts: the no-overlap constraint (OQ-67) sees both at
     // once, and so does the prefix read that follows (its end is real to its own successor).
-    if (predecessor) await tx.entities.setEffectiveTo(predecessor.id, effectiveFrom);
+    if (predecessor && !(await tx.entities.setEffectiveTo(predecessor.id, effectiveFrom, predecessor.version)))
+      abort(versionConflict());
     const self: PrefixHolder = {
       entityId: id,
       propertyId,

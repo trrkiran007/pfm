@@ -62,8 +62,11 @@ export interface EntityRepository {
   insert(row: CollectingEntityRow): Promise<void>;
   /** Optimistic update: false when the stored version is not `expectedVersion`. */
   update(row: CollectingEntityRow, expectedVersion: number): Promise<boolean>;
-  /** OQ-67: sets (or clears) the end of an entity's period when a change is scheduled or cancelled. */
-  setEffectiveTo(id: string, effectiveTo: LocalDate | null): Promise<void>;
+  /**
+   * OQ-67: sets (or clears) the end of an entity's period when a change is scheduled or cancelled, and bumps the version
+   * (OQ-86 compares it). False when the stored version is not `expectedVersion`.
+   */
+  setEffectiveTo(id: string, effectiveTo: LocalDate | null, expectedVersion: number): Promise<boolean>;
   /** The ids (of those given) whose number series have issued a number, i.e. the entities in use (one query, no N+1). */
   usedIds(ids: readonly string[]): Promise<Set<string>>;
 }
@@ -96,9 +99,9 @@ export interface NumberSeriesRepository {
   insert(rows: readonly NumberSeriesRow[]): Promise<void>;
   /** Optimistic update of prefix, next number and financial year (false when stale). */
   update(row: NumberSeriesRow, expectedVersion: number): Promise<boolean>;
-  /** Retires the unused series of an entity whose change was cancelled (OQ-69). */
+  /** Retires the unused series of an entity whose change was cancelled (OQ-69); their version moves. */
   retireUnusedForEntity(collectingEntityId: string, at: Date): Promise<void>;
-  /** The tax registration copy of the entity's series follows an entity edit while nothing is used. */
+  /** The tax registration copy of the entity's series follows an entity edit while nothing is used; their version moves. */
   setTaxRegistrationForEntity(collectingEntityId: string, taxRegistration: string | null): Promise<void>;
   /** ADM-04 / OQ-68: any series of the property has issued a number. */
   anyUsedInProperty(): Promise<boolean>;

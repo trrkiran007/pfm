@@ -291,15 +291,16 @@ export class FakeReceivables {
         s.entities[i] = next;
         return true;
       },
-      setEffectiveTo: async (id, effectiveTo) => {
+      setEffectiveTo: async (id, effectiveTo, expectedVersion) => {
         const i = s.entities.findIndex((e) => e.id === id && here(e));
         const current = s.entities[i];
-        if (current) {
-          assertPeriod({ ...current, effectiveTo });
-          assertNoOverlap(s.entities, { ...current, effectiveTo });
-        }
+        if (!current || current.version !== expectedVersion) return false;
+        const next = { ...current, effectiveTo, version: expectedVersion + 1 };
+        assertPeriod(next);
+        assertNoOverlap(s.entities, next);
         mark();
-        if (current) s.entities[i] = { ...current, effectiveTo };
+        s.entities[i] = next;
+        return true;
       },
       usedIds: async (ids) =>
         new Set(
@@ -349,13 +350,15 @@ export class FakeReceivables {
         mark();
         s.series = s.series.map((r) =>
           here(r) && r.collectingEntityId === id && r.firstUsedAt === null && r.retiredAt === null
-            ? { ...r, retiredAt: at }
+            ? { ...r, retiredAt: at, version: r.version + 1 }
             : r,
         );
       },
       setTaxRegistrationForEntity: async (id, taxRegistration) => {
         mark();
-        s.series = s.series.map((r) => (here(r) && r.collectingEntityId === id ? { ...r, taxRegistration } : r));
+        s.series = s.series.map((r) =>
+          here(r) && r.collectingEntityId === id ? { ...r, taxRegistration, version: r.version + 1 } : r,
+        );
         for (const row of s.series) if (here(row) && row.collectingEntityId === id) assertSeriesUnique(s.series, row);
       },
       anyUsedInProperty: async () => s.series.some((r) => here(r) && r.firstUsedAt !== null),

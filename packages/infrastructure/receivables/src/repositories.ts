@@ -167,11 +167,13 @@ export class DrizzleEntityRepository implements EntityRepository {
     return done.length === 1;
   }
 
-  async setEffectiveTo(id: string, effectiveTo: LocalDate | null): Promise<void> {
-    await this.db
+  async setEffectiveTo(id: string, effectiveTo: LocalDate | null, expectedVersion: number): Promise<boolean> {
+    const done = await this.db
       .update(s.collectingEntity)
-      .set({ effectiveTo, updatedAt: sql`now()`, updatedBy: this.userId })
-      .where(and(eq(s.collectingEntity.id, id), this.inScope()));
+      .set({ effectiveTo, version: expectedVersion + 1, updatedAt: sql`now()`, updatedBy: this.userId })
+      .where(and(eq(s.collectingEntity.id, id), this.inScope(), eq(s.collectingEntity.version, expectedVersion)))
+      .returning({ id: s.collectingEntity.id });
+    return done.length === 1;
   }
 
   async usedIds(ids: readonly string[]): Promise<Set<string>> {
@@ -288,7 +290,12 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
   async retireUnusedForEntity(collectingEntityId: string, at: Date): Promise<void> {
     await this.db
       .update(s.numberSeries)
-      .set({ retiredAt: at, updatedAt: sql`now()`, updatedBy: this.userId })
+      .set({
+        retiredAt: at,
+        version: sql`${s.numberSeries.version} + 1`,
+        updatedAt: sql`now()`,
+        updatedBy: this.userId,
+      })
       .where(
         and(
           eq(s.numberSeries.collectingEntityId, collectingEntityId),
@@ -302,7 +309,12 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
   async setTaxRegistrationForEntity(collectingEntityId: string, taxRegistration: string | null): Promise<void> {
     await this.db
       .update(s.numberSeries)
-      .set({ taxRegistration, updatedAt: sql`now()`, updatedBy: this.userId })
+      .set({
+        taxRegistration,
+        version: sql`${s.numberSeries.version} + 1`,
+        updatedAt: sql`now()`,
+        updatedBy: this.userId,
+      })
       .where(and(eq(s.numberSeries.collectingEntityId, collectingEntityId), this.inScope()));
   }
 
