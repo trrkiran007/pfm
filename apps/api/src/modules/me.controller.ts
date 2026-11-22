@@ -1,11 +1,13 @@
-import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Put } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Put, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
-import { ChangePasswordBody, PatchMemberBody } from '@propsquare/contracts';
+import { ChangePasswordBody, MyBookingsQuery, PatchMemberBody } from '@propsquare/contracts';
 import type { Actor } from '@propsquare/shared-kernel';
 import { SERVICES, type AppServices } from '../composition/tokens';
 import { CurrentActor, Meta } from '../http/decorators';
 import { parse, unwrap } from '../http/result';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
+import { ApiError } from '../http/api-error';
+import { bookingPageOut, bookingView } from './bookings-views';
 import { memberView } from './residency-views';
 
 /** Consumer-facing and personal reads live under /me (section 11): never another person's ids. */
@@ -46,6 +48,40 @@ export class MeController {
   async updateMyProfile(@CurrentActor() actor: Actor, @Body() body: unknown, @Meta() meta: RequestMeta) {
     const { version, ...patch } = parse(PatchMemberBody, body);
     return memberView(unwrap(await this.s.residency.updateMyProfile(actor, patch, version, meta)));
+  }
+
+  /** BKG-09: the consumer's upcoming or past bookings in one property (propertyId defaults to the active one). */
+  @Get('bookings')
+  async myBookings(@CurrentActor() actor: Actor, @Query() q: unknown, @Meta() meta: RequestMeta) {
+    const query = parse(MyBookingsQuery, q);
+    return bookingPageOut(
+      unwrap(
+        await this.s.bookings.listMine(
+          actor,
+          {
+            when: query.when,
+            limit: query.limit,
+            cursor: query.cursor,
+            propertyId: query.propertyId,
+          },
+          meta,
+        ),
+      ),
+    );
+  }
+
+  /** BKG-09: one of the consumer's own bookings; anything else is 404. */
+  @Get('bookings/:bookingId')
+  async myBooking(
+    @CurrentActor() actor: Actor,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Query() q: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const query = parse(MyBookingsQuery.pick({ propertyId: true }), q);
+    const propertyId = query.propertyId ?? actor.activePropertyId;
+    if (!propertyId) throw new ApiError(400, 'VALIDATION_FAILED', 'Validation failed', [{ field: 'propertyId', message: 'choose a property, or sign in to one' }]);
+    return bookingView(unwrap(await this.s.bookings.getMine(actor, propertyId, bookingId, meta)));
   }
 
   /** IAM-06 / ORG-08: tenants and properties the user can switch to, with display names. */

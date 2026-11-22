@@ -1973,6 +1973,92 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/bookings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List bookings of the property (staff: calendar and daily list filters; consumers: their own)
+     * @description Requirements: BKG-09
+     */
+    get: operations['listBookings'];
+    put?: never;
+    /**
+     * Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key
+     * @description ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is refused until I6 (422 PAID_BOOKING_NOT_AVAILABLE).
+     *
+     *     Requirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08
+     */
+    post: operations['createBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read one booking (consumers: own bookings only, others are 404)
+     * @description Requirements: BKG-09
+     */
+    get: operations['getBooking'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/bookings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The signed-in consumer’s upcoming or past bookings in one property
+     * @description Requirements: BKG-09, BR-ACC-02
+     */
+    get: operations['listMyBookings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/bookings/{bookingId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One of the signed-in consumer’s bookings (anything else is 404)
+     * @description Requirements: BKG-09
+     */
+    get: operations['getMyBooking'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/properties/{propertyId}/booking-settings': {
     parameters: {
       query?: never;
@@ -3954,6 +4040,110 @@ export interface components {
       startsAt: string[];
       /** @default 1 */
       headCount: number;
+    };
+    /** @enum {string} */
+    BookingStatus:
+      | 'held'
+      | 'pending_approval'
+      | 'confirmed'
+      | 'checked_in'
+      | 'completed'
+      | 'no_show'
+      | 'cancelled'
+      | 'rejected'
+      | 'expired';
+    Booking: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      amenityId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitId: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      memberId: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      startsAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      endsAt: string;
+      headCount: number;
+      exclusive: boolean;
+      status: components['schemas']['BookingStatus'];
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      fee: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      tax: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      refund: string;
+      currency: string;
+      termsHash: string;
+      /** @enum {string} */
+      createdByKind: 'consumer' | 'staff';
+      version: number;
+    };
+    CreateBooking: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      amenityId: string;
+      startsAt: string[];
+      /** @default 1 */
+      headCount: number;
+      /**
+       * Format: uuid
+       * @description Required in a property with units; an occupancy of the member.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitId?: string | null;
+      /**
+       * Format: uuid
+       * @description Staff only (BKG-06): the member the booking is made for.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      memberId?: string | null;
+      /** @description BKG-02: the termsHash of the quote. Missing is 400 TERMS_NOT_ACCEPTED; a changed one is 409 TERMS_CHANGED. */
+      acceptedTermsHash?: string | null;
+    };
+    BookingPage: {
+      items: components['schemas']['Booking'][];
+      pageInfo: components['schemas']['PageInfo'];
     };
     BookingSettings: {
       reminderOffsetsHours: number[];
@@ -12062,6 +12252,372 @@ export interface operations {
       };
       /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
       422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listBookings: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        amenityId?: string;
+        memberId?: string;
+        status?: components['schemas']['BookingStatus'];
+        from?: string;
+        to?: string;
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List bookings of the property (staff: calendar and daily list filters; consumers: their own) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BookingPage'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createBooking: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        'application/json': components['schemas']['CreateBooking'];
+      };
+    };
+    responses: {
+      /** @description Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …) */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getBooking: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read one booking (consumers: own bookings only, others are 404) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listMyBookings: {
+    parameters: {
+      query?: {
+        when?: 'upcoming' | 'past';
+        propertyId?: string;
+        limit?: number;
+        cursor?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The signed-in consumer’s upcoming or past bookings in one property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['BookingPage'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED) */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getMyBooking: {
+    parameters: {
+      query?: {
+        propertyId?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One of the signed-in consumer’s bookings (anything else is 404) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED) */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND) */
+      404: {
         headers: {
           [name: string]: unknown;
         };

@@ -254,3 +254,79 @@ export const BookingSettingsView = z
     version: z.number().int(),
   })
   .openapi('BookingSettings');
+
+// ---------------- Booking core (BKG-03, BKG-05, BKG-06, BKG-09) ----------------
+
+export const BookingStatusSchema = z
+  .enum([
+    'held',
+    'pending_approval',
+    'confirmed',
+    'checked_in',
+    'completed',
+    'no_show',
+    'cancelled',
+    'rejected',
+    'expired',
+  ])
+  .openapi('BookingStatus');
+
+/** BKG-03 / BKG-06: `acceptedTermsHash` is the termsHash of the quote the booker saw (BKG-02). */
+export const CreateBookingBody = z
+  .object({
+    amenityId: UuidV7Schema,
+    startsAt: z.array(Instant).min(1).max(48),
+    headCount: z.number().int().min(1).max(500).default(1),
+    unitId: UuidV7Schema.nullish().openapi({ description: 'Required in a property with units; an occupancy of the member.' }),
+    memberId: UuidV7Schema.nullish().openapi({ description: 'Staff only (BKG-06): the member the booking is made for.' }),
+    acceptedTermsHash: z.string().max(64).nullish().openapi({
+      description: 'BKG-02: the termsHash of the quote. Missing is 400 TERMS_NOT_ACCEPTED; a changed one is 409 TERMS_CHANGED.',
+    }),
+  })
+  .openapi('CreateBooking');
+
+export const BookingParams = AmenityParams.extend({ bookingId: UuidV7Schema });
+export const MyBookingParams = z.object({ bookingId: UuidV7Schema });
+
+export const BookingSchema = z
+  .object({
+    id: UuidV7Schema,
+    propertyId: UuidV7Schema,
+    amenityId: UuidV7Schema,
+    unitId: UuidV7Schema.nullable(),
+    memberId: UuidV7Schema,
+    startsAt: Instant,
+    endsAt: Instant,
+    headCount: z.number().int(),
+    exclusive: z.boolean(),
+    status: BookingStatusSchema,
+    fee: Paise,
+    tax: Paise,
+    deposit: Paise,
+    refund: Paise,
+    currency: z.string(),
+    termsHash: z.string(),
+    createdByKind: z.enum(['consumer', 'staff']),
+    version: z.number().int(),
+  })
+  .openapi('Booking');
+export const BookingPage = paginated('BookingPage', BookingSchema);
+
+export const BookingListQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.string().max(500).optional(),
+  amenityId: UuidV7Schema.optional(),
+  memberId: UuidV7Schema.optional(),
+  status: BookingStatusSchema.optional(),
+  from: LocalDate.optional().openapi({ description: 'Property-local start date, inclusive.' }),
+  to: LocalDate.optional().openapi({ description: 'Property-local start date, inclusive.' }),
+  fields: z.string().max(500).optional(),
+  include: z.string().max(200).optional(),
+});
+
+export const MyBookingsQuery = z.object({
+  when: z.enum(['upcoming', 'past']).default('upcoming'),
+  propertyId: UuidV7Schema.optional().openapi({ description: 'Defaults to the active property of the token.' }),
+  limit: z.coerce.number().int().min(1).max(200).default(50),
+  cursor: z.string().max(500).optional(),
+});

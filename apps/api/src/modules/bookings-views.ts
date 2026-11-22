@@ -1,5 +1,5 @@
 import type { Page } from '@propsquare/application-kernel';
-import type { AmenityDetail, AvailabilityView, QuoteView } from "@propsquare/application-bookings";
+import type { AmenityDetail, AvailabilityView, BookingDto, QuoteView } from "@propsquare/application-bookings";
 import type { Amenity, Blackout, CancellationTier, PriceTable, WeeklyWindow } from "@propsquare/domain-bookings";
 import { formatMinute } from "@propsquare/domain-bookings";
 
@@ -109,4 +109,31 @@ export const quoteView = (v: QuoteView) => ({
   rulesText: v.quote.rulesText,
   cancellationPolicy: tiersView(v.quote.cancellationPolicy),
   termsHash: v.termsHash,
+});
+
+/** BKG-03 / BKG-09: the booking as the contract shows it (money as integer paise strings). */
+export const bookingView = (b: BookingDto) => ({
+  id: b.id,
+  propertyId: b.propertyId,
+  amenityId: b.amenityId,
+  unitId: b.unitId,
+  memberId: b.memberId,
+  startsAt: b.startsAt,
+  endsAt: b.endsAt,
+  headCount: b.headCount,
+  exclusive: b.exclusive,
+  status: b.status,
+  fee: b.feeMinor,
+  tax: b.taxMinor,
+  deposit: b.depositMinor,
+  refund: b.refundMinor,
+  currency: b.currency,
+  termsHash: b.termsHash,
+  createdByKind: b.createdByKind,
+  version: b.version,
+});
+
+export const bookingPageOut = (p: Page<BookingDto>) => ({
+  items: p.items.map(bookingView),
+  pageInfo: { nextCursor: p.nextCursor, hasNextPage: p.nextCursor !== null },
 });
