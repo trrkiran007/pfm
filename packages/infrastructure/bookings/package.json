@@ -1,0 +1,42 @@
+{
+  "name": "@propsquare/infrastructure-bookings",
+  "version": "0.0.0",
+  "private": true,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "test": "vitest run",
+    "test:int": "vitest run --config vitest.int.config.mjs",
+    "test:concurrency": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @concurrency",
+    "test:isolation": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @isolation"
+  },
+  "dependencies": {
+    "@propsquare/application-bookings": "workspace:*",
+    "@propsquare/application-kernel": "workspace:*",
+    "@propsquare/domain-bookings": "workspace:*",
+    "@propsquare/infrastructure-audit": "workspace:*",
+    "@propsquare/platform": "workspace:*",
+    "@propsquare/shared-kernel": "workspace:*",
+    "drizzle-orm": "^0.44.0",
+    "pg": "^8.16.0"
+  },
+  "devDependencies": {
+    "@propsquare/config": "workspace:*",
+    "typescript": "^5.8.3",
+    "vitest": "^3.2.0",
+    "@types/pg": "^8.15.0",
+    "@testcontainers/postgresql": "^11.0.0",
+    "testcontainers": "^11.0.0"
+  }
+}

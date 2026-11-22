@@ -11,6 +11,8 @@ export interface PoolOptions {
   max?: number;
   applicationName?: string;
   statementTimeoutMs?: number;
+  /** B2: how long a request waits for a free connection before it fails, instead of waiting forever. */
+  connectionTimeoutMs?: number;
 }
 
 /**
@@ -24,6 +26,7 @@ export function createPool(opts: PoolOptions): Pool {
     application_name: opts.applicationName ?? 'propsquare',
     statement_timeout: opts.statementTimeoutMs ?? 30_000,
     idleTimeoutMillis: 30_000,
+    connectionTimeoutMillis: opts.connectionTimeoutMs ?? 10_000,
   });
 }
 

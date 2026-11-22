@@ -8,14 +8,19 @@
     "dev": "tsx watch src/main.ts",
     "start": "node dist/main.js",
     "test": "vitest run",
-    "test:int": "vitest run --config vitest.int.config.mjs"
+    "test:int": "vitest run --config vitest.int.config.mjs",
+    "test:concurrency": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @concurrency",
+    "test:isolation": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @isolation"
   },
   "dependencies": {
+    "@propsquare/application-bookings": "workspace:*",
     "@propsquare/application-identity": "workspace:*",
+    "@propsquare/application-kernel": "workspace:*",
     "@propsquare/application-residency": "workspace:*",
     "@propsquare/application-tenancy": "workspace:*",
     "@propsquare/contracts": "workspace:*",
     "@propsquare/infrastructure-audit": "workspace:*",
+    "@propsquare/infrastructure-bookings": "workspace:*",
     "@propsquare/infrastructure-identity": "workspace:*",
     "@propsquare/infrastructure-residency": "workspace:*",
     "@propsquare/infrastructure-tenancy": "workspace:*",
@@ -26,6 +31,7 @@
   "devDependencies": {
     "@propsquare/config": "workspace:*",
     "@testcontainers/postgresql": "^11.14.0",
+    "@testcontainers/redis": "^11.14.0",
     "tsx": "^4.20.0",
     "typescript": "^5.8.3",
     "vitest": "^3.2.0"

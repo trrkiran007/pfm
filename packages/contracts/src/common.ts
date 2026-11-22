@@ -9,6 +9,16 @@ export const CLIENT_VERSION_HEADER = 'x-client-version';
 export const CLIENT_PLATFORM_HEADER = 'x-client-platform';
 export const REQUEST_ID_HEADER = 'x-request-id';
 export const IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
+/** ADR-0007: a UUID or 16 to 128 safe characters. Enforced by the API before the use case runs. */
+export const IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_.-]{16,128}$/;
+export const IdempotencyKeyHeaderSchema = z
+  .string()
+  .regex(IDEMPOTENCY_KEY_RE, 'must be a UUID or 16 to 128 characters of letters, digits, "_", "." or "-"')
+  .openapi({
+    description:
+      'Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.',
+    example: '0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f',
+  });
 
 export const UuidSchema = z
   .string()

@@ -220,7 +220,7 @@ describe('m1 / BR-PRK-06 a confirmed draw reproduces from its stored snapshot, r
   });
 });
 
-describe('M2 / BR-PRK-01 release and swap of one allotment are serialised and guarded', () => {
+describe('@concurrency M2 / BR-PRK-01 release and swap of one allotment are serialised and guarded', () => {
   it('M2 / PRK-08: release racing swap on the same allotment: exactly one succeeds and space and allotment states agree', async () => {
     for (let round = 0; round < 3; round++) {
       const pid = await newProperty(`M2 race ${round}`);
@@ -256,7 +256,7 @@ describe('M2 / BR-PRK-01 release and swap of one allotment are serialised and gu
 });
 
 describe('m2 / BR-PRK-07 a double confirm is a 409 INVALID_STATE, not a server error', () => {
-  it('m2 / BR-PRK-07: two parallel confirms of one previewed run: one 200, the other 409 INVALID_STATE', async () => {
+  it('@concurrency m2 / BR-PRK-07: two parallel confirms of one previewed run: one 200, the other 409 INVALID_STATE', async () => {
     const pid = await newProperty('m2 double');
     const fx = await parkingFixture(h, tok(), pid, [{ name: 'Z', floors: 'B1..1', positions: 2, spaces: 6 }]);
     await entitle(pid, perFlat(fx, 1));

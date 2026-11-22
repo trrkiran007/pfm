@@ -1,7 +1,13 @@
 import { isActiveOn } from '@propsquare/domain-residency';
 import type { Clock } from '@propsquare/shared-kernel';
 import type { ResidencyUnitOfWork } from './ports';
-import type { MemberFact, PrimaryOccupantFact, ResidencyQueries, UnitOccupantFact } from './public';
+import type {
+  BookingEligibilityFact,
+  MemberFact,
+  PrimaryOccupantFact,
+  ResidencyQueries,
+  UnitOccupantFact,
+} from './public';
 import { residencyToday } from './dates';
 import { hasContact } from './effects';
 
@@ -73,6 +79,32 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
 
     async countMembers(tenantId) {
       return uow.run({ tenantId, propertyId: null, tenantWide: true }, (tx) => tx.members.countForTenant());
+    },
+
+    async bookingEligibility({ tenantId, propertyId, memberId, unitId, onDate }) {
+      return uow.run({ tenantId, propertyId }, async (tx): Promise<BookingEligibilityFact | null> => {
+        const m = await tx.members.get(memberId);
+        if (!m || m.propertyId !== propertyId) return null;
+        let occupancy: BookingEligibilityFact['occupancy'] = null;
+        if (unitId !== null) {
+          const active = (await tx.occupancies.forUnits([unitId])).find(
+            (o) => o.memberId === memberId && isActiveOn(o, onDate),
+          );
+          if (active) occupancy = { type: active.type, isPrimary: active.isPrimary };
+        }
+        return { memberId, memberStatus: m.status, occupancy };
+      });
+    },
+
+    async memberIdForUser({ tenantId, propertyId, userId }) {
+      return uow.run({ tenantId, propertyId: null, userId, tenantWide: true }, async (tx) => {
+        // m12: an active member first, then the oldest by created_at, id. The port returns members in that order, and
+        // the stable sort keeps it within each group, so the choice does not depend on row order.
+        const live = (await tx.members.byUserInTenant(userId))
+          .filter((m) => m.propertyId === propertyId && m.status !== 'archived')
+          .sort((x, y) => Number(y.status === 'active') - Number(x.status === 'active'));
+        return live[0]?.id ?? null;
+      });
     },
 
     async invitationTargetOfMember({ tenantId, propertyId, memberId }) {

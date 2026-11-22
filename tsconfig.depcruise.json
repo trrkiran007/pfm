@@ -26,7 +26,11 @@
       "@propsquare/domain-residency": ["packages/domain/residency/src/index.ts"],
       "@propsquare/application-residency": ["packages/application/residency/src/index.ts"],
       "@propsquare/application-residency/public": ["packages/application/residency/src/public.ts"],
-      "@propsquare/infrastructure-residency": ["packages/infrastructure/residency/src/index.ts"]
+      "@propsquare/infrastructure-residency": ["packages/infrastructure/residency/src/index.ts"],
+      "@propsquare/domain-bookings": ["packages/domain/bookings/src/index.ts"],
+      "@propsquare/application-bookings": ["packages/application/bookings/src/index.ts"],
+      "@propsquare/application-bookings/public": ["packages/application/bookings/src/public.ts"],
+      "@propsquare/infrastructure-bookings": ["packages/infrastructure/bookings/src/index.ts"]
     }
   },
   "include": ["apps/*/src/**/*", "packages/**/src/**/*"]

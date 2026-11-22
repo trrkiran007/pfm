@@ -1,5 +1,5 @@
 import { Module, type DynamicModule } from '@nestjs/common';
-import { APP_GUARD } from '@nestjs/core';
+import { APP_GUARD, APP_INTERCEPTOR } from '@nestjs/core';
 import type { Clock } from '@propsquare/shared-kernel';
 import {
   APP_INFO,
@@ -13,7 +13,10 @@ import {
 } from './composition/tokens';
 import { HealthController } from './health/health.controller';
 import { AuthGuard } from './http/auth.guard';
+import { IdempotencyInterceptor } from './http/idempotency';
 import { AuditController } from './modules/audit.controller';
+import { AmenitiesController } from './modules/amenities.controller';
+import { BookingsController } from './modules/bookings.controller';
 import { ParkingController } from './modules/parking.controller';
 import { StructureController } from './modules/structure.controller';
 import { UnitsController } from './modules/units.controller';
@@ -64,6 +67,8 @@ export class AppModule {
         JoinCodeController,
         JoinRequestsController,
         FamilyInvitationsController,
+        AmenitiesController,
+        BookingsController,
       ],
       providers: [
         ...base,
@@ -71,6 +76,8 @@ export class AppModule {
         { provide: IDENTITY_QUERIES, useValue: deps.services.identityQueries },
         // IAM-05: authentication on every route except those marked @Public().
         { provide: APP_GUARD, useClass: AuthGuard },
+        // ADR-0007: Idempotency-Key validation on routes marked @Idempotent() (after the guard).
+        { provide: APP_INTERCEPTOR, useClass: IdempotencyInterceptor },
       ],
     };
   }

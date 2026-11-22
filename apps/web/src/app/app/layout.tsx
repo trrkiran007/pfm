@@ -5,10 +5,14 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 import { t } from '../../lib/i18n';
 import { useSession } from '../../lib/session';
+import { useActiveProperty } from '../../lib/use-property';
+
+const STAFF_OF_AMENITIES = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'FRONT_DESK', 'ACCOUNTANT', 'AUDITOR'] as const;
 
 /** Shell: context switcher (IAM-06, ORG-08) + navigation. The selected property scopes all screens. */
 export default function AppLayout({ children }: { children: ReactNode }) {
   const { status, me, contexts, switchTo, signOut } = useSession();
+  const prop = useActiveProperty();
   const router = useRouter();
   const path = usePathname();
   useEffect(() => {
@@ -32,6 +36,7 @@ export default function AppLayout({ children }: { children: ReactNode }) {
     ]),
   ];
   const roles = new Set(me.grants.map((g) => g.role));
+  const staffOfAmenities = STAFF_OF_AMENITIES.some((r) => roles.has(r));
   const nav =
     me.context.scope === 'platform'
       ? [{ href: '/app/platform', label: t('nav.platform') }]
@@ -51,6 +56,22 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           roles.has('ACCOUNTANT') ||
           roles.has('AUDITOR')
             ? [{ href: '/app/audit', label: t('nav.audit') }]
+            : []),
+          // I3 amenities and bookings: shown when the module is on for the active property (ORG-04); server enforces.
+          ...(prop.enabled('amenities') && staffOfAmenities
+            ? [{ href: '/app/amenities', label: t('nav.amenities') }]
+            : []),
+          ...(prop.enabled('booking') && staffOfAmenities
+            ? [{ href: '/app/bookings', label: t('nav.bookings') }]
+            : []),
+          ...(prop.enabled('booking') && (roles.has('TENANT_ADMIN') || roles.has('PROPERTY_MANAGER'))
+            ? [{ href: '/app/booking-settings', label: t('nav.bookingSettings') }]
+            : []),
+          ...(prop.enabled('amenities') && roles.has('CONSUMER')
+            ? [{ href: '/app/book', label: t('nav.book') }]
+            : []),
+          ...(prop.enabled('booking') && roles.has('CONSUMER')
+            ? [{ href: '/app/my-bookings', label: t('nav.myBookings') }]
             : []),
         ];
 

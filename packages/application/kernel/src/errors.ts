@@ -28,6 +28,16 @@ export const AppErrorCodes = {
   SERVING_TAG_MISMATCH: 'SERVING_TAG_MISMATCH',
   DRAW_SHORTFALL: 'DRAW_SHORTFALL',
   DRAW_STALE: 'DRAW_STALE',
+  // Idempotency-Key (ADR-0007, CLAUDE.md section 8).
+  IDEMPOTENCY_KEY_REQUIRED: 'IDEMPOTENCY_KEY_REQUIRED',
+  IDEMPOTENCY_KEY_INVALID: 'IDEMPOTENCY_KEY_INVALID',
+  IDEMPOTENCY_KEY_REUSED: 'IDEMPOTENCY_KEY_REUSED',
+  IDEMPOTENCY_IN_PROGRESS: 'IDEMPOTENCY_IN_PROGRESS',
+  // Bookings (I3): documented in the booking contract (BR-BKG-01, BKG-02, AMN-05).
+  BOOKING_SLOT_TAKEN: 'BOOKING_SLOT_TAKEN',
+  TERMS_CHANGED: 'TERMS_CHANGED',
+  TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
+  NOT_ELIGIBLE: 'NOT_ELIGIBLE',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -59,5 +69,16 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   SPACE_NOT_ASSIGNABLE: 409,
   // A draw previewed on flats or spaces that have since changed is re-previewed, not confirmed (B2).
   DRAW_STALE: 409,
+  IDEMPOTENCY_KEY_REQUIRED: 400,
+  IDEMPOTENCY_KEY_INVALID: 400,
+  // Same key, different request: a client error about the key, not a business rule (ADR-0007).
+  IDEMPOTENCY_KEY_REUSED: 422,
+  IDEMPOTENCY_IN_PROGRESS: 409,
+  // Bookings (I3, BR-BKG-01, BKG-02): an exclusive slot taken or changed terms are conflicts; the
+  // terms must be accepted first is a validation failure; a resident who may not book is forbidden.
+  BOOKING_SLOT_TAKEN: 409,
+  TERMS_CHANGED: 409,
+  TERMS_NOT_ACCEPTED: 400,
+  NOT_ELIGIBLE: 403,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

@@ -90,7 +90,7 @@ const addDays = (date: string, days: number) => {
   return d.toISOString().slice(0, 10);
 };
 
-describe('MEM-03 exactly one primary billing contact per unit at any time (concurrency, API level)', () => {
+describe('@concurrency MEM-03 exactly one primary billing contact per unit at any time (concurrency, API level)', () => {
   it('MEM-03: Given a current primary, When five members become primary at the same moment on the same date, Then exactly one change wins and no date has two primaries or none', async () => {
     const pid = await residential('Race');
     const unit = await flat(pid, 'RC-1');

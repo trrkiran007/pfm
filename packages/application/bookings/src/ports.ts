@@ -1,0 +1,294 @@
+import type {
+  AccessDenialLog,
+  AuditRecorder,
+  EventOutbox,
+  IdempotencyLedger,
+  Page,
+  PageRequest,
+} from '@propsquare/application-kernel';
+import type {
+  ActiveBooking,
+  Amenity,
+  AmenityStatus,
+  Blackout,
+  Booking,
+  BookingSettings,
+  BookingState,
+  CancellationTier,
+  LimitUsage,
+  OccupancyType,
+  PriceTable,
+  WeeklyWindow,
+} from '@propsquare/domain-bookings';
+import type { Clock, IdGenerator, Result, DomainError } from '@propsquare/shared-kernel';
+
+/** Property facts from the tenancy published query (ADR-0005): existence and the timezone of booking times. */
+export interface PropertyDirectory {
+  /** `hasUnits`: a residential property with units (a booking then names its unit). */
+  find(tenantId: string, propertyId: string): Promise<{ readonly timezone: string; readonly hasUnits: boolean } | null>;
+}
+
+/**
+ * Published queries of residency (ADR-0005), declared structurally so this context never imports residency
+ * internals. Composition binds them to residency's `bookingEligibility` and `memberIdForUser` (I3).
+ */
+export interface BookingMembers {
+  bookingEligibility(input: {
+    tenantId: string;
+    propertyId: string;
+    memberId: string;
+    unitId: string | null;
+    /** Property-local date (YYYY-MM-DD) on which the occupancy must be active. */
+    onDate: string;
+  }): Promise<{
+    readonly memberId: string;
+    readonly memberStatus: 'invited' | 'active' | 'suspended' | 'archived';
+    readonly occupancy: { readonly type: OccupancyType; readonly isPrimary: boolean } | null;
+  } | null>;
+  memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+}
+
+/** ORG-04 module state from tenancy. Checked after authorisation so denied attempts stay audited 404s. */
+export interface ModuleReader {
+  isEnabled(tenantId: string, propertyId: string, module: 'amenities' | 'booking'): Promise<boolean>;
+}
+
+/** P1 feature flags from tenancy (Q-12). */
+export interface FeatureFlagReader {
+  isEnabled(tenantId: string, key: 'amn.structure_link' | 'bkg.attendance'): Promise<boolean>;
+}
+
+/**
+ * AMN-13: ancestry of property-registry structure nodes (root to node, inclusive), for the nodes of this
+ * property only. Unknown or foreign nodes are omitted. Published query of property-registry (ADR-0005).
+ */
+export interface StructureDirectory {
+  ancestry(tenantId: string, propertyId: string, nodeIds: readonly string[]): Promise<Record<string, string[]>>;
+}
+
+/** SHA-256 hex of a canonical text (node:crypto lives in the infrastructure layer, not in application code). */
+export interface TermsDigest {
+  sha256Hex(text: string): string;
+}
+
+export interface AmenityRepository {
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<Amenity | null>;
+  /**
+   * Amenities of the property ordered by name, optionally by status and by a set of ids (m16: the amenities under a
+   * structure node); keyset paginated. An empty `ids` list is an empty page.
+   */
+  list(filter: { statuses?: readonly AmenityStatus[]; ids?: readonly string[] }, page: PageRequest): Promise<Page<Amenity>>;
+  all(): Promise<Amenity[]>;
+  insert(a: Amenity): Promise<void>;
+  /** Optimistic: false when the stored version is not `expectedVersion`. */
+  update(a: Amenity, expectedVersion: number): Promise<boolean>;
+}
+
+export interface ScheduleRepository {
+  list(amenityId: string): Promise<WeeklyWindow[]>;
+  replace(amenityId: string, windows: readonly WeeklyWindow[]): Promise<void>;
+}
+
+export interface BlackoutRepository {
+  list(amenityId: string): Promise<Blackout[]>;
+  get(id: string): Promise<(Blackout & { readonly amenityId: string }) | null>;
+  insert(amenityId: string, b: Blackout): Promise<void>;
+  delete(id: string): Promise<void>;
+}
+
+export interface PriceRepository {
+  /** Null when no rule has been stored: the amenity is free. */
+  get(amenityId: string): Promise<PriceTable | null>;
+  replace(amenityId: string, t: PriceTable): Promise<void>;
+}
+
+export interface PolicyRepository {
+  get(amenityId: string): Promise<CancellationTier[] | null>;
+  replace(amenityId: string, tiers: readonly CancellationTier[]): Promise<void>;
+}
+
+/** Filters for booking lists. Instants are half-open on `startsAt`; `endsAfter` and `endsOnOrBefore` split upcoming and past. */
+export interface BookingListFilter {
+  readonly amenityId?: string | undefined;
+  readonly memberId?: string | undefined;
+  readonly statuses?: readonly BookingState[] | undefined;
+  readonly startsFrom?: Date | undefined;
+  readonly startsBefore?: Date | undefined;
+  readonly endsAfter?: Date | undefined;
+  readonly endsOnOrBefore?: Date | undefined;
+  readonly order?: 'asc' | 'desc' | undefined;
+}
+
+export interface BookingRepository {
+  /** Bookings of the amenity that could block time in [from, to) (any status; the domain filters). */
+  overlapping(amenityId: string, from: Date, to: Date): Promise<ActiveBooking[]>;
+  /** Blocking bookings that start after `now` (approval and amenity mode changes). */
+  countFutureBlocking(amenityId: string, now: Date): Promise<number>;
+  /** Writes a new booking. A violated exclusion constraint surfaces as BOOKING_SLOT_TAKEN (BR-BKG-01). */
+  insert(b: Booking): Promise<void>;
+  /** One booking; `forUpdate` takes the row lock for a lifecycle write (slice 4: the race between two writers). */
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<Booking | null>;
+  /**
+   * Optimistic update of a lifecycle write: the stored version must be `expectedVersion` (false otherwise). Stamps the
+   * timestamp of the transition that changed the row (decided, cancelled, checked-in, completed, no-show) with `at`.
+   */
+  update(b: Booking, expectedVersion: number, at: Date): Promise<boolean>;
+  /**
+   * AMN-09: the closure-cancellable bookings (held, pending approval, confirmed; a checked-in booking is not
+   * cancelled by a closure, section 12) whose own time overlaps [from, to), locked FOR UPDATE in one statement so a
+   * concurrent write waits for the closure to commit.
+   */
+  lockClosableOverlapping(amenityId: string, from: Date, to: Date): Promise<Booking[]>;
+  /** BKG-10: marks the booking's unsent reminders as cancelled, so the worker sends none (slice 5 re-checks too). */
+  voidReminders(bookingId: string, at: Date): Promise<void>;
+  /** Keyset-paginated list (starts, then id). */
+  list(filter: BookingListFilter, page: PageRequest): Promise<Page<Booking>>;
+  /** BKG-04 step 2: expires held bookings of the amenity whose hold has lapsed at `now`. Returns them as expired, so
+   * the caller records their audit and event (m5). */
+  expireStaleHolds(amenityId: string, now: Date): Promise<Booking[]>;
+  /** Transaction-scoped advisory locks, taken in the given (ascending) order to avoid deadlocks (BR-BKG-04). */
+  lock(keys: readonly string[]): Promise<void>;
+  /** BR-BKG-04 usage: active bookings (ending after `now`) of the unit and member, and member minutes per local week in the window. */
+  limitUsage(input: {
+    unitId: string | null;
+    memberId: string;
+    now: Date;
+    zone: string;
+    /** Bookings that could share a local week with the request; the caller passes a superset (one week either side). */
+    window: { readonly from: Date; readonly to: Date };
+  }): Promise<LimitUsage>;
+  /** BKG-10: reminder rows of a confirmed booking (due instants computed by the caller). */
+  addReminders(bookingId: string, reminders: readonly { offsetHours: number; dueAt: Date }[]): Promise<void>;
+}
+
+export interface SettingsRepository {
+  /** The stored settings with their version, or null when the property has none yet. */
+  get(): Promise<(BookingSettings & { readonly version: number }) | null>;
+  /** Insert (expectedVersion 0) or update (expectedVersion = stored version); false when stale. */
+  save(s: BookingSettings, expectedVersion: number): Promise<boolean>;
+}
+
+/** Everything one bookings transaction can touch (its own schema only). */
+export interface BookingsTx {
+  /** The context's idempotency ledger on this transaction (ADR-0007): claim and response commit with the effect. */
+  readonly idempotency: IdempotencyLedger;
+  readonly amenities: AmenityRepository;
+  readonly schedules: ScheduleRepository;
+  readonly blackouts: BlackoutRepository;
+  readonly prices: PriceRepository;
+  readonly policies: PolicyRepository;
+  readonly bookings: BookingRepository;
+  readonly settings: SettingsRepository;
+  /** ADR-0006: the context's inbox, checked and recorded in the same transaction as a consumer's effect. */
+  readonly inbox: BookingInbox;
+  readonly audit: AuditRecorder;
+  readonly outbox: EventOutbox;
+}
+
+/** ADR-0006 inbox of the bookings context: `(consumer, event id)` is recorded once. */
+export interface BookingInbox {
+  seen(consumer: string, eventId: string): Promise<boolean>;
+  record(consumer: string, eventId: string, tenantId: string): Promise<void>;
+}
+
+/** BKG-10: a reminder that is due, with the state of its booking read under the same row locks. */
+export interface DueReminder {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly bookingId: string;
+  readonly offsetHours: number;
+  readonly dueAt: Date;
+  readonly bookingStatus: BookingState;
+  readonly amenityId: string;
+  readonly memberId: string;
+  readonly startsAt: Date;
+  readonly endsAt: Date;
+}
+
+/** Tenant-wide reminder access for the scheduled dispatcher (rows of every property of the tenant, RLS-scoped). */
+export interface ReminderJobRepository {
+  /**
+   * Unsent, uncancelled reminders due at or before `now`, oldest first, at most `limit`. The rows and their bookings
+   * are locked FOR UPDATE SKIP LOCKED, so a second replica skips what the first is dispatching (BKG-10, concurrency).
+   */
+  claimDue(now: Date, limit: number): Promise<DueReminder[]>;
+  markSent(reminderId: string, at: Date): Promise<void>;
+  void(reminderId: string, at: Date): Promise<void>;
+}
+
+/** Tenant-wide hold access for the stale-hold sweep (BKG-04). */
+export interface HoldJobRepository {
+  /** Held bookings whose hold lapsed at or before `now`, locked FOR UPDATE SKIP LOCKED, at most `limit`. */
+  claimLapsed(now: Date, limit: number): Promise<Booking[]>;
+  /** Optimistic: false when the stored version is not `expectedVersion`. The row's own property is used. */
+  update(b: Booking, expectedVersion: number, at: Date): Promise<boolean>;
+}
+
+/** What one scheduled job transaction can touch: its own schema only (CLAUDE.md section 5). */
+export interface BookingJobTx {
+  readonly reminders: ReminderJobRepository;
+  readonly holds: HoldJobRepository;
+  readonly audit: AuditRecorder;
+  readonly outbox: EventOutbox;
+}
+
+/** One transaction per tenant and job run, inside that tenant's RLS context (ADR-0004, ADR-0006). */
+export interface BookingJobsUnitOfWork {
+  run<T>(tenantId: string, fn: (tx: BookingJobTx) => Promise<T>): Promise<T>;
+}
+
+export interface BookingsScope {
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly userId?: string | null;
+}
+
+/** A completed idempotent response as stored by the ledger (ADR-0007). */
+export interface StoredIdempotency {
+  readonly requestHash: string;
+  /** Null while the first request is still in progress. */
+  readonly statusCode: number | null;
+  readonly response: unknown;
+}
+
+export interface BookingsUnitOfWork {
+  run<T>(scope: BookingsScope, fn: (tx: BookingsTx) => Promise<T>): Promise<T>;
+  /**
+   * Read-only lookup of a key's stored claim, before any cross-context read (so a replay never waits on a pool
+   * connection held by a booking transaction). Null when the key is unused or its claim has expired.
+   */
+  storedIdempotency(scope: { tenantId: string; propertyId: string }, actorId: string, key: string): Promise<StoredIdempotency | null>;
+}
+
+/**
+ * AMN-01 photo storage (API-07): signed upload and download links, plus a HEAD of the stored object so a confirm
+ * checks what the browser really stored. Declared here so this context never imports tenancy or infrastructure.
+ */
+export interface AmenityPhotoStorage {
+  presignUpload(input: { key: string; contentType: string; maxBytes: number; expiresInSeconds: number }): Promise<{
+    url: string;
+    fields: Record<string, string>;
+    expiresAt: string;
+  }>;
+  /** The stored object's content type and size, or null when no object exists under the key. */
+  inspectObject(key: string): Promise<{ readonly contentType: string; readonly sizeBytes: number } | null>;
+  presignDownload(key: string, expiresInSeconds: number): Promise<string>;
+}
+
+export interface BookingsDeps {
+  readonly uow: BookingsUnitOfWork;
+  readonly denials: AccessDenialLog;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly properties: PropertyDirectory;
+  readonly modules: ModuleReader;
+  readonly flags: FeatureFlagReader;
+  readonly structure: StructureDirectory;
+  readonly digest: TermsDigest;
+  readonly members: BookingMembers;
+  /** AMN-01: amenity photo storage (object keys are UUID paths, never names or numbers). */
+  readonly photos: AmenityPhotoStorage;
+}
+
+export type R<T> = Promise<Result<T, DomainError>>;

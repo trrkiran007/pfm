@@ -1,0 +1,103 @@
+import { expireStaleHold, reminderDisposition } from '@propsquare/domain-bookings';
+import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import { BookingEvents } from './events';
+import { recordHoldExpiry } from './hold-expiry';
+import type { BookingJobsUnitOfWork } from './ports';
+
+export interface BookingJobsDeps {
+  readonly uow: BookingJobsUnitOfWork;
+  readonly clock: Clock;
+  readonly ids: IdGenerator;
+  /** Rows per claim. Bounded so one tick never holds a long transaction (NFR-02). */
+  readonly batchSize: number;
+}
+
+export interface ReminderDispatchOutcome {
+  /** Reminder-due events emitted. */
+  readonly sent: number;
+  /** Reminders voided because their booking is no longer confirmed. */
+  readonly voided: number;
+}
+
+/**
+ * Scheduled work of the bookings context run once per tenant per slot by the worker (ADR-0006):
+ * - BKG-10 reminder dispatch: a due, unsent reminder of a confirmed booking is marked sent and its reminder-due event
+ *   is written in the same transaction; a reminder whose booking is no longer confirmed is voided, never sent.
+ * - BKG-04 stale-hold sweep: a held booking whose hold lapsed moves to `expired` with an audit record and an event.
+ * Both are idempotent: a second run finds nothing due (sent or voided rows and expired holds are not claimed again).
+ */
+export class BookingScheduledJobs {
+  constructor(private readonly d: BookingJobsDeps) {}
+
+  /** One reminder batch in the caller's transaction (see dispatchReminderBatch). */
+  async dispatchReminders(tenantId: string): Promise<ReminderDispatchOutcome> {
+    return (await this.dispatchReminderBatch(tenantId)).outcome;
+  }
+
+  /**
+   * One reminder batch. `more` is true when the batch was full and made progress, so the caller may run another batch
+   * in a new transaction (m17). A batch that makes no progress never asks for more.
+   */
+  async dispatchReminderBatch(tenantId: string): Promise<BatchResult<ReminderDispatchOutcome>> {
+    const now = this.d.clock.now();
+    return this.d.uow.run(tenantId, async (tx) => {
+      const due = await tx.reminders.claimDue(now, this.d.batchSize);
+      let sent = 0;
+      let voided = 0;
+      for (const r of due) {
+        const disposition = reminderDisposition({ dueAt: r.dueAt, sentAt: null, cancelledAt: null }, r.bookingStatus, now);
+        if (disposition === 'send') {
+          await tx.reminders.markSent(r.id, now);
+          await tx.outbox.append({
+            type: BookingEvents.reminderDue,
+            tenantId: r.tenantId,
+            propertyId: r.propertyId,
+            aggregateId: r.bookingId,
+            payload: {
+              bookingId: r.bookingId,
+              amenityId: r.amenityId,
+              memberId: r.memberId,
+              startsAt: r.startsAt.toISOString(),
+              endsAt: r.endsAt.toISOString(),
+              offsetHours: r.offsetHours,
+            },
+          });
+          sent += 1;
+        } else if (disposition === 'void') {
+          await tx.reminders.void(r.id, now);
+          voided += 1;
+        }
+      }
+      const progress = sent + voided;
+      return { outcome: { sent, voided }, more: due.length === this.d.batchSize && progress > 0 };
+    });
+  }
+
+  async sweepStaleHolds(tenantId: string): Promise<{ readonly expired: number }> {
+    return (await this.sweepStaleHoldBatch(tenantId)).outcome;
+  }
+
+  /** One stale-hold batch; `more` follows the rule of dispatchReminderBatch (m17). */
+  async sweepStaleHoldBatch(tenantId: string): Promise<BatchResult<{ readonly expired: number }>> {
+    const now = this.d.clock.now();
+    return this.d.uow.run(tenantId, async (tx) => {
+      const lapsed = await tx.holds.claimLapsed(now, this.d.batchSize);
+      let expired = 0;
+      for (const b of lapsed) {
+        const moved = expireStaleHold(b, now, b.version);
+        if (!moved.ok) continue;
+        const next = moved.value;
+        if (!(await tx.holds.update(next, b.version, now))) continue;
+        await recordHoldExpiry(tx, this.d.ids, next);
+        expired += 1;
+      }
+      return { outcome: { expired }, more: lapsed.length === this.d.batchSize && expired > 0 };
+    });
+  }
+}
+
+/** A batch result: the outcome, and whether another batch in a new transaction may find due work (m17). */
+export interface BatchResult<T> {
+  readonly outcome: T;
+  readonly more: boolean;
+}

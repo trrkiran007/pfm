@@ -16,6 +16,14 @@
       "dependsOn": ["^build"],
       "cache": false
     },
+    "test:concurrency": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
+    "test:isolation": {
+      "dependsOn": ["^build"],
+      "cache": false
+    },
     "openapi:generate": {
       "dependsOn": ["^build"],
       "outputs": ["openapi/**", "src/generated/**"]

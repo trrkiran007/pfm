@@ -64,7 +64,7 @@ describe('M3 / ORG-06: the member plan limit is tenant-wide on every creation pa
     expect(await membersInTenant()).toBe(before);
   });
 
-  it('M3 / ORG-06: parallel creations across two properties never exceed the limit', async () => {
+  it('@concurrency M3 / ORG-06: parallel creations across two properties never exceed the limit', async () => {
     // Fresh tenant state: limit minus what exists now, requested in parallel from both properties.
     const p1 = await createProperty(h, admin(), 'Race A');
     const p2 = await createProperty(h, admin(), 'Race B');

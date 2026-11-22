@@ -57,7 +57,7 @@ Idempotency
 Bookings
 
 - Exclusive amenities: `btree_gist` exclusion constraint on amenity and `tstzrange` (buffers
-  included) for statuses `held`, `pending_approval`, `confirmed` (BR-BKG-01). A violation maps to
+  included) for statuses `held`, `pending_approval`, `confirmed`, `checked_in` (BR-BKG-01, addendum OQ-52). A violation maps to
   409 `BOOKING_SLOT_TAKEN`.
 - Shared amenities: per-amenity advisory or row lock, then a sum of overlapping head counts against
   capacity (BR-BKG-02).
@@ -91,6 +91,20 @@ Optimistic concurrency: `version` on every row; stale updates return 409 `VERSIO
 - Application-level booking overlap checks only: rejected; BR-BKG-01 requires a database
   constraint.
 - Serializable isolation everywhere: rejected; retry storms; targeted locks are clearer.
+
+## Addendum OQ-52 (2026-11-22): checked-in bookings keep blocking
+
+The I3 architect review (B1) found that `confirmed` → `checked_in` removed a booking from the exclusion
+constraint, availability and shared-capacity sums, so the rest of a checked-in booking could be
+booked again. Owner ruling: `checked_in` blocks its slot like `held`, `pending_approval` and
+`confirmed` in the database constraint, availability, shared capacity and the mode-change guard. The
+constraint change ships as a forward migration; 0022 is not edited.
+
+Two sets deliberately do not gain `checked_in`:
+
+- Booking limits: BR-BKG-04 lists held, pending and confirmed, and BRD section 7 takes precedence
+  (open as OQ-57).
+- Bookings cancelled by a maintenance closure: `checked_in` → `cancelled` is not a legal transition.
 
 ## Related requirements
 

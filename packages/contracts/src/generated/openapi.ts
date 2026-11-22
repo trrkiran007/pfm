@@ -1781,6 +1781,532 @@ export interface paths {
     patch: operations['updateResidencySettings'];
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/amenities': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List amenities of a property (consumers see bookable amenities only)
+     * @description Requirements: AMN-01, AMN-13
+     */
+    get: operations['listAmenities'];
+    put?: never;
+    /**
+     * Create an amenity
+     * @description Requirements: AMN-01, AMN-02, AMN-05, AMN-06, AMN-07, AMN-13
+     */
+    post: operations['createAmenity'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read an amenity with its weekly hours, price rules and cancellation policy
+     * @description Requirements: AMN-01, AMN-03, AMN-04, AMN-08
+     */
+    get: operations['getAmenity'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Update an amenity (optimistic version; the mode cannot change with future bookings)
+     * @description Requirements: AMN-01, AMN-02, AMN-05, AMN-06, AMN-07, AMN-13
+     */
+    patch: operations['updateAmenity'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/schedule': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the weekly opening windows
+     * @description Requirements: AMN-03
+     */
+    put: operations['setAmenitySchedule'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List blackout periods of an amenity
+     * @description Requirements: AMN-03
+     */
+    get: operations['listAmenityBlackouts'];
+    put?: never;
+    /**
+     * Add a blackout period with a reason
+     * @description Requirements: AMN-03
+     */
+    post: operations['createAmenityBlackout'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove a future blackout period (closures are cancelled through the closure action)
+     * @description Requirements: AMN-03, AMN-09
+     */
+    delete: operations['deleteAmenityBlackout'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/price-rules': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)
+     * @description Requirements: AMN-04
+     */
+    put: operations['setAmenityPriceRules'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/cancellation-policy': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Replace the refund tiers by hours before start
+     * @description Requirements: AMN-08, BR-BKG-05
+     */
+    put: operations['setAmenityCancellationPolicy'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/upload-url': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Signed upload for an amenity photo (the object key is built from UUIDs; confirm afterwards)
+     * @description Requirements: AMN-01, API-07
+     */
+    post: operations['requestAmenityPhotoUpload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/confirm': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Attach an uploaded photo after checking the stored object (type and size); idempotent per photo
+     * @description Requirements: AMN-01, API-07
+     */
+    post: operations['confirmAmenityPhoto'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/photos': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    /**
+     * Reorder or remove attached photos (a subset of the attached photos, in display order)
+     * @description Requirements: AMN-01
+     */
+    put: operations['orderAmenityPhotos'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/photos/{photoId}/download-url': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Short-lived signed download link for an attached photo
+     * @description Requirements: AMN-01, API-07
+     */
+    get: operations['getAmenityPhotoLink'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/availability': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Availability per slot for a date range in the property timezone
+     * @description Requirements: BKG-01, BKG-05, AMN-03, BR-BKG-07
+     */
+    get: operations['getAmenityAvailability'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/quote': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)
+     * @description Requirements: BKG-01, BKG-02, AMN-04, BR-BKG-07
+     */
+    post: operations['quoteBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List bookings of the property (staff: calendar and daily list filters; consumers: their own)
+     * @description Requirements: BKG-09
+     */
+    get: operations['listBookings'];
+    put?: never;
+    /**
+     * Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key
+     * @description ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is refused until I6 (422 PAID_BOOKING_NOT_AVAILABLE).
+     *
+     *     Requirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08
+     */
+    post: operations['createBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read one booking (consumers: own bookings only, others are 404)
+     * @description Requirements: BKG-09
+     */
+    get: operations['getBooking'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/approve': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Approve a pending booking (staff, booking:update)
+     * @description Requirements: BKG-07
+     */
+    post: operations['approveBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/reject': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Reject a pending booking with a reason (staff, booking:update)
+     * @description Requirements: BKG-07
+     */
+    post: operations['rejectBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel a held, pending or confirmed booking; the refund is computed from the policy tiers and recorded (consumer own bookings, or staff)
+     * @description ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3.
+     *
+     *     Requirements: BKG-08, BR-BKG-05, BR-BKG-08
+     */
+    post: operations['cancelBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/check-in': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Check a confirmed booking in, before it ends (staff, booking:update; flag bkg.attendance)
+     * @description Requirements: BKG-11
+     */
+    post: operations['checkInBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/complete': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Complete a checked-in booking (staff, booking:update; flag bkg.attendance)
+     * @description Requirements: BKG-11
+     */
+    post: operations['completeBooking'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/no-show': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Mark a confirmed booking as no-show after the grace period (staff, booking:update; flag bkg.attendance)
+     * @description Requirements: BKG-11
+     */
+    post: operations['markBookingNoShow'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/amenities/{amenityId}/closures': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Close an amenity for a period (maintenance): creates a blackout and cancels the overlapping bookings with a full refund
+     * @description AMN-09. Idempotent (ADR-0007). Locks the amenity, then the overlapping blocking bookings. One cancellation event per booking and one amenity.closed event.
+     *
+     *     Requirements: AMN-09, BR-BKG-05
+     */
+    post: operations['closeAmenity'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/bookings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The signed-in consumer’s upcoming or past bookings in one property
+     * @description Requirements: BKG-09, BR-ACC-02
+     */
+    get: operations['listMyBookings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/bookings/{bookingId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One of the signed-in consumer’s bookings (anything else is 404)
+     * @description Requirements: BKG-09
+     */
+    get: operations['getMyBooking'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/booking-settings': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read the reminder offsets, grace period and hold period of the property
+     * @description Requirements: BKG-04, BKG-10, BKG-11
+     */
+    get: operations['getBookingSettings'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Update the booking settings (optimistic version)
+     * @description Requirements: BKG-04, BKG-10, BKG-11
+     */
+    patch: operations['updateBookingSettings'];
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -3381,6 +3907,590 @@ export interface components {
     /** @description MEM-07: property setting family_invites_require_approval (default true). */
     PatchResidencySettings: {
       familyInvitesRequireApproval: boolean;
+    };
+    /** @enum {string} */
+    AmenityStatus: 'active' | 'under_maintenance' | 'hidden';
+    /** @enum {string} */
+    BookingMode: 'exclusive' | 'shared';
+    /** @enum {string} */
+    ApprovalMode: 'auto_confirm' | 'staff_approval';
+    AmenityEligibility: {
+      occupancyTypes: components['schemas']['OccupancyType'][];
+      memberOnly: boolean;
+      blockDefaulters: boolean;
+      defaulterDays: number;
+      reservedPlanCodes: string[];
+    };
+    AmenityLimits: {
+      advanceWindowDays: number;
+      minNoticeMinutes: number;
+      maxActivePerUnit: number | null;
+      maxActivePerMember: number | null;
+      maxHoursPerWeek: number | null;
+    };
+    Amenity: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      name: string;
+      category: string;
+      description: string | null;
+      locationText: string | null;
+      capacity: number;
+      rulesText: string | null;
+      status: components['schemas']['AmenityStatus'];
+      mode: components['schemas']['BookingMode'];
+      approvalMode: components['schemas']['ApprovalMode'];
+      slotMinutes: number;
+      bufferMinutes: number;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      structureNodeId: string | null;
+      photos: string[];
+      eligibility: components['schemas']['AmenityEligibility'];
+      limits: components['schemas']['AmenityLimits'];
+      version: number;
+    };
+    AmenityPage: {
+      items: components['schemas']['Amenity'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    /** @description AMN-05. Membership plans are reserved (OQ-37): stored, not enforced in MVP. */
+    AmenityEligibilityInput: {
+      occupancyTypes?: components['schemas']['OccupancyType'][];
+      memberOnly?: boolean;
+      blockDefaulters?: boolean;
+      defaulterDays?: number;
+      reservedPlanCodes?: string[];
+    };
+    AmenityLimitsInput: {
+      advanceWindowDays?: number;
+      minNoticeMinutes?: number;
+      maxActivePerUnit?: number | null;
+      maxActivePerMember?: number | null;
+      maxHoursPerWeek?: number | null;
+    };
+    CreateAmenity: {
+      name: string;
+      category: string;
+      description?: string | null;
+      locationText?: string | null;
+      mode: components['schemas']['BookingMode'];
+      capacity?: number;
+      rulesText?: string | null;
+      status?: components['schemas']['AmenityStatus'];
+      approvalMode?: components['schemas']['ApprovalMode'];
+      slotMinutes?: number;
+      bufferMinutes?: number;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      structureNodeId?: string | null;
+      eligibility?: components['schemas']['AmenityEligibilityInput'];
+      limits?: components['schemas']['AmenityLimitsInput'];
+    };
+    /** @enum {string} */
+    PriceBasis: 'free' | 'per_slot' | 'per_hour' | 'per_head';
+    AmenityPriceRulesView: {
+      basis: components['schemas']['PriceBasis'];
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      standard: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      weekend: string | null;
+      peak: {
+        weekdays: number[];
+        /** @example 06:30 */
+        from: string;
+        /** @example 06:30 */
+        to: string;
+        /**
+         * @description Integer paise (BR-MNY-01).
+         * @example 50000
+         */
+        amount: string;
+      } | null;
+      currency: string;
+    };
+    AmenityDetail: {
+      amenity: components['schemas']['Amenity'];
+      schedule: {
+        weekday: number;
+        /** @example 06:30 */
+        opens: string;
+        /** @example 06:30 */
+        closes: string;
+      }[];
+      pricing: components['schemas']['AmenityPriceRulesView'];
+      cancellationPolicy: {
+        hoursBefore: number;
+        refundPercent: number;
+      }[];
+    };
+    PatchAmenity: {
+      name?: string;
+      category?: string;
+      description?: string | null;
+      locationText?: string | null;
+      mode?: components['schemas']['BookingMode'];
+      capacity?: number;
+      rulesText?: string | null;
+      status?: components['schemas']['AmenityStatus'];
+      approvalMode?: components['schemas']['ApprovalMode'];
+      slotMinutes?: number;
+      bufferMinutes?: number;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      structureNodeId?: string | null;
+      eligibility?: components['schemas']['AmenityEligibilityInput'];
+      limits?: components['schemas']['AmenityLimitsInput'];
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
+    AmenityScheduleView: {
+      windows: {
+        weekday: number;
+        /** @example 06:30 */
+        opens: string;
+        /** @example 06:30 */
+        closes: string;
+      }[];
+      /**
+       * @description The amenity version after this write (m10).
+       * @example 3
+       */
+      amenityVersion: number;
+    };
+    /** @description m10: `version` is the amenity version the caller read (409 VERSION_CONFLICT when stale). */
+    AmenitySchedule: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      windows: {
+        weekday: number;
+        /** @example 06:30 */
+        opens: string;
+        /** @example 06:30 */
+        closes: string;
+      }[];
+    };
+    AmenityBlackout: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      startsAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      endsAt: string;
+      reason: string;
+      closure: boolean;
+    };
+    AmenityBlackouts: {
+      items: components['schemas']['AmenityBlackout'][];
+    };
+    CreateAmenityBlackout: {
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      startsAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      endsAt: string;
+      reason: string;
+    };
+    AmenityPriceRulesWriteView: components['schemas']['AmenityPriceRulesView'] & {
+      /**
+       * @description The amenity version after this write (m10).
+       * @example 3
+       */
+      amenityVersion: number;
+    };
+    PeakRate: {
+      weekdays: number[];
+      /** @example 06:30 */
+      from: string;
+      /** @example 06:30 */
+      to: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      amount: string;
+    } | null;
+    AmenityPriceRules: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      basis: components['schemas']['PriceBasis'];
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      standard: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit?: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      weekend?: string | null;
+      peak?: components['schemas']['PeakRate'];
+    };
+    CancellationPolicyWriteView: {
+      tiers: {
+        hoursBefore: number;
+        refundPercent: number;
+      }[];
+      /**
+       * @description The amenity version after this write (m10).
+       * @example 3
+       */
+      amenityVersion: number;
+    };
+    CancellationPolicy: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      tiers: {
+        hoursBefore: number;
+        refundPercent: number;
+      }[];
+    };
+    /** @description API-07: POST the file as multipart form-data to `url` with `fields`, then confirm the photo with its id. */
+    PhotoUpload: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      photoId: string;
+      key: string;
+      url: string;
+      fields: {
+        [key: string]: string;
+      };
+      expiresAt: string;
+      maxBytes: number;
+    };
+    /** @enum {string} */
+    PhotoContentType: 'image/png' | 'image/jpeg' | 'image/webp';
+    PhotoUploadRequest: {
+      contentType: components['schemas']['PhotoContentType'];
+    };
+    ConfirmAmenityPhoto: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      contentType: components['schemas']['PhotoContentType'];
+    };
+    OrderAmenityPhotos: {
+      photos: string[];
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
+    /** @description API-07: a short-lived signed download link. */
+    PhotoDownloadLink: {
+      url: string;
+      expiresAt: string;
+    };
+    /** @enum {string} */
+    SlotState: 'free' | 'taken' | 'unavailable';
+    /** @enum {string|null} */
+    UnavailableReason: 'past' | 'too_soon' | 'outside_window' | 'blackout' | 'maintenance' | 'not_bookable' | null;
+    AvailabilityView: {
+      timezone: string;
+      mode: components['schemas']['BookingMode'];
+      capacity: number;
+      slotMinutes: number;
+      bufferMinutes: number;
+      slots: {
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        startsAt: string;
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        endsAt: string;
+        state: components['schemas']['SlotState'];
+        reason: components['schemas']['UnavailableReason'];
+        remainingCapacity: number | null;
+      }[];
+    };
+    /** @enum {string} */
+    RateKind: 'standard' | 'peak' | 'weekend';
+    BookingQuote: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      amenityId: string;
+      currency: string;
+      headCount: number;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      fee: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      tax: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      total: string;
+      requiresPayment: boolean;
+      lines: {
+        /** @enum {string} */
+        code: 'fee' | 'tax' | 'deposit';
+        /**
+         * @description Integer paise (BR-MNY-01).
+         * @example 50000
+         */
+        amount: string;
+        description: string;
+      }[];
+      slots: {
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        startsAt: string;
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        endsAt: string;
+        rateKind: components['schemas']['RateKind'];
+        /**
+         * @description Integer paise (BR-MNY-01).
+         * @example 50000
+         */
+        amount: string;
+      }[];
+      rulesText: string | null;
+      cancellationPolicy: {
+        hoursBefore: number;
+        refundPercent: number;
+      }[];
+      /** @description BKG-02: echo it back when booking (TERMS_CHANGED on mismatch). */
+      termsHash: string;
+    };
+    BookingQuoteRequest: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      amenityId: string;
+      startsAt: string[];
+      /** @default 1 */
+      headCount: number;
+    };
+    /** @enum {string} */
+    BookingStatus:
+      | 'held'
+      | 'pending_approval'
+      | 'confirmed'
+      | 'checked_in'
+      | 'completed'
+      | 'no_show'
+      | 'cancelled'
+      | 'rejected'
+      | 'expired';
+    Booking: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      amenityId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitId: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      memberId: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      startsAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      endsAt: string;
+      headCount: number;
+      exclusive: boolean;
+      status: components['schemas']['BookingStatus'];
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      fee: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      tax: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      refund: string;
+      currency: string;
+      termsHash: string;
+      /** @enum {string} */
+      createdByKind: 'consumer' | 'staff';
+      decisionReason: string | null;
+      /** @enum {string|null} */
+      cancelInitiator: 'consumer' | 'staff' | 'property' | null;
+      cancelReason: string | null;
+      version: number;
+    };
+    CreateBooking: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      amenityId: string;
+      startsAt: string[];
+      /** @default 1 */
+      headCount: number;
+      /**
+       * Format: uuid
+       * @description Required in a property with units; an occupancy of the member.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitId?: string | null;
+      /**
+       * Format: uuid
+       * @description Staff only (BKG-06): the member the booking is made for.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      memberId?: string | null;
+      /** @description BKG-02: the termsHash of the quote. Missing is 400 TERMS_NOT_ACCEPTED; a changed one is 409 TERMS_CHANGED. */
+      acceptedTermsHash?: string | null;
+    };
+    BookingPage: {
+      items: components['schemas']['Booking'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    VersionedWrite: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
+    RejectBooking: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      reason: string;
+    };
+    CancelBooking: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      reason?: string | null;
+    };
+    AmenityClosureView: {
+      blackout: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        id: string;
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        startsAt: string;
+        /**
+         * Format: date-time
+         * @example 2026-12-07T04:30:00Z
+         */
+        endsAt: string;
+        reason: string;
+        /** @enum {boolean} */
+        closure: true;
+      };
+      cancelledBookingIds: string[];
+    };
+    AmenityClosure: {
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      startsAt: string;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      endsAt: string;
+      reason: string;
+    };
+    BookingSettings: {
+      reminderOffsetsHours: number[];
+      graceMinutes: number;
+      holdMinutes: number;
+      version: number;
+    };
+    PatchBookingSettings: {
+      reminderOffsetsHours?: number[];
+      graceMinutes?: number;
+      holdMinutes?: number;
+      version: number;
     };
   };
   responses: never;
@@ -10596,6 +11706,4376 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listAmenities: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        status?: components['schemas']['AmenityStatus'];
+        structureNodeId?: string;
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List amenities of a property (consumers see bookable amenities only) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *           "name": "Tennis Court",
+           *           "category": "Sports court",
+           *           "description": "Two floodlit clay courts.",
+           *           "locationText": "Block B, ground level",
+           *           "capacity": 1,
+           *           "rulesText": "Non-marking shoes only.",
+           *           "status": "active",
+           *           "mode": "exclusive",
+           *           "approvalMode": "auto_confirm",
+           *           "slotMinutes": 60,
+           *           "bufferMinutes": 15,
+           *           "structureNodeId": null,
+           *           "photos": [],
+           *           "eligibility": {
+           *             "occupancyTypes": [
+           *               "owner",
+           *               "tenant_occupant"
+           *             ],
+           *             "memberOnly": false,
+           *             "blockDefaulters": false,
+           *             "defaulterDays": 60,
+           *             "reservedPlanCodes": []
+           *           },
+           *           "limits": {
+           *             "advanceWindowDays": 30,
+           *             "minNoticeMinutes": 60,
+           *             "maxActivePerUnit": 2,
+           *             "maxActivePerMember": 2,
+           *             "maxHoursPerWeek": 6
+           *           },
+           *           "version": 3
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['AmenityPage'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createAmenity: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "name": "Tennis Court",
+         *       "category": "Sports court",
+         *       "mode": "exclusive",
+         *       "slotMinutes": 60,
+         *       "bufferMinutes": 15,
+         *       "rulesText": "Non-marking shoes only."
+         *     }
+         */
+        'application/json': components['schemas']['CreateAmenity'];
+      };
+    };
+    responses: {
+      /** @description Create an amenity */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "name": "Tennis Court",
+           *       "category": "Sports court",
+           *       "description": "Two floodlit clay courts.",
+           *       "locationText": "Block B, ground level",
+           *       "capacity": 1,
+           *       "rulesText": "Non-marking shoes only.",
+           *       "status": "active",
+           *       "mode": "exclusive",
+           *       "approvalMode": "auto_confirm",
+           *       "slotMinutes": 60,
+           *       "bufferMinutes": 15,
+           *       "structureNodeId": null,
+           *       "photos": [],
+           *       "eligibility": {
+           *         "occupancyTypes": [
+           *           "owner",
+           *           "tenant_occupant"
+           *         ],
+           *         "memberOnly": false,
+           *         "blockDefaulters": false,
+           *         "defaulterDays": 60,
+           *         "reservedPlanCodes": []
+           *       },
+           *       "limits": {
+           *         "advanceWindowDays": 30,
+           *         "minNoticeMinutes": 60,
+           *         "maxActivePerUnit": 2,
+           *         "maxActivePerMember": 2,
+           *         "maxHoursPerWeek": 6
+           *       },
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Amenity'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT) */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getAmenity: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read an amenity with its weekly hours, price rules and cancellation policy */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "amenity": {
+           *         "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *         "name": "Tennis Court",
+           *         "category": "Sports court",
+           *         "description": "Two floodlit clay courts.",
+           *         "locationText": "Block B, ground level",
+           *         "capacity": 1,
+           *         "rulesText": "Non-marking shoes only.",
+           *         "status": "active",
+           *         "mode": "exclusive",
+           *         "approvalMode": "auto_confirm",
+           *         "slotMinutes": 60,
+           *         "bufferMinutes": 15,
+           *         "structureNodeId": null,
+           *         "photos": [],
+           *         "eligibility": {
+           *           "occupancyTypes": [
+           *             "owner",
+           *             "tenant_occupant"
+           *           ],
+           *           "memberOnly": false,
+           *           "blockDefaulters": false,
+           *           "defaulterDays": 60,
+           *           "reservedPlanCodes": []
+           *         },
+           *         "limits": {
+           *           "advanceWindowDays": 30,
+           *           "minNoticeMinutes": 60,
+           *           "maxActivePerUnit": 2,
+           *           "maxActivePerMember": 2,
+           *           "maxHoursPerWeek": 6
+           *         },
+           *         "version": 3
+           *       },
+           *       "schedule": [
+           *         {
+           *           "weekday": 1,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 2,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 3,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 4,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 5,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 6,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 7,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         }
+           *       ],
+           *       "pricing": {
+           *         "basis": "per_slot",
+           *         "standard": "50000",
+           *         "deposit": "100000",
+           *         "weekend": "70000",
+           *         "peak": null,
+           *         "currency": "INR"
+           *       },
+           *       "cancellationPolicy": [
+           *         {
+           *           "hoursBefore": 48,
+           *           "refundPercent": 100
+           *         },
+           *         {
+           *           "hoursBefore": 24,
+           *           "refundPercent": 50
+           *         },
+           *         {
+           *           "hoursBefore": 0,
+           *           "refundPercent": 0
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['AmenityDetail'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateAmenity: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 3,
+         *       "slotMinutes": 90
+         *     }
+         */
+        'application/json': components['schemas']['PatchAmenity'];
+      };
+    };
+    responses: {
+      /** @description Update an amenity (optimistic version; the mode cannot change with future bookings) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "name": "Tennis Court",
+           *       "category": "Sports court",
+           *       "description": "Two floodlit clay courts.",
+           *       "locationText": "Block B, ground level",
+           *       "capacity": 1,
+           *       "rulesText": "Non-marking shoes only.",
+           *       "status": "active",
+           *       "mode": "exclusive",
+           *       "approvalMode": "auto_confirm",
+           *       "slotMinutes": 90,
+           *       "bufferMinutes": 15,
+           *       "structureNodeId": null,
+           *       "photos": [],
+           *       "eligibility": {
+           *         "occupancyTypes": [
+           *           "owner",
+           *           "tenant_occupant"
+           *         ],
+           *         "memberOnly": false,
+           *         "blockDefaulters": false,
+           *         "defaulterDays": 60,
+           *         "reservedPlanCodes": []
+           *       },
+           *       "limits": {
+           *         "advanceWindowDays": 30,
+           *         "minNoticeMinutes": 60,
+           *         "maxActivePerUnit": 2,
+           *         "maxActivePerMember": 2,
+           *         "maxHoursPerWeek": 6
+           *       },
+           *       "version": 4
+           *     }
+           */
+          'application/json': components['schemas']['Amenity'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  setAmenitySchedule: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 3,
+         *       "windows": [
+         *         {
+         *           "weekday": 1,
+         *           "opens": "06:00",
+         *           "closes": "22:00"
+         *         },
+         *         {
+         *           "weekday": 2,
+         *           "opens": "06:00",
+         *           "closes": "22:00"
+         *         },
+         *         {
+         *           "weekday": 3,
+         *           "opens": "06:00",
+         *           "closes": "22:00"
+         *         },
+         *         {
+         *           "weekday": 4,
+         *           "opens": "06:00",
+         *           "closes": "22:00"
+         *         },
+         *         {
+         *           "weekday": 5,
+         *           "opens": "06:00",
+         *           "closes": "22:00"
+         *         },
+         *         {
+         *           "weekday": 6,
+         *           "opens": "06:00",
+         *           "closes": "22:00"
+         *         },
+         *         {
+         *           "weekday": 7,
+         *           "opens": "06:00",
+         *           "closes": "22:00"
+         *         }
+         *       ]
+         *     }
+         */
+        'application/json': components['schemas']['AmenitySchedule'];
+      };
+    };
+    responses: {
+      /** @description Replace the weekly opening windows */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "windows": [
+           *         {
+           *           "weekday": 1,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 2,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 3,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 4,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 5,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 6,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         },
+           *         {
+           *           "weekday": 7,
+           *           "opens": "06:00",
+           *           "closes": "22:00"
+           *         }
+           *       ],
+           *       "amenityVersion": 4
+           *     }
+           */
+          'application/json': components['schemas']['AmenityScheduleView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listAmenityBlackouts: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List blackout periods of an amenity */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3a2-7c2e-7d4b-8a11-5e0c9b7d2f03",
+           *           "startsAt": "2026-12-10T04:00:00Z",
+           *           "endsAt": "2026-12-10T05:00:00Z",
+           *           "reason": "Resurfacing",
+           *           "closure": false
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['AmenityBlackouts'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createAmenityBlackout: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "startsAt": "2026-12-10T04:00:00Z",
+         *       "endsAt": "2026-12-10T05:00:00Z",
+         *       "reason": "Resurfacing"
+         *     }
+         */
+        'application/json': components['schemas']['CreateAmenityBlackout'];
+      };
+    };
+    responses: {
+      /** @description Add a blackout period with a reason */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3a2-7c2e-7d4b-8a11-5e0c9b7d2f03",
+           *       "startsAt": "2026-12-10T04:00:00Z",
+           *       "endsAt": "2026-12-10T05:00:00Z",
+           *       "reason": "Resurfacing",
+           *       "closure": false
+           *     }
+           */
+          'application/json': components['schemas']['AmenityBlackout'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  deleteAmenityBlackout: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+        blackoutId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Remove a future blackout period (closures are cancelled through the closure action) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true
+           *     }
+           */
+          'application/json': components['schemas']['Ok'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  setAmenityPriceRules: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 4,
+         *       "basis": "per_slot",
+         *       "standard": "50000",
+         *       "deposit": "100000",
+         *       "weekend": "70000",
+         *       "peak": {
+         *         "weekdays": [
+         *           1,
+         *           2,
+         *           3,
+         *           4,
+         *           5
+         *         ],
+         *         "from": "18:00",
+         *         "to": "22:00",
+         *         "amount": "80000"
+         *       }
+         *     }
+         */
+        'application/json': components['schemas']['AmenityPriceRules'];
+      };
+    };
+    responses: {
+      /** @description Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "basis": "per_slot",
+           *       "standard": "50000",
+           *       "deposit": "100000",
+           *       "weekend": "70000",
+           *       "peak": {
+           *         "weekdays": [
+           *           1,
+           *           2,
+           *           3,
+           *           4,
+           *           5
+           *         ],
+           *         "from": "18:00",
+           *         "to": "22:00",
+           *         "amount": "80000"
+           *       },
+           *       "currency": "INR",
+           *       "amenityVersion": 5
+           *     }
+           */
+          'application/json': components['schemas']['AmenityPriceRulesWriteView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  setAmenityCancellationPolicy: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 5,
+         *       "tiers": [
+         *         {
+         *           "hoursBefore": 48,
+         *           "refundPercent": 100
+         *         },
+         *         {
+         *           "hoursBefore": 24,
+         *           "refundPercent": 50
+         *         },
+         *         {
+         *           "hoursBefore": 0,
+         *           "refundPercent": 0
+         *         }
+         *       ]
+         *     }
+         */
+        'application/json': components['schemas']['CancellationPolicy'];
+      };
+    };
+    responses: {
+      /** @description Replace the refund tiers by hours before start */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "tiers": [
+           *         {
+           *           "hoursBefore": 48,
+           *           "refundPercent": 100
+           *         },
+           *         {
+           *           "hoursBefore": 24,
+           *           "refundPercent": 50
+           *         },
+           *         {
+           *           "hoursBefore": 0,
+           *           "refundPercent": 0
+           *         }
+           *       ],
+           *       "amenityVersion": 6
+           *     }
+           */
+          'application/json': components['schemas']['CancellationPolicyWriteView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  requestAmenityPhotoUpload: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "contentType": "image/jpeg"
+         *     }
+         */
+        'application/json': components['schemas']['PhotoUploadRequest'];
+      };
+    };
+    responses: {
+      /** @description Signed upload for an amenity photo (the object key is built from UUIDs; confirm afterwards) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "photoId": "0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04",
+           *       "key": "bookings/0196f3a0-0000-7000-8000-000000000009/0196f3a0-1111-7aaa-8bbb-000000000001/amenities/0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01/0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04",
+           *       "url": "https://storage.example.test/upload/amenity-photos",
+           *       "fields": {
+           *         "key": "synthetic-object-key",
+           *         "Content-Type": "image/jpeg"
+           *       },
+           *       "expiresAt": "2026-12-01T04:10:00Z",
+           *       "maxBytes": 5242880
+           *     }
+           */
+          'application/json': components['schemas']['PhotoUpload'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  confirmAmenityPhoto: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+        photoId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 3,
+         *       "contentType": "image/jpeg"
+         *     }
+         */
+        'application/json': components['schemas']['ConfirmAmenityPhoto'];
+      };
+    };
+    responses: {
+      /** @description Attach an uploaded photo after checking the stored object (type and size); idempotent per photo */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "name": "Tennis Court",
+           *       "category": "Sports court",
+           *       "description": "Two floodlit clay courts.",
+           *       "locationText": "Block B, ground level",
+           *       "capacity": 1,
+           *       "rulesText": "Non-marking shoes only.",
+           *       "status": "active",
+           *       "mode": "exclusive",
+           *       "approvalMode": "auto_confirm",
+           *       "slotMinutes": 60,
+           *       "bufferMinutes": 15,
+           *       "structureNodeId": null,
+           *       "photos": [
+           *         "0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04"
+           *       ],
+           *       "eligibility": {
+           *         "occupancyTypes": [
+           *           "owner",
+           *           "tenant_occupant"
+           *         ],
+           *         "memberOnly": false,
+           *         "blockDefaulters": false,
+           *         "defaulterDays": 60,
+           *         "reservedPlanCodes": []
+           *       },
+           *       "limits": {
+           *         "advanceWindowDays": 30,
+           *         "minNoticeMinutes": 60,
+           *         "maxActivePerUnit": 2,
+           *         "maxActivePerMember": 2,
+           *         "maxHoursPerWeek": 6
+           *       },
+           *       "version": 4
+           *     }
+           */
+          'application/json': components['schemas']['Amenity'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  orderAmenityPhotos: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "photos": [
+         *         "0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04"
+         *       ],
+         *       "version": 4
+         *     }
+         */
+        'application/json': components['schemas']['OrderAmenityPhotos'];
+      };
+    };
+    responses: {
+      /** @description Reorder or remove attached photos (a subset of the attached photos, in display order) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "name": "Tennis Court",
+           *       "category": "Sports court",
+           *       "description": "Two floodlit clay courts.",
+           *       "locationText": "Block B, ground level",
+           *       "capacity": 1,
+           *       "rulesText": "Non-marking shoes only.",
+           *       "status": "active",
+           *       "mode": "exclusive",
+           *       "approvalMode": "auto_confirm",
+           *       "slotMinutes": 60,
+           *       "bufferMinutes": 15,
+           *       "structureNodeId": null,
+           *       "photos": [
+           *         "0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04"
+           *       ],
+           *       "eligibility": {
+           *         "occupancyTypes": [
+           *           "owner",
+           *           "tenant_occupant"
+           *         ],
+           *         "memberOnly": false,
+           *         "blockDefaulters": false,
+           *         "defaulterDays": 60,
+           *         "reservedPlanCodes": []
+           *       },
+           *       "limits": {
+           *         "advanceWindowDays": 30,
+           *         "minNoticeMinutes": 60,
+           *         "maxActivePerUnit": 2,
+           *         "maxActivePerMember": 2,
+           *         "maxHoursPerWeek": 6
+           *       },
+           *       "version": 5
+           *     }
+           */
+          'application/json': components['schemas']['Amenity'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getAmenityPhotoLink: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+        photoId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Short-lived signed download link for an attached photo */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "url": "https://storage.example.test/download/amenity-photo?signature=synthetic",
+           *       "expiresAt": "2026-12-01T04:05:00Z"
+           *     }
+           */
+          'application/json': components['schemas']['PhotoDownloadLink'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getAmenityAvailability: {
+    parameters: {
+      query: {
+        from: string;
+        to: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Availability per slot for a date range in the property timezone */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "timezone": "Asia/Kolkata",
+           *       "mode": "exclusive",
+           *       "capacity": 1,
+           *       "slotMinutes": 60,
+           *       "bufferMinutes": 15,
+           *       "slots": [
+           *         {
+           *           "startsAt": "2026-12-07T04:30:00Z",
+           *           "endsAt": "2026-12-07T05:30:00Z",
+           *           "state": "taken",
+           *           "reason": null,
+           *           "remainingCapacity": null
+           *         },
+           *         {
+           *           "startsAt": "2026-12-07T05:30:00Z",
+           *           "endsAt": "2026-12-07T06:30:00Z",
+           *           "state": "free",
+           *           "reason": null,
+           *           "remainingCapacity": null
+           *         },
+           *         {
+           *           "startsAt": "2026-12-01T04:30:00Z",
+           *           "endsAt": "2026-12-01T05:30:00Z",
+           *           "state": "unavailable",
+           *           "reason": "past",
+           *           "remainingCapacity": null
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['AvailabilityView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  quoteBooking: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+         *       "startsAt": [
+         *         "2026-12-07T04:30:00Z",
+         *         "2026-12-07T05:30:00Z"
+         *       ],
+         *       "headCount": 1
+         *     }
+         */
+        'application/json': components['schemas']['BookingQuoteRequest'];
+      };
+    };
+    responses: {
+      /** @description Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "currency": "INR",
+           *       "headCount": 1,
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "total": "0",
+           *       "requiresPayment": false,
+           *       "lines": [
+           *         {
+           *           "code": "fee",
+           *           "amount": "0",
+           *           "description": "Free amenity"
+           *         }
+           *       ],
+           *       "slots": [
+           *         {
+           *           "startsAt": "2026-12-07T04:30:00Z",
+           *           "endsAt": "2026-12-07T05:30:00Z",
+           *           "rateKind": "standard",
+           *           "amount": "0"
+           *         },
+           *         {
+           *           "startsAt": "2026-12-07T05:30:00Z",
+           *           "endsAt": "2026-12-07T06:30:00Z",
+           *           "rateKind": "standard",
+           *           "amount": "0"
+           *         }
+           *       ],
+           *       "rulesText": "Non-marking shoes only.",
+           *       "cancellationPolicy": [
+           *         {
+           *           "hoursBefore": 24,
+           *           "refundPercent": 100
+           *         },
+           *         {
+           *           "hoursBefore": 0,
+           *           "refundPercent": 0
+           *         }
+           *       ],
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f"
+           *     }
+           */
+          'application/json': components['schemas']['BookingQuote'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED, NOT_ELIGIBLE. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "SLOT_UNAVAILABLE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listBookings: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        amenityId?: string;
+        memberId?: string;
+        status?: components['schemas']['BookingStatus'];
+        from?: string;
+        to?: string;
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List bookings of the property (staff: calendar and daily list filters; consumers: their own) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *           "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *           "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *           "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *           "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *           "startsAt": "2026-12-07T04:30:00Z",
+           *           "endsAt": "2026-12-07T05:30:00Z",
+           *           "headCount": 1,
+           *           "exclusive": true,
+           *           "status": "confirmed",
+           *           "fee": "0",
+           *           "tax": "0",
+           *           "deposit": "0",
+           *           "refund": "0",
+           *           "currency": "INR",
+           *           "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *           "createdByKind": "consumer",
+           *           "decisionReason": null,
+           *           "cancelInitiator": null,
+           *           "cancelReason": null,
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['BookingPage'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createBooking: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+         *       "startsAt": [
+         *         "2026-12-07T04:30:00Z",
+         *         "2026-12-07T05:30:00Z"
+         *       ],
+         *       "headCount": 1,
+         *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+         *       "acceptedTermsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f"
+         *     }
+         */
+        'application/json': components['schemas']['CreateBooking'];
+      };
+    };
+    responses: {
+      /** @description Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T06:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "confirmed",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, TERMS_NOT_ACCEPTED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED, NOT_ELIGIBLE. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: BOOKING_SLOT_TAKEN, TERMS_CHANGED, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "BOOKING_SLOT_TAKEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, BOOKING_LIMIT_REACHED, PAID_BOOKING_NOT_AVAILABLE, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "SLOT_UNAVAILABLE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getBooking: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read one booking (consumers: own bookings only, others are 404) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T05:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "confirmed",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  approveBooking: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1
+         *     }
+         */
+        'application/json': components['schemas']['VersionedWrite'];
+      };
+    };
+    responses: {
+      /** @description Approve a pending booking (staff, booking:update) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T05:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "confirmed",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  rejectBooking: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1,
+         *       "reason": "Court booked for coaching"
+         *     }
+         */
+        'application/json': components['schemas']['RejectBooking'];
+      };
+    };
+    responses: {
+      /** @description Reject a pending booking with a reason (staff, booking:update) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T05:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "rejected",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": "Court booked for coaching",
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  cancelBooking: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 2,
+         *       "reason": "Plans changed"
+         *     }
+         */
+        'application/json': components['schemas']['CancelBooking'];
+      };
+    };
+    responses: {
+      /** @description Cancel a held, pending or confirmed booking; the refund is computed from the policy tiers and recorded (consumer own bookings, or staff) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T05:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "cancelled",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": "consumer",
+           *       "cancelReason": "Plans changed",
+           *       "version": 3
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "IDEMPOTENCY_KEY_REUSED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  checkInBooking: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 2
+         *     }
+         */
+        'application/json': components['schemas']['VersionedWrite'];
+      };
+    };
+    responses: {
+      /** @description Check a confirmed booking in, before it ends (staff, booking:update; flag bkg.attendance) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T05:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "checked_in",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 3
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  completeBooking: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 3
+         *     }
+         */
+        'application/json': components['schemas']['VersionedWrite'];
+      };
+    };
+    responses: {
+      /** @description Complete a checked-in booking (staff, booking:update; flag bkg.attendance) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T05:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "completed",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 4
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  markBookingNoShow: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 2
+         *     }
+         */
+        'application/json': components['schemas']['VersionedWrite'];
+      };
+    };
+    responses: {
+      /** @description Mark a confirmed booking as no-show after the grace period (staff, booking:update; flag bkg.attendance) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T05:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "no_show",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 3
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  closeAmenity: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        amenityId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "startsAt": "2026-12-10T04:00:00Z",
+         *       "endsAt": "2026-12-10T08:00:00Z",
+         *       "reason": "Resurfacing the courts"
+         *     }
+         */
+        'application/json': components['schemas']['AmenityClosure'];
+      };
+    };
+    responses: {
+      /** @description Close an amenity for a period (maintenance): creates a blackout and cancels the overlapping bookings with a full refund */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "blackout": {
+           *         "id": "0196f3a2-7c2e-7d4b-8a11-5e0c9b7d2f03",
+           *         "startsAt": "2026-12-10T04:00:00Z",
+           *         "endsAt": "2026-12-10T08:00:00Z",
+           *         "reason": "Resurfacing the courts",
+           *         "closure": true
+           *       },
+           *       "cancelledBookingIds": [
+           *         "0196f3b0-2222-7ccc-8ddd-000000000002"
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['AmenityClosureView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "IDEMPOTENCY_KEY_REUSED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listMyBookings: {
+    parameters: {
+      query?: {
+        when?: 'upcoming' | 'past';
+        propertyId?: string;
+        limit?: number;
+        cursor?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The signed-in consumer’s upcoming or past bookings in one property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *           "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *           "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *           "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *           "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *           "startsAt": "2026-12-07T04:30:00Z",
+           *           "endsAt": "2026-12-07T05:30:00Z",
+           *           "headCount": 1,
+           *           "exclusive": true,
+           *           "status": "confirmed",
+           *           "fee": "0",
+           *           "tax": "0",
+           *           "deposit": "0",
+           *           "refund": "0",
+           *           "currency": "INR",
+           *           "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *           "createdByKind": "consumer",
+           *           "decisionReason": null,
+           *           "cancelInitiator": null,
+           *           "cancelReason": null,
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['BookingPage'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getMyBooking: {
+    parameters: {
+      query?: {
+        propertyId?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One of the signed-in consumer’s bookings (anything else is 404) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T05:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "confirmed",
+           *       "fee": "0",
+           *       "tax": "0",
+           *       "deposit": "0",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getBookingSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read the reminder offsets, grace period and hold period of the property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "reminderOffsetsHours": [
+           *         24,
+           *         2
+           *       ],
+           *       "graceMinutes": 30,
+           *       "holdMinutes": 10,
+           *       "version": 0
+           *     }
+           */
+          'application/json': components['schemas']['BookingSettings'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateBookingSettings: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 0,
+         *       "reminderOffsetsHours": [
+         *         24,
+         *         2
+         *       ]
+         *     }
+         */
+        'application/json': components['schemas']['PatchBookingSettings'];
+      };
+    };
+    responses: {
+      /** @description Update the booking settings (optimistic version) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "reminderOffsetsHours": [
+           *         24,
+           *         2
+           *       ],
+           *       "graceMinutes": 30,
+           *       "holdMinutes": 10,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['BookingSettings'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

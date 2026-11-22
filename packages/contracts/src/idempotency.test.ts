@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { IDEMPOTENCY_KEY_RE, IDEMPOTENCY_KEY_HEADER } from './common';
+import { idempotencyHeaderOf, V1_ROUTES, type RouteDef } from './v1/routes';
+
+describe('ADR-0007 Idempotency-Key format (shared by the API and the OpenAPI document)', () => {
+  it('ADR-0007: Given a UUID or a 16 to 128 character token of safe characters, Then the key is accepted', () => {
+    expect(IDEMPOTENCY_KEY_RE.test('0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f')).toBe(true);
+    expect(IDEMPOTENCY_KEY_RE.test('a'.repeat(16))).toBe(true);
+    expect(IDEMPOTENCY_KEY_RE.test('A_b.c-9'.padEnd(128, 'x'))).toBe(true);
+  });
+
+  it('ADR-0007: Given a key shorter than 16, longer than 128, or with other characters, Then it is rejected', () => {
+    expect(IDEMPOTENCY_KEY_RE.test('a'.repeat(15))).toBe(false);
+    expect(IDEMPOTENCY_KEY_RE.test('a'.repeat(129))).toBe(false);
+    expect(IDEMPOTENCY_KEY_RE.test('has space in it 1234')).toBe(false);
+    expect(IDEMPOTENCY_KEY_RE.test('colon:is:not:safe:1')).toBe(false);
+  });
+
+  it('ADR-0007: the header name is the lower-case Idempotency-Key of API conventions', () => {
+    expect(IDEMPOTENCY_KEY_HEADER).toBe('idempotency-key');
+  });
+});
+
+describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
+  const marked: RouteDef = { ...V1_ROUTES[0]!, idempotent: true };
+  it('ADR-0007: Given a route marked idempotent, Then the header is a required parameter with the key format', () => {
+    const header = idempotencyHeaderOf(marked);
+    expect(header).toBeDefined();
+    expect(header?.name).toBe('Idempotency-Key');
+    expect(header?.required).toBe(true);
+  });
+
+  it('ADR-0007: Given the route table, Then only the writes that create bookings or record refunds are marked and document the header', () => {
+    // I3 slice 3 marks POST /properties/{propertyId}/bookings. Slice 4 marks the cancellation (it records a refund)
+    // and the maintenance closure (it creates a blackout and cancels bookings). Every other route stays unmarked.
+    const marked = V1_ROUTES.filter((route) => idempotencyHeaderOf(route) !== undefined);
+    expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual([
+      'POST /properties/{propertyId}/bookings',
+      'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
+      'POST /properties/{propertyId}/amenities/{amenityId}/closures',
+    ]);
+  });
+});

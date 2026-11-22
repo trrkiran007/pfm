@@ -100,3 +100,20 @@ describe('ADR-0006 redis connection helpers', () => {
     }
   });
 });
+
+describe('BR-COM-04 retry policy per event type (m4)', () => {
+  it('BR-COM-04: Given a policy that gives one event type 4 attempts, When published, Then that job has 4 attempts and the others keep 5', async () => {
+    const policed = new BullMqEventPublisher(redisConnectionFromUrl(url), DOMAIN_EVENTS_QUEUE, {
+      attemptsFor: (type) => (type === 'fixture.notify.sent.v1' ? 4 : 5),
+    });
+    try {
+      const notify = { ...envelope(40), type: 'fixture.notify.sent.v1' };
+      const other = envelope(41);
+      await policed.publish([notify, other]);
+      expect((await policed.queue.getJob(notify.id))?.opts.attempts).toBe(4);
+      expect((await policed.queue.getJob(other.id))?.opts.attempts).toBe(5);
+    } finally {
+      await policed.close();
+    }
+  });
+});

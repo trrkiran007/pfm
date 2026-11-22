@@ -2,6 +2,173 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## v0.1.0-i3 — I3 Amenities & Free Bookings (2026-11-22)
+
+### Added
+- Bookings context (`bookings` schema, ADR-0002): amenity catalogue with status active, under maintenance and
+  hidden (AMN-01), exclusive or shared booking mode with a mode guard while future bookings exist (AMN-02),
+  weekly hours with non-overlapping windows per weekday, blackout periods (AMN-03), price rules for free, per slot,
+  per hour and per head with peak and weekend rates and a refundable deposit, stored and quoted, never charged
+  (AMN-04, OQ-40), eligibility by occupancy type and member-only access with the reserved plan list (AMN-05,
+  OQ-37), booking limits (AMN-06), approval mode (AMN-07), cancellation refund tiers (AMN-08), structure-node link
+  and browse behind flag `amn.structure_link` (AMN-13).
+- Availability per slot for a day or week in the property timezone, DST-safe, with past, notice, window,
+  blackout and maintenance reasons (BKG-01, BKG-05, BR-BKG-02 remaining capacity, BR-BKG-07).
+- Quotes with fee, zero tax, deposit and a SHA-256 `termsHash` over the canonical terms; quoting holds nothing (BKG-02).
+- Booking settings per property with BRD defaults: reminders 24 h and 2 h, grace 30 minutes, hold 10 minutes
+  (BKG-04, BKG-10, BKG-11).
+- Database constraints: exclusive bookings never overlap in held, pending or confirmed state, buffers included
+  (BR-BKG-01, `btree_gist`); exclusive bookings hold one head; composite same-property keys; RLS on every table.
+- Migrations 0022 (bookings schema) and 0023 (flags `amn.structure_link`, `bkg.attendance`).
+- Worker outbox list includes `bookings`; demo seed adds six synthetic amenities with hours, prices, one policy and
+  one blackout.
+
+### Added (slice 3: booking core)
+- Booking creation for free bookings: confirmed at once, or pending approval for staff-approval amenities (BKG-03).
+  A charged quote is refused with 422 PAID_BOOKING_NOT_AVAILABLE until I6 (AMN-04, OQ-40).
+- Staff book on behalf of an active member, and a consumer books its own unit (BKG-06, AMN-05, BR-ACC-02).
+- Insert transaction (ADR-0007): amenity row lock, lapsed holds expired, unit and member advisory locks in ascending
+  order, eligibility, terms, slot decisions, limits, then insert, audit, outbox and reminder rows. Exclusive slots:
+  the `btree_gist` constraint decides, and SQLSTATE 23P01 maps to 409 BOOKING_SLOT_TAKEN (BR-BKG-01, E2E-07).
+  Shared slots: seats per slot against capacity, 422 CAPACITY_EXCEEDED (BR-BKG-02).
+- Per-unit, per-member and weekly-hour limits counted over held, pending and confirmed bookings, weeks in the property
+  timezone, Monday to Sunday (BR-BKG-04, BKG-05, AMN-06, BR-BKG-07).
+- Terms acceptance: missing is 400 TERMS_NOT_ACCEPTED; a changed quote is 409 TERMS_CHANGED (BKG-02).
+- Booking snapshot of mode, slot length, buffer and approval at creation (BR-BKG-08).
+- `POST /properties/{propertyId}/bookings` with a required Idempotency-Key (ADR-0007: replay, 422
+  IDEMPOTENCY_KEY_REUSED, 400 IDEMPOTENCY_KEY_REQUIRED); `GET /properties/{propertyId}/bookings` (filters and keyset
+  paging) and `GET .../bookings/{bookingId}` (BKG-09); `GET /me/bookings` and `GET /me/bookings/{bookingId}` for the
+  signed-in consumer (BKG-09, BR-ACC-02).
+- Residency publishes the read-only `bookingEligibility` and `memberIdForUser` queries (ADR-0005).
+- Concurrency suites tagged `@concurrency`: E2E-07, BR-BKG-02, BR-BKG-04. Isolation cases tagged `@isolation NFR-08`.
+
+### Added (slice 4: lifecycle)
+- Approve and reject a pending booking, rejection needs a reason; `booking:update` so front desk may act (BKG-07, OQ-38).
+  Approval schedules the reminders of a confirmed booking (BKG-10).
+- Cancel a held, pending or confirmed booking (OQ-10). The consumer cancels its own bookings only; staff use
+  `booking:delete`. Refund = fee x policy tier by notice, rounded half-up, deposit always in full, recorded on the
+  booking; the tiers are snapshotted at creation so later policy edits do not change it (BKG-08, BR-BKG-05, BR-BKG-08).
+  Idempotent (ADR-0007). A started booking cannot be cancelled (409 INVALID_STATE).
+- Maintenance closure `POST /properties/{propertyId}/amenities/{amenityId}/closures` (amenity:update): creates a
+  closure blackout and cancels every overlapping held, pending or confirmed booking with reason `maintenance`, one
+  `bookings.booking.cancelled.v1` per booking and one `bookings.amenity.closed.v1`, in one transaction under the amenity
+  row lock. Idempotent. Closures must start in the future (AMN-09).
+- Attendance behind `bkg.attendance`: check-in, complete and no-show with legal transitions only; no-show only after
+  the property grace period (BKG-11). Flag off: 404 FEATURE_DISABLED.
+- Every lifecycle write locks the booking row, checks the version (409 VERSION_CONFLICT), writes audit and outbox in
+  the same transaction, and voids the booking's unsent reminders when it leaves confirmed (BKG-10).
+- Booking responses carry `decisionReason`, `cancelInitiator` and `cancelReason`; the list filters by status (BKG-09).
+- Routes: approve, reject, cancel, check-in, complete, no-show and closure, all in OpenAPI; the marked idempotent routes
+  are booking creation, cancellation and closure.
+
+### Added (slice 5: notifications and scheduler)
+- Reminder dispatcher, tenant job `bookings.reminder-dispatch` (BKG-10): a due, unsent reminder of a confirmed booking is
+  marked sent and its `bookings.booking.reminder-due.v1` event is written in the same transaction; a reminder whose
+  booking is no longer confirmed is voided and never sent. Rows are claimed `FOR UPDATE SKIP LOCKED` so two replicas
+  never send one reminder.
+- Stale-hold sweep, tenant job `bookings.stale-hold-sweep` (BKG-04): a held booking whose hold lapsed moves to `expired`
+  (section 12, system trigger) with an audit record and `bookings.booking.expired.v1`. A booking confirmed meanwhile is
+  untouched. Index migration 0025 for the sweep.
+- Notification consumer `bookings.booking-notifier` (BKG-10): confirmed, pending-approval, approved, rejected, cancelled
+  (including the property closure template) and reminder-due events notify the member through the notification port
+  (fake adapter, OQ-12). The consumer records `(consumer, event id)` in the bookings inbox and re-reads the booking in
+  its tenant, so a duplicate is not sent twice and a stale event (overtaken by a later transition) is skipped.
+- Event payload schemas for every bookings event (`packages/contracts/src/events/bookings.ts`, registry
+  `BOOKINGS_EVENT_SCHEMAS`). Additive: `bookings.booking.expired.v1` and `bookings.booking.reminder-due.v1` are new.
+- Settings: `BOOKINGS_REMINDER_INTERVAL_MS`, `BOOKINGS_HOLD_SWEEP_INTERVAL_MS` (default 60 s, not shorter than
+  `SCHEDULER_TICK_MS`) and `BOOKINGS_JOB_BATCH_SIZE` (default 100). Documented in `env.example`.
+- Tests (names cite BKG-10, BKG-04, NFR-08): domain reminder and hold rules; application jobs and notifier with fakes;
+  infrastructure claims against Postgres (`@concurrency`, `@isolation`); worker on a simulated clock through the real
+  BullMQ scheduler and Redis (reminders at T-24h and T-2h, cancelled before T-2h, duplicate delivery, hold expiry, two
+  replicas on one slot, tenant A job cannot touch tenant B, ps_system fan-out to active tenants only).
+
+### Fixed (slice 5)
+- Tenant job ids use `#` before the tenant id. BullMQ rejects a custom job id with three colons, so the parent job's
+  fan-out failed for every tenant (ADR-0006). No tenant job had run before this fix.
+
+### Added (slice 6: amenity photos and web screens)
+- Amenity photos (AMN-01, API-07): `POST .../amenities/{amenityId}/photos/upload-url` issues a signed upload with a
+  UUID-only object key (PNG, JPEG or WebP, up to 5 MB, amenity:update); `POST .../photos/{photoId}/confirm` checks the
+  stored object (type and size, HEAD) before attaching it, is idempotent per photo and audits the change;
+  `PUT .../amenities/{amenityId}/photos` reorders or removes attached photos; `GET .../photos/{photoId}/download-url`
+  returns a short-lived signed link (consumers see photos of bookable amenities only). No migration: photos are
+  ids on the amenity. OpenAPI regenerated.
+- Web (Next.js, public API only, strings in `messages/en.json`): staff amenity list and create, amenity detail
+  (details, weekly hours, blackouts, maintenance closure with Idempotency-Key, price rules, cancellation policy,
+  photos), booking settings, booking list by day with filters, booking detail with approve, reject, cancel,
+  check-in, complete and no-show as the state allows; consumer amenity browse, day availability, server quote with
+  terms acceptance, booking with a fresh Idempotency-Key per submit attempt, and my bookings with the refund the
+  server calculates on cancel. Navigation appears only for enabled modules and matching roles.
+- Web unit tests (Vitest, `pnpm test`): money from integer paise, error-code mapping, idempotency-key attempts,
+  property-timezone conversion (BR-MNY-01, ADR-0007).
+
+### Review fixes (I3 architect review)
+- B1 (OQ-52, BR-BKG-01, BR-BKG-02): a checked-in booking keeps blocking its slot in the exclusion constraint (migration
+  0026 widens `booking_exclusive_no_overlap`), availability and shared capacity. Booking limits (BR-BKG-04) and closure
+  cancellation (AMN-09) keep held, pending and confirmed only (OQ-57); a closure leaves a checked-in booking checked in.
+- B2: no second pool connection inside a booking transaction, and a pool acquire timeout (BKG-08, BR-ACC-01, AMN-03).
+- M1: the Idempotency-Key fingerprint covers the concrete request path (ADR-0007, CLAUDE.md section 8).
+- m1 (ADR-0007): an expired idempotency key is taken over under a row lock, so two racing reuses run one effect.
+- m2 (ADR-0007): expired idempotency keys of the bookings schema are purged by tenant job `bookings.idempotency-purge`,
+  in batches on the injected clock; `IDEMPOTENCY_PURGE_INTERVAL_MS` is the new setting.
+- m4 (BR-COM-04): the bookings notifier's jobs make 3 retries (4 attempts), then dead-letter with an alert; other jobs
+  keep 5 attempts.
+- m5 (BKG-04): an insert-time hold expiry writes its audit record and `bookings.booking.expired.v1` in the same
+  transaction, as the sweep does.
+- m6 (BKG-04): a booking insert persists `hold_expires_at`, so a held booking can be stored.
+- m7 (AMN-02): the mode-change guard counts a booking in progress (`upper(blocked_during) > now`).
+- m8 (BR-BKG-01): migration 0027 requires `blocked_during` to be a finite, non-empty, half-open range.
+- m9 (AMN-03): @concurrency guard that blackouts and booking creates for one amenity serialise on the amenity lock.
+- m12 (MEM-09, BKG-09): the member used for a user's bookings is an active member first, then the oldest by created_at, id.
+- m17 (ADR-0006): scheduled tenant jobs run one batch per transaction, up to a safety cap of 20 transactions per slot.
+- m18 (ADR-0004): the system tenant directory reads in a READ ONLY transaction.
+- Migrations: 0026 is B1 and 0027 is m8 (the review numbered m8 as 0026 before B1 took it).
+
+### Review fixes (I3 review, part 2) and web screens
+- m10 (AMN-03, AMN-04, AMN-08, BR-BKG-08): the hours, price-rule and cancellation-policy writes take the amenity
+  `version`, lock the amenity row, bump the version and answer 409 VERSION_CONFLICT when stale. Responses carry
+  `amenityVersion`. Breaking for API clients: `version` is now required in those three bodies.
+- m13 (AMN-01): create and patch amenity bodies no longer accept `photos` (400). Photos change only through the photo
+  endpoints. Breaking for API clients that sent `photos` in those bodies.
+- m15: the bookings API reads `parseHhmm`, `formatMinute` and the amenity value types through
+  `@propsquare/application-bookings` (`presentation-values.ts`); no lint rule changed.
+- m16 (AMN-13): browsing by structure node pages through every matching amenity with the keyset cursor.
+- C1: every bookings and amenity operation documents its stable error codes per status in the OpenAPI document;
+  idempotent writes document the Idempotency-Key codes (ADR-0007).
+- C2: request and success-response examples for the 30 I3 operations, and an error envelope example per documented
+  status. `bookings-docs.test.ts` checks that each example parses with the operation's Zod schema.
+- AMN-05, AMN-06: the amenity form edits eligibility (occupancy types, member-only, defaulter block and days) and
+  booking limits (advance window, minimum notice, per-unit and per-member caps, weekly hours). Membership plans stay
+  reserved (OQ-37).
+- BKG-01: consumer week availability beside the day view; a booking takes consecutive slots of one day.
+- BKG-06: staff book on behalf of a member (`/app/bookings/new`), member picked from the unit's occupants or from the
+  members of a property without units. Free bookings only.
+- BKG-09: staff calendar per amenity (`/app/bookings/calendar`): seven days, bookings and closures.
+- Tests: `m10`, `m13`, `m16` and `@concurrency m10` (six parallel hour writes on one version: one wins) in
+  `bookings-catalogue.int.test.ts`; `bookings-docs.test.ts` (C1, C2); web unit tests for the rules form, slot selection
+  and the calendar grouping.
+
+### Browser check fixes (360 px and 1280 px, staff and resident journeys)
+- BR-BKG-07: blackout periods show in the property timezone (they showed UTC timestamps).
+- BKG-01, BKG-06: availability refreshes after a booking; the confirmation scrolls into view.
+- BKG-08, OQ-47: staff cancel asks for the reason the API requires (the screen said it was optional).
+- BKG-09: booking detail shows amenity, member and unit; day headings are readable dates.
+- BKG-08: the consumer cancel confirmation says "Keep booking" in place of a second "Cancel".
+- AMN-05: stored-only eligibility settings say they are not applied yet (BR-BKG-06, OQ-58).
+- Seed: Green Meadows gets unit A-101 with the seeded resident, so booking journeys work (BKG-03, BKG-06).
+
+### Not yet in this release
+- OQ-53: staff list of bookings affected by a plain blackout (proposed I4 carry-over).
+- OQ-54: property-initiated 100% refund option on staff cancel: I6.
+- OQ-55, OQ-59: photo storage sweeper and content sniffing: I8. Notification send outside the transaction: I7.
+- Real notification channels, templates and preferences (BKG-10 delivery through the fake port): I7.
+- Refund settlement as credit or payment, and the no-show refund (BR-BKG-09): I6.
+- Local photo storage needs an S3-compatible endpoint; without one the API signs uploads with the fake signer and
+  the browser cannot POST to it.
+- Playwright journeys for the web screens (E2E): not in this slice.
+- AMN-13 web screen (P1, flag `amn.structure_link`): the API browses by structure node, the amenity form does not yet
+  link a structure node.
+
 ## v0.1.0-i2 — I2 Property Registry, Parking & Residency (2026-11-22)
 
 ### Added

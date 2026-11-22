@@ -10,6 +10,8 @@ export const EnvSchema = z.object({
   DATABASE_SYSTEM_URL: z.string().url().optional(),
   DATABASE_MIGRATOR_URL: z.string().url().optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
+  /** B2: how long a request waits for a pooled connection before failing (ms). */
+  DATABASE_POOL_CONNECTION_TIMEOUT_MS: z.coerce.number().int().min(100).max(120_000).default(10_000),
   REDIS_URL: z.string().url(),
   API_PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   MIN_CLIENT_VERSION: z
@@ -63,13 +65,30 @@ export const EnvSchema = z.object({
    */
   OUTBOX_SCHEMAS: z
     .string()
-    .default('tenancy,identity,property_registry,residency')
+    .default('tenancy,identity,property_registry,residency,bookings')
     .transform((s) =>
       s
         .split(',')
         .map((x) => x.trim())
         .filter(Boolean),
     ),
+  /** ADR-0007: how long an Idempotency-Key stays claimed. A key used after this may be reused as new. */
+  IDEMPOTENCY_RETENTION_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(24 * 366)
+    .default(24),
+  /** ADR-0006: how often each worker replica checks for due scheduled slots (duplicates are deduplicated by job id). */
+  SCHEDULER_TICK_MS: z.coerce.number().int().min(1_000).max(600_000).default(15_000),
+  /** BKG-10: how often each replica's scheduler runs the reminder dispatcher, per tenant. Must be >= SCHEDULER_TICK_MS. */
+  BOOKINGS_REMINDER_INTERVAL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  /** BKG-04: how often the stale-hold sweep runs, per tenant. Must be >= SCHEDULER_TICK_MS. */
+  BOOKINGS_HOLD_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  /** Rows per claim of the bookings scheduled jobs, so one tick never holds a long transaction (NFR-02). */
+  BOOKINGS_JOB_BATCH_SIZE: z.coerce.number().int().min(1).max(1_000).default(100),
+  /** m2: how often each replica's scheduler purges expired bookings idempotency keys, per tenant. */
+  IDEMPOTENCY_PURGE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(3_600_000),
 });
 export type Env = z.infer<typeof EnvSchema>;
 

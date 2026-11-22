@@ -20,6 +20,13 @@ export interface MemberFact {
   readonly status: Member['status'];
 }
 
+export interface BookingEligibilityFact {
+  readonly memberId: string;
+  readonly memberStatus: Member['status'];
+  /** The occupancy of the named unit active on the date, or null (no unit named, or no active occupancy there). */
+  readonly occupancy: { readonly type: OccupancyType; readonly isPrimary: boolean } | null;
+}
+
 export interface UnitOccupantFact {
   readonly occupancyId: string;
   readonly memberId: string;
@@ -61,6 +68,22 @@ export interface ResidencyQueries {
     propertyId: string;
     memberId: string;
   }): Promise<{ mobile: string | null; email: string | null } | null>;
+  /**
+   * I3 bookings (AMN-05, BKG-06): the booker's member state and, when a unit is named, the member's active occupancy
+   * of that unit on `onDate` (a property-local YYYY-MM-DD). Null when the member is not in this property. Read-only.
+   */
+  bookingEligibility(input: {
+    tenantId: string;
+    propertyId: string;
+    memberId: string;
+    unitId: string | null;
+    onDate: string;
+  }): Promise<BookingEligibilityFact | null>;
+  /**
+   * I3 bookings (BKG-06, OQ-13): the member of the user in this property, unless archived. Null when there is none.
+   * Callers pass a property where the user already holds the permission (M7).
+   */
+  memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
 }
 
 /** Published commands (ADR-0005): idempotent, own transaction, failure reported to the caller. */

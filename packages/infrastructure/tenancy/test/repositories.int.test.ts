@@ -299,6 +299,8 @@ describe('ADM-05 feature flags', () => {
       'iam.mfa': true,
       'prk.bulk_generation': true,
       'mem.family_invites': true,
+      'amn.structure_link': true,
+      'bkg.attendance': true,
     });
     expect(await in_(t.id, (tx) => tx.flags.tenantOverrides(t.id))).toEqual({});
     await in_(t.id, (tx) => tx.flags.set('iam.mfa', t.id, false));

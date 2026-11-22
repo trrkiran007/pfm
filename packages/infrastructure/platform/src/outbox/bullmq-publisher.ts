@@ -7,10 +7,25 @@ import type { EventPublisher } from './relay';
  * job is retained; completed jobs are kept 7 days so a re-relay after a Redis restart within that
  * window is deduplicated here, and consumer inboxes dedupe beyond it (ADR-0006).
  */
+export interface BullMqEventPublisherOptions {
+  /**
+   * Attempts of the job that delivers an event of this type (m4). Defaults to 5 (ADR-0006). A consumer with its own
+   * retry policy, such as the bookings notifier (BR-COM-04: 3 retries), sets it here, because all consumers of one
+   * event share one job.
+   */
+  readonly attemptsFor?: (eventType: string) => number;
+}
+
 export class BullMqEventPublisher implements EventPublisher {
   readonly queue: Queue;
+  private readonly attemptsFor: (eventType: string) => number;
 
-  constructor(connection: ConnectionOptions, queueName: string = DOMAIN_EVENTS_QUEUE) {
+  constructor(
+    connection: ConnectionOptions,
+    queueName: string = DOMAIN_EVENTS_QUEUE,
+    options: BullMqEventPublisherOptions = {},
+  ) {
+    this.attemptsFor = options.attemptsFor ?? (() => 5);
     this.queue = new Queue(queueName, {
       connection,
       defaultJobOptions: {
@@ -24,7 +39,9 @@ export class BullMqEventPublisher implements EventPublisher {
 
   async publish(events: readonly EventEnvelope[]): Promise<void> {
     if (events.length === 0) return;
-    await this.queue.addBulk(events.map((e) => ({ name: e.type, data: e, opts: { jobId: e.id } })));
+    await this.queue.addBulk(
+      events.map((e) => ({ name: e.type, data: e, opts: { jobId: e.id, attempts: this.attemptsFor(e.type) } })),
+    );
   }
 
   close(): Promise<void> {

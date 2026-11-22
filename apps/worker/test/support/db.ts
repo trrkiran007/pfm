@@ -6,10 +6,12 @@ const REPO_ROOT = resolve(__dirname, '../../../..');
 const MIGRATIONS_DIR = join(REPO_ROOT, 'infra', 'db', 'migrations');
 const ROLES_SQL = join(REPO_ROOT, 'infra', 'docker', 'postgres', 'init', '01-roles.sql');
 
-const PASSWORDS = { ps_app: 'ps_app_local', ps_migrator: 'ps_migrator_local' } as const;
+const PASSWORDS = { ps_app: 'ps_app_local', ps_migrator: 'ps_migrator_local', ps_system: 'ps_system_local' } as const;
 
 export interface WorkerDb {
   readonly appPool: Pool;
+  /** ps_system (BYPASSRLS, ADR-0004): only the grants the migrations give it. */
+  readonly systemPool: Pool;
   /** Superuser: bypasses RLS, used to seed rows and to read back what the worker stored. */
   readonly superPool: Pool;
   stop(): Promise<void>;
@@ -33,6 +35,7 @@ export async function startWorkerDb(): Promise<WorkerDb> {
   };
   return {
     appPool: open(url('ps_app')),
+    systemPool: open(url('ps_system')),
     superPool: open(container.getConnectionUri()),
     async stop() {
       await Promise.all(pools.map((p) => p.end().catch(() => undefined)));

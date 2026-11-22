@@ -4,6 +4,7 @@ import {
   BullMqEventPublisher,
   createLogger,
   createPool,
+  FakeNotificationPort,
   initTelemetry,
   loadEnv,
   LoggingAlertSink,
@@ -18,6 +19,9 @@ import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import { Worker } from 'bullmq';
 import { buildDispatcher } from './composition/build';
 import { assertOutboxCoverage } from './dispatcher';
+import { startWorkerScheduler } from './scheduler/composition';
+import { bookingsScheduledJobs } from './composition/bookings-jobs';
+import { notificationAttempts } from './bookings/notification-attempts';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
@@ -56,6 +60,7 @@ async function main(): Promise<void> {
   const appPool = createPool({
     connectionString: env.DATABASE_URL,
     max: env.DATABASE_POOL_MAX,
+    connectionTimeoutMs: env.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
     applicationName: 'propsquare-worker',
   });
   const dev = env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
@@ -64,17 +69,24 @@ async function main(): Promise<void> {
     if (dev) logger.warn({ devOnly: true, role: m.role, token: m.token }, 'DEV invitation token (not sent)');
     else logger.warn({ role: m.role }, 'Invitation delivery adapter not configured');
   });
+  const kek = auditKek(env.AUDIT_KEK, env.NODE_ENV);
+  // BKG-10 / BKG-04: a job slot must not be shorter than the tick that enqueues it, or a slot would be skipped.
+  if (Math.min(env.BOOKINGS_REMINDER_INTERVAL_MS, env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS, env.IDEMPOTENCY_PURGE_INTERVAL_MS) < env.SCHEDULER_TICK_MS)
+    throw new Error('BOOKINGS_*_INTERVAL_MS must not be shorter than SCHEDULER_TICK_MS');
   const dispatcher = buildDispatcher({
     pool: appPool,
-    kek: auditKek(env.AUDIT_KEK, env.NODE_ENV),
+    kek,
     ids: new UuidV7Generator(),
     clock: new SystemClock(),
     pepper: pepperOf(env.AUTH_OTP_PEPPER, env.NODE_ENV),
     invitationSender,
+    // OQ-12: the notification port is bound to the fake adapter until the I7 channels exist.
+    notifications: new FakeNotificationPort(),
   });
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
-  const publisher = new BullMqEventPublisher(connection);
+  // m4 / BR-COM-04: the bookings notifier's events are retried 3 times, then dead-lettered.
+  const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, { attemptsFor: notificationAttempts });
 
   const stopRelay = startOutboxRelay({
     systemPool,
@@ -101,6 +113,26 @@ async function main(): Promise<void> {
   );
   const alerts = new LoggingAlertSink(logger);
   const ids = new UuidV7Generator();
+  // ADR-0006 scheduled jobs: ticks on the system clock; the job ids make each slot run once across replicas.
+  const scheduler = startWorkerScheduler({
+    connection,
+    appPool,
+    systemPool,
+    clock: new SystemClock(),
+    ids,
+    alerts,
+    definitions: bookingsScheduledJobs({
+      kek,
+      reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
+      holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
+      batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+      idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
+      idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
+    }),
+    tickMs: env.SCHEDULER_TICK_MS,
+    onTickError: (error) =>
+      alerts.alert('scheduler_tick_failed', { error: error instanceof Error ? error.message : String(error) }),
+  });
   worker.on('failed', (job, err) => {
     logger.error(
       { jobId: job?.id, type: job?.name, attempts: job?.attemptsMade, error: err.message },
@@ -141,6 +173,7 @@ async function main(): Promise<void> {
     logger.info({ signal }, 'shutting down');
     clearInterval(partitionTimer);
     await stopRelay();
+    await scheduler.stop();
     await Promise.allSettled([worker.close(), publisher.close()]);
     await systemPool.end();
     await appPool.end();

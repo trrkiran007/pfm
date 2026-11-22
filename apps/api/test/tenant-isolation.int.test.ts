@@ -2,6 +2,7 @@ import { withRequestTransaction, type RequestDbContext } from '@propsquare/platf
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { buildWorld, createStaff, login, switchTo, type World } from './support/world';
+import { putAmenityWrite } from './support/amenity';
 
 let h: Harness;
 let w: World;
@@ -163,6 +164,49 @@ async function seedRegistryAndResidency(t: World['alpha']) {
   );
 }
 
+/**
+ * NFR-08 (I3): the bookings schema holds rows of BOTH tenants: amenities, hours, blackouts, prices, policy and settings
+ * through the API, and booking and reminder rows written with the owner connection (the booking core is slice 3).
+ */
+async function seedBookings(t: World['alpha']) {
+  const tok = t.admin.accessToken;
+  const amenity = await h.post(`/properties/${t.p1}/amenities`, tok, {
+    name: 'Isolation Court',
+    category: 'Sports court',
+    mode: 'exclusive',
+  });
+  if (amenity.status !== 201) throw new Error(`seed amenity: ${amenity.status} ${JSON.stringify(amenity.body)}`);
+  const id = amenity.body.id as string;
+  await h.post(`/properties/${t.p1}/amenities`, tok, { name: 'Isolation Pool', category: 'Pool', mode: 'shared', capacity: 10 });
+  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/schedule`, tok, { windows: [{ weekday: 1, opens: '06:00', closes: '09:00' }] });
+  await h.post(`/properties/${t.p1}/amenities/${id}/blackouts`, tok, {
+    startsAt: '2030-01-01T04:00:00Z',
+    endsAt: '2030-01-01T05:00:00Z',
+    reason: 'Isolation',
+  });
+  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/price-rules`, tok, { basis: 'per_slot', standard: '50000' });
+  await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/cancellation-policy`, tok, {
+    tiers: [
+      { hoursBefore: 24, refundPercent: 100 },
+      { hoursBefore: 0, refundPercent: 0 },
+    ],
+  });
+  await h.patch(`/properties/${t.p1}/booking-settings`, tok, { version: 0, graceMinutes: 20 });
+  const bookingId = h.ids.next();
+  await h.db.superPool.query(
+    `INSERT INTO bookings.booking (id, tenant_id, property_id, amenity_id, member_id, starts_at, ends_at, blocked_during,
+                                   head_count, exclusive, status, created_by_kind, version)
+     VALUES ($1, $2, $3, $4, $5, '2030-01-01T04:30:00Z', '2030-01-01T05:30:00Z',
+             tstzrange('2030-01-01T04:30:00Z', '2030-01-01T05:30:00Z', '[)'), 1, true, 'confirmed', 'staff', 1)`,
+    [bookingId, t.tenantId, t.p1, id, h.ids.next()],
+  );
+  await h.db.superPool.query(
+    `INSERT INTO bookings.booking_reminder (id, tenant_id, property_id, booking_id, offset_hours, due_at)
+     VALUES ($1, $2, $3, $4, 24, '2030-01-01T04:30:00Z')`,
+    [h.ids.next(), t.tenantId, t.p1, bookingId],
+  );
+}
+
 beforeAll(async () => {
   h = await startHarness();
   w = await buildWorld(h);
@@ -189,6 +233,7 @@ beforeAll(async () => {
       isPrimary: true,
     });
     await seedRegistryAndResidency(t);
+    await seedBookings(t);
   }
   // NFR-08: enumerate EVERY tenant table of tenancy, identity and audit from the catalogue (not a hand-kept list).
   const found = await h.db.superPool.query<{ table_schema: string; table_name: string; column_name: string }>(
@@ -196,7 +241,7 @@ beforeAll(async () => {
        FROM information_schema.columns c
        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
       WHERE t.table_type = 'BASE TABLE'
-        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency')
+        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings')
         AND c.column_name IN ('tenant_id', 'tenant_scope')
         AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = format('%I.%I', c.table_schema, c.table_name)::regclass)
       ORDER BY 1, 2`,
@@ -259,9 +304,17 @@ const POPULATED = [
   'residency.join_request',
   'residency.family_invitation',
   'residency.outbox_event',
+  'bookings.amenity',
+  'bookings.amenity_schedule',
+  'bookings.amenity_blackout',
+  'bookings.amenity_price_rule',
+  'bookings.cancellation_policy',
+  'bookings.booking',
+  'bookings.booking_reminder',
+  'bookings.property_setting',
 ];
 
-describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
+describe('@isolation NFR-08 the tenant tables are discovered from the catalogue', () => {
   it('NFR-08: the discovery finds the known tenant tables of tenancy, identity and audit (and any new one is tested automatically)', () => {
     const names = tables.map((t) => t.qualified);
     expect(names).toEqual(
@@ -308,7 +361,7 @@ describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
     const { rows } = await h.db.superPool.query<{ rel: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
       `SELECT format('%I.%I', n.nspname, c.relname) AS rel, c.relrowsecurity, c.relforcerowsecurity
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency')`,
+        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings')`,
     );
     const byName = new Map(rows.map((r) => [r.rel, r]));
     const missing: string[] = [];
@@ -320,7 +373,7 @@ describe('NFR-08 the tenant tables are discovered from the catalogue', () => {
   });
 });
 
-describe('NFR-08 ps_app with tenant A context sees ZERO rows of tenant B in every tenant table (and vice versa)', () => {
+describe('@isolation NFR-08 ps_app with tenant A context sees ZERO rows of tenant B in every tenant table (and vice versa)', () => {
   it('NFR-08: for every tenant table: no row of the other tenant is visible, in either direction', async () => {
     const leaks: string[] = [];
     for (const t of tables) {
@@ -468,7 +521,7 @@ describe('NFR-08 ps_app with tenant A context sees ZERO rows of tenant B in ever
   });
 });
 
-describe('NFR-08 property scope and own-grant policies', () => {
+describe('@isolation NFR-08 property scope and own-grant policies', () => {
   it('ADR-0004: with a property in context, tenancy.property and property_module expose only that property (RESTRICTIVE policy)', async () => {
     const ctx = { tenantId: w.alpha.tenantId, propertyId: w.alpha.p1 };
     const props = await asApp(ctx, async (q) => (await q('SELECT id FROM tenancy.property')).rows.map((r) => r.id));
@@ -561,7 +614,7 @@ describe('NFR-08 property scope and own-grant policies', () => {
   });
 });
 
-describe('NFR-08 application level: the same isolation through the API', () => {
+describe('@isolation NFR-08 application level: the same isolation through the API', () => {
   it('NFR-08: every list endpoint of Alpha excludes Beta data (properties, users, invitations, audit)', async () => {
     const betaIds = new Set([
       w.beta.tenantId,
@@ -590,7 +643,7 @@ describe('NFR-08 application level: the same isolation through the API', () => {
   });
 });
 
-describe('NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRICTIVE policy)', () => {
+describe('@isolation NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRICTIVE policy)', () => {
   const PROPERTY_SCOPED = [
     'property_registry.structure_level',
     'property_registry.structure_node',
@@ -607,12 +660,20 @@ describe('NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRICTIVE policy
     'residency.join_code',
     'residency.join_request',
     'residency.family_invitation',
+    'bookings.amenity',
+    'bookings.amenity_schedule',
+    'bookings.amenity_blackout',
+    'bookings.amenity_price_rule',
+    'bookings.cancellation_policy',
+    'bookings.booking',
+    'bookings.booking_reminder',
+    'bookings.property_setting',
   ];
 
   it('NFR-08: the property_scope policy exists and is RESTRICTIVE on every property-scoped registry and residency table', async () => {
     const { rows } = await h.db.superPool.query<{ rel: string; permissive: string }>(
       `SELECT format('%I.%I', schemaname, tablename) AS rel, permissive FROM pg_policies
-        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency')`,
+        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency', 'bookings')`,
     );
     const byTable = new Map(rows.map((r) => [r.rel, r.permissive]));
     for (const t of PROPERTY_SCOPED) expect(byTable.get(t), t).toBe('RESTRICTIVE');
@@ -657,5 +718,126 @@ describe('NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRICTIVE policy
         ),
       ),
     ).rejects.toMatchObject({ code: '42501' });
+  });
+});
+
+describe('@isolation NFR-08 I3 booking endpoints: other tenants and other properties get 404', () => {
+  // A syntactically valid booking body. The access check runs before any record is read, so these do not need fixtures.
+  const probe = (propertyId: string) => ({
+    amenityId: '0195f3a0-0000-7000-8000-000000000123',
+    startsAt: ['2030-01-07T03:30:00Z'],
+    headCount: 1,
+    acceptedTermsHash: 'a'.repeat(64),
+    memberId: '0195f3a0-0000-7000-8000-000000000456',
+    unitId: '0195f3a0-0000-7000-8000-000000000789',
+    propertyId,
+  });
+
+  it('NFR-08: beta staff cannot book, list or read in an alpha property (404 and no rows)', async () => {
+    const key = '0195f3a0-0000-7000-8000-0000000000aa';
+    const booked = await h.req('post', `/properties/${w.alpha.p1}/bookings`, {
+      token: w.beta.frontDesk.accessToken,
+      body: probe(w.alpha.p1),
+      headers: { 'Idempotency-Key': key },
+    });
+    expect(booked.status).toBe(404);
+    expect((await h.get(`/properties/${w.alpha.p1}/bookings`, w.beta.frontDesk.accessToken)).status).toBe(404);
+    expect((await h.get(`/properties/${w.alpha.p1}/bookings/0195f3a0-0000-7000-8000-0000000000bb`, w.beta.frontDesk.accessToken)).status).toBe(404);
+    expect((await h.get(`/properties/${w.alpha.p1}/amenities/0195f3a0-0000-7000-8000-0000000000cc/availability`, w.beta.frontDesk.accessToken, { from: '2030-01-07', to: '2030-01-07' })).status).toBe(404);
+  });
+
+  it('NFR-08: a manager of another property of the same tenant cannot book or list in Green Meadows (404)', async () => {
+    const booked = await h.req('post', `/properties/${w.alpha.p1}/bookings`, {
+      token: w.alpha.pm2.accessToken,
+      body: probe(w.alpha.p1),
+      headers: { 'Idempotency-Key': '0195f3a0-0000-7000-8000-0000000000dd' },
+    });
+    expect(booked.status).toBe(404);
+    expect((await h.get(`/properties/${w.alpha.p1}/bookings`, w.alpha.pm2.accessToken)).status).toBe(404);
+  });
+
+  it('NFR-08: a beta consumer cannot list alpha bookings through /me (404)', async () => {
+    expect((await h.get('/me/bookings', w.beta.consumer.accessToken, { propertyId: w.alpha.p1 })).status).toBe(404);
+  });
+});
+
+describe('@isolation NFR-08 I3 lifecycle endpoints: other tenants and other properties get 404 NOT_FOUND', () => {
+  // The record ids are syntactically valid and do not exist: the access check runs before any record is read.
+  const BOOKING = '0195f3a0-0000-7000-8000-0000000000bb';
+  const AMENITY = '0195f3a0-0000-7000-8000-000000000123';
+  const KEY = '0195f3a0-0000-7000-8000-0000000000ee';
+  const expectNotFound = (res: { status: number; body: unknown }) => {
+    expect(res.status).toBe(404);
+    expect((res.body as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+  };
+
+  it('NFR-08: beta staff cannot approve, reject, cancel, check in, complete, no-show or close in an alpha property (404)', async () => {
+    const token = w.beta.frontDesk.accessToken;
+    const base = `/properties/${w.alpha.p1}`;
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/approve`, { token, body: { version: 1 } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/reject`, { token, body: { version: 1, reason: 'x' } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/cancel`, { token, body: { version: 1, reason: 'x' }, headers: { 'Idempotency-Key': KEY } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/check-in`, { token, body: { version: 1 } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/complete`, { token, body: { version: 1 } }));
+    expectNotFound(await h.req('post', `${base}/bookings/${BOOKING}/no-show`, { token, body: { version: 1 } }));
+    expectNotFound(
+      await h.req('post', `${base}/amenities/${AMENITY}/closures`, {
+        token: w.beta.pm.accessToken,
+        body: { startsAt: '2030-01-07T03:30:00Z', endsAt: '2030-01-07T04:30:00Z', reason: 'x' },
+        headers: { 'Idempotency-Key': KEY },
+      }),
+    );
+  });
+
+  it('NFR-08: a manager of another property of the same tenant cannot cancel or close in Green Meadows (404)', async () => {
+    const token = w.alpha.pm2.accessToken;
+    expectNotFound(
+      await h.req('post', `/properties/${w.alpha.p1}/bookings/${BOOKING}/cancel`, { token, body: { version: 1, reason: 'x' }, headers: { 'Idempotency-Key': KEY } }),
+    );
+    expectNotFound(
+      await h.req('post', `/properties/${w.alpha.p1}/amenities/${AMENITY}/closures`, {
+        token,
+        body: { startsAt: '2030-01-07T03:30:00Z', endsAt: '2030-01-07T04:30:00Z', reason: 'x' },
+        headers: { 'Idempotency-Key': KEY },
+      }),
+    );
+  });
+
+  it('NFR-08: a beta consumer cannot cancel an alpha booking through the property route (404)', async () => {
+    expectNotFound(
+      await h.req('post', `/properties/${w.alpha.p1}/bookings/${BOOKING}/cancel`, {
+        token: w.beta.consumer.accessToken,
+        body: { version: 1, reason: 'x' },
+        headers: { 'Idempotency-Key': KEY },
+      }),
+    );
+  });
+});
+
+describe('@isolation NFR-08 I3 amenity photo endpoints: other tenants and other properties get 404', () => {
+  // Syntactically valid ids that do not exist: the access check runs before any record is read.
+  const AMENITY = '0195f3a0-0000-7000-8000-000000000123';
+  const PHOTO = '0195f3a0-0000-7000-8000-0000000000ff';
+  const expectNotFound = (res: { status: number; body: unknown }) => {
+    expect(res.status).toBe(404);
+    expect((res.body as { error: { code: string } }).error.code).toBe('NOT_FOUND');
+  };
+
+  it('NFR-08: beta staff cannot request, confirm, order or download alpha photos (404)', async () => {
+    const token = w.beta.pm.accessToken;
+    const base = `/properties/${w.alpha.p1}/amenities/${AMENITY}/photos`;
+    expectNotFound(await h.req('post', `${base}/upload-url`, { token, body: { contentType: 'image/png' } }));
+    expectNotFound(await h.req('post', `${base}/${PHOTO}/confirm`, { token, body: { version: 1, contentType: 'image/png' } }));
+    expectNotFound(await h.req('put', base, { token, body: { photos: [], version: 1 } }));
+    expectNotFound(await h.req('get', `${base}/${PHOTO}/download-url`, { token }));
+  });
+
+  it('NFR-08: a manager of another property of the same tenant cannot request an upload link in Green Meadows (404)', async () => {
+    expectNotFound(
+      await h.req('post', `/properties/${w.alpha.p1}/amenities/${AMENITY}/photos/upload-url`, {
+        token: w.alpha.pm2.accessToken,
+        body: { contentType: 'image/jpeg' },
+      }),
+    );
   });
 });

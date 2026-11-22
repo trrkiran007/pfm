@@ -1,0 +1,272 @@
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
+import type { RequestMeta } from '@propsquare/application-kernel';
+import {
+  BookingListQuery,
+  BookingParams,
+  BookingSettingsBody,
+  BookingSettingsParams,
+  CancelBody,
+  ClosureBody,
+  CreateBookingBody,
+  QuoteBody,
+  RejectBody,
+  VersionBody,
+} from '@propsquare/contracts';
+import { parseLocalDate, type Actor, type LocalDate } from '@propsquare/shared-kernel';
+import { ApiError } from '../http/api-error';
+import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
+import { CurrentActor, Meta } from '../http/decorators';
+import { parse, unwrap } from '../http/result';
+import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
+import { SERVICES, type AppServices } from '../composition/tokens';
+import { bookingPageOut, bookingView, quoteView } from './bookings-views';
+
+/** A property-local calendar date from the query, or a 400 naming the field (API-08). */
+const localDate = (value: string | undefined, field: string): LocalDate | undefined => {
+  if (value === undefined) return undefined;
+  try {
+    return parseLocalDate(value);
+  } catch {
+    throw new ApiError(400, 'VALIDATION_FAILED', 'Validation failed', [{ field, message: 'must be a real calendar date' }]);
+  }
+};
+
+/** BKG-02 quotes, BKG-03/06 creation, BKG-09 reads and BKG-10/11 booking settings. Module `booking` (ORG-04), checked in the use case. */
+@Controller({ path: 'properties', version: '1' })
+export class BookingsController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Post(':propertyId/bookings/quote')
+  @HttpCode(200)
+  async quote(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(QuoteBody, body);
+    const view = unwrap(
+      await this.s.slots.quote(
+        actor,
+        id,
+        { amenityId: b.amenityId, startsAt: b.startsAt.map((s) => new Date(s)), headCount: b.headCount },
+        meta,
+      ),
+    );
+    return quoteView(view);
+  }
+
+  /** BKG-03 / BKG-06: book. Idempotency-Key required (ADR-0007); a repeat with the same key returns the first booking. */
+  @Post(':propertyId/bookings')
+  @Idempotent()
+  async create(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const b = parse(CreateBookingBody, body);
+    const r = unwrap(
+      await this.s.bookings.create(
+        actor,
+        id,
+        {
+          amenityId: b.amenityId,
+          startsAt: b.startsAt.map((s) => new Date(s)),
+          headCount: b.headCount,
+          unitId: b.unitId ?? null,
+          memberId: b.memberId ?? null,
+          acceptedTermsHash: b.acceptedTermsHash ?? null,
+          idempotency: { key: idem.key, requestHash: idem.requestHash },
+        },
+        meta,
+      ),
+    );
+    return bookingView(r.body);
+  }
+
+  /** BKG-09: staff calendar and daily list (filters: amenity, member, status, date range); consumers see their own. */
+  @Get(':propertyId/bookings')
+  async list(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Query() q: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const query = parse(BookingListQuery, q);
+    const page = unwrap(
+      await this.s.bookings.list(
+        actor,
+        id,
+        {
+          limit: query.limit,
+          cursor: query.cursor,
+          amenityId: query.amenityId,
+          memberId: query.memberId,
+          statuses: query.status ? [query.status] : undefined,
+          from: localDate(query.from, 'from'),
+          to: localDate(query.to, 'to'),
+        },
+        meta,
+      ),
+    );
+    return bookingPageOut(page);
+  }
+
+  @Get(':propertyId/bookings/:bookingId')
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(BookingParams, { propertyId: id, bookingId });
+    return bookingView(unwrap(await this.s.bookings.get(actor, p.propertyId, p.bookingId, meta)));
+  }
+
+  /** BKG-07: approve a pending booking (booking:update, OQ-38). */
+  @Post(':propertyId/bookings/:bookingId/approve')
+  @HttpCode(200)
+  async approve(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(VersionBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.approve(actor, id, bookingId, b.version, meta)));
+  }
+
+  /** BKG-07: reject a pending booking with a reason (booking:update, OQ-38). */
+  @Post(':propertyId/bookings/:bookingId/reject')
+  @HttpCode(200)
+  async reject(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(RejectBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.reject(actor, id, bookingId, { version: b.version, reason: b.reason }, meta)));
+  }
+
+  /** BKG-08 / BR-BKG-05: cancel (consumer own, or staff). Idempotent (ADR-0007); records the refund. */
+  @Post(':propertyId/bookings/:bookingId/cancel')
+  @HttpCode(200)
+  @Idempotent()
+  async cancel(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const b = parse(CancelBody, body);
+    const r = unwrap(
+      await this.s.lifecycle.cancel(
+        actor,
+        id,
+        bookingId,
+        { version: b.version, reason: b.reason ?? null, idempotency: { key: idem.key, requestHash: idem.requestHash } },
+        meta,
+      ),
+    );
+    return bookingView(r.body);
+  }
+
+  /** BKG-11: check-in (booking:update; flag bkg.attendance). */
+  @Post(':propertyId/bookings/:bookingId/check-in')
+  @HttpCode(200)
+  async checkIn(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(VersionBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.checkIn(actor, id, bookingId, b.version, meta)));
+  }
+
+  /** BKG-11: complete a checked-in booking (booking:update; flag bkg.attendance). */
+  @Post(':propertyId/bookings/:bookingId/complete')
+  @HttpCode(200)
+  async complete(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(VersionBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.complete(actor, id, bookingId, b.version, meta)));
+  }
+
+  /** BKG-11: mark a no-show after the grace period (booking:update; flag bkg.attendance). */
+  @Post(':propertyId/bookings/:bookingId/no-show')
+  @HttpCode(200)
+  async noShow(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(VersionBody, body);
+    return bookingView(unwrap(await this.s.lifecycle.noShow(actor, id, bookingId, b.version, meta)));
+  }
+
+  /** AMN-09: close an amenity for a period (amenity:update). Idempotent (ADR-0007). */
+  @Post(':propertyId/amenities/:amenityId/closures')
+  @Idempotent()
+  async close(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('amenityId', ParseUuidV7Pipe) amenityId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const b = parse(ClosureBody, body);
+    const r = unwrap(
+      await this.s.lifecycle.close(
+        actor,
+        id,
+        amenityId,
+        {
+          startsAt: new Date(b.startsAt),
+          endsAt: new Date(b.endsAt),
+          reason: b.reason,
+          idempotency: { key: idem.key, requestHash: idem.requestHash },
+        },
+        meta,
+      ),
+    );
+    return r.body;
+  }
+
+  @Get(':propertyId/booking-settings')
+  async settings(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Meta() meta: RequestMeta,
+  ) {
+    parse(BookingSettingsParams, { propertyId: id });
+    return unwrap(await this.s.catalogue.getBookingSettings(actor, id, meta));
+  }
+
+  @Patch(':propertyId/booking-settings')
+  async updateSettings(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const { version, ...patch } = parse(BookingSettingsBody, body);
+    return unwrap(await this.s.catalogue.updateBookingSettings(actor, id, patch, version, meta));
+  }
+}

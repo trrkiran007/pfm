@@ -1,0 +1,465 @@
+import {
+  abortable,
+  appError,
+  AppErrorCodes,
+  auditBy,
+  idempotentWrite,
+  must,
+  type IdempotentResponse,
+  type Page,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
+import {
+  BookingErrorCodes,
+  checkAcceptedTerms,
+  checkBookingLimits,
+  computeAvailability,
+  createBooking,
+  decideSlotAvailability,
+  defaultPriceTable,
+  DEFAULT_BOOKING_SETTINGS,
+  DEFAULT_CANCELLATION_TIERS,
+  quoteBooking,
+  selectSlots,
+  slotGrid,
+  zonedInstant,
+  type Amenity,
+  type Booking,
+  type BookingState,
+  type OccupancyType,
+} from '@propsquare/domain-bookings';
+import {
+  addDays,
+  domainError,
+  err,
+  isUuid,
+  localDateInZone,
+  ok,
+  type Actor,
+  type DomainError,
+  type LocalDate,
+} from '@propsquare/shared-kernel';
+import { auditDenialAfter, enterBooking, notFoundAudited, type BookingEntered, type Deny } from './access';
+import { BookingEvents, bookingPayload } from './events';
+import { recordHoldExpiry } from './hold-expiry';
+import { toBookingDto, type BookingDto } from './dto';
+import type { BookingListFilter, BookingsDeps, BookingsTx, R } from './ports';
+
+const HOUR_MS = 3_600_000;
+const WEEK_MS = 7 * 24 * HOUR_MS;
+
+/** Who books, resolved before the transaction (AMN-05, BKG-06). */
+interface Booker {
+  readonly memberId: string;
+  readonly occupancy: { readonly type: OccupancyType; readonly isPrimary: boolean } | null;
+}
+
+export interface CreateBookingInput {
+  readonly amenityId: string;
+  /** Consecutive slot starts (BKG-01). Validated against the grid. */
+  readonly startsAt: readonly Date[];
+  readonly headCount: number;
+  /** Required in a property with units (BR-BKG-04); the member must hold an active occupancy of it. */
+  readonly unitId: string | null;
+  /** Staff only: the member the booking is made for (BKG-06). Consumers book for their own member. */
+  readonly memberId: string | null;
+  /** BKG-02: the terms hash the consumer saw in the quote. */
+  readonly acceptedTermsHash: string | null;
+  /** ADR-0007: the Idempotency-Key and the request hash computed by presentation. */
+  readonly idempotency: { readonly key: string; readonly requestHash: string };
+}
+
+export interface BookingListQuery {
+  readonly amenityId?: string | undefined;
+  readonly memberId?: string | undefined;
+  readonly statuses?: readonly BookingState[] | undefined;
+  /** Property-local date range, both inclusive (the calendar and daily list of BKG-09). */
+  readonly from?: LocalDate | undefined;
+  readonly to?: LocalDate | undefined;
+  readonly limit: number;
+  readonly cursor?: string | undefined;
+}
+
+export interface MyBookingsQuery {
+  readonly propertyId?: string | undefined;
+  readonly when: 'upcoming' | 'past';
+  readonly limit: number;
+  readonly cursor?: string | undefined;
+}
+
+/**
+ * BKG-03..09 booking core for slice 3: creation (insert transaction of ADR-0007 and I3 plan), reads and lists.
+ * Lifecycle actions (approve, reject, cancel, attendance) arrive in slice 4.
+ */
+export class BookingService {
+  constructor(private readonly d: BookingsDeps) {}
+
+  /**
+   * BKG-03 / BKG-05 / BKG-06: create a booking. Runs in one transaction under the idempotency ledger (a replay
+   * returns the first response and changes nothing). Order (I3 plan, ADR-0007): claim the key, lock the amenity,
+   * expire lapsed holds, take the unit and member advisory locks in ascending order, then check eligibility,
+   * terms, availability and limits, and insert with audit, outbox and reminders.
+   */
+  async create(actor: Actor, propertyId: string, input: CreateBookingInput, meta: RequestMeta): R<IdempotentResponse<BookingDto>> {
+    const e = await enterBooking(this.d, actor, propertyId, 'booking:create', meta, { type: 'booking' });
+    if (!e.ok) return e;
+    const scope = e.value;
+
+    // A repeated key answers with the first response before any other check (ADR-0007).
+    const stored = await this.d.uow.storedIdempotency({ tenantId: scope.tenantId, propertyId }, actor.userId, input.idempotency.key);
+    if (stored && stored.statusCode !== null) {
+      if (stored.requestHash !== input.idempotency.requestHash) {
+        return err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+      }
+      return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
+    }
+    if (!input.acceptedTermsHash) {
+      return err(domainError(BookingErrorCodes.TERMS_NOT_ACCEPTED, 'The booking terms must be accepted first'));
+    }
+    if (scope.hasUnits && input.unitId === null) return err(validation('unitId', 'required in a property with units'));
+    if (input.unitId !== null && !isUuid(input.unitId)) return err(validation('unitId', 'must be a UUID or null'));
+
+    // Cross-context reads run before the booking transaction opens, so no pool connection is waited on while the
+    // amenity lock is held (residency answers in its own transaction, ADR-0005).
+    const booker = await this.resolveBooker(actor, scope, propertyId, input, meta);
+    if (!booker.ok) return booker;
+
+    return auditDenialAfter(this.d, actor, 'booking:create', scope, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
+          ok(
+            await idempotentWrite(
+              tx.idempotency,
+              {
+                key: input.idempotency.key,
+                tenantId: scope.tenantId,
+                actorId: actor.userId,
+                requestHash: input.idempotency.requestHash,
+                now: this.d.clock.now(),
+              },
+              async () => {
+                const booking = must(await this.book(tx, actor, propertyId, scope, input, booker.value, meta, deny));
+                return { status: 201, body: toBookingDto(booking) };
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /** BKG-09 / BR-ACC-01: one booking. A consumer sees only the bookings of its own member (others: 404). */
+  async get(actor: Actor, propertyId: string, bookingId: string, meta: RequestMeta): R<BookingDto> {
+    return this.readOne(actor, propertyId, bookingId, meta, false);
+  }
+
+  /** BKG-09: bookings of a property. Consumers see their own only; staff may narrow by amenity, member, status and dates. */
+  async list(actor: Actor, propertyId: string, q: BookingListQuery, meta: RequestMeta): R<Page<BookingDto>> {
+    const e = await enterBooking(this.d, actor, propertyId, 'booking:read', meta, { type: 'booking' });
+    if (!e.ok) return e;
+    const zone = e.value.timezone;
+    if (q.from && q.to && q.to < q.from) return err(validation('to', 'must not be before from'));
+    const ownMember = e.value.own ? await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }) : null;
+    if (e.value.own && ownMember === null) return ok({ items: [], nextCursor: null });
+    const filter: BookingListFilter = {
+      amenityId: q.amenityId,
+      memberId: e.value.own ? ownMember ?? undefined : q.memberId,
+      statuses: q.statuses,
+      startsFrom: q.from ? zonedInstant(q.from, 0, zone) : undefined,
+      startsBefore: q.to ? zonedInstant(addDays(q.to, 1), 0, zone) : undefined,
+      order: 'asc',
+    };
+    return this.readPage(e.value, propertyId, actor, filter, q.limit, q.cursor);
+  }
+
+  /** BKG-09: the signed-in consumer's upcoming or past bookings in one property (`/me/bookings`). */
+  async listMine(actor: Actor, q: MyBookingsQuery, meta: RequestMeta): R<Page<BookingDto>> {
+    const propertyId = q.propertyId ?? actor.activePropertyId;
+    if (!propertyId) return err(validation('propertyId', 'choose a property, or sign in to one'));
+    const e = await enterBooking(this.d, actor, propertyId, 'booking:read', meta, { type: 'booking' });
+    if (!e.ok) return e;
+    const memberId = await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId });
+    if (memberId === null) return ok({ items: [], nextCursor: null });
+    const now = this.d.clock.now();
+    const filter: BookingListFilter =
+      q.when === 'upcoming'
+        ? { memberId, endsAfter: now, order: 'asc' }
+        : { memberId, endsOnOrBefore: now, order: 'desc' };
+    return this.readPage(e.value, propertyId, actor, filter, q.limit, q.cursor);
+  }
+
+  /** BKG-09: one of the signed-in consumer's bookings in a property; anything else is 404. */
+  async getMine(actor: Actor, propertyId: string, bookingId: string, meta: RequestMeta): R<BookingDto> {
+    return this.readOne(actor, propertyId, bookingId, meta, true);
+  }
+
+  // ---------------- internals ----------------
+
+  /**
+   * Who books and whether the member may (AMN-05, MEM-09): a consumer books for its own member, staff name the member
+   * (BKG-06). Runs before the transaction; the occupancy type is checked against the amenity inside it.
+   */
+  private async resolveBooker(
+    actor: Actor,
+    scope: BookingEntered,
+    propertyId: string,
+    input: CreateBookingInput,
+    meta: RequestMeta,
+  ): R<Booker> {
+    const tenantId = scope.tenantId;
+    let memberId: string;
+    if (scope.own) {
+      const own = await this.d.members.memberIdForUser({ tenantId, propertyId, userId: actor.userId });
+      if (own === null) return err(domainError('NOT_ELIGIBLE', 'Only residents of this property can book its amenities'));
+      if (input.memberId !== null && input.memberId !== own) {
+        return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'member', id: input.memberId }, meta);
+      }
+      memberId = own;
+    } else {
+      if (input.memberId === null || !isUuid(input.memberId)) return err(validation('memberId', 'staff bookings name the member'));
+      memberId = input.memberId;
+    }
+    if (input.startsAt.length === 0) return err(validation('startsAt', 'select at least one slot'));
+    const days = [...new Set(input.startsAt.map((s) => localDateInZone(s, scope.timezone)))];
+    const eligibility = await this.d.members.bookingEligibility({
+      tenantId,
+      propertyId,
+      memberId,
+      unitId: input.unitId,
+      onDate: days[0]!,
+    });
+    if (!eligibility) return notFoundAudited(this.d, actor, 'booking:create', scope, propertyId, { type: 'member', id: memberId }, meta);
+    if (eligibility.memberStatus !== 'active') return err(domainError('NOT_ELIGIBLE', 'Only active members can book amenities'));
+    return ok({ memberId, occupancy: eligibility.occupancy });
+  }
+
+  /** The booking transaction body (runs inside the idempotent write). Failures are returned, then aborted by the caller. */
+  private async book(
+    tx: BookingsTx,
+    actor: Actor,
+    propertyId: string,
+    scope: BookingEntered,
+    input: CreateBookingInput,
+    booker: Booker,
+    meta: RequestMeta,
+    deny: Deny,
+  ): R<Booking> {
+    const tenantId = scope.tenantId;
+    const zone = scope.timezone;
+    const now = this.d.clock.now();
+    const amenityId = input.amenityId;
+    const memberId = booker.memberId;
+
+    // 1. Lock the amenity row: serialises shared-capacity checks and the expiry below for this amenity (ADR-0007).
+    const amenity = await tx.amenities.get(amenityId, { forUpdate: true });
+    if (!amenity || (scope.own && amenity.status === 'hidden')) {
+      return deny({ type: 'amenity', id: amenityId });
+    }
+
+    // 2. Expire lapsed holds for this amenity (BKG-04), so they do not block the insert below.
+    // m5: each expired hold is audited and announced in this transaction, as the sweep does.
+    for (const expired of await tx.bookings.expireStaleHolds(amenityId, now)) {
+      await recordHoldExpiry(tx, this.d.ids, expired);
+    }
+
+    // 3. Advisory locks for the member and the unit, ascending, so concurrent bookings of one member or unit serialise
+    //    their limit checks (BR-BKG-04). The key order is fixed to avoid deadlocks.
+    await tx.bookings.lock(
+      [`${tenantId}:member:${memberId}`, ...(input.unitId ? [`${tenantId}:unit:${input.unitId}`] : [])].sort(),
+    );
+
+    // 4. The occupancy type must be one the amenity admits (AMN-05).
+    if (input.unitId !== null) {
+      if (!booker.occupancy) return err(domainError('NOT_ELIGIBLE', 'The member has no active occupancy of this unit'));
+      if (!amenity.eligibility.occupancyTypes.includes(booker.occupancy.type)) {
+        return err(domainError('NOT_ELIGIBLE', 'This amenity is not open to the occupancy type of the unit'));
+      }
+    }
+    const days = [...new Set(input.startsAt.map((s) => localDateInZone(s, zone)))];
+
+    // 6. Availability and quote, recomputed on the server (API-04).
+    if (amenity.status !== 'active') {
+      return err(domainError('SLOT_UNAVAILABLE', 'The selected slot is not available', [
+        { reason: amenity.status === 'under_maintenance' ? 'maintenance' : 'not_bookable' },
+      ]));
+    }
+    const ctx = await this.loadTerms(tx, amenity);
+    const grid = slotGrid(days, ctx.windows, amenity.slotMinutes, amenity.bufferMinutes, zone);
+    const picked = selectSlots(grid, input.startsAt);
+    if (!picked.ok) return picked;
+    const slots = picked.value;
+    const first = slots[0]!;
+    const last = slots[slots.length - 1]!;
+    const bookings = await tx.bookings.overlapping(amenityId, first.startsAt, last.blockedUntil);
+    const views = computeAvailability({
+      slots,
+      now,
+      zone,
+      mode: amenity.mode,
+      capacity: amenity.capacity,
+      status: amenity.status,
+      limits: amenity.limits,
+      blackouts: ctx.blackouts,
+      bookings,
+    });
+    const quoted = quoteBooking({
+      amenity: { id: amenity.id, mode: amenity.mode, capacity: amenity.capacity, slotMinutes: amenity.slotMinutes, rulesText: amenity.rulesText },
+      prices: ctx.prices,
+      policy: ctx.policy,
+      slots,
+      headCount: input.headCount,
+      zone,
+    });
+    if (!quoted.ok) return quoted;
+    // Slot decisions first: a slot outside the window or taken is reported as such, whatever the terms say.
+    const decided = decideSlotAvailability(views, { mode: amenity.mode, headCount: input.headCount });
+    if (!decided.ok) return decided;
+    const termsHash = this.d.digest.sha256Hex(quoted.value.canonicalTerms);
+    const terms = checkAcceptedTerms(input.acceptedTermsHash, termsHash);
+    if (!terms.ok) return terms;
+
+    // 7. Limits (BR-BKG-04, AMN-06): per unit, per member and weekly hours, counted under the locks above.
+    const usage = await tx.bookings.limitUsage({
+      unitId: input.unitId,
+      memberId,
+      now,
+      zone,
+      window: { from: new Date(first.startsAt.getTime() - WEEK_MS), to: new Date(last.endsAt.getTime() + WEEK_MS) },
+    });
+    const limits = checkBookingLimits({
+      limits: amenity.limits,
+      zone,
+      unitId: input.unitId,
+      requested: slots.map((s) => ({ startsAt: s.startsAt, endsAt: s.endsAt })),
+      usage,
+    });
+    if (!limits.ok) return limits;
+
+    // 8. The booking (BKG-03, BR-BKG-08 snapshot). A charged quote is refused here until I6 (OQ-40).
+    const created = createBooking({
+      id: this.d.ids.next(),
+      tenantId,
+      propertyId,
+      amenityId,
+      unitId: input.unitId,
+      memberId,
+      startsAt: first.startsAt,
+      endsAt: last.endsAt,
+      blockedUntil: last.blockedUntil,
+      headCount: input.headCount,
+      exclusive: amenity.mode === 'exclusive',
+      approvalMode: amenity.approvalMode,
+      feeMinor: quoted.value.feeMinor,
+      taxMinor: quoted.value.taxMinor,
+      depositMinor: quoted.value.depositMinor,
+      currency: quoted.value.currency,
+      termsHash,
+      canonicalTerms: quoted.value.canonicalTerms,
+      amenitySnapshot: {
+        mode: amenity.mode,
+        slotMinutes: amenity.slotMinutes,
+        bufferMinutes: amenity.bufferMinutes,
+        approvalMode: amenity.approvalMode,
+      },
+      cancellationTiers: ctx.policy,
+      createdByKind: scope.own ? 'consumer' : 'staff',
+    });
+    if (!created.ok) return created;
+    const booking = created.value;
+
+    // 9. Insert (BR-BKG-01: the exclusion constraint decides a race that got past the locks), reminders when confirmed
+    //    (BKG-10), audit and outbox, all in this transaction (ADR-0006, ADR-0007).
+    await tx.bookings.insert(booking);
+    if (booking.status === 'confirmed') {
+      const settings = (await tx.settings.get()) ?? DEFAULT_BOOKING_SETTINGS;
+      const reminders = settings.reminderOffsetsHours
+        .map((offsetHours) => ({ offsetHours, dueAt: new Date(booking.startsAt.getTime() - offsetHours * HOUR_MS) }))
+        .filter((r) => r.dueAt.getTime() > now.getTime());
+      if (reminders.length > 0) await tx.bookings.addReminders(booking.id, reminders);
+    }
+    await tx.audit.record({
+      ...auditBy(actor, meta),
+      action: 'bookings.booking.created',
+      entityType: 'booking',
+      entityId: booking.id,
+      tenantId,
+      propertyId,
+      after: bookingAudit(booking),
+    });
+    await tx.outbox.append({
+      type: BookingEvents.created,
+      tenantId,
+      propertyId,
+      aggregateId: booking.id,
+      payload: bookingPayload(booking),
+    });
+    await tx.outbox.append({
+      type: booking.status === 'confirmed' ? BookingEvents.confirmed : BookingEvents.pendingApproval,
+      tenantId,
+      propertyId,
+      aggregateId: booking.id,
+      payload: bookingPayload(booking),
+    });
+    return ok(booking);
+  }
+
+  /** The prices, policy, windows and blackouts a quote reads, with the BRD defaults where none are stored. */
+  private async loadTerms(tx: BookingsTx, amenity: Amenity) {
+    return {
+      windows: await tx.schedules.list(amenity.id),
+      blackouts: await tx.blackouts.list(amenity.id),
+      prices: (await tx.prices.get(amenity.id)) ?? defaultPriceTable(),
+      policy: (await tx.policies.get(amenity.id)) ?? [...DEFAULT_CANCELLATION_TIERS],
+    };
+  }
+
+  private async readOne(actor: Actor, propertyId: string, bookingId: string, meta: RequestMeta, mineOnly: boolean): R<BookingDto> {
+    const e = await enterBooking(this.d, actor, propertyId, 'booking:read', meta, { type: 'booking', id: bookingId });
+    if (!e.ok) return e;
+    const own = e.value.own || mineOnly;
+    const memberId = own ? await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }) : null;
+    const scope = { ...e.value, own };
+    const found = await this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const b = await tx.bookings.get(bookingId);
+      if (!b || (own && (memberId === null || b.memberId !== memberId))) return null;
+      return b;
+    });
+    if (!found) return notFoundAudited(this.d, actor, 'booking:read', scope, propertyId, { type: 'booking', id: bookingId }, meta);
+    return ok(toBookingDto(found));
+  }
+
+  private async readPage(
+    e: BookingEntered,
+    propertyId: string,
+    actor: Actor,
+    filter: BookingListFilter,
+    limit: number,
+    cursor: string | undefined,
+  ): R<Page<BookingDto>> {
+    const page = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, (tx) =>
+      tx.bookings.list(filter, { limit, ...(cursor ? { cursor } : {}) }),
+    );
+    return ok({ items: page.items.map(toBookingDto), nextCursor: page.nextCursor });
+  }
+}
+
+export const validation = (field: string, message: string): DomainError =>
+  domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
+
+export const bookingAudit = (b: Booking) => ({
+  amenityId: b.amenityId,
+  unitId: b.unitId,
+  memberId: b.memberId,
+  startsAt: b.startsAt.toISOString(),
+  endsAt: b.endsAt.toISOString(),
+  headCount: b.headCount,
+  status: b.status,
+  feeMinor: b.feeMinor.toString(),
+  taxMinor: b.taxMinor.toString(),
+  depositMinor: b.depositMinor.toString(),
+  termsHash: b.termsHash,
+  createdByKind: b.createdByKind,
+});
+
+/** Event payload: identifiers and facts only; no names, contacts or free text (CLAUDE.md section 10). */
+

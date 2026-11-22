@@ -53,6 +53,9 @@ importers:
       '@propsquare/application-audit':
         specifier: workspace:*
         version: link:../../packages/application/audit
+      '@propsquare/application-bookings':
+        specifier: workspace:*
+        version: link:../../packages/application/bookings
       '@propsquare/application-identity':
         specifier: workspace:*
         version: link:../../packages/application/identity
@@ -71,6 +74,9 @@ importers:
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@propsquare/domain-bookings':
+        specifier: workspace:*
+        version: link:../../packages/domain/bookings
       '@propsquare/domain-identity':
         specifier: workspace:*
         version: link:../../packages/domain/identity
@@ -86,6 +92,9 @@ importers:
       '@propsquare/infrastructure-audit':
         specifier: workspace:*
         version: link:../../packages/infrastructure/audit
+      '@propsquare/infrastructure-bookings':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/bookings
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity
@@ -163,6 +172,9 @@ importers:
         specifier: ^19.1.0
         version: 19.3.1(react@19.3.1)
     devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../packages/config
       '@tailwindcss/postcss':
         specifier: ^4.1.0
         version: 4.3.5
@@ -178,12 +190,21 @@ importers:
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
+      vitest:
+        specifier: ^3.2.7
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
 
   apps/worker:
     dependencies:
+      '@propsquare/application-bookings':
+        specifier: workspace:*
+        version: link:../../packages/application/bookings
       '@propsquare/application-identity':
         specifier: workspace:*
         version: link:../../packages/application/identity
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../packages/application/kernel
       '@propsquare/application-residency':
         specifier: workspace:*
         version: link:../../packages/application/residency
@@ -196,6 +217,9 @@ importers:
       '@propsquare/infrastructure-audit':
         specifier: workspace:*
         version: link:../../packages/infrastructure/audit
+      '@propsquare/infrastructure-bookings':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/bookings
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity
@@ -221,6 +245,9 @@ importers:
       '@testcontainers/postgresql':
         specifier: ^11.14.0
         version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      '@testcontainers/redis':
+        specifier: ^11.14.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       tsx:
         specifier: ^4.20.0
         version: 4.23.15
@@ -236,6 +263,28 @@ importers:
       '@propsquare/application-kernel':
         specifier: workspace:*
         version: link:../kernel
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
+  packages/application/bookings:
+    dependencies:
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../kernel
+      '@propsquare/domain-bookings':
+        specifier: workspace:*
+        version: link:../../domain/bookings
       '@propsquare/shared-kernel':
         specifier: workspace:*
         version: link:../../domain/shared-kernel
@@ -391,6 +440,25 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/domain/bookings:
+    dependencies:
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../shared-kernel
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@vitest/coverage-v8':
+        specifier: ^3.2.0
+        version: 3.2.7(supports-color@10.2.2)(vitest@3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1))
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/domain/identity:
     dependencies:
       '@propsquare/shared-kernel':
@@ -519,6 +587,52 @@ importers:
         specifier: ^3.2.0
         version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
 
+  packages/infrastructure/bookings:
+    dependencies:
+      '@propsquare/application-bookings':
+        specifier: workspace:*
+        version: link:../../application/bookings
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../application/kernel
+      '@propsquare/domain-bookings':
+        specifier: workspace:*
+        version: link:../../domain/bookings
+      '@propsquare/infrastructure-audit':
+        specifier: workspace:*
+        version: link:../audit
+      '@propsquare/platform':
+        specifier: workspace:*
+        version: link:../platform
+      '@propsquare/shared-kernel':
+        specifier: workspace:*
+        version: link:../../domain/shared-kernel
+      drizzle-orm:
+        specifier: ^0.44.0
+        version: 0.44.7(@opentelemetry/api@1.9.1)(@types/pg@8.23.1)(pg@8.23.1)
+      pg:
+        specifier: ^8.16.0
+        version: 8.23.1
+    devDependencies:
+      '@propsquare/config':
+        specifier: workspace:*
+        version: link:../../config
+      '@testcontainers/postgresql':
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      '@types/pg':
+        specifier: ^8.15.0
+        version: 8.23.1
+      testcontainers:
+        specifier: ^11.0.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.0
+        version: 3.2.7(@types/node@24.19.2)(jiti@2.7.0)(lightningcss@1.33.0)(supports-color@10.2.2)(tsx@4.23.15)(yaml@2.9.1)
+
   packages/infrastructure/identity:
     dependencies:
       '@node-rs/argon2':
@@ -582,6 +696,9 @@ importers:
       '@opentelemetry/sdk-node':
         specifier: ^0.202.0
         version: 0.202.0(@opentelemetry/api@1.9.1)(supports-color@10.2.2)
+      '@propsquare/application-kernel':
+        specifier: workspace:*
+        version: link:../../application/kernel
       '@propsquare/contracts':
         specifier: workspace:*
         version: link:../../contracts

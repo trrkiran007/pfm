@@ -484,7 +484,7 @@ describe('ORG-06 plan limits', () => {
     expect(code(await h.post('/properties', growth.token, newProperty('G11')))).toBe('PLAN_LIMIT_REACHED');
   });
 
-  it('ORG-06: concurrent property creates never exceed the limit (6 parallel on a limit of 2 -> exactly 2)', async () => {
+  it('@concurrency ORG-06: concurrent property creates never exceed the limit (6 parallel on a limit of 2 -> exactly 2)', async () => {
     const t = await tenantOn('STARTER', 'Race Starter Estates');
     const results = await Promise.all(
       Array.from({ length: 6 }, (_v, i) => h.post('/properties', t.token, newProperty(`Race ${i}`, 'CLUBHOUSE_GYM'))),
@@ -553,7 +553,7 @@ describe('ORG-06 plan limits', () => {
       .expect(201);
   });
 
-  it('ORG-06: concurrent staff invitations never exceed the limit (14 parallel with 9 free slots -> exactly 9)', async () => {
+  it('@concurrency ORG-06: concurrent staff invitations never exceed the limit (14 parallel with 9 free slots -> exactly 9)', async () => {
     const t = await tenantOn('STARTER', 'Race Staff Estates');
     const p1 = await createProperty(h, t.token, 'Race Staff Court');
     const results = await Promise.all(
