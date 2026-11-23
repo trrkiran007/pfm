@@ -43,6 +43,10 @@ export const InvoicePostedPayloadSchema = z.object({
   roundOffMinor: SignedPaise,
   totalMinor: Paise,
   state: z.literal('posted'),
+  // M3 (additive on v1): the source of the invoice, and the credit the posting applied and the amount still due.
+  source: z.enum(['ad_hoc', 'opening']).optional(),
+  creditAppliedMinor: Paise.optional(),
+  amountDueMinor: Paise.optional(),
 });
 export type InvoicePostedPayload = z.infer<typeof InvoicePostedPayloadSchema>;
 
@@ -55,6 +59,22 @@ export const InvoiceCancelledPayloadSchema = z.object({
 });
 export type InvoiceCancelledPayload = z.infer<typeof InvoiceCancelledPayloadSchema>;
 
+/**
+ * invoice.settlement-changed.v1 (M3, OQ-62, ADR-0011 addendum B): an invoice's settlement moved without being cancelled or
+ * posted. I4 emits it for a credit reversal; I5 reuses it for payments. Ids, paise and the new state only.
+ */
+export const InvoiceSettlementChangedPayloadSchema = z.object({
+  invoiceId: UuidSchema,
+  accountId: UuidSchema,
+  state: z.enum(['posted', 'partially_paid', 'paid']),
+  cause: z.literal('credit_reversal'),
+  amountPaidMinor: Paise,
+  amountDueMinor: Paise,
+});
+export type InvoiceSettlementChangedPayload = z.infer<typeof InvoiceSettlementChangedPayloadSchema>;
+
+export const INVOICE_SETTLEMENT_CHANGED_V1 = 'receivables.invoice.settlement-changed.v1';
+
 export const INVOICE_POSTED_V1 = 'receivables.invoice.posted.v1';
 export const INVOICE_CANCELLED_V1 = 'receivables.invoice.cancelled.v1';
 
@@ -63,4 +83,5 @@ export const RECEIVABLES_EVENT_SCHEMAS = {
   [COLLECTING_ENTITY_CHANGED_V1]: CollectingEntityChangedPayloadSchema,
   [INVOICE_POSTED_V1]: InvoicePostedPayloadSchema,
   [INVOICE_CANCELLED_V1]: InvoiceCancelledPayloadSchema,
+  [INVOICE_SETTLEMENT_CHANGED_V1]: InvoiceSettlementChangedPayloadSchema,
 } as const;

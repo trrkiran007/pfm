@@ -419,6 +419,9 @@ export async function postInvoices(
       roundOffMinor: p.totals.roundOffMinor.toString(),
       totalMinor: total.toString(),
       state: 'posted',
+      source: p.opening ? 'opening' : 'ad_hoc',
+      creditAppliedMinor: p.allocated.toString(),
+      amountDueMinor: (total - p.allocated).toString(),
     };
     await tx.outbox.append({
       type: INVOICE_POSTED,

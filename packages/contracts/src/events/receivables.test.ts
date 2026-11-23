@@ -4,6 +4,7 @@ import {
   CollectingEntityChangedPayloadSchema,
   InvoiceCancelledPayloadSchema,
   InvoicePostedPayloadSchema,
+  InvoiceSettlementChangedPayloadSchema,
   RECEIVABLES_EVENT_SCHEMAS,
 } from './receivables';
 
@@ -12,10 +13,12 @@ const ID = '0195f3a0-0000-7000-8000-000000000001';
 describe('RWA-01 receivables event payloads (ADR-0006, CLAUDE.md section 9)', () => {
   it('RWA-01: collecting-entity.changed.v1 carries ids and dates only, and its type follows the envelope rule', () => {
     expect(EVENT_TYPE_RE.test('receivables.collecting-entity.changed.v1')).toBe(true);
+    // M3 (I4 slice 3 fix): the settlement event is registered too, so the list gains one name.
     expect(Object.keys(RECEIVABLES_EVENT_SCHEMAS).sort()).toEqual([
       'receivables.collecting-entity.changed.v1',
       'receivables.invoice.cancelled.v1',
       'receivables.invoice.posted.v1',
+      'receivables.invoice.settlement-changed.v1',
     ]);
   });
 
@@ -108,5 +111,39 @@ describe('R4 invoice event payloads (BIL-07, BIL-09, BR-MNY-01, CLAUDE.md sectio
     const stripped = InvoiceCancelledPayloadSchema.parse({ ...cancelled, cancelReason: 'Synthetic reason' });
     expect(stripped).not.toHaveProperty('cancelReason');
     expect(InvoiceCancelledPayloadSchema.safeParse({ ...cancelled, state: 'posted' }).success).toBe(false);
+  });
+
+  // I4 slice 3 fix (M3, CLAUDE.md sections 5 and 9): additive fields on v1, and the settlement event that I5 will reuse.
+  it('M3: invoice.posted.v1 gains optional source, creditAppliedMinor and amountDueMinor (digit strings of paise); the state stays posted', () => {
+    const extended = { ...posted, source: 'ad_hoc', creditAppliedMinor: '30000', amountDueMinor: '87960' };
+    expect(InvoicePostedPayloadSchema.parse(extended)).toEqual(extended);
+    expect(InvoicePostedPayloadSchema.parse(posted)).toEqual(posted);
+    expect(InvoicePostedPayloadSchema.safeParse({ ...posted, source: 'recurring' }).success).toBe(false);
+    expect(InvoicePostedPayloadSchema.safeParse({ ...posted, creditAppliedMinor: 30000 }).success).toBe(false);
+    expect(InvoicePostedPayloadSchema.safeParse({ ...posted, state: 'partially_paid' }).success).toBe(false);
+  });
+
+  it('M3: invoice.settlement-changed.v1 is registered, carries ids, paise and the new state and its cause, and nothing else', () => {
+    expect(EVENT_TYPE_RE.test('receivables.invoice.settlement-changed.v1')).toBe(true);
+    expect(RECEIVABLES_EVENT_SCHEMAS['receivables.invoice.settlement-changed.v1']).toBe(
+      InvoiceSettlementChangedPayloadSchema,
+    );
+    const ev = {
+      invoiceId: ID,
+      accountId: ID,
+      state: 'posted',
+      cause: 'credit_reversal',
+      amountPaidMinor: '0',
+      amountDueMinor: '117960',
+    };
+    expect(InvoiceSettlementChangedPayloadSchema.parse(ev)).toEqual(ev);
+    expect(InvoiceSettlementChangedPayloadSchema.safeParse({ ...ev, cause: 'payment' }).success).toBe(false);
+    expect(InvoiceSettlementChangedPayloadSchema.safeParse({ ...ev, state: 'cancelled' }).success).toBe(false);
+    expect(InvoiceSettlementChangedPayloadSchema.safeParse({ ...ev, amountPaidMinor: 0 }).success).toBe(false);
+    // Unknown keys are stripped, never carried: a number handed in is not on the parsed event.
+    expect(InvoiceSettlementChangedPayloadSchema.parse({ ...ev, invoiceNumber: 'OPN/2627/000001' })).not.toHaveProperty(
+      'invoiceNumber',
+    );
+    expect(Object.keys(InvoiceSettlementChangedPayloadSchema.shape).filter((k) => FORBIDDEN_FIELD.test(k))).toEqual([]);
   });
 });

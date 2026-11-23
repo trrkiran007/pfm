@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { RECEIVABLES_EVENT_SCHEMAS } from '@propsquare/contracts';
 import { startHarness, type Harness } from './support/harness';
 import { BANK, LINE, cancelInvoice, makeProperty, newKey, postInvoice, sql } from './support/receivables-s2';
 import {
@@ -418,5 +419,51 @@ describe('B1 / OQ-74 / OQ-62 ADR-0015: an opening advance lot is reversed once, 
       expect(row(r, 1)).toMatchObject({ status: 'rejected', field: 'date', code: 'CREDIT_DATE_IN_FUTURE' });
     }
     expect(row(commit, 2)).toMatchObject({ status: 'loaded' });
+  });
+});
+
+describe('M3 / CLAUDE.md sections 5 and 9: every outbox row a credit reversal or a posting writes parses against its registered schema', () => {
+  it('M3: the posted row carries source, creditAppliedMinor and amountDueMinor, and the reversal writes a settlement-changed row; both parse', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Events', [{ code: 'E-1', status: 'vacant' }]);
+    const unit = P.units['E-1']!;
+    const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '30000', D]]));
+    expect(lot.status, JSON.stringify(lot.body)).toBe(201);
+    const posted = await postInvoice(h, a.admin.accessToken, P.id, {
+      target: { unitId: unit },
+      lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 20_000 }],
+    });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    const [app] = await sql<{ id: string }>(
+      h,
+      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1 AND reverses_id IS NULL`,
+      [posted.body.id],
+    );
+    expect((await reverseCredit(h, a.admin.accessToken, P.id, app!.id, { reason: 'Event check' })).status).toBe(200);
+    const rows = await sql<{ type: string; payload: Record<string, unknown> }>(
+      h,
+      `SELECT type, payload FROM receivables.outbox_event WHERE property_id = $1 AND aggregate_id = $2 ORDER BY occurred_at`,
+      [P.id, posted.body.id],
+    );
+    const byType = Object.fromEntries(rows.map((r) => [r.type, r.payload]));
+    const postedPayload = RECEIVABLES_EVENT_SCHEMAS['receivables.invoice.posted.v1']!.parse(
+      byType['receivables.invoice.posted.v1'],
+    );
+    expect(postedPayload).toMatchObject({
+      source: 'ad_hoc',
+      creditAppliedMinor: '20000',
+      amountDueMinor: '0',
+      state: 'posted',
+    });
+    const settlement = RECEIVABLES_EVENT_SCHEMAS['receivables.invoice.settlement-changed.v1']!.parse(
+      byType['receivables.invoice.settlement-changed.v1'],
+    );
+    expect(settlement).toEqual({
+      invoiceId: posted.body.id,
+      accountId: expect.any(String),
+      state: 'posted',
+      cause: 'credit_reversal',
+      amountPaidMinor: '0',
+      amountDueMinor: '20000',
+    });
   });
 });

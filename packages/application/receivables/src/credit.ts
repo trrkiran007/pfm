@@ -18,6 +18,7 @@ import {
 } from '@propsquare/domain-receivables';
 import { domainError, err, localDateInZone, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
+import { INVOICE_SETTLEMENT_CHANGED, type InvoiceSettlementChangedPayload } from './events';
 import { toMinor, type CreditApplicationDto } from './dto';
 import { enterPostingGate, type PostingContext } from './posting';
 import type { CreditApplicationRow, R, ReceivablesDeps, ReceivablesTx } from './ports';
@@ -123,6 +124,21 @@ export async function reverseCredit(
     invoice.version,
   );
   if (!saved) abort(domainError('VERSION_CONFLICT', 'The record was changed by someone else; reload and retry'));
+  // M3 / ADR-0006: the settlement change leaves in the same transaction; ids, paise and the new state only.
+  await tx.outbox.append({
+    type: INVOICE_SETTLEMENT_CHANGED,
+    tenantId: ctx.tenantId,
+    propertyId: ctx.propertyId,
+    aggregateId: invoice.id,
+    payload: {
+      invoiceId: invoice.id,
+      accountId: account.id,
+      state: status as InvoiceSettlementChangedPayload['state'],
+      cause: 'credit_reversal',
+      amountPaidMinor: allocated.toString(),
+      amountDueMinor: (invoice.totalMinor - allocated).toString(),
+    } satisfies InvoiceSettlementChangedPayload,
+  });
   await tx.audit.record({
     action: 'receivables.credit.reversed',
     entityType: 'credit_application',
