@@ -68,7 +68,7 @@ async function accountOf(property: string, unitId: string) {
     id: string;
     balance_minor: bigint;
     advance_balance_minor: bigint;
-    ledger_seq: string;
+    ledger_seq: bigint;
     version: number;
   }>(
     `SELECT id, balance_minor, advance_balance_minor, ledger_seq, version FROM receivables.billable_account
@@ -80,7 +80,7 @@ async function accountOf(property: string, unitId: string) {
 
 async function ledgerOf(accountId: string) {
   const { rows } = await db.superPool.query<{
-    seq: string;
+    seq: bigint;
     business_date: string;
     entry_type: string;
     balance_delta: bigint;
@@ -165,7 +165,7 @@ describe('BIL-08 an ad-hoc invoice is posted in one transaction with its ledger 
     const ledger = await ledgerOf(account!.id);
     expect(ledger).toHaveLength(1);
     expect(ledger[0]).toMatchObject({
-      seq: '1',
+      seq: 1n,
       business_date: '2026-11-23',
       entry_type: 'invoice_posted',
       balance_delta: 118_000n,
@@ -678,6 +678,26 @@ describe('ADR-0007 idempotency of the invoice writes', () => {
   });
 });
 
+describe('BR-MNY-04 / ADR-0015 one account under concurrency', () => {
+  it('BR-MNY-04 @concurrency: 20 parallel postings to one account keep the ledger sequence and the cached balance consistent', async () => {
+    const w = makeWorld(db, IST_DAY);
+    const property = await readyProperty(w);
+    const unit = addUnit(w, property);
+    const results = await Promise.all(Array.from({ length: 20 }, () => post(w, property, unit)));
+    expect(results.every((r) => r.ok)).toBe(true);
+    const account = await accountOf(property, unit);
+    const ledger = await ledgerOf(account!.id);
+    expect(ledger.map((e) => Number(e.seq))).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(account!.ledger_seq).toBe(20n);
+    expect(account!.balance_minor).toBe(20n * 118_000n);
+    expect(ledger.at(-1)?.balance_after).toBe(20n * 118_000n);
+    const recomputed = value(
+      recomputeLedger(ledger.map((e) => ({ balanceDelta: e.balance_delta, advanceDelta: e.advance_delta }))),
+    );
+    expect(recomputed.balance).toBe(account!.balance_minor);
+  });
+});
+
 describe('BR-MNY-05 / ADR-0015 numbering under concurrency', () => {
   it('BR-MNY-05 @concurrency: 50 parallel postings on one series give 1 to 50, no gap and no duplicate', async () => {
     const w = makeWorld(db, IST_DAY);
@@ -699,6 +719,8 @@ describe('BR-MNY-05 / ADR-0015 numbering under concurrency', () => {
       clock: { now: () => new Date(`${IST_DAY}+05:30`) },
     });
     let calls = 0;
+    // Armed only once the property exists: the entity's own creation writes an outbox event too.
+    let armed = false;
     const flaky: ReceivablesUnitOfWork = {
       storedIdempotency: (scope, actor, k) => inner.storedIdempotency(scope, actor, k),
       run: (scope, fn) =>
@@ -707,9 +729,9 @@ describe('BR-MNY-05 / ADR-0015 numbering under concurrency', () => {
             ...tx,
             outbox: {
               append: async (event) => {
-                calls += 1;
+                if (armed) calls += 1;
                 // Every other posting fails after its number was taken, so its transaction rolls back.
-                if (calls % 2 === 1) throw new Error('injected failure after numbering');
+                if (armed && calls % 2 === 1) throw new Error('injected failure after numbering');
                 await tx.outbox.append(event);
               },
             },
@@ -718,6 +740,7 @@ describe('BR-MNY-05 / ADR-0015 numbering under concurrency', () => {
     };
     const w = makeWorld(db, IST_DAY, { uow: flaky });
     const property = await readyProperty(w);
+    armed = true;
     const units = Array.from({ length: 50 }, () => addUnit(w, property));
     const outcomes = await Promise.allSettled(units.map((u) => post(w, property, u)));
     const committed = outcomes.filter((o) => o.status === 'fulfilled' && o.value.ok).length;
