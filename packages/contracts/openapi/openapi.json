@@ -7441,7 +7441,9 @@
           "source": {
             "type": "string",
             "enum": [
-              "ad_hoc"
+              "ad_hoc",
+              "recurring",
+              "opening"
             ]
           },
           "issueDate": {
@@ -28675,7 +28677,9 @@
             "schema": {
               "type": "string",
               "enum": [
-                "ad_hoc"
+                "ad_hoc",
+                "recurring",
+                "opening"
               ]
             },
             "required": false,

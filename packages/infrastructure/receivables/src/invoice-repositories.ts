@@ -192,7 +192,7 @@ interface InvoiceDbRow {
   collecting_entity_id: string;
   entity_legal_name: string;
   entity_tax_registration: string | null;
-  source: 'ad_hoc' | 'opening';
+  source: 'ad_hoc' | 'opening' | 'recurring';
   status: InvoiceState;
   issue_date: string | null;
   due_date: string | null;

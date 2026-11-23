@@ -92,7 +92,7 @@ export const InvoiceView = z
     number: z.string().nullable().openapi({ example: 'INV/2627/000001', description: 'Display only (ADR-0008).' }),
     financialYear: z.number().int().nullable().openapi({ example: 2026 }),
     status: z.enum(['draft', 'posted', 'partially_paid', 'paid', 'cancelled']),
-    source: z.enum(['ad_hoc']),
+    source: z.enum(['ad_hoc', 'recurring', 'opening']),
     issueDate: LocalDateSchema,
     dueDate: LocalDateSchema,
     isOverdue: z.boolean().openapi({ description: 'BR-BIL-06: computed on read in the property day, never stored.' }),
@@ -143,7 +143,7 @@ export const InvoiceListQuery = z.object({
     .enum(['true', 'false'])
     .transform((v) => v === 'true')
     .optional(),
-  source: z.enum(['ad_hoc']).optional(),
+  source: z.enum(['ad_hoc', 'recurring', 'opening']).optional(),
   issuedFrom: LocalDateSchema.optional(),
   issuedTo: LocalDateSchema.optional(),
   dueFrom: LocalDateSchema.optional(),

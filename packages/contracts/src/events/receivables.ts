@@ -44,7 +44,7 @@ export const InvoicePostedPayloadSchema = z.object({
   totalMinor: Paise,
   state: z.literal('posted'),
   // M3 (additive on v1): the source of the invoice, and the credit the posting applied and the amount still due.
-  source: z.enum(['ad_hoc', 'opening']).optional(),
+  source: z.enum(['ad_hoc', 'recurring', 'opening']).optional(),
   creditAppliedMinor: Paise.optional(),
   amountDueMinor: Paise.optional(),
 });

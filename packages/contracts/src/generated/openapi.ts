@@ -5329,7 +5329,7 @@ export interface components {
       /** @enum {string} */
       status: 'draft' | 'posted' | 'partially_paid' | 'paid' | 'cancelled';
       /** @enum {string} */
-      source: 'ad_hoc';
+      source: 'ad_hoc' | 'recurring' | 'opening';
       /**
        * Format: date
        * @example 2026-11-23
@@ -19879,7 +19879,7 @@ export interface operations {
         status?: 'draft' | 'posted' | 'partially_paid' | 'paid' | 'cancelled';
         number?: string;
         isOverdue?: 'true' | 'false';
-        source?: 'ad_hoc';
+        source?: 'ad_hoc' | 'recurring' | 'opening';
         issuedFrom?: string;
         issuedTo?: string;
         dueFrom?: string;

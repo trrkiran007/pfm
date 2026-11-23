@@ -408,7 +408,7 @@ export interface InvoiceFilter {
   /** BR-BIL-06: the overdue test, computed on the property's day `today` (never stored). */
   readonly isOverdue?: boolean;
   readonly today?: string;
-  readonly source?: 'ad_hoc';
+  readonly source?: InvoiceSource;
   readonly issuedFrom?: string;
   readonly issuedTo?: string;
   readonly dueFrom?: string;
