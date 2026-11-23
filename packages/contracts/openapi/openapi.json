@@ -28649,7 +28649,7 @@
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, CONFLICT, ENTITY_CHANGE_PENDING, IDEMPOTENCY_IN_PROGRESS.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28677,7 +28677,7 @@
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED.",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, NO_COLLECTING_ENTITY, IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28963,6 +28963,18 @@
             },
             "required": false,
             "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": false,
+            "description": "Required when dryRun=false (a commit creates money): a commit without it is 400 IDEMPOTENCY_KEY_REQUIRED. A dry run needs none and ignores it.",
+            "name": "idempotency-key",
             "in": "header"
           }
         ],

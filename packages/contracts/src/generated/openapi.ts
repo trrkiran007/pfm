@@ -20041,7 +20041,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, CONFLICT, ENTITY_CHANGE_PENDING, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -20069,7 +20069,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, NO_COLLECTING_ENTITY, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -20272,6 +20272,8 @@ export interface operations {
       };
       header?: {
         'x-client-version'?: string;
+        /** @description Required when dryRun=false (a commit creates money): a commit without it is 400 IDEMPOTENCY_KEY_REQUIRED. A dry run needs none and ignores it. */
+        'idempotency-key'?: string;
       };
       path: {
         propertyId: string;

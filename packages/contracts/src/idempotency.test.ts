@@ -41,6 +41,8 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
     // repeated request must not post or cancel twice. These are the two slice-2 additions, appended in route order.
     // I4 slice 3 (ADR-0007, OQ-62): reversing a credit application moves money back to a lot, so a repeated request must
     // not reverse twice. The opening import is not marked: its dry run needs no key, and a commit checks the key itself.
+    // I4 slice 3 fix (M2, OQ-74, OQ-62): reversing an opening advance lot moves money back to the account, so it is marked too
+    // (the list gains the lot reversal, appended in route order; nothing else in this list changed).
     expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual([
       'POST /properties/{propertyId}/bookings',
       'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
@@ -50,6 +52,7 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/invoices',
       'POST /properties/{propertyId}/invoices/{invoiceId}/cancel',
       'POST /properties/{propertyId}/credit-applications/{applicationId}/reverse',
+      'POST /properties/{propertyId}/advance-lots/{lotId}/reverse',
     ]);
   });
 });

@@ -40,8 +40,10 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['INVALID_STATE', 'VERSION_CONFLICT', 'CONFLICT'],
-    422: ['PROPERTY_ARCHIVED'],
+    // B2 / ADR-0015: a pending entity change refuses the reversal before any row is written (ENTITY_CHANGE_PENDING).
+    409: ['INVALID_STATE', 'VERSION_CONFLICT', 'CONFLICT', 'ENTITY_CHANGE_PENDING'],
+    // B2 / ADR-0015: no collecting entity in force on the posting day refuses the reversal (NO_COLLECTING_ENTITY).
+    422: ['PROPERTY_ARCHIVED', 'NO_COLLECTING_ENTITY'],
   },
   reverseOpeningLot: {
     400: ['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED'],

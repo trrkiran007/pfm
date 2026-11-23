@@ -52,6 +52,11 @@ export interface RouteDef {
    */
   readonly idempotent?: boolean;
   /**
+   * M2: an Idempotency-Key that is optional on the route and required only in some modes (the opening import: required
+   * when dryRun=false). The header is declared optional with this description; it is never required later (additive).
+   */
+  readonly idempotencyKeyOptional?: string;
+  /**
    * C1: the stable business codes this operation can answer, per status. Idempotent writes also answer the
    * Idempotency-Key codes (see `codesOf`).
    */
@@ -2031,6 +2036,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'importOpeningBalances',
     codes: RCD.codes.importOpeningBalances,
     examples: RCD.examples.importOpeningBalances,
+    idempotencyKeyOptional:
+      'Required when dryRun=false (a commit creates money): a commit without it is 400 IDEMPOTENCY_KEY_REQUIRED. A dry run needs none and ignores it.',
     summary: 'Import opening dues and advances from CSV (dry run or commit)',
     description:
       'BIL-11 / OQ-02 / OQ-74. The body is text/csv (up to 2 MB) with the header kind,unitId,memberId,amountMinor,date. `dryRun=true` validates every row and writes only the import record. A commit needs an Idempotency-Key and loads the valid rows: a due becomes an opening invoice on the opening series with its original due date and no tax; an advance becomes a credit lot. Each bad row is reported with its row number, field and a stable code: INVALID_KIND, ONE_PARTY, INVALID_VALUE, AMOUNT_OUT_OF_RANGE, INVALID_DATE, UNIT_NOT_FOUND, UNIT_NOT_BILLABLE (a parking space), MEMBER_NOT_BILLABLE, OPENING_SET_ACTIVE (an account already has an opening set).',
@@ -2138,7 +2145,9 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
     ]);
     const idempotencyHeader: z.ZodRawShape = r.idempotent
       ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema }
-      : {};
+      : r.idempotencyKeyOptional
+        ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema.optional().describe(r.idempotencyKeyOptional) }
+        : {};
     const responses: Record<string, unknown> = {
       [r.status ?? 200]:
         r.operationId === 'exportAuditLog' || r.responseType === 'text/csv'
