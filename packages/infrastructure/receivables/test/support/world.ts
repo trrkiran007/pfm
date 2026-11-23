@@ -89,6 +89,8 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(RECEIVABLES_KEY),
     flags: { isEnabled: async () => true },
+    // N1: the number lookups are limited in production; the test world never limits them.
+    numberLookups: { hit: async () => ({ allowed: true }) },
     parties: new StubParties(),
     ...overrides,
   };

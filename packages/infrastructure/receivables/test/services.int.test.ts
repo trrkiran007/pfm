@@ -69,6 +69,7 @@ function world(property: string = ids.next(), tenant: string = ids.next()): Worl
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(KEK),
     flags: { isEnabled: async () => true },
+    numberLookups: { hit: async () => ({ allowed: true }) },
     // I4 slice 2: no billing party is read by these I4 slice 1 scenarios.
     parties: { units: async () => [], primaryOccupants: async () => [], members: async () => [] },
   };
