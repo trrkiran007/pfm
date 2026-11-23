@@ -918,3 +918,45 @@ async function untilLockWait(table: string): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
 }
+
+describe('M1 / ADR-0015 addendum B: every bill-to is sealed before the first number is taken', () => {
+  it('M1 @concurrency: two multi-draft postings that each create a new member key, racing, finish every round with no deadlock', async () => {
+    for (let round = 0; round < 15; round++) {
+      const w = makeWorld(db, IST_DAY);
+      const property = await readyProperty(w);
+      const [a, b, c, d] = [addUnit(w, property), addUnit(w, property), addUnit(w, property), addUnit(w, property)];
+      const ctx: PostingContext = {
+        tenantId: w.tenant,
+        propertyId: property,
+        timezone: 'Asia/Kolkata',
+        actor: w.admin,
+        meta: w.meta,
+        ids,
+        clock: { now: () => new Date(`${IST_DAY}+05:30`) },
+      };
+      const [memberX, memberY, memberZ] = [ids.next(), ids.next(), ids.next()];
+      const draft = (unitId: string, memberId: string, name: string) => ({
+        party: { kind: 'unit' as const, id: unitId },
+        lines: [{ description: 'Maintenance', hsnSac: null, taxRateBp: 0n, amountMinor: 100n }],
+        billTo: { memberId, name },
+      });
+      // Each posting names one member the other does not hold yet, so each needs a key insert under the series lock
+      // when the seal runs after the first number (the order the M1 defect had).
+      const first = [draft(a!, memberX, 'Synthetic X'), draft(b!, memberY, 'Synthetic Y')];
+      const second = [draft(c!, memberY, 'Synthetic Y'), draft(d!, memberZ, 'Synthetic Z')];
+      const runs = [first, second].map((drafts) =>
+        w.deps.uow.run({ tenantId: w.tenant, propertyId: property, userId: w.admin.userId }, (tx) =>
+          postInvoices(tx, ctx, drafts),
+        ),
+      );
+      const settled = await Promise.allSettled(runs);
+      expect(
+        settled.map((s) => (s.status === 'rejected' ? String(s.reason) : 'ok')),
+        `round ${round}`,
+      ).toEqual(['ok', 'ok']);
+      const posted = await invoicesOf(property);
+      expect(posted, `round ${round}`).toHaveLength(4);
+      expect(posted.map((r) => r.sequence_no).sort((x, y) => (x ?? 0) - (y ?? 0)), `round ${round}`).toEqual([1, 2, 3, 4]);
+    }
+  }, 120_000);
+});
