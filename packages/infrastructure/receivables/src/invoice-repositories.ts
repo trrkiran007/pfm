@@ -242,32 +242,27 @@ export class PgInvoiceRepository implements InvoiceRepository {
     private readonly actorId: string | null,
   ) {}
 
+  /**
+   * BIL-07 / BR-MNY-03 / ADR-0015 (M3): the invoice is written as a draft, its lines follow in one statement (the database
+   * accepts a line only under a draft), and the same transaction promotes it to posted with its number. A cancelled or
+   * posted invoice never takes a line again.
+   */
   async insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void> {
     await this.client.query(
       `INSERT INTO receivables.invoice (
-         id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
-         collecting_entity_id, entity_legal_name, entity_tax_registration, source, fee_plan_id, period_start, period_end,
-         status, issue_date, due_date, subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor,
-         previous_balance_minor, bill_to_member_id, bill_to_sealed, cancelled_at, cancel_reason,
-         created_at, created_by, updated_by, version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL, NULL, NULL, $13, $14, $15, $16, $17, $18, $19,
-               $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
+         id, tenant_id, property_id, account_id, status, collecting_entity_id, entity_legal_name,
+         entity_tax_registration, source, subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor,
+         previous_balance_minor, bill_to_member_id, bill_to_sealed, created_at, created_by, updated_by, version)
+       VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18, $19)`,
       [
         row.id,
         this.tenantId,
         this.propertyId,
         row.accountId,
-        row.numberSeriesId,
-        row.sequenceNo,
-        row.number,
-        row.financialYear,
         row.collectingEntityId,
         row.entityLegalName,
         row.entityTaxRegistration,
         row.source,
-        row.status,
-        row.issueDate,
-        row.dueDate,
         m(row.subtotalMinor),
         m(row.taxMinor),
         m(row.roundOffMinor),
@@ -276,21 +271,15 @@ export class PgInvoiceRepository implements InvoiceRepository {
         m(row.previousBalanceMinor),
         row.billToMemberId,
         row.billToSealed ? Buffer.from(row.billToSealed, 'base64') : null,
-        row.cancelledAt,
-        row.cancelReason,
         row.createdAt,
-        this.actorId,
         this.actorId,
         row.version,
       ],
     );
-    for (const line of lines)
-      await this.client.query(
-        `INSERT INTO receivables.invoice_line (
-           id, tenant_id, property_id, invoice_id, position, kind, description, hsn_sac, tax_rate_bp, amount_minor,
-           tax_minor, cgst_minor, sgst_minor, created_by, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
-        [
+    if (lines.length > 0) {
+      const values: unknown[] = [];
+      const tuples = lines.map((line, i) => {
+        values.push(
           line.id,
           this.tenantId,
           this.propertyId,
@@ -305,8 +294,39 @@ export class PgInvoiceRepository implements InvoiceRepository {
           m(line.cgstMinor),
           m(line.sgstMinor),
           this.actorId,
-        ],
+        );
+        const base = i * 14;
+        const ph = Array.from({ length: 14 }, (_, k) => `$${base + k + 1}`);
+        return `(${ph.join(', ')}, ${ph[13]})`;
+      });
+      await this.client.query(
+        `INSERT INTO receivables.invoice_line (
+           id, tenant_id, property_id, invoice_id, position, kind, description, hsn_sac, tax_rate_bp, amount_minor,
+           tax_minor, cgst_minor, sgst_minor, created_by, updated_by)
+         VALUES ${tuples.join(', ')}`,
+        values,
       );
+    }
+    const { rowCount } = await this.client.query(
+      `UPDATE receivables.invoice
+          SET status = $4, number_series_id = $5, sequence_no = $6, number = $7, financial_year = $8,
+              issue_date = $9, due_date = $10, updated_at = now(), updated_by = $11
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND status = 'draft'`,
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.status,
+        row.numberSeriesId,
+        row.sequenceNo,
+        row.number,
+        row.financialYear,
+        row.issueDate,
+        row.dueDate,
+        this.actorId,
+      ],
+    );
+    if (rowCount !== 1) throw new Error('the draft invoice could not be posted');
   }
 
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<InvoiceRow | null> {

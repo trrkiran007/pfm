@@ -65,9 +65,13 @@ CREATE TABLE receivables.invoice (
     (status = 'cancelled') = (cancelled_at IS NOT NULL)
     AND (cancelled_at IS NULL) = (cancel_reason IS NULL)),
   CONSTRAINT invoice_bill_to_pair CHECK ((bill_to_member_id IS NULL) = (bill_to_sealed IS NULL)),
+  -- BIL-10 / BR-BIL-08: a cancellation is refused while anything was paid; a cancelled invoice keeps nothing paid.
+  CONSTRAINT invoice_cancelled_unpaid CHECK (status <> 'cancelled' OR amount_paid_minor = 0),
   CONSTRAINT invoice_recurring_has_period CHECK (
     source <> 'recurring' OR (period_start IS NOT NULL AND period_end IS NOT NULL AND period_end >= period_start)),
   UNIQUE (tenant_id, property_id, id),
+  -- M4: a credit application names its invoice with the same property and the same account.
+  UNIQUE (tenant_id, property_id, account_id, id),
   -- BR-MNY-05: a sequence is used once per series; the series row lock makes it gapless.
   UNIQUE (number_series_id, sequence_no),
   CONSTRAINT invoice_account_same_property
@@ -78,7 +82,6 @@ CREATE TABLE receivables.invoice (
     FOREIGN KEY (tenant_id, property_id, number_series_id) REFERENCES receivables.number_series (tenant_id, property_id, id)
 );
 CREATE INDEX invoice_account_idx ON receivables.invoice (account_id, status);
-CREATE INDEX invoice_property_idx ON receivables.invoice (tenant_id, property_id, id);
 
 -- BR-BIL-01 / OQ-03: one non-cancelled recurring invoice per account, plan and period; a cancelled one may be regenerated.
 CREATE UNIQUE INDEX invoice_recurring_once ON receivables.invoice (account_id, fee_plan_id, period_start, period_end)
@@ -93,8 +96,14 @@ ALTER TABLE receivables.invoice ADD CONSTRAINT invoice_recurring_no_overlap
 CREATE FUNCTION receivables.invoice_guard() RETURNS trigger
   LANGUAGE plpgsql AS $$
 BEGIN
-  IF OLD.status = 'cancelled' AND NEW.status IS DISTINCT FROM 'cancelled' THEN
+  -- BIL-09: a cancelled invoice is terminal and every one of its columns is fixed (its reason and its date included).
+  IF OLD.status = 'cancelled' AND NEW IS DISTINCT FROM OLD THEN
     RAISE EXCEPTION 'receivables.invoice: cancelled is terminal (ADR-0011); a cancelled invoice is immutable'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  -- A posted invoice never becomes a draft again.
+  IF NEW.status = 'draft' AND OLD.status <> 'draft' THEN
+    RAISE EXCEPTION 'receivables.invoice: a posted invoice cannot return to draft (BR-MNY-05)'
       USING ERRCODE = 'check_violation';
   END IF;
   IF OLD.number IS NOT NULL AND (
@@ -175,9 +184,32 @@ CREATE TRIGGER invoice_line_append_only BEFORE UPDATE OR DELETE ON receivables.i
 CREATE TRIGGER invoice_line_no_truncate BEFORE TRUNCATE ON receivables.invoice_line
   FOR EACH STATEMENT EXECUTE FUNCTION receivables.forbid_mutation();
 
--- Not added here: a same-property key on credit_application.invoice_id. Two slice-1 tests (constraints.int.test.ts,
--- schema-conformance.int.test.ts) insert applications for invoice ids that are not invoices, and they must stay as written.
--- The key is reported as an open conflict in the I4 slice 2 report.
+-- BR-MNY-03 / ADR-0015 (M3): the lines of an invoice are written while the invoice is still a draft, by the posting
+-- transaction, before the same transaction promotes it to posted. Any other insert is refused by this trigger, so a
+-- line cannot be added to a posted or cancelled invoice by any role. The draft is the parent row the trigger reads.
+CREATE FUNCTION receivables.invoice_line_parent_draft() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+DECLARE
+  parent_status text;
+BEGIN
+  SELECT status INTO parent_status FROM receivables.invoice
+   WHERE tenant_id = NEW.tenant_id AND property_id = NEW.property_id AND id = NEW.invoice_id;
+  IF parent_status IS DISTINCT FROM 'draft' THEN
+    RAISE EXCEPTION 'receivables.invoice_line: lines are fixed with their invoice; a line is written only while the invoice is a draft (BR-MNY-03)'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+CREATE TRIGGER invoice_line_parent_draft BEFORE INSERT ON receivables.invoice_line
+  FOR EACH ROW EXECUTE FUNCTION receivables.invoice_line_parent_draft();
+
+-- M4 (ADR-0015): a credit application names an invoice of its own account and property (the composite key is the
+-- account's). Slice 1 applications name no invoice yet; the two slice-1 tests that insert applications insert a real
+-- invoice first.
+ALTER TABLE receivables.credit_application ADD CONSTRAINT credit_application_invoice_same_account
+  FOREIGN KEY (tenant_id, property_id, account_id, invoice_id)
+  REFERENCES receivables.invoice (tenant_id, property_id, account_id, id);
 
 -- ---------- Row-level security (ADR-0004) ----------
 DO $$
