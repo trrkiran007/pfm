@@ -472,3 +472,102 @@ describe('ADR-0015 / ps_readonly and ps_system have no access to invoices', () =
     expect(rows).toEqual([]);
   });
 });
+
+describe('M3 / M4 / m8 the database names its own guards (exact trigger or constraint, read back from PostgreSQL)', () => {
+  const asRuntime = (b: Base, text: string, params: unknown[]) =>
+    withRequestTransaction(db.appPool, { tenantId: b.tenant, propertyId: b.property }, ({ client }) =>
+      client.query(text, params),
+    );
+
+  it('M3 invoice_line_parent_draft: the runtime role cannot add a line to a posted invoice (trigger message)', async () => {
+    const b = await seedBase();
+    const id = await insertInvoice(b);
+    const msg = await insertFails(
+      asRuntime(
+        b,
+        `INSERT INTO receivables.invoice_line (id, tenant_id, property_id, invoice_id, position, kind, description, tax_rate_bp, amount_minor, tax_minor, cgst_minor, sgst_minor)
+         VALUES ($1,$2,$3,$4,9,'charge','Smuggled',0,5000,0,0,0)`,
+        [ids.next(), b.tenant, b.property, id],
+      ),
+    );
+    expect(msg, 'a posted invoice takes no line (invoice_line_parent_draft)').toMatch(/lines are fixed with their invoice/);
+  });
+
+  it('M3 invoice_line_parent_draft: a line is refused on a cancelled invoice as well (trigger message)', async () => {
+    const b = await seedBase();
+    const id = await insertInvoice(b, {
+      status: 'cancelled',
+      cancelled_at: new Date().toISOString(),
+      cancel_reason: 'Original reason',
+    });
+    const msg = await insertFails(
+      asRuntime(
+        b,
+        `INSERT INTO receivables.invoice_line (id, tenant_id, property_id, invoice_id, position, kind, description, tax_rate_bp, amount_minor, tax_minor, cgst_minor, sgst_minor)
+         VALUES ($1,$2,$3,$4,9,'charge','Smuggled',0,5000,0,0,0)`,
+        [ids.next(), b.tenant, b.property, id],
+      ),
+    );
+    expect(msg).toMatch(/lines are fixed with their invoice/);
+  });
+
+  it.each([
+    [`cancel_reason = 'Rewritten'`, 'cancel_reason'],
+    [`cancelled_at = now() - interval '30 days'`, 'cancelled_at'],
+    [`version = version + 1`, 'version'],
+    [`updated_at = now() + interval '1 day'`, 'updated_at'],
+  ])('BIL-09 invoice_guard: a cancelled invoice is fixed column by column (%s)', async (set, column) => {
+    const b = await seedBase();
+    const id = await insertInvoice(b, {
+      status: 'cancelled',
+      cancelled_at: new Date().toISOString(),
+      cancel_reason: 'Original reason',
+    });
+    const msg = await insertFails(asRuntime(b, `UPDATE receivables.invoice SET ${set} WHERE id = $1`, [id]));
+    expect(msg, `${column} of a cancelled invoice is fixed (invoice_guard)`).toMatch(/cancelled is terminal|immutable/);
+  });
+
+  it('M3 invoice_cancelled_unpaid: a cancelled invoice with a payment is refused by that CHECK constraint by name', async () => {
+    const b = await seedBase();
+    const msg = await insertFails(
+      insertInvoice(b, {
+        status: 'cancelled',
+        cancelled_at: new Date().toISOString(),
+        cancel_reason: 'Original reason',
+        amount_paid_minor: '1',
+      }),
+    );
+    expect(msg).toMatch(/invoice_cancelled_unpaid/);
+  });
+
+  it('M4 credit_application_invoice_same_account: an application names an invoice of its own account only (named foreign key)', async () => {
+    const b = await seedBase();
+    const other = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id) VALUES ($1,$2,$3,$4)`,
+      [other, b.tenant, b.property, ids.next()],
+    );
+    const lot = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.advance_credit (id, tenant_id, property_id, account_id, credit_on, original_minor, origin, ref_type, ref_id)
+       VALUES ($1,$2,$3,$4,'2026-04-01',100,'opening_advance','opening',$5)`,
+      [lot, b.tenant, b.property, other, ids.next()],
+    );
+    const invoiceOfBase = await insertDraft(b);
+    const msg = await insertFails(
+      db.superPool.query(
+        `INSERT INTO receivables.credit_application (id, tenant_id, property_id, account_id, lot_id, invoice_id, amount_minor)
+         VALUES ($1,$2,$3,$4,$5,$6,10)`,
+        [ids.next(), b.tenant, b.property, other, lot, invoiceOfBase],
+      ),
+    );
+    expect(msg).toMatch(/credit_application_invoice_same_account/);
+  });
+
+  it('m8: the redundant invoice_property_idx is gone; the unique key covers the lookup', async () => {
+    const { rows } = await db.superPool.query(
+      `SELECT indexname FROM pg_indexes WHERE schemaname = 'receivables' AND tablename = 'invoice' AND indexname = 'invoice_property_idx'`,
+    );
+    expect(rows).toEqual([]);
+  });
+});
