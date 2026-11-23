@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   AccountService,
   BillingSettingsService,
@@ -18,6 +19,8 @@ import { PgReceivablesUnitOfWork } from '../../src/unit-of-work';
 import type { TestDb } from './db';
 
 /** The two keys are different, as they are in every environment (PI-16). */
+/** The unit type every stub unit carries (the plans of the tests price it by its lines, not by its type). */
+export const UNIT_TYPE = '0196f4d0-5555-7aaa-8bbb-000000000006';
 export const RECEIVABLES_KEY = Buffer.alloc(32, 9);
 export const AUDIT_KEY = Buffer.alloc(32, 5);
 
@@ -51,6 +54,20 @@ export class StubParties implements BillingParties {
     name: string;
     status: MemberRef['status'];
   }[] = [];
+  /** I4 slice 5: every unit of the property (the recurring run's subjects). */
+  async allUnits(tenantId: string, propertyId: string): Promise<UnitRef[]> {
+    return this.unitRows
+      .filter((u) => u.tenantId === tenantId && u.propertyId === propertyId)
+      .map(({ id, status, isParkingSpace }) => ({
+        id,
+        status,
+        isParkingSpace: isParkingSpace ?? false,
+        unitTypeId: UNIT_TYPE,
+        areaX100: 10000n,
+        areaUom: 'sqft' as const,
+        ancestry: [],
+      }));
+  }
   async units(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]> {
     return this.unitRows
       .filter((u) => u.tenantId === tenantId && u.propertyId === propertyId && unitIds.includes(u.id))
@@ -120,6 +137,8 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
     // N1: the number lookups are limited in production; the test world never limits them.
     numberLookups: { hit: async () => ({ allowed: true }) },
     parties: new StubParties(),
+    // I4 slice 5 (OQ-66): the production digest is SHA-256; the test world uses the same function.
+    digest: (text: string) => createHash('sha256').update(text).digest('hex'),
     ...overrides,
   };
   const actor = (role: Grant['role'], propertyId: string | null = null, tenantId: string = tenant): Actor => ({

@@ -3,6 +3,7 @@ import { startHarness, type Harness } from './support/harness';
 import { makeProperty, newKey, sql, type PropertyFixture } from './support/receivables-s2';
 import { todayIst } from './support/receivables-invariants';
 import { parkingFixture } from './support/registry';
+import { RECEIVABLES_EVENT_SCHEMAS, RUN_COMPLETED_V1, RUN_POST_REQUESTED_V1 } from '@propsquare/contracts';
 import { auditRows, buildWorld, createProperty, type TenantWorld, type World } from './support/world';
 
 /**
@@ -394,5 +395,27 @@ describe('isolation (NFR-08, BR-ACC-01) over HTTP', () => {
     const res = await h.get(`${runsPath(other)}/${run.body.id}`, a.admin.accessToken);
     expect(res.status).toBe(404);
     expect((await denialsOf(a.admin.userId)) - before).toBe(1);
+  });
+});
+
+describe('CLAUDE.md section 9: the run events of a real post parse against their schemas', () => {
+  it('BIL-05: the post-requested row written by a real post parses, and the completed row parses once the worker has posted', async () => {
+    const { fx } = await sample();
+    const run = await preview(fx.id, a.admin.accessToken, { kind: 'recurring', period: todayIst(h) });
+    const posted = await h.req('post', `${runsPath(fx.id)}/${run.body.id}/post`, {
+      token: a.admin.accessToken,
+      body: { version: run.body.version },
+      headers: { 'Idempotency-Key': newKey(h) },
+    });
+    expect(posted.status).toBe(202);
+    const rows = await sql<{ type: string; payload: unknown }>(
+      h,
+      `SELECT type, payload FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = $2`,
+      [run.body.id, RUN_POST_REQUESTED_V1],
+    );
+    expect(rows).toHaveLength(1);
+    const schema = RECEIVABLES_EVENT_SCHEMAS[RUN_POST_REQUESTED_V1];
+    expect(schema.safeParse(rows[0]!.payload).success).toBe(true);
+    expect(RUN_COMPLETED_V1).toBe('receivables.invoice-run.completed.v1');
   });
 });

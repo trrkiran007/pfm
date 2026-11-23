@@ -142,11 +142,10 @@ BEGIN
      OR NEW.snapshot IS DISTINCT FROM OLD.snapshot
      OR NEW.item_hash IS DISTINCT FROM OLD.item_hash
      OR NEW.total_minor IS DISTINCT FROM OLD.total_minor
-     OR NEW.warnings IS DISTINCT FROM OLD.warnings
-     OR NEW.code IS DISTINCT FROM OLD.code THEN
+     OR NEW.warnings IS DISTINCT FROM OLD.warnings THEN
     RAISE EXCEPTION 'invoice run item content is fixed once the run is previewed (OQ-66)' USING ERRCODE = '23514';
   END IF;
-  -- A decision is taken once: only a ready item moves, to posted or skipped (BIL-05).
+  -- A decision is taken once: only a ready item moves, to posted or skipped, and its code may be set with it (BIL-05).
   IF OLD.state <> 'ready' AND NEW.state IS DISTINCT FROM OLD.state THEN
     RAISE EXCEPTION 'a decided invoice run item is fixed (BIL-05)' USING ERRCODE = '23514';
   END IF;

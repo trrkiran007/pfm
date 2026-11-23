@@ -154,38 +154,12 @@ export const InvoiceRunView = z
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),
     version: z.number().int().min(1),
-    dangling: z
-      .array(DanglingSchema)
-      .optional()
-      .openapi({
-        description: 'Preview only (m11): assignments whose target the property no longer holds. Never dropped.',
-      }),
+    dangling: z.array(DanglingSchema).optional().openapi({
+      description: 'Preview only (m11): assignments whose target the property no longer holds. Never dropped.',
+    }),
     items: z.array(InvoiceRunItemView).optional().openapi({ description: 'include=items: the first page of items.' }),
   })
   .openapi('InvoiceRun');
 
 export const InvoiceRunList = paginated('InvoiceRunList', InvoiceRunView);
 export const InvoiceRunItemList = paginated('InvoiceRunItemList', InvoiceRunItemView);
-
-/** The events of the runs (internal, ids, dates and digit-string paise; ADR-0006, CLAUDE.md section 9). */
-export const RunPostRequestedPayload = z
-  .object({
-    runId: UuidV7Schema,
-    requestedBy: UuidV7Schema,
-    issueDate: DateSchema,
-    dueDate: DateSchema,
-  })
-  .strict()
-  .openapi('InvoiceRunPostRequestedPayload');
-
-export const RunCompletedPayload = z
-  .object({
-    runId: UuidV7Schema,
-    postedCount: z.string().regex(/^\d+$/),
-    skippedCount: z.string().regex(/^\d+$/),
-    exceptionCount: z.string().regex(/^\d+$/),
-    totalMinor: z.string().regex(/^\d+$/),
-    issueDate: z.string(),
-  })
-  .strict()
-  .openapi('InvoiceRunCompletedPayload');

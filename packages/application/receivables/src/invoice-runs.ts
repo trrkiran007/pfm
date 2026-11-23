@@ -50,6 +50,7 @@ import { billToOf, type BillTarget } from './posting-plan';
 import { INVOICE_RUN_COMPLETED, INVOICE_RUN_POST_REQUESTED } from './events';
 import type {
   AccountParty,
+  BillingParties,
   ChargeHeadRow,
   FeePlanLineRow,
   FeePlanRow,
@@ -965,9 +966,17 @@ export interface PostOutcome {
   readonly code?: string;
 }
 
+/**
+ * What the poster needs: the unit of work, the clock and ids, the property's timezone and the bill-to reads. The poster
+ * never reads a unit or a plan through the parties; it posts the stored content.
+ */
+export type RunPosterDeps = Pick<ReceivablesDeps, 'uow' | 'ids' | 'clock' | 'properties'> & {
+  readonly parties: Pick<BillingParties, 'primaryOccupants' | 'members'>;
+};
+
 /** The worker's processor: posts the ready items of a run in batches of its stored size, one transaction each. */
 export class InvoiceRunPoster {
-  constructor(private readonly d: ReceivablesDeps) {}
+  constructor(private readonly d: RunPosterDeps) {}
 
   async postRequested(job: {
     readonly tenantId: string;

@@ -75,6 +75,27 @@ export type InvoiceSettlementChangedPayload = z.infer<typeof InvoiceSettlementCh
 
 export const INVOICE_SETTLEMENT_CHANGED_V1 = 'receivables.invoice.settlement-changed.v1';
 
+/** I4 slice 5 (BIL-05): the run is accepted for posting (internal to the worker; ids, dates only). */
+export const RunPostRequestedPayloadSchema = z.object({
+  runId: UuidSchema,
+  requestedBy: UuidSchema,
+  issueDate: LocalDate,
+  dueDate: LocalDate,
+});
+
+/** I4 slice 5 (BIL-05): the run is posted; counts and paise as digit strings, for the notifier of Slice 6. */
+export const RunCompletedPayloadSchema = z.object({
+  runId: UuidSchema,
+  postedCount: z.string().regex(/^\d+$/),
+  skippedCount: z.string().regex(/^\d+$/),
+  exceptionCount: z.string().regex(/^\d+$/),
+  totalMinor: z.string().regex(/^\d+$/),
+  issueDate: z.string(),
+});
+
+export const RUN_POST_REQUESTED_V1 = 'receivables.invoice-run.post-requested.v1';
+export const RUN_COMPLETED_V1 = 'receivables.invoice-run.completed.v1';
+
 export const INVOICE_POSTED_V1 = 'receivables.invoice.posted.v1';
 export const INVOICE_CANCELLED_V1 = 'receivables.invoice.cancelled.v1';
 
@@ -84,4 +105,6 @@ export const RECEIVABLES_EVENT_SCHEMAS = {
   [INVOICE_POSTED_V1]: InvoicePostedPayloadSchema,
   [INVOICE_CANCELLED_V1]: InvoiceCancelledPayloadSchema,
   [INVOICE_SETTLEMENT_CHANGED_V1]: InvoiceSettlementChangedPayloadSchema,
+  [RUN_POST_REQUESTED_V1]: RunPostRequestedPayloadSchema,
+  [RUN_COMPLETED_V1]: RunCompletedPayloadSchema,
 } as const;

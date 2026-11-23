@@ -15,6 +15,8 @@ import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructu
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
+import { InvoiceRunPoster } from '@propsquare/application-receivables';
+import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
@@ -24,6 +26,7 @@ import { EventDispatcher } from '../dispatcher';
 import { JoinApprovalGrantHandler } from '../identity/join-approval-grant.handler';
 import { MemberInvitationRequestHandler } from '../identity/member-invitation-request.handler';
 import { InvitationCreatedCorrelationHandler } from '../residency/invitation-created.handler';
+import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
 export interface WorkerDeps {
@@ -74,8 +77,39 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     .register(new JoinApprovalGrantHandler(grant))
     .register(new MemberInvitationRequestHandler(invitations))
     .register(new InvitationCreatedCorrelationHandler(correlator));
+  // I4 slice 5 (BIL-05): the run poster posts a run's ready batches; its units are read through no published query.
+  const receivablesUow = new PgReceivablesUnitOfWork({
+    pool: deps.pool,
+    kek: deps.kek,
+    ids: deps.ids,
+    clock: deps.clock,
+  });
+  const receivablesTenancy = createTenancyQueries(
+    new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+  );
+  const runPoster = new InvoiceRunPoster({
+    uow: receivablesUow,
+    ids: deps.ids,
+    clock: deps.clock,
+    properties: {
+      find: async (t, p) => {
+        const brief = (await receivablesTenancy.getProperties(t, [p]))[0];
+        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived' } : null;
+      },
+    },
+    parties: {
+      primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      members: async (t, p, memberIds) =>
+        (await residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({
+          id: m.id,
+          name: m.name,
+          status: m.status,
+        })),
+    },
+  });
   // BKG-10: member notifications for the bookings events (ADR-0006 inbox; channels bind in I7).
   for (const handler of bookingNotificationHandlers(bookingNotifier)) dispatcher.register(handler);
+  dispatcher.register(new InvoiceRunPostHandler(runPoster));
   return dispatcher;
 }
 
