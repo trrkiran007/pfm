@@ -414,13 +414,15 @@ export class PgInvoiceRepository implements InvoiceRepository {
   async recurringPeriodsOf(
     accountIds: readonly string[],
     periodStart: LocalDate,
+    periodEnd: LocalDate,
   ): Promise<{ readonly accountId: string; readonly feePlanId: string }[]> {
     if (accountIds.length === 0) return [];
+    // OQ-72: the overlap, not the equal start: the exclusion constraint refuses any overlapping live period of an account.
     const { rows } = await this.client.query<{ account_id: string; fee_plan_id: string }>(
       `SELECT account_id, fee_plan_id FROM receivables.invoice
         WHERE tenant_id = $1 AND property_id = $2 AND source = 'recurring' AND status <> 'cancelled'
-          AND period_start = $3 AND account_id = ANY($4::uuid[])`,
-      [this.tenantId, this.propertyId, periodStart, [...accountIds]],
+          AND period_end >= $3 AND period_start <= $4 AND account_id = ANY($5::uuid[])`,
+      [this.tenantId, this.propertyId, periodStart, periodEnd, [...accountIds]],
     );
     return rows.map((r) => ({ accountId: r.account_id, feePlanId: r.fee_plan_id }));
   }

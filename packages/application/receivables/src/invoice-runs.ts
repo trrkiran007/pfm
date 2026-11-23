@@ -347,7 +347,7 @@ function planRecurring(units: readonly UnitRef[], f: PlanningFacts): PlannedItem
       ? { ok: true, feePlanId: plan.id, feePlanVersion: plan.version }
       : { ok: false, code: 'NO_FEE_PLAN' };
     const accountId = f.accountOf.get(key) ?? null;
-    const alreadyInvoiced = plan !== undefined && accountId !== null && f.invoiced.has(`${accountId}|${plan.id}`);
+    const alreadyInvoiced = plan !== undefined && accountId !== null && f.invoiced.has(accountId);
     const result = previewAccount({
       subject: { kind: 'unit', unit: { unitTypeId: u.unitTypeId, areaX100: u.areaX100, areaUom: u.areaUom } },
       resolution,
@@ -495,10 +495,11 @@ async function readFacts(
   const accountOf = new Map<string, string>();
   for (const a of await tx.accounts.peekParties(parties))
     accountOf.set(a.unitId ? subjectKeyOf('unit', a.unitId) : subjectKeyOf('member', a.memberId ?? ''), a.id);
+  // OQ-72 / BR-BIL-01 (C7): an account invoiced for an overlapping period, under any plan, is skipped.
   const invoiced = new Set<string>();
   if (period !== null) {
-    for (const row of await tx.invoices.recurringPeriodsOf([...accountOf.values()], period.start))
-      invoiced.add(`${row.accountId}|${row.feePlanId}`);
+    for (const row of await tx.invoices.recurringPeriodsOf([...accountOf.values()], period.start, period.end))
+      invoiced.add(row.accountId);
   }
   return {
     settings,
@@ -1097,15 +1098,15 @@ export class InvoiceRunPoster {
     for (const a of locked)
       accountOf.set(a.unitId ? subjectKeyOf('unit', a.unitId) : subjectKeyOf('member', a.memberId ?? ''), a.id);
     const invoiced = new Set<string>();
-    if (run.kind === 'recurring' && run.periodStart !== null)
-      for (const row of await tx.invoices.recurringPeriodsOf([...accountOf.values()], run.periodStart))
-        invoiced.add(`${row.accountId}|${row.feePlanId}`);
+    if (run.kind === 'recurring' && run.periodStart !== null && run.periodEnd !== null)
+      for (const row of await tx.invoices.recurringPeriodsOf([...accountOf.values()], run.periodStart, run.periodEnd))
+        invoiced.add(row.accountId);
     const decisions: Decision[] = [];
     const drafts: { readonly item: InvoiceRunItemRow; readonly draft: PostingDraft; readonly accountId: string }[] = [];
     for (const item of batch) {
       const accountId = accountOf.get(subjectKeyOf(item.subjectKind, item.subjectId));
       if (!accountId) return 'retry';
-      if (item.feePlanId && invoiced.has(`${accountId}|${item.feePlanId}`)) {
+      if (run.kind === 'recurring' && invoiced.has(accountId)) {
         decisions.push({
           id: item.id,
           state: 'skipped',

@@ -424,10 +424,14 @@ export interface NumberLookupCounter {
 export interface InvoiceRepository {
   /** Writes the invoice and its lines in the caller's transaction. */
   insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void>;
-  /** I4 slice 5 (BR-BIL-01): the non-cancelled recurring invoices of these accounts for one period, as account and plan. */
+  /**
+   * I4 slice 5 (BR-BIL-01, OQ-03, OQ-72): the non-cancelled recurring invoices of these accounts whose period overlaps
+   * the given one (any plan: an account is invoiced once for an overlapping period, whatever its plan), as account and plan.
+   */
   recurringPeriodsOf(
     accountIds: readonly string[],
     periodStart: LocalDate,
+    periodEnd: LocalDate,
   ): Promise<{ readonly accountId: string; readonly feePlanId: string }[]>;
   /** One invoice of the property; `forUpdate` takes the row lock. */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<InvoiceRow | null>;
