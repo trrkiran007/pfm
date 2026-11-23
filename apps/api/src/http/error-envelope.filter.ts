@@ -22,11 +22,7 @@ function isBodyParserError(error: unknown): error is { status: number; type: str
   if (typeof error !== 'object' || error === null) return false;
   const e = error as { status?: unknown; statusCode?: unknown; type?: unknown; expose?: unknown };
   return (
-    typeof e.type === 'string' &&
-    e.expose === true &&
-    typeof e.status === 'number' &&
-    e.status >= 400 &&
-    e.status < 500
+    typeof e.type === 'string' && e.expose === true && typeof e.status === 'number' && e.status >= 400 && e.status < 500
   );
 }
 

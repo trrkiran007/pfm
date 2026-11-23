@@ -47,7 +47,9 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
     denials: new PgAccessDenialLog(db.appPool, { kek: AUDIT_KEY, ids, clock }),
     ids,
     clock,
-    properties: { find: async (t, p) => (t === tenant && properties.has(p) ? { timezone: 'Asia/Kolkata' } : null) },
+    properties: {
+      find: async (t, p) => (t === tenant && properties.has(p) ? { timezone: 'Asia/Kolkata', archived: false } : null),
+    },
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(RECEIVABLES_KEY),
     flags: { isEnabled: async () => true },

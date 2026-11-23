@@ -21,7 +21,12 @@ afterAll(async () => {
 });
 
 const ACCOUNT = '442211009988';
-const bank = { accountHolderName: 'Fingerprint Holder', accountNumber: ACCOUNT, ifsc: 'TEST0000001', bankName: 'Synthetic Test Bank' };
+const bank = {
+  accountHolderName: 'Fingerprint Holder',
+  accountNumber: ACCOUNT,
+  ifsc: 'TEST0000001',
+  bankName: 'Synthetic Test Bank',
+};
 let serial = 0;
 const registration = () => `29FGPRT${String(++serial).padStart(4, '0')}F1Z5`;
 const body = (over: Record<string, unknown> = {}) => ({
@@ -54,7 +59,11 @@ describe('OQ-85 / ADR-0007 the stored request hash of a receivables write is key
     const stored = await storedHash(key);
     expect(stored).toMatch(/^[0-9a-f]{64}$/);
     // The unkeyed fingerprint of the same request, as the platform computes it for the other contexts.
-    const unkeyed = requestFingerprint({ method: 'POST', route: `/api/v1/properties/${p}/collecting-entities`, body: payload });
+    const unkeyed = requestFingerprint({
+      method: 'POST',
+      route: `/api/v1/properties/${p}/collecting-entities`,
+      body: payload,
+    });
     expect(stored).not.toBe(unkeyed);
     const row = await h.db.superPool.query(
       `SELECT row_to_json(r)::text AS text FROM receivables.idempotency_key r WHERE split_part(key, ':', 2) = $1`,

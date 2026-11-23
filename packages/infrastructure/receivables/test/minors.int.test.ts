@@ -26,7 +26,12 @@ interface Seed {
   entity: string;
 }
 /** An entity of the property; an earlier one (ended before the next starts) is added with `from` and `to` (no overlap, OQ-67). */
-async function seedEntity(tenant: string, property: string, from = '2024-04-01', to: string | null = null): Promise<string> {
+async function seedEntity(
+  tenant: string,
+  property: string,
+  from = '2024-04-01',
+  to: string | null = null,
+): Promise<string> {
   const entity = ids.next();
   await db.superPool.query(
     `INSERT INTO receivables.collecting_entity (id, tenant_id, property_id, legal_name, effective_from, effective_to, account_last4, wrapped_dek, bank_sealed)
@@ -103,7 +108,10 @@ describe('ADM-04 / OQ-68 m4 the number series after its first use', () => {
     const id = await seedSeries(s, { prefix: 'AAA', year: 2026, registration: null });
     await markUsed(id);
     await expect(
-      db.superPool.query(`UPDATE receivables.number_series SET ${change} WHERE id = $1`, change.includes('$2') ? [id, other] : [id]),
+      db.superPool.query(
+        `UPDATE receivables.number_series SET ${change} WHERE id = $1`,
+        change.includes('$2') ? [id, other] : [id],
+      ),
     ).rejects.toThrow(/fixed after the first use/);
   });
 
@@ -118,7 +126,10 @@ describe('ADM-04 / OQ-68 m4 the number series after its first use', () => {
       db.superPool.query(`UPDATE receivables.number_series SET first_used_at = NULL WHERE id = $1`, [id]),
     ).rejects.toThrow(/never cleared/);
     await db.superPool.query(`UPDATE receivables.number_series SET next_number = 11 WHERE id = $1`, [id]);
-    const { rows } = await db.superPool.query('SELECT next_number, first_used_at FROM receivables.number_series WHERE id = $1', [id]);
+    const { rows } = await db.superPool.query(
+      'SELECT next_number, first_used_at FROM receivables.number_series WHERE id = $1',
+      [id],
+    );
     expect(rows[0]?.next_number).toBe(11);
     expect(rows[0]?.first_used_at).not.toBeNull();
   });
@@ -155,7 +166,10 @@ describe('BR-MNY-04 m6 one ledger entry per account, type and reference', () => 
     const ref = ids.next();
     await entry(s, acc, 1, 'invoice_posted', ref);
     await entry(s, acc, 2, 'invoice_cancelled', ref, -100, 0);
-    const { rows } = await db.superPool.query('SELECT count(*)::int AS n FROM receivables.ledger_entry WHERE ref_id = $1', [ref]);
+    const { rows } = await db.superPool.query(
+      'SELECT count(*)::int AS n FROM receivables.ledger_entry WHERE ref_id = $1',
+      [ref],
+    );
     expect(rows[0]?.n).toBe(2);
   });
 });
@@ -181,9 +195,19 @@ describe('OQ-69 / OQ-83 / OQ-84 m1 the tenant-wide prefix read is one function, 
 
   it('m1: the read sees every property of the tenant and no other tenant, as the application role', async () => {
     const { a, b } = await world();
-    const rows = await holdersAs(a.tenant, a.property, 'SELECT prefix FROM receivables.tenant_prefix_holders($1, $2) ORDER BY prefix', [a.tenant, REG]);
+    const rows = await holdersAs(
+      a.tenant,
+      a.property,
+      'SELECT prefix FROM receivables.tenant_prefix_holders($1, $2) ORDER BY prefix',
+      [a.tenant, REG],
+    );
     expect(rows.map((r) => r.prefix)).toEqual(['AA1', 'AA2']);
-    const fromB = await holdersAs(b.tenant, b.property, 'SELECT prefix FROM receivables.tenant_prefix_holders($1, $2)', [a.tenant, REG]);
+    const fromB = await holdersAs(
+      b.tenant,
+      b.property,
+      'SELECT prefix FROM receivables.tenant_prefix_holders($1, $2)',
+      [a.tenant, REG],
+    );
     expect(fromB).toEqual([]);
   });
 
@@ -192,7 +216,10 @@ describe('OQ-69 / OQ-83 / OQ-84 m1 the tenant-wide prefix read is one function, 
     const client: PoolClient = await db.appPool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)`, [a.tenant, a.property]);
+      await client.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)`, [
+        a.tenant,
+        a.property,
+      ]);
       await client.query('SELECT * FROM receivables.tenant_prefix_holders($1, $2)', [a.tenant, REG]);
       const { rows } = await client.query(`SELECT current_setting('app.property_id', true) AS p`);
       expect(rows[0]?.p).toBe(a.property);
@@ -207,9 +234,14 @@ describe('OQ-69 / OQ-83 / OQ-84 m1 the tenant-wide prefix read is one function, 
     const client: PoolClient = await db.appPool.connect();
     try {
       await client.query('BEGIN');
-      await client.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)`, [a.tenant, a.property]);
+      await client.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)`, [
+        a.tenant,
+        a.property,
+      ]);
       await client.query('SAVEPOINT read');
-      await expect(client.query('SELECT * FROM receivables.tenant_prefix_holders($1, $2)', ['not-a-uuid', REG])).rejects.toThrow();
+      await expect(
+        client.query('SELECT * FROM receivables.tenant_prefix_holders($1, $2)', ['not-a-uuid', REG]),
+      ).rejects.toThrow();
       await client.query('ROLLBACK TO SAVEPOINT read');
       const { rows } = await client.query(`SELECT current_setting('app.property_id', true) AS p`);
       expect(rows[0]?.p).toBe(a.property);

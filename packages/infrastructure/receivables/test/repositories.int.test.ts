@@ -111,7 +111,13 @@ describe('ADR-0004 the repositories persist what their ports promise', () => {
     await withRequestTransaction(
       db.appPool,
       { tenantId: w.tenant, propertyId: property, userId: poster },
-      ({ client }) => allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: property, seriesId: series.id, now: new Date() }),
+      ({ client }) =>
+        allocateSeriesNumber(client, {
+          tenantId: w.tenant,
+          propertyId: property,
+          seriesId: series.id,
+          now: new Date(),
+        }),
     );
     const { rows } = await db.superPool.query(`SELECT updated_by FROM receivables.number_series WHERE id = $1`, [
       series.id,

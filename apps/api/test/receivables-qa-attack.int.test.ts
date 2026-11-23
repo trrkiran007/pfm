@@ -1392,16 +1392,13 @@ describe('API contract: every status and code an answer carries is documented fo
     // T1: an oversized JSON body is refused by the parser as 413 PAYLOAD_TOO_LARGE on every operation that takes a body.
     const TOO_BIG = JSON.stringify({ pad: 'x'.repeat(3_000_000) });
     const oversized = (method: 'post' | 'patch', path: string) =>
-      h.req(method, path, { token: admin(), headers: { 'Content-Type': 'application/json' } }).send(TOO_BIG) as Promise<{
+      h
+        .req(method, path, { token: admin(), headers: { 'Content-Type': 'application/json' } })
+        .send(TOO_BIG) as Promise<{
         status: number;
         body: { error?: { code?: string } };
       }>;
-    cases.push([
-      'POST',
-      '/collecting-entities',
-      () => oversized('post', `${P}/collecting-entities`),
-      'too large',
-    ]);
+    cases.push(['POST', '/collecting-entities', () => oversized('post', `${P}/collecting-entities`), 'too large']);
     cases.push([
       'PATCH',
       '/collecting-entities/{entityId}',

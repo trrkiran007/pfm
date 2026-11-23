@@ -23,9 +23,12 @@ describe('ADM-04 / OQ-69 prefix format', () => {
     ['a German sharp s (upper-cases to SS)', 'ß'],
     ['a dotless i (upper-cases to I)', 'ıN'],
     ['a long s (upper-cases to S)', 'ſ'],
-  ])('D3 / OQ-69: a non-ASCII letter is refused before the upper-casing, not folded into ASCII: %s', (_label, value) => {
-    expect(normalizePrefix(value).ok).toBe(false);
-  });
+  ])(
+    'D3 / OQ-69: a non-ASCII letter is refused before the upper-casing, not folded into ASCII: %s',
+    (_label, value) => {
+      expect(normalizePrefix(value).ok).toBe(false);
+    },
+  );
 
   it.each([
     ['empty', ''],

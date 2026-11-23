@@ -169,11 +169,37 @@ function mapViolation(e: unknown): never {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An invalid cursor is the first page, as in the adapters. */
-// m11: the adapters' cursor is the base64url of the last id; an undecodable one is the first page too.
-const encodeCursor = (id: string) => Buffer.from(id).toString('base64url');
+// m11: the adapters' cursor is the base64url of the last id (ASCII, so one byte per character here, no Buffer in the
+// application layer); an undecodable one is the first page too.
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+const encodeCursor = (id: string): string => {
+  let out = '';
+  for (let i = 0; i < id.length; i += 3) {
+    const a = id.charCodeAt(i);
+    const b = i + 1 < id.length ? id.charCodeAt(i + 1) : 0;
+    const c = i + 2 < id.length ? id.charCodeAt(i + 2) : 0;
+    const n = (a << 16) | (b << 8) | c;
+    const chars = [(n >> 18) & 63, (n >> 12) & 63, (n >> 6) & 63, n & 63];
+    const keep = Math.min(4, Math.ceil(((id.length - i) * 8) / 6));
+    for (let k = 0; k < keep; k++) out += B64URL[chars[k]!];
+  }
+  return out;
+};
 const decodeCursor = (cursor: string | undefined): string | null => {
   if (!cursor) return null;
-  const id = Buffer.from(cursor, 'base64url').toString('utf8');
+  let bits = 0;
+  let width = 0;
+  let id = '';
+  for (const ch of cursor) {
+    const v = B64URL.indexOf(ch);
+    if (v < 0) return null;
+    bits = ((bits << 6) | v) & 0xffffff;
+    width += 6;
+    if (width >= 8) {
+      width -= 8;
+      id += String.fromCharCode((bits >> width) & 0xff);
+    }
+  }
   return UUID_RE.test(id) ? id : null;
 };
 
@@ -548,7 +574,11 @@ export class FakeReceivables {
       effectiveTo: opts.to ?? null,
       cancelledAt: opts.cancelled ? NOW : null,
       accountLast4: '9012',
-      sealed: { kekVersion: this.keyVersion, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(this.sealToken(BANK, id)) },
+      sealed: {
+        kekVersion: this.keyVersion,
+        wrappedDek: Uint8Array.of(1),
+        sealed: Uint8Array.of(this.sealToken(BANK, id)),
+      },
       version: opts.version ?? 1,
     };
     this.state.entities.push(row);

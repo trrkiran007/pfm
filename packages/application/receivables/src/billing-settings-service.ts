@@ -68,7 +68,9 @@ export class BillingSettingsService {
     // D2: a PATCH that names no setting is refused before anything is written (no version bump, no audit row).
     if (Object.values(patch).every((v) => v === undefined))
       return err(
-        domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field: 'body', message: 'nothing to change' }]),
+        domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+          { field: 'body', message: 'nothing to change' },
+        ]),
       );
     // Read before the transaction opens (no second connection inside one), and only for a setting the patch names.
     const switchedOff = new Set<BillingFlag>();

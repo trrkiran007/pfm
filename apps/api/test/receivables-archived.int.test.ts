@@ -84,7 +84,13 @@ describe('D1 / ORG-07 an archived property is read-only for receivables', () => 
     const refused = [
       h.req('post', `${P}/collecting-entities`, {
         token: a.admin.accessToken,
-        body: { legalName: 'Late', taxRegistration: registration(), bank, replacesEntityId: f.entity, replacesVersion: 1 },
+        body: {
+          legalName: 'Late',
+          taxRegistration: registration(),
+          bank,
+          replacesEntityId: f.entity,
+          replacesVersion: 1,
+        },
         headers: { 'Idempotency-Key': key() },
       }),
       h.patch(`${P}/collecting-entities/${f.entity}`, a.admin.accessToken, { version: 1, legalName: 'Late' }),
@@ -118,7 +124,10 @@ describe('D1 / ORG-07 an archived property is read-only for receivables', () => 
 
   it('@isolation D1: another tenant writing to an archived property gets 404, not PROPERTY_ARCHIVED', async () => {
     const f = await archivedFixture();
-    const res = await h.patch(`/properties/${f.p}/billing-settings`, b.admin.accessToken, { version: 1, invoiceDay: 2 });
+    const res = await h.patch(`/properties/${f.p}/billing-settings`, b.admin.accessToken, {
+      version: 1,
+      invoiceDay: 2,
+    });
     expect(res.status).toBe(404);
     expect(res.body.error.code).toBe('NOT_FOUND');
   });
