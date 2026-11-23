@@ -27,7 +27,40 @@ export type CollectingEntityChangedPayload = z.infer<typeof CollectingEntityChan
 
 export const COLLECTING_ENTITY_CHANGED_V1 = 'receivables.collecting-entity.changed.v1';
 
+/** Money in an event is a digit string of paise, the bookings convention; a round-off line may be negative (BR-MNY-02). */
+const Paise = z.string().regex(/^\d+$/, 'must be a non-negative integer in paise');
+const SignedPaise = z.string().regex(/^-?\d+$/, 'must be an integer in paise');
+
+/** invoice.posted.v1 (BIL-07, BIL-08): ids, dates, paise and the state. No number, name or tax identifier (ADR-0008). */
+export const InvoicePostedPayloadSchema = z.object({
+  invoiceId: UuidSchema,
+  accountId: UuidSchema,
+  collectingEntityId: UuidSchema,
+  issueDate: LocalDate,
+  dueDate: LocalDate,
+  subtotalMinor: Paise,
+  taxMinor: Paise,
+  roundOffMinor: SignedPaise,
+  totalMinor: Paise,
+  state: z.literal('posted'),
+});
+export type InvoicePostedPayload = z.infer<typeof InvoicePostedPayloadSchema>;
+
+/** invoice.cancelled.v1 (BIL-10): the total that was reversed and the state. The reason is free text and never travels. */
+export const InvoiceCancelledPayloadSchema = z.object({
+  invoiceId: UuidSchema,
+  accountId: UuidSchema,
+  totalMinor: Paise,
+  state: z.literal('cancelled'),
+});
+export type InvoiceCancelledPayload = z.infer<typeof InvoiceCancelledPayloadSchema>;
+
+export const INVOICE_POSTED_V1 = 'receivables.invoice.posted.v1';
+export const INVOICE_CANCELLED_V1 = 'receivables.invoice.cancelled.v1';
+
 /** Every receivables event type with its payload schema; the worker parses each payload before a consumer acts on it. */
 export const RECEIVABLES_EVENT_SCHEMAS = {
   [COLLECTING_ENTITY_CHANGED_V1]: CollectingEntityChangedPayloadSchema,
+  [INVOICE_POSTED_V1]: InvoicePostedPayloadSchema,
+  [INVOICE_CANCELLED_V1]: InvoiceCancelledPayloadSchema,
 } as const;
