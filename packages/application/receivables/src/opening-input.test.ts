@@ -27,6 +27,17 @@ describe('BIL-11 opening import file (pure)', () => {
     });
   });
 
+  it('BIL-11: an upper-case unit or member UUID is the same party, normalised to lower case', () => {
+    expect(row({ unitId: U.toUpperCase() })).toEqual({
+      ok: true,
+      value: { row: 2, kind: 'due', party: { kind: 'unit', id: U }, amountMinor: 100n, date: '2026-01-15' },
+    });
+    expect(row({ kind: 'advance', unitId: '', memberId: M.toUpperCase() })).toEqual({
+      ok: true,
+      value: { row: 2, kind: 'advance', party: { kind: 'member', id: M }, amountMinor: 100n, date: '2026-01-15' },
+    });
+  });
+
   it('BIL-11: an advance names one member; the row reports its kind as advance', () => {
     expect(row({ kind: 'advance', unitId: '', memberId: M })).toEqual({
       ok: true,
