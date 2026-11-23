@@ -179,6 +179,14 @@ describe('BIL-05 preview of one account (pure)', () => {
     expect(skipped.code).toBe('VACANT_SKIPPED');
   });
 
+  it('BR-BIL-04 (C5): a vacant unit skipped by the setting is skipped before its plan is looked up, even with no plan', () => {
+    const r = previewAccount(
+      base({ resolution: { ok: false, code: 'NO_FEE_PLAN' }, vacant: true, skipVacantUnits: true }),
+    );
+    expect(r.state).toBe('skipped');
+    expect(r.code).toBe('VACANT_SKIPPED');
+  });
+
   it('BR-MNY-02: round-off on a run is its own untaxed line when enabled', () => {
     const r = previewAccount(
       base({ roundOffEnabled: true, lines: [{ kind: 'fixed', chargeHeadId: 'head-0', amountMinor: 1040n }] }),
