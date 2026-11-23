@@ -65,7 +65,11 @@ export function validateOpeningRow(
   if (amountMinor > MAX_MONEY_PAISE) return fault(row, 'amountMinor', 'AMOUNT_OUT_OF_RANGE');
   const date = (cells.date ?? '').trim();
   if (!realDate(date)) return fault(row, 'date', 'INVALID_DATE');
-  const party: AccountParty = unitId !== '' ? { kind: 'unit', id: unitId } : { kind: 'member', id: memberId };
+  // UUIDs are case-insensitive (BIL-11): the party is the lower-case id, the form every lookup and key uses.
+  const party: AccountParty =
+    unitId !== ''
+      ? { kind: 'unit', id: unitId.toLowerCase() }
+      : { kind: 'member', id: memberId.toLowerCase() };
   return ok({ row, kind, party, amountMinor, date: date as LocalDate });
 }
 
