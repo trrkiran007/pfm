@@ -9,7 +9,13 @@ import {
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import { nextLedgerEntry, reversalAmountOf, settlementOf } from '@propsquare/domain-receivables';
+import {
+  invoiceMachine,
+  nextLedgerEntry,
+  reversalAmountOf,
+  settlementOf,
+  type InvoiceState,
+} from '@propsquare/domain-receivables';
 import { domainError, err, localDateInZone, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
 import { toMinor, type CreditApplicationDto } from './dto';
@@ -68,7 +74,12 @@ export async function reverseCredit(
   if (invoice.status === 'cancelled')
     abort(domainError('INVALID_STATE', 'The credit application of a cancelled invoice cannot be reversed'));
   const allocated = invoice.amountPaidMinor + amount;
-  const status = must(settlementOf(invoice.totalMinor, allocated));
+  // m1 / CLAUDE.md section 12: the settlement moves through the invoice state machine, never by assignment.
+  const settled = must(settlementOf(invoice.totalMinor, allocated));
+  const status =
+    settled === invoice.status
+      ? invoice.status
+      : must(invoiceMachine.transition(invoice.status as InvoiceState, settled));
   const now = ctx.clock.now();
   const today = localDateInZone(now, ctx.timezone);
   // The dues come back and the advance returns to its lot: one ledger row with equal deltas (OQ-71, ADR-0015).
