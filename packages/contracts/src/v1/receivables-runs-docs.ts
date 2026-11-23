@@ -66,7 +66,7 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['RUN_EXISTS', 'IDEMPOTENCY_IN_PROGRESS'],
-    422: ['PROPERTY_ARCHIVED', 'IDEMPOTENCY_KEY_REUSED'],
+    422: ['PROPERTY_ARCHIVED', 'IDEMPOTENCY_KEY_REUSED', 'AMOUNT_OUT_OF_RANGE'],
   },
   listInvoiceRuns: {
     400: ['VALIDATION_FAILED'],
@@ -74,6 +74,7 @@ export const codes = {
     404: ['NOT_FOUND'],
   },
   getInvoiceRun: {
+    400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
   },

@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import type { IncomingMessage } from 'node:http';
 import { VersioningType, type INestApplication } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import type { Logger, RateLimiter } from '@propsquare/platform';
@@ -9,6 +10,9 @@ import { AppModule, type AppDependencies } from './app.module';
 import { clientVersionMiddleware } from './http/client-version';
 import { ErrorEnvelopeFilter } from './http/error-envelope.filter';
 import { requestIdMiddleware, requestIdOf } from './http/request-id';
+
+/** C3: the invoice run preview route (BIL-05, BIL-08), with or without a query string, and nothing beneath it. */
+const INVOICE_RUN_PREVIEW_PATH = /^\/api\/v1\/properties\/[^/]+\/invoice-runs\/?(\?|$)/;
 
 /**
  * Build the HTTP app with all cross-cutting concerns. Used by main.ts and by Supertest tests, so tests
@@ -35,6 +39,16 @@ export async function createApp(
   app.use(requestIdMiddleware);
   // The default JSON and form parsers Nest installs, then the I2 registry CSV import: raw text bodies for text/csv only,
   // up to 2 MB (JSON keeps the default limit).
+  // C3 / BIL-08: a preview of an invoice run may carry 5,000 targets, so that one route takes a 1 MB JSON body (the
+  // documented maximum of 5,000 targets is not refused as too large). Every other route keeps the default limit. The
+  // first parser that reads the body marks it parsed, so the default parser below then skips it.
+  app.useBodyParser('json', {
+    limit: '1mb',
+    type: (req: IncomingMessage) =>
+      req.method === 'POST' &&
+      INVOICE_RUN_PREVIEW_PATH.test(req.url ?? '') &&
+      /^application\/json\b/.test(req.headers['content-type'] ?? ''),
+  });
   app.useBodyParser('json');
   app.useBodyParser('urlencoded', { extended: true });
   app.useBodyParser('text', { type: 'text/csv', limit: '2mb' });

@@ -2296,7 +2296,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     params: RR.InvoiceRunItemParams,
     query: RR.InvoiceRunReadQuery,
     response: RR.InvoiceRunView,
-    errors: [403, 404],
+    errors: [400, 403, 404],
   }),
   INV({
     method: 'get',

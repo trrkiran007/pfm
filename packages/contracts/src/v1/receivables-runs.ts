@@ -23,6 +23,22 @@ const DateSchema = z
   .regex(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/, 'must be a calendar date, YYYY-MM-DD')
   .openapi({ example: '2026-12-01' });
 
+/**
+ * C2: a period the caller names is a real day of 2000 to 2999 (the Slice 1 year rule, financialYear). A year before 2000,
+ * or a day the calendar does not have (2026-02-30), is 400 VALIDATION_FAILED, never a server error.
+ */
+const isCalendarDay = (text: string): boolean => {
+  const [y, m, d] = text.split('-').map(Number) as [number, number, number];
+  const probe = new Date(Date.UTC(y, m - 1, d));
+  return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
+};
+const PeriodDaySchema = DateSchema.refine(
+  (text) => Number(text.slice(0, 4)) >= 2000 && Number(text.slice(0, 4)) <= 2999,
+  {
+    message: 'must be a day of 2000 to 2999',
+  },
+).refine(isCalendarDay, { message: 'must be a day of the calendar' });
+
 const RunStateSchema = z.enum(['previewed', 'awaiting_approval', 'posting', 'posted', 'failed', 'discarded']);
 const RunKindSchema = z.enum(['recurring', 'ad_hoc']);
 
@@ -35,7 +51,7 @@ export const PreviewInvoiceRunBody = z
     z
       .object({
         kind: z.literal('recurring'),
-        period: DateSchema.optional().openapi({
+        period: PeriodDaySchema.optional().openapi({
           description:
             'Any day of the period to bill. The period follows the property cycle (OQ-63). Defaults to the property day.',
         }),

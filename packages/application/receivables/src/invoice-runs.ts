@@ -99,6 +99,8 @@ export type RunPreviewInput =
   | { readonly kind: 'ad_hoc'; readonly targets: readonly RunTargetInput[]; readonly lines: readonly RunLineInput[] };
 
 const zero = 0n;
+/** BR-MNY-01: the largest paise amount a JSON number and a bigint column both carry (2^53-1). */
+const MAX_MONEY_PAISE = BigInt(Number.MAX_SAFE_INTEGER);
 const subjectKeyOf = (kind: 'unit' | 'member', id: string): string => `${kind}:${id}`;
 
 /** The API view of a stored run. */
@@ -607,6 +609,15 @@ export class InvoiceRunService {
     const day =
       input.kind === 'recurring' ? (input.period ?? localDateInZone(this.d.clock.now(), e.value.timezone)) : null;
     const plan = await this.planning(tenantId, propertyId, input, day, facts);
+    // BR-MNY-01 (C4): a run whose total would pass 2^53-1 paise is refused before anything is stored.
+    const previewTotal = plan.items.reduce((sum, i) => sum + (i.state === 'ready' ? i.totalMinor : zero), zero);
+    if (previewTotal > MAX_MONEY_PAISE)
+      return err(
+        domainError(
+          ReceivablesErrorCodes.AMOUNT_OUT_OF_RANGE,
+          'The run total would pass 2^53-1 paise; nothing is stored (BR-MNY-01)',
+        ),
+      );
     const scope = { tenantId, propertyId, userId: actor.userId };
     return abortable(() =>
       this.d.uow.run(scope, async (tx) => {
