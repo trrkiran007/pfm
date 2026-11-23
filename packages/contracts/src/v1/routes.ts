@@ -16,6 +16,8 @@ import * as R from './resources';
 import * as RS from './residency';
 import * as RC from './receivables';
 import * as RD from './receivables-docs';
+import * as RI from './receivables-invoices';
+import * as ID from './receivables-invoices-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -103,6 +105,14 @@ function BKG(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): Rou
 /** Receivables routes (I4 slice 1: collecting entity, billing settings, number series): authenticated, tagged `billing`. */
 function RCV(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): RouteDef {
   return { auth: true, tag: 'billing', ...d };
+}
+
+/**
+ * I4 slice 2 invoicing (BIL-07, BIL-08, BIL-10 and the billable accounts): authenticated, tagged `invoicing`. The tag is
+ * separate from the slice-1 `billing` operations so that their snapshot assertions stay as they were.
+ */
+function INV(d: Omit<RouteDef, 'auth' | 'tag'> & { readonly tag?: string }): RouteDef {
+  return { auth: true, tag: 'invoicing', ...d };
 }
 
 /** Residency routes (members, occupancy, consumer self-service): authenticated, tagged `residency`. */
@@ -1915,6 +1925,92 @@ export const V1_ROUTES: readonly RouteDef[] = [
     body: RC.PatchNumberSeriesBody,
     response: RC.NumberSeriesView,
     errors: [400, 403, 404, 409],
+  }),
+  INV({
+    method: 'get',
+    path: '/properties/{propertyId}/invoices',
+    operationId: 'listInvoices',
+    codes: ID.codes.listInvoices,
+    examples: ID.examples.listInvoices,
+    summary: 'List the invoices of a property, filtered by account and state (staff, cursor pages)',
+    requirements: ['BIL-07', 'BR-ACC-01', 'API-08'],
+    params: RC.ReceivablesParams,
+    query: RI.InvoiceListQuery,
+    response: RI.InvoiceList,
+    errors: [403, 404],
+  }),
+  INV({
+    method: 'post',
+    path: '/properties/{propertyId}/invoices',
+    operationId: 'createInvoice',
+    codes: ID.codes.createInvoice,
+    examples: ID.examples.createInvoice,
+    summary: 'Post an ad-hoc invoice for one unit or one member',
+    description:
+      'BIL-08 / ADR-0015. One transaction: the posting gate, the issuing entity on the property day, the account, the invoice and its lines, the series number, the ledger row, the audit and the event. A pending entity change refuses with 409 ENTITY_CHANGE_PENDING and takes no number. The bill-to name is read from residency and sealed; a replay returns it from the sealed form. Idempotent (ADR-0007).',
+    requirements: ['BIL-08', 'BR-MNY-02', 'BR-MNY-03', 'BR-MNY-05', 'OQ-64', 'OQ-67', 'OQ-78'],
+    params: RC.ReceivablesParams,
+    body: RI.CreateInvoiceBody,
+    response: RI.InvoiceView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  INV({
+    method: 'get',
+    path: '/properties/{propertyId}/invoices/{invoiceId}',
+    operationId: 'getInvoice',
+    codes: ID.codes.getInvoice,
+    examples: ID.examples.getInvoice,
+    summary: 'Read one invoice; include=lines embeds its lines',
+    requirements: ['BIL-07', 'BIL-09', 'BR-ACC-01', 'API-08'],
+    params: RI.InvoiceItemParams,
+    query: ReadParamsSchema,
+    response: RI.InvoiceView,
+    errors: [403, 404],
+  }),
+  INV({
+    method: 'post',
+    path: '/properties/{propertyId}/invoices/{invoiceId}/cancel',
+    operationId: 'cancelInvoice',
+    codes: ID.codes.cancelInvoice,
+    examples: ID.examples.cancelInvoice,
+    summary: 'Cancel a posted unpaid invoice with a reason; the number is kept',
+    description:
+      'BIL-10 / BR-BIL-08 / OQ-62. Tenant administrator and accountant (invoice:delete). An invoice with a payment or a net applied credit is 422 INVOICE_HAS_ALLOCATIONS until the allocation is reversed. The series is not touched. Idempotent (ADR-0007).',
+    requirements: ['BIL-10', 'BR-BIL-08', 'BR-MNY-03', 'OQ-62'],
+    params: RI.InvoiceItemParams,
+    body: RI.CancelInvoiceBody,
+    response: RI.InvoiceView,
+    status: 200,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  INV({
+    method: 'get',
+    path: '/properties/{propertyId}/accounts',
+    operationId: 'listAccounts',
+    codes: ID.codes.listAccounts,
+    examples: ID.examples.listAccounts,
+    summary: 'List the billable accounts of a property with their dues and advance',
+    requirements: ['BIL-03', 'BR-MNY-04', 'API-08'],
+    params: RC.ReceivablesParams,
+    query: ListParamsSchema,
+    response: RI.AccountList,
+    errors: [403, 404],
+  }),
+  INV({
+    method: 'get',
+    path: '/properties/{propertyId}/accounts/{accountId}',
+    operationId: 'getAccount',
+    codes: ID.codes.getAccount,
+    examples: ID.examples.getAccount,
+    summary: 'Read one billable account',
+    requirements: ['BIL-03', 'BR-MNY-04', 'API-08'],
+    params: RI.AccountItemParams,
+    query: ReadParamsSchema,
+    response: RI.AccountView,
+    errors: [403, 404],
   }),
 ];
 

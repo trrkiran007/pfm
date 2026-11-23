@@ -37,12 +37,16 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
     // I4 slice 1 (approved plan, RWA-01): creating a collecting entity schedules a change of the account that receives
     // money, so a repeated request must not schedule a second change. OQ-84 (ADR-0015 addendum A) also marks opening a
     // financial year's number series, so a repeated request returns the series it opened. These are the two I4 additions.
+    // I4 slice 2 (ADR-0007, BIL-08, BIL-10): posting an invoice creates money and cancelling one reverses a balance, so a
+    // repeated request must not post or cancel twice. These are the two slice-2 additions, appended in route order.
     expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual([
       'POST /properties/{propertyId}/bookings',
       'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
       'POST /properties/{propertyId}/amenities/{amenityId}/closures',
       'POST /properties/{propertyId}/collecting-entities',
       'POST /properties/{propertyId}/number-series',
+      'POST /properties/{propertyId}/invoices',
+      'POST /properties/{propertyId}/invoices/{invoiceId}/cancel',
     ]);
   });
 });
