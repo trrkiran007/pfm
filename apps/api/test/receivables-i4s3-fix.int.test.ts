@@ -467,3 +467,23 @@ describe('M3 / CLAUDE.md sections 5 and 9: every outbox row a credit reversal or
     });
   });
 });
+
+describe('m3 / API-08: a read of one opening import leaves its row results out unless include=rows asks for them', () => {
+  it('m3: GET without include has no rows; include=rows has them; an unknown include value is 400 VALIDATION_FAILED', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Include Rows', [{ code: 'R-9', status: 'vacant' }]);
+    const made = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['due', P.units['R-9']!, '', '100', D]]));
+    const id = made.body.id as string;
+    const bare = await h.req('get', `/properties/${P.id}/opening-balances/imports/${id}`, { token: a.admin.accessToken });
+    expect(bare.status).toBe(200);
+    expect(bare.body).not.toHaveProperty('rows');
+    expect(bare.body.loadedCount).toBe(1);
+    const withRows = await h
+      .req('get', `/properties/${P.id}/opening-balances/imports/${id}?include=rows`, { token: a.admin.accessToken });
+    expect(withRows.status).toBe(200);
+    expect(withRows.body.rows).toEqual([expect.objectContaining({ row: 1, status: 'loaded' })]);
+    const unknown = await h
+      .req('get', `/properties/${P.id}/opening-balances/imports/${id}?include=lines`, { token: a.admin.accessToken });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error.code).toBe('VALIDATION_FAILED');
+  });
+});
