@@ -186,7 +186,10 @@ export interface CreditApplicationDto {
 
 /** BIL-11: the outcome of one row. A dry run reports `valid` rows; a commit reports `loaded` or `rejected` ones. */
 export interface OpeningRowResultDto {
+  /** The data-row number (1-based, the header not counted). */
   readonly row: number;
+  /** R1 / D1: the physical line of the row in the file (the header is line 1; blank and quoted lines are counted). */
+  readonly line: number;
   readonly status: 'valid' | 'loaded' | 'rejected';
   readonly kind?: 'due' | 'advance';
   readonly field?: string;

@@ -65,9 +65,11 @@ export const OpeningImportReadQuery = ReadParamsSchema.extend({
 /** BIL-11: `dryRun=true` validates and writes nothing but the import record; a commit needs an Idempotency-Key. */
 export const OpeningImportQuery = z.object({ dryRun: z.enum(['true', 'false']).default('false') });
 
+/** R1 / D1: `row` is the data-row number (the header not counted); `line` is the physical line of the row in the file. */
 export const OpeningRowView = z
   .object({
     row: z.number().int(),
+    line: z.number().int(),
     status: z.enum(['valid', 'loaded', 'rejected']),
     kind: z.enum(['due', 'advance']).optional(),
     field: z.string().optional(),

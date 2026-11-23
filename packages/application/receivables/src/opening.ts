@@ -17,6 +17,7 @@ import {
   localDateInZone,
   ok,
   type Actor,
+  type CsvRow,
   type LocalDate,
 } from '@propsquare/shared-kernel';
 import type { ReceivablesTx } from './ports';
@@ -41,6 +42,7 @@ const partyKey = (p: AccountParty) => `${p.kind}:${p.id}`;
 /** A row after the facts of other contexts are read (before any transaction opens, I3 B2). */
 interface Checked {
   readonly row: number;
+  readonly line: number;
   readonly valid?: ValidOpeningRow;
   readonly billTo: { readonly memberId: string; readonly name: string } | null;
   readonly fault?: { readonly field: string; readonly code: string };
@@ -49,6 +51,7 @@ interface Checked {
 /** A row's outcome as it is stored and answered. */
 type Outcome = {
   row: number;
+  line: number;
   status: OpeningRowResultDto['status'];
   kind?: 'due' | 'advance';
   field?: string;
@@ -74,12 +77,8 @@ export class OpeningService {
   constructor(private readonly d: ReceivablesDeps) {}
 
   /** The rows, checked against the published unit and member facts before any transaction opens. */
-  private async check(
-    tenantId: string,
-    propertyId: string,
-    rows: readonly { cells: Readonly<Record<string, string>> }[],
-  ): Promise<Checked[]> {
-    const shaped = rows.map((r, i) => ({ row: i + 1, result: validateOpeningRow(i + 1, r.cells) }));
+  private async check(tenantId: string, propertyId: string, rows: readonly CsvRow[]): Promise<Checked[]> {
+    const shaped = rows.map((r, i) => ({ row: i + 1, line: r.line, result: validateOpeningRow(i + 1, r.cells) }));
     const valid = shaped.flatMap((s) => (s.result.ok ? [s.result.value] : []));
     const unitIds = [...new Set(valid.filter((v) => v.party.kind === 'unit').map((v) => v.party.id))];
     const memberIds = [...new Set(valid.filter((v) => v.party.kind === 'member').map((v) => v.party.id))];
@@ -95,24 +94,26 @@ export class OpeningService {
     const allMembers = [...new Set([...memberIds, ...occupants.map((o) => o.memberId)])];
     const members = allMembers.length ? await this.d.parties.members(tenantId, propertyId, allMembers) : [];
     const memberById = new Map(members.map((m) => [m.id, m] as const));
-    return shaped.map(({ row, result }): Checked => {
-      if (!result.ok) return { row, billTo: null, fault: { field: result.error.field, code: result.error.code } };
+    return shaped.map(({ row, line, result }): Checked => {
+      if (!result.ok)
+        return { row, line, billTo: null, fault: { field: result.error.field, code: result.error.code } };
       const v = result.value;
       if (v.party.kind === 'unit') {
         const unit = unitById.get(v.party.id);
-        if (!unit) return { row, billTo: null, fault: { field: 'unitId', code: 'UNIT_NOT_FOUND' } };
+        if (!unit) return { row, line, billTo: null, fault: { field: 'unitId', code: 'UNIT_NOT_FOUND' } };
         // BR-PRK-08: a parking space is never invoiced on its own; its opening balance is refused too.
-        if (unit.isParkingSpace) return { row, billTo: null, fault: { field: 'unitId', code: 'UNIT_NOT_BILLABLE' } };
+        if (unit.isParkingSpace)
+          return { row, line, billTo: null, fault: { field: 'unitId', code: 'UNIT_NOT_BILLABLE' } };
         // OQ-74: a blocked unit may carry an opening due. The bill-to is the occupant as of now (OQ-78), if any.
         const occupant = v.kind === 'due' ? memberById.get(occupantOf.get(unit.id) ?? '') : undefined;
         const billTo =
           occupant && occupant.status !== 'archived' ? { memberId: occupant.id, name: occupant.name } : null;
-        return { row, valid: v, billTo };
+        return { row, line, valid: v, billTo };
       }
       const member = memberById.get(v.party.id);
       if (!member || member.status === 'archived')
-        return { row, billTo: null, fault: { field: 'memberId', code: 'MEMBER_NOT_BILLABLE' } };
-      return { row, valid: v, billTo: { memberId: member.id, name: member.name } };
+        return { row, line, billTo: null, fault: { field: 'memberId', code: 'MEMBER_NOT_BILLABLE' } };
+      return { row, line, valid: v, billTo: { memberId: member.id, name: member.name } };
     });
   }
 
@@ -196,21 +197,29 @@ export class OpeningService {
       const active = await tx.openings.activeSets(parties);
       const outcome: Outcome[] = [];
       const loads: { checked: Checked; valid: ValidOpeningRow }[] = [];
-      const overflow: { row: number; field: string; code: string }[] = [];
+      const overflow: { row: number; line: number; field: string; code: string }[] = [];
       for (const r of checked) {
         if (!r.valid) {
-          outcome.push({ row: r.row, status: 'rejected', field: r.fault!.field, code: r.fault!.code });
+          outcome.push({ row: r.row, line: r.line, status: 'rejected', field: r.fault!.field, code: r.fault!.code });
           continue;
         }
         if (active.has(partyKey(r.valid.party))) {
           const field = r.valid.party.kind === 'unit' ? 'unitId' : 'memberId';
-          outcome.push({ row: r.row, status: 'rejected', kind: r.valid.kind, field, code: 'OPENING_SET_ACTIVE' });
+          outcome.push({
+            row: r.row,
+            line: r.line,
+            status: 'rejected',
+            kind: r.valid.kind,
+            field,
+            code: 'OPENING_SET_ACTIVE',
+          });
           continue;
         }
         // D2: an advance is a balance already held, so its credit date may not be after the import's business date.
         if (r.valid.kind === 'advance' && compareLocalDate(r.valid.date, today) > 0) {
           outcome.push({
             row: r.row,
+            line: r.line,
             status: 'rejected',
             kind: 'advance',
             field: 'date',
@@ -226,11 +235,11 @@ export class OpeningService {
             ? { balance: slot.balance + r.valid.amountMinor, advance: slot.advance }
             : { balance: slot.balance, advance: slot.advance + r.valid.amountMinor };
         if (next.balance > MAX_MONEY_PAISE || next.advance > MAX_MONEY_PAISE) {
-          overflow.push({ row: r.row, field: 'amountMinor', code: 'AMOUNT_OUT_OF_RANGE' });
+          overflow.push({ row: r.row, line: r.line, field: 'amountMinor', code: 'AMOUNT_OUT_OF_RANGE' });
           continue;
         }
         balanceOf.set(key, next);
-        outcome.push({ row: r.row, status: mode.dryRun ? 'valid' : 'loaded', kind: r.valid.kind });
+        outcome.push({ row: r.row, line: r.line, status: mode.dryRun ? 'valid' : 'loaded', kind: r.valid.kind });
         loads.push({ checked: r, valid: r.valid });
       }
       // BR-MNY-01 / OQ-74: a row that would pass 2^53-1 paise on its account, or a file whose loaded total would, refuses
