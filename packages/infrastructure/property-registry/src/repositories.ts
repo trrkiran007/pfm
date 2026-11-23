@@ -530,6 +530,14 @@ export class DrizzleParkingRepository implements ParkingRepository {
     };
   }
 
+  async spaceUnitIds(): Promise<string[]> {
+    const rows = await this.db
+      .select({ unitId: s.parkingSpace.unitId })
+      .from(s.parkingSpace)
+      .where(eq(s.parkingSpace.propertyId, this.propertyId));
+    return rows.map((r) => r.unitId);
+  }
+
   async allSpaces(): Promise<ParkingSpaceRecord[]> {
     const rows = await this.db
       .select({ space: s.parkingSpace, code: s.unit.code })

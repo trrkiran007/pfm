@@ -17,6 +17,8 @@ export interface UnitFact {
   /** Ancestor node ids from the root down to the unit's node (inclusive). */
   readonly ancestry: readonly string[];
   readonly parentUnitId: string | null;
+  /** BR-PRK-08 (additive): true when the unit is a parking space; a parking space is never invoiced on its own. */
+  readonly isParkingSpace: boolean;
 }
 
 export interface ParkingAllotmentFact {

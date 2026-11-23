@@ -105,6 +105,8 @@ export interface ParkingRepository {
   /** Spaces of the property with their codes, for the draw and listings. */
   spaces(filter: { status?: string; servingTowerId?: string }, page: PageRequest): Promise<Page<ParkingSpaceRecord>>;
   allSpaces(): Promise<ParkingSpaceRecord[]>;
+  /** BR-PRK-08: the unit ids of the property's parking spaces, in one statement (the unit facts read it). */
+  spaceUnitIds(): Promise<string[]>;
   insertSpace(r: ParkingSpaceRecord): Promise<void>;
   updateSpace(space: ParkingSpace, expectedVersion: number): Promise<boolean>;
   setServingTowers(spaceUnitId: string, towerIds: readonly string[]): Promise<void>;
