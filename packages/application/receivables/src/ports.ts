@@ -277,8 +277,15 @@ export interface AccountRepository {
    * A party with no account gets one with zero balances; a concurrent creation converges on one row.
    */
   lockParties(parties: readonly AccountParty[]): Promise<AccountRow[]>;
+  /**
+   * The accounts of the parties as they are now, read without a lock and without creating any: a dry run reads its
+   * balances this way and writes nothing (M1 batching: one query for the id list).
+   */
+  peekParties(parties: readonly AccountParty[]): Promise<AccountRow[]>;
   /** One account; `forUpdate` takes the row lock. */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<AccountRow | null>;
+  /** M1: several accounts of the property in one read; `forUpdate` locks them in ascending id. */
+  getMany(ids: readonly string[], opts?: { forUpdate?: boolean }): Promise<AccountRow[]>;
   /** API-08: one keyset page of the property's accounts, limit + 1 rows. */
   page(request: PageRequest): Promise<Page<AccountRow>>;
   /** Writes the caches and the sequence after one ledger row, and bumps the version. */
@@ -455,6 +462,8 @@ export interface CreditApplicationRow {
 export interface CreditRepository {
   /** The lots of one account, oldest credit date first then id (BR-BIL-05); a lot's remainder is computed here. */
   lotsOf(accountId: string): Promise<CreditLotRow[]>;
+  /** M1: the lots of several accounts in one read, grouped by account in the same order as `lotsOf`. */
+  lotsOfMany(accountIds: readonly string[]): Promise<Map<string, CreditLotRow[]>>;
   insertLot(row: {
     readonly id: string;
     readonly accountId: string;

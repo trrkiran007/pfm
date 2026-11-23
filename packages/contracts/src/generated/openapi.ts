@@ -20113,7 +20113,7 @@ export interface operations {
           'application/json': components['schemas']['OpeningImport'];
         };
       };
-      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -20179,7 +20179,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT, ENTITY_CHANGE_PENDING. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -20207,7 +20207,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, NO_COLLECTING_ENTITY. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, NO_COLLECTING_ENTITY, AMOUNT_OUT_OF_RANGE, OPENING_FILE_TOO_LARGE, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;

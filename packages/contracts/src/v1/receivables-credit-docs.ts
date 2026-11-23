@@ -44,11 +44,20 @@ export const codes = {
     422: ['PROPERTY_ARCHIVED'],
   },
   importOpeningBalances: {
-    400: ['VALIDATION_FAILED'],
+    // A commit without its Idempotency-Key is 400; a dry run needs none (the header is required only when dryRun=false).
+    400: ['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['CONFLICT'],
-    422: ['PROPERTY_ARCHIVED', 'NO_COLLECTING_ENTITY'],
+    409: ['CONFLICT', 'ENTITY_CHANGE_PENDING'],
+    // A commit above 1,000 data rows is OPENING_FILE_TOO_LARGE; a file whose amounts would pass 2^53-1 paise is
+    // AMOUNT_OUT_OF_RANGE for the whole file (the error names the rows), in a dry run and a commit alike.
+    422: [
+      'PROPERTY_ARCHIVED',
+      'NO_COLLECTING_ENTITY',
+      'AMOUNT_OUT_OF_RANGE',
+      'OPENING_FILE_TOO_LARGE',
+      'IDEMPOTENCY_KEY_REUSED',
+    ],
   },
   getOpeningImport: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
 } as const;

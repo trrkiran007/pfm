@@ -185,10 +185,12 @@ export async function postInvoices(
   const accounts = new Map<string, AccountRow>();
   for (const row of locked)
     accounts.set(partyKey({ kind: row.unitId ? 'unit' : 'member', id: row.unitId ?? row.memberId ?? '' }), row);
+  // M1: the lots of every locked account in one read (one query for the id list, not one per account).
+  const lotsById = await tx.credit.lotsOfMany(locked.map((row) => row.id));
   const lots = new Map<string, CreditLotRow[]>();
   for (const row of locked) {
     const key = partyKey({ kind: row.unitId ? 'unit' : 'member', id: row.unitId ?? row.memberId ?? '' });
-    lots.set(key, await tx.credit.lotsOf(row.id));
+    lots.set(key, lotsById.get(row.id) ?? []);
   }
 
   // 4. Totals, credit, ledger rows and balances for every draft, in memory, before any number is taken (BR-MNY-01, m1).

@@ -1,4 +1,5 @@
 import {
+  abort,
   abortable,
   appError,
   AppErrorCodes,
@@ -8,12 +9,17 @@ import {
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import { nextLedgerEntry } from '@propsquare/domain-receivables';
+import { MAX_MONEY_PAISE, nextLedgerEntry } from '@propsquare/domain-receivables';
 import { err, localDateInZone, ok, type Actor, type LocalDate } from '@propsquare/shared-kernel';
 import type { ReceivablesTx } from './ports';
 import { auditDenialAfter, enter } from './access';
 import { toMinor, type OpeningImportDto, type OpeningRowResultDto } from './dto';
-import { readOpeningCsv, validateOpeningRow, type ValidOpeningRow } from './opening-input';
+import {
+  MAX_OPENING_COMMIT_ROWS,
+  readOpeningCsv,
+  validateOpeningRow,
+  type ValidOpeningRow,
+} from './opening-input';
 import { enterPostingGate, postInvoices, type PostingContext, type PostingDraft } from './posting';
 import type { AccountParty, OpeningImportRow, R, ReceivablesDeps } from './ports';
 
@@ -122,6 +128,14 @@ export class OpeningService {
     if (!file.ok) return file;
     if (!mode.dryRun && !input.idem)
       return err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REQUIRED, 'This request needs an Idempotency-Key header'));
+    // M1 / OQ-81: one commit is one transaction, so it loads at most MAX_OPENING_COMMIT_ROWS data rows; a dry run validates the whole file.
+    if (!mode.dryRun && file.value.rows.length > MAX_OPENING_COMMIT_ROWS)
+      return err(
+        appError(
+          AppErrorCodes.OPENING_FILE_TOO_LARGE,
+          `A commit loads at most ${MAX_OPENING_COMMIT_ROWS} data rows; split the file or validate it with a dry run`,
+        ),
+      );
     const idem = input.idem;
     if (!mode.dryRun && idem) {
       const stored = await this.d.uow.storedIdempotency({ tenantId, propertyId }, actor.userId, idem.key);
@@ -156,19 +170,21 @@ export class OpeningService {
       const partyOf = new Map<string, AccountParty>();
       for (const r of checked) if (r.valid) partyOf.set(partyKey(r.valid.party), r.valid.party);
       const parties = [...partyOf.values()];
-      // Commit only, in ADR-0015 order: the gate (above), then the accounts ascending (missing ones are created here).
+      // ADR-0015: a commit locks the accounts ascending (missing ones are created here); a dry run reads them and writes
+      // nothing. Both see the same balances, so the same rows are refused for the same reason (BR-MNY-01).
+      const rows = mode.dryRun ? await tx.accounts.peekParties(parties) : await tx.accounts.lockParties(parties);
       const accountIdOf = new Map<string, string>();
-      if (!mode.dryRun) {
-        for (const row of await tx.accounts.lockParties(parties))
-          accountIdOf.set(
-            partyKey(row.unitId ? { kind: 'unit', id: row.unitId } : { kind: 'member', id: row.memberId ?? '' }),
-            row.id,
-          );
+      const balanceOf = new Map<string, { balance: bigint; advance: bigint }>();
+      for (const row of rows) {
+        const key = partyKey(row.unitId ? { kind: 'unit', id: row.unitId } : { kind: 'member', id: row.memberId ?? '' });
+        accountIdOf.set(key, row.id);
+        balanceOf.set(key, { balance: row.balanceMinor, advance: row.advanceBalanceMinor });
       }
       // OQ-74: one active opening set per account, decided under the account locks on a commit.
       const active = await tx.openings.activeSets(parties);
       const outcome: Outcome[] = [];
       const loads: { checked: Checked; valid: ValidOpeningRow }[] = [];
+      const overflow: { row: number; field: string; code: string }[] = [];
       for (const r of checked) {
         if (!r.valid) {
           outcome.push({ row: r.row, status: 'rejected', field: r.fault!.field, code: r.fault!.code });
@@ -179,9 +195,33 @@ export class OpeningService {
           outcome.push({ row: r.row, status: 'rejected', kind: r.valid.kind, field, code: 'OPENING_SET_ACTIVE' });
           continue;
         }
+        // BR-MNY-01: a balance or advance that would pass 2^53-1 paise refuses its own row, in both modes, before any write.
+        const key = partyKey(r.valid.party);
+        const slot = balanceOf.get(key) ?? { balance: 0n, advance: 0n };
+        const next =
+          r.valid.kind === 'due'
+            ? { balance: slot.balance + r.valid.amountMinor, advance: slot.advance }
+            : { balance: slot.balance, advance: slot.advance + r.valid.amountMinor };
+        if (next.balance > MAX_MONEY_PAISE || next.advance > MAX_MONEY_PAISE) {
+          overflow.push({ row: r.row, field: 'amountMinor', code: 'AMOUNT_OUT_OF_RANGE' });
+          continue;
+        }
+        balanceOf.set(key, next);
         outcome.push({ row: r.row, status: mode.dryRun ? 'valid' : 'loaded', kind: r.valid.kind });
         loads.push({ checked: r, valid: r.valid });
       }
+      // BR-MNY-01 / OQ-74: a row that would pass 2^53-1 paise on its account, or a file whose loaded total would, refuses
+      // the whole file with 422 AMOUNT_OUT_OF_RANGE, in a dry run and a commit alike (nothing written, no number taken).
+      // The error names each row that crosses the limit (row, field, code); the total is then never stated in a response.
+      const fileTotal = loads.reduce((s, l) => s + l.valid.amountMinor, 0n);
+      if (overflow.length > 0 || fileTotal > MAX_MONEY_PAISE)
+        abort(
+          appError(
+            AppErrorCodes.AMOUNT_OUT_OF_RANGE,
+            'The loaded amounts of this file would pass the largest accepted amount (BR-MNY-01); nothing was loaded',
+            overflow,
+          ),
+        );
       if (!mode.dryRun) {
         // The dues: opening invoices through the posting engine, on the opening series, with their original due dates.
         const dues = loads.filter((l) => l.valid.kind === 'due');
@@ -196,10 +236,15 @@ export class OpeningService {
         dues.forEach((l, i) => {
           outcome.find((o) => o.row === l.checked.row)!.invoiceId = posted[i]!.invoice.id;
         });
-        // The advances: lots with their credit dates, one ledger row each (OQ-71). They wait for the next invoice.
-        for (const l of loads.filter((x) => x.valid.kind === 'advance')) {
+        // The advances: lots with their credit dates, one ledger row each (OQ-71). They wait for the next invoice. The
+        // accounts are read once more after the dues moved their positions (M1: one query), then each advance moves the
+        // position it reads, in file order.
+        const advances = loads.filter((x) => x.valid.kind === 'advance');
+        const accountIds = [...new Set(advances.map((l) => accountIdOf.get(partyKey(l.valid.party)) ?? ''))];
+        const current = new Map((await tx.accounts.getMany(accountIds, { forUpdate: true })).map((a) => [a.id, a]));
+        for (const l of advances) {
           const accountId = accountIdOf.get(partyKey(l.valid.party));
-          const account = accountId ? await tx.accounts.get(accountId, { forUpdate: true }) : null;
+          const account = accountId ? current.get(accountId) : undefined;
           if (!account) throw new Error('the account of an opening advance is missing');
           const lotId = this.d.ids.next();
           await tx.credit.insertLot({
@@ -234,10 +279,16 @@ export class OpeningService {
             advance: next.advanceAfter,
             ledgerSeq: next.seq,
           });
+          current.set(account.id, {
+            ...account,
+            balanceMinor: next.balanceAfter,
+            advanceBalanceMinor: next.advanceAfter,
+            ledgerSeq: next.seq,
+          });
           outcome.find((o) => o.row === l.checked.row)!.creditLotId = lotId;
         }
       }
-      const loadedTotal = loads.reduce((s, l) => s + l.valid.amountMinor, 0n);
+      const loadedTotal = fileTotal;
       const loadedCount = loads.length;
       const record: OpeningImportRow = {
         id: importId,

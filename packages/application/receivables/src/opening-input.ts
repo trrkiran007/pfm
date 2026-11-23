@@ -12,6 +12,9 @@ import type { LocalDate } from '@propsquare/shared-kernel';
 
 export const OPENING_COLUMNS = ['kind', 'unitId', 'memberId', 'amountMinor', 'date'] as const;
 
+/** M1 / OQ-81: the most data rows one commit loads (one transaction); a larger file is refused as OPENING_FILE_TOO_LARGE. */
+export const MAX_OPENING_COMMIT_ROWS = 1_000;
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const AMOUNT_RE = /^[1-9]\d*$/;
 const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;

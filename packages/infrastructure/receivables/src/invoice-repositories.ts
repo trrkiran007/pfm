@@ -117,6 +117,20 @@ export class PgAccountRepository implements AccountRepository {
     return rows.map(toAccount);
   }
 
+  async peekParties(parties: readonly AccountParty[]): Promise<AccountRow[]> {
+    const unitIds = parties.filter((p) => p.kind === 'unit').map((p) => p.id);
+    const memberIds = parties.filter((p) => p.kind === 'member').map((p) => p.id);
+    if (unitIds.length + memberIds.length === 0) return [];
+    const { rows } = await this.client.query<AccountDbRow>(
+      `SELECT ${ACCOUNT_COLUMNS} FROM receivables.billable_account
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL
+          AND (unit_id = ANY($3::uuid[]) OR member_id = ANY($4::uuid[]))
+        ORDER BY id`,
+      [this.tenantId, this.propertyId, unitIds, memberIds],
+    );
+    return rows.map(toAccount);
+  }
+
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<AccountRow | null> {
     const { rows } = await this.client.query<AccountDbRow>(
       `SELECT ${ACCOUNT_COLUMNS} FROM receivables.billable_account
@@ -124,6 +138,17 @@ export class PgAccountRepository implements AccountRepository {
       [id, this.tenantId, this.propertyId],
     );
     return rows[0] ? toAccount(rows[0]) : null;
+  }
+
+  async getMany(ids: readonly string[], opts: { forUpdate?: boolean } = {}): Promise<AccountRow[]> {
+    if (ids.length === 0) return [];
+    const { rows } = await this.client.query<AccountDbRow>(
+      `SELECT ${ACCOUNT_COLUMNS} FROM receivables.billable_account
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND id = ANY($3::uuid[])
+        ORDER BY id${opts.forUpdate ? ' FOR UPDATE' : ''}`,
+      [this.tenantId, this.propertyId, [...ids].sort()],
+    );
+    return rows.map(toAccount);
   }
 
   async page(request: PageRequest): Promise<Page<AccountRow>> {
@@ -629,6 +654,12 @@ export class PgCreditRepository implements CreditRepository {
   ) {}
 
   async lotsOf(accountId: string): Promise<CreditLotRow[]> {
+    return (await this.lotsOfMany([accountId])).get(accountId) ?? [];
+  }
+
+  async lotsOfMany(accountIds: readonly string[]): Promise<Map<string, CreditLotRow[]>> {
+    const grouped = new Map<string, CreditLotRow[]>();
+    if (accountIds.length === 0) return grouped;
     const { rows } = await this.client.query<{
       id: string;
       account_id: string;
@@ -642,18 +673,22 @@ export class PgCreditRepository implements CreditRepository {
                                              WHERE a.lot_id = l.id AND a.tenant_id = l.tenant_id
                                                AND a.property_id = l.property_id), 0))::bigint AS remaining
          FROM receivables.advance_credit l
-        WHERE l.tenant_id = $1 AND l.property_id = $2 AND l.account_id = $3 AND l.deleted_at IS NULL
+        WHERE l.tenant_id = $1 AND l.property_id = $2 AND l.account_id = ANY($3::uuid[]) AND l.deleted_at IS NULL
         ORDER BY l.credit_on, l.id`,
-      [this.tenantId, this.propertyId, accountId],
+      [this.tenantId, this.propertyId, [...accountIds]],
     );
-    return rows.map((r) => ({
-      id: r.id,
-      accountId: r.account_id,
-      creditOn: r.credit_on as LocalDate,
-      originalMinor: r.original_minor,
-      remainingMinor: r.remaining,
-      origin: r.origin,
-    }));
+    for (const r of rows) {
+      const lot: CreditLotRow = {
+        id: r.id,
+        accountId: r.account_id,
+        creditOn: r.credit_on as LocalDate,
+        originalMinor: r.original_minor,
+        remainingMinor: r.remaining,
+        origin: r.origin,
+      };
+      grouped.set(r.account_id, [...(grouped.get(r.account_id) ?? []), lot]);
+    }
+    return grouped;
   }
 
   async insertLot(row: Parameters<CreditRepository['insertLot']>[0]): Promise<void> {

@@ -47,6 +47,7 @@ export const AppErrorCodes = {
   AMOUNT_OUT_OF_RANGE: 'AMOUNT_OUT_OF_RANGE',
   UNIT_BLOCKED: 'UNIT_BLOCKED',
   UNIT_NOT_BILLABLE: 'UNIT_NOT_BILLABLE',
+  OPENING_FILE_TOO_LARGE: 'OPENING_FILE_TOO_LARGE',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
