@@ -483,7 +483,7 @@ describe('BR-MNY-05 @concurrency more requests than pool connections', () => {
   }, 300_000);
 });
 
-describe('BR-MNY-06 property-local document dates, per property timezone', () => {
+describe('BR-MNY-06 property-local document dates, per property timezone @concurrency', () => {
   const TZ = { kolkata: 'Asia/Kolkata', auckland: 'Pacific/Auckland', la: 'America/Los_Angeles' } as const;
 
   it('BR-MNY-06: at 2026-11-23T20:00Z the issue date, due date and ledger date are the day of each property, not the UTC day', async () => {
