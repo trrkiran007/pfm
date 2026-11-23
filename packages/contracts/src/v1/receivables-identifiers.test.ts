@@ -22,7 +22,10 @@ describe('ADR-0008 numbers are never identifiers (contract)', () => {
   it.each(V1_ROUTES.map((r) => [r.operationId, r] as const))(
     'ADR-0008: %s has no path, query or body field named for a document number',
     (_id, route: RouteDef) => {
-      const names = [...fieldsOf(route.params), ...fieldsOf(route.query), ...fieldsOf(route.body)];
+      // N1: the staff list of invoices takes the exact `number` query and no other name of that kind.
+      const queryNames =
+        route.operationId === 'listInvoices' ? fieldsOf(route.query).filter((n) => n !== 'number') : fieldsOf(route.query);
+      const names = [...fieldsOf(route.params), ...queryNames, ...fieldsOf(route.body)];
       expect(names.filter((n) => DOCUMENT_NUMBER_NAME.test(n))).toEqual([]);
       // A path segment named for a document number (not a resource such as `number-series`, which is a counter set).
       expect(

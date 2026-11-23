@@ -80,7 +80,12 @@ describe('ADR-0008 numbers are never identifiers (invoicing operations)', () => 
   it.each(INVOICING.map((r) => [r.operationId, r] as const))(
     'ADR-0008: %s has no path, query or body field named for a document number',
     (_id, route) => {
-      const names = [...fieldsOf(route.params), ...fieldsOf(route.query), ...fieldsOf(route.body)];
+      // N1: the staff list of invoices takes the exact `number` query (and nothing else of that name).
+      const queryNames =
+        route.operationId === 'listInvoices'
+          ? fieldsOf(route.query).filter((n) => n !== 'number')
+          : fieldsOf(route.query);
+      const names = [...fieldsOf(route.params), ...queryNames, ...fieldsOf(route.body)];
       expect(
         names.filter((n) => /^(number|invoiceNumber|receiptNumber|documentNumber|invoiceNo|receiptNo)$/i.test(n)),
       ).toEqual([]);
