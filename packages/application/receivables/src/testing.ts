@@ -523,6 +523,8 @@ export class FakeReceivables {
       ledger: unsupportedInFake('ledger'),
       numbering: unsupportedInFake('numbering'),
       billTo: unsupportedInFake('billTo'),
+      credit: unsupportedInFake('credit'),
+      openings: unsupportedInFake('openings'),
       audit: {
         record: async (entry) => {
           mark();

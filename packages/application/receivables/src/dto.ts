@@ -125,7 +125,7 @@ export interface InvoiceDto {
   readonly number: string | null;
   readonly financialYear: number | null;
   readonly status: InvoiceState;
-  readonly source: 'ad_hoc';
+  readonly source: 'ad_hoc' | 'opening';
   readonly issueDate: LocalDate;
   readonly dueDate: LocalDate;
   /** BR-BIL-06: computed on read in the property's day; never stored. */
@@ -172,3 +172,38 @@ export const toMinor = (v: bigint): number => {
   if (v > MAX_MONEY_PAISE || v < -MAX_MONEY_PAISE) throw new RangeError('money beyond 2^53-1 paise (BR-MNY-01)');
   return Number(v);
 };
+
+/** BR-MNY-04 / ADR-0015: one credit application or reversal, as the staff API answers it (paise, ids and dates only). */
+export interface CreditApplicationDto {
+  readonly id: string;
+  readonly accountId: string;
+  readonly lotId: string;
+  readonly invoiceId: string;
+  readonly reversesId: string | null;
+  readonly amountMinor: number;
+  readonly createdAt: string;
+}
+
+/** BIL-11: the outcome of one row. A dry run reports `valid` rows; a commit reports `loaded` or `rejected` ones. */
+export interface OpeningRowResultDto {
+  readonly row: number;
+  readonly status: 'valid' | 'loaded' | 'rejected';
+  readonly kind?: 'due' | 'advance';
+  readonly field?: string;
+  readonly code?: string;
+  readonly invoiceId?: string;
+  readonly creditLotId?: string;
+}
+
+/** BIL-11: an opening import. `loadedCount` is what a commit loaded and what a dry run would load. */
+export interface OpeningImportDto {
+  readonly id: string;
+  readonly mode: 'dry_run' | 'commit';
+  readonly businessDate: string;
+  readonly rowCount: number;
+  readonly loadedCount: number;
+  readonly rejectedCount: number;
+  readonly loadedTotalMinor: number;
+  readonly createdAt: string;
+  readonly rows: readonly OpeningRowResultDto[];
+}

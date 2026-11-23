@@ -9,4 +9,7 @@ export * from './invoice-input';
 export * from './posting-plan';
 export * from './posting';
 export * from './invoices';
+export * from './credit';
+export * from './opening';
+export * from './opening-input';
 export * from './access';

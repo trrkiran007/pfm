@@ -184,6 +184,8 @@ export interface ReceivablesTx {
   readonly ledger: LedgerRepository;
   readonly numbering: NumberingPort;
   readonly billTo: BillToSeal;
+  readonly credit: CreditRepository;
+  readonly openings: OpeningImportRepository;
 }
 
 /** Scope of one unit of work: the tenant and property (RLS, ADR-0004) and the acting user, when there is one. */
@@ -283,7 +285,7 @@ export interface AccountRepository {
   advance(id: string, next: { balance: bigint; advance: bigint; ledgerSeq: number }): Promise<void>;
 }
 
-export type InvoiceSource = 'ad_hoc';
+export type InvoiceSource = 'ad_hoc' | 'opening';
 
 /** One invoice as stored (BIL-07, BIL-09). A number is null exactly while the invoice is a draft (BR-MNY-05). */
 export interface InvoiceRow {
@@ -376,7 +378,10 @@ export interface LedgerRecord {
   readonly accountId: string;
   readonly seq: number;
   readonly businessDate: LocalDate;
-  readonly entryType: 'invoice_posted' | 'invoice_cancelled';
+  readonly entryType:
+    'opening_due' | 'opening_advance' | 'invoice_posted' | 'invoice_cancelled' | 'credit_applied' | 'credit_reversed';
+  /** The kind of document the reference names: the invoice, the credit application or the advance lot. */
+  readonly refType: 'invoice' | 'credit_application' | 'advance_credit';
   readonly balanceDelta: bigint;
   readonly advanceDelta: bigint;
   readonly balanceAfter: bigint;
@@ -422,4 +427,69 @@ export interface BillToOpenItem {
   readonly memberId: string;
   readonly sealed: string;
   readonly labelId: string;
+}
+
+/** BIL-12 / OQ-71: one advance lot as the posting engine reads it: what it still holds (original less net applications). */
+export interface CreditLotRow {
+  readonly id: string;
+  readonly accountId: string;
+  readonly creditOn: LocalDate;
+  readonly originalMinor: bigint;
+  readonly remainingMinor: bigint;
+  readonly origin: 'opening_advance' | 'payment_overpayment';
+}
+
+/** One credit application (positive: applied to an invoice) or its reversal (negative, `reversesId` set; OQ-62). */
+export interface CreditApplicationRow {
+  readonly id: string;
+  readonly accountId: string;
+  readonly lotId: string;
+  readonly invoiceId: string;
+  readonly reversesId: string | null;
+  readonly amountMinor: bigint;
+  /** True when a reversal row refers to this application (checked under the account lock). */
+  readonly reversed: boolean;
+  readonly createdAt: Date;
+}
+
+export interface CreditRepository {
+  /** The lots of one account, oldest credit date first then id (BR-BIL-05); a lot's remainder is computed here. */
+  lotsOf(accountId: string): Promise<CreditLotRow[]>;
+  insertLot(row: {
+    readonly id: string;
+    readonly accountId: string;
+    readonly creditOn: LocalDate;
+    readonly originalMinor: bigint;
+    readonly origin: 'opening_advance';
+    readonly refType: 'opening_import';
+    readonly refId: string;
+  }): Promise<void>;
+  /** Writes an application or a reversal row (append-only) in the caller's transaction. */
+  insertApplication(row: Omit<CreditApplicationRow, 'reversed' | 'createdAt'>, reason: string | null): Promise<void>;
+  /** One application or reversal row of the property, with whether it has been reversed; null when not in this property. */
+  getApplication(id: string): Promise<CreditApplicationRow | null>;
+}
+
+/** BIL-11 / OQ-74: the opening import record and the opening sets already in force. */
+export interface OpeningImportRow {
+  readonly id: string;
+  readonly mode: 'dry_run' | 'commit';
+  readonly fileHash: string;
+  readonly businessDate: LocalDate;
+  readonly rowCount: number;
+  readonly loadedCount: number;
+  readonly rejectedCount: number;
+  readonly loadedTotalMinor: bigint;
+  readonly results: readonly unknown[];
+  readonly createdAt: Date;
+}
+
+export interface OpeningImportRepository {
+  insert(row: OpeningImportRow, createdBy: string | null): Promise<void>;
+  get(id: string): Promise<OpeningImportRow | null>;
+  /**
+   * OQ-74: the parties that already have an active opening set (an opening invoice not cancelled, or an opening advance
+   * lot). A party with no account has none. Keys are `unit:<id>` or `member:<id>`.
+   */
+  activeSets(parties: readonly AccountParty[]): Promise<Set<string>>;
 }

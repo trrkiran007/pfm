@@ -5,8 +5,10 @@ import {
   formatNumber,
   invoiceMachine,
   invoiceTotals,
+  allocateCredit,
   nextLedgerEntry,
   ReceivablesErrorCodes,
+  settlementOf,
   seriesStartYear,
   type InvoiceState,
   type SeriesKind,
@@ -27,6 +29,7 @@ import type {
   AccountParty,
   AccountRow,
   CollectingEntityRow,
+  CreditLotRow,
   InvoiceLineRow,
   InvoiceRow,
   NumberSeriesRow,
@@ -59,6 +62,10 @@ export interface PostingDraft {
   readonly lines: readonly ValidInvoiceLine[];
   /** OQ-64 / OQ-78: the bill-to person, read before the transaction; null for a vacant unit. */
   readonly billTo: { readonly memberId: string; readonly name: string } | null;
+  /** OQ-02: an opening due (no credit, no round-off, numbered on the opening series). Ad-hoc when absent. */
+  readonly source?: 'ad_hoc' | 'opening';
+  /** OQ-02: the original due date of an opening due; an ad-hoc invoice takes the property's offset. */
+  readonly dueDate?: LocalDate;
 }
 
 export interface PostedInvoice {
@@ -69,14 +76,14 @@ export interface PostedInvoice {
 
 const partyKey = (p: AccountParty) => `${p.kind}:${p.id}`;
 
-/** The invoice series of an entity for a financial year: open already, or opened now from the latest prefix (OQ-84). */
-async function invoiceSeriesFor(
+/** The series of an entity for a financial year and kind: open already, or opened now from the latest prefix (OQ-84). */
+async function seriesFor(
   tx: ReceivablesTx,
   ctx: PostingContext,
   entity: CollectingEntityRow,
+  kind: SeriesKind,
   startYear: number,
 ): Promise<NumberSeriesRow> {
-  const kind: SeriesKind = 'invoice';
   const live = await tx.series.listForProperty();
   const ofEntity = live.filter((r) => r.collectingEntityId === entity.id && r.series === kind);
   const open = ofEntity.find((r) => r.financialYear === startYear);
@@ -85,7 +92,7 @@ async function invoiceSeriesFor(
     (best, r) => (best === null || r.financialYear > best.financialYear ? r : best),
     null,
   );
-  if (!latest) abort(domainError('INVALID_STATE', 'The collecting entity has no invoice series to carry forward'));
+  if (!latest) abort(domainError('INVALID_STATE', 'The collecting entity has no series of this kind to carry forward'));
   // ADR-0015 addendum B: the registration lock is taken only when a series must be created, and before its row.
   await tx.prefixes.lockHolders(entity.taxRegistration);
   await tx.series.insertIfAbsent({
@@ -105,16 +112,25 @@ async function invoiceSeriesFor(
   const after = (await tx.series.listForProperty()).find(
     (r) => r.collectingEntityId === entity.id && r.series === kind && r.financialYear === startYear,
   );
-  if (!after) abort(domainError('INVALID_STATE', 'The invoice series of this financial year could not be opened'));
+  if (!after) abort(domainError('INVALID_STATE', 'The series of this financial year could not be opened'));
   return after;
 }
 
-/** BIL-05 / BIL-08 / ADR-0015: posts the drafts as invoices in one transaction, locking in the order above. */
+/** The ledger position of an account as the posting computes it: the last sequence and the balances after it. */
+const positionOf = (a: AccountRow) => ({ seq: a.ledgerSeq, balance: a.balanceMinor, advance: a.advanceBalanceMinor });
+
+/**
+ * BIL-05 / BIL-08 / BIL-11 / BIL-12 / ADR-0015: posts the drafts as invoices in one transaction, locking in the order
+ * above. An ad-hoc draft takes advance credit oldest first (BIL-12); an opening draft never does (OQ-74) and is numbered
+ * on the opening series (`options.series`, OQ-02).
+ */
 export async function postInvoices(
   tx: ReceivablesTx,
   ctx: PostingContext,
   drafts: readonly PostingDraft[],
+  options: { readonly series?: SeriesKind } = {},
 ): Promise<PostedInvoice[]> {
+  const kind: SeriesKind = options.series ?? 'invoice';
   // 1. The gate: no entity has ever been set up when the gate row does not exist (NO_COLLECTING_ENTITY).
   const gate = await tx.settings.lockGateForShare();
   if (!gate)
@@ -146,37 +162,66 @@ export async function postInvoices(
       ),
     );
 
-  // 3. The accounts, ascending id (ADR-0015). Each account's running state is kept in memory for the drafts that follow.
+  // 3. The accounts, ascending id (ADR-0015), and their lots: credit is read under the account's own lock.
   const locked = await tx.accounts.lockParties(drafts.map((d) => d.party));
   const accounts = new Map<string, AccountRow>();
   for (const row of locked)
     accounts.set(partyKey({ kind: row.unitId ? 'unit' : 'member', id: row.unitId ?? row.memberId ?? '' }), row);
+  const lots = new Map<string, CreditLotRow[]>();
+  for (const row of locked) {
+    const key = partyKey({ kind: row.unitId ? 'unit' : 'member', id: row.unitId ?? row.memberId ?? '' });
+    lots.set(key, await tx.credit.lotsOf(row.id));
+  }
 
-  // 4. Totals, ledger rows and balances for every draft, in memory, before any number is taken (BR-MNY-01, m1). A
-  // balance beyond 2^53-1 or a total the lines cannot state exactly is refused here, so nothing is written and no
+  // 4. Totals, credit, ledger rows and balances for every draft, in memory, before any number is taken (BR-MNY-01, m1).
+  // A balance beyond 2^53-1 or a total the lines cannot state exactly is refused here, so nothing is written and no
   // sequence is used.
   const startYear = seriesStartYear(financialYearOf(today, settings.financialYearStartMonth));
   const fyCode = financialYearCode(startYear, settings.financialYearStartMonth);
-  const dueDate = dueDateFor(today, settings.dueOffsetDays);
   const planned = drafts.map((draft) => {
+    const opening = draft.source === 'opening';
     const key = partyKey(draft.party);
     const account = accounts.get(key);
     if (!account) abort(domainError('INVALID_STATE', 'The account of a party could not be locked'));
-    const totals = must(invoiceTotals(draft.lines, settings.roundOffEnabled));
-    const next = must(
-      nextLedgerEntry(
-        { seq: account.ledgerSeq, balance: account.balanceMinor, advance: account.advanceBalanceMinor },
-        { balanceDelta: totals.totalMinor, advanceDelta: 0n },
-      ),
+    // BR-MNY-02 / BR-BIL-07 (ADR-0015): an opening invoice carries no round-off line, so its total is exactly its dues.
+    const totals = must(invoiceTotals(draft.lines, settings.roundOffEnabled && !opening));
+    const id = ctx.ids.next();
+    const invoiceNext = must(
+      nextLedgerEntry(positionOf(account), { balanceDelta: totals.totalMinor, advanceDelta: 0n }),
     );
-    // The next draft of the same account starts from this balance.
+    let position = { seq: invoiceNext.seq, balance: invoiceNext.balanceAfter, advance: invoiceNext.advanceAfter };
+    // BIL-12: advance lots applied oldest first, never beyond the total; opening dues never take credit (OQ-74).
+    const lotsOfAccount = lots.get(key) ?? [];
+    const uses = opening
+      ? []
+      : must(
+          allocateCredit(
+            lotsOfAccount.map((l) => ({ id: l.id, creditOn: l.creditOn, remainingMinor: l.remainingMinor })),
+            totals.totalMinor,
+          ),
+        );
+    const credits = uses.map((u) => {
+      const applicationId = ctx.ids.next();
+      const step = must(nextLedgerEntry(position, { balanceDelta: -u.amountMinor, advanceDelta: -u.amountMinor }));
+      position = { seq: step.seq, balance: step.balanceAfter, advance: step.advanceAfter };
+      return { applicationId, lotId: u.lotId, amountMinor: u.amountMinor, next: step };
+    });
+    // The next draft of the same account starts from this position; its lots lose what was used.
     accounts.set(key, {
       ...account,
-      balanceMinor: next.balanceAfter,
-      advanceBalanceMinor: next.advanceAfter,
-      ledgerSeq: next.seq,
+      balanceMinor: position.balance,
+      advanceBalanceMinor: position.advance,
+      ledgerSeq: position.seq,
     });
-    return { draft, account, totals, next, id: ctx.ids.next() };
+    lots.set(
+      key,
+      lotsOfAccount.map((l) => {
+        const used = uses.find((u) => u.lotId === l.id);
+        return used ? { ...l, remainingMinor: l.remainingMinor - used.amountMinor } : l;
+      }),
+    );
+    const allocated = uses.reduce((sum, u) => sum + u.amountMinor, 0n);
+    return { draft, account, totals, invoiceNext, credits, allocated, id, opening };
   });
 
   // 5. Bill-to names are sealed before the first number is taken (M1): a key row that another transaction is writing
@@ -188,7 +233,7 @@ export async function postInvoices(
   }
 
   // 6. The series row, last: opened for the year if absent, then locked by each allocation in turn.
-  const series = await invoiceSeriesFor(tx, ctx, entity, startYear);
+  const series = await seriesFor(tx, ctx, entity, kind, startYear);
   const posted: PostedInvoice[] = [];
   for (const p of planned) {
     const { sealed, billTo } = sealedBillTo.get(p.id) ?? { sealed: null, billTo: null };
@@ -196,7 +241,9 @@ export async function postInvoices(
     const number = must(
       formatNumber({ prefix: allocated.prefix, financialYearCode: fyCode, sequence: allocated.sequence }),
     );
-    const next = p.next;
+    const dueDate = p.draft.dueDate ?? dueDateFor(today, settings.dueOffsetDays);
+    const total = p.totals.totalMinor;
+    const settled = must(settlementOf(total, p.allocated));
     const invoice: InvoiceRow = {
       id: p.id,
       tenantId: ctx.tenantId,
@@ -209,14 +256,14 @@ export async function postInvoices(
       collectingEntityId: entity.id,
       entityLegalName: entity.legalName,
       entityTaxRegistration: entity.taxRegistration,
-      source: 'ad_hoc',
+      source: p.opening ? 'opening' : 'ad_hoc',
       status: 'posted',
       issueDate: today,
       dueDate,
       subtotalMinor: p.totals.subtotalMinor,
       taxMinor: p.totals.taxMinor,
       roundOffMinor: p.totals.roundOffMinor,
-      totalMinor: p.totals.totalMinor,
+      totalMinor: total,
       amountPaidMinor: 0n,
       previousBalanceMinor: p.account.balanceMinor,
       billToMemberId: billTo?.memberId ?? null,
@@ -256,20 +303,69 @@ export async function postInvoices(
     await tx.invoices.insert(invoice, lines);
     await tx.ledger.append({
       accountId: p.account.id,
-      seq: next.seq,
+      seq: p.invoiceNext.seq,
       businessDate: today,
-      entryType: 'invoice_posted',
-      balanceDelta: p.totals.totalMinor,
+      entryType: p.opening ? 'opening_due' : 'invoice_posted',
+      refType: 'invoice',
+      balanceDelta: total,
       advanceDelta: 0n,
-      balanceAfter: next.balanceAfter,
-      advanceAfter: next.advanceAfter,
+      balanceAfter: p.invoiceNext.balanceAfter,
+      advanceAfter: p.invoiceNext.advanceAfter,
       refId: p.id,
     });
+    let last = p.invoiceNext;
     await tx.accounts.advance(p.account.id, {
-      balance: next.balanceAfter,
-      advance: next.advanceAfter,
-      ledgerSeq: next.seq,
+      balance: last.balanceAfter,
+      advance: last.advanceAfter,
+      ledgerSeq: last.seq,
     });
+    // BIL-12: each application is one row and one ledger entry (ref = the application), in the same transaction.
+    for (const c of p.credits) {
+      await tx.credit.insertApplication(
+        {
+          id: c.applicationId,
+          accountId: p.account.id,
+          lotId: c.lotId,
+          invoiceId: p.id,
+          reversesId: null,
+          amountMinor: c.amountMinor,
+        },
+        null,
+      );
+      await tx.ledger.append({
+        accountId: p.account.id,
+        seq: c.next.seq,
+        businessDate: today,
+        entryType: 'credit_applied',
+        refType: 'credit_application',
+        balanceDelta: -c.amountMinor,
+        advanceDelta: -c.amountMinor,
+        balanceAfter: c.next.balanceAfter,
+        advanceAfter: c.next.advanceAfter,
+        refId: c.applicationId,
+      });
+      last = c.next;
+      await tx.accounts.advance(p.account.id, {
+        balance: last.balanceAfter,
+        advance: last.advanceAfter,
+        ledgerSeq: last.seq,
+      });
+      await tx.audit.record({
+        action: 'receivables.credit.applied',
+        entityType: 'credit_application',
+        entityId: c.applicationId,
+        tenantId: ctx.tenantId,
+        propertyId: ctx.propertyId,
+        ...auditBy(ctx.actor, ctx.meta),
+        after: { invoiceId: p.id, lotId: c.lotId, amountMinor: c.amountMinor.toString() },
+      });
+    }
+    // BIL-12 / ADR-0011: the invoice takes the settlement its allocations give (posted when nothing was allocated).
+    const invoiceAfter: InvoiceRow = { ...invoice, status: settled, amountPaidMinor: p.allocated, version: 2 };
+    if (p.allocated > 0n) {
+      const saved = await tx.invoices.update(invoiceAfter, 1);
+      if (!saved) abort(domainError('INVALID_STATE', 'The invoice settlement could not be recorded'));
+    }
     await tx.audit.record({
       action: 'receivables.invoice.posted',
       entityType: 'invoice',
@@ -279,9 +375,9 @@ export async function postInvoices(
       ...auditBy(ctx.actor, ctx.meta),
       after: {
         number,
-        status: 'posted',
+        status: settled,
         accountId: p.account.id,
-        totalMinor: p.totals.totalMinor.toString(),
+        totalMinor: total.toString(),
         issueDate: today,
         dueDate,
       },
@@ -295,7 +391,7 @@ export async function postInvoices(
       subtotalMinor: p.totals.subtotalMinor.toString(),
       taxMinor: p.totals.taxMinor.toString(),
       roundOffMinor: p.totals.roundOffMinor.toString(),
-      totalMinor: p.totals.totalMinor.toString(),
+      totalMinor: total.toString(),
       state: 'posted',
     };
     await tx.outbox.append({
@@ -305,7 +401,11 @@ export async function postInvoices(
       aggregateId: p.id,
       payload,
     });
-    posted.push({ invoice, lines, billToName: billTo?.name ?? null });
+    posted.push({
+      invoice: p.allocated > 0n ? invoiceAfter : invoice,
+      lines,
+      billToName: billTo?.name ?? null,
+    });
   }
   return posted;
 }
@@ -358,6 +458,7 @@ export async function cancelInvoice(
     seq: next.seq,
     businessDate: today,
     entryType: 'invoice_cancelled',
+    refType: 'invoice',
     balanceDelta: -owed,
     advanceDelta: 0n,
     balanceAfter: next.balanceAfter,
