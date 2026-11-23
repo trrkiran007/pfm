@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { allocateSeriesNumber } from '@propsquare/infrastructure-receivables';
+import { allocateSeriesNumber, ReceivablesBankVault } from '@propsquare/infrastructure-receivables';
 import { withRequestTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
@@ -749,6 +749,46 @@ describe('ADM-04 replaces three weak assertions of the first suite', () => {
   });
 });
 
+describe('CLAUDE.md 1.12 / OQ-81 the defaults a property reads are the defaults the table stores (one value, two places)', () => {
+  it('BIL-04: the settings of a property with no row equal the column defaults of the table and the row the first write stores', async () => {
+    const p = await prop('Defaults');
+    const read = (await h.get(`/properties/${p}/billing-settings`, admin())).body;
+    const columns: Record<string, string> = {
+      cycle: 'cycle',
+      invoiceDay: 'invoice_day',
+      dueOffsetDays: 'due_offset_days',
+      skipVacantUnits: 'skip_vacant_units',
+      roundOffEnabled: 'round_off_enabled',
+      runMode: 'run_mode',
+      batchSize: 'batch_size',
+      proRataEnabled: 'pro_rata_enabled',
+      parkingIncluded: 'parking_included',
+      financialYearStartMonth: 'financial_year_start_month',
+    };
+    const defaults = await sql<{ column_name: string; column_default: string }>(
+      `SELECT column_name, column_default FROM information_schema.columns
+        WHERE table_schema = 'receivables' AND table_name = 'property_billing'`,
+    );
+    const literal = (text: string): unknown => {
+      const quoted = /^'(.*)'::/.exec(text);
+      if (quoted) return quoted[1];
+      if (text === 'true' || text === 'false') return text === 'true';
+      return Number(text);
+    };
+    for (const [field, column] of Object.entries(columns)) {
+      const stored = defaults.find((d) => d.column_name === column)?.column_default;
+      expect(stored, `${column} has a column default`).toBeDefined();
+      expect(read[field], `${field}: the API default against the column default ${stored}`).toBe(literal(stored!));
+    }
+    // The first write stores a row; an unchanged field keeps the default it was read with.
+    const first = await h.patch(`/properties/${p}/billing-settings`, admin(), { version: 1, cycle: 'monthly' });
+    expect(first.status).toBe(200);
+    const { version: _v, ...stored } = first.body;
+    const { version: _r, ...expected } = read;
+    expect(stored).toEqual(expected);
+  });
+});
+
 describe('RWA-01 / OQ-85 bank details exist nowhere in clear (every table, every schema)', () => {
   it('OQ-85: after a create, an edit, a replay, a change, errors of every kind and an open-year, no column of any table holds the holder, the bank name, the IFSC or the full account number', async () => {
     const p = await prop('Scan');
@@ -832,6 +872,74 @@ describe('RWA-01 / OQ-85 bank details exist nowhere in clear (every table, every
     }
     expect(found).toEqual([]);
   });
+});
+
+describe('RWA-01 / OQ-85 the sealed copy in the idempotency record is ciphertext, not bytes written as numbers (the text scan cannot see those)', () => {
+  it('OQ-85: the stored sealed bank fields, decoded from their number arrays, hold no marker, open only under the receivables key and only for their own entity', async () => {
+    const p = await prop('Sealed');
+    const created = await postEntity(admin(), p, entityBody());
+    expect(created.status).toBe(201);
+    const rows = await sql<{
+      response: { sealedBank: { kekVersion: number; wrappedDek: number[]; sealed: number[] } };
+    }>(`SELECT response FROM receivables.idempotency_key WHERE tenant_id = $1 AND response->>'id' = $2`, [
+      a.tenantId,
+      created.body.id,
+    ]);
+    expect(rows).toHaveLength(1);
+    const { sealedBank } = rows[0]!.response;
+    expect(sealedBank.kekVersion).toBe(1);
+    const sealed = Uint8Array.from(sealedBank.sealed);
+    const wrapped = Uint8Array.from(sealedBank.wrappedDek);
+    for (const bytes of [sealed, wrapped])
+      for (const marker of [HOLDER, BANK_NAME, IFSC, ACCOUNT])
+        expect(Buffer.from(bytes).toString('latin1'), marker).not.toContain(marker);
+    // The same bytes as the entity row hold (one seal, two places), and they are the receivables key's ciphertext.
+    const [entityRow] = await sql<{ bank_sealed: Buffer; wrapped_dek: Buffer }>(
+      `SELECT bank_sealed, wrapped_dek FROM receivables.collecting_entity WHERE id = $1`,
+      [created.body.id],
+    );
+    expect(Buffer.from(sealed).equals(entityRow!.bank_sealed)).toBe(true);
+    expect(Buffer.from(wrapped).equals(entityRow!.wrapped_dek)).toBe(true);
+    // The development key of the composition root (the test harness runs outside staging and production).
+    const vault = new ReceivablesBankVault(Buffer.alloc(32, 11));
+    const material = { kekVersion: sealedBank.kekVersion, wrappedDek: wrapped, sealed };
+    expect(await vault.open(material, created.body.id)).toEqual(bank);
+    await expect(vault.open(material, h.ids.next())).rejects.toThrow();
+    await expect(new ReceivablesBankVault(Buffer.alloc(32, 12)).open(material, created.body.id)).rejects.toThrow();
+  });
+});
+
+describe('API-08 the lists of the slice answer query oddities as an existing list of another context does', () => {
+  let shared: string;
+  beforeAll(async () => {
+    shared = await prop('Odd');
+    expect((await postEntity(admin(), shared)).status).toBe(201);
+  }, 120_000);
+  const encode = (value: string) => Buffer.from(value).toString('base64url');
+  const NUL = String.fromCharCode(0);
+  const ODD: Record<string, Record<string, string>> = {
+    'cursor: text': { cursor: encode('x') },
+    'cursor: json pair': { cursor: encode(JSON.stringify(['x', 'y'])) },
+    'cursor: NUL': { cursor: encode(`x${NUL}y`) },
+    'cursor: a uuid of nobody': { cursor: encode('01936f00-0000-7000-8000-000000000001') },
+    'limit 0': { limit: '0' },
+    'limit 201': { limit: '201' },
+    'limit abc': { limit: 'abc' },
+    'fields unknown': { fields: 'doesNotExist' },
+    'fields empty': { fields: '' },
+  };
+  it.each(Object.keys(ODD))(
+    'API-08: %s gets the same status on the entities, the series and the amenities list',
+    async (name) => {
+      const statuses = {
+        amenities: (await h.get(`/properties/${a.p1}/amenities`, admin(), ODD[name])).status,
+        entities: (await h.get(`/properties/${shared}/collecting-entities`, admin(), ODD[name])).status,
+        series: (await h.get(`/properties/${shared}/number-series`, admin(), ODD[name])).status,
+      };
+      expect(statuses.entities, JSON.stringify(statuses)).toBe(statuses.amenities);
+      expect(statuses.series, JSON.stringify(statuses)).toBe(statuses.amenities);
+    },
+  );
 });
 
 describe('API-08 and input oddities never reach a 5xx, and an oversized or foreign-typed body is an envelope', () => {
