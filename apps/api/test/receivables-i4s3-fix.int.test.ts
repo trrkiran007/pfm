@@ -486,7 +486,7 @@ describe('M3 / CLAUDE.md sections 5 and 9: every outbox row a credit reversal or
 });
 
 describe('m3 / API-08: a read of one opening import leaves its row results out unless include=rows asks for them', () => {
-  it('m3: GET without include has no rows; include=rows has them; an unknown include value is 400 VALIDATION_FAILED', async () => {
+  it('m3: GET without include has no rows; include=rows has them; an unknown include value is ignored (R4, as the sibling reads)', async () => {
     const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Include Rows', [
       { code: 'R-9', status: 'vacant' },
     ]);
@@ -506,8 +506,11 @@ describe('m3 / API-08: a read of one opening import leaves its row results out u
     const unknown = await h.req('get', `/properties/${P.id}/opening-balances/imports/${id}?include=lines`, {
       token: a.admin.accessToken,
     });
-    expect(unknown.status).toBe(400);
-    expect(unknown.body.error.code).toBe('VALIDATION_FAILED');
+    // R4 (ruling of the second pass): an unknown include value is ignored, as the invoice reads ignore it. The first pass
+    // answered 400 here; this is the one assertion of that test changed by the second pass (authorised).
+    expect(unknown.status).toBe(200);
+    expect(unknown.body).not.toHaveProperty('rows');
+    expect(unknown.body.loadedCount).toBe(1);
   });
 });
 
