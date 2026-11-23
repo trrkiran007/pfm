@@ -16,7 +16,7 @@ import {
   type ResolutionSubject,
 } from '@propsquare/domain-receivables';
 import { domainError, err, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
-import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
+import { auditDenialAfter, enter, notFound, versionConflict, type Entered } from './access';
 import type {
   AssignmentRow,
   ChargeHeadRow,
@@ -540,7 +540,8 @@ export class CatalogueService {
       target.value.targetType,
       target.value.targetId,
     );
-    if (!exists) return err(invalid('targetId', 'does not exist in this property'));
+    if (exists === 'missing') return err(invalid('targetId', 'does not exist in this property'));
+    if (exists === 'not_found') return err(notFound());
     const feePlanId = input.feePlanId;
     return abortable(() =>
       this.d.uow.run(this.scope(e.value, actor, propertyId), async (tx) => {
@@ -597,18 +598,26 @@ export class CatalogueService {
     );
   }
 
-  /** The cross-context facts the target check reads: units and members of the property, before the transaction. */
+  /**
+   * The cross-context facts the target check reads, before the transaction opens. A unit or member the property does not
+   * hold is a body error (VALIDATION_FAILED, field targetId). A structure node or unit type it does not hold is NOT_FOUND
+   * (the coordinator's ruling for I4 slice 4). The property default for members is checked by the domain.
+   */
   private async targetExists(
     tenantId: string,
     propertyId: string,
     type: AssignmentTarget,
     id: string,
-  ): Promise<boolean> {
-    if (type === 'unit') return (await this.d.parties.units(tenantId, propertyId, [id])).some((u) => u.id === id);
-    if (type === 'member') return (await this.d.parties.members(tenantId, propertyId, [id])).some((m) => m.id === id);
-    // structure_node and unit_type: no published lookup of a single node or type exists yet (see the report); the
-    // property_members target is checked by the domain (it is the property itself).
-    return true;
+  ): Promise<'ok' | 'missing' | 'not_found'> {
+    if (type === 'unit')
+      return (await this.d.parties.units(tenantId, propertyId, [id])).some((u) => u.id === id) ? 'ok' : 'missing';
+    if (type === 'member')
+      return (await this.d.parties.members(tenantId, propertyId, [id])).some((m) => m.id === id) ? 'ok' : 'missing';
+    if (type === 'structure_node')
+      return (await this.d.parties.structureNodeIds(tenantId, propertyId, [id])).includes(id) ? 'ok' : 'not_found';
+    if (type === 'unit_type')
+      return (await this.d.parties.unitTypeIds(tenantId, propertyId, [id])).includes(id) ? 'ok' : 'not_found';
+    return 'ok';
   }
 
   // ---------- BR-BIL-02 resolution (batched) ----------

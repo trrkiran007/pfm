@@ -34,7 +34,15 @@ export interface ParkingAllotmentFact {
   readonly tandem: boolean;
 }
 
+/** I4 slice 4 (BIL-03): a unit type of the property, as a fee plan assignment target. */
+export interface UnitTypeFact {
+  readonly id: string;
+  readonly name: string;
+}
+
 export interface PropertyRegistryQueries {
+  /** I4 slice 4 (BIL-03): the unit types of the property among the given ids; a type it lacks is absent (never another property's). */
+  getUnitTypes(tenantId: string, propertyId: string, typeIds: readonly string[]): Promise<UnitTypeFact[]>;
   /** Unit facts for the given units, or every flat and other unit of the property when `unitIds` is null. */
   getUnitFacts(tenantId: string, propertyId: string, unitIds: readonly string[] | null): Promise<UnitFact[]>;
   /** Ordered ancestor ids (root → node, inclusive) for each node id; unknown nodes are omitted. */

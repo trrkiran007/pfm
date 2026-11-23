@@ -288,7 +288,12 @@ export class FakeReceivables {
   partyCalls = { units: 0, members: 0 };
   /** The published facts the fake answers from (BIL-01 template heads, BR-BIL-02 unit facts, members). */
   templateChargeHeads: TemplateChargeHead[] = [];
-  readonly facts: { units: UnitRef[]; members: MemberRef[] } = { units: [], members: [] };
+  readonly facts: { units: UnitRef[]; members: MemberRef[]; structureNodes: string[]; unitTypes: string[] } = {
+    units: [],
+    members: [],
+    structureNodes: [],
+    unitTypes: [],
+  };
 
   readonly uow: ReceivablesUnitOfWork = {
     run: async <T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> => {
@@ -698,6 +703,10 @@ export class FakeReceivables {
           return this.facts.members.filter((m) => memberIds.includes(m.id));
         },
         templateChargeHeads: async () => this.templateChargeHeads,
+        structureNodeIds: async (_tenantId, _propertyId, nodeIds) =>
+          this.facts.structureNodes.filter((id) => nodeIds.includes(id)),
+        unitTypeIds: async (_tenantId, _propertyId, typeIds) =>
+          this.facts.unitTypes.filter((id) => typeIds.includes(id)),
         primaryOccupants: unsupportedInFake('parties.primaryOccupants'),
       },
     };

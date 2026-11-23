@@ -335,6 +335,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           areaUom: u.areaUom,
           ancestry: u.ancestry,
         })),
+      // I4 slice 4 (BIL-03): the structure nodes and unit types of the property that an assignment may name.
+      structureNodeIds: async (t, p, nodeIds) =>
+        Object.keys(await registryQueries.getStructureAncestry(t, p, [...nodeIds])),
+      unitTypeIds: async (t, p, typeIds) =>
+        (await registryQueries.getUnitTypes(t, p, [...typeIds])).map((u) => u.id),
       // I4 slice 4 (BIL-01): the template's default charge heads, copied at the first billing setup.
       templateChargeHeads: async (t, p) =>
         ((await tenancyQueries.getBillingProfile(t, p))?.defaultChargeHeads ?? []).map((h) => ({
