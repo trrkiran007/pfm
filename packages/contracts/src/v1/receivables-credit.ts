@@ -32,7 +32,10 @@ export const CreditApplicationView = z
 export const LotItemParams = ReceivablesParams.extend({ lotId: UuidV7Schema });
 
 /** OQ-74 / OQ-62: the reason is kept in the audit as its length only (ADR-0014); it is required. */
-export const ReverseLotBody = z.object({ reason: z.string().trim().min(1).max(300) }).strict().openapi('ReverseLot');
+export const ReverseLotBody = z
+  .object({ reason: z.string().trim().min(1).max(300) })
+  .strict()
+  .openapi('ReverseLot');
 
 /** OQ-74: the opening advance returned to its account, in the ledger's sign. */
 export const LotReversalView = z

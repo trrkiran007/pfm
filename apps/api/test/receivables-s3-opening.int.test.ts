@@ -320,4 +320,3 @@ describe('H2 / OQ-66 / BR-MNY-06: the opening series year is the property-local 
     expect(numbers.map((r) => r.number)).toEqual(['OPN/2627/000001', 'OPN/2728/000001']);
   });
 });
-

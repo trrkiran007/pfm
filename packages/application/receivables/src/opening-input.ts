@@ -70,9 +70,7 @@ export function validateOpeningRow(
   if (!realDate(date)) return fault(row, 'date', 'INVALID_DATE');
   // UUIDs are case-insensitive (BIL-11): the party is the lower-case id, the form every lookup and key uses.
   const party: AccountParty =
-    unitId !== ''
-      ? { kind: 'unit', id: unitId.toLowerCase() }
-      : { kind: 'member', id: memberId.toLowerCase() };
+    unitId !== '' ? { kind: 'unit', id: unitId.toLowerCase() } : { kind: 'member', id: memberId.toLowerCase() };
   return ok({ row, kind, party, amountMinor, date: date as LocalDate });
 }
 

@@ -10,16 +10,19 @@ import {
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import { MAX_MONEY_PAISE, nextLedgerEntry } from '@propsquare/domain-receivables';
-import { compareLocalDate, domainError, err, localDateInZone, ok, type Actor, type LocalDate } from '@propsquare/shared-kernel';
+import {
+  compareLocalDate,
+  domainError,
+  err,
+  localDateInZone,
+  ok,
+  type Actor,
+  type LocalDate,
+} from '@propsquare/shared-kernel';
 import type { ReceivablesTx } from './ports';
 import { auditDenialAfter, enter } from './access';
 import { toMinor, type OpeningImportDto, type OpeningRowResultDto } from './dto';
-import {
-  MAX_OPENING_COMMIT_ROWS,
-  readOpeningCsv,
-  validateOpeningRow,
-  type ValidOpeningRow,
-} from './opening-input';
+import { MAX_OPENING_COMMIT_ROWS, readOpeningCsv, validateOpeningRow, type ValidOpeningRow } from './opening-input';
 import { enterPostingGate, postInvoices, type PostingContext, type PostingDraft } from './posting';
 import { MAX_CREDIT_REVERSAL_REASON, type IdempotencyKeyInput } from './credit';
 import type { AccountParty, OpeningImportRow, R, ReceivablesDeps } from './ports';
@@ -183,7 +186,9 @@ export class OpeningService {
       const accountIdOf = new Map<string, string>();
       const balanceOf = new Map<string, { balance: bigint; advance: bigint }>();
       for (const row of rows) {
-        const key = partyKey(row.unitId ? { kind: 'unit', id: row.unitId } : { kind: 'member', id: row.memberId ?? '' });
+        const key = partyKey(
+          row.unitId ? { kind: 'unit', id: row.unitId } : { kind: 'member', id: row.memberId ?? '' },
+        );
         accountIdOf.set(key, row.id);
         balanceOf.set(key, { balance: row.balanceMinor, advance: row.advanceBalanceMinor });
       }
@@ -204,7 +209,13 @@ export class OpeningService {
         }
         // D2: an advance is a balance already held, so its credit date may not be after the import's business date.
         if (r.valid.kind === 'advance' && compareLocalDate(r.valid.date, today) > 0) {
-          outcome.push({ row: r.row, status: 'rejected', kind: 'advance', field: 'date', code: 'CREDIT_DATE_IN_FUTURE' });
+          outcome.push({
+            row: r.row,
+            status: 'rejected',
+            kind: 'advance',
+            field: 'date',
+            code: 'CREDIT_DATE_IN_FUTURE',
+          });
           continue;
         }
         // BR-MNY-01: a balance or advance that would pass 2^53-1 paise refuses its own row, in both modes, before any write.
@@ -276,7 +287,12 @@ export class OpeningService {
             tenantId,
             propertyId,
             ...auditBy(actor, meta),
-            after: { accountId: account.id, importId, amountMinor: l.valid.amountMinor.toString(), creditOn: l.valid.date },
+            after: {
+              accountId: account.id,
+              importId,
+              amountMinor: l.valid.amountMinor.toString(),
+              creditOn: l.valid.date,
+            },
           });
           const next = must(
             nextLedgerEntry(

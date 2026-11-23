@@ -82,7 +82,13 @@ export const examples = {
   },
   reverseOpeningLot: {
     request: { reason: 'Imported twice by mistake' },
-    response: { id: REVERSAL, accountId: ACCOUNT, lotId: LOT, amountMinor: -30000, createdAt: '2026-11-23T09:10:00.000Z' },
+    response: {
+      id: REVERSAL,
+      accountId: ACCOUNT,
+      lotId: LOT,
+      amountMinor: -30000,
+      createdAt: '2026-11-23T09:10:00.000Z',
+    },
   },
   getOpeningImport: { response: importView },
 } as const;

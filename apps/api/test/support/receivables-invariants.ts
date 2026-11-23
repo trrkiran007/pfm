@@ -151,7 +151,10 @@ export async function expectCreditInvariants(h: Harness, properties: string[], l
   );
   for (const a of accounts) {
     expect(a.advance, `${label}: account ${a.id} advance balance is the sum of its live lot remainders`).toBe(a.lots);
-    expect(Number(a.min_remaining ?? 0), `${label}: account ${a.id} no lot remainder is negative`).toBeGreaterThanOrEqual(0);
+    expect(
+      Number(a.min_remaining ?? 0),
+      `${label}: account ${a.id} no lot remainder is negative`,
+    ).toBeGreaterThanOrEqual(0);
   }
   const paid = await sqlOf<{ id: string; amount_paid: string; applied: string }>(
     h,
@@ -161,5 +164,7 @@ export async function expectCreditInvariants(h: Harness, properties: string[], l
     [properties],
   );
   for (const i of paid)
-    expect(i.amount_paid, `${label}: invoice ${i.id} amount paid is the net of its credit applications`).toBe(i.applied);
+    expect(i.amount_paid, `${label}: invoice ${i.id} amount paid is the net of its credit applications`).toBe(
+      i.applied,
+    );
 }
