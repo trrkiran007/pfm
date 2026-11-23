@@ -38,7 +38,10 @@ describe('BR-MNY-03 nextLedgerEntry: one row per financial change, with the afte
   it('BR-MNY-03: the sequence and the after values follow the previous row', () => {
     const after1 = nextLedgerEntry(start, { balanceDelta: 118_000n, advanceDelta: 0n });
     if (!after1.ok) throw new Error('setup');
-    const r = nextLedgerEntry({ seq: 1, balance: 118_000n, advance: 0n }, { balanceDelta: -118_000n, advanceDelta: 0n });
+    const r = nextLedgerEntry(
+      { seq: 1, balance: 118_000n, advance: 0n },
+      { balanceDelta: -118_000n, advanceDelta: 0n },
+    );
     expect(r).toEqual({ ok: true, value: { seq: 2, balanceAfter: 0n, advanceAfter: 0n } });
   });
 

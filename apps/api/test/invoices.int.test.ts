@@ -2,7 +2,7 @@ import { requestFingerprint } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { allItems, expectStatus, node, setLevels, unitType, csvPost } from './support/registry';
-import { address, buildWorld, createProperty, freshToken, type TenantWorld, type World } from './support/world';
+import { buildWorld, createProperty, freshToken, type TenantWorld, type World } from './support/world';
 
 /**
  * I4 slice 2 over HTTP (BIL-07, BIL-08, BIL-09, BIL-10; BR-ACC-01, BR-MNY-04, BR-MNY-05, ADR-0007, ADR-0008, OQ-85):
