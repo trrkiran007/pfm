@@ -17,5 +17,7 @@ export const ReceivablesErrorCodes = {
   INVOICE_HAS_ALLOCATIONS: 'INVOICE_HAS_ALLOCATIONS',
   /** BR-MNY-01: an amount, total or balance would pass 2^53-1 paise; nothing is written, no number is taken. */
   AMOUNT_OUT_OF_RANGE: 'AMOUNT_OUT_OF_RANGE',
+  /** OQ-70: an entity without a tax registration cannot post a line with a tax rate above zero. */
+  TAX_REGISTRATION_REQUIRED: 'TAX_REGISTRATION_REQUIRED',
 } as const;
 export type ReceivablesErrorCode = (typeof ReceivablesErrorCodes)[keyof typeof ReceivablesErrorCodes];

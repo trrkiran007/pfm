@@ -136,6 +136,15 @@ export async function postInvoices(
   const issuer = must(resolveIssuer(windows, today));
   const entity = entities.find((e) => e.id === issuer.id);
   if (!entity) abort(domainError('INVALID_STATE', 'The issuing collecting entity is missing'));
+  // OQ-70: a taxed line needs the issuing entity's tax registration. Untaxed lines still post without one.
+  const taxed = drafts.some((d) => d.lines.some((l) => l.taxRateBp > 0n));
+  if (taxed && entity.taxRegistration === null)
+    abort(
+      domainError(
+        ReceivablesErrorCodes.TAX_REGISTRATION_REQUIRED,
+        'The issuing collecting entity has no tax registration, so it cannot post taxed lines (OQ-70)',
+      ),
+    );
 
   // 3. The accounts, ascending id (ADR-0015). Each account's running state is kept in memory for the drafts that follow.
   const locked = await tx.accounts.lockParties(drafts.map((d) => d.party));
