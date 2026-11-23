@@ -54,6 +54,16 @@ export const IdempotencyKey = createParamDecorator((_: unknown, ctx: ExecutionCo
   return bound;
 });
 
+/**
+ * The Idempotency-Key of a route that accepts a request without one (a dry run, a commit needs it). The same validation
+ * and the same 400 codes as the decorator apply (ADR-0007).
+ */
+export function requiredIdempotencyKey(raw: string | undefined): string {
+  const check = validateIdempotencyKey(raw);
+  if (!check.ok) throw new ApiError(400, check.code, MESSAGES[check.code]);
+  return check.key;
+}
+
 const MESSAGES: Record<'IDEMPOTENCY_KEY_REQUIRED' | 'IDEMPOTENCY_KEY_INVALID', string> = {
   IDEMPOTENCY_KEY_REQUIRED: 'This request needs an Idempotency-Key header',
   IDEMPOTENCY_KEY_INVALID: 'The Idempotency-Key header must be a UUID or 16 to 128 letters, digits, "_", "." or "-"',

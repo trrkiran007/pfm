@@ -8,11 +8,9 @@ import {
   ReadParamsSchema,
   ReverseCreditBody,
 } from '@propsquare/contracts';
-import { validateIdempotencyKey } from '@propsquare/platform';
 import type { Actor } from '@propsquare/shared-kernel';
-import { ApiError } from '../http/api-error';
 import { CurrentActor, Meta } from '../http/decorators';
-import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
+import { Idempotent, IdempotencyKey, requiredIdempotencyKey, type BoundIdempotency } from '../http/idempotency';
 import { parse, unwrap } from '../http/result';
 import { ImportBody } from './import-body';
 import { parseList, shape } from '../http/shape';
@@ -22,23 +20,6 @@ import { SERVICES, type AppServices } from '../composition/tokens';
 /** API-08 projection of a typed view: the shape helper takes plain records. */
 function project<T extends object>(value: T, fields: Set<string>): Partial<T> {
   return shape(value as unknown as Record<string, unknown>, fields) as Partial<T>;
-}
-
-/**
- * The Idempotency-Key of a route that accepts a request without one (a dry run). A commit needs it, as the decorator
- * would require it; the same validation and the same 400 codes apply (ADR-0007).
- */
-function requiredKey(headers: string | undefined): string {
-  const check = validateIdempotencyKey(headers);
-  if (!check.ok)
-    throw new ApiError(
-      400,
-      check.code,
-      check.code === 'IDEMPOTENCY_KEY_REQUIRED'
-        ? 'This request needs an Idempotency-Key header'
-        : 'The Idempotency-Key header must be a UUID or 16 to 128 letters, digits, "_", "." or "-"',
-    );
-  return check.key;
 }
 
 /** OQ-62: the reversal of one credit application (invoice:delete; Idempotency-Key; the reason is required). */
@@ -96,7 +77,7 @@ export class OpeningController {
     const text = ImportBody(body);
     const dry = dryRun === 'true';
     const hash = this.s.receivables.requestHash({ method: req.method, route: req.path, body: text });
-    const idem = dry ? undefined : { key: requiredKey(key), requestHash: hash };
+    const idem = dry ? undefined : { key: requiredIdempotencyKey(key), requestHash: hash };
     const r = unwrap(
       await this.s.receivables.openings.importFile(actor, id, text, { dryRun: dry }, { fileHash: hash, idem }, meta),
     );

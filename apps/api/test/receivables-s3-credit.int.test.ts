@@ -10,11 +10,10 @@ import {
   postInvoice,
   reverseCredit,
   sql,
-  unitBody,
   denialRows,
   type OpeningFixture,
 } from './support/receivables-s3';
-import { buildWorld, createStaff, freshToken, type TenantWorld } from './support/world';
+import { buildWorld, createStaff, type TenantWorld } from './support/world';
 
 /**
  * I4 slice 3 credit (BIL-12, BR-BIL-05, OQ-62, BR-BIL-08, BR-MNY-04): advance lots are applied oldest first at posting,
@@ -24,7 +23,7 @@ import { buildWorld, createStaff, freshToken, type TenantWorld } from './support
 let h: Harness;
 let a: TenantWorld;
 let b: TenantWorld;
-let IST = '2026-11-23T10:00:00+05:30';
+const IST = '2026-11-23T10:00:00+05:30';
 
 async function at(iso: string): Promise<void> {
   h.clock.advanceMs(Date.parse(iso) - h.clock.now().getTime());

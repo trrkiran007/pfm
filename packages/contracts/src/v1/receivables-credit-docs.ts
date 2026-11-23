@@ -3,7 +3,6 @@
  * response examples. Identifiers, dates and amounts are invented and belong to no property.
  */
 
-const PROPERTY = '0196f3a0-1111-7aaa-8bbb-000000000001';
 const APPLICATION = '0196f5a0-9999-7aaa-8bbb-000000000009';
 const ACCOUNT = '0196f3a0-3333-7aaa-8bbb-000000000003';
 const INVOICE = '0196f4f0-7777-7aaa-8bbb-000000000007';
