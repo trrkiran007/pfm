@@ -20,7 +20,7 @@ import { DEFAULT_BILLING_SETTINGS } from './billing-settings';
 const UNIT_A = { kind: 'unit' as const, unit: { unitTypeId: 'type-1', areaX100: 100000n, areaUom: 'sqft' as const } };
 const HEADS = new Map([
   ['head-1', { chargeHeadId: 'head-1', taxRateBp: 1800n, hsnSac: '9963', ledgerCode: 'L1', allocationPriority: 1 }],
-  ['head-0', { chargeHeadId: 'head-0', taxRateBp: 0n, hsnSac: null, ledgerCode: null, allocationPriority: 2 }],
+  ['head-0', { chargeHeadId: 'head-0', taxRateBp: 0n, hsnSac: null, ledgerCode: 'L0', allocationPriority: 2 }],
 ]);
 
 const base = (over: Partial<PreviewAccountInput> = {}): PreviewAccountInput => ({
@@ -143,6 +143,15 @@ describe('BIL-05 preview of one account (pure)', () => {
     const r = previewAccount(base({ lines: [{ kind: 'fixed', chargeHeadId: 'head-0', amountMinor: 0n }] }));
     expect(r.state).toBe('exception');
     expect(r.code).toBe('ZERO_TOTAL');
+  });
+
+  it('BIL-05 / 0034: a charge head without a ledger code is the exception LEDGER_CODE_MISSING (the line snapshot needs it)', () => {
+    const noCode = new Map([
+      ['head-1', { chargeHeadId: 'head-1', taxRateBp: 1800n, hsnSac: '9963', ledgerCode: null, allocationPriority: 1 }],
+    ]);
+    const r = previewAccount(base({ heads: noCode }));
+    expect(r.state).toBe('exception');
+    expect(r.code).toBe('LEDGER_CODE_MISSING');
   });
 
   it('BR-MNY-01: an amount above 2^53-1 paise is the exception AMOUNT_OUT_OF_RANGE', () => {

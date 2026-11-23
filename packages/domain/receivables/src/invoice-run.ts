@@ -47,11 +47,12 @@ export const RUN_EXCEPTION_CODES = [
   'NO_AREA',
   'UNIT_OF_MEASURE_MISMATCH',
   'CHARGE_HEAD_MISSING',
+  'LEDGER_CODE_MISSING',
   'ZERO_TOTAL',
   'AMOUNT_OUT_OF_RANGE',
 ] as const;
 export type RunExceptionCode = (typeof RUN_EXCEPTION_CODES)[number];
-export const RUN_SKIP_CODES = ['ALREADY_INVOICED', 'VACANT_SKIPPED'] as const;
+export const RUN_SKIP_CODES = ['ALREADY_INVOICED', 'VACANT_SKIPPED', 'UNIT_BLOCKED', 'UNIT_NOT_BILLABLE'] as const;
 export type RunSkipCode = (typeof RUN_SKIP_CODES)[number];
 export const RUN_WARNING_CODES = ['VACANT_UNIT', 'LINE_AMOUNT_ZERO'] as const;
 
@@ -151,6 +152,7 @@ export function previewAccount(input: PreviewAccountInput): PreviewAccountResult
     const line = input.lines[p.index];
     const head = line ? input.heads.get(line.chargeHeadId) : undefined;
     if (!line || !head) return exception('CHARGE_HEAD_MISSING', warnings);
+    if (head.ledgerCode === null) return exception('LEDGER_CODE_MISSING', warnings);
     taxable.push({ chargeHeadId: head.chargeHeadId, amountMinor: p.amountMinor, taxRateBp: head.taxRateBp });
   }
   const totals = invoiceTotals(taxable, input.roundOffEnabled);
