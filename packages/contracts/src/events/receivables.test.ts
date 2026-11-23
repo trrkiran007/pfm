@@ -1,13 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { EVENT_TYPE_RE } from './envelope';
-import { CollectingEntityChangedPayloadSchema, RECEIVABLES_EVENT_SCHEMAS } from './receivables';
+import {
+  CollectingEntityChangedPayloadSchema,
+  InvoiceCancelledPayloadSchema,
+  InvoicePostedPayloadSchema,
+  RECEIVABLES_EVENT_SCHEMAS,
+} from './receivables';
 
 const ID = '0195f3a0-0000-7000-8000-000000000001';
 
 describe('RWA-01 receivables event payloads (ADR-0006, CLAUDE.md section 9)', () => {
   it('RWA-01: collecting-entity.changed.v1 carries ids and dates only, and its type follows the envelope rule', () => {
     expect(EVENT_TYPE_RE.test('receivables.collecting-entity.changed.v1')).toBe(true);
-    expect(Object.keys(RECEIVABLES_EVENT_SCHEMAS)).toEqual(['receivables.collecting-entity.changed.v1']);
+    expect(Object.keys(RECEIVABLES_EVENT_SCHEMAS).sort()).toEqual([
+      'receivables.collecting-entity.changed.v1',
+      'receivables.invoice.cancelled.v1',
+      'receivables.invoice.posted.v1',
+    ]);
   });
 
   it('RWA-01: a scheduled change parses with its dates', () => {
@@ -42,5 +51,62 @@ describe('RWA-01 receivables event payloads (ADR-0006, CLAUDE.md section 9)', ()
         effectiveTo: null,
       }),
     ).toThrow();
+  });
+});
+
+/** R4 (CLAUDE.md section 9): the invoice events carry ids, dates, paise and states only; money is digit strings of paise. */
+const FORBIDDEN_FIELD = /number|name|text|description|bank|taxRegistration|gstin|email|phone|mobile/i;
+
+describe('R4 invoice event payloads (BIL-07, BIL-09, BR-MNY-01, CLAUDE.md sections 9 and 10)', () => {
+  const posted = {
+    invoiceId: ID,
+    accountId: ID,
+    collectingEntityId: ID,
+    issueDate: '2026-11-23',
+    dueDate: '2026-12-08',
+    subtotalMinor: '100000',
+    taxMinor: '18000',
+    roundOffMinor: '-40',
+    totalMinor: '117960',
+    state: 'posted',
+  };
+
+  it('R4: invoice.posted.v1 and invoice.cancelled.v1 are registered with their schemas', () => {
+    expect(EVENT_TYPE_RE.test('receivables.invoice.posted.v1')).toBe(true);
+    expect(EVENT_TYPE_RE.test('receivables.invoice.cancelled.v1')).toBe(true);
+    expect(RECEIVABLES_EVENT_SCHEMAS['receivables.invoice.posted.v1']).toBe(InvoicePostedPayloadSchema);
+    expect(RECEIVABLES_EVENT_SCHEMAS['receivables.invoice.cancelled.v1']).toBe(InvoiceCancelledPayloadSchema);
+  });
+
+  it('R4: a posted invoice payload parses; a negative round-off is a valid signed paise string', () => {
+    expect(InvoicePostedPayloadSchema.parse(posted)).toEqual(posted);
+  });
+
+  it('R4 / BR-MNY-01: money is a digit string of paise, never a number, a decimal or a sign on the total', () => {
+    for (const bad of [117960, '1179.60', '-5', '', ' 5'])
+      expect(InvoicePostedPayloadSchema.safeParse({ ...posted, totalMinor: bad }).success, String(bad)).toBe(false);
+    expect(InvoicePostedPayloadSchema.safeParse({ ...posted, roundOffMinor: 40 }).success).toBe(false);
+  });
+
+  it('R4 / ADR-0008: the posted payload has no number, name, description, bank or contact field at all', () => {
+    const keys = Object.keys(InvoicePostedPayloadSchema.shape);
+    expect(keys.filter((k) => FORBIDDEN_FIELD.test(k))).toEqual([]);
+    const stripped = InvoicePostedPayloadSchema.parse({
+      ...posted,
+      number: 'INV/2627/000001',
+      billTo: { name: 'Synthetic Resident' },
+      cancelReason: 'free text',
+    });
+    expect(stripped).not.toHaveProperty('number');
+    expect(stripped).not.toHaveProperty('billTo');
+    expect(stripped).not.toHaveProperty('cancelReason');
+  });
+
+  it('R4: a cancelled payload carries the total and the state, never the reason', () => {
+    const cancelled = { invoiceId: ID, accountId: ID, totalMinor: '117960', state: 'cancelled' };
+    expect(InvoiceCancelledPayloadSchema.parse(cancelled)).toEqual(cancelled);
+    const stripped = InvoiceCancelledPayloadSchema.parse({ ...cancelled, cancelReason: 'Synthetic reason' });
+    expect(stripped).not.toHaveProperty('cancelReason');
+    expect(InvoiceCancelledPayloadSchema.safeParse({ ...cancelled, state: 'posted' }).success).toBe(false);
   });
 });
