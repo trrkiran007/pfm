@@ -707,5 +707,8 @@ function validatePatch(patch: UpdateCollectingEntityPatch): Result<
     if (!isLocalDate(patch.effectiveFrom)) return err(invalid('effectiveFrom', 'must be a date YYYY-MM-DD'));
     out.effectiveFrom = patch.effectiveFrom;
   }
+  // D2: a PATCH that names no field is refused before anything is written (no version bump, no audit row, no event).
+  if (Object.keys(out).length === 0)
+    return err(domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field: 'body', message: 'nothing to change' }]));
   return ok(out);
 }
