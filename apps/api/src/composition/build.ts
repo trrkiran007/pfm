@@ -56,8 +56,10 @@ import {
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 import {
+  AccountService,
   BillingSettingsService,
   CollectingEntityService,
+  InvoiceService,
   NumberSeriesService,
   type ReceivablesDeps,
 } from '@propsquare/application-receivables';
@@ -309,6 +311,18 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
     bank: new ReceivablesBankVault(receivablesKek),
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    // I4 slice 2 (OQ-64): the unit facts, primary occupants and member names a posting reads before its transaction.
+    parties: {
+      units: async (t, p, unitIds) =>
+        (await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => ({ id: u.id, status: u.status })),
+      primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      members: async (t, p, memberIds) =>
+        (await residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({
+          id: m.id,
+          name: m.name,
+          status: m.status,
+        })),
+    },
   };
   // OQ-85: the request hash of a receivables write is keyed under a subkey of the receivables key, never a bare SHA-256.
   const receivablesFingerprintKey = deriveFingerprintKey(receivablesKek);
@@ -316,6 +330,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
     series: new NumberSeriesService(receivablesDeps),
+    invoices: new InvoiceService(receivablesDeps),
+    accounts: new AccountService(receivablesDeps),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };

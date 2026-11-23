@@ -18,6 +18,7 @@ import { AuditController } from './modules/audit.controller';
 import { AmenitiesController } from './modules/amenities.controller';
 import { BookingsController } from './modules/bookings.controller';
 import { ReceivablesController } from './modules/receivables.controller';
+import { InvoicesController } from './modules/invoices.controller';
 import { ParkingController } from './modules/parking.controller';
 import { StructureController } from './modules/structure.controller';
 import { UnitsController } from './modules/units.controller';
@@ -56,6 +57,7 @@ export class AppModule {
       controllers: [
         HealthController,
         ReceivablesController,
+        InvoicesController,
         AuthController,
         MeController,
         PlatformController,

@@ -12,5 +12,6 @@ export * from './v1/registry';
 export * from './v1/residency';
 export * from './v1/bookings';
 export * from './v1/receivables';
+export * from './v1/receivables-invoices';
 export * from './events/receivables';
 export { TenantUsersQuery, V1_ROUTES, type RouteDef } from './v1/routes';

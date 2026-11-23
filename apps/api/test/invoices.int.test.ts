@@ -48,7 +48,8 @@ beforeAll(async () => {
   a = w.alpha;
   b = w.beta;
   await at('2026-11-23T10:00:00');
-  property = await createProperty(h, token, `Invoices ${h.ids.next().slice(-8)}`);
+  // The tenant's residential property: its staff personas are granted on it (buildTenant).
+  property = a.p1;
   await setLevels(h, property, token);
   await node(h, property, token, { name: 'Tower A' });
   await unitType(h, property, token, 'Flat', 'flat');

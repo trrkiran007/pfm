@@ -13,8 +13,10 @@ import type { PropertyRegistryQueries, PropertyRegistryService } from '@propsqua
 import type { RegistrationService, ResidencyQueries, ResidencyService } from '@propsquare/application-residency';
 import type { TenancyQueries, TenancyService, UploadSigner } from '@propsquare/application-tenancy';
 import type {
+  AccountService,
   BillingSettingsService,
   CollectingEntityService,
+  InvoiceService,
   NumberSeriesService,
 } from '@propsquare/application-receivables';
 
@@ -62,6 +64,9 @@ export interface AppServices {
     readonly entities: CollectingEntityService;
     readonly settings: BillingSettingsService;
     readonly series: NumberSeriesService;
+    /** I4 slice 2: ad-hoc invoices, cancellation (BIL-08, BIL-10) and the billable accounts (BR-MNY-04). */
+    readonly invoices: InvoiceService;
+    readonly accounts: AccountService;
     /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
     readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
   };
