@@ -37,6 +37,32 @@ const charge = (over: Record<string, unknown> = {}) => ({
 const denialsOf = async (actorId: string) =>
   (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1`, [actorId])).length;
 
+/** A property with a head, a plan with one fixed line, one unit assignment, and the names the isolation loop needs. */
+async function newPropertyWithFixture() {
+  const p2 = await createProperty(h, a.admin.accessToken, `Iso ${h.ids.next().slice(-6)}`);
+  const fx2 = await parkingFixture(h, a.admin.accessToken, p2, [
+    { name: 'Tower A', floors: 'B1..2', positions: 2, spaces: 1 },
+  ]);
+  const head = await newHead(p2, a.admin.accessToken);
+  const plan = await newPlan(p2, a.admin.accessToken, [fixedLine(head.id)]);
+  const unit = Object.values(fx2.flats)[0]!;
+  const made = await assign(p2, a.admin.accessToken, plan.id, 'unit', unit);
+  expect(made.status, JSON.stringify(made.body)).toBe(201);
+  return {
+    p: p2,
+    head: { id: head.id as string },
+    plan: { id: plan.id as string, lines: plan.lines as { chargeHeadId?: string }[] },
+    unit,
+    assignment: made.body.id as string,
+  };
+}
+
+const fixedLine = (headId: string, amountMinor = 1000) => ({ kind: 'fixed', chargeHeadId: headId, amountMinor });
+const del = (p: string, id: string, token: string) =>
+  h.req('delete', `/properties/${p}/fee-plan-assignments/${id}`, { token });
+const assign = (p: string, token: string, feePlanId: string, targetType: string, targetId: string) =>
+  h.post(`/properties/${p}/fee-plan-assignments`, token, { feePlanId, targetType, targetId });
+
 async function newHead(propertyId: string, token: string, over: Record<string, unknown> = {}) {
   const res = await h.post(`/properties/${propertyId}/charge-heads`, token, charge(over));
   expect(res.status, JSON.stringify(res.body)).toBe(201);
@@ -411,16 +437,86 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
     ).toBe(403);
   });
 
-  it('BR-ACC-01: a path swap of an assignment to another property is 404', async () => {
-    const other = await createProperty(h, a.admin.accessToken, `Swap ${h.ids.next().slice(-6)}`);
+  it('BR-ACC-01: an assignment created on property 1 is 404 under property 2 for the path swap, with one denial row', async () => {
     const made = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
-      targetType: 'member',
-      targetId: '0196f3a0-1111-7aaa-8bbb-00000000fff4',
+      targetType: 'unit',
+      targetId: Object.values(fx.flats)[2]!,
     });
-    expect(made.status).toBe(400);
-    const list = await h.get(`/properties/${other}/fee-plan-assignments`, a.admin.accessToken);
-    expect(list.body.items).toEqual([]);
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const before = await denialsOf(a.admin.userId);
+    const swapped = await h.req('delete', `/properties/${a.p2}/fee-plan-assignments/${made.body.id}`, {
+      token: a.admin.accessToken,
+    });
+    expect(swapped.status).toBe(404);
+    expect(await denialsOf(a.admin.userId)).toBe(before + 1);
+    const still = await h.get(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, { targetType: 'unit' });
+    expect(still.body.items.map((x: { id: string }) => x.id)).toContain(made.body.id);
+  });
+
+  it('ISO: another tenant gets 404 with one denial row on each of the eleven operations', async () => {
+    const f = await newPropertyWithFixture();
+    const t = b.admin.accessToken;
+    const before = await denialsOf(b.admin.userId);
+    const results: Array<[string, number]> = [];
+    const probe = async (label: string, call: () => Promise<{ status: number }>) =>
+      results.push([label, (await call()).status]);
+    await probe('listChargeHeads', () => h.get(`/properties/${f.p}/charge-heads`, t));
+    await probe('createChargeHead', () => h.post(`/properties/${f.p}/charge-heads`, t, charge()));
+    await probe('getChargeHead', () => h.get(`/properties/${f.p}/charge-heads/${f.head.id}`, t));
+    await probe('updateChargeHead', () =>
+      h.patch(`/properties/${f.p}/charge-heads/${f.head.id}`, t, { version: 1, taxRateBp: 0 }),
+    );
+    await probe('listFeePlans', () => h.get(`/properties/${f.p}/fee-plans`, t));
+    await probe('createFeePlan', () =>
+      h.post(`/properties/${f.p}/fee-plans`, t, { name: 'Other', cycle: 'monthly', lines: [fixedLine(f.head.id)] }),
+    );
+    await probe('getFeePlan', () => h.get(`/properties/${f.p}/fee-plans/${f.plan.id}`, t));
+    await probe('updateFeePlan', () =>
+      h.patch(`/properties/${f.p}/fee-plans/${f.plan.id}`, t, { version: 1, name: 'Other' }),
+    );
+    await probe('listFeePlanAssignments', () => h.get(`/properties/${f.p}/fee-plan-assignments`, t));
+    await probe('createFeePlanAssignment', () => assign(f.p, t, f.plan.id, 'unit', f.unit));
+    await probe('deleteFeePlanAssignment', () => del(f.p, f.assignment, t));
+    expect(results.filter(([, status]) => status !== 404)).toEqual([]);
+    expect(await denialsOf(b.admin.userId)).toBe(before + 11);
+  });
+
+  it("M2: a per-unit-type line naming another property's unit type is 404 NOT_FOUND", async () => {
+    const other = await createProperty(h, a.admin.accessToken, `Lines ${h.ids.next().slice(-6)}`);
+    const foreignType = await unitType(h, other, a.admin.accessToken, 'Villa', 'other');
+    const ownHead = await newHead(p, a.admin.accessToken);
+    const res = await h.post(`/properties/${p}/fee-plans`, a.admin.accessToken, {
+      name: `Typed ${h.ids.next().slice(-6)}`,
+      cycle: 'monthly',
+      lines: [{ kind: 'per_unit_type', chargeHeadId: ownHead.id, unitTypeId: foreignType.id, amountMinor: 100 }],
+    });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+  });
+
+  it('M2 / M3: a duplicate line of one kind for one head and a zero amount are both 400 VALIDATION_FAILED', async () => {
+    const f = await newPropertyWithFixture();
+    const dup = await h.post(`/properties/${f.p}/fee-plans`, a.admin.accessToken, {
+      name: `Dup ${h.ids.next().slice(-6)}`,
+      cycle: 'monthly',
+      lines: [fixedLine(f.head.id, 100), fixedLine(f.head.id, 200)],
+    });
+    expect(dup.status).toBe(400);
+    expect(dup.body.error.code).toBe('VALIDATION_FAILED');
+    const zero = await h.post(`/properties/${f.p}/fee-plans`, a.admin.accessToken, {
+      name: `Zero ${h.ids.next().slice(-6)}`,
+      cycle: 'monthly',
+      lines: [fixedLine(f.head.id, 0)],
+    });
+    expect(zero.status).toBe(400);
+  });
+
+  it('M1: a letter HSN/SAC on a charge head is 400 VALIDATION_FAILED, the same rule as the invoice line', async () => {
+    const p2 = await createProperty(h, a.admin.accessToken, `Hsn ${h.ids.next().slice(-6)}`);
+    const res = await h.post(`/properties/${p2}/charge-heads`, a.admin.accessToken, charge({ hsnSac: 'AB1234' }));
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_FAILED');
   });
 
   it('ORG-07: an assignment on an archived property is 422 PROPERTY_ARCHIVED', async () => {

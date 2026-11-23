@@ -156,7 +156,7 @@ describe('BIL-01 charge heads: the database refuses what the domain refuses', ()
     expect(await stateOf(insert('WATER', 2))).toBe('23505');
   });
 
-  it('BIL-01: a tax rate outside 0 to 10000 basis points and an HSN/SAC outside 4 to 8 characters are refused', async () => {
+  it('BIL-01 / M1: a tax rate outside 0 to 10000 basis points and an HSN/SAC outside 2 to 8 digits are refused', async () => {
     const tenant = UUID();
     const p = UUID();
     const insert = (rate: number, hsn: string | null) =>
@@ -169,7 +169,8 @@ describe('BIL-01 charge heads: the database refuses what the domain refuses', ()
       );
     expect(await stateOf(insert(10001, null))).toBe('23514');
     expect(await stateOf(insert(-1, null))).toBe('23514');
-    expect(await stateOf(insert(0, '123'))).toBe('23514');
+    expect(await stateOf(insert(0, '1'))).toBe('23514');
+    expect(await stateOf(insert(0, 'AB1234'))).toBe('23514');
     expect(await stateOf(insert(0, '1234'))).toBeNull();
   });
 });
@@ -441,5 +442,106 @@ describe('BIL-01 / BIL-02 / BIL-03 repositories persist and read back what their
       [row.id],
     );
     expect(kept.rows[0]).toEqual({ version: 2, deleted: true });
+  });
+});
+
+describe('I4 slice 4 fix pass: the database holds the rules the domain holds (M1, M2, M3, m10)', () => {
+  it('M1: the HSN/SAC of a head is digits only, 2 to 8; a letter code is 23514 and a 2-digit code passes', async () => {
+    const tenant = UUID();
+    const p = UUID();
+    const insert = (hsn: string) =>
+      asApp(tenant, p, (c) =>
+        c.query(
+          `INSERT INTO receivables.charge_head (id, tenant_id, property_id, name, tax_rate_bp, hsn_sac, allocation_priority, version)
+           VALUES ($1, $2, $3, $4, 0, $5, $6, 1)`,
+          [UUID(), tenant, p, `Head ${hsn}`, hsn, Math.floor(Math.random() * 900) + 1],
+        ),
+      );
+    expect(await stateOf(insert('AB1234'))).toBe('23514');
+    expect(await stateOf(insert('12'))).toBeNull();
+  });
+
+  it('M2: a fixed line is one per (plan, head); a per-area line is one per unit of measure; a per-unit-type line is one per type', async () => {
+    const tenant = UUID();
+    const p = UUID();
+    const plan = UUID();
+    const head = UUID();
+    await asApp(tenant, p, async (c) => {
+      await c.query(
+        `INSERT INTO receivables.charge_head (id, tenant_id, property_id, name, tax_rate_bp, allocation_priority, version) VALUES ($1, $2, $3, 'H', 0, 1, 1)`,
+        [head, tenant, p],
+      );
+      await c.query(
+        `INSERT INTO receivables.fee_plan (id, tenant_id, property_id, name, cycle, version) VALUES ($1, $2, $3, 'P', 'monthly', 1)`,
+        [plan, tenant, p],
+      );
+    });
+    let order = 0;
+    const line = (kind: string, amount: number | null, rate: number | null, uom: string | null, type: string | null) =>
+      asApp(tenant, p, (c) =>
+        c.query(
+          `INSERT INTO receivables.fee_plan_line (id, tenant_id, property_id, fee_plan_id, sort_order, charge_head_id, kind,
+                                                  amount_minor, rate_per_unit_minor, rate_uom, unit_type_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          [UUID(), tenant, p, plan, ++order, head, kind, amount, rate, uom, type],
+        ),
+      );
+    expect(await stateOf(line('fixed', 100, null, null, null))).toBeNull();
+    expect(await stateOf(line('fixed', 200, null, null, null))).toBe('23505');
+    expect(await stateOf(line('per_area', null, 350, 'sqft', null))).toBeNull();
+    expect(await stateOf(line('per_area', null, 350, 'sqft', null))).toBe('23505');
+    expect(await stateOf(line('per_area', null, 350, 'sqm', null))).toBeNull();
+    const type = UUID();
+    expect(await stateOf(line('per_unit_type', 100, null, null, type))).toBeNull();
+    expect(await stateOf(line('per_unit_type', 200, null, null, type))).toBe('23505');
+    expect(await stateOf(line('per_unit_type', 300, null, null, UUID()))).toBeNull();
+  });
+
+  it('M3: a plan amount or rate is above zero in the database too (23514 at zero)', async () => {
+    const tenant = UUID();
+    const p = UUID();
+    const plan = UUID();
+    const head = UUID();
+    await asApp(tenant, p, async (c) => {
+      await c.query(
+        `INSERT INTO receivables.charge_head (id, tenant_id, property_id, name, tax_rate_bp, allocation_priority, version) VALUES ($1, $2, $3, 'Z', 0, 1, 1)`,
+        [head, tenant, p],
+      );
+      await c.query(
+        `INSERT INTO receivables.fee_plan (id, tenant_id, property_id, name, cycle, version) VALUES ($1, $2, $3, 'Zp', 'monthly', 1)`,
+        [plan, tenant, p],
+      );
+    });
+    const zero = await stateOf(
+      asApp(tenant, p, (c) =>
+        c.query(
+          `INSERT INTO receivables.fee_plan_line (id, tenant_id, property_id, fee_plan_id, sort_order, charge_head_id, kind, amount_minor)
+           VALUES ($1, $2, $3, $4, 1, $5, 'fixed', 0)`,
+          [UUID(), tenant, p, plan, head],
+        ),
+      ),
+    );
+    expect(zero).toBe('23514');
+  });
+
+  it('m10: the lookup indexes of the assignment and line tables exist', async () => {
+    const { rows } = await db.superPool.query<{ indexname: string }>(
+      `SELECT indexname FROM pg_indexes WHERE schemaname = 'receivables' AND tablename IN ('fee_plan_assignment', 'fee_plan_line')`,
+    );
+    const names = rows.map((r) => r.indexname);
+    expect(names).toContain('fee_plan_assignment_by_plan');
+    expect(names).toContain('fee_plan_line_by_head');
+  });
+
+  it('M1 / mapping: a check failure on an invoice line is a stable 4xx envelope, never a storage failure (500)', async () => {
+    const { mapSqlErrorForTest } = await import('../src/unit-of-work');
+    let thrown: unknown = null;
+    try {
+      mapSqlErrorForTest({ code: '23514', constraint: 'invoice_line_hsn_sac_check', message: 'violates check' });
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).not.toBeNull();
+    expect(String((thrown as Error).message ?? '')).not.toMatch(/storage failure/);
   });
 });

@@ -46,20 +46,23 @@ describe('BIL-01 charge head values', () => {
     expect(chargeHeadValues({ ...base, name }).ok).toBe(accepted);
   });
 
-  it('BIL-01: HSN/SAC is checked for ASCII before it is upper-cased, then trimmed and upper-cased', () => {
+  it('M1 / BIL-01: HSN/SAC is checked for ASCII first, then trimmed; a letter code is refused (the invoice rule is digits)', () => {
     const sharpS = chargeHeadValues({ ...base, hsnSac: 'ß1234' });
     expect(invalidField(sharpS, 'hsnSac')).toBe(true);
-    const mixed = chargeHeadValues({ ...base, hsnSac: ' ab1234 ' });
-    expect(mixed.ok && mixed.value.hsnSac).toBe('AB1234');
+    const letters = chargeHeadValues({ ...base, hsnSac: ' ab1234 ' });
+    expect(invalidField(letters, 'hsnSac')).toBe(true);
+    const padded = chargeHeadValues({ ...base, hsnSac: ' 1234 ' });
+    expect(padded.ok && padded.value.hsnSac).toBe('1234');
   });
 
   it.each([
-    ['123', false],
+    ['1', false],
+    ['12', true],
     ['1234', true],
     ['12345678', true],
     ['123456789', false],
     ['12 34', false],
-  ])('BIL-01: HSN/SAC %j is accepted: %s (4 to 8 letters or digits)', (hsnSac, accepted) => {
+  ])('M1 / BIL-01: HSN/SAC %j is accepted: %s (2 to 8 digits, the invoice rule)', (hsnSac, accepted) => {
     expect(chargeHeadValues({ ...base, hsnSac }).ok).toBe(accepted);
   });
 

@@ -481,3 +481,145 @@ describe('BR-BIL-02 batched resolution: one published call and one transaction f
     expect(r.value.units[0]?.resolution).toEqual({ ok: false, code: 'NO_FEE_PLAN' });
   });
 });
+
+describe('I4 slice 4 fix pass: the catalogue rules and their audit', () => {
+  it("M2: a per-unit-type line names a unit type of this property; another property's type is NOT_FOUND", async () => {
+    const { fake, svc } = setup();
+    const h = fake.seedChargeHead({});
+    fake.facts.unitTypes.push(TYPE_A);
+    const r = await svc.createFeePlan(
+      ACCOUNTANT,
+      PROPERTY,
+      {
+        name: 'Typed',
+        cycle: 'monthly',
+        lines: [{ kind: 'per_unit_type', chargeHeadId: h.id, unitTypeId: TYPE_B, amountMinor: 1n }],
+      },
+      META,
+    );
+    expect(!r.ok && r.error.code).toBe('NOT_FOUND');
+    expect(fake.state.feePlans).toHaveLength(0);
+  });
+
+  it("M4: a fee plan create audits every line's content (kind, head, paise, unit of measure, unit type) in after", async () => {
+    const { fake, svc } = setup();
+    const h = fake.seedChargeHead({});
+    await svc.createFeePlan(
+      ACCOUNTANT,
+      PROPERTY,
+      {
+        name: 'Audited',
+        cycle: 'monthly',
+        lines: [{ kind: 'per_area', chargeHeadId: h.id, ratePerUnitMinor: 350n, rateUom: 'sqft' }],
+      },
+      META,
+    );
+    expect(fake.state.audit.at(-1)).toMatchObject({
+      action: 'receivables.fee_plan.created',
+      after: {
+        lines: [
+          {
+            kind: 'per_area',
+            chargeHeadId: h.id,
+            ratePerUnitMinor: 350,
+            rateUom: 'sqft',
+            amountMinor: null,
+            unitTypeId: null,
+          },
+        ],
+      },
+    });
+  });
+
+  it('M4: a fee plan edit audits the line content before and after', async () => {
+    const { fake, svc } = setup();
+    const h = fake.seedChargeHead({});
+    const created = await svc.createFeePlan(
+      ACCOUNTANT,
+      PROPERTY,
+      { name: 'Edited', cycle: 'monthly', lines: [{ kind: 'fixed', chargeHeadId: h.id, amountMinor: 100n }] },
+      META,
+    );
+    if (!created.ok) throw new Error('setup');
+    await svc.updateFeePlan(
+      ACCOUNTANT,
+      PROPERTY,
+      created.value.id,
+      { lines: [{ kind: 'fixed', chargeHeadId: h.id, amountMinor: 200n }] },
+      1,
+      META,
+    );
+    expect(fake.state.audit.at(-1)).toMatchObject({
+      action: 'receivables.fee_plan.updated',
+      before: { lines: [{ kind: 'fixed', amountMinor: 100 }] },
+      after: { lines: [{ kind: 'fixed', amountMinor: 200 }] },
+    });
+  });
+
+  it('m12: the plan list reads lines only when asked (withLines), so a plain list carries none', async () => {
+    const { fake, svc } = setup();
+    const h = fake.seedChargeHead({});
+    const created = await svc.createFeePlan(
+      ACCOUNTANT,
+      PROPERTY,
+      { name: 'Lazy', cycle: 'monthly', lines: [{ kind: 'fixed', chargeHeadId: h.id, amountMinor: 1n }] },
+      META,
+    );
+    if (!created.ok) throw new Error('setup');
+    const plain = await svc.listFeePlans(PM, PROPERTY, { limit: 10, withLines: false }, META);
+    expect(plain.ok && plain.value.items[0]?.lines).toEqual([]);
+    const full = await svc.listFeePlans(PM, PROPERTY, { limit: 10, withLines: true }, META);
+    expect(full.ok && full.value.items[0]?.lines).toHaveLength(1);
+  });
+
+  it('m2: a unit target is checked through the unit-existence port, not the full unit facts', async () => {
+    const { fake, svc } = setup();
+    fake.seedUnit({ id: UNIT, unitTypeId: TYPE_A, areaX100: null, areaUom: null, ancestry: [] });
+    const plan = fake.seedFeePlan({});
+    const before = fake.partyCalls.unitsExist;
+    const r = await svc.createAssignment(
+      ACCOUNTANT,
+      PROPERTY,
+      { feePlanId: plan.id, targetType: 'unit', targetId: UNIT },
+      META,
+    );
+    expect(r.ok).toBe(true);
+    expect(fake.partyCalls.unitsExist - before).toBe(1);
+  });
+
+  it('C5: resolvePlans answers only the members the property holds, in the same batched call', async () => {
+    const { fake, svc } = setup();
+    fake.seedMember({ id: MEMBER });
+    const r = await svc.resolvePlans(PM, PROPERTY, { unitIds: [], memberIds: [MEMBER, MISSING] }, META);
+    expect(r.ok && r.value.members.map((m) => m.memberId)).toEqual([MEMBER]);
+  });
+
+  it('C7: a property default named in upper case is stored in lower case and is the same target', async () => {
+    const { fake, svc } = setup();
+    const plan = fake.seedFeePlan({});
+    const r = await svc.createAssignment(
+      ACCOUNTANT,
+      PROPERTY,
+      { feePlanId: plan.id, targetType: 'property_members', targetId: PROPERTY.toUpperCase() },
+      META,
+    );
+    expect(r.ok && r.value.targetId).toBe(PROPERTY);
+  });
+
+  it('m3 / BIL-01: the template copy skips an invalid or duplicate entry, never blocks the settings PATCH, and records the skip', async () => {
+    const fake = new FakeReceivables();
+    fake.templateChargeHeads = [
+      { name: 'Maintenance', taxRateBp: 1800, taxCode: '997212' },
+      { name: 'Bad code', taxRateBp: 0, taxCode: 'ab' },
+      { name: 'maintenance', taxRateBp: 0, taxCode: null },
+    ];
+    const settings = new BillingSettingsService(fake.deps());
+    const r = await settings.update(ACCOUNTANT, PROPERTY, { invoiceDay: 5 }, 1, META);
+    expect(r.ok).toBe(true);
+    expect(fake.state.chargeHeads.map((h) => h.name)).toEqual(['Maintenance']);
+    expect(fake.state.audit.at(-1)).toMatchObject({
+      action: 'receivables.billing_settings.updated',
+      after: { chargeHeadsCopied: 1, chargeHeadsSkipped: 2 },
+    });
+  });
+});
