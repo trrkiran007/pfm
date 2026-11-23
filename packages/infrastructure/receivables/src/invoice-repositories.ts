@@ -364,8 +364,17 @@ export class PgInvoiceRepository implements InvoiceRepository {
           AND ($3::uuid IS NULL OR account_id = $3::uuid)
           AND ($4::text IS NULL OR status = $4::text)
           AND ($5::uuid IS NULL OR id > $5::uuid)
-        ORDER BY id LIMIT $6`,
-      [this.tenantId, this.propertyId, filter.accountId ?? null, filter.status ?? null, after, request.limit + 1],
+          AND ($6::text IS NULL OR number = $6::text)
+        ORDER BY id LIMIT $7`,
+      [
+        this.tenantId,
+        this.propertyId,
+        filter.accountId ?? null,
+        filter.status ?? null,
+        after,
+        filter.number ?? null,
+        request.limit + 1,
+      ],
     );
     return pageOf(rows, request.limit, toInvoice);
   }

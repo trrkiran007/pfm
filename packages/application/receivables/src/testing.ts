@@ -563,6 +563,7 @@ export class FakeReceivables {
       modules: this.modules,
       bank: this.bank,
       flags: { isEnabled: async (_tenantId, flag) => !this.flagsOff.has(flag) },
+      numberLookups: { hit: async () => ({ allowed: true }) },
       parties: unsupportedInFake('parties'),
     };
   }

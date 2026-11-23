@@ -117,7 +117,10 @@ export const InvoiceView = z
 
 export const InvoiceList = paginated('InvoiceList', InvoiceView);
 
-/** The staff list: cursor pages, filtered by account and state. No document-number filter yet (ADR-0008). */
+/**
+ * The staff list: cursor pages, filtered by account and state. `number` is the one document-number filter (N1, ADR-0008):
+ * an exact match on the display number, inside the property, on this operation only.
+ */
 export const InvoiceListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(500).optional(),
@@ -125,6 +128,10 @@ export const InvoiceListQuery = z.object({
   include: z.string().max(200).optional(),
   accountId: UuidV7Schema.optional(),
   status: z.enum(['draft', 'posted', 'partially_paid', 'paid', 'cancelled']).optional(),
+  number: z
+    .string()
+    .regex(/^[A-Z0-9-]{1,4}\/[0-9]{4}\/[0-9]{6}$/, 'must be a document number such as INV/2627/000001')
+    .optional(),
 });
 
 /** BIL-03 / BR-MNY-04: a billable account; dues and advance are kept apart (OQ-71). */

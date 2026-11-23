@@ -35,6 +35,9 @@ interface IdempotencyKeyInput {
   readonly requestHash: string;
 }
 
+/** N1: number lookups a user may make per minute; past it the answer is 429 RATE_LIMITED, as for residency's sensitive lookups. */
+export const NUMBER_LOOKUPS_PER_MINUTE = 30;
+
 const invoiceScope = (e: Entered, propertyId: string, userId: string) => ({
   tenantId: e.tenantId,
   propertyId,
@@ -280,6 +283,15 @@ export class InvoiceService {
   ): R<Page<InvoiceDto>> {
     const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'invoice' });
     if (!e.ok) return e;
+    if (filter.number !== undefined) {
+      const hit = await this.d.numberLookups.hit(`number:${actor.userId}`, NUMBER_LOOKUPS_PER_MINUTE, 60);
+      if (!hit.allowed)
+        return err(
+          appError(AppErrorCodes.RATE_LIMITED, 'Too many number lookups; try again later', [
+            { window: '1m', limit: NUMBER_LOOKUPS_PER_MINUTE },
+          ]),
+        );
+    }
     return this.d.uow.run(invoiceScope(e.value, propertyId, actor.userId), async (tx) => {
       const today = localDateInZone(this.d.clock.now(), e.value.timezone);
       const page = await tx.invoices.page(request, filter);

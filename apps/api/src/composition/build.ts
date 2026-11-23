@@ -309,6 +309,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       },
     },
     modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    numberLookups: opts.rateLimiter ?? new InMemoryRateLimiter(),
     bank: new ReceivablesBankVault(receivablesKek),
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
     // I4 slice 2 (OQ-64): the unit facts, primary occupants and member names a posting reads before its transaction.

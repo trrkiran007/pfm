@@ -219,6 +219,8 @@ export interface ReceivablesDeps {
   readonly bank: BankVault;
   readonly flags: FeatureFlags;
   readonly parties: BillingParties;
+  /** N1: the limiter of the number filter (a sensitive lookup). */
+  readonly numberLookups: NumberLookupCounter;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;
@@ -331,6 +333,13 @@ export interface InvoiceLineRow {
 export interface InvoiceFilter {
   readonly accountId?: string;
   readonly status?: InvoiceState;
+  /** N1 / ADR-0008: an exact display number, matched inside the property only. */
+  readonly number?: string;
+}
+
+/** N1: counts the number lookups per user in a window; the composition root supplies the shared limiter (as residency). */
+export interface NumberLookupCounter {
+  hit(key: string, limit: number, windowSeconds: number): Promise<{ allowed: boolean }>;
 }
 
 export interface InvoiceRepository {

@@ -19061,6 +19061,7 @@ export interface operations {
         include?: string;
         accountId?: string;
         status?: 'draft' | 'posted' | 'partially_paid' | 'paid' | 'cancelled';
+        number?: string;
       };
       header?: {
         'x-client-version'?: string;
@@ -19368,7 +19369,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, TAX_REGISTRATION_REQUIRED, AMOUNT_OUT_OF_RANGE, UNIT_BLOCKED, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;

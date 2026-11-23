@@ -51,7 +51,7 @@ export class InvoicesController {
         actor,
         id,
         { limit: q.limit, cursor: q.cursor },
-        { accountId: q.accountId, status: q.status },
+        { accountId: q.accountId, status: q.status, number: q.number },
         meta,
       ),
     );
