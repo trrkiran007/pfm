@@ -72,6 +72,8 @@ export function codesOf(route: RouteDef): Record<number, string[]> {
       out[Number(status)] = [...(out[Number(status)] ?? []), ...list];
     }
   }
+  // m10: a code the route already lists for a status (IDEMPOTENCY_KEY_REQUIRED on a 400) is named once.
+  for (const status of Object.keys(out)) out[Number(status)] = [...new Set(out[Number(status)])];
   return out;
 }
 
@@ -1930,6 +1932,7 @@ const ERROR_TEXT: Record<number, string> = {
   403: 'Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED)',
   404: 'Not found — also returned for records of other tenants or properties (NOT_FOUND)',
   409: 'Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT)',
+  413: 'Request body too large (PAYLOAD_TOO_LARGE)',
   422: 'Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …)',
   423: 'Account locked after repeated failures (ACCOUNT_LOCKED)',
   426: 'Client too old (CLIENT_UPDATE_REQUIRED)',
@@ -1962,6 +1965,8 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       ...(r.path.startsWith('/auth') || r.path.startsWith('/invitations') ? [429] : []),
       // ADR-0007: idempotent writes can answer a missing key (400), a reused key (422) and an in-progress key (409).
       ...(r.idempotent ? [400, 409, 422] : []),
+      // T1: a body the JSON parser refuses as too large is answered 413 PAYLOAD_TOO_LARGE on every route that takes a body.
+      ...(r.body ? [413] : []),
     ]);
     const idempotencyHeader: z.ZodRawShape = r.idempotent
       ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema }

@@ -68,7 +68,7 @@ export const codes = {
     404: ['NOT_FOUND'],
     409: ['ENTITY_CHANGE_PENDING', 'ENTITY_CHANGE_BLOCKED', 'CONFLICT', 'INVALID_STATE', 'VERSION_CONFLICT'],
   },
-  getCollectingEntity: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getCollectingEntity: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   updateCollectingEntity: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
@@ -81,7 +81,7 @@ export const codes = {
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE'],
   },
-  getBillingSettings: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getBillingSettings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   updateBillingSettings: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
