@@ -82,6 +82,32 @@ describe('Section 11 error envelope filter', () => {
     }
   });
 
+  it('T1 / API-01: a body-parser error is an envelope, never 500: too large is 413 PAYLOAD_TOO_LARGE, malformed JSON is 400', () => {
+    const tooLarge = Object.assign(new Error('request entity too large'), {
+      type: 'entity.too.large',
+      status: 413,
+      statusCode: 413,
+      expose: true,
+    });
+    const parse = Object.assign(new SyntaxError('Unexpected token } in JSON'), {
+      type: 'entity.parse.failed',
+      status: 400,
+      statusCode: 400,
+      expose: true,
+      body: '{"a":}',
+    });
+    const big = run(new ErrorEnvelopeFilter(), tooLarge);
+    expect(big.status).toBe(413);
+    expect(big.body).toEqual({
+      error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request body is too large', details: [], requestId: 'req-123' },
+    });
+    const malformed = run(new ErrorEnvelopeFilter(), parse);
+    expect(malformed.status).toBe(400);
+    expect((malformed.body as { error: { code: string } }).error.code).toBe('VALIDATION_FAILED');
+    expect(JSON.stringify(malformed.body)).not.toContain('Unexpected token');
+    expect(JSON.stringify(malformed.body)).not.toContain('{"a":}');
+  });
+
   it('Section 11: 5xx HttpException messages are not exposed; 4xx messages are', () => {
     expect(
       (

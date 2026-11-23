@@ -1389,6 +1389,39 @@ describe('API contract: every status and code an answer carries is documented fo
         openYear(admin(), f.p, { collectingEntityId: f.change, series: 'invoice', financialYear: year + 1 }, reuseOpen),
       'key reused',
     ]);
+    // T1: an oversized JSON body is refused by the parser as 413 PAYLOAD_TOO_LARGE on every operation that takes a body.
+    const TOO_BIG = JSON.stringify({ pad: 'x'.repeat(3_000_000) });
+    const oversized = (method: 'post' | 'patch', path: string) =>
+      h.req(method, path, { token: admin(), headers: { 'Content-Type': 'application/json' } }).send(TOO_BIG) as Promise<{
+        status: number;
+        body: { error?: { code?: string } };
+      }>;
+    cases.push([
+      'POST',
+      '/collecting-entities',
+      () => oversized('post', `${P}/collecting-entities`),
+      'too large',
+    ]);
+    cases.push([
+      'PATCH',
+      '/collecting-entities/{entityId}',
+      () => oversized('patch', `${P}/collecting-entities/${f.entity}`),
+      'too large',
+    ]);
+    cases.push([
+      'POST',
+      '/collecting-entities/{entityId}/cancel-change',
+      () => oversized('post', `${P}/collecting-entities/${f.change}/cancel-change`),
+      'too large',
+    ]);
+    cases.push(['PATCH', '/billing-settings', () => oversized('patch', `${P}/billing-settings`), 'too large']);
+    cases.push(['POST', '/number-series', () => oversized('post', `${P}/number-series`), 'too large']);
+    cases.push([
+      'PATCH',
+      '/number-series/{seriesId}',
+      () => oversized('patch', `${P}/number-series/${f.invoiceSeries}`),
+      'too large',
+    ]);
     const observed: string[] = [];
     for (const [method, template, call, label] of cases) {
       const res = await call();
