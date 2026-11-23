@@ -44,6 +44,7 @@ export interface FixtureOptions {
   readonly timezone?: string;
   /** A code ending in ! is imported occupied. */
   readonly unitCodes?: readonly string[];
+  /** Undefined gives a synthetic GSTIN (OQ-70); null gives an entity without a registration. */
   readonly taxRegistration?: string | null;
   readonly invoicePrefix?: string;
   readonly noEntity?: boolean;
@@ -80,7 +81,8 @@ export async function makeProperty(
   if (!o.noEntity) {
     const body: Record<string, unknown> = {
       legalName: 'QA Slice Two Trust',
-      taxRegistration: o.taxRegistration ?? null,
+      // R1 / OQ-70: a taxed line needs a registration; the fixture gives a synthetic one unless a test asks for none.
+      taxRegistration: o.taxRegistration === undefined ? newGstin() : o.taxRegistration,
       bank: BANK,
     };
     if (o.invoicePrefix) body.invoicePrefix = o.invoicePrefix;

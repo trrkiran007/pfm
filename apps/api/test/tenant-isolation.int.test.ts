@@ -186,6 +186,7 @@ async function seedReceivables(t: World['alpha']) {
     headers: { 'Idempotency-Key': `seed-${t.tenantId}-entity-000001` },
   });
   if (created.status !== 201) throw new Error(`seed entity: ${created.status} ${JSON.stringify(created.body)}`);
+  const issuer = created.body.id as string;
   const settings = await h.patch(`/properties/${t.p1}/billing-settings`, tok, { version: 1, batchSize: 50 });
   if (settings.status !== 200) throw new Error(`seed settings: ${settings.status} ${JSON.stringify(settings.body)}`);
   const account = h.ids.next();
@@ -206,10 +207,18 @@ async function seedReceivables(t: World['alpha']) {
      VALUES ($1,$2,$3,$4,'2026-04-01',500,'opening_advance','opening',$5)`,
     [lot, t.tenantId, t.p1, account, h.ids.next()],
   );
+  // M4: an application names an invoice of its own account (a draft is enough for the key).
+  const invoice = h.ids.next();
+  await h.db.superPool.query(
+    `INSERT INTO receivables.invoice (id, tenant_id, property_id, account_id, collecting_entity_id, entity_legal_name, source, status,
+       subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor, previous_balance_minor)
+     VALUES ($1,$2,$3,$4,$5,'Synthetic Test Trust','ad_hoc','draft',0,0,0,0,0,0)`,
+    [invoice, t.tenantId, t.p1, account, issuer],
+  );
   await h.db.superPool.query(
     `INSERT INTO receivables.credit_application (id, tenant_id, property_id, account_id, lot_id, invoice_id, amount_minor)
      VALUES ($1,$2,$3,$4,$5,$6,100)`,
-    [h.ids.next(), t.tenantId, t.p1, account, lot, h.ids.next()],
+    [h.ids.next(), t.tenantId, t.p1, account, lot, invoice],
   );
 }
 

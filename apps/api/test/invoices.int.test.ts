@@ -9,6 +9,8 @@ import { buildWorld, createProperty, freshToken, type TenantWorld, type World } 
  * every endpoint with its happy path, validation, permission, tenant and property isolation, and the idempotent
  * replays. The clock is fixed in the financial year 2026-27, so numbers and dates are literals.
  */
+/** A synthetic registration (OQ-70): a taxed line needs one; no real number is used. */
+const SYNTHETIC_GSTIN = '36SYNTH0001Q1Z5';
 let h: Harness;
 let w: World;
 let a: TenantWorld;
@@ -82,7 +84,7 @@ beforeAll(async () => {
   await expectStatus(
     await h.req('post', `/properties/${property}/collecting-entities`, {
       token,
-      body: { legalName: 'Invoice Test Trust', taxRegistration: null, bank: BANK },
+      body: { legalName: 'Invoice Test Trust', taxRegistration: SYNTHETIC_GSTIN, bank: BANK },
       headers: { 'Idempotency-Key': `entity-${h.ids.next()}` },
     }),
     201,
