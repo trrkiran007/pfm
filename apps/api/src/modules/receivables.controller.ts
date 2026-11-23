@@ -1,4 +1,5 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   CollectingEntityItemParams,
@@ -35,6 +36,11 @@ function project<T extends object>(value: T, fields: Set<string>): Partial<T> {
 export class ReceivablesController {
   constructor(@Inject(SERVICES) private readonly s: AppServices) {}
 
+  /** OQ-85: the request hash stored with the idempotency record is keyed; a body with bank details is never stored in clear. */
+  private keyedHash(req: Request, body: unknown): string {
+    return this.s.receivables.requestHash({ method: req.method, route: req.path, body });
+  }
+
   /** RWA-01 / API-08: the collecting entities of the property, with status and masked bank details, one cursor page. */
   @Get(':propertyId/collecting-entities')
   async listEntities(
@@ -51,13 +57,14 @@ export class ReceivablesController {
 
   /** RWA-01 / OQ-67: the first entity, or a change for the next local day. Idempotency-Key required (ADR-0007). */
   @Post(':propertyId/collecting-entities')
-  @Idempotent()
+  @Idempotent({ hashedByController: true })
   async createEntity(
     @CurrentActor() actor: Actor,
     @Param('propertyId', ParseUuidV7Pipe) id: string,
     @Body() body: unknown,
     @Meta() meta: RequestMeta,
     @IdempotencyKey() idem: BoundIdempotency,
+    @Req() req: Request,
   ) {
     const b = parse(CreateCollectingEntityBody, body);
     const r = unwrap(
@@ -73,7 +80,7 @@ export class ReceivablesController {
           openingPrefix: b.openingPrefix,
           replacesEntityId: b.replacesEntityId,
           replacesVersion: b.replacesVersion,
-          idempotency: { key: idem.key, requestHash: idem.requestHash },
+          idempotency: { key: idem.key, requestHash: this.keyedHash(req, body) },
         },
         meta,
       ),
@@ -181,13 +188,14 @@ export class ReceivablesController {
 
   /** OQ-84: open the current or next financial year's series. Idempotency-Key required (ADR-0007). */
   @Post(':propertyId/number-series')
-  @Idempotent()
+  @Idempotent({ hashedByController: true })
   async openSeries(
     @CurrentActor() actor: Actor,
     @Param('propertyId', ParseUuidV7Pipe) id: string,
     @Body() body: unknown,
     @Meta() meta: RequestMeta,
     @IdempotencyKey() idem: BoundIdempotency,
+    @Req() req: Request,
   ) {
     const b = parse(CreateNumberSeriesBody, body);
     const r = unwrap(
@@ -195,7 +203,7 @@ export class ReceivablesController {
         actor,
         id,
         { collectingEntityId: b.collectingEntityId, series: b.series, financialYear: b.financialYear },
-        { key: idem.key, requestHash: idem.requestHash },
+        { key: idem.key, requestHash: this.keyedHash(req, body) },
         meta,
       ),
     );

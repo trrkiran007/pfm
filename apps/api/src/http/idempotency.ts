@@ -1,4 +1,5 @@
 import {
+  applyDecorators,
   createParamDecorator,
   Inject,
   Injectable,
@@ -31,7 +32,13 @@ import { ApiError } from './api-error';
  * (see PgIdempotencyLedger), so a key never crosses users or tenants.
  */
 export const IDEMPOTENT = 'propsquare:idempotent';
-export const Idempotent = () => SetMetadata(IDEMPOTENT, true);
+/** OQ-85: the route's controller computes the request hash (a keyed one); the interceptor computes none. */
+export const IDEMPOTENT_HASHED_BY_CONTROLLER = 'propsquare:idempotent:hashed-by-controller';
+export const Idempotent = (options: { readonly hashedByController?: boolean } = {}) =>
+  applyDecorators(
+    SetMetadata(IDEMPOTENT, true),
+    SetMetadata(IDEMPOTENT_HASHED_BY_CONTROLLER, options.hashedByController === true),
+  );
 
 const BOUND = Symbol.for('propsquare.idempotency');
 export interface BoundIdempotency {
@@ -65,14 +72,21 @@ export class IdempotencyInterceptor implements NestInterceptor {
     if (!check.ok) {
       throw new ApiError(400, check.code, MESSAGES[check.code]);
     }
+    const byController = this.reflector.getAllAndOverride<boolean>(IDEMPOTENT_HASHED_BY_CONTROLLER, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
     req[BOUND] = {
       key: check.key,
-      requestHash: requestFingerprint({
-        method: req.method,
-        // The concrete path, parameters included (M1): the same key on another resource is a reuse. req.path has no query.
-        route: req.path,
-        body: req.body,
-      }),
+      // OQ-85: a controller that sets byController replaces this value with its keyed hash before any write.
+      requestHash: byController
+        ? ''
+        : requestFingerprint({
+            method: req.method,
+            // The concrete path, parameters included (M1): the same key on another resource is a reuse. req.path has no query.
+            route: req.path,
+            body: req.body,
+          }),
     };
     return next.handle();
   }

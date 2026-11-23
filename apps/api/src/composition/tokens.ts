@@ -62,6 +62,8 @@ export interface AppServices {
     readonly entities: CollectingEntityService;
     readonly settings: BillingSettingsService;
     readonly series: NumberSeriesService;
+    /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
+    readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
   };
   /** OQ-12 notification port; bound to the fake adapter until the I7 channels exist. */
   readonly notifications: NotificationPort;

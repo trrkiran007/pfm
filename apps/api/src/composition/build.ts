@@ -62,6 +62,8 @@ import {
   type ReceivablesDeps,
 } from '@propsquare/application-receivables';
 import {
+  deriveFingerprintKey,
+  keyedRequestFingerprint,
   PgReceivablesUnitOfWork,
   ReceivablesBankVault,
   parseReceivablesKek,
@@ -308,10 +310,14 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     bank: new ReceivablesBankVault(receivablesKek),
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
   };
+  // OQ-85: the request hash of a receivables write is keyed under a subkey of the receivables key, never a bare SHA-256.
+  const receivablesFingerprintKey = deriveFingerprintKey(receivablesKek);
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
     series: new NumberSeriesService(receivablesDeps),
+    requestHash: (input: { method: string; route: string; body: unknown }) =>
+      keyedRequestFingerprint(receivablesFingerprintKey, input),
   };
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
