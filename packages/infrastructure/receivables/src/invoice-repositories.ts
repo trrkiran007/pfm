@@ -130,13 +130,15 @@ export class PgAccountRepository implements AccountRepository {
   }
 
   async advance(id: string, next: { balance: bigint; advance: bigint; ledgerSeq: number }): Promise<void> {
-    await this.client.query(
+    // m5: the row must be this property's account; a write that hits no row is an error, never a silent no-op.
+    const { rowCount } = await this.client.query(
       `UPDATE receivables.billable_account
           SET balance_minor = $4, advance_balance_minor = $5, ledger_seq = $6,
               updated_at = now(), updated_by = $7, version = version + 1
         WHERE id = $1 AND tenant_id = $2 AND property_id = $3`,
       [id, this.tenantId, this.propertyId, m(next.balance), m(next.advance), next.ledgerSeq, this.actorId],
     );
+    if (rowCount !== 1) throw new Error('the billable account of this write is missing for this property (m5)');
   }
 }
 

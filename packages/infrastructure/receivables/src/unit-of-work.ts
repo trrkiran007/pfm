@@ -68,6 +68,8 @@ const UNIQUE_CONFLICTS: Readonly<Record<string, { field: string; message: string
 };
 
 const SQLSTATE_RE = /^[0-9A-Z]{5}$/;
+/** m5: the messages of the invoice guard, which refuses every change to a cancelled invoice and every line of a non-draft. */
+const FIXED_INVOICE = /cancelled is terminal|immutable|lines are fixed|cannot return to draft/;
 
 /** m8: a receivables transaction waits at most this long for a row lock; a longer wait is a retryable conflict. */
 export const RECEIVABLES_LOCK_TIMEOUT_MS = 2_000;
@@ -93,6 +95,12 @@ function mapSqlError(e: unknown): never {
       ),
     );
   }
+  // m5 / BIL-09: the database refuses a change to a fixed invoice (its guard or its paid check): a 409, never a 500.
+  if (code === '23514' && (constraint === 'invoice_cancelled_unpaid' || FIXED_INVOICE.test(top.message ?? '')))
+    abort(appError(AppErrorCodes.INVALID_STATE, 'The invoice is fixed: a posted or cancelled invoice cannot change (BIL-09)'));
+  // m5 / OQ-72: an exclusion of a period (a recurring overlap) is a conflict for the caller, not a server error.
+  if (code === '23P01')
+    abort(appError(AppErrorCodes.CONFLICT, 'The period overlaps another period of this account (OQ-72)'));
   if (code === '40001' || code === '40P01')
     abort(appError(AppErrorCodes.CONFLICT, 'A concurrent change collided with this one; reload and retry'));
   // m8: the row is held by another change (lock_timeout); the caller may retry, so it is a 409, never a 500.
