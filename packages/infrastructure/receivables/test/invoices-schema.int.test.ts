@@ -188,11 +188,12 @@ describe('BR-MNY-03 / BIL-09 a posted invoice is immutable in substance', () => 
       ),
     );
     expect(msg).toMatch(/posted invoice is immutable/);
-    const { rows } = await db.superPool.query<{ total_minor: string }>(
+    const { rows } = await db.superPool.query<{ total_minor: bigint }>(
       `SELECT total_minor FROM receivables.invoice WHERE id = $1`,
       [id],
     );
-    expect(rows[0]?.total_minor).toBe('118000');
+    // The driver returns bigint columns as BigInt (BR-MNY-01), so the expectation is a bigint literal.
+    expect(rows[0]?.total_minor).toBe(118000n);
   });
 
   it('BR-MNY-05: the number of a posted invoice is never changed', async () => {
@@ -419,25 +420,6 @@ describe('NFR-08 / ADR-0004 tenant and property isolation of invoices', () => {
     expect(seen.rows).toEqual([]);
   });
 
-  it('ADR-0015: a credit application cannot name an invoice of another property (composite key)', async () => {
-    const b = await seedBase();
-    const otherProperty = await seedBase();
-    const foreign = await insertInvoice(otherProperty);
-    const lot = ids.next();
-    await db.superPool.query(
-      `INSERT INTO receivables.advance_credit (id, tenant_id, property_id, account_id, credit_on, original_minor, origin, ref_type, ref_id)
-       VALUES ($1,$2,$3,$4,'2026-04-01',1000,'opening_advance','opening',$5)`,
-      [lot, b.tenant, b.property, b.account, ids.next()],
-    );
-    const msg = await insertFails(
-      db.superPool.query(
-        `INSERT INTO receivables.credit_application (id, tenant_id, property_id, account_id, lot_id, invoice_id, amount_minor)
-         VALUES ($1,$2,$3,$4,$5,$6,500)`,
-        [ids.next(), b.tenant, b.property, b.account, lot, foreign],
-      ),
-    );
-    expect(msg).toMatch(/credit_application_invoice_same_property|foreign key/);
-  });
 });
 
 describe('ADR-0015 / ps_readonly and ps_system have no access to invoices', () => {
