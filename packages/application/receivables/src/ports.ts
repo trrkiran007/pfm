@@ -7,10 +7,14 @@ import type {
   PageRequest,
 } from '@propsquare/application-kernel';
 import type {
+  AssignmentTarget,
+  AreaUom,
   BankDetails,
   BillingSettings,
   ChangeUsage,
+  Cycle,
   InvoiceState,
+  PlanLineInput,
   PrefixHolder,
   SeriesKind,
 } from '@propsquare/domain-receivables';
@@ -186,6 +190,10 @@ export interface ReceivablesTx {
   readonly billTo: BillToSeal;
   readonly credit: CreditRepository;
   readonly openings: OpeningImportRepository;
+  /** I4 slice 4: charge heads (BIL-01), fee plans (BIL-02) and their assignments (BIL-03). */
+  readonly chargeHeads: ChargeHeadRepository;
+  readonly feePlans: FeePlanRepository;
+  readonly assignments: AssignmentRepository;
 }
 
 /** Scope of one unit of work: the tenant and property (RLS, ADR-0004) and the acting user, when there is one. */
@@ -233,6 +241,18 @@ export interface UnitRef {
   readonly status: 'occupied' | 'vacant' | 'blocked';
   /** BR-PRK-08: a parking space is never invoiced on its own (published by property-registry). */
   readonly isParkingSpace: boolean;
+  /** BIL-02 / BR-BIL-02: the unit type, its area in hundredths and unit of measure, and its structure ancestry (root first). */
+  readonly unitTypeId: string;
+  readonly areaX100: bigint | null;
+  readonly areaUom: AreaUom | null;
+  readonly ancestry: readonly string[];
+}
+
+/** A charge head of the property's template, as tenancy publishes it (BIL-01: copied on first billing setup). */
+export interface TemplateChargeHead {
+  readonly name: string;
+  readonly taxRateBp: number;
+  readonly taxCode: string | null;
 }
 
 /** Member display data for a bill-to name. An archived member is never billed (OQ-64). */
@@ -253,6 +273,8 @@ export interface BillingParties {
     asOf: Date,
   ): Promise<{ readonly unitId: string; readonly memberId: string }[]>;
   members(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberRef[]>;
+  /** BIL-01: the template's default charge heads for the property's first billing setup (may be empty). */
+  templateChargeHeads(tenantId: string, propertyId: string): Promise<TemplateChargeHead[]>;
 }
 
 /** The two parties an account can belong to (BIL-03, OQ-64). */
@@ -511,4 +533,96 @@ export interface OpeningImportRepository {
    * lot). A party with no account has none. Keys are `unit:<id>` or `member:<id>`.
    */
   activeSets(parties: readonly AccountParty[]): Promise<Set<string>>;
+}
+
+// ---------- I4 slice 4: catalogue (BIL-01 charge heads, BIL-02 fee plans, BIL-03 assignments) ----------
+
+/** A charge head as stored. Money is not on a head; the tax rate is basis points (BIL-01). */
+export interface ChargeHeadRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly name: string;
+  readonly taxRateBp: number;
+  readonly hsnSac: string | null;
+  readonly ledgerCode: string | null;
+  readonly allocationPriority: number;
+  readonly version: number;
+  readonly deletedAt: Date | null;
+}
+
+export interface ChargeHeadRepository {
+  page(request: PageRequest): Promise<Page<ChargeHeadRow>>;
+  get(id: string): Promise<ChargeHeadRow | null>;
+  /** The live heads of the property, in allocation order. */
+  listLive(): Promise<ChargeHeadRow[]>;
+  insert(row: ChargeHeadRow, createdBy: string | null): Promise<void>;
+  update(row: ChargeHeadRow, expectedVersion: number): Promise<boolean>;
+}
+
+export interface FeePlanRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly name: string;
+  readonly cycle: Cycle;
+  readonly version: number;
+  readonly deletedAt: Date | null;
+}
+
+/** A stored line: `sortOrder` is its position in the plan. A replaced line is soft-deleted (deletedAt), never removed. */
+export interface FeePlanLineRow {
+  readonly id: string;
+  readonly feePlanId: string;
+  readonly sortOrder: number;
+  readonly chargeHeadId: string;
+  readonly kind: PlanLineInput['kind'];
+  readonly amountMinor: bigint | null;
+  readonly ratePerUnitMinor: bigint | null;
+  readonly rateUom: AreaUom | null;
+  readonly unitTypeId: string | null;
+  readonly deletedAt: Date | null;
+}
+
+export interface FeePlanRepository {
+  page(request: PageRequest, filter: { readonly cycle?: Cycle | undefined }): Promise<Page<FeePlanRow>>;
+  get(id: string): Promise<FeePlanRow | null>;
+  /** The live plan of the property with this name, ignoring case (names are unique among live plans). */
+  findLiveByName(name: string): Promise<FeePlanRow | null>;
+  /** Live lines of each plan, in sort order. */
+  linesOf(planIds: readonly string[]): Promise<Map<string, FeePlanLineRow[]>>;
+  insert(row: FeePlanRow, lines: readonly FeePlanLineRow[], createdBy: string | null): Promise<void>;
+  /** Version-checked. When `lines` is given the live lines are soft-deleted and these inserted in the same write. */
+  update(
+    row: FeePlanRow,
+    expectedVersion: number,
+    lines: readonly FeePlanLineRow[] | null,
+    updatedBy: string | null,
+  ): Promise<boolean>;
+}
+
+export interface AssignmentRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly feePlanId: string;
+  readonly targetType: AssignmentTarget;
+  readonly targetId: string;
+  readonly version: number;
+  readonly deletedAt: Date | null;
+}
+
+export interface AssignmentRepository {
+  page(
+    request: PageRequest,
+    filter: { readonly targetType?: AssignmentTarget | undefined; readonly feePlanId?: string | undefined },
+  ): Promise<Page<AssignmentRow>>;
+  get(id: string): Promise<AssignmentRow | null>;
+  /** Every live assignment of the property (BR-BIL-02 resolution reads them in one query). */
+  listLive(): Promise<AssignmentRow[]>;
+  /** The live assignment of one target, if any (one live assignment per target, BIL-03). */
+  findLiveByTarget(targetType: AssignmentTarget, targetId: string): Promise<AssignmentRow | null>;
+  insert(row: AssignmentRow, createdBy: string | null): Promise<void>;
+  /** Soft delete (BIL-03): sets deleted_at and bumps the version. */
+  softDelete(id: string, updatedBy: string | null): Promise<boolean>;
 }

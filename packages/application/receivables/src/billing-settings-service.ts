@@ -15,6 +15,7 @@ import {
 } from '@propsquare/domain-receivables';
 import { domainError, err, localDateInZone, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
+import { CatalogueService } from './catalogue-service';
 
 import { DEFAULT_SETTINGS_DTO, type BillingSettingsDto } from './dto';
 import { datedHolders, holderOf, refusePrefixClash } from './prefix-rules';
@@ -77,11 +78,15 @@ export class BillingSettingsService {
     for (const { field, flag } of FLAGGED_SETTINGS)
       if (patch[field] !== undefined && !(await this.d.flags.isEnabled(e.value.tenantId, flag))) switchedOff.add(flag);
 
+    // BIL-01: the template's charge heads are read before the transaction opens; they are copied only at first setup.
+    const template = await this.d.parties.templateChargeHeads(e.value.tenantId, propertyId);
     return auditDenialAfter(this.d, actor, 'billing_setup:update', e.value, propertyId, meta, () =>
       abortable(() =>
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const current = await tx.settings.lockGateForUpdate();
           if (current.version !== expectedVersion) abort(versionConflict());
+          if (current.version === 1)
+            await new CatalogueService(this.d).copyTemplateChargeHeads(tx, actor, e.value, propertyId, template, meta);
           const next = must(mergeBillingSettings(current.settings, patch));
           // Restating the stored value is not a change (BIL-14, PRK-09).
           for (const { field, flag } of FLAGGED_SETTINGS)

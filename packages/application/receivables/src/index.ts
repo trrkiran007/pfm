@@ -4,6 +4,7 @@ export * from './access';
 export * from './dto';
 export * from './collecting-entity-service';
 export * from './billing-settings-service';
+export * from './catalogue-service';
 export * from './number-series-service';
 export * from './invoice-input';
 export * from './posting-plan';

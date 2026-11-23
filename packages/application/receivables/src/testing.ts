@@ -35,6 +35,16 @@ import type {
   StoredIdempotency,
   ChangeUsageRepository,
   BankVault,
+  AssignmentRepository,
+  AssignmentRow,
+  ChargeHeadRepository,
+  ChargeHeadRow,
+  FeePlanLineRow,
+  FeePlanRepository,
+  FeePlanRow,
+  MemberRef,
+  TemplateChargeHead,
+  UnitRef,
 } from './ports';
 
 export const TENANT = '0195f3a0-0000-7000-8000-000000000001';
@@ -73,10 +83,19 @@ export interface FakeState {
   outbox: OutboxEvent[];
   /** Mutating repository calls in the committed state. */
   writes: number;
+  /** I4 slice 4: the catalogue (BIL-01 to BIL-03). */
+  chargeHeads: ChargeHeadRow[];
+  feePlans: FeePlanRow[];
+  planLines: FeePlanLineRow[];
+  assignments: AssignmentRow[];
 }
 
 /** Copies the state one level down: every row is a new object, so a working copy never shares a mutable row. */
 const cloneState = (s: FakeState): FakeState => ({
+  chargeHeads: s.chargeHeads.map((r) => ({ ...r })),
+  feePlans: s.feePlans.map((r) => ({ ...r })),
+  planLines: s.planLines.map((r) => ({ ...r })),
+  assignments: s.assignments.map((r) => ({ ...r })),
   entities: s.entities.map((e) => ({ ...e })),
   series: s.series.map((r) => ({ ...r })),
   settings: s.settings.map((r) => ({ ...r })),
@@ -100,6 +119,10 @@ const emptyState = (): FakeState => ({
   auditProtected: [],
   outbox: [],
   writes: 0,
+  chargeHeads: [],
+  feePlans: [],
+  planLines: [],
+  assignments: [],
 });
 
 /**
@@ -260,8 +283,16 @@ export class FakeReceivables {
     },
   };
 
+  /** I4 slice 4: transactions opened, and the published reads of the other contexts (counted, so tests can bound them). */
+  txRuns = 0;
+  partyCalls = { units: 0, members: 0 };
+  /** The published facts the fake answers from (BIL-01 template heads, BR-BIL-02 unit facts, members). */
+  templateChargeHeads: TemplateChargeHead[] = [];
+  readonly facts: { units: UnitRef[]; members: MemberRef[] } = { units: [], members: [] };
+
   readonly uow: ReceivablesUnitOfWork = {
     run: async <T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> => {
+      this.txRuns += 1;
       const work = cloneState(this.state);
       const wasOpen = this.txOpen;
       this.txOpen = true;
@@ -296,6 +327,94 @@ export class FakeReceivables {
       const items = sorted.slice(0, request.limit);
       const last = items[items.length - 1];
       return { items, nextCursor: sorted.length > request.limit && last ? encodeCursor(last.id) : null };
+    };
+    const live = <T extends { deletedAt: Date | null }>(rows: T[]): T[] => rows.filter((r) => r.deletedAt === null);
+    const versionedUpdate = <T extends { id: string; version: number }>(rows: T[], row: T, expectedVersion: number) => {
+      const i = rows.findIndex((r) => r.id === row.id);
+      if (i < 0 || rows[i]?.version !== expectedVersion) return false;
+      rows[i] = { ...row };
+      mark();
+      return true;
+    };
+    const chargeHeads: ChargeHeadRepository = {
+      page: async (request) => pageOf(live(s.chargeHeads).filter(here), request),
+      get: async (id) => live(s.chargeHeads).find((r) => r.id === id && here(r)) ?? null,
+      listLive: async () =>
+        live(s.chargeHeads)
+          .filter(here)
+          .sort((a, b) => a.allocationPriority - b.allocationPriority),
+      insert: async (row) => {
+        mark();
+        s.chargeHeads.push({ ...row });
+      },
+      update: async (row, expectedVersion) => versionedUpdate(s.chargeHeads, row, expectedVersion),
+    };
+    const feePlans: FeePlanRepository = {
+      page: async (request, filter) =>
+        pageOf(
+          live(s.feePlans).filter((p) => here(p) && (!filter.cycle || p.cycle === filter.cycle)),
+          request,
+        ),
+      get: async (id) => live(s.feePlans).find((r) => r.id === id && here(r)) ?? null,
+      findLiveByName: async (name) =>
+        live(s.feePlans).find((r) => here(r) && r.name.toLowerCase() === name.toLowerCase()) ?? null,
+      linesOf: async (planIds) => {
+        const out = new Map<string, FeePlanLineRow[]>();
+        for (const id of planIds) {
+          const lines = live(s.planLines)
+            .filter((l) => l.feePlanId === id)
+            .sort((a, b) => a.sortOrder - b.sortOrder);
+          out.set(
+            id,
+            lines.map((l) => ({ ...l })),
+          );
+        }
+        return out;
+      },
+      insert: async (row, lines) => {
+        mark();
+        s.feePlans.push({ ...row });
+        s.planLines.push(...lines.map((l) => ({ ...l })));
+      },
+      update: async (row, expectedVersion, lines) => {
+        if (!versionedUpdate(s.feePlans, row, expectedVersion)) return false;
+        if (lines) {
+          s.planLines.forEach((old, i) => {
+            if (old.feePlanId === row.id && old.deletedAt === null) s.planLines[i] = { ...old, deletedAt: NOW };
+          });
+          s.planLines.push(...lines.map((l) => ({ ...l })));
+          mark();
+        }
+        return true;
+      },
+    };
+    const assignments: AssignmentRepository = {
+      page: async (request, filter) =>
+        pageOf(
+          live(s.assignments).filter(
+            (a) =>
+              here(a) &&
+              (!filter.targetType || a.targetType === filter.targetType) &&
+              (!filter.feePlanId || a.feePlanId === filter.feePlanId),
+          ),
+          request,
+        ),
+      get: async (id) => live(s.assignments).find((r) => r.id === id && here(r)) ?? null,
+      listLive: async () => live(s.assignments).filter(here),
+      findLiveByTarget: async (targetType, targetId) =>
+        live(s.assignments).find((r) => here(r) && r.targetType === targetType && r.targetId === targetId) ?? null,
+      insert: async (row) => {
+        mark();
+        s.assignments.push({ ...row });
+      },
+      softDelete: async (id) => {
+        const i = s.assignments.findIndex((r) => r.id === id && r.deletedAt === null && here(r));
+        if (i < 0) return false;
+        const row = s.assignments[i] as AssignmentRow;
+        s.assignments[i] = { ...row, deletedAt: NOW, version: row.version + 1 };
+        mark();
+        return true;
+      },
     };
     const entities: EntityRepository = {
       page: async (request) => pageOf(s.entities.filter(here), request),
@@ -512,6 +631,9 @@ export class FakeReceivables {
         },
       },
       entities,
+      chargeHeads,
+      feePlans,
+      assignments,
       series,
       prefixes,
       settings,
@@ -566,7 +688,18 @@ export class FakeReceivables {
       bank: this.bank,
       flags: { isEnabled: async (_tenantId, flag) => !this.flagsOff.has(flag) },
       numberLookups: { hit: async () => ({ allowed: true }) },
-      parties: unsupportedInFake('parties'),
+      parties: {
+        units: async (_tenantId, _propertyId, unitIds) => {
+          this.partyCalls.units += 1;
+          return this.facts.units.filter((u) => unitIds.includes(u.id));
+        },
+        members: async (_tenantId, _propertyId, memberIds) => {
+          this.partyCalls.members += 1;
+          return this.facts.members.filter((m) => memberIds.includes(m.id));
+        },
+        templateChargeHeads: async () => this.templateChargeHeads,
+        primaryOccupants: unsupportedInFake('parties.primaryOccupants'),
+      },
     };
   }
 
@@ -576,6 +709,76 @@ export class FakeReceivables {
   }
 
   /** Seeds one collecting entity with its default series for the financial year of its start date. */
+  /** I4 slice 4 seeds: rows of the property unless another property is named. */
+  seedChargeHead(opts: Partial<ChargeHeadRow> = {}): ChargeHeadRow {
+    const n = this.state.chargeHeads.length + 1;
+    const row: ChargeHeadRow = {
+      id: opts.id ?? this.ids.next(),
+      tenantId: TENANT,
+      propertyId: opts.propertyId ?? PROPERTY,
+      name: opts.name ?? `Head ${n}`,
+      taxRateBp: opts.taxRateBp ?? 1800,
+      hsnSac: opts.hsnSac ?? null,
+      ledgerCode: opts.ledgerCode ?? null,
+      allocationPriority: opts.allocationPriority ?? n,
+      version: opts.version ?? 1,
+      deletedAt: null,
+    };
+    this.state.chargeHeads.push(row);
+    return row;
+  }
+
+  seedFeePlan(opts: Partial<FeePlanRow> = {}): FeePlanRow {
+    const n = this.state.feePlans.length + 1;
+    const row: FeePlanRow = {
+      id: opts.id ?? this.ids.next(),
+      tenantId: TENANT,
+      propertyId: opts.propertyId ?? PROPERTY,
+      name: opts.name ?? `Plan ${n}`,
+      cycle: opts.cycle ?? 'monthly',
+      version: opts.version ?? 1,
+      deletedAt: null,
+    };
+    this.state.feePlans.push(row);
+    return row;
+  }
+
+  seedAssignment(opts: Partial<AssignmentRow> = {}): AssignmentRow {
+    const propertyId = opts.propertyId ?? PROPERTY;
+    const row: AssignmentRow = {
+      id: opts.id ?? this.ids.next(),
+      tenantId: TENANT,
+      propertyId,
+      feePlanId: opts.feePlanId ?? this.seedFeePlan({ propertyId }).id,
+      targetType: opts.targetType ?? 'unit',
+      targetId: opts.targetId ?? this.ids.next(),
+      version: opts.version ?? 1,
+      deletedAt: null,
+    };
+    this.state.assignments.push(row);
+    return row;
+  }
+
+  seedUnit(opts: Partial<UnitRef> & { readonly id: string }): UnitRef {
+    const unit: UnitRef = {
+      status: 'occupied',
+      isParkingSpace: false,
+      unitTypeId: opts.unitTypeId ?? this.ids.next(),
+      areaX100: opts.areaX100 ?? null,
+      areaUom: opts.areaUom ?? null,
+      ancestry: opts.ancestry ?? [],
+      ...opts,
+    };
+    this.facts.units.push(unit);
+    return unit;
+  }
+
+  seedMember(opts: { readonly id: string }): MemberRef {
+    const member: MemberRef = { id: opts.id, name: 'Synthetic Member', status: 'active' };
+    this.facts.members.push(member);
+    return member;
+  }
+
   seedEntity(
     opts: {
       id?: string;
