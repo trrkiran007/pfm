@@ -158,7 +158,9 @@ export async function postInvoices(
   const series = await invoiceSeriesFor(tx, ctx, entity, startYear);
   const posted: PostedInvoice[] = [];
   for (const p of planned) {
+    // OQ-78: a shredded subject key leaves the invoice billed to nobody; the posting itself still succeeds.
     const sealed = p.draft.billTo ? await tx.billTo.seal(p.draft.billTo.memberId, p.draft.billTo.name, p.id) : null;
+    const billTo = p.draft.billTo && sealed !== null ? p.draft.billTo : null;
     const allocated = await tx.numbering.allocate(series.id, now);
     const number = must(
       formatNumber({ prefix: allocated.prefix, financialYearCode: fyCode, sequence: allocated.sequence }),
@@ -191,7 +193,7 @@ export async function postInvoices(
       totalMinor: p.totals.totalMinor,
       amountPaidMinor: 0n,
       previousBalanceMinor: p.account.balanceMinor,
-      billToMemberId: p.draft.billTo?.memberId ?? null,
+      billToMemberId: billTo?.memberId ?? null,
       billToSealed: sealed,
       cancelledAt: null,
       cancelReason: null,
@@ -283,7 +285,7 @@ export async function postInvoices(
       aggregateId: p.id,
       payload,
     });
-    posted.push({ invoice, lines, billToName: p.draft.billTo?.name ?? null });
+    posted.push({ invoice, lines, billToName: billTo?.name ?? null });
   }
   return posted;
 }

@@ -486,9 +486,9 @@ export class SubjectBillToSeal implements BillToSeal {
     private readonly tenantId: string,
   ) {}
 
-  async seal(memberId: string, name: string, labelId: string): Promise<string> {
+  async seal(memberId: string, name: string, labelId: string): Promise<string | null> {
     const dek = await getOrCreateDataKey(this.client, this.kek, this.tenantId, memberId);
-    if (dek === null) throw new Error('the bill-to subject key is shredded');
+    if (dek === null) return null;
     return encryptValue(dek, name, labelId, 0).toString('base64');
   }
 

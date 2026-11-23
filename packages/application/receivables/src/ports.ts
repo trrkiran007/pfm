@@ -380,8 +380,11 @@ export interface NumberingPort {
  * audit schema and is destroyed on erasure. Only the sealed form is ever stored or returned by a replay.
  */
 export interface BillToSeal {
-  /** The sealed value (base64), bound to the member and to the label (the invoice id). */
-  seal(memberId: string, name: string, labelId: string): Promise<string>;
+  /**
+   * The sealed value (base64), bound to the member and to the label (the invoice id); null when the member's subject key
+   * was shredded (OQ-78): the invoice then bills to nobody, and the posting still succeeds.
+   */
+  seal(memberId: string, name: string, labelId: string): Promise<string | null>;
   /** The name, or null when the member's key was shredded. */
   open(memberId: string, sealed: string, labelId: string): Promise<string | null>;
 }
