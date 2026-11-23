@@ -173,7 +173,9 @@ Records what Slice 3 built; it changes no owner ruling.
   `NO_COLLECTING_ENTITY`, `ENTITY_CHANGE_PENDING`): posting, credit-application reversal (OQ-62), opening-lot
   reversal and the opening import, dry run included, so a dry run gives the commit's verdict (OQ-74).
 - An unused opening advance lot is reversed by an append-only `advance_credit_reversal` row and one ledger entry of
-  type `credit_reversed` with negative advance; a lot with any application must have them reversed first. A reversed
+  type `credit_reversed` with negative advance; a lot with any application must have them reversed first. The ledger entry's reference is the reversal row. While an
+  unused lot exists the account blocks an entity change (`ENTITY_CHANGE_BLOCKED`), so a lot reversal never meets a
+  pending change. A reversed
   lot no longer makes the account's opening set active (OQ-74).
 - The invoice source decides the series: opening dues take the `opening` series, everything else `invoice`.
 - An import commit is one transaction of at most 1,000 data rows (the OQ-81 batch ceiling); no stored or returned
