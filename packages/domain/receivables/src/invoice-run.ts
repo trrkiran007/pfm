@@ -11,7 +11,14 @@ import type { AssignmentTarget } from './resolution';
  */
 
 /** Run state machine (BIL-05, I4.md "Invoice runs"). `awaiting_approval` is created by the Slice 6 scheduler. */
-export const INVOICE_RUN_STATES = ['previewed', 'awaiting_approval', 'posting', 'posted', 'failed', 'discarded'] as const;
+export const INVOICE_RUN_STATES = [
+  'previewed',
+  'awaiting_approval',
+  'posting',
+  'posted',
+  'failed',
+  'discarded',
+] as const;
 export type InvoiceRunState = (typeof INVOICE_RUN_STATES)[number];
 
 export const invoiceRunMachine = defineStateMachine<InvoiceRunState>('invoice_run', {
@@ -57,7 +64,8 @@ export type RunSkipCode = (typeof RUN_SKIP_CODES)[number];
 export const RUN_WARNING_CODES = ['VACANT_UNIT', 'LINE_AMOUNT_ZERO'] as const;
 
 /** The subject of a preview: a unit (its facts are published by property-registry) or a billable member. */
-export type RunSubject = { readonly kind: 'unit'; readonly unit: PlanUnit } | { readonly kind: 'member'; readonly memberId: string };
+export type RunSubject =
+  { readonly kind: 'unit'; readonly unit: PlanUnit } | { readonly kind: 'member'; readonly memberId: string };
 
 /** The resolution of the subject's plan (resolution.ts); a subject with no plan is an exception. */
 export type RunResolution =
@@ -141,7 +149,9 @@ export function previewAccount(input: PreviewAccountInput): PreviewAccountResult
   if (input.planCycle !== input.propertyCycle) return exception('PLAN_CYCLE_MISMATCH');
   if (input.vacant && input.skipVacantUnits) return skipped('VACANT_SKIPPED');
   const subject =
-    input.subject.kind === 'unit' ? ({ kind: 'unit', unit: input.subject.unit } as const) : ({ kind: 'member' } as const);
+    input.subject.kind === 'unit'
+      ? ({ kind: 'unit', unit: input.subject.unit } as const)
+      : ({ kind: 'member' } as const);
   const priced = planAmounts(input.lines, subject);
   if (!priced.ok) return exception(exceptionOfDomainCode(priced.error.code));
   const warnings: string[] = priced.value.warnings.map((w) => w.code);
@@ -256,4 +266,3 @@ export function batchesOf<T>(items: readonly T[], size: number): T[][] {
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
 }
-

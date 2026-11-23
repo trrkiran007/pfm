@@ -118,13 +118,17 @@ describe('BIL-05 preview of one account (pure)', () => {
   });
 
   it('BR-BIL-02: a per-area line in another unit of measure is UNIT_OF_MEASURE_MISMATCH', () => {
-    const r = previewAccount(base({ lines: [{ kind: 'per_area', chargeHeadId: 'head-1', ratePerUnitMinor: 500n, rateUom: 'sqm' }] }));
+    const r = previewAccount(
+      base({ lines: [{ kind: 'per_area', chargeHeadId: 'head-1', ratePerUnitMinor: 500n, rateUom: 'sqm' }] }),
+    );
     expect(r.code).toBe('UNIT_OF_MEASURE_MISMATCH');
   });
 
   it('BR-BIL-02: a unit with no applicable line is NO_APPLICABLE_LINE (M2)', () => {
     const r = previewAccount(
-      base({ lines: [{ kind: 'per_unit_type', chargeHeadId: 'head-1', unitTypeId: 'other-type', amountMinor: 5000n }] }),
+      base({
+        lines: [{ kind: 'per_unit_type', chargeHeadId: 'head-1', unitTypeId: 'other-type', amountMinor: 5000n }],
+      }),
     );
     expect(r.code).toBe('NO_APPLICABLE_LINE');
   });
@@ -155,7 +159,9 @@ describe('BIL-05 preview of one account (pure)', () => {
   });
 
   it('BR-MNY-01: an amount above 2^53-1 paise is the exception AMOUNT_OUT_OF_RANGE', () => {
-    const r = previewAccount(base({ lines: [{ kind: 'fixed', chargeHeadId: 'head-0', amountMinor: 9007199254740993n }] }));
+    const r = previewAccount(
+      base({ lines: [{ kind: 'fixed', chargeHeadId: 'head-0', amountMinor: 9007199254740993n }] }),
+    );
     expect(r.code).toBe('AMOUNT_OUT_OF_RANGE');
   });
 
@@ -208,7 +214,13 @@ describe('m11 dangling assignments (pure)', () => {
         { id: 'a1', feePlanId: 'p1', targetType: 'unit', targetId: 'gone' },
         { id: 'a2', feePlanId: 'p1', targetType: 'unit', targetId: 'here' },
       ],
-      { unit: new Set(['here']), structure_node: new Set(), unit_type: new Set(), member: new Set(), property_members: new Set() },
+      {
+        unit: new Set(['here']),
+        structure_node: new Set(),
+        unit_type: new Set(),
+        member: new Set(),
+        property_members: new Set(),
+      },
     );
     expect(dangling.map((d) => d.assignmentId)).toEqual(['a1']);
   });
@@ -237,7 +249,9 @@ describe('BIL-05 snapshot content (pure)', () => {
 
   it('BIL-05: a change of a charge head tax rate alters the snapshot', () => {
     const changed = item({
-      headValues: [{ chargeHeadId: 'head-1', taxRateBp: 1200n, hsnSac: '9963', ledgerCode: 'L1', allocationPriority: 1 }],
+      headValues: [
+        { chargeHeadId: 'head-1', taxRateBp: 1200n, hsnSac: '9963', ledgerCode: 'L1', allocationPriority: 1 },
+      ],
     });
     expect(runSnapshotText([item()])).not.toBe(runSnapshotText([changed]));
   });

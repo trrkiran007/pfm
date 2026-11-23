@@ -728,6 +728,7 @@ describe('BR-MNY-05 / ADR-0015 numbering under concurrency', () => {
     // Armed only once the property exists: the entity's own creation writes an outbox event too.
     let armed = false;
     const flaky: ReceivablesUnitOfWork = {
+      snapshot: (scope, fn) => inner.snapshot(scope, fn),
       storedIdempotency: (scope, actor, k) => inner.storedIdempotency(scope, actor, k),
       run: (scope, fn) =>
         inner.run(scope, (tx) =>

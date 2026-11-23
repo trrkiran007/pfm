@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import {
   CollectingEntityService,
   BillingSettingsService,
@@ -59,6 +60,8 @@ const actorOf = (tenant: string, role: Grant['role'], propertyId: string | null)
 /** A tenant with one property, the billing module on, and a deps bundle over the runtime pool (ps_app, RLS on). */
 function world(property: string = ids.next(), tenant: string = ids.next()): World {
   const deps: ReceivablesDeps = {
+    // I4 slice 5 (OQ-66): the digest of a run snapshot (SHA-256, as composition binds it).
+    digest: (text: string) => createHash('sha256').update(text).digest('hex'),
     uow: new PgReceivablesUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock }),
     denials: new PgAccessDenialLog(db.appPool, { kek: KEK, ids, clock }),
     ids,
@@ -73,6 +76,7 @@ function world(property: string = ids.next(), tenant: string = ids.next()): Worl
     // I4 slice 2: no billing party is read by these I4 slice 1 scenarios.
     // I4 slice 4 (BIL-01): the template's charge heads are read at the first billing setup; none here.
     parties: {
+      allUnits: async () => [],
       units: async () => [],
       primaryOccupants: async () => [],
       members: async () => [],

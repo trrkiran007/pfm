@@ -53,10 +53,7 @@ async function seedProperty(): Promise<Property> {
 
 const HASH = 'a'.repeat(64);
 
-async function insertRun(
-  p: { tenant: string; property: string },
-  over: Record<string, unknown> = {},
-): Promise<string> {
+async function insertRun(p: { tenant: string; property: string }, over: Record<string, unknown> = {}): Promise<string> {
   const id = ids.next();
   const row = {
     kind: 'recurring',
@@ -92,11 +89,7 @@ async function insertRun(
   return id;
 }
 
-async function insertItem(
-  p: Property,
-  runId: string,
-  over: Record<string, unknown> = {},
-): Promise<string> {
+async function insertItem(p: Property, runId: string, over: Record<string, unknown> = {}): Promise<string> {
   const id = ids.next();
   await db.superPool.query(
     `INSERT INTO receivables.invoice_run_item (id, tenant_id, property_id, run_id, position, subject_kind, subject_id,
@@ -151,14 +144,19 @@ describe('BIL-05 invoice run schema (migration 0034)', () => {
     const p = await seedProperty();
     const first = await insertRun(p);
     await expect(insertRun(p)).rejects.toMatchObject({ code: '23505' });
-    await db.superPool.query(`UPDATE receivables.invoice_run SET state = 'discarded', version = version + 1 WHERE id = $1`, [first]);
+    await db.superPool.query(
+      `UPDATE receivables.invoice_run SET state = 'discarded', version = version + 1 WHERE id = $1`,
+      [first],
+    );
     await expect(insertRun(p)).resolves.toBeTruthy();
   });
 
   it('BIL-08: ad-hoc runs have no period and do not conflict with each other', async () => {
     const p = await seedProperty();
     await insertRun(p, { kind: 'ad_hoc', periodStart: null, periodEnd: null, cycle: null });
-    await expect(insertRun(p, { kind: 'ad_hoc', periodStart: null, periodEnd: null, cycle: null })).resolves.toBeTruthy();
+    await expect(
+      insertRun(p, { kind: 'ad_hoc', periodStart: null, periodEnd: null, cycle: null }),
+    ).resolves.toBeTruthy();
   });
 
   it('OQ-66: the issue date is set only from posting on, and a posted run cannot change its date or snapshot', async () => {
@@ -267,7 +265,10 @@ describe('BIL-05 invoice run schema (migration 0034)', () => {
        VALUES ($1,$2,$3,$4,1,'unit',$5,'ready','{}'::jsonb,$6,0)`,
       [item, p.tenant, p.property, run, ids.next(), HASH],
     );
-    await db.superPool.query(`UPDATE receivables.invoice_run_item SET account_id = $2 WHERE id = $1`, [item, p.account]);
+    await db.superPool.query(`UPDATE receivables.invoice_run_item SET account_id = $2 WHERE id = $1`, [
+      item,
+      p.account,
+    ]);
     await expect(
       db.superPool.query(`UPDATE receivables.invoice_run_item SET account_id = $2 WHERE id = $1`, [item, ids.next()]),
     ).rejects.toThrow(/fixed/);

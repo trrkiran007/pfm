@@ -1,4 +1,5 @@
 import { UuidV7Generator } from '@propsquare/platform';
+import type { LocalDate } from '@propsquare/shared-kernel';
 import { InvoiceRunPoster, InvoiceRunService, type ReceivablesDeps } from '@propsquare/application-receivables';
 import { PgAccountRepository } from '../src/invoice-repositories';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -14,7 +15,7 @@ import { makeWorld, value, type TestWorld } from './support/world';
 let db: TestDb;
 const ids = new UuidV7Generator();
 const IST = '2026-11-23T10:00:00';
-const PERIOD = '2026-12-01';
+const PERIOD = '2026-12-01' as LocalDate;
 
 beforeAll(async () => {
   db = await startDb();
