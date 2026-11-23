@@ -303,7 +303,8 @@ describe('BR-BIL-01 / OQ-03 / OQ-72 recurring invoices: one per account, plan an
     };
     await insertInvoice(b, rec);
     const msg = await insertFails(insertInvoice(b, { ...rec, sequence_no: 2, number: 'INV/2627/000002' }));
-    expect(msg).toMatch(/invoice_recurring_once|duplicate key|unique/);
+    // Both the unique index and the overlap exclusion guard the same period; PostgreSQL may report either.
+    expect(msg).toMatch(/invoice_recurring_once|invoice_recurring_no_overlap|duplicate key|conflicting key/);
   });
 
   it('OQ-03: a cancelled recurring invoice may be regenerated for the same period', async () => {
