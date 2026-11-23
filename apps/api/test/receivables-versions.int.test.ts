@@ -83,6 +83,56 @@ describe('OQ-86 the predecessor version', () => {
   });
 });
 
+describe('D2 a PATCH with nothing to change is 400, and writes nothing', () => {
+  const auditRows = async (entity: string) =>
+    (
+      await h.db.superPool.query<{ n: number }>(`SELECT count(*)::int AS n FROM audit.audit_log WHERE entity_id = $1`, [
+        entity,
+      ])
+    ).rows[0]!.n;
+
+  it('D2: an entity PATCH naming only the version is 400 "nothing to change": no version bump, no audit row', async () => {
+    const p = await property();
+    const first = await create(p);
+    const before = { audit: await auditRows(first.body.id), row: await entityRow(first.body.id) };
+    const res = await h.patch(`/properties/${p}/collecting-entities/${first.body.id}`, a.admin.accessToken, {
+      version: 1,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    expect(res.body.error.details).toEqual([{ field: 'body', message: 'nothing to change' }]);
+    expect(await entityRow(first.body.id)).toEqual(before.row);
+    expect(await auditRows(first.body.id)).toBe(before.audit);
+  });
+
+  it('D2: a billing-settings PATCH naming only the version is 400 "nothing to change": no version bump, no audit row', async () => {
+    const p = await property();
+    const read = await h.get(`/properties/${p}/billing-settings`, a.admin.accessToken);
+    expect(read.status).toBe(200);
+    const version = read.body.version as number;
+    const audit = (
+      await h.db.superPool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM audit.audit_log WHERE property_id = $1 AND entity_type = 'billing_settings'`,
+        [p],
+      )
+    ).rows[0]!.n;
+    const res = await h.patch(`/properties/${p}/billing-settings`, a.admin.accessToken, { version });
+    expect(res.status, JSON.stringify(res.body)).toBe(400);
+    expect(res.body.error.code).toBe('VALIDATION_FAILED');
+    expect(res.body.error.details).toEqual([{ field: 'body', message: 'nothing to change' }]);
+    const after = await h.get(`/properties/${p}/billing-settings`, a.admin.accessToken);
+    expect(after.body.version).toBe(version);
+    expect(
+      (
+        await h.db.superPool.query<{ n: number }>(
+          `SELECT count(*)::int AS n FROM audit.audit_log WHERE property_id = $1 AND entity_type = 'billing_settings'`,
+          [p],
+        )
+      ).rows[0]!.n,
+    ).toBe(audit);
+  });
+});
+
 describe('ADR-0007 the series versions', () => {
   it('OQ-67: retiring the series of a cancelled change bumps them', async () => {
     const p = await property();
