@@ -1,9 +1,14 @@
 import {
+  AccountService,
   BillingSettingsService,
   CollectingEntityService,
+  InvoiceService,
   NumberSeriesService,
+  type BillingParties,
   type CreateCollectingEntityInput,
+  type MemberRef,
   type ReceivablesDeps,
+  type UnitRef,
 } from '@propsquare/application-receivables';
 import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
 import { UuidV7Generator } from '@propsquare/platform';
@@ -25,6 +30,37 @@ export const BANK = {
 
 const ids = new UuidV7Generator();
 let sequence = 0;
+
+/**
+ * The cross-context reads a posting needs (units, occupants, members), held in memory by property. The real queries
+ * belong to property-registry and residency; this stub only answers what the test set up, and only for its tenant.
+ */
+export class StubParties implements BillingParties {
+  readonly unitRows: { tenantId: string; propertyId: string; id: string; status: UnitRef['status'] }[] = [];
+  readonly occupants: { tenantId: string; propertyId: string; unitId: string; memberId: string }[] = [];
+  readonly memberRows: {
+    tenantId: string;
+    propertyId: string;
+    id: string;
+    name: string;
+    status: MemberRef['status'];
+  }[] = [];
+  async units(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]> {
+    return this.unitRows
+      .filter((u) => u.tenantId === tenantId && u.propertyId === propertyId && unitIds.includes(u.id))
+      .map(({ id, status }) => ({ id, status }));
+  }
+  async primaryOccupants(tenantId: string, propertyId: string, unitIds: readonly string[]) {
+    return this.occupants
+      .filter((o) => o.tenantId === tenantId && o.propertyId === propertyId && unitIds.includes(o.unitId))
+      .map((o) => ({ unitId: o.unitId, memberId: o.memberId }));
+  }
+  async members(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberRef[]> {
+    return this.memberRows
+      .filter((m) => m.tenantId === tenantId && m.propertyId === propertyId && memberIds.includes(m.id))
+      .map(({ id, name, status }) => ({ id, name, status }));
+  }
+}
 /** A syntactically valid, synthetic registration that no other test uses. */
 export const registration = () => `37SYNTH${String(++sequence).padStart(4, '0')}S1Z5`;
 
@@ -53,6 +89,7 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(RECEIVABLES_KEY),
     flags: { isEnabled: async () => true },
+    parties: new StubParties(),
     ...overrides,
   };
   const actor = (role: Grant['role'], propertyId: string | null = null, tenantId: string = tenant): Actor => ({
@@ -68,13 +105,16 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
   const entities = new CollectingEntityService(deps);
   const settings = new BillingSettingsService(deps);
   const series = new NumberSeriesService(deps);
+  const invoices = new InvoiceService(deps);
+  const accounts = new AccountService(deps);
   return {
     tenant,
     deps,
+    parties: deps.parties as StubParties,
     admin,
     actor,
     meta,
-    svc: { entities, settings, series },
+    svc: { entities, settings, series, invoices, accounts },
     setTime(ist: string) {
       now = new Date(`${ist}+05:30`);
     },
