@@ -21,6 +21,7 @@ import { buildDispatcher } from './composition/build';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
 import { bookingsScheduledJobs } from './composition/bookings-jobs';
+import { receivablesScheduledJobs } from './receivables/jobs';
 import { notificationAttempts } from './bookings/notification-attempts';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
@@ -127,14 +128,22 @@ async function main(): Promise<void> {
     clock: new SystemClock(),
     ids,
     alerts,
-    definitions: bookingsScheduledJobs({
-      kek,
-      reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
-      holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
-      batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
-      idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
-      idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
-    }),
+    definitions: [
+      ...bookingsScheduledJobs({
+        kek,
+        reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
+        holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
+        batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+        idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
+        idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
+      }),
+      // ADR-0007: the receivables idempotency keys are purged with the same retention and interval as the bookings keys.
+      ...receivablesScheduledJobs({
+        batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+        idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
+        idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
+      }),
+    ],
     tickMs: env.SCHEDULER_TICK_MS,
     onTickError: (error) =>
       alerts.alert('scheduler_tick_failed', { error: error instanceof Error ? error.message : String(error) }),
