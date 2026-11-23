@@ -9,9 +9,7 @@ export function createPropertyRegistryQueries(uow: RegistryUnitOfWork): Property
       if (typeIds.length === 0) return [];
       return uow.run({ tenantId, propertyId }, async (tx) => {
         const wanted = new Set(typeIds);
-        return (await tx.unitTypes.list())
-          .filter((t) => wanted.has(t.id))
-          .map((t) => ({ id: t.id, name: t.name }));
+        return (await tx.unitTypes.list()).filter((t) => wanted.has(t.id)).map((t) => ({ id: t.id, name: t.name }));
       });
     },
 
