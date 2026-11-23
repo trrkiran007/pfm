@@ -192,3 +192,66 @@ describe('BR-ACC-01 (M6): every refused read or cancel writes exactly one access
     expect(row!.entity_type).toBe('billable_account');
   });
 });
+
+describe('N1 / ADR-0008: the staff invoice list filters by its exact document number, inside the property', () => {
+  let P: PropertyFixture;
+  let inv: { id: string; number: string };
+  beforeAll(async () => {
+    P = await makeProperty(h, admin, 'Fix Number Filter', { unitCodes: ['N-001'] });
+    const posted = await postInvoice(h, admin, P.id, unitBody(P.units['N-001']!));
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    inv = posted.body;
+  });
+
+  it('N1: the exact number returns that invoice only, one item, 200', async () => {
+    const r = await h.get(`/properties/${P.id}/invoices?number=${encodeURIComponent(inv.number)}`, admin);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.items.map((x: { id: string }) => x.id)).toEqual([inv.id]);
+  });
+
+  it('N1: a number that matches nothing in this property is an empty list, 200', async () => {
+    const r = await h.get(`/properties/${P.id}/invoices?number=${encodeURIComponent('INV/2627/999999')}`, admin);
+    expect(r.status).toBe(200);
+    expect(r.body.items).toEqual([]);
+  });
+
+  it('N1: the number is exact: the same sequence under another series prefix matches nothing', async () => {
+    const other = inv.number.replace(/^INV/, 'INV2');
+    const r = await h.get(`/properties/${P.id}/invoices?number=${encodeURIComponent(other)}`, admin);
+    expect(r.status).toBe(200);
+    expect(r.body.items).toEqual([]);
+  });
+
+  it('N1: another tenant searching a number that exists elsewhere gets an empty list (never 404, no hint)', async () => {
+    const own = await makeProperty(h, w.beta.admin.accessToken, 'Fix Number Beta', { unitCodes: ['N-901'] });
+    const r = await h.get(
+      `/properties/${own.id}/invoices?number=${encodeURIComponent(inv.number)}`,
+      w.beta.admin.accessToken,
+    );
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.items).toEqual([]);
+  });
+
+  it('N1: a malformed number is 400 VALIDATION_FAILED and matches nothing', async () => {
+    for (const bad of ['INV-2627-000001', 'inv/2627/000001', 'INV/2627/1', '']) {
+      const r = await h.get(`/properties/${P.id}/invoices?number=${encodeURIComponent(bad)}`, admin);
+      expect(r.status, bad).toBe(400);
+      expect(r.body.error.code, bad).toBe('VALIDATION_FAILED');
+    }
+  });
+
+  it('N1: the number lookup is rate limited: past the window the answer is 429 RATE_LIMITED', async () => {
+    let limited: { status: number; code: string } | null = null;
+    let answered = 0;
+    for (let i = 0; i < 80 && !limited; i++) {
+      const r = await h.get(`/properties/${P.id}/invoices?number=${encodeURIComponent(inv.number)}`, admin);
+      if (r.status === 429) limited = { status: r.status, code: r.body.error.code };
+      else {
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        answered += 1;
+      }
+    }
+    expect(limited).toEqual({ status: 429, code: 'RATE_LIMITED' });
+    expect(answered).toBeLessThanOrEqual(30);
+  });
+});

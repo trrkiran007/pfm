@@ -31,7 +31,9 @@ describe('ADR-0008 numbers are never identifiers (contract)', () => {
     },
   );
 
-  it('ADR-0008: no operation uses the number filter yet (it arrives with the invoice list, addendum A1)', () => {
-    expect(V1_ROUTES.filter((r) => fieldsOf(r.query).includes('number'))).toEqual([]);
+  it('N1 / ADR-0008: exactly the staff list of invoices takes the number filter; no /me, public or other operation does', () => {
+    const withNumber = V1_ROUTES.filter((r) => fieldsOf(r.query).includes('number'));
+    expect(withNumber.map((r) => r.operationId)).toEqual(['listInvoices']);
+    expect(withNumber.every((r) => !r.path.includes('/me/') && !r.path.includes('/public'))).toBe(true);
   });
 });
