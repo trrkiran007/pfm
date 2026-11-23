@@ -2,6 +2,7 @@ import { RECEIVABLES_EVENT_SCHEMAS } from '@propsquare/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import {
+  BANK,
   cancelInvoice,
   LINE,
   makeProperty,
@@ -392,5 +393,54 @@ describe('m11 (CLAUDE.md section 10, ADR-0014): free text is kept out of audit r
     expect(replay.status).toBe(200);
     expect(replay.body.cancelReason, 'a replay returns the first result, reason included').toBe(reason);
     expect(replay.body.version).toBe(first.body.version);
+  });
+});
+
+describe('m10 / BR-RWA-02: the successor entity numbers from its own new series, prefix and sequence 1', () => {
+  it('m10: after the change takes effect, the first invoice of the successor carries its prefix and number 000001', async () => {
+    // The change comes before any posting: an open balance would block it (OQ-04, OQ-67).
+    const P = await makeProperty(h, admin, 'Fix Successor', { unitCodes: ['S-001'] });
+    const [first] = await sql<{ id: string; version: number }>(
+      h,
+      `SELECT id, version FROM receivables.collecting_entity WHERE property_id = $1 AND cancelled_at IS NULL ORDER BY effective_from`,
+      [P.id],
+    );
+    const change = await h.req('post', `/properties/${P.id}/collecting-entities`, {
+      token: admin,
+      body: {
+        legalName: 'Fix Successor Trust',
+        taxRegistration: '36SUCCE0001Q1Z5',
+        bank: BANK,
+        invoicePrefix: 'SUC1',
+        openingPrefix: 'SUC2',
+        replacesEntityId: first!.id,
+        replacesVersion: first!.version,
+      },
+      headers: { 'Idempotency-Key': `m10-${h.ids.next()}` },
+    });
+    expect(change.status, JSON.stringify(change.body)).toBe(201);
+    const successor = change.body.id as string;
+    h.clock.advanceMs(2 * 24 * 60 * 60 * 1000); // the change starts tomorrow; two days on it is in force
+    try {
+      const later = await freshToken(h, w.alpha.admin);
+      const after = await postInvoice(h, later, P.id, unitBody(P.units['S-001']!));
+      expect(after.status, JSON.stringify(after.body)).toBe(201);
+      expect(after.body.collectingEntity.id).toBe(successor);
+      expect(after.body.number).toMatch(/^SUC1\/\d{4}\/000001$/);
+      const row = await sql<{ collecting_entity_id: string; sequence_no: number }>(
+        h,
+        `SELECT collecting_entity_id, sequence_no FROM receivables.invoice WHERE id = $1`,
+        [after.body.id],
+      );
+      expect(row[0]).toEqual({ collecting_entity_id: successor, sequence_no: 1 });
+      const series = await sql<{ prefix: string; next_number: number }>(
+        h,
+        `SELECT prefix, next_number FROM receivables.number_series WHERE property_id = $1 AND collecting_entity_id = $2 AND series = 'invoice'`,
+        [P.id, successor],
+      );
+      expect(series).toEqual([{ prefix: 'SUC1', next_number: 2 }]);
+    } finally {
+      h.clock.reset();
+    }
   });
 });
