@@ -20208,7 +20208,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, ENTITY_CHANGE_PENDING, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;

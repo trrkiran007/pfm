@@ -49,7 +49,9 @@ export const codes = {
     400: ['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['INVALID_STATE', 'CONFLICT', 'ENTITY_CHANGE_PENDING'],
+    // L1: ENTITY_CHANGE_PENDING is not listed. While an unused opening lot exists its account holds an advance, so a change
+    // of entity is ENTITY_CHANGE_BLOCKED and cannot be pending (proved by a test in receivables-i4s3-fix2).
+    409: ['INVALID_STATE', 'CONFLICT'],
     422: ['PROPERTY_ARCHIVED', 'NO_COLLECTING_ENTITY', 'IDEMPOTENCY_KEY_REUSED'],
   },
   importOpeningBalances: {
