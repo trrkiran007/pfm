@@ -16,3 +16,4 @@ export * from './assignment';
 export * from './periods';
 export * from './pro-rata';
 export * from './area';
+export * from './invoice-run';

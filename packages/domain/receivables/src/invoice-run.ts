@@ -1,0 +1,257 @@
+import { defineStateMachine } from '@propsquare/shared-kernel';
+import { invoiceTotals, type ComputedLine } from './invoice-amounts';
+import { planAmounts, type PlanLineInput, type PlanUnit } from './fee-plan';
+import type { Cycle } from './billing-settings';
+import type { AssignmentTarget } from './resolution';
+
+/**
+ * BIL-05 / BR-BIL-01 / BR-BIL-02 / BR-BIL-04 / OQ-63 / OQ-72 (pure, deterministic). The preview of one account of an
+ * invoice run: the plan's lines priced for the subject, taxed and totalled, or the exception or skip that keeps the
+ * account out of the posting. Nothing here reads a store or a clock; the application passes every fact in.
+ */
+
+/** Run state machine (BIL-05, I4.md "Invoice runs"). `awaiting_approval` is created by the Slice 6 scheduler. */
+export const INVOICE_RUN_STATES = ['previewed', 'awaiting_approval', 'posting', 'posted', 'failed', 'discarded'] as const;
+export type InvoiceRunState = (typeof INVOICE_RUN_STATES)[number];
+
+export const invoiceRunMachine = defineStateMachine<InvoiceRunState>('invoice_run', {
+  previewed: ['posting', 'discarded'],
+  awaiting_approval: ['posting', 'discarded'],
+  posting: ['posted', 'failed'],
+  failed: ['posting'],
+  posted: [],
+  discarded: [],
+});
+
+/** Item states: a ready account is posted or skipped at post time; an exception never posts (BIL-05). */
+export const RUN_ITEM_STATES = ['ready', 'posted', 'skipped', 'exception'] as const;
+export type RunItemState = (typeof RUN_ITEM_STATES)[number];
+
+export const runItemMachine = defineStateMachine<RunItemState>('invoice_run_item', {
+  ready: ['posted', 'skipped'],
+  posted: [],
+  skipped: [],
+  exception: [],
+});
+
+/** NFR-02 / OQ-81: the batch the worker posts in by default and the limits of a stored batch size. */
+export const DEFAULT_RUN_BATCH_SIZE = 100;
+export const MAX_RUN_BATCH_SIZE = 1000;
+
+/** Stable codes of an exception (the account is listed, never silently dropped) and of a skip. */
+export const RUN_EXCEPTION_CODES = [
+  'NO_FEE_PLAN',
+  'PLAN_CYCLE_MISMATCH',
+  'NO_APPLICABLE_LINE',
+  'LINE_NEEDS_UNIT',
+  'NO_AREA',
+  'UNIT_OF_MEASURE_MISMATCH',
+  'CHARGE_HEAD_MISSING',
+  'ZERO_TOTAL',
+  'AMOUNT_OUT_OF_RANGE',
+] as const;
+export type RunExceptionCode = (typeof RUN_EXCEPTION_CODES)[number];
+export const RUN_SKIP_CODES = ['ALREADY_INVOICED', 'VACANT_SKIPPED'] as const;
+export type RunSkipCode = (typeof RUN_SKIP_CODES)[number];
+export const RUN_WARNING_CODES = ['VACANT_UNIT', 'LINE_AMOUNT_ZERO'] as const;
+
+/** The subject of a preview: a unit (its facts are published by property-registry) or a billable member. */
+export type RunSubject = { readonly kind: 'unit'; readonly unit: PlanUnit } | { readonly kind: 'member'; readonly memberId: string };
+
+/** The resolution of the subject's plan (resolution.ts); a subject with no plan is an exception. */
+export type RunResolution =
+  | { readonly ok: true; readonly feePlanId: string; readonly feePlanVersion: number }
+  | { readonly ok: false; readonly code: 'NO_FEE_PLAN' };
+
+/** The values of a charge head that the invoice snapshots (BIL-01, M5). */
+export interface HeadValues {
+  readonly chargeHeadId: string;
+  readonly taxRateBp: bigint;
+  readonly hsnSac: string | null;
+  readonly ledgerCode: string | null;
+  readonly allocationPriority: number;
+}
+
+export interface PreviewAccountInput {
+  readonly subject: RunSubject;
+  readonly resolution: RunResolution;
+  readonly planCycle: Cycle;
+  readonly propertyCycle: Cycle;
+  readonly lines: readonly PlanLineInput[];
+  readonly heads: ReadonlyMap<string, HeadValues>;
+  /** BR-BIL-01: an account already invoiced for this plan and period is skipped, never invoiced twice. */
+  readonly alreadyInvoiced: boolean;
+  readonly roundOffEnabled: boolean;
+  readonly vacant: boolean;
+  readonly skipVacantUnits: boolean;
+}
+
+export interface PreviewLine {
+  readonly chargeHeadId: string;
+  readonly kind: 'charge';
+  readonly amountMinor: bigint;
+  readonly taxRateBp: bigint;
+  readonly taxMinor: bigint;
+  readonly cgstMinor: bigint;
+  readonly sgstMinor: bigint;
+}
+
+export interface PreviewAccountResult {
+  readonly state: 'ready' | 'exception' | 'skipped';
+  readonly code: RunExceptionCode | RunSkipCode | null;
+  readonly warnings: readonly string[];
+  readonly lines: readonly PreviewLine[];
+  readonly subtotalMinor: bigint;
+  readonly taxMinor: bigint;
+  readonly roundOffMinor: bigint;
+  readonly totalMinor: bigint;
+}
+
+const EMPTY = { lines: [], subtotalMinor: 0n, taxMinor: 0n, roundOffMinor: 0n, totalMinor: 0n } as const;
+const exception = (code: RunExceptionCode, warnings: string[] = []): PreviewAccountResult => ({
+  state: 'exception',
+  code,
+  warnings,
+  ...EMPTY,
+});
+const skipped = (code: RunSkipCode): PreviewAccountResult => ({ state: 'skipped', code, warnings: [], ...EMPTY });
+
+const exceptionOfDomainCode = (code: string): RunExceptionCode => {
+  switch (code) {
+    case 'NO_APPLICABLE_LINE':
+    case 'LINE_NEEDS_UNIT':
+    case 'NO_AREA':
+    case 'UNIT_OF_MEASURE_MISMATCH':
+    case 'AMOUNT_OUT_OF_RANGE':
+      return code;
+    default:
+      return 'ZERO_TOTAL';
+  }
+};
+
+/**
+ * BIL-05 / BR-BIL-02 / BR-BIL-04 / OQ-63 / OQ-72 (pure): the preview of one account. Order: no plan (exception); already
+ * invoiced for this plan and period (skip, BR-BIL-01); plan cycle not the property's (exception, OQ-63); a vacant unit
+ * skipped by the setting (skip, BR-BIL-04); then the lines priced, taxed and totalled, and every failure as its exception.
+ */
+export function previewAccount(input: PreviewAccountInput): PreviewAccountResult {
+  if (!input.resolution.ok) return exception('NO_FEE_PLAN');
+  if (input.alreadyInvoiced) return skipped('ALREADY_INVOICED');
+  if (input.planCycle !== input.propertyCycle) return exception('PLAN_CYCLE_MISMATCH');
+  if (input.vacant && input.skipVacantUnits) return skipped('VACANT_SKIPPED');
+  const subject =
+    input.subject.kind === 'unit' ? ({ kind: 'unit', unit: input.subject.unit } as const) : ({ kind: 'member' } as const);
+  const priced = planAmounts(input.lines, subject);
+  if (!priced.ok) return exception(exceptionOfDomainCode(priced.error.code));
+  const warnings: string[] = priced.value.warnings.map((w) => w.code);
+  if (input.vacant) warnings.push('VACANT_UNIT');
+  if (priced.value.lines.length === 0) return exception('ZERO_TOTAL', warnings);
+  const taxable: { chargeHeadId: string; amountMinor: bigint; taxRateBp: bigint }[] = [];
+  for (const p of priced.value.lines) {
+    const line = input.lines[p.index];
+    const head = line ? input.heads.get(line.chargeHeadId) : undefined;
+    if (!line || !head) return exception('CHARGE_HEAD_MISSING', warnings);
+    taxable.push({ chargeHeadId: head.chargeHeadId, amountMinor: p.amountMinor, taxRateBp: head.taxRateBp });
+  }
+  const totals = invoiceTotals(taxable, input.roundOffEnabled);
+  if (!totals.ok) return exception(exceptionOfDomainCode(totals.error.code), warnings);
+  const lines: PreviewLine[] = totals.value.lines.map((l: ComputedLine, i) => ({
+    chargeHeadId: taxable[i]?.chargeHeadId ?? '',
+    kind: 'charge',
+    amountMinor: l.amountMinor,
+    taxRateBp: l.taxRateBp,
+    taxMinor: l.taxMinor,
+    cgstMinor: l.cgstMinor,
+    sgstMinor: l.sgstMinor,
+  }));
+  return {
+    state: 'ready',
+    code: null,
+    warnings,
+    lines,
+    subtotalMinor: totals.value.subtotalMinor,
+    taxMinor: totals.value.taxMinor,
+    roundOffMinor: totals.value.roundOffMinor,
+    totalMinor: totals.value.totalMinor,
+  };
+}
+
+/** BR-BIL-04 / BR-PRK-08: the billing rule of one unit before any plan is resolved. Blocked wins, then parking, then vacant. */
+export function unitBillingRule(
+  unit: { readonly status: 'occupied' | 'vacant' | 'blocked'; readonly isParkingSpace: boolean },
+  skipVacantUnits: boolean,
+): 'blocked' | 'parking' | 'vacant_skipped' | 'billable' {
+  if (unit.status === 'blocked') return 'blocked';
+  if (unit.isParkingSpace) return 'parking';
+  if (unit.status === 'vacant' && skipVacantUnits) return 'vacant_skipped';
+  return 'billable';
+}
+
+export interface AssignmentFact {
+  readonly id: string;
+  readonly feePlanId: string;
+  readonly targetType: AssignmentTarget;
+  readonly targetId: string;
+}
+
+/** m11: assignments whose target the property no longer holds. They are reported as findings, never dropped. */
+export function danglingAssignments(
+  assignments: readonly AssignmentFact[],
+  known: Readonly<Record<AssignmentTarget, ReadonlySet<string>>>,
+): { assignmentId: string; targetType: AssignmentTarget; targetId: string }[] {
+  return assignments
+    .filter((a) => !known[a.targetType].has(a.targetId))
+    .map((a) => ({ assignmentId: a.id, targetType: a.targetType, targetId: a.targetId }));
+}
+
+/** The content of one account as the snapshot hashes it (never line ids, OQ-66, M5). */
+export interface RunItemSnapshot {
+  readonly subjectKey: string;
+  readonly feePlanId: string;
+  readonly feePlanVersion: number;
+  readonly headValues: readonly HeadValues[];
+  readonly lines: readonly {
+    readonly chargeHeadId: string;
+    readonly kind: 'charge' | 'round_off';
+    readonly amountMinor: bigint;
+    readonly taxRateBp: bigint;
+    readonly taxMinor: bigint;
+  }[];
+  readonly totalMinor: bigint;
+}
+
+/**
+ * BIL-05 / OQ-66 (pure): the text a snapshot hash is computed from. Items are ordered by subject, keys are written in a
+ * fixed order and money is written as digit strings, so the same content always gives the same text.
+ */
+export function runSnapshotText(items: readonly RunItemSnapshot[]): string {
+  const ordered = [...items].sort((a, b) => (a.subjectKey < b.subjectKey ? -1 : a.subjectKey > b.subjectKey ? 1 : 0));
+  return JSON.stringify(
+    ordered.map((i) => ({
+      subjectKey: i.subjectKey,
+      feePlanId: i.feePlanId,
+      feePlanVersion: i.feePlanVersion,
+      headValues: [...i.headValues]
+        .sort((a, b) => (a.chargeHeadId < b.chargeHeadId ? -1 : a.chargeHeadId > b.chargeHeadId ? 1 : 0))
+        .map((h) => [h.chargeHeadId, h.taxRateBp.toString(), h.hsnSac, h.ledgerCode, h.allocationPriority]),
+      lines: i.lines.map((l) => [
+        l.chargeHeadId,
+        l.kind,
+        l.amountMinor.toString(),
+        l.taxRateBp.toString(),
+        l.taxMinor.toString(),
+      ]),
+      totalMinor: i.totalMinor.toString(),
+    })),
+  );
+}
+
+/** NFR-02: the items split in batches of the stored size (1 to 1000, OQ-81). */
+export function batchesOf<T>(items: readonly T[], size: number): T[][] {
+  if (!Number.isInteger(size) || size < 1 || size > MAX_RUN_BATCH_SIZE)
+    throw new RangeError(`batch size must be a whole number from 1 to ${MAX_RUN_BATCH_SIZE}`);
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
