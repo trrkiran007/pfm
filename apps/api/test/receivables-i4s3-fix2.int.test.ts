@@ -1,15 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { BANK, newKey, postInvoice, sql } from './support/receivables-s2';
-import {
-  financialCounts,
-  importCsv,
-  lotsOf,
-  accountOf,
-  makeOpeningProperty,
-  openingCsv,
-  reverseCredit,
-} from './support/receivables-s3';
+import { expectCreditInvariants } from './support/receivables-invariants';
+import { accountOf, financialCounts, importCsv, lotsOf, makeOpeningProperty, openingCsv, reverseCredit } from './support/receivables-s3';
 import { buildWorld, type TenantWorld } from './support/world';
 
 /**
@@ -217,5 +210,77 @@ describe('L2 / BIL-12: two lots with the same credit date are applied in id orde
     const byId = Object.fromEntries(remaining.map((l) => [l.id, l.remaining]));
     expect(byId).toEqual({ [lots[0]!]: '0', [lots[1]!]: '2000' });
     expect(await accountOf(h, P.id, unit)).toMatchObject({ advance: '2000' });
+  });
+});
+
+/** M6 (fix pass 1): waits until a statement is blocked on a lock whose text names the table (pg_stat_activity, never a sleep). */
+async function untilLockWait(table: string, timeoutMs = 20_000): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    const [row] = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`,
+      [`%${table}%`],
+    );
+    if (Number(row!.n) > 0) return;
+    if (Date.now() - start > timeoutMs) throw new Error(`no lock wait on ${table} within ${timeoutMs} ms`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+describe('L5 / ADR-0015 lock order: both reversals take the posting gate FOR SHARE before any account row', () => {
+  it('@concurrency L5 gate: a lot reversal waits while another transaction holds the gate row FOR UPDATE, then answers 200', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Gate Wait Lot', [{ code: 'GL-1', status: 'vacant' }]);
+    const unit = P.units['GL-1']!;
+    const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '900', D]]));
+    expect(lot.status, JSON.stringify(lot.body)).toBe(201);
+    const lotId = lot.body.rows[0].creditLotId as string;
+    const holder = await h.db.superPool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT property_id FROM receivables.property_billing WHERE property_id = $1 FOR UPDATE', [P.id]);
+      // A supertest request starts when it is awaited or then-ed: .then starts it now, before the holder commits.
+      const pending = reverseLot(P.id, lotId, { reason: 'Gate wait' }).then((r) => r);
+      await untilLockWait('property_billing');
+      await holder.query('COMMIT');
+      const res = await pending;
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    } finally {
+      holder.release();
+    }
+    expect((await accountOf(h, P.id, unit))!.advance).toBe('0');
+    await expectCreditInvariants(h, [P.id], 'L5 gate lot');
+  });
+
+  it('@concurrency L5 gate: a credit reversal waits while another transaction holds the gate row FOR UPDATE, then answers 200', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Gate Wait Credit', [{ code: 'GC-1', status: 'vacant' }]);
+    const unit = P.units['GC-1']!;
+    const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '2000', D]]));
+    expect(lot.status, JSON.stringify(lot.body)).toBe(201);
+    const posted = await postInvoice(h, a.admin.accessToken, P.id, {
+      target: { unitId: unit },
+      lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 2000 }],
+    });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    const [app] = await sql<{ id: string }>(
+      h,
+      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1 AND reverses_id IS NULL`,
+      [posted.body.id],
+    );
+    const holder = await h.db.superPool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT property_id FROM receivables.property_billing WHERE property_id = $1 FOR UPDATE', [P.id]);
+      const pending = reverseCredit(h, a.admin.accessToken, P.id, app!.id, { reason: 'Gate wait' }).then((r) => r);
+      await untilLockWait('property_billing');
+      await holder.query('COMMIT');
+      const res = await pending;
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    } finally {
+      holder.release();
+    }
+    expect((await accountOf(h, P.id, unit))!.advance).toBe('2000');
+    await expectCreditInvariants(h, [P.id], 'L5 gate credit');
   });
 });
