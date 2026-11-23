@@ -294,7 +294,20 @@ describe('BIL-05 invoice run schema (migration 0034)', () => {
   it('BIL-05: an invoice of a recurring run carries its line snapshot (charge head, priority, ledger code)', async () => {
     const p = await seedProperty();
     const run = await insertRun(p);
-    const invoice = await insertRecurringInvoice(p, run);
+    const invoice = ids.next();
+    const entity = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.collecting_entity (id, tenant_id, property_id, legal_name, effective_from, account_last4, wrapped_dek, bank_sealed)
+       VALUES ($1,$2,$3,'Synthetic Entity','2026-04-01','1234','\\x00','\\x00')`,
+      [entity, p.tenant, p.property],
+    );
+    await db.superPool.query(
+      `INSERT INTO receivables.invoice (id, tenant_id, property_id, account_id, source, status, collecting_entity_id,
+         entity_legal_name, subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor, previous_balance_minor,
+         fee_plan_id, period_start, period_end, run_id)
+       VALUES ($1,$2,$3,$4,'recurring','draft',$5,'Synthetic Entity',0,0,0,0,0,0,$6,'2026-11-01','2026-11-30',$7)`,
+      [invoice, p.tenant, p.property, p.account, entity, p.plan, run],
+    );
     await expect(
       db.superPool.query(
         `INSERT INTO receivables.invoice_line (id, tenant_id, property_id, invoice_id, position, kind, description, tax_rate_bp,
