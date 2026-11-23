@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { BANK, makeProperty, newKey, postInvoice, sql } from './support/receivables-s2';
+import { BANK, LINE, makeProperty, newKey, postInvoice, sql } from './support/receivables-s2';
 import {
   accountOf,
+  financialCounts,
   importCsv,
   lotsOf,
   makeOpeningProperty,
@@ -128,5 +129,76 @@ describe('B2 / OQ-62 ADR-0015: a credit reversal checks the posting gate before 
     const acc = await accountOf(h, P.id, unit);
     const [remaining] = await lotsOf(h, acc!.id);
     expect(remaining!.remaining).toBe('0');
+  });
+});
+
+const MAX = 9_007_199_254_740_991;
+const row = (r: { body: Record<string, unknown> }, n: number) =>
+  (r.body.rows as { row: number; status: string; field?: string; code?: string }[]).find((x) => x.row === n);
+
+describe('BR-MNY-01 / BIL-11 / OQ-74: the opening import refuses what cannot be stated exactly, the same way in both modes', () => {
+  it('BIL-11 M1: a commit of more than 1,000 data rows is 422 OPENING_FILE_TOO_LARGE and writes nothing; a dry run of the same file validates it', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Batch Cap', [
+      { code: 'B-1', status: 'vacant' },
+      { code: 'B-2', status: 'vacant' },
+    ]);
+    const csv = openingCsv(Array.from({ length: 1001 }, (_, i) => ['due', P.units[i % 2 ? 'B-2' : 'B-1']!, '', '1', D]));
+    const before = await financialCounts(h, P.id);
+    const commit = await importCsv(h, a.admin.accessToken, P.id, csv);
+    expect(commit.status, JSON.stringify(commit.body.error)).toBe(422);
+    expect(commit.body.error.code).toBe('OPENING_FILE_TOO_LARGE');
+    expect(await financialCounts(h, P.id)).toEqual(before);
+    const dry = await importCsv(h, a.admin.accessToken, P.id, csv, { dryRun: true });
+    expect(dry.status).toBe(201);
+    expect(dry.body.rowCount).toBe(1001);
+  });
+
+  it('BR-MNY-01: a file whose loaded total passes 2^53-1 is 422 AMOUNT_OUT_OF_RANGE for the file, the same in a dry run and a commit', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Total Overflow', [
+      { code: 'T-1', status: 'vacant' },
+      { code: 'T-2', status: 'vacant' },
+    ]);
+    const csv = openingCsv([
+      ['due', P.units['T-1']!, '', String(MAX), D],
+      ['due', P.units['T-2']!, '', '1', D],
+    ]);
+    const dry = await importCsv(h, a.admin.accessToken, P.id, csv, { dryRun: true });
+    const commit = await importCsv(h, a.admin.accessToken, P.id, csv);
+    expect(dry.status).toBe(422);
+    expect(dry.body.error.code).toBe('AMOUNT_OUT_OF_RANGE');
+    expect(commit.status).toBe(422);
+    expect(commit.body.error.code).toBe('AMOUNT_OUT_OF_RANGE');
+    expect(await financialCounts(h, P.id)).toMatchObject({ invoices: '0', ledger: '0' });
+  });
+
+  it('C2: a row that would push its account past 2^53-1 refuses the file with 422 AMOUNT_OUT_OF_RANGE naming that row, the same in a dry run and a commit', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Account Overflow', [
+      { code: 'X-1', status: 'vacant' },
+      { code: 'X-2', status: 'vacant' },
+    ]);
+    // The account of X-1 already holds 10^15 paise of dues from 20 ad-hoc invoices of 50 lines of 10^12 paise each (the
+    // largest line and invoice the API takes). An opening due of MAX - 10^15 + 1 is itself a valid amount, but it
+    // takes the balance past MAX, so the file is refused for the account, and the error names that row.
+    for (let i = 0; i < 20; i++) {
+      const seed = await postInvoice(h, a.admin.accessToken, P.id, {
+        target: { unitId: P.units['X-1']! },
+        lines: Array.from({ length: 50 }, () => ({ ...LINE, taxRateBp: 0, amountMinor: 1_000_000_000_000 })),
+      });
+      expect(seed.status, JSON.stringify(seed.body)).toBe(201);
+    }
+    const csv = openingCsv([
+      ['due', P.units['X-1']!, '', String(MAX - 10 ** 15 + 1), D],
+      ['due', P.units['X-2']!, '', '5', D],
+    ]);
+    const before = await financialCounts(h, P.id);
+    const dry = await importCsv(h, a.admin.accessToken, P.id, csv, { dryRun: true });
+    const commit = await importCsv(h, a.admin.accessToken, P.id, csv);
+    for (const r of [dry, commit]) {
+      expect(r.status, JSON.stringify(r.body)).toBe(422);
+      expect(r.body.error.code).toBe('AMOUNT_OUT_OF_RANGE');
+      expect(r.body.error.details).toEqual([expect.objectContaining({ row: 1, field: 'amountMinor', code: 'AMOUNT_OUT_OF_RANGE' })]);
+    }
+    expect(await financialCounts(h, P.id)).toEqual(before);
+    expect((await accountOf(h, P.id, P.units['X-1']!))!.balance).toBe(String(10 ** 15));
   });
 });
