@@ -26,11 +26,11 @@ export class NumberSeriesNotFoundError extends Error {
  * BR-MNY-05 / ADR-0007: takes the next number of a series. The row is locked FOR UPDATE and advanced in the caller's
  * transaction; the caller must be inside one (the client is only handed out by a unit of work). Never a sequence: a
  * rollback gives the number back, so the committed numbers stay consecutive. The first use locks the series' prefix
- * and next number (ADM-04, OQ-68).
+ * and next number (ADM-04, OQ-68) and is stamped with `now` from the injected clock (m12).
  */
 export async function allocateSeriesNumber(
   client: PoolClient,
-  input: { tenantId: string; propertyId: string; seriesId: string },
+  input: { tenantId: string; propertyId: string; seriesId: string; now: Date },
 ): Promise<AllocatedNumber> {
   // D3: both statements name the tenant and the property, so a series of another scope is never read or advanced even
   // where the policies would not apply (the owner pool, a missing context). A missing, retired or foreign series is
@@ -46,10 +46,11 @@ export async function allocateSeriesNumber(
   if (!next.ok) abort(next.error);
   await client.query(
     `UPDATE receivables.number_series
-        SET next_number = $4, first_used_at = COALESCE(first_used_at, now()), updated_at = now(),
+        SET next_number = $4, first_used_at = COALESCE(first_used_at, $5), updated_at = now(),
             updated_by = platform.current_user_id(), version = version + 1
       WHERE id = $1 AND tenant_id = $2 AND property_id = $3`,
-    [input.seriesId, input.tenantId, input.propertyId, next.value.nextNumber],
+    // m12: the first use is stamped with the caller's clock (the same instant the posting records), not the database's.
+    [input.seriesId, input.tenantId, input.propertyId, next.value.nextNumber, input.now],
   );
   return { sequence: next.value.sequence, prefix: row.prefix, financialYear: row.financial_year };
 }

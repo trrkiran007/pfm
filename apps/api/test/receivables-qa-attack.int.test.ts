@@ -603,7 +603,7 @@ describe('OQ-68 / OQ-66 start-month changes re-key the unused series, round and 
     expect((await postEntity(admin(), p)).status).toBe(201);
     const inv = (await listSeries(p)).find((s) => s.series === 'invoice')!;
     await withRequestTransaction(h.db.appPool, { tenantId: a.tenantId, propertyId: p }, ({ client }) =>
-      allocateSeriesNumber(client, { seriesId: inv.id }),
+      allocateSeriesNumber(client, { tenantId: a.tenantId, propertyId: p, seriesId: inv.id, now: new Date() }),
     );
     const before = {
       series: await sql(
@@ -646,7 +646,7 @@ describe('ADM-04 replaces three weak assertions of the first suite', () => {
     expect((await postEntity(admin(), p)).status).toBe(201);
     const inv = (await listSeries(p)).find((s) => s.series === 'invoice')!;
     await withRequestTransaction(h.db.appPool, { tenantId: a.tenantId, propertyId: p }, ({ client }) =>
-      allocateSeriesNumber(client, { seriesId: inv.id }),
+      allocateSeriesNumber(client, { tenantId: a.tenantId, propertyId: p, seriesId: inv.id, now: new Date() }),
     );
     const now = (await listSeries(p)).find((s) => s.id === inv.id)!;
     expect(now.used).toBe(true);

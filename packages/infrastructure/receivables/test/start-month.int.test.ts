@@ -178,7 +178,7 @@ describe('ADM-04 / OQ-68 a new start month re-keys the unused series in PostgreS
       taken = resolve;
     });
     const holder = withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: p }, async ({ client }) => {
-      await allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: p, seriesId: invoice.id });
+      await allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: p, seriesId: invoice.id, now: new Date() });
       taken();
       await sleep(400);
     });

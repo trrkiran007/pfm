@@ -62,6 +62,9 @@ const UNIQUE_CONFLICTS: Readonly<Record<string, { field: string; message: string
 
 const SQLSTATE_RE = /^[0-9A-Z]{5}$/;
 
+/** m8: a receivables transaction waits at most this long for a row lock; a longer wait is a retryable conflict. */
+export const RECEIVABLES_LOCK_TIMEOUT_MS = 2_000;
+
 /** Database answers a use case reports as domain answers instead of 500s (ADR-0007). Anything else rethrows, redacted. */
 function mapSqlError(e: unknown): never {
   const top = e as { code?: string; constraint?: string; message?: string; cause?: unknown };
@@ -85,6 +88,9 @@ function mapSqlError(e: unknown): never {
   }
   if (code === '40001' || code === '40P01')
     abort(appError(AppErrorCodes.CONFLICT, 'A concurrent change collided with this one; reload and retry'));
+  // m8: the row is held by another change (lock_timeout); the caller may retry, so it is a 409, never a 500.
+  if (code === '55P03')
+    abort(appError(AppErrorCodes.CONFLICT, 'The record is being changed by someone else; reload and retry'));
   // RWA-01 / CLAUDE.md section 10: the driver's error holds the parameters and the failing row, and the API logs what
   // it catches. Only the SQLSTATE and the constraint go on.
   if ('query' in top || (typeof code === 'string' && SQLSTATE_RE.test(code)))
@@ -130,6 +136,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
     const { tenantId, propertyId } = scope;
     const actor = scope.userId ?? null;
     return withRequestTransaction(this.d.pool, { tenantId, propertyId, userId: actor }, async ({ client, db }) => {
+      // m8: a bounded lock wait, transaction-local (the constant is numeric, never caller input).
+      await client.query(`SET LOCAL lock_timeout = '${RECEIVABLES_LOCK_TIMEOUT_MS}ms'`);
       try {
         return await fn({
           idempotency: new PgIdempotencyLedger(client, {

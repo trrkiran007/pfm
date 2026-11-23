@@ -34,7 +34,7 @@ async function seedSeries(nextNumber = 1): Promise<{ tenant: string; property: s
 
 const alloc = (s: { tenant: string; property: string; series: string }, fail = false) =>
   withRequestTransaction(db.appPool, { tenantId: s.tenant, propertyId: s.property }, async ({ client }) => {
-    const n = await allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: s.property, seriesId: s.series });
+    const n = await allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: s.property, seriesId: s.series, now: new Date() });
     if (fail) throw new Error('rolled back on purpose');
     return n;
   });
@@ -80,7 +80,7 @@ describe('BR-MNY-05 gapless allocation (row lock, never a sequence)', () => {
     const s = await seedSeries();
     await expect(
       withRequestTransaction(db.appPool, { tenantId: s.tenant, propertyId: ids.next() }, ({ client }) =>
-        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: ids.next(), seriesId: s.series }),
+        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: ids.next(), seriesId: s.series, now: new Date() }),
       ),
     ).rejects.toThrow(/not found/);
   });
@@ -95,7 +95,7 @@ describe('BR-MNY-05 gapless allocation (row lock, never a sequence)', () => {
     const s = await seedSeries();
     await notFound(
       withRequestTransaction(db.appPool, { tenantId: s.tenant, propertyId: s.property }, ({ client }) =>
-        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: s.property, seriesId: ids.next() }),
+        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: s.property, seriesId: ids.next(), now: new Date() }),
       ),
     );
     expect(await nextNumberOf(s.series)).toBe(1);
@@ -113,7 +113,7 @@ describe('BR-MNY-05 gapless allocation (row lock, never a sequence)', () => {
     const foreign = ids.next();
     await notFound(
       withRequestTransaction(db.superPool, { tenantId: foreign, propertyId: s.property }, ({ client }) =>
-        allocateSeriesNumber(client, { tenantId: foreign, propertyId: s.property, seriesId: s.series }),
+        allocateSeriesNumber(client, { tenantId: foreign, propertyId: s.property, seriesId: s.series, now: new Date() }),
       ),
     );
     expect(await nextNumberOf(s.series)).toBe(5);
@@ -124,7 +124,7 @@ describe('BR-MNY-05 gapless allocation (row lock, never a sequence)', () => {
     const other = ids.next();
     await notFound(
       withRequestTransaction(db.superPool, { tenantId: s.tenant, propertyId: other }, ({ client }) =>
-        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: other, seriesId: s.series }),
+        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: other, seriesId: s.series, now: new Date() }),
       ),
     );
     expect(await nextNumberOf(s.series)).toBe(5);

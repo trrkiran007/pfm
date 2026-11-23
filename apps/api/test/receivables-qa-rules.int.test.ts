@@ -118,7 +118,7 @@ const localDay = (tz: string, offsetDays: number): string => {
 };
 const useNumber = (p: string, seriesId: string) =>
   withRequestTransaction(h.db.appPool, { tenantId: a.tenantId, propertyId: p }, ({ client }) =>
-    allocateSeriesNumber(client, { seriesId }),
+    allocateSeriesNumber(client, { tenantId: a.tenantId, propertyId: p, seriesId, now: new Date() }),
   );
 
 describe('OQ-67 the first entity and the change date', () => {

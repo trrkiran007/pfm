@@ -259,7 +259,7 @@ describe('ADM-04 / OQ-68 @concurrency series edits racing the first number', () 
     );
     const alloc = () =>
       withRequestTransaction(h.db.appPool, { tenantId: a.tenantId, propertyId: p }, ({ client }) =>
-        allocateSeriesNumber(client, { seriesId: inv.id }),
+        allocateSeriesNumber(client, { tenantId: a.tenantId, propertyId: p, seriesId: inv.id, now: new Date() }),
       );
     const edits = Array.from({ length: 10 }, (_, i) =>
       h.patch(`/properties/${p}/number-series/${inv.id}`, admin(), { version: 1, prefix: `E${i}` }),

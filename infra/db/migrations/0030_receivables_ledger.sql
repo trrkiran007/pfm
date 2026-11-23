@@ -60,6 +60,8 @@ CREATE TABLE receivables.ledger_entry (
   CHECK (balance_delta <> 0 OR advance_delta <> 0),
   UNIQUE (tenant_id, property_id, id),
   UNIQUE (account_id, seq),
+  -- m6: a reference posts one entry of each type per account (an invoice's posting and its cancellation differ in type).
+  CONSTRAINT ledger_entry_ref_once UNIQUE (account_id, entry_type, ref_id),
   CONSTRAINT ledger_entry_account_same_property
     FOREIGN KEY (tenant_id, property_id, account_id) REFERENCES receivables.billable_account (tenant_id, property_id, id)
 );
@@ -104,6 +106,74 @@ CREATE TABLE receivables.number_series (
 CREATE UNIQUE INDEX number_series_prefix_per_registration
   ON receivables.number_series (tenant_id, COALESCE(tax_registration, ''), financial_year, prefix)
   WHERE retired_at IS NULL;
+
+-- m4 (OQ-68, BR-MNY-05): once a number has been issued, the prefix, financial year, entity and registration are fixed,
+-- next_number never goes back and first_used_at never clears. Before the first use every one of them may still be
+-- edited (ADM-04), so the guard starts at the first use.
+CREATE FUNCTION receivables.number_series_guard() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.first_used_at IS NULL THEN
+    RETURN NEW;
+  END IF;
+  IF NEW.first_used_at IS NULL THEN
+    RAISE EXCEPTION 'receivables.number_series: the first use is never cleared (OQ-68)' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.next_number < OLD.next_number THEN
+    RAISE EXCEPTION 'receivables.number_series: next_number never decreases after the first use (BR-MNY-05)'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.prefix <> OLD.prefix THEN
+    RAISE EXCEPTION 'receivables.number_series: the prefix is fixed after the first use (OQ-68)' USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.financial_year <> OLD.financial_year THEN
+    RAISE EXCEPTION 'receivables.number_series: the financial year is fixed after the first use (OQ-68)'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.collecting_entity_id <> OLD.collecting_entity_id THEN
+    RAISE EXCEPTION 'receivables.number_series: the collecting entity is fixed after the first use (OQ-68)'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  IF NEW.tax_registration IS DISTINCT FROM OLD.tax_registration THEN
+    RAISE EXCEPTION 'receivables.number_series: the tax registration is fixed after the first use (OQ-69)'
+      USING ERRCODE = 'check_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER number_series_guard BEFORE UPDATE ON receivables.number_series
+  FOR EACH ROW EXECUTE FUNCTION receivables.number_series_guard();
+
+-- m1 (OQ-69, OQ-83, OQ-84): the tenant-wide prefix read of a registration, under the caller's lock. The property
+-- scope is cleared for this function only: it is saved on entry and set back before the function returns, and a
+-- failure aborts the statement, so the transaction-local setting is restored by PostgreSQL on rollback to a savepoint
+-- as well. (A SET clause on the function is refused for the migration role, so the save and restore are explicit.)
+-- SECURITY INVOKER: it runs as the caller, so the tenant policy applies, and the explicit tenant filter names the tenant.
+CREATE FUNCTION receivables.tenant_prefix_holders(p_tenant uuid, p_registration text)
+  RETURNS TABLE (
+    entity_id uuid, property_id uuid, effective_from text, effective_to text, start_month integer,
+    series text, financial_year integer, prefix text)
+  LANGUAGE plpgsql VOLATILE SECURITY INVOKER
+AS $$
+DECLARE
+  saved_property text := current_setting('app.property_id', true);
+BEGIN
+  PERFORM set_config('app.property_id', '', true);
+  RETURN QUERY
+    SELECT e.id, e.property_id, e.effective_from::text, e.effective_to::text, b.financial_year_start_month::integer,
+           n.series, n.financial_year::integer, n.prefix
+      FROM receivables.number_series n
+      JOIN receivables.collecting_entity e
+        ON e.tenant_id = n.tenant_id AND e.property_id = n.property_id AND e.id = n.collecting_entity_id
+      LEFT JOIN receivables.property_billing b ON b.tenant_id = n.tenant_id AND b.property_id = n.property_id
+     WHERE n.tenant_id = p_tenant
+       AND COALESCE(n.tax_registration, '') = p_registration
+       AND n.retired_at IS NULL
+     ORDER BY e.id, n.series, n.financial_year;
+  PERFORM set_config('app.property_id', COALESCE(saved_property, ''), true);
+END
+$$;
 
 -- ---------- Advance credit (BIL-12, OQ-71): immutable lots of unapplied credit ----------
 CREATE TABLE receivables.advance_credit (
@@ -185,6 +255,13 @@ CREATE TRIGGER advance_credit_immutable BEFORE UPDATE OR DELETE ON receivables.a
   FOR EACH ROW EXECUTE FUNCTION receivables.forbid_mutation();
 CREATE TRIGGER credit_application_append_only BEFORE UPDATE OR DELETE ON receivables.credit_application
   FOR EACH ROW EXECUTE FUNCTION receivables.forbid_mutation();
+-- m5: TRUNCATE skips row triggers and the DELETE revoke, so the statement itself is refused for every role.
+CREATE TRIGGER ledger_entry_no_truncate BEFORE TRUNCATE ON receivables.ledger_entry
+  FOR EACH STATEMENT EXECUTE FUNCTION receivables.forbid_mutation();
+CREATE TRIGGER advance_credit_no_truncate BEFORE TRUNCATE ON receivables.advance_credit
+  FOR EACH STATEMENT EXECUTE FUNCTION receivables.forbid_mutation();
+CREATE TRIGGER credit_application_no_truncate BEFORE TRUNCATE ON receivables.credit_application
+  FOR EACH STATEMENT EXECUTE FUNCTION receivables.forbid_mutation();
 
 -- ---------- Row-level security (ADR-0004) ----------
 DO $$

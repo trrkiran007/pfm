@@ -352,7 +352,7 @@ export class DrizzlePrefixRepository implements PrefixRepository {
     const registration = taxRegistration ?? '';
     const lockKey = `receivables.prefix:${this.tenantId}:${registration}`;
     await this.db.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`);
-    await this.db.execute(sql`SELECT set_config('app.property_id', '', true)`);
+    // m1: the property scope is widened inside receivables.tenant_prefix_holders only, and restored before it returns.
     const { rows } = await this.db.execute<{
       entity_id: string;
       property_id: string;
@@ -362,19 +362,7 @@ export class DrizzlePrefixRepository implements PrefixRepository {
       series: SeriesKind;
       financial_year: number;
       prefix: string;
-    }>(sql`
-      SELECT e.id AS entity_id, e.property_id, e.effective_from::text AS effective_from,
-             e.effective_to::text AS effective_to, b.financial_year_start_month AS start_month,
-             n.series, n.financial_year, n.prefix
-        FROM receivables.number_series n
-        JOIN receivables.collecting_entity e
-          ON e.tenant_id = n.tenant_id AND e.property_id = n.property_id AND e.id = n.collecting_entity_id
-        LEFT JOIN receivables.property_billing b ON b.tenant_id = n.tenant_id AND b.property_id = n.property_id
-       WHERE n.tenant_id = ${this.tenantId}
-         AND COALESCE(n.tax_registration, '') = ${registration}
-         AND n.retired_at IS NULL
-       ORDER BY e.id, n.series, n.financial_year`);
-    await this.db.execute(sql`SELECT set_config('app.property_id', ${this.propertyId}, true)`);
+    }>(sql`SELECT * FROM receivables.tenant_prefix_holders(${this.tenantId}::uuid, ${registration})`);
 
     const holders = new Map<string, StoredPrefixHolder & { series: SeriesPrefix[] }>();
     for (const r of rows) {
