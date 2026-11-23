@@ -82,9 +82,8 @@ describe('BIL-08 ad-hoc invoice input: one target, lines, money as integer paise
   it('validation failures name the field of the line, never a constraint', () => {
     const r = validateCreateInvoice(body({ lines: [line(), line({ amountMinor: 0 })] }));
     expect(r.ok).toBe(false);
-    if (!r.ok) expect((r.error.details ?? []).map((d) => (d as { field?: string }).field)).toEqual([
-      'lines[1].amountMinor',
-    ]);
+    if (!r.ok)
+      expect((r.error.details ?? []).map((d) => (d as { field?: string }).field)).toEqual(['lines[1].amountMinor']);
   });
 });
 
