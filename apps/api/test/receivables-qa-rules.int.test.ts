@@ -793,7 +793,7 @@ describe('BR-MNY-05 / ADM-04 the financial year follows the start month', () => 
       expect(res.status).toBe(200);
       expect(
         (await series(p)).map((s) => s.financialYear),
-        'the series were created for the April-start year and stay there after the start month changed',
+        'the unused series were re-keyed to the January-start year (2027) when the start month changed to January',
       ).toEqual([2027, 2027]);
       const stored = await sql<{ financial_year: number }>(
         `SELECT financial_year FROM receivables.number_series WHERE property_id = $1`,

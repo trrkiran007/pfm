@@ -552,8 +552,9 @@ describe('ADM-04 / OQ-68 / OQ-69 number series', () => {
       version: 1,
       nextNumber: 5,
     });
-    expect([400, 404]).toContain(res.status);
-    expect(res.status).not.toBe(200);
+    // H2: no route matches a path with extra segments, so the router answers 404 NOT_FOUND.
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
   });
 
   it('@isolation NFR-08: another tenant cannot change a series of the property (404)', async () => {
