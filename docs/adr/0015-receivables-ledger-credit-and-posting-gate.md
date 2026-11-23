@@ -165,6 +165,20 @@ Archived properties (ORG-07)
 - Receivables writes on an archived property are 422 `PROPERTY_ARCHIVED`; reads continue. Invoice runs exclude
   archived properties (Slice 5).
 
+## Addendum C: opening balances and credit reversals (2026-11-23)
+
+Records what Slice 3 built; it changes no owner ruling.
+
+- Every write that changes money or advance runs the one posting-gate check first (gate `FOR SHARE`, issuer,
+  `NO_COLLECTING_ENTITY`, `ENTITY_CHANGE_PENDING`): posting, credit-application reversal (OQ-62), opening-lot
+  reversal and the opening import, dry run included, so a dry run gives the commit's verdict (OQ-74).
+- An unused opening advance lot is reversed by an append-only `advance_credit_reversal` row and one ledger entry of
+  type `credit_reversed` with negative advance; a lot with any application must have them reversed first. A reversed
+  lot no longer makes the account's opening set active (OQ-74).
+- The invoice source decides the series: opening dues take the `opening` series, everything else `invoice`.
+- An import commit is one transaction of at most 1,000 data rows (the OQ-81 batch ceiling); no stored or returned
+  amount exceeds 2^53 − 1 paise.
+
 ## Related requirements
 
 BR-MNY-03, BR-MNY-04, BR-MNY-05, BR-BIL-01, BR-BIL-03, BR-BIL-05, BR-BIL-08, BR-RWA-01, BR-RWA-02,
