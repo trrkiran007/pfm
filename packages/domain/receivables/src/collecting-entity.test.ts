@@ -43,6 +43,7 @@ describe('RWA-01 bank details (validation and masking)', () => {
 
   it.each([
     ['IFSC without the fifth zero', { ifsc: 'TEST1000001' }],
+    ['IFSC with a dotless i that would upper-case to I', { ifsc: 'ıEST0000001' }],
     ['IFSC too short', { ifsc: 'TEST0001' }],
     ['account number with letters', { accountNumber: '12345678ABCD' }],
     ['account number too short', { accountNumber: '12345' }],
@@ -80,6 +81,10 @@ describe('RWA-01 tax registration', () => {
 
   it('RWA-01: a malformed registration is rejected', () => {
     expect(validateTaxRegistration('NOT-A-GSTIN').ok).toBe(false);
+  });
+
+  it('D3: a dotless i in a registration is refused, not folded into the letter I (ASCII is checked before upper-casing)', () => {
+    expect(validateTaxRegistration('29ABCDı1234F1Z5').ok).toBe(false);
   });
 });
 
