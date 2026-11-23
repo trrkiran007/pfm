@@ -6,8 +6,7 @@
 -- replaced plan line is soft-deleted, and an assignment is soft-deleted (BIL-03). No table gets a DELETE grant.
 
 -- ---------- Charge head (BIL-01) ----------
--- Name, tax rate in basis points (0 is allowed; OQ-70), HSN/SAC (4 to 8 letters or digits, upper case; the application
--- checks ASCII before it upper-cases), ledger code and allocation priority (1 to 1000, unique per property among live heads,
+-- Name, tax rate in basis points (0 is allowed; OQ-70), HSN/SAC (2 to 8 digits: the invoice line rule, M1), ledger code and allocation priority (1 to 1000, unique per property among live heads,
 -- so the Slice 5 allocation order is total). The application copies the template's defaults at the first billing setup.
 CREATE TABLE receivables.charge_head (
   id                  uuid        PRIMARY KEY,
@@ -15,7 +14,7 @@ CREATE TABLE receivables.charge_head (
   property_id         uuid        NOT NULL,
   name                text        NOT NULL CHECK (char_length(btrim(name)) BETWEEN 1 AND 100),
   tax_rate_bp         integer     NOT NULL CHECK (tax_rate_bp BETWEEN 0 AND 10000),
-  hsn_sac             text        CHECK (hsn_sac ~ '^[0-9A-Z]{4,8}$'),
+  hsn_sac             text        CHECK (hsn_sac ~ '^[0-9]{2,8}$'),
   ledger_code         text        CHECK (ledger_code ~ '^[A-Za-z0-9_.-]{1,32}$'),
   allocation_priority integer     NOT NULL CHECK (allocation_priority BETWEEN 1 AND 1000),
   created_at          timestamptz NOT NULL DEFAULT now(),
@@ -64,8 +63,8 @@ CREATE TABLE receivables.fee_plan_line (
   sort_order          integer     NOT NULL CHECK (sort_order >= 1),
   charge_head_id      uuid        NOT NULL,
   kind                text        NOT NULL CHECK (kind IN ('fixed', 'per_area', 'per_unit_type')),
-  amount_minor        bigint      CHECK (amount_minor BETWEEN 0 AND 9007199254740991),
-  rate_per_unit_minor bigint      CHECK (rate_per_unit_minor BETWEEN 0 AND 9007199254740991),
+  amount_minor        bigint      CHECK (amount_minor BETWEEN 1 AND 9007199254740991),
+  rate_per_unit_minor bigint      CHECK (rate_per_unit_minor BETWEEN 1 AND 9007199254740991),
   rate_uom            text        CHECK (rate_uom IN ('sqft', 'sqm')),
   unit_type_id        uuid,
   created_at          timestamptz NOT NULL DEFAULT now(),
@@ -87,6 +86,16 @@ CREATE TABLE receivables.fee_plan_line (
 );
 CREATE UNIQUE INDEX fee_plan_line_order ON receivables.fee_plan_line (fee_plan_id, sort_order)
   WHERE deleted_at IS NULL;
+-- M2: one live line per charge head and kind: a fixed line once per head; a per-area line once per unit of measure; a
+-- per-unit-type line once per unit type. The application refuses a duplicate in the body (400); these are the backstop.
+CREATE UNIQUE INDEX fee_plan_line_one_fixed ON receivables.fee_plan_line (fee_plan_id, charge_head_id)
+  WHERE kind = 'fixed' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX fee_plan_line_one_area ON receivables.fee_plan_line (fee_plan_id, charge_head_id, rate_uom)
+  WHERE kind = 'per_area' AND deleted_at IS NULL;
+CREATE UNIQUE INDEX fee_plan_line_one_unit_type ON receivables.fee_plan_line (fee_plan_id, charge_head_id, unit_type_id)
+  WHERE kind = 'per_unit_type' AND deleted_at IS NULL;
+-- m10: the lookup of a head's lines (the head is referenced by every line of every plan).
+CREATE INDEX fee_plan_line_by_head ON receivables.fee_plan_line (charge_head_id);
 
 -- ---------- Fee plan assignment (BIL-03, OQ-64, OQ-65) ----------
 -- The only authority for which plan applies (OQ-65). One live assignment per target (BIL-03). The property default for
@@ -115,6 +124,8 @@ CREATE TABLE receivables.fee_plan_assignment (
 CREATE UNIQUE INDEX fee_plan_assignment_one_live_target
   ON receivables.fee_plan_assignment (tenant_id, property_id, target_type, target_id)
   WHERE deleted_at IS NULL;
+-- m10: the assignments of one plan within a property (the plan's dangling-assignment check and the plan filter).
+CREATE INDEX fee_plan_assignment_by_plan ON receivables.fee_plan_assignment (tenant_id, property_id, fee_plan_id);
 
 -- ---------- Row-level security (ADR-0004) ----------
 ALTER TABLE receivables.charge_head ENABLE ROW LEVEL SECURITY;

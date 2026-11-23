@@ -113,6 +113,9 @@ function mapSqlError(e: unknown): never {
   // m5 / OQ-72: an exclusion of a period (a recurring overlap) is a conflict for the caller, not a server error.
   if (code === '23P01')
     abort(appError(AppErrorCodes.CONFLICT, 'The period overlaps another period of this account (OQ-72)'));
+  // M1: a check on an invoice line that the application did not refuse first is a stable 400, never a storage failure.
+  if (code === '23514' && (constraint ?? '').startsWith('invoice_line'))
+    abort(appError(AppErrorCodes.VALIDATION_FAILED, 'An invoice line fails its rule', []));
   if (code === '40001' || code === '40P01')
     abort(appError(AppErrorCodes.CONFLICT, 'A concurrent change collided with this one; reload and retry'));
   // m8: the row is held by another change (lock_timeout); the caller may retry, so it is a 409, never a 500.
@@ -126,6 +129,9 @@ function mapSqlError(e: unknown): never {
     );
   throw e;
 }
+
+/** The SQL error mapping, exposed for the tests that prove each mapping (not used by the use cases). */
+export const mapSqlErrorForTest = (e: unknown): never => mapSqlError(e);
 
 /** Every receivables unit of work is one PostgreSQL transaction with the RLS context of its scope (ADR-0004). */
 export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {

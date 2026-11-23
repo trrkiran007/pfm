@@ -369,7 +369,12 @@ describe('BIL-01 / BIL-02 / BIL-03 repositories persist and read back what their
       unitTypeId: null,
       deletedAt: null,
     });
-    await w.deps.uow.run(scope, (tx) => tx.feePlans.insert(plan, [line(2, 200n), line(1, 100n)], null));
+    // M2: one live fixed line per head, so the second line names a second head.
+    const second = headOf({ name: 'Second Head', allocationPriority: 2 }, w.tenant, p);
+    await w.deps.uow.run(scope, (tx) => tx.chargeHeads.insert(second, null));
+    await w.deps.uow.run(scope, (tx) =>
+      tx.feePlans.insert(plan, [{ ...line(2, 200n), chargeHeadId: second.id }, line(1, 100n)], null),
+    );
     const read = await w.deps.uow.run(scope, (tx) => tx.feePlans.linesOf([planId]));
     expect(read.get(planId)?.map((l) => [l.sortOrder, l.amountMinor])).toEqual([
       [1, 100n],

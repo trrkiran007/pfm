@@ -69,6 +69,9 @@ export class StubParties implements BillingParties {
     return [];
   }
   /** I4 slice 4 (BIL-03): no structure node or unit type is modelled in the synthetic world. */
+  async existingUnitIds(): Promise<string[]> {
+    return [];
+  }
   async structureNodeIds(): Promise<string[]> {
     return [];
   }
