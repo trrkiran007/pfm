@@ -15,5 +15,7 @@ export const ReceivablesErrorCodes = {
   NO_COLLECTING_ENTITY: 'NO_COLLECTING_ENTITY',
   /** BR-BIL-08 / OQ-62: an invoice with a payment or a net credit application cannot be cancelled. */
   INVOICE_HAS_ALLOCATIONS: 'INVOICE_HAS_ALLOCATIONS',
+  /** BR-MNY-01: an amount, total or balance would pass 2^53-1 paise; nothing is written, no number is taken. */
+  AMOUNT_OUT_OF_RANGE: 'AMOUNT_OUT_OF_RANGE',
 } as const;
 export type ReceivablesErrorCode = (typeof ReceivablesErrorCodes)[keyof typeof ReceivablesErrorCodes];

@@ -44,6 +44,7 @@ export const AppErrorCodes = {
   NUMBER_SERIES_IN_USE: 'NUMBER_SERIES_IN_USE',
   NUMBER_SERIES_EXHAUSTED: 'NUMBER_SERIES_EXHAUSTED',
   NO_COLLECTING_ENTITY: 'NO_COLLECTING_ENTITY',
+  AMOUNT_OUT_OF_RANGE: 'AMOUNT_OUT_OF_RANGE',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 

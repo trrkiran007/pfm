@@ -8,6 +8,7 @@ import {
   type LocalDate,
   type Result,
 } from '@propsquare/shared-kernel';
+import { ReceivablesErrorCodes } from './errors';
 
 /**
  * Invoice amounts (BR-MNY-01, BR-MNY-02, BIL-02, BIL-07, OQ-70). Money is bigint paise; rates are basis points. Pure:
@@ -17,6 +18,17 @@ import {
 export type AreaUom = 'sqft' | 'sqm';
 
 const BASIS_POINTS_MAX = 10_000n;
+
+/**
+ * BR-MNY-01: the largest amount, total or balance in paise. It is 2^53-1, the largest integer JSON states exactly, so
+ * the API never rounds money silently. A posting that would pass it is refused with AMOUNT_OUT_OF_RANGE.
+ */
+export const MAX_MONEY_PAISE = 9_007_199_254_740_991n;
+
+const outOfRange = (field: string): DomainError =>
+  domainError(ReceivablesErrorCodes.AMOUNT_OUT_OF_RANGE, 'The amount is beyond the largest accepted value (BR-MNY-01)', [
+    { field, message: 'must not exceed 2^53-1 paise' },
+  ]);
 
 const invalid = (field: string, message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);
@@ -86,6 +98,7 @@ export function invoiceTotals(
     assertMoney('amountMinor', line.amountMinor);
     assertMoney('taxRateBp', line.taxRateBp);
     if (line.amountMinor <= 0n) return err(invalid('amountMinor', 'must be greater than zero'));
+    if (line.amountMinor > MAX_MONEY_PAISE) return err(outOfRange('amountMinor'));
     if (line.taxRateBp < 0n || line.taxRateBp > BASIS_POINTS_MAX)
       return err(invalid('taxRateBp', 'must be from 0 to 10000 basis points'));
     computed.push({
@@ -96,8 +109,10 @@ export function invoiceTotals(
   }
   const subtotalMinor = computed.reduce((sum, l) => sum + l.amountMinor, 0n);
   const taxMinor = computed.reduce((sum, l) => sum + l.taxMinor, 0n);
+  if (subtotalMinor > MAX_MONEY_PAISE || taxMinor > MAX_MONEY_PAISE) return err(outOfRange('subtotal'));
   const roundOffMinor = roundOffTo(subtotalMinor + taxMinor, roundOffEnabled);
   const totalMinor = subtotalMinor + taxMinor + roundOffMinor;
+  if (totalMinor > MAX_MONEY_PAISE) return err(outOfRange('total'));
   if (totalMinor <= 0n) return err(invalid('total', 'must be greater than zero (OQ-72)'));
   return ok({ lines: computed, subtotalMinor, taxMinor, roundOffMinor, totalMinor });
 }

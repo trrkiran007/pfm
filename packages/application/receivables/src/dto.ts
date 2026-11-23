@@ -1,6 +1,7 @@
 import { compareLocalDate, financialYearOf, type LocalDate } from '@propsquare/shared-kernel';
 import {
   DEFAULT_BILLING_SETTINGS,
+  MAX_MONEY_PAISE,
   financialYearLabel,
   maskBankDetails,
   seriesStartYear,
@@ -163,4 +164,11 @@ export interface AccountDto {
   readonly version: number;
 }
 
-export const toMinor = (v: bigint): number => Number(v);
+/**
+ * BR-MNY-01: an amount, total or balance leaves the API as an integer of paise. Above 2^53-1 a JSON integer cannot state
+ * the value exactly, so it is refused here rather than rounded. The domain refuses such values before they are stored.
+ */
+export const toMinor = (v: bigint): number => {
+  if (v > MAX_MONEY_PAISE || v < -MAX_MONEY_PAISE) throw new RangeError('money beyond 2^53-1 paise (BR-MNY-01)');
+  return Number(v);
+};

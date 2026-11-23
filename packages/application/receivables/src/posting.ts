@@ -143,34 +143,51 @@ export async function postInvoices(
   for (const row of locked)
     accounts.set(partyKey({ kind: row.unitId ? 'unit' : 'member', id: row.unitId ?? row.memberId ?? '' }), row);
 
-  // 4. Invoices and their ledger rows, in memory. Totals and the bill-to are settled before any number is taken.
+  // 4. Totals, ledger rows and balances for every draft, in memory, before any number is taken (BR-MNY-01, m1). A
+  // balance beyond 2^53-1 or a total the lines cannot state exactly is refused here, so nothing is written and no
+  // sequence is used.
   const startYear = seriesStartYear(financialYearOf(today, settings.financialYearStartMonth));
   const fyCode = financialYearCode(startYear, settings.financialYearStartMonth);
   const dueDate = dueDateFor(today, settings.dueOffsetDays);
   const planned = drafts.map((draft) => {
-    const account = accounts.get(partyKey(draft.party));
+    const key = partyKey(draft.party);
+    const account = accounts.get(key);
     if (!account) abort(domainError('INVALID_STATE', 'The account of a party could not be locked'));
     const totals = must(invoiceTotals(draft.lines, settings.roundOffEnabled));
-    return { draft, account, totals, id: ctx.ids.next() };
+    const next = must(
+      nextLedgerEntry(
+        { seq: account.ledgerSeq, balance: account.balanceMinor, advance: account.advanceBalanceMinor },
+        { balanceDelta: totals.totalMinor, advanceDelta: 0n },
+      ),
+    );
+    // The next draft of the same account starts from this balance.
+    accounts.set(key, {
+      ...account,
+      balanceMinor: next.balanceAfter,
+      advanceBalanceMinor: next.advanceAfter,
+      ledgerSeq: next.seq,
+    });
+    return { draft, account, totals, next, id: ctx.ids.next() };
   });
 
-  // 5. The series row, last: opened for the year if absent, then locked by each allocation in turn.
+  // 5. Bill-to names are sealed before the first number is taken (M1): a key row that another transaction is writing
+  // then waits outside the series lock. OQ-78: a shredded subject key seals to null and the invoice bills to nobody.
+  const sealedBillTo = new Map<string, { readonly sealed: string | null; readonly billTo: PostingDraft['billTo'] }>();
+  for (const p of planned) {
+    const sealed = p.draft.billTo ? await tx.billTo.seal(p.draft.billTo.memberId, p.draft.billTo.name, p.id) : null;
+    sealedBillTo.set(p.id, { sealed, billTo: p.draft.billTo && sealed !== null ? p.draft.billTo : null });
+  }
+
+  // 6. The series row, last: opened for the year if absent, then locked by each allocation in turn.
   const series = await invoiceSeriesFor(tx, ctx, entity, startYear);
   const posted: PostedInvoice[] = [];
   for (const p of planned) {
-    // OQ-78: a shredded subject key leaves the invoice billed to nobody; the posting itself still succeeds.
-    const sealed = p.draft.billTo ? await tx.billTo.seal(p.draft.billTo.memberId, p.draft.billTo.name, p.id) : null;
-    const billTo = p.draft.billTo && sealed !== null ? p.draft.billTo : null;
+    const { sealed, billTo } = sealedBillTo.get(p.id) ?? { sealed: null, billTo: null };
     const allocated = await tx.numbering.allocate(series.id, now);
     const number = must(
       formatNumber({ prefix: allocated.prefix, financialYearCode: fyCode, sequence: allocated.sequence }),
     );
-    const next = must(
-      nextLedgerEntry(
-        { seq: p.account.ledgerSeq, balance: p.account.balanceMinor, advance: p.account.advanceBalanceMinor },
-        { balanceDelta: p.totals.totalMinor, advanceDelta: 0n },
-      ),
-    );
+    const next = p.next;
     const invoice: InvoiceRow = {
       id: p.id,
       tenantId: ctx.tenantId,
@@ -242,12 +259,6 @@ export async function postInvoices(
     await tx.accounts.advance(p.account.id, {
       balance: next.balanceAfter,
       advance: next.advanceAfter,
-      ledgerSeq: next.seq,
-    });
-    accounts.set(partyKey(p.draft.party), {
-      ...p.account,
-      balanceMinor: next.balanceAfter,
-      advanceBalanceMinor: next.advanceAfter,
       ledgerSeq: next.seq,
     });
     await tx.audit.record({

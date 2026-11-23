@@ -1,4 +1,6 @@
 import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { ReceivablesErrorCodes } from './errors';
+import { MAX_MONEY_PAISE } from './invoice-amounts';
 
 /**
  * The ledger (BR-MNY-03, BR-MNY-04, ADR-0015). Every financial change is one entry that moves dues, advance or both.
@@ -63,5 +65,10 @@ export function nextLedgerEntry(
   const balanceAfter = current.balance + delta.balanceDelta;
   const advanceAfter = current.advance + delta.advanceDelta;
   if (balanceAfter < 0n || advanceAfter < 0n) return err(negative());
+  // BR-MNY-01: a balance beyond 2^53-1 paise is refused, never stored or returned rounded.
+  if (balanceAfter > MAX_MONEY_PAISE || advanceAfter > MAX_MONEY_PAISE)
+    return err(
+      domainError(ReceivablesErrorCodes.AMOUNT_OUT_OF_RANGE, 'The balance would pass the largest accepted value (BR-MNY-01)'),
+    );
   return ok({ seq: current.seq + 1, balanceAfter, advanceAfter });
 }
