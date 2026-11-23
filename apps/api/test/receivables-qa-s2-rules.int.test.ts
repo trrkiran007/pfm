@@ -648,10 +648,13 @@ describe('ADR-0008 numbers are display data, never identifiers', () => {
       for (const [method, op] of Object.entries(ops)) {
         for (const p of op.parameters ?? []) {
           if (p.in === 'path') expect(p.name, `${method} ${path}`).toMatch(/Id$/);
-          // N1: the one document-number filter is `number` on the staff list of invoices, and nowhere else.
-          const exactNumber = method === 'get' && /\/invoices$/.test(path) && p.name === 'number';
+          // N1 / N2: the staff list of invoices alone takes the number filter and its list filters and sort.
+          const listOnly =
+            method === 'get' &&
+            /\/invoices$/.test(path) &&
+            ['number', 'sort', 'isOverdue', 'source', 'issuedFrom', 'issuedTo', 'dueFrom', 'dueTo'].includes(p.name);
           if (p.in === 'query')
-            expect(allowedQuery.has(p.name) || exactNumber, `${method} ${path} query ${p.name}`).toBe(true);
+            expect(allowedQuery.has(p.name) || listOnly, `${method} ${path} query ${p.name}`).toBe(true);
         }
       }
     }

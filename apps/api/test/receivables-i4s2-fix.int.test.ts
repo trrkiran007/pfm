@@ -10,7 +10,7 @@ import {
   unitBody,
   type PropertyFixture,
 } from './support/receivables-s2';
-import { auditRows, buildWorld, type World } from './support/world';
+import { auditRows, buildWorld, freshToken, type World } from './support/world';
 
 /**
  * I4 slice 2 fix pass: refusals and rules added in this pass, over HTTP against real PostgreSQL (OQ-70, BR-BIL-04,
@@ -343,15 +343,17 @@ describe('N2 / API-08: the invoice list honours its filters, its sort and includ
     const late = await postInvoice(h, admin, P.id, unitBody(P.units['L-001']!));
     expect(late.status).toBe(201);
     h.clock.advanceMs(60 * 24 * 60 * 60 * 1000); // sixty days on: past every default due date
+    // The access token of sixty days ago has expired: sign in again, as the clock suite does.
+    const later = await freshToken(h, w.alpha.admin);
     try {
-      const overdue = await h.get(`/properties/${P.id}/invoices?isOverdue=true`, admin);
+      const overdue = await h.get(`/properties/${P.id}/invoices?isOverdue=true`, later);
       expect(overdue.status, JSON.stringify(overdue.body)).toBe(200);
       expect(overdue.body.items.length).toBe(4);
-      const one = await h.get(`/properties/${P.id}/invoices/${late.body.id}`, admin);
+      const one = await h.get(`/properties/${P.id}/invoices/${late.body.id}`, later);
       expect(one.body.isOverdue).toBe(true);
-      const cancelled = await cancelInvoice(h, admin, P.id, late.body.id, { reason: 'Overdue but withdrawn', version: 1 });
+      const cancelled = await cancelInvoice(h, later, P.id, late.body.id, { reason: 'Overdue but withdrawn', version: 1 });
       expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
-      const after = await h.get(`/properties/${P.id}/invoices?isOverdue=true`, admin);
+      const after = await h.get(`/properties/${P.id}/invoices?isOverdue=true`, later);
       expect(after.body.items.length).toBe(3);
     } finally {
       h.clock.reset();
