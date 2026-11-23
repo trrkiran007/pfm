@@ -59,6 +59,7 @@ import {
   AccountService,
   CreditService,
   LotService,
+  CatalogueService as ReceivablesCatalogueService,
   OpeningService,
   BillingSettingsService,
   CollectingEntityService,
@@ -101,6 +102,13 @@ export interface Built {
   readonly pool: Pool;
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
+}
+
+/** BR-BIL-02 / BIL-02: a unit's area as integer hundredths (property-registry publishes it as a two-place decimal). */
+function areaHundredths(area: string | null): bigint | null {
+  if (area === null) return null;
+  const [whole = '0', fraction = ''] = area.split('.');
+  return BigInt(whole) * 100n + BigInt((fraction + '00').slice(0, 2));
 }
 
 const isLocal = (env: Env) => env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
@@ -322,6 +330,17 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           id: u.id,
           status: u.status,
           isParkingSpace: u.isParkingSpace,
+          unitTypeId: u.unitTypeId,
+          areaX100: areaHundredths(u.area),
+          areaUom: u.areaUom,
+          ancestry: u.ancestry,
+        })),
+      // I4 slice 4 (BIL-01): the template's default charge heads, copied at the first billing setup.
+      templateChargeHeads: async (t, p) =>
+        ((await tenancyQueries.getBillingProfile(t, p))?.defaultChargeHeads ?? []).map((h) => ({
+          name: h.name,
+          taxRateBp: h.taxRateBp,
+          taxCode: h.taxCode,
         })),
       primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
       members: async (t, p, memberIds) =>
@@ -342,6 +361,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     accounts: new AccountService(receivablesDeps),
     credits: new CreditService(receivablesDeps),
     openings: new OpeningService(receivablesDeps),
+    catalogue: new ReceivablesCatalogueService(receivablesDeps),
     lots: new LotService(receivablesDeps),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),

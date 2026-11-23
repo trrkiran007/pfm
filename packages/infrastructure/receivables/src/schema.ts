@@ -89,3 +89,71 @@ export const billableAccount = receivablesSchema.table('billable_account', {
   balanceMinor: bigint('balance_minor', { mode: 'bigint' }).notNull(),
   advanceBalanceMinor: bigint('advance_balance_minor', { mode: 'bigint' }).notNull(),
 });
+
+// ---------- I4 slice 4 (migration 0033): charge heads, fee plans, lines and assignments (BIL-01 to BIL-03) ----------
+
+export const chargeHead = receivablesSchema.table('charge_head', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  name: text('name').notNull(),
+  taxRateBp: integer('tax_rate_bp').notNull(),
+  hsnSac: text('hsn_sac'),
+  ledgerCode: text('ledger_code'),
+  allocationPriority: integer('allocation_priority').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull(),
+});
+
+export const feePlan = receivablesSchema.table('fee_plan', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  name: text('name').notNull(),
+  cycle: text('cycle').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull(),
+});
+
+export const feePlanLine = receivablesSchema.table('fee_plan_line', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  feePlanId: uuid('fee_plan_id').notNull(),
+  sortOrder: integer('sort_order').notNull(),
+  chargeHeadId: uuid('charge_head_id').notNull(),
+  kind: text('kind').notNull(),
+  amountMinor: bigint('amount_minor', { mode: 'bigint' }),
+  ratePerUnitMinor: bigint('rate_per_unit_minor', { mode: 'bigint' }),
+  rateUom: text('rate_uom'),
+  unitTypeId: uuid('unit_type_id'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull(),
+});
+
+export const feePlanAssignment = receivablesSchema.table('fee_plan_assignment', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  feePlanId: uuid('fee_plan_id').notNull(),
+  targetType: text('target_type').notNull(),
+  targetId: uuid('target_id').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull(),
+});

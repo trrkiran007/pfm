@@ -25,6 +25,11 @@ import {
   SubjectBillToSeal,
 } from './invoice-repositories';
 import {
+  DrizzleAssignmentRepository,
+  DrizzleChargeHeadRepository,
+  DrizzleFeePlanRepository,
+} from './catalogue-repositories';
+import {
   DrizzleChangeUsageRepository,
   DrizzleEntityRepository,
   DrizzleNumberSeriesRepository,
@@ -180,6 +185,9 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
           billTo: new SubjectBillToSeal(client, this.d.kek, tenantId),
           credit: new PgCreditRepository(client, this.d.ids, tenantId, propertyId, actor),
           openings: new PgOpeningImportRepository(client, this.d.ids, tenantId, propertyId, actor),
+          chargeHeads: new DrizzleChargeHeadRepository(db, tenantId, propertyId, actor),
+          feePlans: new DrizzleFeePlanRepository(db, tenantId, propertyId, actor),
+          assignments: new DrizzleAssignmentRepository(db, tenantId, propertyId, actor),
         });
       } catch (e) {
         mapSqlError(e);

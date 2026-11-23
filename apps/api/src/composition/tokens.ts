@@ -21,6 +21,7 @@ import type {
   CollectingEntityService,
   InvoiceService,
   NumberSeriesService,
+  CatalogueService as ReceivablesCatalogueService,
 } from '@propsquare/application-receivables';
 
 // DI tokens. NestJS code always uses @Inject(TOKEN): no reliance on emitted decorator metadata,
@@ -74,6 +75,8 @@ export interface AppServices {
     readonly credits: CreditService;
     readonly lots: LotService;
     readonly openings: OpeningService;
+    /** I4 slice 4: charge heads (BIL-01), fee plans (BIL-02), assignments (BIL-03) and plan resolution (BR-BIL-02). */
+    readonly catalogue: ReceivablesCatalogueService;
     /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
     readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
   };

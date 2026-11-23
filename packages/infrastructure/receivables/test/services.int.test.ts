@@ -71,7 +71,13 @@ function world(property: string = ids.next(), tenant: string = ids.next()): Worl
     flags: { isEnabled: async () => true },
     numberLookups: { hit: async () => ({ allowed: true }) },
     // I4 slice 2: no billing party is read by these I4 slice 1 scenarios.
-    parties: { units: async () => [], primaryOccupants: async () => [], members: async () => [] },
+    // I4 slice 4 (BIL-01): the template's charge heads are read at the first billing setup; none here.
+    parties: {
+      units: async () => [],
+      primaryOccupants: async () => [],
+      members: async () => [],
+      templateChargeHeads: async () => [],
+    },
   };
   return {
     tenant,
