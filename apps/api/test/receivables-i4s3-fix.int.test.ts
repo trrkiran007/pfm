@@ -487,3 +487,29 @@ describe('m3 / API-08: a read of one opening import leaves its row results out u
     expect(unknown.body.error.code).toBe('VALIDATION_FAILED');
   });
 });
+
+describe('m7 / ADR-0007: an import commit stores its import id only, and a replay answers from the import record', () => {
+  it('m7: the stored idempotency response names the import and nothing else; a replay returns the same body from the record', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Replay', [{ code: 'Z-9', status: 'vacant' }]);
+    const csv = openingCsv([['due', P.units['Z-9']!, '', '300', D]]);
+    const key = newKey(h);
+    const first = await importCsv(h, a.admin.accessToken, P.id, csv, { idem: key });
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const stored = await sql<{ response: Record<string, unknown> }>(
+      h,
+      `SELECT response FROM receivables.idempotency_key WHERE key LIKE '%' || $1`,
+      [key],
+    );
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.response).toEqual({ importId: first.body.id });
+    const replay = await importCsv(h, a.admin.accessToken, P.id, csv, { idem: key });
+    expect(replay.status).toBe(201);
+    expect(replay.body).toEqual(first.body);
+    const imports = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.opening_import WHERE property_id = $1 AND mode = 'commit'`,
+      [P.id],
+    );
+    expect(imports[0]!.n).toBe('1');
+  });
+});
