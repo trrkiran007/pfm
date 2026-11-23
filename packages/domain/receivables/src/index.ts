@@ -15,3 +15,4 @@ export * from './resolution';
 export * from './assignment';
 export * from './periods';
 export * from './pro-rata';
+export * from './area';

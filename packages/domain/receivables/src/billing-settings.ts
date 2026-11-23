@@ -65,7 +65,9 @@ export function mergeBillingSettings(
   current: BillingSettings,
   patch: Partial<Record<keyof BillingSettings, unknown>>,
 ): Result<BillingSettings, DomainError> {
-  const next = { ...current, ...patch } as Record<string, unknown>;
+  // C6: a key that is present with the value undefined is "not named": it leaves the stored value as it is.
+  const next = { ...current } as Record<string, unknown>;
+  for (const [key, value] of Object.entries(patch)) if (value !== undefined) next[key] = value;
   if (!(CYCLES as readonly string[]).includes(next.cycle as string))
     return err(invalid('cycle', 'is not a billing cycle'));
   if (!isInt(next.invoiceDay, 1, 28)) return err(invalid('invoiceDay', 'must be a day from 1 to 28'));

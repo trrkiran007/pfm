@@ -28,7 +28,8 @@ const invalid = (field: string, message: string): DomainError =>
 
 /** Printable ASCII only. Checked on the raw input, before any case change (upper-casing can change the length of text). */
 const ASCII_PRINTABLE = /^[\x20-\x7E]*$/;
-const HSN_SAC = /^[0-9A-Z]{4,8}$/;
+/** M1: the invoice rule (invoice lines take the same code): digits only, 2 to 8. */
+const HSN_SAC = /^[0-9]{2,8}$/;
 const LEDGER_CODE = /^[A-Za-z0-9_.-]{1,32}$/;
 
 export function chargeHeadValues(input: ChargeHeadInput): Result<ChargeHeadValues, DomainError> {
@@ -46,8 +47,8 @@ export function chargeHeadValues(input: ChargeHeadInput): Result<ChargeHeadValue
   if (hsnSac !== null) {
     if (typeof hsnSac !== 'string' || !ASCII_PRINTABLE.test(hsnSac))
       return err(invalid('hsnSac', 'must use ASCII letters and digits only'));
-    hsn = hsnSac.trim().toUpperCase();
-    if (!HSN_SAC.test(hsn)) return err(invalid('hsnSac', 'must be 4 to 8 letters or digits'));
+    hsn = hsnSac.trim();
+    if (!HSN_SAC.test(hsn)) return err(invalid('hsnSac', 'must be 2 to 8 digits'));
   }
 
   let ledger: string | null = null;

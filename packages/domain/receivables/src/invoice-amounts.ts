@@ -15,7 +15,8 @@ import { ReceivablesErrorCodes } from './errors';
  * no I/O, no clock. Every function that takes money refuses a JavaScript number, so nothing is rounded by accident.
  */
 
-export type AreaUom = 'sqft' | 'sqm';
+export type { AreaUom } from './area';
+import { perAreaAmount, type AreaUom } from './area';
 
 const BASIS_POINTS_MAX = 10_000n;
 
@@ -134,7 +135,7 @@ export function lineAmountForArea(input: {
   if (input.areaX100 === null || input.areaUom === null) return err(invalid('area', 'the unit has no area to price'));
   if (input.areaUom !== input.rateUom) return err(invalid('areaUom', 'the area and the rate use different units'));
   if (rate < 0n) return err(invalid('ratePerUnitMinor', 'must not be negative'));
-  return ok(divideHalfUp(rate * assertMoney('areaX100', input.areaX100), 100n));
+  return perAreaAmount(rate, assertMoney('areaX100', input.areaX100));
 }
 
 /** BIL-07 / OQ-66: the due date is the issue date plus the property's offset in days (OQ-81: 0 to 90). */

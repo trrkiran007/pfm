@@ -22,8 +22,10 @@ export function assignmentValues(
   if (typeof input.targetType !== 'string' || !(ASSIGNMENT_TARGETS as readonly string[]).includes(input.targetType))
     return bad('targetType', 'must be unit, structure_node, unit_type, member or property_members');
   if (typeof input.targetId !== 'string' || !UUID.test(input.targetId)) return bad('targetId', 'must be an id');
+  // C7: ids are compared without case; the stored form is lower case.
+  const targetId = input.targetId.toLowerCase();
   const targetType = input.targetType as AssignmentTarget;
-  if (targetType === 'property_members' && input.targetId !== propertyId)
+  if (targetType === 'property_members' && targetId !== propertyId.toLowerCase())
     return bad('targetId', 'the property default for members is the property itself');
-  return ok({ targetType, targetId: input.targetId });
+  return ok({ targetType, targetId });
 }
