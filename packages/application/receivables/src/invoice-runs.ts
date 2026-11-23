@@ -842,9 +842,13 @@ export class InvoiceRunService {
         { tenantId, propertyId, entityType: 'invoice_run', entityId: runId },
         meta,
       );
-    if (mode === 'resume' && current.state !== 'failed') return err(invalidRunState(current.state));
+    // m2: only a previewed run posts; a failed run posts again through resume only (BIL-05). A3: resume also accepts a run
+    // that is posting, and re-emits its post request (a duplicate job is harmless).
+    if (mode === 'post' && current.state !== 'previewed' && current.state !== 'awaiting_approval')
+      return err(invalidRunState(current.state));
+    if (mode === 'resume' && current.state !== 'failed' && current.state !== 'posting')
+      return err(invalidRunState(current.state));
     if (mode === 'post') {
-      if (!invoiceRunMachine.canTransition(current.state, 'posting')) return err(invalidRunState(current.state));
       // OQ-66: the re-read on the posting day. A change of any planning input since the preview is PREVIEW_STALE.
       const input = await this.inputOf(current);
       const facts = await this.factsOf(tenantId, propertyId, input);
@@ -871,6 +875,29 @@ export class InvoiceRunService {
             const gate = await enterPostingGate(tx, { timezone: e.value.timezone, clock: this.d.clock });
             const run = await tx.runs.get(runId, { forUpdate: true });
             if (!run) abort(domainError('NOT_FOUND', 'Not found'));
+            if (mode === 'resume' && run.state === 'posting') {
+              // A3: a re-emission of the post request for a run already posting: the state stays posting, the batches
+              // stay where they are, and a duplicate job posts nothing twice (the items are decided once).
+              if (run.version !== version) abort(versionConflict());
+              await tx.outbox.append({
+                type: INVOICE_RUN_POST_REQUESTED,
+                tenantId,
+                propertyId,
+                aggregateId: run.id,
+                payload: { runId: run.id, requestedBy: actor.userId, issueDate: run.issueDate, dueDate: run.dueDate },
+              });
+              await tx.audit.record({
+                action: 'receivables.invoice-run.resume-requested',
+                entityType: 'invoice_run',
+                entityId: run.id,
+                tenantId,
+                propertyId,
+                ...auditBy(actor, meta),
+                before: { state: 'posting' },
+                after: { state: 'posting' },
+              });
+              return { status: 202, body: runView(run) };
+            }
             if (!invoiceRunMachine.canTransition(run.state, 'posting')) abort(invalidRunState(run.state));
             if (mode === 'resume' && run.state !== 'failed') abort(invalidRunState(run.state));
             if (run.version !== version) abort(versionConflict());
