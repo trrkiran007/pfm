@@ -15,7 +15,7 @@ import {
 } from '@propsquare/domain-receivables';
 import { domainError, err, localDateInZone, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
-import { CatalogueService } from './catalogue-service';
+import { copyTemplateChargeHeads } from './template-heads';
 
 import { DEFAULT_SETTINGS_DTO, type BillingSettingsDto } from './dto';
 import { datedHolders, holderOf, refusePrefixClash } from './prefix-rules';
@@ -85,11 +85,16 @@ export class BillingSettingsService {
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const current = await tx.settings.lockGateForUpdate();
           if (current.version !== expectedVersion) abort(versionConflict());
-          // The copied heads are recorded in this write's own audit row (one row per write, as ADM-01 asserts).
-          const chargeHeadsCopied =
+          // The copied heads are counted in this write's own audit row (one row per write, as ADM-01 asserts).
+          const copy =
             current.version === 1
-              ? await new CatalogueService(this.d).copyTemplateChargeHeads(tx, e.value, propertyId, template)
-              : 0;
+              ? await copyTemplateChargeHeads(
+                  this.d.ids,
+                  tx,
+                  { tenantId: e.value.tenantId, propertyId, userId: actor.userId },
+                  template,
+                )
+              : { copied: 0, skipped: 0 };
           const next = must(mergeBillingSettings(current.settings, patch));
           // Restating the stored value is not a change (BIL-14, PRK-09).
           for (const { field, flag } of FLAGGED_SETTINGS)
@@ -117,7 +122,7 @@ export class BillingSettingsService {
             tenantId: e.value.tenantId,
             propertyId,
             before: { ...current.settings },
-            after: { ...next, chargeHeadsCopied },
+            after: { ...next, chargeHeadsCopied: copy.copied, chargeHeadsSkipped: copy.skipped },
           });
           return ok({ ...next, version: expectedVersion + 1 });
         }),

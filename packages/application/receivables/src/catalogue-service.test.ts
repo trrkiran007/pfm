@@ -177,6 +177,7 @@ describe('BIL-02 fee plans with lines', () => {
   it('BIL-02: a plan with a fixed, a per-area and a per-unit-type line is stored with its lines in order', async () => {
     const { fake, svc } = setup();
     const h = fake.seedChargeHead({});
+    fake.facts.unitTypes.push(TYPE_A); // M2 setup: the per-unit-type line names a unit type of this property
     const r = await svc.createFeePlan(
       ACCOUNTANT,
       PROPERTY,

@@ -15,7 +15,7 @@ import {
   type Resolution,
   type ResolutionSubject,
 } from '@propsquare/domain-receivables';
-import { domainError, err, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
+import { domainError, err, ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, notFound, versionConflict, type Entered } from './access';
 import type {
   AssignmentRow,
@@ -127,27 +127,47 @@ const assignmentDto = (row: AssignmentRow): AssignmentDto => ({
   version: row.version,
 });
 
+/** A value the stored line must carry for its kind; a missing one is a broken row, so the request fails loudly (m8). */
+const required = <T>(value: T | null, what: string): T => {
+  if (value === null) throw new Error(`receivables invariant: a stored fee plan line lacks ${what}`);
+  return value;
+};
+
 /** A stored line back as the input the domain validates (an edit that names no lines keeps them). */
 const asPlanInput = (line: FeePlanLineRow): PlanLineInput => {
   switch (line.kind) {
     case 'fixed':
-      return { kind: 'fixed', chargeHeadId: line.chargeHeadId, amountMinor: line.amountMinor ?? 0n };
+      return { kind: 'fixed', chargeHeadId: line.chargeHeadId, amountMinor: required(line.amountMinor, 'an amount') };
     case 'per_area':
       return {
         kind: 'per_area',
         chargeHeadId: line.chargeHeadId,
-        ratePerUnitMinor: line.ratePerUnitMinor ?? 0n,
-        rateUom: line.rateUom ?? 'sqft',
+        ratePerUnitMinor: required(line.ratePerUnitMinor, 'a rate'),
+        rateUom: required(line.rateUom, 'a unit of measure'),
       };
     case 'per_unit_type':
       return {
         kind: 'per_unit_type',
         chargeHeadId: line.chargeHeadId,
-        unitTypeId: line.unitTypeId ?? '',
-        amountMinor: line.amountMinor ?? 0n,
+        unitTypeId: required(line.unitTypeId, 'a unit type'),
+        amountMinor: required(line.amountMinor, 'an amount'),
       };
   }
 };
+
+/** M4: the content of each line, for the audit row (kind, head, paise, unit of measure, unit type). */
+const lineAuditOf = (lines: readonly (FeePlanLineRow | PlanLineInput)[]) =>
+  lines.map((l) => {
+    const n = (v: bigint | null | undefined) => (v === null || v === undefined ? null : Number(v));
+    return {
+      kind: l.kind,
+      chargeHeadId: l.chargeHeadId,
+      amountMinor: n('amountMinor' in l ? l.amountMinor : null),
+      ratePerUnitMinor: n('ratePerUnitMinor' in l ? l.ratePerUnitMinor : null),
+      rateUom: 'rateUom' in l ? l.rateUom : null,
+      unitTypeId: 'unitTypeId' in l ? l.unitTypeId : null,
+    };
+  });
 
 /** The stored form of a validated line (the sort order is its position). */
 function lineRows(planId: string, lines: readonly PlanLineInput[], newId: () => string): FeePlanLineRow[] {
@@ -313,54 +333,20 @@ export class CatalogueService {
     };
   }
 
-  /**
-   * BIL-01 first billing setup: the property's template heads are copied once, in template order, when no head exists.
-   * Called by the billing-settings write before its transaction opens; the transaction does the copy.
-   */
-  async copyTemplateChargeHeads(
-    tx: ReceivablesTx,
-    e: Entered,
-    propertyId: string,
-    template: readonly { readonly name: string; readonly taxRateBp: number; readonly taxCode: string | null }[],
-  ): Promise<number> {
-    if (template.length === 0) return 0;
-    if ((await tx.chargeHeads.listLive()).length > 0) return 0;
-    for (const [i, t] of template.entries()) {
-      const values = must(
-        chargeHeadValues({
-          name: t.name,
-          taxRateBp: t.taxRateBp,
-          hsnSac: t.taxCode,
-          ledgerCode: null,
-          allocationPriority: i + 1,
-        }),
-      );
-      const row: ChargeHeadRow = {
-        id: this.d.ids.next(),
-        tenantId: e.tenantId,
-        propertyId,
-        ...values,
-        version: 1,
-        deletedAt: null,
-      };
-      await tx.chargeHeads.insert(row, null);
-    }
-    return template.length;
-  }
-
   // ---------- BIL-02 fee plans ----------
 
   async listFeePlans(
     actor: Actor,
     propertyId: string,
-    query: { limit: number; cursor?: string | undefined; cycle?: Cycle | undefined },
+    query: { limit: number; cursor?: string | undefined; cycle?: Cycle | undefined; withLines?: boolean | undefined },
     meta: RequestMeta,
   ): R<Page<FeePlanDto>> {
     const e = await enter(this.d, actor, propertyId, 'fee_plan:read', meta, { type: 'fee_plan' });
     if (!e.ok) return e;
     return this.d.uow.run(this.scope(e.value, actor, propertyId), async (tx) => {
       const page = await tx.feePlans.page({ limit: query.limit, cursor: query.cursor }, { cycle: query.cycle });
-      const lines = await tx.feePlans.linesOf(page.items.map((p) => p.id));
+      // m12: the lines are read only when the caller asked for them (include=lines); otherwise each plan carries none.
+      const lines = query.withLines ? await tx.feePlans.linesOf(page.items.map((p) => p.id)) : new Map();
       const propertyCycle = await this.propertyCycle(tx);
       return ok({
         items: page.items.map((p) => this.planDto(p, lines.get(p.id) ?? [], propertyCycle)),
@@ -389,6 +375,8 @@ export class CatalogueService {
     if (!e.ok) return e;
     const values = feePlanValues(input);
     if (!values.ok) return values;
+    const types = await this.assertUnitTypesHeld(e.value.tenantId, propertyId, values.value.lines);
+    if (!types.ok) return types;
     return abortable(() =>
       this.d.uow.run(this.scope(e.value, actor, propertyId), async (tx) => {
         await this.assertPlanFree(tx, values.value.name, null);
@@ -412,7 +400,7 @@ export class CatalogueService {
           entityId: id,
           tenantId: e.value.tenantId,
           propertyId,
-          after: { cycle: row.cycle, lineCount: lines.length },
+          after: { cycle: row.cycle, lineCount: lines.length, lines: lineAuditOf(values.value.lines) },
         });
         return ok(this.planDto(row, lines, await this.propertyCycle(tx)));
       }),
@@ -430,6 +418,12 @@ export class CatalogueService {
     const e = await enter(this.d, actor, propertyId, 'fee_plan:update', meta, { type: 'fee_plan', id });
     if (!e.ok) return e;
     if (noneGiven(patch)) return err(nothingToChange());
+    if (patch.lines !== undefined) {
+      const given = feePlanValues({ name: 'Line check', cycle: 'monthly', lines: patch.lines });
+      if (!given.ok) return given;
+      const types = await this.assertUnitTypesHeld(e.value.tenantId, propertyId, given.value.lines);
+      if (!types.ok) return types;
+    }
     return auditDenialAfter(this.d, actor, 'fee_plan:update', e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run(this.scope(e.value, actor, propertyId), async (tx) => {
@@ -456,14 +450,33 @@ export class CatalogueService {
             entityId: id,
             tenantId: e.value.tenantId,
             propertyId,
-            before: { cycle: current.cycle, lineCount: stored.length },
-            after: { cycle: merged.cycle, lineCount: (newLines ?? stored).length },
+            before: { cycle: current.cycle, lineCount: stored.length, lines: lineAuditOf(stored) },
+            after: {
+              cycle: merged.cycle,
+              lineCount: (newLines ?? stored).length,
+              lines: lineAuditOf(newLines ?? stored),
+            },
           });
           const lines = newLines ?? stored;
           return ok(this.planDto(next, lines, await this.propertyCycle(tx)));
         }),
       ),
     );
+  }
+
+  /**
+   * M2: every unit type a per-unit-type line names must be a unit type of this property, checked in one published call
+   * before any transaction opens. An unknown type, or another property's, is NOT_FOUND (the assignment target ruling).
+   */
+  private async assertUnitTypesHeld(
+    tenantId: string,
+    propertyId: string,
+    lines: readonly PlanLineInput[],
+  ): Promise<Result<true, DomainError>> {
+    const typeIds = [...new Set(lines.flatMap((l) => (l.kind === 'per_unit_type' ? [l.unitTypeId] : [])))];
+    if (typeIds.length === 0) return ok(true);
+    const held = new Set(await this.d.parties.unitTypeIds(tenantId, propertyId, typeIds));
+    return typeIds.every((t) => held.has(t)) ? ok(true) : err(notFound());
   }
 
   /** Every head a line names must be a live head of this property (composite key in the database, checked here first). */
@@ -610,7 +623,7 @@ export class CatalogueService {
     id: string,
   ): Promise<'ok' | 'missing' | 'not_found'> {
     if (type === 'unit')
-      return (await this.d.parties.units(tenantId, propertyId, [id])).some((u) => u.id === id) ? 'ok' : 'missing';
+      return (await this.d.parties.existingUnitIds(tenantId, propertyId, [id])).includes(id) ? 'ok' : 'missing';
     if (type === 'member')
       return (await this.d.parties.members(tenantId, propertyId, [id])).some((m) => m.id === id) ? 'ok' : 'missing';
     if (type === 'structure_node')
@@ -638,9 +651,16 @@ export class CatalogueService {
     const facts = input.unitIds.length
       ? await this.d.parties.units(e.value.tenantId, propertyId, [...input.unitIds])
       : [];
+    // C5: a member the property does not hold is not answered (one published call, before the transaction).
+    const heldMembers = new Set(
+      input.memberIds.length
+        ? (await this.d.parties.members(e.value.tenantId, propertyId, [...input.memberIds])).map((m) => m.id)
+        : [],
+    );
+    const memberIds = input.memberIds.filter((m) => heldMembers.has(m));
     const subjects: ResolutionSubject[] = [
       ...facts.map((u) => ({ kind: 'unit' as const, unitId: u.id, unitTypeId: u.unitTypeId, ancestry: u.ancestry })),
-      ...input.memberIds.map((memberId) => ({ kind: 'member' as const, memberId })),
+      ...memberIds.map((memberId) => ({ kind: 'member' as const, memberId })),
     ];
     return this.d.uow.run(this.scope(e.value, actor, propertyId), async (tx) => {
       const live = await tx.assignments.listLive();
@@ -656,7 +676,7 @@ export class CatalogueService {
           unitId: u.id,
           resolution: results.get(`unit:${u.id}`) ?? { ok: false, code: 'NO_FEE_PLAN' },
         })),
-        members: input.memberIds.map((memberId) => ({
+        members: memberIds.map((memberId) => ({
           memberId,
           resolution: results.get(`member:${memberId}`) ?? { ok: false, code: 'NO_FEE_PLAN' },
         })),

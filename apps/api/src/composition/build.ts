@@ -336,6 +336,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           ancestry: u.ancestry,
         })),
       // I4 slice 4 (BIL-03): the structure nodes and unit types of the property that an assignment may name.
+      // m2: the unit-existence query of property-registry (no facts are read to answer a target check).
+      existingUnitIds: (t, p, unitIds) => registryQueries.unitsExist(t, p, [...unitIds]),
       structureNodeIds: async (t, p, nodeIds) =>
         Object.keys(await registryQueries.getStructureAncestry(t, p, [...nodeIds])),
       unitTypeIds: async (t, p, typeIds) => (await registryQueries.getUnitTypes(t, p, [...typeIds])).map((u) => u.id),

@@ -275,6 +275,8 @@ export interface BillingParties {
   members(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberRef[]>;
   /** BIL-01: the template's default charge heads for the property's first billing setup (may be empty). */
   templateChargeHeads(tenantId: string, propertyId: string): Promise<TemplateChargeHead[]>;
+  /** BIL-03: the units of the property among the given ids (property-registry's unit-existence query, no facts). */
+  existingUnitIds(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<string[]>;
   /** BIL-03: the structure nodes of the property among the given ids (property-registry; a node it lacks is absent). */
   structureNodeIds(tenantId: string, propertyId: string, nodeIds: readonly string[]): Promise<string[]>;
   /** BIL-03: the unit types of the property among the given ids (property-registry). */
