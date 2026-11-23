@@ -255,3 +255,106 @@ describe('N1 / ADR-0008: the staff invoice list filters by its exact document nu
     expect(answered).toBeLessThanOrEqual(30);
   });
 });
+
+describe('N2 / API-08: the invoice list honours its filters, its sort and include, with keyset paging', () => {
+  let P: PropertyFixture;
+  const ids: string[] = [];
+  const todayIst = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  beforeAll(async () => {
+    P = await makeProperty(h, admin, 'Fix List Filters', { unitCodes: ['L-001', 'L-002', 'L-003'] });
+    for (const code of ['L-001', 'L-002', 'L-003']) {
+      const r = await postInvoice(h, admin, P.id, unitBody(P.units[code]!));
+      expect(r.status, JSON.stringify(r.body)).toBe(201);
+      ids.push(r.body.id);
+    }
+  });
+
+  it('N2: sort=issueDate and sort=-issueDate order by (issue date, id) and keyset paging returns every row once', async () => {
+    const all = await h.get(`/properties/${P.id}/invoices?sort=issueDate`, admin);
+    expect(all.status, JSON.stringify(all.body)).toBe(200);
+    const asc = all.body.items.map((x: { issueDate: string; id: string }) => [x.issueDate, x.id]);
+    expect(asc).toEqual([...asc].sort((x, y) => (x[0] + x[1] < y[0] + y[1] ? -1 : 1)));
+    const desc = await h.get(`/properties/${P.id}/invoices?sort=-issueDate`, admin);
+    expect(desc.body.items.map((x: { id: string }) => x.id)).toEqual(all.body.items.map((x: { id: string }) => x.id).reverse());
+    const seen: string[] = [];
+    let cursor: string | null | undefined;
+    for (let i = 0; i < 10; i++) {
+      const page = await h.get(
+        `/properties/${P.id}/invoices?sort=-issueDate&limit=1${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`,
+        admin,
+      );
+      expect(page.status, JSON.stringify(page.body)).toBe(200);
+      seen.push(...page.body.items.map((x: { id: string }) => x.id));
+      cursor = page.body.pageInfo.nextCursor;
+      if (!cursor) break;
+    }
+    expect(seen).toEqual(desc.body.items.map((x: { id: string }) => x.id));
+    expect(new Set(seen).size).toBe(3);
+  });
+
+  it('N2: an unknown sort is 400 VALIDATION_FAILED', async () => {
+    const r = await h.get(`/properties/${P.id}/invoices?sort=total`, admin);
+    expect(r.status).toBe(400);
+    expect(r.body.error.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('N2: an invalid cursor on a sorted list answers the first page, as on every list', async () => {
+    const r = await h.get(`/properties/${P.id}/invoices?sort=-issueDate&cursor=not-a-cursor`, admin);
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.items.length).toBe(3);
+  });
+
+  it('N2: source=ad_hoc lists the ad-hoc invoices; any other source is 400', async () => {
+    const ok = await h.get(`/properties/${P.id}/invoices?source=ad_hoc`, admin);
+    expect(ok.status).toBe(200);
+    expect(ok.body.items.length).toBe(3);
+    const bad = await h.get(`/properties/${P.id}/invoices?source=recurring`, admin);
+    expect(bad.status).toBe(400);
+  });
+
+  it('N2: issuedFrom and issuedTo bound the issue date on the property day; a malformed date is 400', async () => {
+    const today = todayIst();
+    const inside = await h.get(`/properties/${P.id}/invoices?issuedFrom=${today}&issuedTo=${today}`, admin);
+    expect(inside.status, JSON.stringify(inside.body)).toBe(200);
+    expect(inside.body.items.length).toBe(3);
+    const after = await h.get(`/properties/${P.id}/invoices?issuedFrom=2099-01-01`, admin);
+    expect(after.body.items).toEqual([]);
+    const badDate = await h.get(`/properties/${P.id}/invoices?dueFrom=2026-13-40`, admin);
+    expect(badDate.status).toBe(400);
+  });
+
+  it('N2: isOverdue=false lists the fresh invoices and isOverdue=true lists none (BR-BIL-06)', async () => {
+    const notOverdue = await h.get(`/properties/${P.id}/invoices?isOverdue=false`, admin);
+    expect(notOverdue.body.items.length).toBe(3);
+    const overdue = await h.get(`/properties/${P.id}/invoices?isOverdue=true`, admin);
+    expect(overdue.status, JSON.stringify(overdue.body)).toBe(200);
+    expect(overdue.body.items).toEqual([]);
+  });
+
+  it('N2 / API-08: include=lines embeds the lines on the list; without it the list has no lines key', async () => {
+    const withLines = await h.get(`/properties/${P.id}/invoices?include=lines&limit=1`, admin);
+    expect(withLines.status).toBe(200);
+    expect(withLines.body.items[0].lines.length).toBeGreaterThanOrEqual(1);
+    const plain = await h.get(`/properties/${P.id}/invoices?limit=1`, admin);
+    expect(plain.body.items[0]).not.toHaveProperty('lines');
+  });
+
+  it('N2 / BR-BIL-06: an invoice past its due date is overdue on the list and on its read; a cancelled one is not', async () => {
+    const late = await postInvoice(h, admin, P.id, unitBody(P.units['L-001']!));
+    expect(late.status).toBe(201);
+    h.clock.advanceMs(60 * 24 * 60 * 60 * 1000); // sixty days on: past every default due date
+    try {
+      const overdue = await h.get(`/properties/${P.id}/invoices?isOverdue=true`, admin);
+      expect(overdue.status, JSON.stringify(overdue.body)).toBe(200);
+      expect(overdue.body.items.length).toBe(4);
+      const one = await h.get(`/properties/${P.id}/invoices/${late.body.id}`, admin);
+      expect(one.body.isOverdue).toBe(true);
+      const cancelled = await cancelInvoice(h, admin, P.id, late.body.id, { reason: 'Overdue but withdrawn', version: 1 });
+      expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+      const after = await h.get(`/properties/${P.id}/invoices?isOverdue=true`, admin);
+      expect(after.body.items.length).toBe(3);
+    } finally {
+      h.clock.reset();
+    }
+  });
+});
