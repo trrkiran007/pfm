@@ -10,7 +10,7 @@ import {
   unitBody,
   type PropertyFixture,
 } from './support/receivables-s2';
-import { buildWorld, type World } from './support/world';
+import { auditRows, buildWorld, type World } from './support/world';
 
 /**
  * I4 slice 2 fix pass: refusals and rules added in this pass, over HTTP against real PostgreSQL (OQ-70, BR-BIL-04,
@@ -138,5 +138,57 @@ describe('R4 (CLAUDE.md section 9): the outbox rows of a real posting and cancel
       expect(JSON.stringify(r.payload)).not.toContain('Synthetic outbox reason');
       expect(JSON.stringify(r.payload)).not.toContain(posted.body.number);
     }
+  });
+});
+
+describe('BR-ACC-01 (M6): every refused read or cancel writes exactly one access.denied row that names the entity and the actor', () => {
+  let P: PropertyFixture;
+  let inv: { id: string; accountId: string };
+  const denialsFor = async (actorId: string) =>
+    (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1`, [actorId])).length;
+  beforeAll(async () => {
+    P = await makeProperty(h, admin, 'Fix Denials', { unitCodes: ['D-001'] });
+    const posted = await postInvoice(h, admin, P.id, unitBody(P.units['D-001']!));
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    inv = posted.body;
+  });
+
+  it('BR-ACC-01: another tenant reads an invoice: 404, one denial row with action, entity and actor', async () => {
+    const actor = w.beta.admin.userId;
+    const before = await denialsFor(actor);
+    const r = await h.get(`/properties/${P.id}/invoices/${inv.id}`, w.beta.admin.accessToken);
+    expect(r.status).toBe(404);
+    expect(await denialsFor(actor)).toBe(before + 1);
+    const row = (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.id]))[0];
+    expect(row, 'the denial names the invoice').toBeDefined();
+    expect(row!.entity_type).toBe('invoice');
+    expect(row!.actor_user_id).toBe(actor);
+  });
+
+  it('BR-ACC-01: another tenant cancels an invoice: 404, one denial row, the invoice unchanged', async () => {
+    const actor = w.beta.admin.userId;
+    const before = await denialsFor(actor);
+    const r = await cancelInvoice(h, w.beta.admin.accessToken, P.id, inv.id, { reason: 'Not yours', version: 1 });
+    expect(r.status).toBe(404);
+    expect(await denialsFor(actor)).toBe(before + 1);
+    const row = (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.id]))[0];
+    expect(row!.entity_type).toBe('invoice');
+    const state = await sql<{ status: string; cancel_reason: string | null }>(
+      h,
+      `SELECT status, cancel_reason FROM receivables.invoice WHERE id = $1`,
+      [inv.id],
+    );
+    expect(state[0]).toEqual({ status: 'posted', cancel_reason: null });
+  });
+
+  it('BR-ACC-01: another tenant reads an account: 404, one denial row naming the billable account', async () => {
+    const actor = w.beta.admin.userId;
+    const before = await denialsFor(actor);
+    const r = await h.get(`/properties/${P.id}/accounts/${inv.accountId}`, w.beta.admin.accessToken);
+    expect(r.status).toBe(404);
+    expect(await denialsFor(actor)).toBe(before + 1);
+    const row = (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.accountId]))[0];
+    expect(row, 'the denial names the account').toBeDefined();
+    expect(row!.entity_type).toBe('billable_account');
   });
 });
