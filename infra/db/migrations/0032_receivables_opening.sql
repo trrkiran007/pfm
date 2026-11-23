@@ -100,3 +100,7 @@ REVOKE UPDATE, DELETE ON receivables.advance_credit_reversal FROM ps_app;
 REVOKE ALL ON receivables.advance_credit_reversal FROM ps_system;
 -- A default privilege does not reach a table that already exists, so the reporting role is revoked by name (see 0029).
 REVOKE ALL ON receivables.advance_credit_reversal FROM ps_readonly;
+
+-- ---------- An opening invoice carries no tax and no round-off (OQ-02, ADR-0015 B): the database refuses otherwise ----------
+ALTER TABLE receivables.invoice ADD CONSTRAINT invoice_opening_untaxed CHECK (
+  source <> 'opening' OR (tax_minor = 0 AND round_off_minor = 0));

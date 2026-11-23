@@ -1075,3 +1075,74 @@ describe('m2 / OQ-78: the list opens bill-to names in a batch, one subject-key r
     }
   });
 });
+
+describe('M4 / ADR-0015 / OQ-02: the series kind comes from the invoice source; a batch mixing both is refused; an opening invoice is untaxed', () => {
+  it('M4: a batch that mixes an opening draft with an ad-hoc draft is INVALID_STATE, and nothing is written', async () => {
+    const w = makeWorld(db, IST_DAY);
+    const property = await readyProperty(w);
+    const a = addUnit(w, property);
+    const b = addUnit(w, property);
+    const scope = { tenantId: w.tenant, propertyId: property, userId: w.admin.userId };
+    const ctx: PostingContext = {
+      tenantId: w.tenant,
+      propertyId: property,
+      timezone: 'Asia/Kolkata',
+      actor: w.admin,
+      meta: w.meta,
+      ids,
+      clock: { now: () => new Date(`${IST_DAY}+05:30`) },
+    };
+    const line = [{ description: 'Opening', hsnSac: null, taxRateBp: 0n, amountMinor: 100n }];
+    const mixed = w.deps.uow.run(scope, (tx) =>
+      postInvoices(tx, ctx, [
+        { party: { kind: 'unit' as const, id: a }, lines: line, billTo: null, source: 'opening' },
+        { party: { kind: 'unit' as const, id: b }, lines: line, billTo: null },
+      ]),
+    );
+    await expect(mixed).rejects.toMatchObject({ error: { code: 'INVALID_STATE' } });
+    const { rows } = await db.superPool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`,
+      [property],
+    );
+    expect(rows[0]!.n).toBe('0');
+  });
+
+  it('M4: a CHECK refuses an opening invoice that carries tax, even with the guard triggers switched off', async () => {
+    const w = makeWorld(db, IST_DAY);
+    const property = await readyProperty(w);
+    const a = addUnit(w, property);
+    const scope = { tenantId: w.tenant, propertyId: property, userId: w.admin.userId };
+    const ctx: PostingContext = {
+      tenantId: w.tenant,
+      propertyId: property,
+      timezone: 'Asia/Kolkata',
+      actor: w.admin,
+      meta: w.meta,
+      ids,
+      clock: { now: () => new Date(`${IST_DAY}+05:30`) },
+    };
+    const posted = await w.deps.uow.run(scope, (tx) =>
+      postInvoices(tx, ctx, [
+        {
+          party: { kind: 'unit' as const, id: a },
+          lines: [{ description: 'Opening', hsnSac: null, taxRateBp: 0n, amountMinor: 100n }],
+          billTo: null,
+          source: 'opening',
+        },
+      ]),
+    );
+    const client = await db.superPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query('SET LOCAL session_replication_role = replica');
+      await expect(
+        client.query(`UPDATE receivables.invoice SET tax_minor = 1, total_minor = total_minor + 1 WHERE id = $1`, [
+          posted[0]!.invoice.id,
+        ]),
+      ).rejects.toMatchObject({ code: '23514', constraint: 'invoice_opening_untaxed' });
+    } finally {
+      await client.query('ROLLBACK');
+      client.release();
+    }
+  });
+});

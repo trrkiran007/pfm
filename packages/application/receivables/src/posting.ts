@@ -158,15 +158,19 @@ export async function enterPostingGate(
 /**
  * BIL-05 / BIL-08 / BIL-11 / BIL-12 / ADR-0015: posts the drafts as invoices in one transaction, locking in the order
  * above. An ad-hoc draft takes advance credit oldest first (BIL-12); an opening draft never does (OQ-74) and is numbered
- * on the opening series (`options.series`, OQ-02).
+ * on the opening series (the series kind is derived from the drafts' source, OQ-02).
  */
 export async function postInvoices(
   tx: ReceivablesTx,
   ctx: PostingContext,
   drafts: readonly PostingDraft[],
-  options: { readonly series?: SeriesKind } = {},
 ): Promise<PostedInvoice[]> {
-  const kind: SeriesKind = options.series ?? 'invoice';
+  // M4 / OQ-02: the series is derived from the source of the drafts, never passed in. A batch mixes neither (each kind has
+  // its own series and its own rules), so a mixed batch is refused before any lock is taken.
+  const opening = drafts.filter((d) => d.source === 'opening').length;
+  if (opening > 0 && opening < drafts.length)
+    abort(domainError('INVALID_STATE', 'A posting cannot mix opening and ad-hoc invoices in one batch'));
+  const kind: SeriesKind = opening > 0 ? 'opening' : 'invoice';
   // 1-2. The gate and the issuing entity on the issue date (ADR-0015, OQ-67, BR-RWA-01), shared with every writer.
   const { settings, entity, today } = await enterPostingGate(tx, ctx);
   const now = ctx.clock.now();
@@ -263,7 +267,9 @@ export async function postInvoices(
     );
     const dueDate = p.draft.dueDate ?? dueDateFor(today, settings.dueOffsetDays);
     const total = p.totals.totalMinor;
-    const settled = must(settlementOf(total, p.allocated));
+    // m1 / CLAUDE.md section 12: every state change of an invoice goes through the state machine.
+    const settlement = must(settlementOf(total, p.allocated));
+    const settled = settlement === 'posted' ? 'posted' : must(invoiceMachine.transition('posted', settlement));
     const invoice: InvoiceRow = {
       id: p.id,
       tenantId: ctx.tenantId,

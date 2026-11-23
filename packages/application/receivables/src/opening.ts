@@ -238,7 +238,7 @@ export class OpeningService {
           source: 'opening',
           dueDate: l.valid.date,
         }));
-        const posted = dues.length ? await postInvoices(tx, ctx, drafts, { series: 'opening' }) : [];
+        const posted = dues.length ? await postInvoices(tx, ctx, drafts) : [];
         dues.forEach((l, i) => {
           outcome.find((o) => o.row === l.checked.row)!.invoiceId = posted[i]!.invoice.id;
         });
