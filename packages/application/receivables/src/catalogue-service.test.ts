@@ -328,6 +328,46 @@ describe('BIL-03 assignments: one live assignment per target', () => {
     expect(!r.ok && r.error.details?.[0]).toMatchObject({ field: 'targetId' });
   });
 
+  it('BIL-03: a structure node the property holds is accepted; one it does not hold is NOT_FOUND', async () => {
+    const { fake, svc } = setup();
+    const plan = fake.seedFeePlan({});
+    fake.facts.structureNodes.push(TOWER);
+    const ok = await svc.createAssignment(
+      ACCOUNTANT,
+      PROPERTY,
+      { feePlanId: plan.id, targetType: 'structure_node', targetId: TOWER },
+      META,
+    );
+    expect(ok.ok).toBe(true);
+    const missing = await svc.createAssignment(
+      ACCOUNTANT,
+      PROPERTY,
+      { feePlanId: plan.id, targetType: 'structure_node', targetId: MISSING },
+      META,
+    );
+    expect(!missing.ok && missing.error.code).toBe('NOT_FOUND');
+  });
+
+  it('BIL-03: a unit type the property holds is accepted; one it does not hold is NOT_FOUND', async () => {
+    const { fake, svc } = setup();
+    const plan = fake.seedFeePlan({});
+    fake.facts.unitTypes.push(TYPE_A);
+    const ok = await svc.createAssignment(
+      ACCOUNTANT,
+      PROPERTY,
+      { feePlanId: plan.id, targetType: 'unit_type', targetId: TYPE_A },
+      META,
+    );
+    expect(ok.ok).toBe(true);
+    const missing = await svc.createAssignment(
+      ACCOUNTANT,
+      PROPERTY,
+      { feePlanId: plan.id, targetType: 'unit_type', targetId: TYPE_B },
+      META,
+    );
+    expect(!missing.ok && missing.error.code).toBe('NOT_FOUND');
+  });
+
   it('OQ-64: the property default for members must name the property itself', async () => {
     const { fake, svc } = setup();
     const plan = fake.seedFeePlan({});
