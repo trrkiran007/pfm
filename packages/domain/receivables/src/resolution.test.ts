@@ -10,11 +10,12 @@ const FLOOR = '0190f0a0-0000-7000-8000-000000000303';
 const MEMBER = '0190f0a0-0000-7000-8000-000000000401';
 
 let n = 0;
-const a = (
-  targetType: AssignmentRecord['targetType'],
-  targetId: string,
-  feePlanId: string,
-): AssignmentRecord => ({ id: `0190f0a0-0000-7000-8000-${String(900 + ++n).padStart(12, '0')}`, feePlanId, targetType, targetId });
+const a = (targetType: AssignmentRecord['targetType'], targetId: string, feePlanId: string): AssignmentRecord => ({
+  id: `0190f0a0-0000-7000-8000-${String(900 + ++n).padStart(12, '0')}`,
+  feePlanId,
+  targetType,
+  targetId,
+});
 
 const PLAN_INDIVIDUAL = '0190f0a0-0000-7000-8000-0000000009a1';
 const PLAN_NODE = '0190f0a0-0000-7000-8000-0000000009a2';

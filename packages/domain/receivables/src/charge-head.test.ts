@@ -76,9 +76,12 @@ describe('BIL-01 charge head values', () => {
     ['ü4100', false],
     ['x'.repeat(32), true],
     ['x'.repeat(33), false],
-  ])('BIL-01: ledger code %j is accepted: %s (ASCII letters, digits, dot, hyphen, underscore; 1 to 32)', (ledgerCode, accepted) => {
-    expect(chargeHeadValues({ ...base, ledgerCode }).ok).toBe(accepted);
-  });
+  ])(
+    'BIL-01: ledger code %j is accepted: %s (ASCII letters, digits, dot, hyphen, underscore; 1 to 32)',
+    (ledgerCode, accepted) => {
+      expect(chargeHeadValues({ ...base, ledgerCode }).ok).toBe(accepted);
+    },
+  );
 
   it.each([
     [0, false],

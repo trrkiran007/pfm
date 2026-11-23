@@ -80,7 +80,10 @@ describe('BIL-04 issue and due dates (billed in advance, invoice day 1 to 28, du
   it.each(table)(
     'BIL-04: %s, FY month %s, invoice day %s, due +%s: %s issues %s and falls due %s',
     (cycle, startMonth, invoiceDay, dueOffsetDays, on, issue, due) => {
-      const p = billingPeriodContaining(d(on), settings({ cycle, financialYearStartMonth: startMonth, invoiceDay, dueOffsetDays }));
+      const p = billingPeriodContaining(
+        d(on),
+        settings({ cycle, financialYearStartMonth: startMonth, invoiceDay, dueOffsetDays }),
+      );
       expect({ issue: p.issueDate, due: p.dueDate }).toEqual({ issue, due });
     },
   );

@@ -31,13 +31,25 @@ describe('BR-MNY-02 tax rates 0, 5, 12, 18 and 28 per cent on a line (half-up to
 
 describe('BR-MNY-02 total = sum of rounded lines, not the tax of the subtotal', () => {
   it('BR-MNY-02: two lines of 333 paise at 5% each round to 17 paise; the total tax is 34, not the pooled 33', () => {
-    const r = invoiceTotals([{ amountMinor: 333n, taxRateBp: 500n }, { amountMinor: 333n, taxRateBp: 500n }], false);
+    const r = invoiceTotals(
+      [
+        { amountMinor: 333n, taxRateBp: 500n },
+        { amountMinor: 333n, taxRateBp: 500n },
+      ],
+      false,
+    );
     expect(r.ok && r.value.taxMinor).toBe(34n);
     expect(r.ok && r.value.totalMinor).toBe(666n + 34n);
   });
 
   it('BR-MNY-02: a line at 0 per cent contributes its amount and no tax', () => {
-    const r = invoiceTotals([{ amountMinor: 50000n, taxRateBp: 0n }, { amountMinor: 1000n, taxRateBp: 1800n }], false);
+    const r = invoiceTotals(
+      [
+        { amountMinor: 50000n, taxRateBp: 0n },
+        { amountMinor: 1000n, taxRateBp: 1800n },
+      ],
+      false,
+    );
     expect(r.ok && r.value.taxMinor).toBe(180n);
     expect(r.ok && r.value.subtotalMinor).toBe(51000n);
   });
@@ -59,7 +71,13 @@ describe('BR-MNY-02 rupee round-off is its own untaxed line, positive or negativ
 
   it('BR-MNY-02: the round-off line is added after tax and carries no tax of its own', () => {
     // Subtotal 1049 paise; tax 49 x 18% = 8.82 -> 9 paise; payable 1058 paise rounds half-up to 1100 (+42).
-    const r = invoiceTotals([{ amountMinor: 1000n, taxRateBp: 0n }, { amountMinor: 49n, taxRateBp: 1800n }], true);
+    const r = invoiceTotals(
+      [
+        { amountMinor: 1000n, taxRateBp: 0n },
+        { amountMinor: 49n, taxRateBp: 1800n },
+      ],
+      true,
+    );
     expect(r.ok && r.value.taxMinor).toBe(9n);
     expect(r.ok && r.value.roundOffMinor).toBe(42n);
     expect(r.ok && r.value.totalMinor).toBe(1100n);
