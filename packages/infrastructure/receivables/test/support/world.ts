@@ -54,7 +54,19 @@ export class StubParties implements BillingParties {
   async units(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]> {
     return this.unitRows
       .filter((u) => u.tenantId === tenantId && u.propertyId === propertyId && unitIds.includes(u.id))
-      .map(({ id, status, isParkingSpace }) => ({ id, status, isParkingSpace: isParkingSpace ?? false }));
+      .map(({ id, status, isParkingSpace }) => ({
+        id,
+        status,
+        isParkingSpace: isParkingSpace ?? false,
+        unitTypeId: '0195f3a0-0000-7000-8000-0000000000e1',
+        areaX100: null,
+        areaUom: null,
+        ancestry: [],
+      }));
+  }
+  /** I4 slice 4: the template's charge heads (none in the synthetic world). */
+  async templateChargeHeads(): Promise<never[]> {
+    return [];
   }
   async primaryOccupants(tenantId: string, propertyId: string, unitIds: readonly string[]) {
     return this.occupants
