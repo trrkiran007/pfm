@@ -360,3 +360,37 @@ describe('N2 / API-08: the invoice list honours its filters, its sort and includ
     }
   });
 });
+
+describe('m11 (CLAUDE.md section 10, ADR-0014): free text is kept out of audit rows and stored replays in clear', () => {
+  it('m11: a cancellation reason is in no audit row and no stored idempotent response in clear; its replay still returns it', async () => {
+    const P = await makeProperty(h, admin, 'Fix Free Text', { unitCodes: ['F-001'] });
+    const posted = await postInvoice(h, admin, P.id, unitBody(P.units['F-001']!));
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    const reason = 'Synthetic free-text reason 7731 for the withdrawal';
+    const key = `m11-${h.ids.next()}`;
+    const first = await cancelInvoice(h, admin, P.id, posted.body.id, { reason, version: 1 }, key);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.cancelReason).toBe(reason);
+
+    const audit = await sql<{ before: unknown; after: unknown }>(
+      h,
+      `SELECT before, after FROM audit.audit_log WHERE entity_type = 'invoice' AND entity_id = $1 AND action = 'receivables.invoice.cancelled'`,
+      [posted.body.id],
+    );
+    expect(audit).toHaveLength(1);
+    expect(JSON.stringify(audit[0]), 'the reason is not in the audit row in clear').not.toContain('7731');
+
+    const stored = await sql<{ response: unknown }>(
+      h,
+      `SELECT response FROM receivables.idempotency_key WHERE tenant_id = $1 AND key = $2`,
+      [w.alpha.tenantId, key],
+    );
+    expect(stored).toHaveLength(1);
+    expect(JSON.stringify(stored[0]!.response), 'the stored response carries no reason in clear').not.toContain('7731');
+
+    const replay = await cancelInvoice(h, admin, P.id, posted.body.id, { reason, version: 1 }, key);
+    expect(replay.status).toBe(200);
+    expect(replay.body.cancelReason, 'a replay returns the first result, reason included').toBe(reason);
+    expect(replay.body.version).toBe(first.body.version);
+  });
+});
