@@ -396,14 +396,15 @@ export class PgInvoiceRepository implements InvoiceRepository {
     const key = keyOfCursor(request.cursor, column);
     const op = desc ? '<' : '>';
     const dir = desc ? 'DESC' : 'ASC';
+    // The keyset compares the row with the cursor's own key: the id sort compares $5 (the id), a date sort (date, id).
     const lhs = column === 'id' ? 'id' : `(${column}, id)`;
-    const rhs = column === 'id' ? '$6::uuid' : '($5::date, $6::uuid)';
+    const rhs = column === 'id' ? '$5::uuid' : '($5::date, $6::uuid)';
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
         WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL
           AND ($3::uuid IS NULL OR account_id = $3::uuid)
           AND ($4::text IS NULL OR status = $4::text)
-          AND ($5::date IS NULL OR $6::uuid IS NULL OR ${lhs} ${op} ${rhs})
+          AND ($6::uuid IS NULL OR ${lhs} ${op} ${rhs})
           AND ($7::text IS NULL OR number = $7::text)
           AND ($9::boolean IS NULL OR ((status IN ('posted', 'partially_paid') AND due_date < $10::date)) = $9::boolean)
           AND ($11::text IS NULL OR source = $11::text)
@@ -418,7 +419,7 @@ export class PgInvoiceRepository implements InvoiceRepository {
         this.propertyId,
         filter.accountId ?? null,
         filter.status ?? null,
-        key.value,
+        column === 'id' ? key.id : key.value,
         key.id,
         filter.number ?? null,
         request.limit + 1,
