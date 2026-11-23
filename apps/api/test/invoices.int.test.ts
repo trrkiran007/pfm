@@ -174,7 +174,7 @@ describe('BIL-08 POST invoices: permissions and isolation', () => {
     }
   });
 
-  it('BR-ACC-01: another tenant gets 404 for this property, and the attempt is audited', async () => {
+  it('BR-ACC-01 @isolation: another tenant gets 404 for this property, and the attempt is audited', async () => {
     const before = await h.db.superPool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM audit.audit_log WHERE entity_type = 'invoice' AND tenant_id = $1`,
       [b.tenantId],
@@ -189,7 +189,7 @@ describe('BIL-08 POST invoices: permissions and isolation', () => {
     expect(after.rows[0]!.n).toBeGreaterThan(before.rows[0]!.n);
   });
 
-  it('BR-ACC-01: a user scoped to another property of the same tenant gets 404', async () => {
+  it('BR-ACC-01 @isolation: a user scoped to another property of the same tenant gets 404', async () => {
     const r = await postInvoice(property, fresh.pm2, invoiceBody());
     expect(r.status).toBe(404);
   });

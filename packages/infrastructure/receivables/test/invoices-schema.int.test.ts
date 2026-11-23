@@ -386,7 +386,7 @@ describe('BR-BIL-01 / OQ-03 / OQ-72 recurring invoices: one per account, plan an
 });
 
 describe('NFR-08 / ADR-0004 tenant and property isolation of invoices', () => {
-  it('NFR-08: a runtime session sees only its own tenant invoices (RLS, fail closed without a tenant)', async () => {
+  it('NFR-08 @isolation: a runtime session sees only its own tenant invoices (RLS, fail closed without a tenant)', async () => {
     const mine = await seedBase();
     const other = await seedBase();
     await insertInvoice(mine);
@@ -403,7 +403,7 @@ describe('NFR-08 / ADR-0004 tenant and property isolation of invoices', () => {
     expect(none.rows).toEqual([]);
   });
 
-  it('NFR-08: an invoice line of another property is not visible under this property (RLS on lines)', async () => {
+  it('NFR-08 @isolation: an invoice line of another property is not visible under this property (RLS on lines)', async () => {
     const mine = await seedBase();
     const sibling = { ...mine, property: ids.next() };
     const id = await insertInvoice(mine);
@@ -419,7 +419,6 @@ describe('NFR-08 / ADR-0004 tenant and property isolation of invoices', () => {
     );
     expect(seen.rows).toEqual([]);
   });
-
 });
 
 describe('ADR-0015 / ps_readonly and ps_system have no access to invoices', () => {
