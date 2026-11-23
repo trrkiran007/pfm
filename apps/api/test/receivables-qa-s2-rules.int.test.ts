@@ -222,13 +222,20 @@ describe('BR-MNY-01 / BR-MNY-02 money is integer paise; tax is per line, half-up
     expect(full.balance).toBe('9007199254740991');
     const fullAcc = await h.get(`/properties/${solo.id}/accounts/${full.id}`, admin);
     expect(fullAcc.status).toBe(200);
-    expect(String(fullAcc.body.balanceMinor), 'API balanceMinor must equal the stored paise (BR-MNY-01)').toBe(full.balance);
+    expect(String(fullAcc.body.balanceMinor), 'API balanceMinor must equal the stored paise (BR-MNY-01)').toBe(
+      full.balance,
+    );
     // One paisa more would take the balance to 2^53: refused with 422, nothing written, no number taken.
     const invoicesBefore = await one<{ n: string }>(
       `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`,
       [solo.id],
     );
-    const beyond = await postInvoice(h, admin, solo.id, unitBody(solo.units['B-001']!, [{ ...LINE, amountMinor: 1, taxRateBp: 0 }]));
+    const beyond = await postInvoice(
+      h,
+      admin,
+      solo.id,
+      unitBody(solo.units['B-001']!, [{ ...LINE, amountMinor: 1, taxRateBp: 0 }]),
+    );
     expect(beyond.status, JSON.stringify(beyond.body).slice(0, 300)).toBe(422);
     expect(beyond.body.error.code).toBe('AMOUNT_OUT_OF_RANGE');
     const after = await accountOf();

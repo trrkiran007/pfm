@@ -592,7 +592,8 @@ export class SubjectBillToSeal implements BillToSeal {
     const keys = new Map<string, Awaited<ReturnType<typeof readDataKey>>>();
     const out = new Map<string, string | null>();
     for (const item of items) {
-      if (!keys.has(item.memberId)) keys.set(item.memberId, await readDataKey(this.client, this.kek, this.tenantId, item.memberId));
+      if (!keys.has(item.memberId))
+        keys.set(item.memberId, await readDataKey(this.client, this.kek, this.tenantId, item.memberId));
       const dek = keys.get(item.memberId);
       out.set(
         item.labelId,

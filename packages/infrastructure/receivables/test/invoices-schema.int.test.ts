@@ -490,7 +490,9 @@ describe('M3 / M4 / m8 the database names its own guards (exact trigger or const
         [ids.next(), b.tenant, b.property, id],
       ),
     );
-    expect(msg, 'a posted invoice takes no line (invoice_line_parent_draft)').toMatch(/lines are fixed with their invoice/);
+    expect(msg, 'a posted invoice takes no line (invoice_line_parent_draft)').toMatch(
+      /lines are fixed with their invoice/,
+    );
   });
 
   it('M3 invoice_line_parent_draft: a line is refused on a cancelled invoice as well (trigger message)', async () => {

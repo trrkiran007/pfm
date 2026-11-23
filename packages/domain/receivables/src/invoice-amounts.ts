@@ -26,9 +26,11 @@ const BASIS_POINTS_MAX = 10_000n;
 export const MAX_MONEY_PAISE = 9_007_199_254_740_991n;
 
 const outOfRange = (field: string): DomainError =>
-  domainError(ReceivablesErrorCodes.AMOUNT_OUT_OF_RANGE, 'The amount is beyond the largest accepted value (BR-MNY-01)', [
-    { field, message: 'must not exceed 2^53-1 paise' },
-  ]);
+  domainError(
+    ReceivablesErrorCodes.AMOUNT_OUT_OF_RANGE,
+    'The amount is beyond the largest accepted value (BR-MNY-01)',
+    [{ field, message: 'must not exceed 2^53-1 paise' }],
+  );
 
 const invalid = (field: string, message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);

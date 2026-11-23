@@ -962,7 +962,10 @@ describe('M1 / ADR-0015 addendum B: every bill-to is sealed before the first num
       ).toEqual(['ok', 'ok']);
       const posted = await invoicesOf(property);
       expect(posted, `round ${round}`).toHaveLength(4);
-      expect(posted.map((r) => r.sequence_no).sort((x, y) => (x ?? 0) - (y ?? 0)), `round ${round}`).toEqual([1, 2, 3, 4]);
+      expect(
+        posted.map((r) => r.sequence_no).sort((x, y) => (x ?? 0) - (y ?? 0)),
+        `round ${round}`,
+      ).toEqual([1, 2, 3, 4]);
     }
   }, 120_000);
 });
@@ -1007,9 +1010,7 @@ describe('m5 / BIL-09: a database refusal of a fixed invoice is a 409 envelope, 
     const property = await readyProperty(w);
     const scope = { tenantId: w.tenant, propertyId: property, userId: w.admin.userId };
     await expect(
-      w.deps.uow.run(scope, (tx) =>
-        tx.accounts.advance(ids.next(), { balance: 1n, advance: 0n, ledgerSeq: 1 }),
-      ),
+      w.deps.uow.run(scope, (tx) => tx.accounts.advance(ids.next(), { balance: 1n, advance: 0n, ledgerSeq: 1 })),
     ).rejects.toThrow(/account/);
   });
 });

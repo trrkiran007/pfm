@@ -97,7 +97,12 @@ function mapSqlError(e: unknown): never {
   }
   // m5 / BIL-09: the database refuses a change to a fixed invoice (its guard or its paid check): a 409, never a 500.
   if (code === '23514' && (constraint === 'invoice_cancelled_unpaid' || FIXED_INVOICE.test(top.message ?? '')))
-    abort(appError(AppErrorCodes.INVALID_STATE, 'The invoice is fixed: a posted or cancelled invoice cannot change (BIL-09)'));
+    abort(
+      appError(
+        AppErrorCodes.INVALID_STATE,
+        'The invoice is fixed: a posted or cancelled invoice cannot change (BIL-09)',
+      ),
+    );
   // m5 / OQ-72: an exclusion of a period (a recurring overlap) is a conflict for the caller, not a server error.
   if (code === '23P01')
     abort(appError(AppErrorCodes.CONFLICT, 'The period overlaps another period of this account (OQ-72)'));

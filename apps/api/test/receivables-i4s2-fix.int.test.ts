@@ -31,9 +31,11 @@ afterAll(async () => {
 });
 
 const counts = async (propertyId: string) => {
-  const inv = await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [
-    propertyId,
-  ]);
+  const inv = await sql<{ n: string }>(
+    h,
+    `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`,
+    [propertyId],
+  );
   const led = await sql<{ n: string }>(
     h,
     `SELECT count(*)::text AS n FROM receivables.ledger_entry WHERE property_id = $1`,
@@ -93,7 +95,10 @@ describe('BR-BIL-04 (R2): a blocked unit is never invoiced', () => {
     blocked = P.units['K-001']!;
     const current = await h.get(`/properties/${P.id}/units/${blocked}`, admin);
     expect(current.status, JSON.stringify(current.body)).toBe(200);
-    const set = await h.patch(`/properties/${P.id}/units/${blocked}`, admin, { status: 'blocked', version: current.body.version });
+    const set = await h.patch(`/properties/${P.id}/units/${blocked}`, admin, {
+      status: 'blocked',
+      version: current.body.version,
+    });
     expect(set.status, JSON.stringify(set.body)).toBe(200);
   });
 
@@ -132,7 +137,10 @@ describe('R4 (CLAUDE.md section 9): the outbox rows of a real posting and cancel
       `SELECT type, payload FROM receivables.outbox_event WHERE property_id = $1 AND aggregate_id = $2 ORDER BY occurred_at, type`,
       [P.id, posted.body.id],
     );
-    expect(rows.map((r) => r.type).sort()).toEqual(['receivables.invoice.cancelled.v1', 'receivables.invoice.posted.v1']);
+    expect(rows.map((r) => r.type).sort()).toEqual([
+      'receivables.invoice.cancelled.v1',
+      'receivables.invoice.posted.v1',
+    ]);
     for (const r of rows) {
       const schema = RECEIVABLES_EVENT_SCHEMAS[r.type as keyof typeof RECEIVABLES_EVENT_SCHEMAS];
       expect(schema.safeParse(r.payload).success, r.type).toBe(true);
@@ -160,7 +168,9 @@ describe('BR-ACC-01 (M6): every refused read or cancel writes exactly one access
     const r = await h.get(`/properties/${P.id}/invoices/${inv.id}`, w.beta.admin.accessToken);
     expect(r.status).toBe(404);
     expect(await denialsFor(actor)).toBe(before + 1);
-    const row = (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.id]))[0];
+    const row = (
+      await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.id])
+    )[0];
     expect(row, 'the denial names the invoice').toBeDefined();
     expect(row!.entity_type).toBe('invoice');
     expect(row!.actor_user_id).toBe(actor);
@@ -172,7 +182,9 @@ describe('BR-ACC-01 (M6): every refused read or cancel writes exactly one access
     const r = await cancelInvoice(h, w.beta.admin.accessToken, P.id, inv.id, { reason: 'Not yours', version: 1 });
     expect(r.status).toBe(404);
     expect(await denialsFor(actor)).toBe(before + 1);
-    const row = (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.id]))[0];
+    const row = (
+      await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.id])
+    )[0];
     expect(row!.entity_type).toBe('invoice');
     const state = await sql<{ status: string; cancel_reason: string | null }>(
       h,
@@ -188,7 +200,9 @@ describe('BR-ACC-01 (M6): every refused read or cancel writes exactly one access
     const r = await h.get(`/properties/${P.id}/accounts/${inv.accountId}`, w.beta.admin.accessToken);
     expect(r.status).toBe(404);
     expect(await denialsFor(actor)).toBe(before + 1);
-    const row = (await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.accountId]))[0];
+    const row = (
+      await auditRows(h, `action = 'access.denied' AND actor_user_id = $1 AND entity_id = $2`, [actor, inv.accountId])
+    )[0];
     expect(row, 'the denial names the account').toBeDefined();
     expect(row!.entity_type).toBe('billable_account');
   });
@@ -276,7 +290,9 @@ describe('N2 / API-08: the invoice list honours its filters, its sort and includ
     const asc = all.body.items.map((x: { issueDate: string; id: string }) => [x.issueDate, x.id]);
     expect(asc).toEqual([...asc].sort((x, y) => (x[0] + x[1] < y[0] + y[1] ? -1 : 1)));
     const desc = await h.get(`/properties/${P.id}/invoices?sort=-issueDate`, admin);
-    expect(desc.body.items.map((x: { id: string }) => x.id)).toEqual(all.body.items.map((x: { id: string }) => x.id).reverse());
+    expect(desc.body.items.map((x: { id: string }) => x.id)).toEqual(
+      all.body.items.map((x: { id: string }) => x.id).reverse(),
+    );
     const seen: string[] = [];
     let cursor: string | null | undefined;
     for (let i = 0; i < 10; i++) {
@@ -352,7 +368,10 @@ describe('N2 / API-08: the invoice list honours its filters, its sort and includ
       expect(overdue.body.items.length).toBe(4);
       const one = await h.get(`/properties/${P.id}/invoices/${late.body.id}`, later);
       expect(one.body.isOverdue).toBe(true);
-      const cancelled = await cancelInvoice(h, later, P.id, late.body.id, { reason: 'Overdue but withdrawn', version: 1 });
+      const cancelled = await cancelInvoice(h, later, P.id, late.body.id, {
+        reason: 'Overdue but withdrawn',
+        version: 1,
+      });
       expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
       const after = await h.get(`/properties/${P.id}/invoices?isOverdue=true`, later);
       expect(after.body.items.length).toBe(3);
