@@ -51,11 +51,13 @@ function recordingPool<T extends object>(pool: T): T {
 /** The world of one test: its own tenant and clock, with the recording pool under the production unit of work. */
 function recordingWorld(): TestWorld {
   const w = makeWorld(db, '2026-11-23T10:00:00');
-  w.deps.uow = new PgReceivablesUnitOfWork({
-    pool: recordingPool(db.appPool),
-    kek: AUDIT_KEY,
-    ids: w.deps.ids,
-    clock: w.deps.clock,
+  Object.assign(w.deps, {
+    uow: new PgReceivablesUnitOfWork({
+      pool: recordingPool(db.appPool),
+      kek: AUDIT_KEY,
+      ids: w.deps.ids,
+      clock: w.deps.clock,
+    }),
   });
   return w;
 }

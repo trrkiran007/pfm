@@ -55,13 +55,9 @@ export const OpeningImportItemParams = ReceivablesParams.extend({ importId: Uuid
  * as the sibling invoice reads ignore unknown values (the read is not refused for a name it does not offer).
  */
 export const OpeningImportReadQuery = ReadParamsSchema.extend({
-  include: z
-    .string()
-    .max(200)
-    .optional()
-    .openapi({
-      description: 'API-08: `rows` embeds the row results; they are left out by default. Other values are ignored.',
-    }),
+  include: z.string().max(200).optional().openapi({
+    description: 'API-08: `rows` embeds the row results; they are left out by default. Other values are ignored.',
+  }),
 });
 
 /** BIL-11: `dryRun=true` validates and writes nothing but the import record; a commit needs an Idempotency-Key. */
