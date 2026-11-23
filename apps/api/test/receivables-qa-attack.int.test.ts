@@ -1422,6 +1422,34 @@ describe('API contract: every status and code an answer carries is documented fo
       () => oversized('patch', `${P}/number-series/${f.invoiceSeries}`),
       'too large',
     ]);
+    // D1: an archived property answers each write 422 PROPERTY_ARCHIVED, before the entity or series is looked up.
+    const archived = await prop('Archived');
+    expect((await h.post(`/properties/${archived}/archive`, admin(), { version: 1 })).status).toBe(200);
+    const AP = `/properties/${archived}`;
+    cases.push([
+      'PATCH',
+      '/collecting-entities/{entityId}',
+      () => h.patch(`${AP}/collecting-entities/${missing}`, admin(), { version: 1, legalName: 'X' }),
+      'archived',
+    ]);
+    cases.push([
+      'POST',
+      '/collecting-entities/{entityId}/cancel-change',
+      () => h.post(`${AP}/collecting-entities/${missing}/cancel-change`, admin(), { version: 1 }),
+      'archived',
+    ]);
+    cases.push([
+      'PATCH',
+      '/billing-settings',
+      () => h.patch(`${AP}/billing-settings`, admin(), { version: 1, invoiceDay: 2 }),
+      'archived',
+    ]);
+    cases.push([
+      'PATCH',
+      '/number-series/{seriesId}',
+      () => h.patch(`${AP}/number-series/${missing}`, admin(), { version: 1, nextNumber: 9 }),
+      'archived',
+    ]);
     const observed: string[] = [];
     for (const [method, template, call, label] of cases) {
       const res = await call();
