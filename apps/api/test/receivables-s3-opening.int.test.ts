@@ -126,6 +126,12 @@ describe('BIL-11 opening balances: dry run and commit (OQ-74)', () => {
   });
 
   it('OQ-74: a second import touching an account with an active opening set is refused for that row', async () => {
+    // L3 (I4 S3 fix2): self-contained. This test makes the active set it refuses in its own property (setup only).
+    const P = await makeOpeningProperty(h, token, 'Opening Set Refused', [{ code: 'A-2', status: 'occupied' }]);
+    const set = await importCsv(h, token, P.id, openingCsv([['due', P.units['A-2']!, '', '40000', '2026-01-15']]), {
+      idem: newKey(h),
+    });
+    expect(set.status, JSON.stringify(set.body)).toBe(201);
     const res = await importCsv(h, token, P.id, openingCsv([['due', P.units['A-2']!, '', '5000', '2026-01-20']]), {
       idem: newKey(h),
     });
@@ -138,6 +144,11 @@ describe('BIL-11 opening balances: dry run and commit (OQ-74)', () => {
   });
 
   it('OQ-74: an opening due on a blocked unit is accepted; on a parking space it is refused (BR-PRK-08)', async () => {
+    // L3 (I4 S3 fix2): self-contained. The blocked unit and the parking space are made in this test's own property.
+    const P = await makeOpeningProperty(h, token, 'Opening Blocked And Parking', [
+      { code: 'A-3', status: 'blocked' },
+      { code: 'PK-1', status: 'vacant', parking: true },
+    ]);
     const res = await importCsv(
       h,
       token,
@@ -157,6 +168,22 @@ describe('BIL-11 opening balances: dry run and commit (OQ-74)', () => {
   });
 
   it('BIL-11: opening invoices number on the opening series, gapless, separate from the invoice series, and keep the original due date', async () => {
+    // L3 (I4 S3 fix2): self-contained. The dues it numbers are imported in this test's own property.
+    const P = await makeOpeningProperty(h, token, 'Opening Numbering', [
+      { code: 'A-1', status: 'vacant' },
+      { code: 'A-3', status: 'blocked' },
+    ]);
+    const made = await importCsv(
+      h,
+      token,
+      P.id,
+      openingCsv([
+        ['due', P.units['A-3']!, '', '12000', '2026-01-15'],
+        ['due', P.units['A-1']!, '', '5000', '2026-02-01'],
+      ]),
+      { idem: newKey(h) },
+    );
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
     const rows = await openingInvoices(P.id);
     expect(rows.map((r) => r.sequence_no)).toEqual(rows.map((_, i) => i + 1));
     for (const r of rows) {
