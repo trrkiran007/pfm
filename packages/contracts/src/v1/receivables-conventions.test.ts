@@ -24,7 +24,7 @@ const documentedParams = (r: RouteDef): string[] => {
 
 describe('API-08 every receivables read accepts fields and include', () => {
   it('API-08: the slice has read operations to check', () => {
-    expect(RECEIVABLES_READS.length).toBe(4);
+    expect(RECEIVABLES_READS.length).toBe(9);
   });
   it.each(RECEIVABLES_READS.map((r) => [r.operationId, r] as const))(
     'API-08: %s accepts fields and include, in the schema and in the OpenAPI document',
@@ -38,7 +38,13 @@ describe('API-08 every receivables read accepts fields and include', () => {
 describe('CLAUDE.md section 8 lists use cursor pagination in connection style', () => {
   const lists = RECEIVABLES_READS.filter(isList);
   it('section 8: the slice has two list operations (collecting entities, number series)', () => {
-    expect(lists.map((r) => r.operationId).sort()).toEqual(['listCollectingEntities', 'listNumberSeries']);
+    expect(lists.map((r) => r.operationId).sort()).toEqual([
+      'listChargeHeads',
+      'listCollectingEntities',
+      'listFeePlanAssignments',
+      'listFeePlans',
+      'listNumberSeries',
+    ]);
   });
   it.each(lists.map((r) => [r.operationId, r] as const))(
     'section 8: %s takes limit and cursor and answers items with pageInfo',

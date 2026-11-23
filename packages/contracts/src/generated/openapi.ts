@@ -2667,6 +2667,146 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/charge-heads': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the charge heads of a property in id order (keyset page)
+     * @description Requirements: BIL-01, API-08
+     */
+    get: operations['listChargeHeads'];
+    put?: never;
+    /**
+     * Create a charge head (name, tax rate in basis points, HSN/SAC, ledger code, allocation priority)
+     * @description Requirements: BIL-01
+     */
+    post: operations['createChargeHead'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/charge-heads/{chargeHeadId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read one charge head
+     * @description Requirements: BIL-01, API-08
+     */
+    get: operations['getChargeHead'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Edit a charge head (version-checked)
+     * @description Requirements: BIL-01
+     */
+    patch: operations['updateChargeHead'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/fee-plans': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the fee plans of a property (keyset page, optional cycle filter)
+     * @description Requirements: BIL-02, OQ-63, API-08
+     */
+    get: operations['listFeePlans'];
+    put?: never;
+    /**
+     * Create a fee plan with its lines
+     * @description Requirements: BIL-02
+     */
+    post: operations['createFeePlan'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/fee-plans/{feePlanId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read one fee plan with its lines
+     * @description Requirements: BIL-02, OQ-63, API-08
+     */
+    get: operations['getFeePlan'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    /**
+     * Edit a fee plan; lines given replace the live lines (version-checked)
+     * @description Requirements: BIL-02
+     */
+    patch: operations['updateFeePlan'];
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/fee-plan-assignments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the live fee plan assignments of a property (keyset page)
+     * @description Requirements: BIL-03, API-08
+     */
+    get: operations['listFeePlanAssignments'];
+    put?: never;
+    /**
+     * Assign a fee plan to a unit, structure node, unit type, member or the property default for members
+     * @description Requirements: BIL-03, OQ-64, OQ-65
+     */
+    post: operations['createFeePlanAssignment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/fee-plan-assignments/{assignmentId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /**
+     * Remove a fee plan assignment (soft delete, audited)
+     * @description Requirements: BIL-03
+     */
+    delete: operations['deleteFeePlanAssignment'];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5267,6 +5407,199 @@ export interface components {
     BillableAccountList: {
       items: components['schemas']['BillableAccount'][];
       pageInfo: components['schemas']['PageInfo'];
+    };
+    ChargeHeadView: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      name: string;
+      taxRateBp: number;
+      hsnSac: string | null;
+      ledgerCode: string | null;
+      allocationPriority: number;
+      version: number;
+    };
+    ChargeHeadList: {
+      items: components['schemas']['ChargeHeadView'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    CreateChargeHeadBody: {
+      name: string;
+      /** @description Tax rate in basis points (1800 is 18 per cent). Zero is allowed (OQ-70). */
+      taxRateBp: number;
+      /** @description 4 to 8 letters or digits (ASCII). */
+      hsnSac?: string | null;
+      ledgerCode?: string | null;
+      /** @description Unique among the live heads of the property; lower is allocated first. */
+      allocationPriority: number;
+    };
+    /** @description Name at least one field; a PATCH naming none is 400. */
+    PatchChargeHeadBody: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      name?: string;
+      taxRateBp?: number;
+      hsnSac?: string | null;
+      ledgerCode?: string | null;
+      allocationPriority?: number;
+    };
+    FeePlanLineView: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      sortOrder: number;
+      /** @enum {string} */
+      kind: 'fixed' | 'per_area' | 'per_unit_type';
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      chargeHeadId: string;
+      amountMinor: number | null;
+      ratePerUnitMinor: number | null;
+      /** @enum {string|null} */
+      rateUom: 'sqft' | 'sqm' | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitTypeId: string | null;
+    };
+    FeePlanView: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      name: string;
+      /**
+       * @description OQ-63: the property cycle is authoritative; a plan on another cycle is stored and reports it.
+       * @enum {string}
+       */
+      cycle: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
+      version: number;
+      /** @description OQ-63: false when the plan cycle is not the property cycle. */
+      cycleMatchesProperty: boolean;
+      /** @description Always present on a read; on a list only with include=lines. */
+      lines?: components['schemas']['FeePlanLineView'][];
+    };
+    FeePlanList: {
+      items: components['schemas']['FeePlanView'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    FeePlanLineBody:
+      | {
+          /** @enum {string} */
+          kind: 'fixed';
+          /**
+           * Format: uuid
+           * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+           */
+          chargeHeadId: string;
+          /**
+           * @description Integer paise, at most 2^53-1 (BR-MNY-01). Never a decimal.
+           * @example 50000
+           */
+          amountMinor: number;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'per_area';
+          /**
+           * Format: uuid
+           * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+           */
+          chargeHeadId: string;
+          /**
+           * @description Paise per area unit of rateUom.
+           * @example 50000
+           */
+          ratePerUnitMinor: number;
+          /** @enum {string} */
+          rateUom: 'sqft' | 'sqm';
+        }
+      | {
+          /** @enum {string} */
+          kind: 'per_unit_type';
+          /**
+           * Format: uuid
+           * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+           */
+          chargeHeadId: string;
+          /**
+           * Format: uuid
+           * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+           */
+          unitTypeId: string;
+          /**
+           * @description Integer paise, at most 2^53-1 (BR-MNY-01). Never a decimal.
+           * @example 50000
+           */
+          amountMinor: number;
+        };
+    CreateFeePlanBody: {
+      name: string;
+      /**
+       * @description OQ-63: the property cycle is authoritative; a plan on another cycle is stored and reports it.
+       * @enum {string}
+       */
+      cycle: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
+      lines: components['schemas']['FeePlanLineBody'][];
+    };
+    /** @description Name at least one field; a PATCH naming none is 400. */
+    PatchFeePlanBody: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      name?: string;
+      /**
+       * @description OQ-63: the property cycle is authoritative; a plan on another cycle is stored and reports it.
+       * @enum {string}
+       */
+      cycle?: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
+      /** @description Replaces every live line; the replaced lines stay on record. */
+      lines?: components['schemas']['FeePlanLineBody'][];
+    };
+    FeePlanAssignmentView: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      feePlanId: string;
+      /** @enum {string} */
+      targetType: 'unit' | 'structure_node' | 'unit_type' | 'member' | 'property_members';
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      targetId: string;
+      version: number;
+    };
+    FeePlanAssignmentList: {
+      items: components['schemas']['FeePlanAssignmentView'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    CreateFeePlanAssignmentBody: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      feePlanId: string;
+      /** @enum {string} */
+      targetType: 'unit' | 'structure_node' | 'unit_type' | 'member' | 'property_members';
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      targetId: string;
     };
   };
   responses: never;
@@ -20800,6 +21133,1637 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listChargeHeads: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the charge heads of a property in id order (keyset page) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *           "name": "Maintenance",
+           *           "taxRateBp": 1800,
+           *           "hsnSac": "997212",
+           *           "ledgerCode": "GL-4100",
+           *           "allocationPriority": 1,
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ChargeHeadList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createChargeHead: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "name": "Maintenance",
+         *       "taxRateBp": 1800,
+         *       "hsnSac": "997212",
+         *       "ledgerCode": "GL-4100",
+         *       "allocationPriority": 1
+         *     }
+         */
+        'application/json': components['schemas']['CreateChargeHeadBody'];
+      };
+    };
+    responses: {
+      /** @description Create a charge head (name, tax rate in basis points, HSN/SAC, ledger code, allocation priority) */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *       "name": "Maintenance",
+           *       "taxRateBp": 1800,
+           *       "hsnSac": "997212",
+           *       "ledgerCode": "GL-4100",
+           *       "allocationPriority": 1,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['ChargeHeadView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getChargeHead: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        chargeHeadId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read one charge head */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *       "name": "Maintenance",
+           *       "taxRateBp": 1800,
+           *       "hsnSac": "997212",
+           *       "ledgerCode": "GL-4100",
+           *       "allocationPriority": 1,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['ChargeHeadView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateChargeHead: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        chargeHeadId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1,
+         *       "taxRateBp": 500
+         *     }
+         */
+        'application/json': components['schemas']['PatchChargeHeadBody'];
+      };
+    };
+    responses: {
+      /** @description Edit a charge head (version-checked) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *       "name": "Maintenance",
+           *       "taxRateBp": 500,
+           *       "hsnSac": "997212",
+           *       "ledgerCode": "GL-4100",
+           *       "allocationPriority": 1,
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['ChargeHeadView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listFeePlans: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        cycle?: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly';
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the fee plans of a property (keyset page, optional cycle filter) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
+           *           "name": "Standard",
+           *           "cycle": "monthly",
+           *           "version": 1,
+           *           "cycleMatchesProperty": true,
+           *           "lines": [
+           *             {
+           *               "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
+           *               "sortOrder": 1,
+           *               "kind": "fixed",
+           *               "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *               "amountMinor": 50000,
+           *               "ratePerUnitMinor": null,
+           *               "rateUom": null,
+           *               "unitTypeId": null
+           *             },
+           *             {
+           *               "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
+           *               "sortOrder": 2,
+           *               "kind": "per_area",
+           *               "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *               "amountMinor": null,
+           *               "ratePerUnitMinor": 350,
+           *               "rateUom": "sqft",
+           *               "unitTypeId": null
+           *             }
+           *           ]
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['FeePlanList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createFeePlan: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "name": "Standard",
+         *       "cycle": "monthly",
+         *       "lines": [
+         *         {
+         *           "kind": "fixed",
+         *           "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000002",
+         *           "amountMinor": 50000
+         *         },
+         *         {
+         *           "kind": "per_area",
+         *           "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000002",
+         *           "ratePerUnitMinor": 350,
+         *           "rateUom": "sqft"
+         *         }
+         *       ]
+         *     }
+         */
+        'application/json': components['schemas']['CreateFeePlanBody'];
+      };
+    };
+    responses: {
+      /** @description Create a fee plan with its lines */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
+           *       "name": "Standard",
+           *       "cycle": "monthly",
+           *       "version": 1,
+           *       "cycleMatchesProperty": true,
+           *       "lines": [
+           *         {
+           *           "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
+           *           "sortOrder": 1,
+           *           "kind": "fixed",
+           *           "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *           "amountMinor": 50000,
+           *           "ratePerUnitMinor": null,
+           *           "rateUom": null,
+           *           "unitTypeId": null
+           *         },
+           *         {
+           *           "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
+           *           "sortOrder": 2,
+           *           "kind": "per_area",
+           *           "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *           "amountMinor": null,
+           *           "ratePerUnitMinor": 350,
+           *           "rateUom": "sqft",
+           *           "unitTypeId": null
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['FeePlanView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getFeePlan: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        feePlanId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read one fee plan with its lines */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
+           *       "name": "Standard",
+           *       "cycle": "monthly",
+           *       "version": 1,
+           *       "cycleMatchesProperty": true,
+           *       "lines": [
+           *         {
+           *           "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
+           *           "sortOrder": 1,
+           *           "kind": "fixed",
+           *           "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *           "amountMinor": 50000,
+           *           "ratePerUnitMinor": null,
+           *           "rateUom": null,
+           *           "unitTypeId": null
+           *         },
+           *         {
+           *           "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
+           *           "sortOrder": 2,
+           *           "kind": "per_area",
+           *           "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000002",
+           *           "amountMinor": null,
+           *           "ratePerUnitMinor": 350,
+           *           "rateUom": "sqft",
+           *           "unitTypeId": null
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['FeePlanView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  updateFeePlan: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        feePlanId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1,
+         *       "lines": [
+         *         {
+         *           "kind": "fixed",
+         *           "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000003",
+         *           "amountMinor": 60000
+         *         }
+         *       ]
+         *     }
+         */
+        'application/json': components['schemas']['PatchFeePlanBody'];
+      };
+    };
+    responses: {
+      /** @description Edit a fee plan; lines given replace the live lines (version-checked) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
+           *       "name": "Standard",
+           *       "cycle": "monthly",
+           *       "version": 2,
+           *       "cycleMatchesProperty": true,
+           *       "lines": [
+           *         {
+           *           "id": "0196f4f0-7777-7aaa-8bbb-00000000000a",
+           *           "sortOrder": 1,
+           *           "kind": "fixed",
+           *           "chargeHeadId": "0196f4a0-2222-7aaa-8bbb-000000000003",
+           *           "amountMinor": 60000,
+           *           "ratePerUnitMinor": null,
+           *           "rateUom": null,
+           *           "unitTypeId": null
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['FeePlanView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listFeePlanAssignments: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        targetType?: 'unit' | 'structure_node' | 'unit_type' | 'member' | 'property_members';
+        feePlanId?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the live fee plan assignments of a property (keyset page) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f4c0-4444-7aaa-8bbb-000000000005",
+           *           "feePlanId": "0196f4b0-3333-7aaa-8bbb-000000000004",
+           *           "targetType": "unit",
+           *           "targetId": "0196f4e0-6666-7aaa-8bbb-000000000007",
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['FeePlanAssignmentList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createFeePlanAssignment: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "feePlanId": "0196f4b0-3333-7aaa-8bbb-000000000004",
+         *       "targetType": "unit",
+         *       "targetId": "0196f4e0-6666-7aaa-8bbb-000000000007"
+         *     }
+         */
+        'application/json': components['schemas']['CreateFeePlanAssignmentBody'];
+      };
+    };
+    responses: {
+      /** @description Assign a fee plan to a unit, structure node, unit type, member or the property default for members */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4c0-4444-7aaa-8bbb-000000000005",
+           *       "feePlanId": "0196f4b0-3333-7aaa-8bbb-000000000004",
+           *       "targetType": "unit",
+           *       "targetId": "0196f4e0-6666-7aaa-8bbb-000000000007",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['FeePlanAssignmentView'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  deleteFeePlanAssignment: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        assignmentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Remove a fee plan assignment (soft delete, audited) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "ok": true
+           *     }
+           */
+          'application/json': components['schemas']['Ok'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
