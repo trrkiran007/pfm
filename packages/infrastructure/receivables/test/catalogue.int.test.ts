@@ -1,5 +1,5 @@
 import type { AssignmentRow, ChargeHeadRow, FeePlanLineRow, FeePlanRow } from '@propsquare/application-receivables';
-import { UuidV7Generator, withRequestTransaction } from '@propsquare/platform';
+import { type PoolClient, UuidV7Generator, withRequestTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDb, type TestDb } from './support/db';
 import { makeWorld } from './support/world';
@@ -28,7 +28,7 @@ const stateOf = async (p: Promise<unknown>): Promise<string | null> => {
   }
 };
 
-const asApp = <T>(tenantId: string, propertyId: string, fn: (c: import('pg').PoolClient) => Promise<T>) =>
+const asApp = <T>(tenantId: string, propertyId: string, fn: (c: PoolClient) => Promise<T>) =>
   withRequestTransaction(db.appPool, { tenantId, propertyId, userId: ids.next() }, async ({ client }) => fn(client));
 
 const UUID = () => ids.next() as string;

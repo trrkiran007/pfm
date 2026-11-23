@@ -12,7 +12,6 @@ const actor = (role: Grant['role'], propertyId: string | null = PROPERTY): Actor
   activePropertyId: PROPERTY,
   grants: [{ role, tenantId: TENANT, propertyId }],
 });
-const ADMIN = actor('TENANT_ADMIN', null);
 const PM = actor('PROPERTY_MANAGER');
 const ACCOUNTANT = actor('ACCOUNTANT');
 const AUDITOR = actor('AUDITOR');
