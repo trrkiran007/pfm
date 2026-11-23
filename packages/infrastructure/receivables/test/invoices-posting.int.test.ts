@@ -7,6 +7,7 @@ import {
 } from '@propsquare/application-receivables';
 import { UuidV7Generator } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { SubjectBillToSeal } from '../src/invoice-repositories';
 import { PgReceivablesUnitOfWork } from '../src/unit-of-work';
 import { AUDIT_KEY, makeWorld, value, type TestWorld } from './support/world';
 import { startDb, type TestDb } from './support/db';
@@ -1010,5 +1011,66 @@ describe('m5 / BIL-09: a database refusal of a fixed invoice is a 409 envelope, 
         tx.accounts.advance(ids.next(), { balance: 1n, advance: 0n, ledgerSeq: 1 }),
       ),
     ).rejects.toThrow(/account/);
+  });
+});
+
+describe('m2 / OQ-78: the list opens bill-to names in a batch, one subject-key read per member', () => {
+  it('m2: twelve invoices of one member are opened with one key read, and every name is right', async () => {
+    const w = makeWorld(db, IST_DAY);
+    const property = await readyProperty(w);
+    const units = Array.from({ length: 12 }, () => addUnit(w, property));
+    const memberId = ids.next();
+    const ctx: PostingContext = {
+      tenantId: w.tenant,
+      propertyId: property,
+      timezone: 'Asia/Kolkata',
+      actor: w.admin,
+      meta: w.meta,
+      ids,
+      clock: { now: () => new Date(`${IST_DAY}+05:30`) },
+    };
+    const scope = { tenantId: w.tenant, propertyId: property, userId: w.admin.userId };
+    await w.deps.uow.run(scope, (tx) =>
+      postInvoices(
+        tx,
+        ctx,
+        units.map((unitId) => ({
+          party: { kind: 'unit' as const, id: unitId },
+          lines: [{ description: 'Maintenance', hsnSac: null, taxRateBp: 0n, amountMinor: 100n }],
+          billTo: { memberId, name: 'Synthetic Batch Member' },
+        })),
+      ),
+    );
+    const rows = await invoicesOf(property);
+    expect(rows).toHaveLength(12);
+    const client = await db.superPool.connect();
+    let keyReads = 0;
+    const counted = new Proxy(client, {
+      get(target, prop) {
+        if (prop === 'query')
+          return (...args: unknown[]) => {
+            if (String(args[0]).includes('pii_subject_key')) keyReads += 1;
+            return (target.query as (...a: unknown[]) => unknown).apply(target, args);
+          };
+        return Reflect.get(target, prop) as unknown;
+      },
+    });
+    try {
+      const seal = new SubjectBillToSeal(counted, AUDIT_KEY, w.tenant);
+      const names = await seal.openMany(
+        rows
+          .filter((r) => r.bill_to_member_id && r.bill_to_sealed)
+          .map((r) => ({
+            memberId: r.bill_to_member_id!,
+            sealed: r.bill_to_sealed!.toString('base64'),
+            labelId: r.id,
+          })),
+      );
+      expect(names.size).toBe(12);
+      expect([...names.values()].every((n) => n === 'Synthetic Batch Member')).toBe(true);
+      expect(keyReads, 'one subject-key read for the member, not one per invoice').toBe(1);
+    } finally {
+      client.release();
+    }
   });
 });
