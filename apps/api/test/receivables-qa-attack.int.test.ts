@@ -5,7 +5,7 @@ import { withRequestTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { expectInvariants, fyYear, todayIst } from './support/receivables-invariants';
-import { buildWorld, createProperty, createStaff, type TenantWorld, type World } from './support/world';
+import { buildWorld, createProperty, createStaff, freshToken, type TenantWorld, type World } from './support/world';
 
 /**
  * Independent contract-tester suite (second pass), I4 slice 1 over HTTP against real PostgreSQL. It audits what the first
@@ -37,7 +37,8 @@ const bank = { accountHolderName: HOLDER, accountNumber: ACCOUNT, ifsc: IFSC, ba
 let serial = 0;
 const gstin = () => `05QAATK${String(++serial).padStart(4, '0')}T1Z5`;
 const key = () => `qa2-attack-key-${h.ids.next()}`;
-const admin = () => a.admin.accessToken;
+let tokenOverride: string | null = null;
+const admin = () => tokenOverride ?? a.admin.accessToken;
 const sql = async <T extends Record<string, unknown>>(text: string, params: unknown[] = []) =>
   (await h.db.superPool.query(text, params)).rows as T[];
 const prop = (tag = 'Attack') => createProperty(h, admin(), `${tag} ${h.ids.next().slice(-8)}`);
@@ -479,6 +480,56 @@ describe('OQ-67 / OQ-86 / OQ-83 change, cancel and change again, three times ove
       const live = (await listEntities(p)).filter((e) => e.status !== 'cancelled');
       expect(live, `round ${round}`).toHaveLength(1 + created);
       await expectInvariants(h, a.tenantId, [p], `cancel race ${round}`);
+    }
+  });
+});
+
+describe('OQ-86 the entity a change replaces is the one in force (replaces: an unknown id stood in for it, and 404 or 409 was accepted)', () => {
+  it('OQ-86: once the change is in force, naming the ended predecessor is 409 INVALID_STATE, a stale version of the new one is 409 VERSION_CONFLICT, and naming it with its version schedules the next change', async () => {
+    const p = await prop('InForce');
+    const first = await postEntity(admin(), p);
+    const second = await postEntity(
+      admin(),
+      p,
+      entityBody({ effectiveFrom: undefined, replacesEntityId: first.body.id, replacesVersion: first.body.version }),
+    );
+    expect(second.status, JSON.stringify(second.body)).toBe(201);
+    try {
+      h.clock.advanceMs(36 * 3_600_000);
+      tokenOverride = await freshToken(h, a.admin);
+      const list = await listEntities(p);
+      expect(list.map((e) => [e.id, e.status]).sort()).toEqual(
+        [
+          [first.body.id, 'ended'],
+          [second.body.id, 'in_force'],
+        ].sort(),
+      );
+      const ended = list.find((e) => e.id === first.body.id)!;
+      const current = list.find((e) => e.id === second.body.id)!;
+      const named = (id: string, version: number) =>
+        postEntity(
+          admin(),
+          p,
+          entityBody({ effectiveFrom: undefined, replacesEntityId: id, replacesVersion: version }),
+        );
+      expect(errorOf(await named(first.body.id, ended.version))).toBe('409 INVALID_STATE');
+      expect(errorOf(await named(second.body.id, current.version + 3))).toBe('409 VERSION_CONFLICT');
+      expect(await listEntities(p)).toHaveLength(2);
+      // The ended predecessor can neither be cancelled nor take a new year.
+      expect(
+        errorOf(
+          await h.post(`/properties/${p}/collecting-entities/${first.body.id}/cancel-change`, admin(), {
+            version: ended.version,
+          }),
+        ),
+      ).toBe('409 INVALID_STATE');
+      const third = await named(second.body.id, current.version);
+      expect(third.status, JSON.stringify(third.body)).toBe(201);
+      expect(third.body.status).toBe('scheduled');
+      await expectInvariants(h, a.tenantId, [p], 'in force');
+    } finally {
+      tokenOverride = null;
+      h.clock.reset();
     }
   });
 });
