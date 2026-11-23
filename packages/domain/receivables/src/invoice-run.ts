@@ -63,6 +63,10 @@ export const RUN_SKIP_CODES = ['ALREADY_INVOICED', 'VACANT_SKIPPED', 'UNIT_BLOCK
 export type RunSkipCode = (typeof RUN_SKIP_CODES)[number];
 export const RUN_WARNING_CODES = ['VACANT_UNIT', 'LINE_AMOUNT_ZERO'] as const;
 
+/** C9: the codes a run item may carry, the exceptions, the skips and the poster's own refusals (mirrored in migration 0034). */
+export const RUN_POSTER_CODES = ['TAX_REGISTRATION_REQUIRED', 'UNIT_NOT_FOUND'] as const;
+export const RUN_ITEM_CODES = [...RUN_EXCEPTION_CODES, ...RUN_SKIP_CODES, ...RUN_POSTER_CODES] as const;
+
 /** The subject of a preview: a unit (its facts are published by property-registry) or a billable member. */
 export type RunSubject =
   { readonly kind: 'unit'; readonly unit: PlanUnit } | { readonly kind: 'member'; readonly memberId: string };
