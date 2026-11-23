@@ -49,6 +49,34 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - The fakes of the application tests match their PostgreSQL adapters, and the documented error codes match the answers
   (API-03).
 
+### Added (I4 slice 2: ledger, posting engine, ad-hoc invoices, cancellation)
+- Pure domain for line tax half-up from basis points, the CGST/SGST or IGST split, the rupee round-off line, invoice totals, the invoice machine with computed `isOverdue`, and the ledger recomputation (BR-MNY-01, BR-MNY-02, BR-MNY-04, BR-MNY-06, BR-BIL-06, ADR-0011, OQ-70, OQ-72).
+- Migration 0031: invoices and lines; number null exactly while draft; totals checked; nothing changes after posting except settlement, cancellation and the PDF key; append-only lines; one recurring invoice per account, plan and period and no overlapping recurring periods; RLS and no delete (BIL-07, BIL-09, BR-MNY-03, BR-BIL-01, OQ-03, OQ-72).
+- Posting engine under the ADR-0015 addendum B lock order, gapless numbers taken in the posting transaction, the issuing entity and bill-to snapshotted on the invoice (BR-MNY-05, BR-RWA-01, OQ-64, OQ-67, OQ-78).
+- Routes under tag `invoicing`: `POST /properties/{propertyId}/invoices` (ad-hoc, Idempotency-Key), `GET /invoices` (exact `number` filter, rate limited, OQ-14; sort by issue or due date; filters by source, dates and `isOverdue`; `include=lines`), `GET /invoices/{id}`, `POST /invoices/{id}/cancel` (reason, Idempotency-Key), `GET /accounts`, `GET /accounts/{id}` (BIL-07, BIL-08, BIL-10, API-08, ADR-0008).
+- Events `receivables.invoice.posted.v1` and `receivables.invoice.cancelled.v1`: ids, dates and paise as digit strings, no number, name, reason or tax identifier.
+- Refusals before any number is taken: 422 AMOUNT_OUT_OF_RANGE above 2^53-1 paise (BR-MNY-01), TAX_REGISTRATION_REQUIRED for a taxed line without a tax registration (OQ-70), UNIT_BLOCKED (BR-BIL-04) and UNIT_NOT_BILLABLE for a parking space (BR-PRK-08); 409 INVALID_STATE for an illegal transition.
+- The cancellation reason is free text: audit keeps its length only, and a replay reads it from the cancelled invoice (ADR-0014).
+- Property-registry unit facts carry `isParkingSpace` (additive, one batched lookup).
+
+### Added (I4 slice 3: opening balances and advance credit)
+- Migration 0032: opening imports (append-only), advance lot reversals, opening invoices untaxed by CHECK, opening dues may fall due before issue (BIL-11, OQ-02, BR-MNY-03).
+- `POST /properties/{propertyId}/opening-balances/import` (text/csv, 2 MB; dry run or commit; at most 1,000 data rows on commit, 422 OPENING_FILE_TOO_LARGE; Idempotency-Key required on commit) and `GET .../opening-balances/imports/{id}` (`include=rows`; rows carry `rowNumber` and the file `line`). Opening dues are numbered on the separate `opening` series; one active opening set per account, 409 OPENING_SET_ACTIVE; whole-file 422 AMOUNT_OUT_OF_RANGE on overflow; CREDIT_DATE_IN_FUTURE, UNIT_NOT_BILLABLE and MEMBER_NOT_BILLABLE row faults; dry run and commit give the same verdicts (BIL-11, OQ-74).
+- Advance credit applied at posting, oldest lot first (credit date, then id), never beyond the invoice total and never to opening dues (BIL-12, BR-BIL-05, OQ-71).
+- `POST .../credit-applications/{id}/reverse` (OQ-62) and `POST .../advance-lots/{lotId}/reverse` (an unused opening advance, OQ-74): reason required, `invoice:delete`, Idempotency-Key, audited by length; an invoice with an allocation cannot be cancelled until it is reversed (BR-BIL-08, INVOICE_HAS_ALLOCATIONS).
+- One shared posting gate runs before any money or advance write, the dry run included (422 NO_COLLECTING_ENTITY, 409 ENTITY_CHANGE_PENDING) (ADR-0015 addendum C, OQ-67).
+- Events (additive on v1): `invoice.posted.v1` gains optional `source`, `creditAppliedMinor`, `amountDueMinor`; new `receivables.invoice.settlement-changed.v1`.
+- Platform: the request id is assigned before body parsing, so 413 and malformed-body errors carry it (CLAUDE.md section 8).
+
+### Added (I4 slice 4: charge heads, fee plans, assignments, billing cycle)
+- Migration 0033: charge heads, fee plans, plan lines and assignments; RLS, same-property keys, one live assignment per target, one live line per plan, head and unit type, amounts above zero, no delete (BIL-01 to BIL-03, OQ-64, OQ-65).
+- Charge heads with tax rate in basis points, HSN/SAC of 2 to 8 digits (the invoice-line rule), ledger code and allocation priority; the template's heads are copied on the first billing-settings write, invalid template entries skipped and counted in that audit row (BIL-01). New tenancy published query `getBillingProfile`.
+- Fee plans with fixed, per-area (paise per area unit, integer hundredths, matching unit of measure) and per-unit-type lines; a per-unit-type line applies only to its type; amounts carry `currency` (BIL-02, BR-MNY-01).
+- Assignments to a unit, structure node, unit type, member or the property default for members; unknown nodes and unit types are 404, unknown units and members 400; the assignment table is the only authority (BIL-03, OQ-64, OQ-65). New property-registry published query `getUnitTypes` (batched).
+- Pure plan resolution (individual, nearest ancestor node, unit type, members' property default; no plan is an exception), line amounts, tax and round-off, billing periods anchored on the financial-year start and billed in advance, and the pro-rata function (BR-BIL-02, BR-BIL-07, BR-MNY-02, BIL-04, OQ-63, OQ-81).
+- Billing cycle settings: cycle, invoice day 1 to 28 (default 1), due offset 0 to 90 days (default 15) (BIL-04, OQ-81).
+- Routes under tag `billing`: `GET|POST /charge-heads`, `GET|PATCH /charge-heads/{id}`, `GET|POST /fee-plans`, `GET|PATCH /fee-plans/{id}` (`include=lines`), `GET|POST /fee-plan-assignments`, `DELETE /fee-plan-assignments/{id}`; keyset paging, `fields` and `include`; version-checked PATCH; 422 PROPERTY_ARCHIVED; every write audited with its line content (API-08, ORG-07, ADM-01). No events and no Idempotency-Key (no money is created).
+
 ### Changed
 - Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
 
