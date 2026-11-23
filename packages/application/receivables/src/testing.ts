@@ -169,7 +169,13 @@ function mapViolation(e: unknown): never {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** An invalid cursor is the first page, as in the adapters. */
-const decodeCursor = (cursor: string | undefined) => (cursor && UUID_RE.test(cursor) ? cursor : null);
+// m11: the adapters' cursor is the base64url of the last id; an undecodable one is the first page too.
+const encodeCursor = (id: string) => Buffer.from(id).toString('base64url');
+const decodeCursor = (cursor: string | undefined): string | null => {
+  if (!cursor) return null;
+  const id = Buffer.from(cursor, 'base64url').toString('utf8');
+  return UUID_RE.test(id) ? id : null;
+};
 
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -205,17 +211,20 @@ export class FakeReceivables {
   readonly modules: ModuleReader = { isEnabled: async () => this.moduleEnabled };
   /** Sealed values are opaque tokens here; the plaintext is kept in this vault, as the real vault keeps ciphertext. */
   private readonly vault = new Map<number, { details: BankDetails; entityId: string }>();
+  /** m11: the key version the real vault seals under by default (ReceivablesBankVault's `version`). */
+  readonly keyVersion = 1;
   readonly bank: BankVault = {
     seal: async (details: BankDetails, entityId: string): Promise<SealedBankDetails> => {
       this.sealCalls += 1;
       const token = this.vault.size + 1;
       this.vault.set(token, { details, entityId });
-      return { kekVersion: 1, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(token) };
+      return { kekVersion: this.keyVersion, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(token) };
     },
     open: async (sealed: SealedBankDetails, entityId: string): Promise<BankDetails> => {
       const stored = this.vault.get(sealed.sealed[0] ?? 0);
       // The real vault authenticates the entity and the key version.
-      if (!stored || stored.entityId !== entityId || sealed.kekVersion !== 1) throw new Error('unknown sealed value');
+      if (!stored || stored.entityId !== entityId || sealed.kekVersion !== this.keyVersion)
+        throw new Error('unknown sealed value');
       return stored.details;
     },
   };
@@ -260,7 +269,7 @@ export class FakeReceivables {
       const sorted = rows.filter((r) => !after || r.id > after).sort((a, b) => a.id.localeCompare(b.id));
       const items = sorted.slice(0, request.limit);
       const last = items[items.length - 1];
-      return { items, nextCursor: sorted.length > request.limit && last ? last.id : null };
+      return { items, nextCursor: sorted.length > request.limit && last ? encodeCursor(last.id) : null };
     };
     const entities: EntityRepository = {
       page: async (request) => pageOf(s.entities.filter(here), request),
@@ -539,7 +548,7 @@ export class FakeReceivables {
       effectiveTo: opts.to ?? null,
       cancelledAt: opts.cancelled ? NOW : null,
       accountLast4: '9012',
-      sealed: { kekVersion: 1, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(this.sealToken(BANK, id)) },
+      sealed: { kekVersion: this.keyVersion, wrappedDek: Uint8Array.of(1), sealed: Uint8Array.of(this.sealToken(BANK, id)) },
       version: opts.version ?? 1,
     };
     this.state.entities.push(row);
