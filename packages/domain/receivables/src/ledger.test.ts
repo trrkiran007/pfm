@@ -69,3 +69,19 @@ describe('BR-MNY-03 nextLedgerEntry: one row per financial change, with the afte
     expect(() => nextLedgerEntry(start, { balanceDelta: 5 as unknown as bigint, advanceDelta: 0n })).toThrow(TypeError);
   });
 });
+
+/** BR-MNY-01: a balance may not pass 2^53-1 paise; the next row is refused, never rounded (AMOUNT_OUT_OF_RANGE). */
+describe('BR-MNY-01 ledger balances stay within 2^53-1 paise', () => {
+  const MAX = 9_007_199_254_740_991n;
+
+  it('BR-MNY-01: a balance of exactly 2^53-1 paise is accepted', () => {
+    const r = nextLedgerEntry({ seq: 0, balance: MAX - 5n, advance: 0n }, { balanceDelta: 5n, advanceDelta: 0n });
+    expect(r.ok).toBe(true);
+  });
+
+  it('BR-MNY-01: a balance beyond 2^53-1 paise is AMOUNT_OUT_OF_RANGE', () => {
+    const r = nextLedgerEntry({ seq: 0, balance: MAX, advance: 0n }, { balanceDelta: 1n, advanceDelta: 0n });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('AMOUNT_OUT_OF_RANGE');
+  });
+});

@@ -167,3 +167,38 @@ describe('BR-MNY-04 previous balance is shown apart and never added to the invoi
     expect(() => previousBalanceSummary(totals.value, -1n)).toThrow(RangeError);
   });
 });
+
+/** BR-MNY-01: no amount, total or balance may exceed 2^53-1 paise (the largest value JSON states exactly, CLAUDE.md s.8). */
+describe('BR-MNY-01 the largest money value is 2^53-1 paise; beyond it is AMOUNT_OUT_OF_RANGE', () => {
+  const MAX = 9_007_199_254_740_991n;
+
+  it('BR-MNY-01: a total of exactly 2^53-1 paise is accepted', () => {
+    const r = invoiceTotals([{ amountMinor: MAX, taxRateBp: 0n }], false);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.totalMinor).toBe(MAX);
+  });
+
+  it('BR-MNY-01: a subtotal that makes the total exceed 2^53-1 is AMOUNT_OUT_OF_RANGE', () => {
+    const r = invoiceTotals(
+      [
+        { amountMinor: MAX, taxRateBp: 0n },
+        { amountMinor: 1n, taxRateBp: 0n },
+      ],
+      false,
+    );
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('AMOUNT_OUT_OF_RANGE');
+  });
+
+  it('BR-MNY-01: tax that makes the total exceed 2^53-1 is AMOUNT_OUT_OF_RANGE', () => {
+    const r = invoiceTotals([{ amountMinor: MAX - 100n, taxRateBp: 10_000n }], false);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('AMOUNT_OUT_OF_RANGE');
+  });
+
+  it('BR-MNY-01: a line beyond 2^53-1 paise is AMOUNT_OUT_OF_RANGE', () => {
+    const r = invoiceTotals([{ amountMinor: MAX + 1n, taxRateBp: 0n }], false);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('AMOUNT_OUT_OF_RANGE');
+  });
+});
