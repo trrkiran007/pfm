@@ -246,3 +246,44 @@ describe('A8 (M11, BR-BIL-01) BIL-05 a posted or discarded run does not block a 
     expect(await invoiceCount()).toBe(2);
   });
 });
+
+describe('A3 / m2 BIL-05 the run operations on a failed or posting run', () => {
+  it('m2: a post on a failed run is INVALID_STATE (409); only resume posts a failed run again', async () => {
+    const { fx } = await world(2);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect((await post(fx.id, run.body)).status).toBe(202);
+    await deliver(makePoster(), await jobOf(run.body.id));
+    // A failed run is reached by a poster refusal; the test sets the stored state directly (superuser, no RLS).
+    await sql(h, `UPDATE receivables.invoice_run SET state = 'failed', failure_code = 'TEST_FAILURE' WHERE id = $1`, [
+      run.body.id,
+    ]);
+    const current = await readRun(fx.id, run.body.id);
+    const again = await post(fx.id, { id: run.body.id, version: current.version });
+    expect(again.status, JSON.stringify(again.body)).toBe(409);
+    expect(again.body.error.code).toBe('INVALID_STATE');
+  });
+
+  it('A3: resume on a run that is posting re-emits the post request (202), the run stays posting, and the duplicate is harmless', async () => {
+    const { fx } = await world(2);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    const posted = await post(fx.id, run.body);
+    expect(posted.status).toBe(202);
+    const before = await readRun(fx.id, run.body.id);
+    const res = await h.req('post', `${runsPath(fx.id)}/${run.body.id}/resume`, {
+      token: a.admin.accessToken,
+      body: { version: before.version },
+      headers: { 'Idempotency-Key': newKey(h) },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    expect(res.body.state).toBe('posting');
+    const requests = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = 'receivables.invoice-run.post-requested.v1'`,
+      [run.body.id],
+    );
+    expect(Number(requests[0]!.n)).toBe(2);
+    const out = await deliver(makePoster(), await jobOf(run.body.id));
+    expect(out.status).toBe('completed');
+    expect(out.invoices).toBe(2);
+  });
+});
