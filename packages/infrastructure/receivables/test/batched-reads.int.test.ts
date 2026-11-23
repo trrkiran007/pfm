@@ -75,6 +75,9 @@ const csvOf = (rows: readonly (readonly string[])[]) =>
 
 /** The advance-loop read of the opening import: accounts by id, FOR UPDATE (one statement, however many accounts). */
 const ADVANCE_LOOP_READ = /AND id = ANY\(\$3::uuid\[\]\)\s+ORDER BY id FOR UPDATE/;
+/** Every row-locking read of billable_account (lockParties and the advance loop): it must not grow with the account count. */
+const LOCKING_ACCOUNT_SELECT = (s: string) =>
+  /^\s*SELECT\b/.test(s) && /FROM receivables\.billable_account\b/.test(s) && /FOR UPDATE/.test(s);
 /** The posting's lots of every locked account (one statement for the id list). */
 const POSTING_LOTS_READ = /FROM receivables\.advance_credit l\b/;
 
@@ -83,6 +86,7 @@ describe('L4 / M1 (I4 S3 fix2): a batched read issues one statement per call, wh
     const w = recordingWorld();
     const opening = new OpeningService(w.deps);
     const counts: number[] = [];
+    const locking: number[] = [];
     for (const n of [1, 3, 6]) {
       const property = w.property();
       value(await w.create(property));
@@ -102,8 +106,11 @@ describe('L4 / M1 (I4 S3 fix2): a batched read issues one statement per call, wh
       expect(res.ok, JSON.stringify(res)).toBe(true);
       expect(log.length).toBeGreaterThan(0);
       counts.push(log.filter((s) => ADVANCE_LOOP_READ.test(s)).length);
+      locking.push(log.filter(LOCKING_ACCOUNT_SELECT).length);
     }
     expect(counts).toEqual([1, 1, 1]);
+    // The row-locking account reads (lockParties and the advance loop) do not grow with the number of accounts.
+    expect(locking).toEqual([2, 2, 2]);
   });
 
   it('L4: a posting of drafts on 1, 3 and 6 accounts reads the lots of every account in one statement', async () => {
