@@ -235,17 +235,18 @@ describe('BIL-11 opening balances: dry run and commit (OQ-74)', () => {
   });
 
   it('@isolation BIL-11: a read of an import is by id with fields, and another tenant gets 404', async () => {
-    const [imp] = await sql<{ id: string }>(
-      h,
-      `SELECT id FROM receivables.opening_import WHERE property_id = $1 AND mode = 'commit' LIMIT 1`,
-      [P.id],
-    );
-    const got = await h.get(`/properties/${P.id}/opening-balances/imports/${imp!.id}`, token, {
+    // Self-contained: the import is made here, so the test runs alone under the isolation filter.
+    const made = await importCsv(h, token, P.id, openingCsv([['due', P.units['A-3']!, '', '700', '2026-01-15']]), {
+      idem: newKey(h),
+    });
+    expect(made.status).toBe(201);
+    const impId = made.body.id as string;
+    const got = await h.get(`/properties/${P.id}/opening-balances/imports/${impId}`, token, {
       fields: 'id,mode,loadedCount',
     });
     expect(got.status, JSON.stringify(got.body)).toBe(200);
     expect(Object.keys(got.body).sort()).toEqual(['id', 'loadedCount', 'mode']);
-    const foreign = await h.get(`/properties/${P.id}/opening-balances/imports/${imp!.id}`, b.admin.accessToken);
+    const foreign = await h.get(`/properties/${P.id}/opening-balances/imports/${impId}`, b.admin.accessToken);
     expect(foreign.status).toBe(404);
   });
 });
