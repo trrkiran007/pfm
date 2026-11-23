@@ -68,16 +68,33 @@ describe('ADR-0015 a credit application stays on the account of its lot', () => 
         `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id) VALUES ($1,$2,$3,$4)`,
         [id, tenant, property, ids.next()],
       );
+    // M4: an application names an invoice of its own account; the invoice is a draft (enough for the key).
+    const issuer = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.collecting_entity (id, tenant_id, property_id, legal_name, effective_from, account_last4, wrapped_dek, bank_sealed)
+       VALUES ($1,$2,$3,'Synthetic Entity','2026-04-01','1234','\\x00','\\x00')`,
+      [issuer, tenant, property],
+    );
+    const invoiceOn = async (account: string) => {
+      const id = ids.next();
+      await db.superPool.query(
+        `INSERT INTO receivables.invoice (id, tenant_id, property_id, account_id, collecting_entity_id, entity_legal_name, source, status,
+           subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor, previous_balance_minor)
+         VALUES ($1,$2,$3,$4,$5,'Synthetic Entity','ad_hoc','draft',0,0,0,0,0,0)`,
+        [id, tenant, property, account, issuer],
+      );
+      return id;
+    };
     await db.superPool.query(
       `INSERT INTO receivables.advance_credit (id, tenant_id, property_id, account_id, credit_on, original_minor, origin, ref_type, ref_id)
        VALUES ($1,$2,$3,$4,'2026-04-01',100,'opening_advance','opening',$5)`,
       [lot, tenant, property, one, ids.next()],
     );
-    const apply = (id: string, account: string, ofLot: string, amount: number, reverses: string | null = null) =>
+    const apply = async (id: string, account: string, ofLot: string, amount: number, reverses: string | null = null) =>
       db.superPool.query(
         `INSERT INTO receivables.credit_application (id, tenant_id, property_id, account_id, lot_id, invoice_id, reverses_id, amount_minor)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [id, tenant, property, account, ofLot, ids.next(), reverses, amount],
+        [id, tenant, property, account, ofLot, await invoiceOn(account), reverses, amount],
       );
     return { tenant, property, one, two, lot, apply };
   }

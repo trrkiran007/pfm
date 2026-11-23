@@ -96,6 +96,29 @@ async function insertInvoice(b: Base, over: Overrides = {}): Promise<string> {
   return id;
 }
 
+/** M3: a line is written only while its invoice is a draft, as the posting transaction does. */
+async function insertDraft(b: Base): Promise<string> {
+  return insertInvoice(b, {
+    status: 'draft',
+    number: null,
+    number_series_id: null,
+    sequence_no: null,
+    financial_year: null,
+    issue_date: null,
+    due_date: null,
+  });
+}
+
+/** M3: the draft is promoted to posted with its number, as the posting transaction does after its lines. */
+async function postDraft(b: Base, id: string): Promise<void> {
+  await db.superPool.query(
+    `UPDATE receivables.invoice SET status = 'posted', number_series_id = $2, sequence_no = 1,
+            number = 'INV/2627/000001', financial_year = 2026, issue_date = '2026-11-23', due_date = '2026-12-08'
+      WHERE id = $1`,
+    [id, b.series],
+  );
+}
+
 const insertFails = async (p: Promise<unknown>): Promise<string> => {
   try {
     await p;
@@ -249,13 +272,14 @@ describe('BR-MNY-03 / BIL-09 a posted invoice is immutable in substance', () => 
 describe('BR-MNY-03 invoice lines are append-only', () => {
   it('BR-MNY-03: an invoice line cannot be updated or deleted by any role', async () => {
     const b = await seedBase();
-    const id = await insertInvoice(b);
+    const id = await insertDraft(b);
     const line = ids.next();
     await db.superPool.query(
       `INSERT INTO receivables.invoice_line (id, tenant_id, property_id, invoice_id, position, kind, description, tax_rate_bp, amount_minor, tax_minor, cgst_minor, sgst_minor)
        VALUES ($1,$2,$3,$4,1,'charge','Maintenance',1800,100000,18000,9000,9000)`,
       [line, b.tenant, b.property, id],
     );
+    await postDraft(b, id);
     const update = await insertFails(
       db.superPool.query(`UPDATE receivables.invoice_line SET amount_minor = 1 WHERE id = $1`, [line]),
     );
@@ -266,7 +290,7 @@ describe('BR-MNY-03 invoice lines are append-only', () => {
 
   it('BIL-07: a round-off line is untaxed and may be negative; a charge line must be positive', async () => {
     const b = await seedBase();
-    const id = await insertInvoice(b);
+    const id = await insertDraft(b);
     const negativeCharge = await insertFails(
       db.superPool.query(
         `INSERT INTO receivables.invoice_line (id, tenant_id, property_id, invoice_id, position, kind, description, tax_rate_bp, amount_minor, tax_minor, cgst_minor, sgst_minor)
@@ -285,6 +309,7 @@ describe('BR-MNY-03 invoice lines are append-only', () => {
       [id],
     );
     expect(rows[0]?.n).toBe(1);
+    await postDraft(b, id);
   });
 });
 
@@ -406,12 +431,13 @@ describe('NFR-08 / ADR-0004 tenant and property isolation of invoices', () => {
   it('NFR-08 @isolation: an invoice line of another property is not visible under this property (RLS on lines)', async () => {
     const mine = await seedBase();
     const sibling = { ...mine, property: ids.next() };
-    const id = await insertInvoice(mine);
+    const id = await insertDraft(mine);
     await db.superPool.query(
       `INSERT INTO receivables.invoice_line (id, tenant_id, property_id, invoice_id, position, kind, description, tax_rate_bp, amount_minor, tax_minor, cgst_minor, sgst_minor)
        VALUES ($1,$2,$3,$4,1,'charge','Maintenance',0,100000,0,0,0)`,
       [ids.next(), mine.tenant, mine.property, id],
     );
+    await postDraft(mine, id);
     const seen = await withRequestTransaction(
       db.appPool,
       { tenantId: sibling.tenant, propertyId: sibling.property },

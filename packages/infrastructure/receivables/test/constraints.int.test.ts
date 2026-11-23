@@ -59,6 +59,23 @@ async function entity(
   return id;
 }
 
+/** M4: an application names an invoice of its own account and property (a draft is enough for the key). */
+async function invoiceOn(s: Scope, acc: string): Promise<string> {
+  const id = ids.next();
+  const known = await db.superPool.query(
+    `SELECT id FROM receivables.collecting_entity WHERE tenant_id = $1 AND property_id = $2 LIMIT 1`,
+    [s.tenant, s.property],
+  );
+  const issuer = (known.rows[0]?.id as string | undefined) ?? (await entity(s));
+  await db.superPool.query(
+    `INSERT INTO receivables.invoice (id, tenant_id, property_id, account_id, collecting_entity_id, entity_legal_name, source, status,
+       subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor, previous_balance_minor)
+     VALUES ($1,$2,$3,$4,$5,'Entity','ad_hoc','draft',0,0,0,0,0,0)`,
+    [id, s.tenant, s.property, acc, issuer],
+  );
+  return id;
+}
+
 async function account(s: Scope, unit = ids.next()): Promise<string> {
   const id = ids.next();
   await db.superPool.query(
@@ -325,16 +342,17 @@ describe('BR-MNY-04 / OQ-71 accounts and ledger constraints', () => {
       [lot, s.tenant, s.property, acc, ids.next()],
     );
     const applied = ids.next();
+    const inv = await invoiceOn(s, acc);
     await db.superPool.query(
       `INSERT INTO receivables.credit_application (id, tenant_id, property_id, account_id, lot_id, invoice_id, amount_minor)
        VALUES ($1,$2,$3,$4,$5,$6,40)`,
-      [applied, s.tenant, s.property, acc, lot, ids.next()],
+      [applied, s.tenant, s.property, acc, lot, inv],
     );
     const reversal = (amount: number) =>
       db.superPool.query(
         `INSERT INTO receivables.credit_application (id, tenant_id, property_id, account_id, lot_id, invoice_id, reverses_id, amount_minor)
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [ids.next(), s.tenant, s.property, acc, lot, ids.next(), applied, amount],
+        [ids.next(), s.tenant, s.property, acc, lot, inv, applied, amount],
       );
     expect(await code(reversal(-40))).toBeUndefined();
     expect(await code(reversal(-40))).toBe('23505');
