@@ -383,7 +383,7 @@ describe('m11 (CLAUDE.md section 10, ADR-0014): free text is kept out of audit r
     const stored = await sql<{ response: unknown }>(
       h,
       `SELECT response FROM receivables.idempotency_key WHERE tenant_id = $1 AND key = $2`,
-      [w.alpha.tenantId, key],
+      [w.alpha.tenantId, `${w.alpha.admin.userId}:${key}`],
     );
     expect(stored).toHaveLength(1);
     expect(JSON.stringify(stored[0]!.response), 'the stored response carries no reason in clear').not.toContain('7731');
