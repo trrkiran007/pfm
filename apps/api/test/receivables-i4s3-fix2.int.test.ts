@@ -1,6 +1,15 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { importCsv, makeOpeningProperty } from './support/receivables-s3';
+import { BANK, newKey, postInvoice, sql } from './support/receivables-s2';
+import {
+  financialCounts,
+  importCsv,
+  lotsOf,
+  accountOf,
+  makeOpeningProperty,
+  openingCsv,
+  reverseCredit,
+} from './support/receivables-s3';
 import { buildWorld, type TenantWorld } from './support/world';
 
 /**
@@ -73,5 +82,140 @@ describe('R1 / D1 (I4 S3 fix2): an import row carries the physical line of its f
       expect(r.body.error.code).toBe('AMOUNT_OUT_OF_RANGE');
       expect(r.body.error.details).toEqual([{ row: 2, line: 4, field: 'amountMinor', code: 'AMOUNT_OUT_OF_RANGE' }]);
     }
+  });
+});
+
+/** The reversal of one opening advance lot (OQ-74 / OQ-62). */
+const reverseLot = (propertyId: string, lotId: string, body: unknown) =>
+  h.req('post', `/properties/${propertyId}/advance-lots/${lotId}/reverse`, {
+    token: a.admin.accessToken,
+    body,
+    headers: { 'Idempotency-Key': newKey(h) },
+  });
+
+/** The counts a refused write must leave unchanged: the financial rows and the reversal rows of the property. */
+async function writesOf(propertyId: string) {
+  const [rev] = await sql<{ n: string }>(
+    h,
+    `SELECT count(*)::text AS n FROM receivables.advance_credit_reversal WHERE property_id = $1`,
+    [propertyId],
+  );
+  return { ...(await financialCounts(h, propertyId)), reversals: rev!.n };
+}
+
+/**
+ * The property's entity is one whose period ended before today (set by the test as the superuser): no entity is in force
+ * on the posting day, so the posting gate refuses with NO_COLLECTING_ENTITY. The rows the gate reads are the only change.
+ */
+async function endEntity(propertyId: string): Promise<void> {
+  await sql(
+    h,
+    `UPDATE receivables.collecting_entity SET effective_from = '2026-01-01', effective_to = '2026-06-30' WHERE property_id = $1`,
+    [propertyId],
+  );
+}
+
+describe('L1 / B2 / ADR-0015: the credit and the lot reversals refuse with NO_COLLECTING_ENTITY and write nothing', () => {
+  it('L1: a credit reversal on a property with no entity in force is 422 NO_COLLECTING_ENTITY; nothing is written', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 NoEntity Credit', [
+      { code: 'NC-1', status: 'vacant' },
+    ]);
+    const unit = P.units['NC-1']!;
+    const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '20000', D]]));
+    expect(lot.status, JSON.stringify(lot.body)).toBe(201);
+    const posted = await postInvoice(h, a.admin.accessToken, P.id, {
+      target: { unitId: unit },
+      lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 20_000 }],
+    });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    const [app] = await sql<{ id: string }>(
+      h,
+      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1 AND reverses_id IS NULL`,
+      [posted.body.id],
+    );
+    await endEntity(P.id);
+    const before = await writesOf(P.id);
+    const rev = await reverseCredit(h, a.admin.accessToken, P.id, app!.id, { reason: 'No entity in force' });
+    expect(rev.status, JSON.stringify(rev.body)).toBe(422);
+    expect(rev.body.error.code).toBe('NO_COLLECTING_ENTITY');
+    expect(await writesOf(P.id)).toEqual(before);
+    expect(await accountOf(h, P.id, unit)).toMatchObject({ balance: '0', advance: '0' });
+  });
+
+  it('L1: a lot reversal on a property with no entity in force is 422 NO_COLLECTING_ENTITY; the lot stays unused and nothing is written', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 NoEntity Lot', [{ code: 'NL-1', status: 'vacant' }]);
+    const unit = P.units['NL-1']!;
+    const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '9000', D]]));
+    expect(lot.status, JSON.stringify(lot.body)).toBe(201);
+    const lotId = lot.body.rows[0].creditLotId as string;
+    await endEntity(P.id);
+    const before = await writesOf(P.id);
+    const res = await reverseLot(P.id, lotId, { reason: 'No entity in force' });
+    expect(res.status, JSON.stringify(res.body)).toBe(422);
+    expect(res.body.error.code).toBe('NO_COLLECTING_ENTITY');
+    expect(await writesOf(P.id)).toEqual(before);
+    const acc = await accountOf(h, P.id, unit);
+    expect(await lotsOf(h, acc!.id)).toEqual([expect.objectContaining({ id: lotId, remaining: '9000' })]);
+  });
+
+  it('L1 / OQ-74: while an unused opening lot exists a change of entity is ENTITY_CHANGE_BLOCKED, so no lot reversal can meet a pending change', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Lot Blocks Change', [
+      { code: 'BC-1', status: 'vacant' },
+    ]);
+    const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', P.units['BC-1']!, '', '4000', D]]));
+    expect(lot.status, JSON.stringify(lot.body)).toBe(201);
+    const [entity] = await sql<{ id: string; version: number }>(
+      h,
+      `SELECT id, version FROM receivables.collecting_entity WHERE property_id = $1`,
+      [P.id],
+    );
+    const change = await h.req('post', `/properties/${P.id}/collecting-entities`, {
+      token: a.admin.accessToken,
+      body: {
+        legalName: 'Successor Fix Two Trust',
+        taxRegistration: null,
+        bank: BANK,
+        replacesEntityId: entity!.id,
+        replacesVersion: entity!.version,
+      },
+      headers: { 'Idempotency-Key': newKey(h) },
+    });
+    expect(change.status, JSON.stringify(change.body)).toBe(409);
+    expect(change.body.error.code).toBe('ENTITY_CHANGE_BLOCKED');
+    const [count] = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.collecting_entity WHERE property_id = $1`,
+      [P.id],
+    );
+    expect(count!.n).toBe('1');
+  });
+});
+
+describe('L2 / BIL-12: two lots with the same credit date are applied in id order, over HTTP', () => {
+  it('L2: a posting that takes 4000 of two 3000-paise lots of one date uses the lower id first, then the higher id for the rest', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Same Date Lots', [{ code: 'SD-1', status: 'vacant' }]);
+    const unit = P.units['SD-1']!;
+    const made = await importCsv(
+      h,
+      a.admin.accessToken,
+      P.id,
+      openingCsv([
+        ['advance', unit, '', '3000', D],
+        ['advance', unit, '', '3000', D],
+      ]),
+    );
+    expect(made.status, JSON.stringify(made.body)).toBe(201);
+    const acc = await accountOf(h, P.id, unit);
+    const lots = (await lotsOf(h, acc!.id)).map((l) => l.id).sort();
+    expect(lots).toHaveLength(2);
+    const posted = await postInvoice(h, a.admin.accessToken, P.id, {
+      target: { unitId: unit },
+      lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 4000 }],
+    });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    const remaining = await lotsOf(h, acc!.id);
+    const byId = Object.fromEntries(remaining.map((l) => [l.id, l.remaining]));
+    expect(byId).toEqual({ [lots[0]!]: '0', [lots[1]!]: '2000' });
+    expect(await accountOf(h, P.id, unit)).toMatchObject({ advance: '2000' });
   });
 });
