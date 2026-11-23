@@ -375,6 +375,21 @@ export class FakeReceivables {
         }
         mark();
       },
+      insertIfAbsent: async (row) => {
+        // ON CONFLICT ON CONSTRAINT number_series_one_per_year DO NOTHING: an existing year is kept as it is.
+        const open = s.series.some(
+          (r) =>
+            here(r) &&
+            r.collectingEntityId === row.collectingEntityId &&
+            r.series === row.series &&
+            r.financialYear === row.financialYear,
+        );
+        if (open) return;
+        const stored = { ...row, firstUsedAt: null, retiredAt: null };
+        assertSeriesUnique(s.series, stored);
+        s.series.push(stored);
+        mark();
+      },
       update: async (row, expectedVersion) => {
         const i = s.series.findIndex((r) => r.id === row.id && here(r) && r.retiredAt === null);
         const current = s.series[i];
@@ -429,6 +444,7 @@ export class FakeReceivables {
     };
     const settings: SettingsRepository = {
       get: async () => s.settings.find((r) => r.propertyId === propertyId) ?? null,
+      lockGateForShare: async () => s.settings.find((r) => r.propertyId === propertyId) ?? null,
       lockGateForUpdate: async () => {
         const current = s.settings.find((r) => r.propertyId === propertyId);
         if (current) return current;
@@ -500,6 +516,13 @@ export class FakeReceivables {
       prefixes,
       settings,
       usage,
+      // I4 slice 2: invoices, accounts, ledger, numbering and bill-to sealing are proved against PostgreSQL in the
+      // infrastructure suite. The in-memory fake does not model them and refuses loudly if a use case reaches them.
+      accounts: unsupportedInFake('accounts'),
+      invoices: unsupportedInFake('invoices'),
+      ledger: unsupportedInFake('ledger'),
+      numbering: unsupportedInFake('numbering'),
+      billTo: unsupportedInFake('billTo'),
       audit: {
         record: async (entry) => {
           mark();
@@ -540,6 +563,7 @@ export class FakeReceivables {
       modules: this.modules,
       bank: this.bank,
       flags: { isEnabled: async (_tenantId, flag) => !this.flagsOff.has(flag) },
+      parties: unsupportedInFake('parties'),
     };
   }
 
@@ -607,6 +631,18 @@ export class FakeReceivables {
     }
     return row;
   }
+}
+
+/** A port the in-memory fake does not model: any call throws, so a use case cannot pass a test by accident. */
+function unsupportedInFake<T extends object>(name: string): T {
+  return new Proxy({} as T, {
+    get: (_target, prop) => {
+      if (prop === 'then') return undefined;
+      return () => {
+        throw new Error(`the in-memory fake does not model the ${name} port (${String(prop)})`);
+      };
+    },
+  });
 }
 
 export const META = { requestId: '0195f3a0-0000-7000-8000-0000000000ff', ip: null, userAgent: null };

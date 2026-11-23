@@ -50,7 +50,7 @@ export async function enter(
   }
   // D1 / ORG-07: an archived property is read-only. Every receivables write names a 'billing_setup:' permission other
   // than the read, so the refusal happens here, before any transaction opens (tenancy owns the status).
-  if (permission !== 'billing_setup:read' && property.archived)
+  if (!permission.endsWith(':read') && property.archived)
     return err(domainError(AppErrorCodes.PROPERTY_ARCHIVED, 'Archived properties are read-only', [{ propertyId }]));
   const isTenantAdmin = actor.grants.some((x) => x.tenantId === tid.value && x.role === 'TENANT_ADMIN');
   return ok({ tenantId: tid.value, timezone: property.timezone, isTenantAdmin });

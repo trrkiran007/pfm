@@ -5,3 +5,8 @@ export * from './dto';
 export * from './collecting-entity-service';
 export * from './billing-settings-service';
 export * from './number-series-service';
+export * from './invoice-input';
+export * from './posting-plan';
+export * from './posting';
+export * from './invoices';
+export * from './access';

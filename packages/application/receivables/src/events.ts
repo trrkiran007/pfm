@@ -10,3 +10,27 @@ export interface CollectingEntityChangedPayload extends Record<string, unknown> 
   readonly effectiveFrom: string;
   readonly effectiveTo: string | null;
 }
+
+/** Invoice events (CLAUDE.md section 9): ids, dates, paise and states only; never a number, a name or a tax identifier. */
+export const INVOICE_POSTED = 'receivables.invoice.posted.v1';
+export const INVOICE_CANCELLED = 'receivables.invoice.cancelled.v1';
+
+export interface InvoicePostedPayload extends Record<string, unknown> {
+  readonly invoiceId: string;
+  readonly accountId: string;
+  readonly collectingEntityId: string;
+  readonly issueDate: string;
+  readonly dueDate: string;
+  readonly subtotalMinor: string;
+  readonly taxMinor: string;
+  readonly roundOffMinor: string;
+  readonly totalMinor: string;
+  readonly state: 'posted';
+}
+
+export interface InvoiceCancelledPayload extends Record<string, unknown> {
+  readonly invoiceId: string;
+  readonly accountId: string;
+  readonly totalMinor: string;
+  readonly state: 'cancelled';
+}

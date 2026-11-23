@@ -6,6 +6,7 @@ import {
   seriesStartYear,
   type BankDetails,
   type BillingSettings,
+  type InvoiceState,
   type MaskedBankDetails,
 } from '@propsquare/domain-receivables';
 import type { CollectingEntityRow, NumberSeriesRow } from './ports';
@@ -101,3 +102,65 @@ export const startMonthOf = (stored: { readonly settings: BillingSettings } | nu
 /** Start year of the financial year of `date` for a property start month (BR-MNY-05). */
 export const startYearOn = (date: LocalDate, startMonth: number): number =>
   seriesStartYear(financialYearOf(date, startMonth));
+
+/** BIL-07 / BIL-09: one invoice as the API shows it. Amounts are integer paise; `number` is display data only (ADR-0008). */
+export interface InvoiceLineDto {
+  readonly id: string;
+  readonly position: number;
+  readonly kind: 'charge' | 'round_off';
+  readonly description: string;
+  readonly hsnSac: string | null;
+  readonly taxRateBp: number;
+  readonly amountMinor: number;
+  readonly taxMinor: number;
+  readonly cgstMinor: number;
+  readonly sgstMinor: number;
+}
+
+export interface InvoiceDto {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly accountId: string;
+  readonly number: string | null;
+  readonly financialYear: number | null;
+  readonly status: InvoiceState;
+  readonly source: 'ad_hoc';
+  readonly issueDate: LocalDate;
+  readonly dueDate: LocalDate;
+  /** BR-BIL-06: computed on read in the property's day; never stored. */
+  readonly isOverdue: boolean;
+  readonly currency: 'INR';
+  readonly subtotalMinor: number;
+  readonly taxMinor: number;
+  readonly roundOffMinor: number;
+  readonly totalMinor: number;
+  readonly amountPaidMinor: number;
+  readonly previousBalanceMinor: number;
+  /** OQ-78: the bill-to person; the name is opened from its subject key, null for a vacant unit or once shredded. */
+  readonly billTo: { readonly memberId: string; readonly name: string | null } | null;
+  readonly collectingEntity: {
+    readonly id: string;
+    readonly legalName: string;
+    readonly taxRegistration: string | null;
+  };
+  readonly cancelledAt: string | null;
+  readonly cancelReason: string | null;
+  readonly version: number;
+  /** API-08 `include=lines`. */
+  readonly lines?: readonly InvoiceLineDto[];
+}
+
+export interface AccountDto {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly unitId: string | null;
+  readonly memberId: string | null;
+  /** BR-MNY-04: unpaid dues (the cached balance, equal to the ledger recomputation). */
+  readonly balanceMinor: number;
+  /** BR-MNY-04: unapplied credit, kept apart from dues (OQ-71). */
+  readonly advanceBalanceMinor: number;
+  readonly currency: 'INR';
+  readonly version: number;
+}
+
+export const toMinor = (v: bigint): number => Number(v);

@@ -13,5 +13,7 @@ export const ReceivablesErrorCodes = {
   NUMBER_SERIES_EXHAUSTED: 'NUMBER_SERIES_EXHAUSTED',
   /** BR-MNY-05 / ADR-0007: no collecting entity is in force on the issue date (posting refuses). */
   NO_COLLECTING_ENTITY: 'NO_COLLECTING_ENTITY',
+  /** BR-BIL-08 / OQ-62: an invoice with a payment or a net credit application cannot be cancelled. */
+  INVOICE_HAS_ALLOCATIONS: 'INVOICE_HAS_ALLOCATIONS',
 } as const;
 export type ReceivablesErrorCode = (typeof ReceivablesErrorCodes)[keyof typeof ReceivablesErrorCodes];

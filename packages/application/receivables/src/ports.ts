@@ -10,6 +10,7 @@ import type {
   BankDetails,
   BillingSettings,
   ChangeUsage,
+  InvoiceState,
   PrefixHolder,
   SeriesKind,
 } from '@propsquare/domain-receivables';
@@ -108,6 +109,11 @@ export interface NumberSeriesRepository {
   get(id: string, opts?: { forUpdate?: boolean }): Promise<NumberSeriesRow | null>;
   /** Inserts series rows of a new entity (one per kind for its financial year). */
   insert(rows: readonly NumberSeriesRow[]): Promise<void>;
+  /**
+   * OQ-84 / ADR-0015 addendum B: a first posting in a year with no series opens it. Conflicts on the series key are
+   * absorbed by naming that constraint; the caller then takes the row lock as usual, never a bare DO NOTHING.
+   */
+  insertIfAbsent(row: NumberSeriesRow): Promise<void>;
   /** Optimistic update of prefix, next number and financial year (false when stale). */
   update(row: NumberSeriesRow, expectedVersion: number): Promise<boolean>;
   /** Retires the unused series of an entity whose change was cancelled (OQ-69); their version moves. */
@@ -135,6 +141,11 @@ export interface SettingsRepository {
   lockGateForUpdate(): Promise<SettingsRecord>;
   /** Optimistic: false when the stored version is not `expectedVersion`. The first change of a property inserts the row. */
   save(settings: BillingSettings, expectedVersion: number): Promise<boolean>;
+  /**
+   * The posting gate FOR SHARE (ADR-0015, OQ-67): posting and cancellation take it so an entity change (FOR UPDATE)
+   * cannot interleave. Null when the property has never had a collecting entity, so there is no gate row yet.
+   */
+  lockGateForShare(): Promise<SettingsRecord | null>;
 }
 
 /**
@@ -168,6 +179,11 @@ export interface ReceivablesTx {
   readonly usage: ChangeUsageRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
+  readonly accounts: AccountRepository;
+  readonly invoices: InvoiceRepository;
+  readonly ledger: LedgerRepository;
+  readonly numbering: NumberingPort;
+  readonly billTo: BillToSeal;
 }
 
 /** Scope of one unit of work: the tenant and property (RLS, ADR-0004) and the acting user, when there is one. */
@@ -202,6 +218,170 @@ export interface ReceivablesDeps {
   readonly modules: ModuleReader;
   readonly bank: BankVault;
   readonly flags: FeatureFlags;
+  readonly parties: BillingParties;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;
+
+/** BIL-08 / OQ-64: the unit facts a posting reads before its transaction opens (never a second connection inside one). */
+export interface UnitRef {
+  readonly id: string;
+  readonly status: 'occupied' | 'vacant' | 'blocked';
+}
+
+/** Member display data for a bill-to name. An archived member is never billed (OQ-64). */
+export interface MemberRef {
+  readonly id: string;
+  readonly name: string;
+  readonly status: 'invited' | 'active' | 'suspended' | 'archived';
+}
+
+/** The published reads of other contexts that a posting needs (ADR-0005). Bound in composition to their queries. */
+export interface BillingParties {
+  units(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]>;
+  /** The primary occupant of each unit as of the instant; a vacant unit has none. */
+  primaryOccupants(
+    tenantId: string,
+    propertyId: string,
+    unitIds: readonly string[],
+    asOf: Date,
+  ): Promise<{ readonly unitId: string; readonly memberId: string }[]>;
+  members(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberRef[]>;
+}
+
+/** The two parties an account can belong to (BIL-03, OQ-64). */
+export type AccountParty = { readonly kind: 'unit' | 'member'; readonly id: string };
+
+/** A billable account (OQ-71): the balance holder of one unit or one member; both balances are ledger caches (BR-MNY-04). */
+export interface AccountRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly unitId: string | null;
+  readonly memberId: string | null;
+  readonly balanceMinor: bigint;
+  readonly advanceBalanceMinor: bigint;
+  readonly ledgerSeq: number;
+  readonly version: number;
+}
+
+export interface AccountRepository {
+  /**
+   * Locks the accounts of the parties FOR UPDATE in ascending id, creating the missing ones first (ADR-0015, OQ-64).
+   * A party with no account gets one with zero balances; a concurrent creation converges on one row.
+   */
+  lockParties(parties: readonly AccountParty[]): Promise<AccountRow[]>;
+  /** One account; `forUpdate` takes the row lock. */
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<AccountRow | null>;
+  /** API-08: one keyset page of the property's accounts, limit + 1 rows. */
+  page(request: PageRequest): Promise<Page<AccountRow>>;
+  /** Writes the caches and the sequence after one ledger row, and bumps the version. */
+  advance(id: string, next: { balance: bigint; advance: bigint; ledgerSeq: number }): Promise<void>;
+}
+
+export type InvoiceSource = 'ad_hoc';
+
+/** One invoice as stored (BIL-07, BIL-09). A number is null exactly while the invoice is a draft (BR-MNY-05). */
+export interface InvoiceRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly accountId: string;
+  readonly numberSeriesId: string | null;
+  readonly sequenceNo: number | null;
+  readonly number: string | null;
+  readonly financialYear: number | null;
+  readonly collectingEntityId: string;
+  readonly entityLegalName: string;
+  readonly entityTaxRegistration: string | null;
+  readonly source: InvoiceSource;
+  readonly status: InvoiceState;
+  readonly issueDate: LocalDate;
+  readonly dueDate: LocalDate;
+  readonly subtotalMinor: bigint;
+  readonly taxMinor: bigint;
+  readonly roundOffMinor: bigint;
+  readonly totalMinor: bigint;
+  readonly amountPaidMinor: bigint;
+  readonly previousBalanceMinor: bigint;
+  /** The bill-to person (OQ-78): the member id is an id; the name is sealed under that member's subject key. */
+  readonly billToMemberId: string | null;
+  /** Base64 of the sealed name (ADR-0014 pattern); null for a vacant unit. Never in clear in any row or response. */
+  readonly billToSealed: string | null;
+  readonly cancelledAt: Date | null;
+  readonly cancelReason: string | null;
+  readonly createdAt: Date;
+  readonly version: number;
+}
+
+export interface InvoiceLineRow {
+  readonly id: string;
+  readonly invoiceId: string;
+  readonly position: number;
+  readonly kind: 'charge' | 'round_off';
+  readonly description: string;
+  readonly hsnSac: string | null;
+  readonly taxRateBp: bigint;
+  readonly amountMinor: bigint;
+  readonly taxMinor: bigint;
+  readonly cgstMinor: bigint;
+  readonly sgstMinor: bigint;
+}
+
+export interface InvoiceFilter {
+  readonly accountId?: string;
+  readonly status?: InvoiceState;
+}
+
+export interface InvoiceRepository {
+  /** Writes the invoice and its lines in the caller's transaction. */
+  insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void>;
+  /** One invoice of the property; `forUpdate` takes the row lock. */
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<InvoiceRow | null>;
+  /** The lines of the given invoices in position order (one query, no N+1). */
+  linesOf(invoiceIds: readonly string[]): Promise<Map<string, InvoiceLineRow[]>>;
+  /** API-08: one keyset page, limit + 1 rows, optionally filtered by account and state. */
+  page(request: PageRequest, filter: InvoiceFilter): Promise<Page<InvoiceRow>>;
+  /** Optimistic update of the settlement and cancellation fields; false when the stored version is not `expectedVersion`. */
+  update(row: InvoiceRow, expectedVersion: number): Promise<boolean>;
+  /** BR-BIL-08: the net credit applied to the invoice (applications less their reversals), zero when none. */
+  appliedCredit(invoiceId: string): Promise<bigint>;
+}
+
+/** One append-only ledger row (BR-MNY-03). `businessDate` is the property-local day of the change, given by the writer. */
+export interface LedgerRecord {
+  readonly accountId: string;
+  readonly seq: number;
+  readonly businessDate: LocalDate;
+  readonly entryType: 'invoice_posted' | 'invoice_cancelled';
+  readonly balanceDelta: bigint;
+  readonly advanceDelta: bigint;
+  readonly balanceAfter: bigint;
+  readonly advanceAfter: bigint;
+  readonly refId: string;
+}
+
+export interface LedgerRepository {
+  append(record: LedgerRecord): Promise<void>;
+  /** The rows of one account in sequence order (the recomputation of BR-MNY-04). */
+  list(accountId: string): Promise<LedgerRecord[]>;
+}
+
+/**
+ * BR-MNY-05 / ADR-0007: takes the next number of a series. The series row is locked FOR UPDATE, advanced and stamped in the
+ * caller's transaction; it is always the last lock of a posting (ADR-0015).
+ */
+export interface NumberingPort {
+  allocate(seriesId: string, now: Date): Promise<{ sequence: number; prefix: string; financialYear: number }>;
+}
+
+/**
+ * ADR-0014 pattern for the bill-to name (OQ-78): sealed under the data subject's key, which is the member's key in the
+ * audit schema and is destroyed on erasure. Only the sealed form is ever stored or returned by a replay.
+ */
+export interface BillToSeal {
+  /** The sealed value (base64), bound to the member and to the label (the invoice id). */
+  seal(memberId: string, name: string, labelId: string): Promise<string>;
+  /** The name, or null when the member's key was shredded. */
+  open(memberId: string, sealed: string, labelId: string): Promise<string | null>;
+}
