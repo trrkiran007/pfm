@@ -8,3 +8,4 @@ export * from './billing-settings';
 export * from './invoice-amounts';
 export * from './invoice-machine';
 export * from './ledger';
+export * from './credit';
