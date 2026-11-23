@@ -14,7 +14,7 @@ import {
   denialRows,
   type OpeningFixture,
 } from './support/receivables-s3';
-import { buildWorld, freshToken, type TenantWorld } from './support/world';
+import { buildWorld, createStaff, freshToken, type TenantWorld } from './support/world';
 
 /**
  * I4 slice 3 credit (BIL-12, BR-BIL-05, OQ-62, BR-BIL-08, BR-MNY-04): advance lots are applied oldest first at posting,
@@ -105,7 +105,8 @@ describe('BIL-12 advance application at posting (BR-BIL-05)', () => {
     expect(res.status).toBe(201);
     expect(res.body.status).toBe('paid');
     expect((await lotsOf(h, accountId))[0]!.remaining).toBe('20000');
-    expect((await accountOf(h, p.id, unit))!.advance).toBe('100000');
+    // 130000 of credit less the 10000 applied.
+    expect((await accountOf(h, p.id, unit))!.advance).toBe('120000');
     await expectLedgerAndNumbering(h, [p.id], 'BIL-12 credit larger');
   });
 
@@ -155,7 +156,10 @@ describe('OQ-62 credit application reversal and cancellation (BR-BIL-08)', () =>
       `SELECT id, lot_id FROM receivables.credit_application WHERE invoice_id = $1 AND reverses_id IS NULL`,
       [invoiceId],
     );
-    const cancelBefore = await cancelInvoice(h, a.admin.accessToken, p.id, invoiceId, { reason: 'Wrong levy', version: posted.body.version });
+    const cancelBefore = await cancelInvoice(h, a.admin.accessToken, p.id, invoiceId, {
+      reason: 'Wrong levy',
+      version: posted.body.version,
+    });
     expect(cancelBefore.status).toBe(422);
     expect(cancelBefore.body.error.code).toBe('INVOICE_HAS_ALLOCATIONS');
 
@@ -164,14 +168,22 @@ describe('OQ-62 credit application reversal and cancellation (BR-BIL-08)', () =>
     expect(rev.body).toMatchObject({ invoiceId, lotId: app!.lot_id, amountMinor: -30_000, reversesId: app!.id });
     const lot = (await lotsOf(h, accountId)).find((l) => l.id === app!.lot_id)!;
     expect(lot.remaining).toBe('30000');
-    const inv = (await sql<{ status: string; amount_paid_minor: string }>(
-      h,
-      `SELECT status, amount_paid_minor::text FROM receivables.invoice WHERE id = $1`,
-      [invoiceId],
-    ))[0]!;
+    const inv = (
+      await sql<{ status: string; amount_paid_minor: string }>(
+        h,
+        `SELECT status, amount_paid_minor::text FROM receivables.invoice WHERE id = $1`,
+        [invoiceId],
+      )
+    )[0]!;
     expect(inv).toEqual({ status: 'posted', amount_paid_minor: '0' });
 
-    const cancelAfter = await cancelInvoice(h, a.admin.accessToken, p.id, invoiceId, { reason: 'Wrong levy', version: 2 });
+    const [current] = await sql<{ version: number }>(h, `SELECT version FROM receivables.invoice WHERE id = $1`, [
+      invoiceId,
+    ]);
+    const cancelAfter = await cancelInvoice(h, a.admin.accessToken, p.id, invoiceId, {
+      reason: 'Wrong levy',
+      version: current!.version,
+    });
     expect(cancelAfter.status, JSON.stringify(cancelAfter.body)).toBe(200);
     expect(cancelAfter.body.status).toBe('cancelled');
     await expectLedgerAndNumbering(h, [p.id], 'OQ-62 reversal then cancel');
@@ -180,20 +192,16 @@ describe('OQ-62 credit application reversal and cancellation (BR-BIL-08)', () =>
   it('OQ-62: an application is reversed at most once, and a reversal row is never reversed again (409 INVALID_STATE)', async () => {
     const { p, unit } = await withLots('Reverse Twice');
     const posted = await postInvoice(h, a.admin.accessToken, p.id, adHoc(unit, 5_000));
-    const [app] = await sql<{ id: string }>(
-      h,
-      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`,
-      [posted.body.id],
-    );
+    const [app] = await sql<{ id: string }>(h, `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`, [
+      posted.body.id,
+    ]);
     expect((await reverseCredit(h, a.admin.accessToken, p.id, app!.id, { reason: 'First' })).status).toBe(200);
     const twice = await reverseCredit(h, a.admin.accessToken, p.id, app!.id, { reason: 'Second' });
     expect(twice.status).toBe(409);
     expect(twice.body.error.code).toBe('INVALID_STATE');
-    const [rev] = await sql<{ id: string }>(
-      h,
-      `SELECT id FROM receivables.credit_application WHERE reverses_id = $1`,
-      [app!.id],
-    );
+    const [rev] = await sql<{ id: string }>(h, `SELECT id FROM receivables.credit_application WHERE reverses_id = $1`, [
+      app!.id,
+    ]);
     const ofReversal = await reverseCredit(h, a.admin.accessToken, p.id, rev!.id, { reason: 'Of a reversal' });
     expect(ofReversal.status).toBe(409);
     expect(ofReversal.body.error.code).toBe('INVALID_STATE');
@@ -203,12 +211,11 @@ describe('OQ-62 credit application reversal and cancellation (BR-BIL-08)', () =>
   it('OQ-62: reversal needs invoice:delete (accountant may, front desk may not), a reason, and is audited', async () => {
     const { p, unit } = await withLots('Reverse Permission');
     const posted = await postInvoice(h, a.admin.accessToken, p.id, adHoc(unit, 5_000));
-    const [app] = await sql<{ id: string }>(
-      h,
-      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`,
-      [posted.body.id],
-    );
-    const denied = await reverseCredit(h, a.frontDesk.accessToken, p.id, app!.id, { reason: 'Not mine' });
+    const [app] = await sql<{ id: string }>(h, `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`, [
+      posted.body.id,
+    ]);
+    const frontDesk = await createStaff(h, a.admin.accessToken, 'FRONT_DESK', [p.id], 'rcv-fd');
+    const denied = await reverseCredit(h, frontDesk.accessToken, p.id, app!.id, { reason: 'Not mine' });
     expect(denied.status).toBe(403);
     const reversals = await sql<{ n: string }>(
       h,
@@ -218,7 +225,8 @@ describe('OQ-62 credit application reversal and cancellation (BR-BIL-08)', () =>
     expect(reversals[0]!.n).toBe('0');
     const missing = await reverseCredit(h, a.admin.accessToken, p.id, app!.id, {});
     expect(missing.status).toBe(400);
-    const ok = await reverseCredit(h, a.accountant.accessToken, p.id, app!.id, { reason: 'Accountant reversal' });
+    const accountant = await createStaff(h, a.admin.accessToken, 'ACCOUNTANT', [p.id], 'rcv-acc');
+    const ok = await reverseCredit(h, accountant.accessToken, p.id, app!.id, { reason: 'Accountant reversal' });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     const audited = await sql<{ n: string }>(
       h,
@@ -228,15 +236,15 @@ describe('OQ-62 credit application reversal and cancellation (BR-BIL-08)', () =>
     expect(audited[0]!.n).toBe('1');
   });
 
-  it('OQ-62: a reversal of another tenant is a 404 and a path swap to another property is a 404 with one denial row', async () => {
+  it('@isolation OQ-62: a reversal of another tenant is a 404 and a path swap to another property is a 404 with one denial row', async () => {
     const { p, unit } = await withLots('Reverse Isolation');
-    const other = await makeOpeningProperty(h, a.admin.accessToken, 'Reverse Other', [{ code: 'Z-1', status: 'vacant' }]);
+    const other = await makeOpeningProperty(h, a.admin.accessToken, 'Reverse Other', [
+      { code: 'Z-1', status: 'vacant' },
+    ]);
     const posted = await postInvoice(h, a.admin.accessToken, p.id, adHoc(unit, 5_000));
-    const [app] = await sql<{ id: string }>(
-      h,
-      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`,
-      [posted.body.id],
-    );
+    const [app] = await sql<{ id: string }>(h, `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`, [
+      posted.body.id,
+    ]);
     const foreign = await reverseCredit(h, b.admin.accessToken, p.id, app!.id, { reason: 'Other tenant' });
     expect(foreign.status).toBe(404);
     const before = Number((await denialRows(h, app!.id))[0]!.n);
@@ -249,11 +257,9 @@ describe('OQ-62 credit application reversal and cancellation (BR-BIL-08)', () =>
   it('OQ-62: a replay with the same key returns the first result; the same key with another reason is IDEMPOTENCY_KEY_REUSED', async () => {
     const { p, unit } = await withLots('Reverse Replay');
     const posted = await postInvoice(h, a.admin.accessToken, p.id, adHoc(unit, 5_000));
-    const [app] = await sql<{ id: string }>(
-      h,
-      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`,
-      [posted.body.id],
-    );
+    const [app] = await sql<{ id: string }>(h, `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`, [
+      posted.body.id,
+    ]);
     const key = newKey(h);
     const first = await reverseCredit(h, a.admin.accessToken, p.id, app!.id, { reason: 'Same' }, key);
     expect(first.status).toBe(200);
@@ -261,7 +267,8 @@ describe('OQ-62 credit application reversal and cancellation (BR-BIL-08)', () =>
     expect(replay.status).toBe(200);
     expect(replay.body.id).toBe(first.body.id);
     const reused = await reverseCredit(h, a.admin.accessToken, p.id, app!.id, { reason: 'Different' }, key);
-    expect(reused.status).toBe(409);
+    // ADR-0007: the same key with another body is 422 IDEMPOTENCY_KEY_REUSED (as on the invoice routes).
+    expect(reused.status).toBe(422);
     expect(reused.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
     const rows = await sql<{ n: string }>(
       h,
@@ -293,11 +300,9 @@ describe('@concurrency credit races (ADR-0015 lock order, BR-MNY-04)', () => {
   it('@concurrency OQ-62: a reversal racing a posting on the same account leaves consistent balances', async () => {
     const { p, unit } = await withLots('Race Reverse');
     const seed = await postInvoice(h, a.admin.accessToken, p.id, adHoc(unit, 20_000));
-    const [app] = await sql<{ id: string }>(
-      h,
-      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`,
-      [seed.body.id],
-    );
+    const [app] = await sql<{ id: string }>(h, `SELECT id FROM receivables.credit_application WHERE invoice_id = $1`, [
+      seed.body.id,
+    ]);
     const rs = await Promise.all([
       reverseCredit(h, a.admin.accessToken, p.id, app!.id, { reason: 'Race' }),
       postInvoice(h, a.admin.accessToken, p.id, adHoc(unit, 15_000)),

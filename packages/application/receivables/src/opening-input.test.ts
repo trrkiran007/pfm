@@ -3,7 +3,8 @@ import { OPENING_COLUMNS, readOpeningCsv, validateOpeningRow } from './opening-i
 
 const U = '0195f3a0-0000-7000-8000-0000000000aa';
 const M = '0195f3a0-0000-7000-8000-0000000000bb';
-const row = (cells: Record<string, string>) => validateOpeningRow(2, { kind: 'due', unitId: U, memberId: '', amountMinor: '100', date: '2026-01-15', ...cells });
+const row = (cells: Record<string, string>) =>
+  validateOpeningRow(2, { kind: 'due', unitId: U, memberId: '', amountMinor: '100', date: '2026-01-15', ...cells });
 
 /** BIL-11 / OQ-74: the opening import file is read as one exact header and row checks with stable codes. */
 describe('BIL-11 opening import file (pure)', () => {
@@ -34,17 +35,41 @@ describe('BIL-11 opening import file (pure)', () => {
   });
 
   it('BIL-11: each bad row gives the first fault: its field and a stable code', () => {
-    expect(row({ kind: 'levy' })).toEqual({ ok: false, error: expect.objectContaining({ field: 'kind', code: 'INVALID_KIND' }) });
-    expect(row({ unitId: '', memberId: '' })).toEqual({ ok: false, error: expect.objectContaining({ field: 'unitId', code: 'ONE_PARTY' }) });
-    expect(row({ unitId: U, memberId: M })).toEqual({ ok: false, error: expect.objectContaining({ field: 'unitId', code: 'ONE_PARTY' }) });
-    expect(row({ unitId: 'A-1' })).toEqual({ ok: false, error: expect.objectContaining({ field: 'unitId', code: 'INVALID_VALUE' }) });
-    expect(row({ amountMinor: 'abc' })).toEqual({ ok: false, error: expect.objectContaining({ field: 'amountMinor', code: 'INVALID_VALUE' }) });
-    expect(row({ amountMinor: '0' })).toEqual({ ok: false, error: expect.objectContaining({ field: 'amountMinor', code: 'INVALID_VALUE' }) });
+    expect(row({ kind: 'levy' })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ field: 'kind', code: 'INVALID_KIND' }),
+    });
+    expect(row({ unitId: '', memberId: '' })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ field: 'unitId', code: 'ONE_PARTY' }),
+    });
+    expect(row({ unitId: U, memberId: M })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ field: 'unitId', code: 'ONE_PARTY' }),
+    });
+    expect(row({ unitId: 'A-1' })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ field: 'unitId', code: 'INVALID_VALUE' }),
+    });
+    expect(row({ amountMinor: 'abc' })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ field: 'amountMinor', code: 'INVALID_VALUE' }),
+    });
+    expect(row({ amountMinor: '0' })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ field: 'amountMinor', code: 'INVALID_VALUE' }),
+    });
     expect(row({ amountMinor: '9007199254740992' })).toEqual({
       ok: false,
       error: expect.objectContaining({ field: 'amountMinor', code: 'AMOUNT_OUT_OF_RANGE' }),
     });
-    expect(row({ date: '2026-02-30' })).toEqual({ ok: false, error: expect.objectContaining({ field: 'date', code: 'INVALID_DATE' }) });
-    expect(row({ date: '15/01/2026' })).toEqual({ ok: false, error: expect.objectContaining({ field: 'date', code: 'INVALID_DATE' }) });
+    expect(row({ date: '2026-02-30' })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ field: 'date', code: 'INVALID_DATE' }),
+    });
+    expect(row({ date: '15/01/2026' })).toEqual({
+      ok: false,
+      error: expect.objectContaining({ field: 'date', code: 'INVALID_DATE' }),
+    });
   });
 });

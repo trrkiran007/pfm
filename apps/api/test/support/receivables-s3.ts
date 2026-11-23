@@ -1,6 +1,6 @@
 import { expect } from 'vitest';
 import type { Harness } from './harness';
-import { allItems, expectStatus, node, setLevels, unitType } from './registry';
+import { allItems, expectStatus, generateFlats, generateSpaces, node, setLevels, unitType } from './registry';
 import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './receivables-s2';
 import { address } from './world';
 
@@ -39,17 +39,44 @@ export async function makeOpeningProperty(
   });
   const id = (await expectStatus(res, 201)).id as string;
   await setLevels(h, id, token);
-  await node(h, id, token, { name: 'Tower Q' });
-  await unitType(h, id, token, 'Flat', 'flat');
-  await unitType(h, id, token, 'Parking', 'parking');
+  const tower = await node(h, id, token, { name: 'Tower Q' });
+  const flatType = await unitType(h, id, token, 'Flat', 'flat');
+  const parkType = await unitType(h, id, token, 'Parking', 'parking');
+  // The basement floor must exist under the tower before parking spaces can be generated on it (PRP-10).
+  if (units.some((u) => u.parking)) await generateFlats(h, id, token, tower.id, flatType.id as string, 'B1..1', 1);
+  // Parking spaces come from the generator (PRK), never from the unit import; the flats come from the import.
+  const flats = units.filter((u) => !u.parking);
+  const parking = units.filter((u) => u.parking);
   const csv =
     [
       'code,unitType,structurePath,area,areaUom,bedrooms,status',
-      ...units.map((u) => `${u.code},${u.parking ? 'Parking' : 'Flat'},Tower Q,,,,${u.status}`),
+      ...flats.map((u) => `${u.code},Flat,Tower Q,,,,${u.status}`),
     ].join('\r\n') + '\r\n';
-  expect((await h.req('post', `/properties/${id}/units/import`, { token, headers: { 'content-type': 'text/csv' } }).send(csv)).status).toBe(200);
+  expect(
+    (
+      await h
+        .req('post', `/properties/${id}/units/import`, { token, headers: { 'content-type': 'text/csv' } })
+        .send(csv)
+    ).status,
+  ).toBe(200);
   const byCode: Record<string, string> = {};
   for (const u of await allItems(h, `/properties/${id}/units`, token)) byCode[u.code as string] = u.id as string;
+  if (parking.length > 0) {
+    await generateSpaces(h, id, token, {
+      towerNodeIds: [tower.id],
+      levels: 'B1..B1',
+      unitTypeId: parkType.id,
+      pattern: 'P{tower}-{floor}{nn}',
+      positionsPerLevel: parking.length,
+    });
+    // The k-th generated space answers to the k-th parking code of the fixture (positions are generated in order).
+    const spaces = (await allItems(h, `/properties/${id}/parking/spaces`, token)).sort((x, y) =>
+      String(x.code).localeCompare(String(y.code)),
+    );
+    parking.forEach((u, k) => {
+      byCode[u.code] = spaces[k]!.unitId as string;
+    });
+  }
   const entity = await expectStatus(
     await h.req('post', `/properties/${id}/collecting-entities`, {
       token,
@@ -146,4 +173,3 @@ export const denialRows = (h: Harness, entityId: string) =>
     `SELECT count(*)::text AS n FROM audit.audit_log WHERE action = 'access.denied' AND entity_id = $1`,
     [entityId],
   );
-

@@ -10,7 +10,7 @@ import {
   openingCsv,
   type OpeningFixture,
 } from './support/receivables-s3';
-import { buildWorld, freshToken, type TenantWorld } from './support/world';
+import { buildWorld, createStaff, freshToken, type TenantWorld } from './support/world';
 
 /**
  * I4 slice 3 opening balances (BIL-11, OQ-02, OQ-74, BR-PRK-08, OQ-64): a dry run writes nothing but its record, a commit
@@ -49,7 +49,16 @@ afterAll(async () => {
 });
 
 const openingInvoices = (propertyId: string) =>
-  sql<{ number: string; due_date: string; issue_date: string; sequence_no: number; status: string; total_minor: string; source: string; tax_minor: string }>(
+  sql<{
+    number: string;
+    due_date: string;
+    issue_date: string;
+    sequence_no: number;
+    status: string;
+    total_minor: string;
+    source: string;
+    tax_minor: string;
+  }>(
     h,
     `SELECT number, due_date::text AS due_date, issue_date::text AS issue_date, sequence_no, status, total_minor::text AS total_minor,
             source, tax_minor::text AS tax_minor
@@ -87,7 +96,13 @@ describe('BIL-11 opening balances: dry run and commit (OQ-74)', () => {
       { idem: newKey(h) },
     );
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body).toMatchObject({ mode: 'commit', rowCount: 5, loadedCount: 1, rejectedCount: 4, loadedTotalMinor: 40000 });
+    expect(res.body).toMatchObject({
+      mode: 'commit',
+      rowCount: 5,
+      loadedCount: 1,
+      rejectedCount: 4,
+      loadedTotalMinor: 40000,
+    });
     const bad = (res.body.rows as Array<{ row: number; status: string; field?: string; code?: string }>).filter(
       (r) => r.status === 'rejected',
     );
@@ -115,7 +130,9 @@ describe('BIL-11 opening balances: dry run and commit (OQ-74)', () => {
       idem: newKey(h),
     });
     expect(res.status).toBe(201);
-    expect(res.body.rows).toEqual([expect.objectContaining({ row: 1, status: 'rejected', code: 'OPENING_SET_ACTIVE' })]);
+    expect(res.body.rows).toEqual([
+      expect.objectContaining({ row: 1, status: 'rejected', code: 'OPENING_SET_ACTIVE' }),
+    ]);
     expect(res.body.loadedCount).toBe(0);
     await expectLedgerAndNumbering(h, [P.id], 'OQ-74 re-import refused');
   });
@@ -178,6 +195,22 @@ describe('BIL-11 opening balances: dry run and commit (OQ-74)', () => {
     await expectLedgerAndNumbering(h, [P.id], 'BIL-11 advance lot');
   });
 
+  it('BIL-11: a front desk user cannot import (invoice:create), and the refusal writes nothing', async () => {
+    const frontDesk = await createStaff(h, token, 'FRONT_DESK', [P.id], 'open-fd');
+    const before = await financialCounts(h, P.id);
+    const res = await importCsv(
+      h,
+      frontDesk.accessToken,
+      P.id,
+      openingCsv([['due', P.units['A-1']!, '', '100', '2026-01-15']]),
+      {
+        idem: newKey(h),
+      },
+    );
+    expect(res.status).toBe(403);
+    expect(await financialCounts(h, P.id)).toEqual(before);
+  });
+
   it('BIL-11: a commit without an Idempotency-Key is refused; a replay returns the first result, a changed file is IDEMPOTENCY_KEY_REUSED', async () => {
     const noKey = await h
       .req('post', `/properties/${Q.id}/opening-balances/import?dryRun=false`, {
@@ -192,15 +225,24 @@ describe('BIL-11 opening balances: dry run and commit (OQ-74)', () => {
     expect(first.status).toBe(201);
     const replay = await importCsv(h, token, Q.id, csv, { idem: key });
     expect(replay.body.id).toBe(first.body.id);
-    const changed = await importCsv(h, token, Q.id, openingCsv([['due', Q.units['B-1']!, '', '901', '2026-01-15']]), { idem: key });
-    expect(changed.status).toBe(409);
+    const changed = await importCsv(h, token, Q.id, openingCsv([['due', Q.units['B-1']!, '', '901', '2026-01-15']]), {
+      idem: key,
+    });
+    // ADR-0007: the same key with another body is 422 IDEMPOTENCY_KEY_REUSED (as on the invoice routes).
+    expect(changed.status).toBe(422);
     expect(changed.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
     expect(await openingInvoices(Q.id)).toHaveLength(1);
   });
 
-  it('BIL-11: a read of an import is by id with fields and include, and another tenant gets 404', async () => {
-    const [imp] = await sql<{ id: string }>(h, `SELECT id FROM receivables.opening_import WHERE property_id = $1 AND mode = 'commit' LIMIT 1`, [P.id]);
-    const got = await h.get(`/properties/${P.id}/opening-balances/imports/${imp!.id}`, token, { fields: 'id,mode,loadedCount' });
+  it('@isolation BIL-11: a read of an import is by id with fields, and another tenant gets 404', async () => {
+    const [imp] = await sql<{ id: string }>(
+      h,
+      `SELECT id FROM receivables.opening_import WHERE property_id = $1 AND mode = 'commit' LIMIT 1`,
+      [P.id],
+    );
+    const got = await h.get(`/properties/${P.id}/opening-balances/imports/${imp!.id}`, token, {
+      fields: 'id,mode,loadedCount',
+    });
     expect(got.status, JSON.stringify(got.body)).toBe(200);
     expect(Object.keys(got.body).sort()).toEqual(['id', 'loadedCount', 'mode']);
     const foreign = await h.get(`/properties/${P.id}/opening-balances/imports/${imp!.id}`, b.admin.accessToken);
@@ -239,7 +281,10 @@ describe('@concurrency opening import against postings (ADR-0015 lock order)', (
         ]),
         { idem: newKey(h) },
       ),
-      postInvoice(h, token, p.id, { target: { unitId: unit }, lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 2500 }] }),
+      postInvoice(h, token, p.id, {
+        target: { unitId: unit },
+        lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 2500 }],
+      }),
     ]);
     expect(imp.status).toBe(201);
     expect(post.status).toBe(201);
