@@ -39,6 +39,8 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
     // financial year's number series, so a repeated request returns the series it opened. These are the two I4 additions.
     // I4 slice 2 (ADR-0007, BIL-08, BIL-10): posting an invoice creates money and cancelling one reverses a balance, so a
     // repeated request must not post or cancel twice. These are the two slice-2 additions, appended in route order.
+    // I4 slice 3 (ADR-0007, OQ-62): reversing a credit application moves money back to a lot, so a repeated request must
+    // not reverse twice. The opening import is not marked: its dry run needs no key, and a commit checks the key itself.
     expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual([
       'POST /properties/{propertyId}/bookings',
       'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
@@ -47,6 +49,7 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/number-series',
       'POST /properties/{propertyId}/invoices',
       'POST /properties/{propertyId}/invoices/{invoiceId}/cancel',
+      'POST /properties/{propertyId}/credit-applications/{applicationId}/reverse',
     ]);
   });
 });

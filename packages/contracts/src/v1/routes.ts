@@ -2005,6 +2005,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     status: 200,
     errors: [400, 403, 404, 409, 422],
     idempotent: true,
+    tag: 'credit-opening',
   }),
   INV({
     method: 'post',
@@ -2023,6 +2024,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RCR.OpeningImportView,
     status: 201,
     errors: [400, 403, 404, 409, 422],
+    tag: 'credit-opening',
   }),
   INV({
     method: 'get',
@@ -2036,6 +2038,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     query: ReadParamsSchema,
     response: RCR.OpeningImportView,
     errors: [400, 403, 404],
+    tag: 'credit-opening',
   }),
   INV({
     method: 'get',

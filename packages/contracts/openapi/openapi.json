@@ -28447,7 +28447,7 @@
       "post": {
         "operationId": "reverseCreditApplication",
         "tags": [
-          "invoicing"
+          "credit-opening"
         ],
         "summary": "Reverse one credit application: the amount returns to its lot and the invoice moves back",
         "description": "OQ-62 / BR-BIL-08 / ADR-0015. Tenant administrator and accountant (invoice:delete). The reason is required. The reversal returns the amount to its original lot in one ledger row, moves the invoice back to the settlement its allocations now give, and is audited. A cancelled invoice is 409 INVALID_STATE; an application is reversed at most once. Idempotent (ADR-0007).\n\nRequirements: BIL-12, BR-BIL-08, BR-MNY-03, OQ-62",
@@ -28660,7 +28660,7 @@
       "post": {
         "operationId": "importOpeningBalances",
         "tags": [
-          "invoicing"
+          "credit-opening"
         ],
         "summary": "Import opening dues and advances from CSV (dry run or commit)",
         "description": "BIL-11 / OQ-02 / OQ-74. The body is text/csv (up to 2 MB) with the header kind,unitId,memberId,amountMinor,date. `dryRun=true` validates every row and writes only the import record. A commit needs an Idempotency-Key and loads the valid rows: a due becomes an opening invoice on the opening series with its original due date and no tax; an advance becomes a credit lot. Each bad row is reported with its row number, field and a stable code: INVALID_KIND, ONE_PARTY, INVALID_VALUE, AMOUNT_OUT_OF_RANGE, INVALID_DATE, UNIT_NOT_FOUND, UNIT_NOT_BILLABLE (a parking space), MEMBER_NOT_BILLABLE, OPENING_SET_ACTIVE (an account already has an opening set).\n\nRequirements: BIL-11, BIL-12, OQ-02, OQ-74, BR-PRK-08",
@@ -28879,7 +28879,7 @@
       "get": {
         "operationId": "getOpeningImport",
         "tags": [
-          "invoicing"
+          "credit-opening"
         ],
         "summary": "Read one opening import with its row results",
         "description": "Requirements: BIL-11, API-08",
