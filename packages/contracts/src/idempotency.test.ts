@@ -53,6 +53,10 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/invoices/{invoiceId}/cancel',
       'POST /properties/{propertyId}/credit-applications/{applicationId}/reverse',
       'POST /properties/{propertyId}/advance-lots/{lotId}/reverse',
+      // I4 slice 5 (ADR-0007, BIL-05): a preview, a post and a resume are keyed writes; a discard is not (appended).
+      'POST /properties/{propertyId}/invoice-runs',
+      'POST /properties/{propertyId}/invoice-runs/{runId}/post',
+      'POST /properties/{propertyId}/invoice-runs/{runId}/resume',
     ]);
   });
 });

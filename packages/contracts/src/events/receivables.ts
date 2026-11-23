@@ -105,6 +105,10 @@ export const RECEIVABLES_EVENT_SCHEMAS = {
   [INVOICE_POSTED_V1]: InvoicePostedPayloadSchema,
   [INVOICE_CANCELLED_V1]: InvoiceCancelledPayloadSchema,
   [INVOICE_SETTLEMENT_CHANGED_V1]: InvoiceSettlementChangedPayloadSchema,
+} as const;
+
+/** I4 slice 5 (BIL-05): the run events, registered apart from the committed receivables list (ADR-0006). */
+export const RUN_EVENT_SCHEMAS = {
   [RUN_POST_REQUESTED_V1]: RunPostRequestedPayloadSchema,
   [RUN_COMPLETED_V1]: RunCompletedPayloadSchema,
 } as const;

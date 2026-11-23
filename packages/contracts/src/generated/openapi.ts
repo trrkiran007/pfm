@@ -2807,6 +2807,136 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/invoice-runs': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the invoice runs of a property (cursor pages, filtered by state and kind)
+     * @description Requirements: BIL-05, API-08
+     */
+    get: operations['listInvoiceRuns'];
+    put?: never;
+    /**
+     * Preview an invoice run: a recurring period of the property or a bulk ad-hoc levy
+     * @description BIL-05 / BIL-08. Writes the run and its items only: no invoice, number, ledger row or account. A recurring run prices every unit of the property by its plan (BR-BIL-02); a blocked unit and a parking space are listed as skipped (BR-BIL-04, BR-PRK-08); an account with no plan, a cycle mismatch or a zero total is an exception with its stable code (OQ-63, OQ-72). A second live recurring run of the same period is 409 RUN_EXISTS (BR-BIL-01). A bulk run names its units or members and its lines (any charge head of the property). Idempotent (ADR-0007).
+     *
+     *     Requirements: BIL-05, BIL-08, BR-BIL-01, BR-BIL-02, BR-BIL-04, BR-PRK-08, OQ-63, OQ-66, OQ-72, NFR-02
+     */
+    post: operations['previewInvoiceRun'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/invoice-runs/{runId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read one invoice run; include=items embeds its first page of items
+     * @description Requirements: BIL-05, API-08, BR-ACC-01
+     */
+    get: operations['getInvoiceRun'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/invoice-runs/{runId}/items': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the items of an invoice run (cursor pages, filtered by state and exception code)
+     * @description Requirements: BIL-05, API-08
+     */
+    get: operations['listInvoiceRunItems'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/invoice-runs/{runId}/post': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Post a previewed invoice run: 202, the run moves to posting and the worker posts its batches
+     * @description BIL-05 / OQ-66. The planning facts are read again on the posting day; a changed content is 409 PREVIEW_STALE and the run stays previewed. Otherwise the issue date is the property day, the due date follows from the settings, and the run is posting (202). The posting gate applies (NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING). Version-checked; idempotent (ADR-0007).
+     *
+     *     Requirements: BIL-05, BR-BIL-01, BR-MNY-06, OQ-66, OQ-67, NFR-02
+     */
+    post: operations['postInvoiceRun'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/invoice-runs/{runId}/resume': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Resume a failed invoice run: 202, posting continues from its unposted items
+     * @description BIL-05. Only a failed run resumes. The stored issue date and snapshot are used unchanged (no re-read). Items already posted stay posted; a duplicate job is harmless. Version-checked; idempotent (ADR-0007).
+     *
+     *     Requirements: BIL-05, NFR-02
+     */
+    post: operations['resumeInvoiceRun'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/invoice-runs/{runId}/discard': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Discard a previewed invoice run (it frees its period for a new preview)
+     * @description Requirements: BIL-05, BR-BIL-01
+     */
+    post: operations['discardInvoiceRun'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5612,6 +5742,164 @@ export interface components {
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       targetId: string;
+    };
+    InvoiceRunCounts: {
+      items: number;
+      ready: number;
+      posted: number;
+      skipped: number;
+      exception: number;
+    };
+    InvoiceRunDangling: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      assignmentId: string;
+      targetType: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      targetId: string;
+    };
+    InvoiceRunItem: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      position: number;
+      /** @enum {string} */
+      subjectKind: 'unit' | 'member';
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      subjectId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string | null;
+      /** @enum {string} */
+      state: 'ready' | 'posted' | 'skipped' | 'exception';
+      /** @example NO_FEE_PLAN */
+      code: string | null;
+      /**
+       * @example [
+       *       "VACANT_UNIT"
+       *     ]
+       */
+      warnings: string[];
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      feePlanId: string | null;
+      feePlanVersion: number | null;
+      totalMinor: number;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      invoiceId: string | null;
+    };
+    InvoiceRun: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /** @enum {string} */
+      kind: 'recurring' | 'ad_hoc';
+      /** @enum {string} */
+      state: 'previewed' | 'awaiting_approval' | 'posting' | 'posted' | 'failed' | 'discarded';
+      /** @example 2026-12-01 */
+      periodStart: string | null;
+      /** @example 2026-12-01 */
+      periodEnd: string | null;
+      /** @enum {string|null} */
+      cycle: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly' | null;
+      /**
+       * @description Fixed when posting starts (OQ-66); never changes after.
+       * @example 2026-12-01
+       */
+      issueDate: string | null;
+      /** @example 2026-12-01 */
+      dueDate: string | null;
+      batchSize: number;
+      /** @description SHA-256 of the planning content (no names, no line ids). */
+      snapshotHash: string;
+      counts: components['schemas']['InvoiceRunCounts'];
+      /** @enum {string} */
+      currency: 'INR';
+      totalMinor: number;
+      failureCode: string | null;
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      updatedAt: string;
+      version: number;
+      /** @description Preview only (m11): assignments whose target the property no longer holds. Never dropped. */
+      dangling?: components['schemas']['InvoiceRunDangling'][];
+      /** @description include=items: the first page of items. */
+      items?: components['schemas']['InvoiceRunItem'][];
+    };
+    PreviewInvoiceRun:
+      | {
+          /** @enum {string} */
+          kind: 'recurring';
+          /**
+           * @description Any day of the period to bill. The period follows the property cycle (OQ-63). Defaults to the property day.
+           * @example 2026-12-01
+           */
+          period?: string;
+        }
+      | {
+          /** @enum {string} */
+          kind: 'ad_hoc';
+          /** @description The units or members billed. A target appears once. */
+          targets: {
+            /** @enum {string} */
+            kind: 'unit' | 'member';
+            /**
+             * Format: uuid
+             * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+             */
+            id: string;
+          }[];
+          /** @description The lines of every target. A charge head appears once. */
+          lines: {
+            /**
+             * Format: uuid
+             * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+             */
+            chargeHeadId: string;
+            /**
+             * @description Integer paise, above zero and at most 2^53-1 (BR-MNY-01). Never a decimal.
+             * @example 50000
+             */
+            amountMinor: number;
+            description?: string | null;
+          }[];
+        };
+    InvoiceRunList: {
+      items: components['schemas']['InvoiceRun'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    InvoiceRunItemList: {
+      items: components['schemas']['InvoiceRunItem'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    InvoiceRunVersion: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
     };
   };
   responses: never;
@@ -22812,6 +23100,1144 @@ export interface operations {
            *       }
            *     }
            */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listInvoiceRuns: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        state?: 'previewed' | 'awaiting_approval' | 'posting' | 'posted' | 'failed' | 'discarded';
+        kind?: 'recurring' | 'ad_hoc';
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the invoice runs of a property (cursor pages, filtered by state and kind) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f5a0-1111-7aaa-8bbb-000000000001",
+           *           "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *           "kind": "recurring",
+           *           "state": "previewed",
+           *           "periodStart": "2026-12-01",
+           *           "periodEnd": "2026-12-31",
+           *           "cycle": "monthly",
+           *           "issueDate": null,
+           *           "dueDate": null,
+           *           "batchSize": 100,
+           *           "snapshotHash": "d2c1a7e0f4b8a9c3e5d7f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2",
+           *           "counts": {
+           *             "items": 3,
+           *             "ready": 2,
+           *             "posted": 0,
+           *             "skipped": 0,
+           *             "exception": 1
+           *           },
+           *           "currency": "INR",
+           *           "totalMinor": 236000,
+           *           "failureCode": null,
+           *           "createdAt": "2026-11-23T09:00:00.000Z",
+           *           "updatedAt": "2026-11-23T09:00:00.000Z",
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['InvoiceRunList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  previewInvoiceRun: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "kind": "recurring",
+         *       "period": "2026-12-01"
+         *     }
+         */
+        'application/json': components['schemas']['PreviewInvoiceRun'];
+      };
+    };
+    responses: {
+      /** @description Preview an invoice run: a recurring period of the property or a bulk ad-hoc levy */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f5a0-1111-7aaa-8bbb-000000000001",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "kind": "recurring",
+           *       "state": "previewed",
+           *       "periodStart": "2026-12-01",
+           *       "periodEnd": "2026-12-31",
+           *       "cycle": "monthly",
+           *       "issueDate": null,
+           *       "dueDate": null,
+           *       "batchSize": 100,
+           *       "snapshotHash": "d2c1a7e0f4b8a9c3e5d7f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2",
+           *       "counts": {
+           *         "items": 3,
+           *         "ready": 2,
+           *         "posted": 0,
+           *         "skipped": 0,
+           *         "exception": 1
+           *       },
+           *       "currency": "INR",
+           *       "totalMinor": 236000,
+           *       "failureCode": null,
+           *       "createdAt": "2026-11-23T09:00:00.000Z",
+           *       "updatedAt": "2026-11-23T09:00:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['InvoiceRun'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: RUN_EXISTS, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RUN_EXISTS",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getInvoiceRun: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read one invoice run; include=items embeds its first page of items */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f5a0-1111-7aaa-8bbb-000000000001",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "kind": "recurring",
+           *       "state": "previewed",
+           *       "periodStart": "2026-12-01",
+           *       "periodEnd": "2026-12-31",
+           *       "cycle": "monthly",
+           *       "issueDate": null,
+           *       "dueDate": null,
+           *       "batchSize": 100,
+           *       "snapshotHash": "d2c1a7e0f4b8a9c3e5d7f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2",
+           *       "counts": {
+           *         "items": 3,
+           *         "ready": 2,
+           *         "posted": 0,
+           *         "skipped": 0,
+           *         "exception": 1
+           *       },
+           *       "currency": "INR",
+           *       "totalMinor": 236000,
+           *       "failureCode": null,
+           *       "createdAt": "2026-11-23T09:00:00.000Z",
+           *       "updatedAt": "2026-11-23T09:00:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['InvoiceRun'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listInvoiceRunItems: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        state?: 'ready' | 'posted' | 'skipped' | 'exception';
+        code?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the items of an invoice run (cursor pages, filtered by state and exception code) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f5b0-2222-7aaa-8bbb-000000000002",
+           *           "position": 1,
+           *           "subjectKind": "unit",
+           *           "subjectId": "0196f4e0-6666-7aaa-8bbb-000000000007",
+           *           "accountId": null,
+           *           "state": "ready",
+           *           "code": null,
+           *           "warnings": [],
+           *           "feePlanId": "0196f4b0-3333-7aaa-8bbb-000000000004",
+           *           "feePlanVersion": 1,
+           *           "totalMinor": 118000,
+           *           "invoiceId": null
+           *         },
+           *         {
+           *           "id": "0196f5b0-3333-7aaa-8bbb-000000000003",
+           *           "position": 3,
+           *           "subjectKind": "unit",
+           *           "subjectId": "0196f4e0-6666-7aaa-8bbb-000000000008",
+           *           "accountId": null,
+           *           "state": "exception",
+           *           "code": "NO_FEE_PLAN",
+           *           "warnings": [],
+           *           "feePlanId": null,
+           *           "feePlanVersion": null,
+           *           "totalMinor": 0,
+           *           "invoiceId": null
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['InvoiceRunItemList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  postInvoiceRun: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1
+         *     }
+         */
+        'application/json': components['schemas']['InvoiceRunVersion'];
+      };
+    };
+    responses: {
+      /** @description Post a previewed invoice run: 202, the run moves to posting and the worker posts its batches */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f5a0-1111-7aaa-8bbb-000000000001",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "kind": "recurring",
+           *       "state": "posting",
+           *       "periodStart": "2026-12-01",
+           *       "periodEnd": "2026-12-31",
+           *       "cycle": "monthly",
+           *       "issueDate": "2026-11-23",
+           *       "dueDate": "2026-12-08",
+           *       "batchSize": 100,
+           *       "snapshotHash": "d2c1a7e0f4b8a9c3e5d7f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2",
+           *       "counts": {
+           *         "items": 3,
+           *         "ready": 2,
+           *         "posted": 0,
+           *         "skipped": 0,
+           *         "exception": 1
+           *       },
+           *       "currency": "INR",
+           *       "totalMinor": 236000,
+           *       "failureCode": null,
+           *       "createdAt": "2026-11-23T09:00:00.000Z",
+           *       "updatedAt": "2026-11-23T09:00:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['InvoiceRun'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, PREVIEW_STALE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED, NO_COLLECTING_ENTITY. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  resumeInvoiceRun: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 3
+         *     }
+         */
+        'application/json': components['schemas']['InvoiceRunVersion'];
+      };
+    };
+    responses: {
+      /** @description Resume a failed invoice run: 202, posting continues from its unposted items */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f5a0-1111-7aaa-8bbb-000000000001",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "kind": "recurring",
+           *       "state": "posting",
+           *       "periodStart": "2026-12-01",
+           *       "periodEnd": "2026-12-31",
+           *       "cycle": "monthly",
+           *       "issueDate": "2026-11-23",
+           *       "dueDate": "2026-12-08",
+           *       "batchSize": 100,
+           *       "snapshotHash": "d2c1a7e0f4b8a9c3e5d7f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2",
+           *       "counts": {
+           *         "items": 3,
+           *         "ready": 2,
+           *         "posted": 0,
+           *         "skipped": 0,
+           *         "exception": 1
+           *       },
+           *       "currency": "INR",
+           *       "totalMinor": 236000,
+           *       "failureCode": null,
+           *       "createdAt": "2026-11-23T09:00:00.000Z",
+           *       "updatedAt": "2026-11-23T09:00:00.000Z",
+           *       "version": 4
+           *     }
+           */
+          'application/json': components['schemas']['InvoiceRun'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED, NO_COLLECTING_ENTITY. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  discardInvoiceRun: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        runId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1
+         *     }
+         */
+        'application/json': components['schemas']['InvoiceRunVersion'];
+      };
+    };
+    responses: {
+      /** @description Discard a previewed invoice run (it frees its period for a new preview) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f5a0-1111-7aaa-8bbb-000000000001",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "kind": "recurring",
+           *       "state": "discarded",
+           *       "periodStart": "2026-12-01",
+           *       "periodEnd": "2026-12-31",
+           *       "cycle": "monthly",
+           *       "issueDate": null,
+           *       "dueDate": null,
+           *       "batchSize": 100,
+           *       "snapshotHash": "d2c1a7e0f4b8a9c3e5d7f1a2b4c6d8e0f2a4b6c8d0e2f4a6b8c0d2e4f6a8b0c2",
+           *       "counts": {
+           *         "items": 3,
+           *         "ready": 2,
+           *         "posted": 0,
+           *         "skipped": 0,
+           *         "exception": 1
+           *       },
+           *       "currency": "INR",
+           *       "totalMinor": 236000,
+           *       "failureCode": null,
+           *       "createdAt": "2026-11-23T09:00:00.000Z",
+           *       "updatedAt": "2026-11-23T09:00:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['InvoiceRun'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

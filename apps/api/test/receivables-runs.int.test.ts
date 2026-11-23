@@ -3,7 +3,7 @@ import { startHarness, type Harness } from './support/harness';
 import { makeProperty, newKey, sql, type PropertyFixture } from './support/receivables-s2';
 import { todayIst } from './support/receivables-invariants';
 import { parkingFixture } from './support/registry';
-import { RECEIVABLES_EVENT_SCHEMAS, RUN_COMPLETED_V1, RUN_POST_REQUESTED_V1 } from '@propsquare/contracts';
+import { RUN_COMPLETED_V1, RUN_EVENT_SCHEMAS, RUN_POST_REQUESTED_V1 } from '@propsquare/contracts';
 import { auditRows, buildWorld, createProperty, type TenantWorld, type World } from './support/world';
 
 /**
@@ -414,7 +414,7 @@ describe('CLAUDE.md section 9: the run events of a real post parse against their
       [run.body.id, RUN_POST_REQUESTED_V1],
     );
     expect(rows).toHaveLength(1);
-    const schema = RECEIVABLES_EVENT_SCHEMAS[RUN_POST_REQUESTED_V1];
+    const schema = RUN_EVENT_SCHEMAS[RUN_POST_REQUESTED_V1];
     expect(schema.safeParse(rows[0]!.payload).success).toBe(true);
     expect(RUN_COMPLETED_V1).toBe('receivables.invoice-run.completed.v1');
   });
