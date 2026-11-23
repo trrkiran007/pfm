@@ -51,9 +51,10 @@ CREATE TABLE receivables.invoice_run (
   CONSTRAINT invoice_run_issued_when_posting CHECK (
     state NOT IN ('posting', 'posted', 'failed') OR issue_date IS NOT NULL)
 );
--- BR-BIL-01 / OQ-03: at most one non-discarded recurring run per property and period.
+-- BR-BIL-01 / OQ-03 / A8 (M11): at most one unfinished recurring run per property and period. A posted or discarded run
+-- does not block a new run of its period: the new run skips the accounts already invoiced and bills the cancelled ones.
 CREATE UNIQUE INDEX invoice_run_one_live_recurring ON receivables.invoice_run (tenant_id, property_id, period_start)
-  WHERE kind = 'recurring' AND state <> 'discarded';
+  WHERE kind = 'recurring' AND state IN ('previewed', 'awaiting_approval', 'posting', 'failed');
 CREATE INDEX invoice_run_by_state ON receivables.invoice_run (tenant_id, property_id, state, created_at);
 
 CREATE FUNCTION receivables.invoice_run_guard() RETURNS trigger LANGUAGE plpgsql AS $$

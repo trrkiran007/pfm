@@ -245,7 +245,8 @@ export class PgInvoiceRunRepository implements InvoiceRunRepository {
   async liveRecurringFor(periodStart: LocalDate): Promise<InvoiceRunRow | null> {
     const { rows } = await this.client.query<RunDbRow>(
       `SELECT ${RUN_COLUMNS} FROM receivables.invoice_run
-        WHERE tenant_id = $1 AND property_id = $2 AND kind = 'recurring' AND state <> 'discarded' AND period_start = $3`,
+        WHERE tenant_id = $1 AND property_id = $2 AND kind = 'recurring' AND period_start = $3
+          AND state IN ('previewed', 'awaiting_approval', 'posting', 'failed')`,
       [this.tenantId, this.propertyId, periodStart],
     );
     return rows[0] ? toRun(rows[0]) : null;

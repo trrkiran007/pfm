@@ -79,6 +79,9 @@ import type {
 /** The consumer name the run poster records in the inbox (ADR-0006). */
 export const RUN_POSTER_CONSUMER = 'receivables.invoice-run-poster';
 
+/** A7: the stable failure reason of a run whose property was archived while it was posting (ORG-07). */
+const PROPERTY_ARCHIVED_CODE = 'PROPERTY_ARCHIVED';
+
 /** Upper bound of a bulk run's targets and of one page read for the planning (NFR-02). */
 const MAX_TARGETS = 5000;
 const MAX_LINES = 50;
@@ -1003,8 +1006,6 @@ export class InvoiceRunPoster {
     readonly requestId: string;
   }): Promise<PostOutcome> {
     const scope = { tenantId: job.tenantId, propertyId: job.propertyId };
-    const property = await this.d.properties.find(job.tenantId, job.propertyId);
-    if (!property) return { status: 'not_found', invoices: 0, skipped: 0 };
     const meta: RequestMeta = { requestId: job.requestId, ip: null, userAgent: null };
     const actor: Actor = {
       userId: job.requestedBy,
@@ -1017,6 +1018,14 @@ export class InvoiceRunPoster {
     let invoices = 0;
     let skipped = 0;
     for (;;) {
+      // A7 (M10, ORG-07): the property is read on every batch. An archived property stops its run: the run fails with a
+      // stable reason and no further invoice is posted; the posted ones stay posted.
+      const property = await this.d.properties.find(job.tenantId, job.propertyId);
+      if (!property) return { status: 'not_found', invoices, skipped };
+      if (property.archived) {
+        await this.fail(scope, job.runId, PROPERTY_ARCHIVED_CODE);
+        return { status: 'failed', invoices, skipped, code: PROPERTY_ARCHIVED_CODE };
+      }
       const prefetch = await this.d.uow.snapshot(scope, async (tx) => {
         const run = await tx.runs.get(job.runId);
         if (!run) return null;

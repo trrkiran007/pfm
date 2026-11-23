@@ -232,7 +232,7 @@ describe('A8 (M11, BR-BIL-01) BIL-05 a posted or discarded run does not block a 
       `SELECT id::text FROM receivables.invoice WHERE property_id = $1 AND source = 'recurring' ORDER BY id LIMIT 1`,
       [fx.id],
     );
-    const cancel = await cancelInvoice(h, a.admin.accessToken, fx.id, one[0]!.id, { version: 1 });
+    const cancel = await cancelInvoice(h, a.admin.accessToken, fx.id, one[0]!.id, { version: 1, reason: "Issued in error" });
     expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
 
     const third = await preview(fx.id, { kind: 'recurring', period });
