@@ -222,7 +222,8 @@ function payloadOf(
   return {
     lines: result.lines.map((l) => ({
       chargeHeadId: l.chargeHeadId,
-      description: descriptions.get(l.chargeHeadId) ?? heads.get(l.chargeHeadId)?.name ?? '',
+      // C6: an omitted description (the field is optional) is the charge head's name, never an empty line.
+      description: descriptions.get(l.chargeHeadId) || heads.get(l.chargeHeadId)?.name || '',
       hsnSac: heads.get(l.chargeHeadId)?.hsnSac ?? null,
       taxRateBp: l.taxRateBp.toString(),
       amountMinor: l.amountMinor.toString(),

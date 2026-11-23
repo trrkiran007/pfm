@@ -139,15 +139,16 @@ const exceptionOfDomainCode = (code: string): RunExceptionCode => {
 };
 
 /**
- * BIL-05 / BR-BIL-02 / BR-BIL-04 / OQ-63 / OQ-72 (pure): the preview of one account. Order: no plan (exception); already
- * invoiced for this plan and period (skip, BR-BIL-01); plan cycle not the property's (exception, OQ-63); a vacant unit
- * skipped by the setting (skip, BR-BIL-04); then the lines priced, taxed and totalled, and every failure as its exception.
+ * BIL-05 / BR-BIL-02 / BR-BIL-04 / OQ-63 / OQ-72 (pure): the preview of one account. Order: a vacant unit skipped by the
+ * setting (skip, BR-BIL-04; before any plan is looked up, C5); no plan (exception); already invoiced for this plan and
+ * period (skip, BR-BIL-01); plan cycle not the property's (exception, OQ-63); then the lines priced, taxed and totalled,
+ * and every failure as its exception.
  */
 export function previewAccount(input: PreviewAccountInput): PreviewAccountResult {
+  if (input.vacant && input.skipVacantUnits) return skipped('VACANT_SKIPPED');
   if (!input.resolution.ok) return exception('NO_FEE_PLAN');
   if (input.alreadyInvoiced) return skipped('ALREADY_INVOICED');
   if (input.planCycle !== input.propertyCycle) return exception('PLAN_CYCLE_MISMATCH');
-  if (input.vacant && input.skipVacantUnits) return skipped('VACANT_SKIPPED');
   const subject =
     input.subject.kind === 'unit'
       ? ({ kind: 'unit', unit: input.subject.unit } as const)
