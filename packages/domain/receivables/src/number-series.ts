@@ -27,9 +27,17 @@ const PREFIX_RE = /^[A-Z0-9-]{1,4}$/;
 const invalid = (field: string, message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);
 
+/**
+ * D3: only ASCII letters are folded to upper case, so 'ß', 'ı' and 'ſ' stay what they are and fail the ASCII pattern
+ * (String.prototype.toUpperCase would turn them into 'SS', 'I' and 'S').
+ */
+export function asciiUpperCase(value: string): string {
+  return value.replace(/[a-z]+/g, (run) => run.toUpperCase());
+}
+
 /** OQ-69: upper-cased; letters, digits and hyphen only; at most four characters, so the number fits in 16. */
 export function normalizePrefix(value: string): Result<string, DomainError> {
-  const v = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  const v = typeof value === 'string' ? asciiUpperCase(value.trim()) : '';
   if (!PREFIX_RE.test(v)) return err(invalid('prefix', 'must be 1 to 4 letters, digits or hyphens'));
   return ok(v);
 }

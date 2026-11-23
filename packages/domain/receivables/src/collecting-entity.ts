@@ -9,6 +9,7 @@ import {
   type Result,
 } from '@propsquare/shared-kernel';
 import { ReceivablesErrorCodes } from './errors';
+import { asciiUpperCase } from './number-series';
 
 /** RWA-01 bank details as entered. Stored envelope-encrypted by infrastructure, never returned in clear. */
 export interface BankDetails {
@@ -72,7 +73,8 @@ export function validateBankDetails(
   if (!bank.ok) return bank;
   const number = typeof input.accountNumber === 'string' ? input.accountNumber.trim() : '';
   if (!ACCOUNT_NUMBER_RE.test(number)) return err(invalid('accountNumber', 'must be 6 to 18 digits'));
-  const ifsc = typeof input.ifsc === 'string' ? input.ifsc.trim().toUpperCase() : '';
+  // D3: ASCII is folded before the pattern check; a non-ASCII look-alike is refused, never folded.
+  const ifsc = typeof input.ifsc === 'string' ? asciiUpperCase(input.ifsc.trim()) : '';
   if (!IFSC_RE.test(ifsc)) return err(invalid('ifsc', 'must be an IFSC code'));
   return ok({ accountHolderName: holder.value, accountNumber: number, ifsc, bankName: bank.value });
 }
@@ -90,7 +92,8 @@ export function maskBankDetails(b: BankDetails): MaskedBankDetails {
 
 /** RWA-01: an optional GSTIN-shaped tax registration, stored in upper case. Absent is allowed (OQ-70). */
 export function validateTaxRegistration(value: string | null | undefined): Result<string | null, DomainError> {
-  const v = typeof value === 'string' ? value.trim().toUpperCase() : '';
+  // D3: ASCII is folded before the pattern check; a non-ASCII look-alike is refused, never folded.
+  const v = typeof value === 'string' ? asciiUpperCase(value.trim()) : '';
   if (v === '') return ok(null);
   if (!GSTIN_RE.test(v)) return err(invalid('taxRegistration', 'must be a 15 character tax registration'));
   return ok(v);
