@@ -131,7 +131,8 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
         propertyId,
         {
           legalName: 'Synthetic Maintenance Trust',
-          taxRegistration: null,
+          // R1 / OQ-70: a taxed line needs a registration; a synthetic one unless a test passes null.
+          taxRegistration: '36SYNTH0002Q1Z5',
           bank: BANK,
           idempotency: { key: `create-${ids.next()}`, requestHash: 'create' },
           ...over,
