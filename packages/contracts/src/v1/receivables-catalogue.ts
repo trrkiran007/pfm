@@ -1,7 +1,7 @@
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
 import { ReceivablesParams } from './receivables';
-import { ListParamsSchema, paginated, VersionSchema } from './shared';
+import { ListParamsSchema, paginated, ReadParamsSchema, VersionSchema } from './shared';
 
 /**
  * Receivables contract, I4 slice 4: charge heads (BIL-01), fee plans with their lines (BIL-02) and the assignment of a
@@ -13,12 +13,10 @@ export const ChargeHeadItemParams = ReceivablesParams.extend({ chargeHeadId: Uui
 export const FeePlanItemParams = ReceivablesParams.extend({ feePlanId: UuidV7Schema });
 export const FeePlanAssignmentItemParams = ReceivablesParams.extend({ assignmentId: UuidV7Schema });
 
-const PaiseSchema = z
-  .number()
-  .int()
-  .min(0)
-  .max(Number.MAX_SAFE_INTEGER)
-  .openapi({ description: 'Integer paise, at most 2^53-1 (BR-MNY-01). Never a decimal.', example: 50000 });
+const PaiseSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).openapi({
+  description: 'Integer paise, above zero and at most 2^53-1 (BR-MNY-01). Never a decimal.',
+  example: 50000,
+});
 
 const CycleSchema = z.enum(['monthly', 'quarterly', 'half_yearly', 'yearly']).openapi({
   description: 'OQ-63: the property cycle is authoritative; a plan on another cycle is stored and reports it.',
@@ -35,7 +33,11 @@ export const CreateChargeHeadBody = z
       .max(10000)
       .openapi({ description: 'Tax rate in basis points (1800 is 18 per cent). Zero is allowed (OQ-70).' }),
     hsnSac: z.string().max(20).nullish().openapi({ description: '4 to 8 letters or digits (ASCII).' }),
-    ledgerCode: z.string().max(40).nullish(),
+    ledgerCode: z
+      .string()
+      .max(32)
+      .nullish()
+      .openapi({ description: '1 to 32 letters, digits, dots, hyphens or underscores.' }),
     allocationPriority: z
       .number()
       .int()
@@ -51,7 +53,11 @@ export const PatchChargeHeadBody = z
     name: z.string().min(1).max(100).optional(),
     taxRateBp: z.number().int().min(0).max(10000).optional(),
     hsnSac: z.string().max(20).nullish(),
-    ledgerCode: z.string().max(40).nullish(),
+    ledgerCode: z
+      .string()
+      .max(32)
+      .nullish()
+      .openapi({ description: '1 to 32 letters, digits, dots, hyphens or underscores.' }),
     allocationPriority: z.number().int().min(1).max(1000).optional(),
   })
   .openapi('PatchChargeHeadBody', { description: 'Name at least one field; a PATCH naming none is 400.' });
@@ -113,6 +119,9 @@ export const PatchFeePlanBody = z
 
 export const FeePlanLineView = z
   .object({
+    currency: z
+      .literal('INR')
+      .openapi({ description: 'The currency of the paise amounts (INR for every property in MVP).' }),
     id: UuidV7Schema,
     sortOrder: z.number().int(),
     kind: z.enum(['fixed', 'per_area', 'per_unit_type']),
@@ -126,6 +135,7 @@ export const FeePlanLineView = z
 
 export const FeePlanView = z
   .object({
+    currency: z.literal('INR').openapi({ description: 'The currency of the paise amounts on the lines (INR).' }),
     id: UuidV7Schema,
     name: z.string(),
     cycle: CycleSchema,
@@ -142,7 +152,14 @@ export const FeePlanView = z
 
 export const FeePlanList = paginated('FeePlanList', FeePlanView);
 
-export const FeePlanListQuery = ListParamsSchema.extend({ cycle: CycleSchema.optional() });
+/** C2: the include parameter names what it embeds on a fee plan read or list. */
+const PlanInclude = z.string().max(200).optional().openapi({
+  description:
+    'Comma-separated related records to embed. `lines` embeds the fee plan lines (on the list, lines are omitted without include=lines).',
+});
+
+export const FeePlanListQuery = ListParamsSchema.extend({ cycle: CycleSchema.optional(), include: PlanInclude });
+export const FeePlanReadQuery = ReadParamsSchema.extend({ include: PlanInclude });
 
 /** BIL-03: the target a plan is assigned to. The property default for members targets the property itself (OQ-64). */
 export const AssignmentTargetType = z.enum(['unit', 'structure_node', 'unit_type', 'member', 'property_members']);

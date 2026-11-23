@@ -8089,7 +8089,8 @@
               "string",
               "null"
             ],
-            "maxLength": 40
+            "maxLength": 32,
+            "description": "1 to 32 letters, digits, dots, hyphens or underscores."
           },
           "allocationPriority": {
             "type": "integer",
@@ -8134,7 +8135,8 @@
               "string",
               "null"
             ],
-            "maxLength": 40
+            "maxLength": 32,
+            "description": "1 to 32 letters, digits, dots, hyphens or underscores."
           },
           "allocationPriority": {
             "type": "integer",
@@ -8150,6 +8152,13 @@
       "FeePlanLineView": {
         "type": "object",
         "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ],
+            "description": "The currency of the paise amounts (INR for every property in MVP)."
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -8206,6 +8215,7 @@
           }
         },
         "required": [
+          "currency",
           "id",
           "sortOrder",
           "kind",
@@ -8219,6 +8229,13 @@
       "FeePlanView": {
         "type": "object",
         "properties": {
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ],
+            "description": "The currency of the paise amounts on the lines (INR)."
+          },
           "id": {
             "type": "string",
             "format": "uuid",
@@ -8254,6 +8271,7 @@
           }
         },
         "required": [
+          "currency",
           "id",
           "name",
           "cycle",
@@ -8298,9 +8316,9 @@
               },
               "amountMinor": {
                 "type": "integer",
-                "minimum": 0,
+                "minimum": 1,
                 "maximum": 9007199254740991,
-                "description": "Integer paise, at most 2^53-1 (BR-MNY-01). Never a decimal.",
+                "description": "Integer paise, above zero and at most 2^53-1 (BR-MNY-01). Never a decimal.",
                 "example": 50000
               }
             },
@@ -8327,7 +8345,7 @@
               },
               "ratePerUnitMinor": {
                 "type": "integer",
-                "minimum": 0,
+                "minimum": 1,
                 "maximum": 9007199254740991,
                 "description": "Paise per area unit of rateUom.",
                 "example": 50000
@@ -8370,9 +8388,9 @@
               },
               "amountMinor": {
                 "type": "integer",
-                "minimum": 0,
+                "minimum": 1,
                 "maximum": 9007199254740991,
-                "description": "Integer paise, at most 2^53-1 (BR-MNY-01). Never a decimal.",
+                "description": "Integer paise, above zero and at most 2^53-1 (BR-MNY-01). Never a decimal.",
                 "example": 50000
               }
             },
@@ -31021,7 +31039,7 @@
             "schema": {
               "type": "string",
               "maxLength": 200,
-              "description": "API-08: comma-separated related records to embed."
+              "description": "Comma-separated related records to embed. `lines` embeds the fee plan lines (on the list, lines are omitted without include=lines)."
             },
             "required": false,
             "name": "include",
@@ -31063,6 +31081,7 @@
                 "example": {
                   "items": [
                     {
+                      "currency": "INR",
                       "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
                       "name": "Standard",
                       "cycle": "monthly",
@@ -31070,6 +31089,7 @@
                       "cycleMatchesProperty": true,
                       "lines": [
                         {
+                          "currency": "INR",
                           "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
                           "sortOrder": 1,
                           "kind": "fixed",
@@ -31080,6 +31100,7 @@
                           "unitTypeId": null
                         },
                         {
+                          "currency": "INR",
                           "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
                           "sortOrder": 2,
                           "kind": "per_area",
@@ -31246,6 +31267,7 @@
                   "$ref": "#/components/schemas/FeePlanView"
                 },
                 "example": {
+                  "currency": "INR",
                   "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
                   "name": "Standard",
                   "cycle": "monthly",
@@ -31253,6 +31275,7 @@
                   "cycleMatchesProperty": true,
                   "lines": [
                     {
+                      "currency": "INR",
                       "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
                       "sortOrder": 1,
                       "kind": "fixed",
@@ -31263,6 +31286,7 @@
                       "unitTypeId": null
                     },
                     {
+                      "currency": "INR",
                       "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
                       "sortOrder": 2,
                       "kind": "per_area",
@@ -31370,7 +31394,7 @@
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE.",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31450,7 +31474,7 @@
             "schema": {
               "type": "string",
               "maxLength": 200,
-              "description": "API-08: comma-separated related records to embed."
+              "description": "Comma-separated related records to embed. `lines` embeds the fee plan lines (on the list, lines are omitted without include=lines)."
             },
             "required": false,
             "name": "include",
@@ -31475,6 +31499,7 @@
                   "$ref": "#/components/schemas/FeePlanView"
                 },
                 "example": {
+                  "currency": "INR",
                   "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
                   "name": "Standard",
                   "cycle": "monthly",
@@ -31482,6 +31507,7 @@
                   "cycleMatchesProperty": true,
                   "lines": [
                     {
+                      "currency": "INR",
                       "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
                       "sortOrder": 1,
                       "kind": "fixed",
@@ -31492,6 +31518,7 @@
                       "unitTypeId": null
                     },
                     {
+                      "currency": "INR",
                       "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
                       "sortOrder": 2,
                       "kind": "per_area",
@@ -31656,6 +31683,7 @@
                   "$ref": "#/components/schemas/FeePlanView"
                 },
                 "example": {
+                  "currency": "INR",
                   "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
                   "name": "Standard",
                   "cycle": "monthly",
@@ -31663,6 +31691,7 @@
                   "cycleMatchesProperty": true,
                   "lines": [
                     {
+                      "currency": "INR",
                       "id": "0196f4f0-7777-7aaa-8bbb-00000000000a",
                       "sortOrder": 1,
                       "kind": "fixed",
@@ -31770,7 +31799,7 @@
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE.",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -32253,6 +32282,24 @@
               }
             }
           },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
           "401": {
             "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
             "content": {
@@ -32291,6 +32338,24 @@
                 "example": {
                   "error": {
                     "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
                     "message": "The request was refused; see the stable code.",
                     "details": [],
                     "requestId": "req-example-0001"

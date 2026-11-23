@@ -24,6 +24,7 @@ const head = {
 
 const lines = [
   {
+    currency: 'INR',
     id: '0196f4f0-7777-7aaa-8bbb-000000000008',
     sortOrder: 1,
     kind: 'fixed',
@@ -34,6 +35,7 @@ const lines = [
     unitTypeId: null,
   },
   {
+    currency: 'INR',
     id: '0196f4f0-7777-7aaa-8bbb-000000000009',
     sortOrder: 2,
     kind: 'per_area',
@@ -45,7 +47,15 @@ const lines = [
   },
 ];
 
-const plan = { id: PLAN, name: 'Standard', cycle: 'monthly', version: 1, cycleMatchesProperty: true, lines };
+const plan = {
+  currency: 'INR',
+  id: PLAN,
+  name: 'Standard',
+  cycle: 'monthly',
+  version: 1,
+  cycleMatchesProperty: true,
+  lines,
+};
 
 const assignment = { id: ASSIGNMENT, feePlanId: PLAN, targetType: 'unit', targetId: UNIT, version: 1 };
 
@@ -76,7 +86,7 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['CONFLICT'],
-    422: ['PROPERTY_ARCHIVED', 'AMOUNT_OUT_OF_RANGE'],
+    422: ['PROPERTY_ARCHIVED'],
   },
   getFeePlan: ERRORS_READ,
   updateFeePlan: {
@@ -84,7 +94,7 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'CONFLICT'],
-    422: ['PROPERTY_ARCHIVED', 'AMOUNT_OUT_OF_RANGE'],
+    422: ['PROPERTY_ARCHIVED'],
   },
   listFeePlanAssignments: ERRORS_READ,
   createFeePlanAssignment: {
@@ -95,8 +105,10 @@ export const codes = {
     422: ['PROPERTY_ARCHIVED'],
   },
   deleteFeePlanAssignment: {
+    400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
     422: ['PROPERTY_ARCHIVED'],
   },
 } as const;

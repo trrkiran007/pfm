@@ -31,46 +31,46 @@ function project<T extends object>(value: T, fields: Set<string>): Partial<T> {
 const toNumber = (v: bigint | null): number | null => (v === null ? null : Number(v));
 const fromNumber = (v: number): bigint => BigInt(v);
 
+/** C4: the paise on a plan are INR, as the invoice views state them (the one currency of MVP). */
+const CURRENCY = 'INR' as const;
+
 function lineView(l: FeePlanLineDto) {
   return {
     ...l,
+    currency: CURRENCY,
     amountMinor: toNumber(l.amountMinor),
     ratePerUnitMinor: toNumber(l.ratePerUnitMinor),
   };
 }
 
 function planView(p: FeePlanDto) {
-  return { ...p, lines: p.lines.map(lineView) };
+  return { ...p, currency: CURRENCY, lines: p.lines.map(lineView) };
 }
 
-type LineBody = {
-  kind: 'fixed' | 'per_area' | 'per_unit_type';
-  chargeHeadId: string;
-  amountMinor?: number;
-  ratePerUnitMinor?: number;
-  rateUom?: 'sqft' | 'sqm';
-  unitTypeId?: string;
-};
+type LineBody =
+  | { kind: 'fixed'; chargeHeadId: string; amountMinor: number }
+  | { kind: 'per_area'; chargeHeadId: string; ratePerUnitMinor: number; rateUom: 'sqft' | 'sqm' }
+  | { kind: 'per_unit_type'; chargeHeadId: string; unitTypeId: string; amountMinor: number };
 
 /** The request lines as the domain takes them (paise as bigint). */
 function linesIn(lines: LineBody[]) {
   return lines.map((l) => {
     switch (l.kind) {
       case 'fixed':
-        return { kind: 'fixed' as const, chargeHeadId: l.chargeHeadId, amountMinor: fromNumber(l.amountMinor ?? 0) };
+        return { kind: 'fixed' as const, chargeHeadId: l.chargeHeadId, amountMinor: fromNumber(l.amountMinor) };
       case 'per_area':
         return {
           kind: 'per_area' as const,
           chargeHeadId: l.chargeHeadId,
-          ratePerUnitMinor: fromNumber(l.ratePerUnitMinor ?? 0),
-          rateUom: l.rateUom ?? 'sqft',
+          ratePerUnitMinor: fromNumber(l.ratePerUnitMinor),
+          rateUom: l.rateUom,
         };
       case 'per_unit_type':
         return {
           kind: 'per_unit_type' as const,
           chargeHeadId: l.chargeHeadId,
-          unitTypeId: l.unitTypeId ?? '',
-          amountMinor: fromNumber(l.amountMinor ?? 0),
+          unitTypeId: l.unitTypeId,
+          amountMinor: fromNumber(l.amountMinor),
         };
     }
   });
@@ -189,7 +189,7 @@ export class ReceivablesCatalogueController {
       await this.s.receivables.catalogue.listFeePlans(
         actor,
         p.propertyId,
-        { limit: q.limit, cursor: q.cursor, cycle: q.cycle },
+        { limit: q.limit, cursor: q.cursor, cycle: q.cycle, withLines: parseList(q.include).has('lines') },
         meta,
       ),
     );

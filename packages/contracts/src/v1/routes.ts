@@ -2182,7 +2182,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     summary: 'Read one fee plan with its lines',
     requirements: ['BIL-02', 'OQ-63', 'API-08'],
     params: CC.FeePlanItemParams,
-    query: ReadParamsSchema,
+    query: CC.FeePlanReadQuery,
     response: CC.FeePlanView,
     errors: [...Object.keys(CD.codes.getFeePlan)].map(Number),
   }),

@@ -205,13 +205,14 @@ describe('BIL-02 fee plans over HTTP', () => {
   it('BIL-02: a plan with fixed, per-area and per-unit-type lines is created, read and listed with its lines in order', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Plans ${h.ids.next().slice(-6)}`);
     const head = await newHead(p, a.admin.accessToken);
+    const flat = await unitType(h, p, a.admin.accessToken, 'Flat', 'flat');
     const plan = await newPlan(p, a.admin.accessToken, [
       { kind: 'fixed', chargeHeadId: head.id, amountMinor: 50000 },
       { kind: 'per_area', chargeHeadId: head.id, ratePerUnitMinor: 350, rateUom: 'sqft' },
       {
         kind: 'per_unit_type',
         chargeHeadId: head.id,
-        unitTypeId: '0196f3a0-1111-7aaa-8bbb-00000000aa01',
+        unitTypeId: flat.id,
         amountMinor: 120000,
       },
     ]);

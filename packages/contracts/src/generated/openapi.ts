@@ -5431,6 +5431,7 @@ export interface components {
       taxRateBp: number;
       /** @description 4 to 8 letters or digits (ASCII). */
       hsnSac?: string | null;
+      /** @description 1 to 32 letters, digits, dots, hyphens or underscores. */
       ledgerCode?: string | null;
       /** @description Unique among the live heads of the property; lower is allocated first. */
       allocationPriority: number;
@@ -5442,10 +5443,16 @@ export interface components {
       name?: string;
       taxRateBp?: number;
       hsnSac?: string | null;
+      /** @description 1 to 32 letters, digits, dots, hyphens or underscores. */
       ledgerCode?: string | null;
       allocationPriority?: number;
     };
     FeePlanLineView: {
+      /**
+       * @description The currency of the paise amounts (INR for every property in MVP).
+       * @enum {string}
+       */
+      currency: 'INR';
       /**
        * Format: uuid
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
@@ -5470,6 +5477,11 @@ export interface components {
       unitTypeId: string | null;
     };
     FeePlanView: {
+      /**
+       * @description The currency of the paise amounts on the lines (INR).
+       * @enum {string}
+       */
+      currency: 'INR';
       /**
        * Format: uuid
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
@@ -5501,7 +5513,7 @@ export interface components {
            */
           chargeHeadId: string;
           /**
-           * @description Integer paise, at most 2^53-1 (BR-MNY-01). Never a decimal.
+           * @description Integer paise, above zero and at most 2^53-1 (BR-MNY-01). Never a decimal.
            * @example 50000
            */
           amountMinor: number;
@@ -5536,7 +5548,7 @@ export interface components {
            */
           unitTypeId: string;
           /**
-           * @description Integer paise, at most 2^53-1 (BR-MNY-01). Never a decimal.
+           * @description Integer paise, above zero and at most 2^53-1 (BR-MNY-01). Never a decimal.
            * @example 50000
            */
           amountMinor: number;
@@ -21757,6 +21769,7 @@ export interface operations {
            * @example {
            *       "items": [
            *         {
+           *           "currency": "INR",
            *           "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
            *           "name": "Standard",
            *           "cycle": "monthly",
@@ -21764,6 +21777,7 @@ export interface operations {
            *           "cycleMatchesProperty": true,
            *           "lines": [
            *             {
+           *               "currency": "INR",
            *               "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
            *               "sortOrder": 1,
            *               "kind": "fixed",
@@ -21774,6 +21788,7 @@ export interface operations {
            *               "unitTypeId": null
            *             },
            *             {
+           *               "currency": "INR",
            *               "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
            *               "sortOrder": 2,
            *               "kind": "per_area",
@@ -21916,6 +21931,7 @@ export interface operations {
         content: {
           /**
            * @example {
+           *       "currency": "INR",
            *       "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
            *       "name": "Standard",
            *       "cycle": "monthly",
@@ -21923,6 +21939,7 @@ export interface operations {
            *       "cycleMatchesProperty": true,
            *       "lines": [
            *         {
+           *           "currency": "INR",
            *           "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
            *           "sortOrder": 1,
            *           "kind": "fixed",
@@ -21933,6 +21950,7 @@ export interface operations {
            *           "unitTypeId": null
            *         },
            *         {
+           *           "currency": "INR",
            *           "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
            *           "sortOrder": 2,
            *           "kind": "per_area",
@@ -22042,7 +22060,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -22097,6 +22115,7 @@ export interface operations {
         content: {
           /**
            * @example {
+           *       "currency": "INR",
            *       "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
            *       "name": "Standard",
            *       "cycle": "monthly",
@@ -22104,6 +22123,7 @@ export interface operations {
            *       "cycleMatchesProperty": true,
            *       "lines": [
            *         {
+           *           "currency": "INR",
            *           "id": "0196f4f0-7777-7aaa-8bbb-000000000008",
            *           "sortOrder": 1,
            *           "kind": "fixed",
@@ -22114,6 +22134,7 @@ export interface operations {
            *           "unitTypeId": null
            *         },
            *         {
+           *           "currency": "INR",
            *           "id": "0196f4f0-7777-7aaa-8bbb-000000000009",
            *           "sortOrder": 2,
            *           "kind": "per_area",
@@ -22244,6 +22265,7 @@ export interface operations {
         content: {
           /**
            * @example {
+           *       "currency": "INR",
            *       "id": "0196f4b0-3333-7aaa-8bbb-000000000004",
            *       "name": "Standard",
            *       "cycle": "monthly",
@@ -22251,6 +22273,7 @@ export interface operations {
            *       "cycleMatchesProperty": true,
            *       "lines": [
            *         {
+           *           "currency": "INR",
            *           "id": "0196f4f0-7777-7aaa-8bbb-00000000000a",
            *           "sortOrder": 1,
            *           "kind": "fixed",
@@ -22360,7 +22383,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -22707,6 +22730,25 @@ export interface operations {
           'application/json': components['schemas']['Ok'];
         };
       };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
       /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
       401: {
         headers: {
@@ -22745,6 +22787,25 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
