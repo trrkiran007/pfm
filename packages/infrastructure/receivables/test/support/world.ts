@@ -68,6 +68,13 @@ export class StubParties implements BillingParties {
   async templateChargeHeads(): Promise<never[]> {
     return [];
   }
+  /** I4 slice 4 (BIL-03): no structure node or unit type is modelled in the synthetic world. */
+  async structureNodeIds(): Promise<string[]> {
+    return [];
+  }
+  async unitTypeIds(): Promise<string[]> {
+    return [];
+  }
   async primaryOccupants(tenantId: string, propertyId: string, unitIds: readonly string[]) {
     return this.occupants
       .filter((o) => o.tenantId === tenantId && o.propertyId === propertyId && unitIds.includes(o.unitId))

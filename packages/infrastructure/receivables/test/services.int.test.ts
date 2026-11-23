@@ -77,6 +77,8 @@ function world(property: string = ids.next(), tenant: string = ids.next()): Worl
       primaryOccupants: async () => [],
       members: async () => [],
       templateChargeHeads: async () => [],
+      structureNodeIds: async () => [],
+      unitTypeIds: async () => [],
     },
   };
   return {
