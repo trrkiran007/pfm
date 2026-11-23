@@ -66,6 +66,7 @@ export const codes = {
       'TAX_REGISTRATION_REQUIRED',
       'AMOUNT_OUT_OF_RANGE',
       'UNIT_BLOCKED',
+      'UNIT_NOT_BILLABLE',
     ],
   },
   getInvoice: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },

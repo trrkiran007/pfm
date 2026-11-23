@@ -27824,7 +27824,7 @@
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, TAX_REGISTRATION_REQUIRED, AMOUNT_OUT_OF_RANGE, UNIT_BLOCKED, IDEMPOTENCY_KEY_REUSED.",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, TAX_REGISTRATION_REQUIRED, AMOUNT_OUT_OF_RANGE, UNIT_BLOCKED, UNIT_NOT_BILLABLE, IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {

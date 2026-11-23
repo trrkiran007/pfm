@@ -150,6 +150,11 @@ export class InvoiceService {
       // BR-BIL-04: a blocked unit is never invoiced; the published unit fact decides before any transaction opens.
       if (unit.status === 'blocked')
         return err(appError(AppErrorCodes.UNIT_BLOCKED, 'A blocked unit is never invoiced (BR-BIL-04)'));
+      // BR-PRK-08: a parking space is never invoiced on its own; the published unit fact decides before any write.
+      if (unit.isParkingSpace)
+        return err(
+          appError(AppErrorCodes.UNIT_NOT_BILLABLE, 'A parking space is never invoiced on its own (BR-PRK-08)'),
+        );
       const occupant = (await this.d.parties.primaryOccupants(e.tenantId, propertyId, [target.id], now))[0];
       const names = await this.namesOf(e, propertyId, occupant ? [occupant.memberId] : []);
       const billTo = billToOf(

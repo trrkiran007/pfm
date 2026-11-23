@@ -315,7 +315,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     // I4 slice 2 (OQ-64): the unit facts, primary occupants and member names a posting reads before its transaction.
     parties: {
       units: async (t, p, unitIds) =>
-        (await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => ({ id: u.id, status: u.status })),
+        (await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => ({
+          id: u.id,
+          status: u.status,
+          isParkingSpace: u.isParkingSpace,
+        })),
       primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
       members: async (t, p, memberIds) =>
         (await residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({

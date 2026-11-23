@@ -36,7 +36,13 @@ let sequence = 0;
  * belong to property-registry and residency; this stub only answers what the test set up, and only for its tenant.
  */
 export class StubParties implements BillingParties {
-  readonly unitRows: { tenantId: string; propertyId: string; id: string; status: UnitRef['status'] }[] = [];
+  readonly unitRows: {
+    tenantId: string;
+    propertyId: string;
+    id: string;
+    status: UnitRef['status'];
+    isParkingSpace?: boolean;
+  }[] = [];
   readonly occupants: { tenantId: string; propertyId: string; unitId: string; memberId: string }[] = [];
   readonly memberRows: {
     tenantId: string;
@@ -48,7 +54,7 @@ export class StubParties implements BillingParties {
   async units(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]> {
     return this.unitRows
       .filter((u) => u.tenantId === tenantId && u.propertyId === propertyId && unitIds.includes(u.id))
-      .map(({ id, status }) => ({ id, status }));
+      .map(({ id, status, isParkingSpace }) => ({ id, status, isParkingSpace: isParkingSpace ?? false }));
   }
   async primaryOccupants(tenantId: string, propertyId: string, unitIds: readonly string[]) {
     return this.occupants

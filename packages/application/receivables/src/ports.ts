@@ -229,6 +229,8 @@ export type R<T> = Promise<Result<T, DomainError>>;
 export interface UnitRef {
   readonly id: string;
   readonly status: 'occupied' | 'vacant' | 'blocked';
+  /** BR-PRK-08: a parking space is never invoiced on its own (published by property-registry). */
+  readonly isParkingSpace: boolean;
 }
 
 /** Member display data for a bill-to name. An archived member is never billed (OQ-64). */
