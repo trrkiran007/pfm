@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { BANK, LINE, makeProperty, newKey, postInvoice, sql } from './support/receivables-s2';
+import { BANK, LINE, cancelInvoice, makeProperty, newKey, postInvoice, sql } from './support/receivables-s2';
 import {
   accountOf,
   financialCounts,
@@ -10,7 +10,8 @@ import {
   openingCsv,
   reverseCredit,
 } from './support/receivables-s3';
-import { buildWorld, type TenantWorld } from './support/world';
+import { buildWorld, createStaff, type TenantWorld } from './support/world';
+import { expectLedgerAndNumbering } from './support/receivables-s2';
 
 /**
  * I4 slice 3 fix pass (B2, C3, M1, M4, M5, M6, H1, H2, D1-D3, m1-m8): the posting gate of ADR-0015 is checked by every
@@ -200,5 +201,220 @@ describe('BR-MNY-01 / BIL-11 / OQ-74: the opening import refuses what cannot be 
     }
     expect(await financialCounts(h, P.id)).toEqual(before);
     expect((await accountOf(h, P.id, P.units['X-1']!))!.balance).toBe(String(10 ** 15));
+  });
+});
+
+/** The reversal of one opening advance lot (OQ-74: one set per account; OQ-62: only while the lot is unused). */
+const reverseLot = (h: Harness, token: string, propertyId: string, lotId: string, body: unknown, idem = newKey(h)) =>
+  h.req('post', `/properties/${propertyId}/advance-lots/${lotId}/reverse`, {
+    token,
+    body,
+    headers: { 'Idempotency-Key': idem },
+  });
+
+/** Imports advance rows for one unit and answers the lot id of each loaded row, in file order. */
+async function lotsForUnit(
+  propertyId: string,
+  unit: string,
+  amounts: readonly string[],
+): Promise<{ status: number; lots: string[]; body: Record<string, unknown> }> {
+  const res = await importCsv(
+    h,
+    a.admin.accessToken,
+    propertyId,
+    openingCsv(amounts.map((m, i) => ['advance', unit, '', m, i === 0 ? '2026-01-10' : '2026-03-01'])),
+  );
+  const rows = (res.body.rows as { creditLotId?: string }[] | undefined) ?? [];
+  return { status: res.status, lots: rows.map((r) => r.creditLotId ?? ''), body: res.body };
+}
+
+describe('B1 / OQ-74 / OQ-62 ADR-0015: an opening advance lot is reversed once, and only while it is unused', () => {
+  it('B1: reversing an unused opening lot returns 200, moves the advance balance in one ledger row, and is audited with the reason length only', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Reverse', [{ code: 'L-1', status: 'vacant' }]);
+    const unit = P.units['L-1']!;
+    const imported = await lotsForUnit(P.id, unit, ['30000', '50000']);
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+    const [first] = imported.lots;
+    const reason = 'Imported twice by mistake';
+    const res = await reverseLot(h, a.admin.accessToken, P.id, first!, { reason });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body).toMatchObject({ lotId: first, amountMinor: -30000 });
+    const acc = await accountOf(h, P.id, unit);
+    expect(acc!.advance).toBe('50000');
+    const entries = await sql<{ advance_delta: string; ref_id: string; ref_type: string }>(
+      h,
+      `SELECT advance_delta::text, ref_id, ref_type FROM receivables.ledger_entry
+        WHERE account_id = $1 AND entry_type = 'opening_advance_reversed'`,
+      [acc!.id],
+    );
+    expect(entries).toEqual([{ advance_delta: '-30000', ref_id: res.body.id, ref_type: 'advance_credit_reversal' }]);
+    const audit = await sql<{ after: Record<string, unknown>; text: string }>(
+      h,
+      `SELECT after, after::text AS text FROM audit.audit_log WHERE action = 'receivables.advance_lot.reversed' AND entity_id = $1`,
+      [first],
+    );
+    expect(audit).toHaveLength(1);
+    expect(audit[0]!.after).toMatchObject({ reasonLength: reason.length });
+    expect(audit[0]!.text).not.toContain(reason);
+    await expectLedgerAndNumbering(h, [P.id], 'B1 reversal');
+  });
+
+  it('B1: a lot reversed twice is 409 INVALID_STATE on the second call, and the ledger holds one reversal', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Twice', [{ code: 'L-2', status: 'vacant' }]);
+    const imported = await lotsForUnit(P.id, P.units['L-2']!, ['20000']);
+    const lot = imported.lots[0]!;
+    expect((await reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'First' })).status).toBe(200);
+    const again = await reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Second' });
+    expect(again.status, JSON.stringify(again.body)).toBe(409);
+    expect(again.body.error.code).toBe('INVALID_STATE');
+    const [n] = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.advance_credit_reversal WHERE lot_id = $1`,
+      [lot],
+    );
+    expect(n!.n).toBe('1');
+  });
+
+  it('B1: a lot partly used by a posting is 409 INVALID_STATE and nothing moves: its applications are reversed first (OQ-62)', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Used', [{ code: 'L-3', status: 'vacant' }]);
+    const unit = P.units['L-3']!;
+    const lot = (await lotsForUnit(P.id, unit, ['30000'])).lots[0]!;
+    const posted = await postInvoice(h, a.admin.accessToken, P.id, {
+      target: { unitId: unit },
+      lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 10_000 }],
+    });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    const before = await financialCounts(h, P.id);
+    const res = await reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Used lot' });
+    expect(res.status, JSON.stringify(res.body)).toBe(409);
+    expect(res.body.error.code).toBe('INVALID_STATE');
+    expect(await financialCounts(h, P.id)).toEqual(before);
+    await expectLedgerAndNumbering(h, [P.id], 'B1 partly used');
+  });
+
+  it('B1: once its lot is reversed the unit takes a new opening import; before that the same unit is OPENING_SET_ACTIVE', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Reimport', [{ code: 'L-4', status: 'vacant' }]);
+    const unit = P.units['L-4']!;
+    const lot = (await lotsForUnit(P.id, unit, ['30000'])).lots[0]!;
+    const blocked = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '5000', D]]));
+    expect(row(blocked, 1)).toMatchObject({ status: 'rejected', code: 'OPENING_SET_ACTIVE' });
+    expect((await reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Re-import' })).status).toBe(200);
+    const again = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '5000', D]]));
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(again.body.loadedCount).toBe(1);
+    await expectLedgerAndNumbering(h, [P.id], 'B1 re-import');
+  });
+
+  it('OQ-74: a cancelled opening due no longer makes its unit an active set, so the unit can be imported again', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Due Cancel', [{ code: 'D-1', status: 'vacant' }]);
+    const unit = P.units['D-1']!;
+    const first = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['due', unit, '', '10000', D]]));
+    expect(first.status).toBe(201);
+    const [inv] = await sql<{ id: string; version: number }>(
+      h,
+      `SELECT id, version FROM receivables.invoice WHERE property_id = $1 AND source = 'opening'`,
+      [P.id],
+    );
+    const cancelled = await cancelInvoice(h, a.admin.accessToken, P.id, inv!.id, {
+      reason: 'Opening due withdrawn',
+      version: inv!.version,
+    });
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    const again = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['due', unit, '', '5000', D]]));
+    expect(again.status, JSON.stringify(again.body)).toBe(201);
+    expect(again.body.loadedCount).toBe(1);
+  });
+
+  it('m8: several rows for one account in one file load as one set; the next import of that account is refused', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Same Account', [{ code: 'M-1', status: 'vacant' }]);
+    const unit = P.units['M-1']!;
+    const file = await lotsForUnit(P.id, unit, ['100', '200']);
+    expect(file.status).toBe(201);
+    expect(file.body.loadedCount).toBe(2);
+    const next = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '50', D]]));
+    expect(next.body.rows).toEqual([expect.objectContaining({ row: 1, status: 'rejected', code: 'OPENING_SET_ACTIVE' })]);
+  });
+
+  it('m4: every opening advance lot is audited with its ids and paise', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Audit', [{ code: 'A-9', status: 'vacant' }]);
+    const file = await lotsForUnit(P.id, P.units['A-9']!, ['700', '800']);
+    const audited = await sql<{ entity_id: string; after: Record<string, unknown> }>(
+      h,
+      `SELECT entity_id, after FROM audit.audit_log WHERE action = 'receivables.advance_lot.opened' AND property_id = $1 ORDER BY entity_id`,
+      [P.id],
+    );
+    expect(audited.map((r) => r.entity_id).sort()).toEqual([...file.lots].sort());
+    expect(audited.map((r) => r.after.amountMinor).sort()).toEqual(['700', '800']);
+  });
+
+  it('OQ-62 / B1: reversal needs invoice:delete (accountant may, front desk may not); a missing Idempotency-Key is 400', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Perm', [{ code: 'P-1', status: 'vacant' }]);
+    const lot = (await lotsForUnit(P.id, P.units['P-1']!, ['900'])).lots[0]!;
+    const frontDesk = await createStaff(h, a.admin.accessToken, 'FRONT_DESK', [P.id], 'lot-fd');
+    const denied = await reverseLot(h, frontDesk.accessToken, P.id, lot, { reason: 'Not mine' });
+    expect(denied.status).toBe(403);
+    const missing = await h
+      .req('post', `/properties/${P.id}/advance-lots/${lot}/reverse`, { token: a.admin.accessToken, body: { reason: 'x' } });
+    expect(missing.status).toBe(400);
+    expect(missing.body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
+    const accountant = await createStaff(h, a.admin.accessToken, 'ACCOUNTANT', [P.id], 'lot-acc');
+    const ok = await reverseLot(h, accountant.accessToken, P.id, lot, { reason: 'Accountant' });
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+  });
+
+  it('B1 isolation: another tenant’s lot is 404; a lot of another property on this path is 404 with exactly one denial row', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Iso P', [{ code: 'I-1', status: 'vacant' }]);
+    const Q = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Iso Q', [{ code: 'I-2', status: 'vacant' }]);
+    const lot = (await lotsForUnit(P.id, P.units['I-1']!, ['400'])).lots[0]!;
+    const foreign = await reverseLot(h, b.admin.accessToken, P.id, lot, { reason: 'Other tenant' });
+    expect(foreign.status).toBe(404);
+    const denialsBefore = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM audit.audit_log WHERE action = 'access.denied' AND entity_id = $1`,
+      [lot],
+    );
+    const swapped = await reverseLot(h, a.admin.accessToken, Q.id, lot, { reason: 'Path swap' });
+    expect(swapped.status).toBe(404);
+    const denialsAfter = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM audit.audit_log WHERE action = 'access.denied' AND entity_id = $1`,
+      [lot],
+    );
+    expect(Number(denialsAfter[0]!.n) - Number(denialsBefore[0]!.n)).toBe(1);
+    expect((await accountOf(h, P.id, P.units['I-1']!))!.advance).toBe('400');
+  });
+
+  it('ADR-0007: the same key and body replays the first answer, a different body under that key is 422 IDEMPOTENCY_KEY_REUSED', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Lot Idem', [{ code: 'K-1', status: 'vacant' }]);
+    const lot = (await lotsForUnit(P.id, P.units['K-1']!, ['600'])).lots[0]!;
+    const key = newKey(h);
+    const first = await reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Same' }, key);
+    expect(first.status).toBe(200);
+    const replay = await reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Same' }, key);
+    expect(replay.status).toBe(200);
+    expect(replay.body).toEqual(first.body);
+    const reused = await reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Different' }, key);
+    expect(reused.status).toBe(422);
+    expect(reused.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    const [n] = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.advance_credit_reversal WHERE lot_id = $1`,
+      [lot],
+    );
+    expect(n!.n).toBe('1');
+  });
+
+  it('D2: an advance dated after the import’s business date is CREDIT_DATE_IN_FUTURE for that row, in a dry run and a commit; a due may carry a future date', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Future Credit', [{ code: 'F-1', status: 'vacant' }]);
+    const csv = openingCsv([
+      ['advance', P.units['F-1']!, '', '100', '2026-11-24'],
+      ['due', P.units['F-1']!, '', '200', '2027-02-01'],
+    ]);
+    const dry = await importCsv(h, a.admin.accessToken, P.id, csv, { dryRun: true });
+    const commit = await importCsv(h, a.admin.accessToken, P.id, csv);
+    for (const r of [dry, commit]) {
+      expect(row(r, 1)).toMatchObject({ status: 'rejected', field: 'date', code: 'CREDIT_DATE_IN_FUTURE' });
+    }
+    expect(row(commit, 2)).toMatchObject({ status: 'loaded' });
   });
 });
