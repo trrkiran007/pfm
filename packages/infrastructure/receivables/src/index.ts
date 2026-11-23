@@ -4,3 +4,4 @@ export * from './unit-of-work';
 export * from './allocation';
 export * from './bank-vault';
 export * from './request-fingerprint';
+export * from './invoice-repositories';

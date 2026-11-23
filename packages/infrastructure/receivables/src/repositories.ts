@@ -250,6 +250,20 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     return r ? toSeries(r) : null;
   }
 
+  /**
+   * OQ-84 / ADR-0015 addendum B: a first posting in a year with no series opens it. The conflict is named by its
+   * constraint, so only the series key is absorbed; the caller then takes the row lock. A bare DO NOTHING is never used.
+   */
+  async insertIfAbsent(row: NumberSeriesRow): Promise<void> {
+    await this.db.execute(sql`
+      INSERT INTO receivables.number_series (id, tenant_id, property_id, collecting_entity_id, series, financial_year,
+        tax_registration, prefix, next_number, version, created_by, updated_by)
+      VALUES (${row.id}, ${row.tenantId}, ${row.propertyId}, ${row.collectingEntityId}, ${row.series},
+        ${row.financialYear}, ${row.taxRegistration}, ${row.prefix}, ${row.nextNumber}, ${row.version},
+        ${this.userId}, ${this.userId})
+      ON CONFLICT ON CONSTRAINT number_series_one_per_year DO NOTHING`);
+  }
+
   async insert(rows: readonly NumberSeriesRow[]): Promise<void> {
     if (rows.length === 0) return;
     await this.db.insert(s.numberSeries).values(
@@ -403,6 +417,12 @@ export class DrizzleSettingsRepository implements SettingsRepository {
   }
 
   /** The row exists from the first write; the gate lock is taken FOR UPDATE (ADR-0015, OQ-67). */
+  /** ADR-0015 / OQ-67: posting and cancellation take the gate FOR SHARE; a collecting-entity change takes it FOR UPDATE. */
+  async lockGateForShare(): Promise<SettingsRecord | null> {
+    const [r] = await this.db.select().from(s.propertyBilling).where(this.inScope()).for('share');
+    return r ? toSettings(r) : null;
+  }
+
   async lockGateForUpdate(): Promise<SettingsRecord> {
     await this.db
       .insert(s.propertyBilling)

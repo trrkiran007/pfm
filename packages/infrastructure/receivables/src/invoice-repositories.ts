@@ -1,0 +1,500 @@
+import { abort, type Page, type PageRequest } from '@propsquare/application-kernel';
+import type {
+  AccountParty,
+  AccountRepository,
+  AccountRow,
+  BillToSeal,
+  InvoiceFilter,
+  InvoiceLineRow,
+  InvoiceRepository,
+  InvoiceRow,
+  LedgerRecord,
+  LedgerRepository,
+  NumberingPort,
+} from '@propsquare/application-receivables';
+import type { InvoiceState } from '@propsquare/domain-receivables';
+import { decryptValue, encryptValue, getOrCreateDataKey, readDataKey } from '@propsquare/infrastructure-audit';
+import { checkedCursor, type PoolClient } from '@propsquare/platform';
+import { domainError, type IdGenerator, type LocalDate } from '@propsquare/shared-kernel';
+import { allocateSeriesNumber, NumberSeriesNotFoundError } from './allocation';
+
+/**
+ * The receivables adapters of I4 slice 2 (ADR-0015 addendum B, ADR-0014). Each runs on the transaction's own connection,
+ * names the tenant and the property in every statement (beside RLS, ADR-0004), and states its lock in the statement.
+ * Money is bigint paise (BR-MNY-01): values are written as decimal strings and read as BigInt by the pool.
+ */
+
+const cursorOf = (id: string) => Buffer.from(id).toString('base64url');
+const idOfCursor = (cursor: string | undefined): string | null =>
+  cursor ? (checkedCursor([Buffer.from(cursor, 'base64url').toString('utf8')], ['uuid'])?.[0] ?? null) : null;
+
+function pageOf<R extends { id: string }, T>(rows: R[], limit: number, map: (row: R) => T): Page<T> {
+  const shown = rows.slice(0, limit);
+  const last = shown[shown.length - 1];
+  return { items: shown.map(map), nextCursor: rows.length > limit && last ? cursorOf(last.id) : null };
+}
+
+const m = (v: bigint): string => v.toString();
+
+interface AccountDbRow {
+  id: string;
+  tenant_id: string;
+  property_id: string;
+  unit_id: string | null;
+  member_id: string | null;
+  balance_minor: bigint;
+  advance_balance_minor: bigint;
+  ledger_seq: bigint;
+  version: number;
+}
+
+const toAccount = (r: AccountDbRow): AccountRow => ({
+  id: r.id,
+  tenantId: r.tenant_id,
+  propertyId: r.property_id,
+  unitId: r.unit_id,
+  memberId: r.member_id,
+  balanceMinor: r.balance_minor,
+  advanceBalanceMinor: r.advance_balance_minor,
+  ledgerSeq: Number(r.ledger_seq),
+  version: r.version,
+});
+
+const ACCOUNT_COLUMNS = `id, tenant_id, property_id, unit_id, member_id, balance_minor, advance_balance_minor, ledger_seq, version`;
+
+/** BIL-03 / OQ-64 / ADR-0015: billable accounts of one property, created when absent and locked in ascending id. */
+export class PgAccountRepository implements AccountRepository {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly ids: IdGenerator,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorId: string | null,
+  ) {}
+
+  async lockParties(parties: readonly AccountParty[]): Promise<AccountRow[]> {
+    // The ids are sorted: the missing accounts are inserted in one order whoever names them first, so two transactions
+    // cannot wait on each other's inserts (a deadlock that ascending row locks alone would not prevent).
+    const unitIds = parties
+      .filter((p) => p.kind === 'unit')
+      .map((p) => p.id)
+      .sort();
+    const memberIds = parties
+      .filter((p) => p.kind === 'member')
+      .map((p) => p.id)
+      .sort();
+    // A concurrent creation converges on one row: the partial unique index is the conflict target, and nothing else is.
+    for (const unitId of unitIds)
+      await this.client.query(
+        `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, created_by, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $5)
+         ON CONFLICT (tenant_id, property_id, unit_id) WHERE unit_id IS NOT NULL DO NOTHING`,
+        [this.ids.next(), this.tenantId, this.propertyId, unitId, this.actorId],
+      );
+    for (const memberId of memberIds)
+      await this.client.query(
+        `INSERT INTO receivables.billable_account (id, tenant_id, property_id, member_id, created_by, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $5)
+         ON CONFLICT (tenant_id, property_id, member_id) WHERE member_id IS NOT NULL DO NOTHING`,
+        [this.ids.next(), this.tenantId, this.propertyId, memberId, this.actorId],
+      );
+    // ORDER BY id before FOR UPDATE: the rows are locked in ascending id, whatever order the caller named them (ADR-0015).
+    const { rows } = await this.client.query<AccountDbRow>(
+      `SELECT ${ACCOUNT_COLUMNS} FROM receivables.billable_account
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL
+          AND (unit_id = ANY($3::uuid[]) OR member_id = ANY($4::uuid[]))
+        ORDER BY id FOR UPDATE`,
+      [this.tenantId, this.propertyId, unitIds, memberIds],
+    );
+    return rows.map(toAccount);
+  }
+
+  async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<AccountRow | null> {
+    const { rows } = await this.client.query<AccountDbRow>(
+      `SELECT ${ACCOUNT_COLUMNS} FROM receivables.billable_account
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL${opts.forUpdate ? ' FOR UPDATE' : ''}`,
+      [id, this.tenantId, this.propertyId],
+    );
+    return rows[0] ? toAccount(rows[0]) : null;
+  }
+
+  async page(request: PageRequest): Promise<Page<AccountRow>> {
+    const after = idOfCursor(request.cursor);
+    const { rows } = await this.client.query<AccountDbRow>(
+      `SELECT ${ACCOUNT_COLUMNS} FROM receivables.billable_account
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND ($3::uuid IS NULL OR id > $3::uuid)
+        ORDER BY id LIMIT $4`,
+      [this.tenantId, this.propertyId, after, request.limit + 1],
+    );
+    return pageOf(rows, request.limit, toAccount);
+  }
+
+  async advance(id: string, next: { balance: bigint; advance: bigint; ledgerSeq: number }): Promise<void> {
+    await this.client.query(
+      `UPDATE receivables.billable_account
+          SET balance_minor = $4, advance_balance_minor = $5, ledger_seq = $6,
+              updated_at = now(), updated_by = $7, version = version + 1
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3`,
+      [id, this.tenantId, this.propertyId, m(next.balance), m(next.advance), next.ledgerSeq, this.actorId],
+    );
+  }
+}
+
+interface InvoiceDbRow {
+  id: string;
+  tenant_id: string;
+  property_id: string;
+  account_id: string;
+  number_series_id: string | null;
+  sequence_no: number | null;
+  number: string | null;
+  financial_year: number | null;
+  collecting_entity_id: string;
+  entity_legal_name: string;
+  entity_tax_registration: string | null;
+  source: 'ad_hoc';
+  status: InvoiceState;
+  issue_date: string | null;
+  due_date: string | null;
+  subtotal_minor: bigint;
+  tax_minor: bigint;
+  round_off_minor: bigint;
+  total_minor: bigint;
+  amount_paid_minor: bigint;
+  previous_balance_minor: bigint;
+  bill_to_member_id: string | null;
+  bill_to_sealed: Buffer | null;
+  cancelled_at: Date | null;
+  cancel_reason: string | null;
+  created_at: Date;
+  version: number;
+}
+
+const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
+  collecting_entity_id, entity_legal_name, entity_tax_registration, source, status,
+  issue_date::text AS issue_date, due_date::text AS due_date, subtotal_minor, tax_minor, round_off_minor, total_minor,
+  amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, cancelled_at, cancel_reason, created_at, version`;
+
+const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
+  id: r.id,
+  tenantId: r.tenant_id,
+  propertyId: r.property_id,
+  accountId: r.account_id,
+  numberSeriesId: r.number_series_id,
+  sequenceNo: r.sequence_no,
+  number: r.number,
+  financialYear: r.financial_year,
+  collectingEntityId: r.collecting_entity_id,
+  entityLegalName: r.entity_legal_name,
+  entityTaxRegistration: r.entity_tax_registration,
+  source: r.source,
+  status: r.status,
+  issueDate: r.issue_date as LocalDate,
+  dueDate: r.due_date as LocalDate,
+  subtotalMinor: r.subtotal_minor,
+  taxMinor: r.tax_minor,
+  roundOffMinor: r.round_off_minor,
+  totalMinor: r.total_minor,
+  amountPaidMinor: r.amount_paid_minor,
+  previousBalanceMinor: r.previous_balance_minor,
+  billToMemberId: r.bill_to_member_id,
+  billToSealed: r.bill_to_sealed ? r.bill_to_sealed.toString('base64') : null,
+  cancelledAt: r.cancelled_at,
+  cancelReason: r.cancel_reason,
+  createdAt: r.created_at,
+  version: r.version,
+});
+
+interface LineDbRow {
+  id: string;
+  invoice_id: string;
+  position: number;
+  kind: 'charge' | 'round_off';
+  description: string;
+  hsn_sac: string | null;
+  tax_rate_bp: number;
+  amount_minor: bigint;
+  tax_minor: bigint;
+  cgst_minor: bigint;
+  sgst_minor: bigint;
+}
+
+const toLine = (r: LineDbRow): InvoiceLineRow => ({
+  id: r.id,
+  invoiceId: r.invoice_id,
+  position: r.position,
+  kind: r.kind,
+  description: r.description,
+  hsnSac: r.hsn_sac,
+  taxRateBp: BigInt(r.tax_rate_bp),
+  amountMinor: r.amount_minor,
+  taxMinor: r.tax_minor,
+  cgstMinor: r.cgst_minor,
+  sgstMinor: r.sgst_minor,
+});
+
+/** BIL-07 / BIL-09 / BIL-10: invoices and their lines. The database refuses changes to a posted invoice's substance. */
+export class PgInvoiceRepository implements InvoiceRepository {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorId: string | null,
+  ) {}
+
+  async insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.invoice (
+         id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
+         collecting_entity_id, entity_legal_name, entity_tax_registration, source, fee_plan_id, period_start, period_end,
+         status, issue_date, due_date, subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor,
+         previous_balance_minor, bill_to_member_id, bill_to_sealed, cancelled_at, cancel_reason,
+         created_at, created_by, updated_by, version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NULL, NULL, NULL, $13, $14, $15, $16, $17, $18, $19,
+               $20, $21, $22, $23, $24, $25, $26, $27, $28, $29)`,
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.accountId,
+        row.numberSeriesId,
+        row.sequenceNo,
+        row.number,
+        row.financialYear,
+        row.collectingEntityId,
+        row.entityLegalName,
+        row.entityTaxRegistration,
+        row.source,
+        row.status,
+        row.issueDate,
+        row.dueDate,
+        m(row.subtotalMinor),
+        m(row.taxMinor),
+        m(row.roundOffMinor),
+        m(row.totalMinor),
+        m(row.amountPaidMinor),
+        m(row.previousBalanceMinor),
+        row.billToMemberId,
+        row.billToSealed ? Buffer.from(row.billToSealed, 'base64') : null,
+        row.cancelledAt,
+        row.cancelReason,
+        row.createdAt,
+        this.actorId,
+        this.actorId,
+        row.version,
+      ],
+    );
+    for (const line of lines)
+      await this.client.query(
+        `INSERT INTO receivables.invoice_line (
+           id, tenant_id, property_id, invoice_id, position, kind, description, hsn_sac, tax_rate_bp, amount_minor,
+           tax_minor, cgst_minor, sgst_minor, created_by, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
+        [
+          line.id,
+          this.tenantId,
+          this.propertyId,
+          row.id,
+          line.position,
+          line.kind,
+          line.description,
+          line.hsnSac,
+          Number(line.taxRateBp),
+          m(line.amountMinor),
+          m(line.taxMinor),
+          m(line.cgstMinor),
+          m(line.sgstMinor),
+          this.actorId,
+        ],
+      );
+  }
+
+  async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<InvoiceRow | null> {
+    const { rows } = await this.client.query<InvoiceDbRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL${opts.forUpdate ? ' FOR UPDATE' : ''}`,
+      [id, this.tenantId, this.propertyId],
+    );
+    return rows[0] ? toInvoice(rows[0]) : null;
+  }
+
+  async linesOf(invoiceIds: readonly string[]): Promise<Map<string, InvoiceLineRow[]>> {
+    const out = new Map<string, InvoiceLineRow[]>();
+    if (invoiceIds.length === 0) return out;
+    const { rows } = await this.client.query<LineDbRow>(
+      `SELECT id, invoice_id, position, kind, description, hsn_sac, tax_rate_bp, amount_minor, tax_minor, cgst_minor, sgst_minor
+         FROM receivables.invoice_line
+        WHERE tenant_id = $1 AND property_id = $2 AND invoice_id = ANY($3::uuid[])
+        ORDER BY invoice_id, position`,
+      [this.tenantId, this.propertyId, [...invoiceIds]],
+    );
+    for (const r of rows) {
+      const list = out.get(r.invoice_id) ?? [];
+      list.push(toLine(r));
+      out.set(r.invoice_id, list);
+    }
+    return out;
+  }
+
+  async page(request: PageRequest, filter: InvoiceFilter): Promise<Page<InvoiceRow>> {
+    const after = idOfCursor(request.cursor);
+    const { rows } = await this.client.query<InvoiceDbRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL
+          AND ($3::uuid IS NULL OR account_id = $3::uuid)
+          AND ($4::text IS NULL OR status = $4::text)
+          AND ($5::uuid IS NULL OR id > $5::uuid)
+        ORDER BY id LIMIT $6`,
+      [this.tenantId, this.propertyId, filter.accountId ?? null, filter.status ?? null, after, request.limit + 1],
+    );
+    return pageOf(rows, request.limit, toInvoice);
+  }
+
+  async update(row: InvoiceRow, expectedVersion: number): Promise<boolean> {
+    const { rowCount } = await this.client.query(
+      `UPDATE receivables.invoice
+          SET status = $4, cancelled_at = $5, cancel_reason = $6, amount_paid_minor = $7,
+              version = $8, updated_at = now(), updated_by = $9
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $10`,
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.status,
+        row.cancelledAt,
+        row.cancelReason,
+        m(row.amountPaidMinor),
+        row.version,
+        this.actorId,
+        expectedVersion,
+      ],
+    );
+    return rowCount === 1;
+  }
+
+  async appliedCredit(invoiceId: string): Promise<bigint> {
+    const { rows } = await this.client.query<{ n: bigint }>(
+      `SELECT COALESCE(SUM(amount_minor), 0)::bigint AS n FROM receivables.credit_application
+        WHERE tenant_id = $1 AND property_id = $2 AND invoice_id = $3`,
+      [this.tenantId, this.propertyId, invoiceId],
+    );
+    return rows[0]?.n ?? 0n;
+  }
+}
+
+/** ADR-0015 / OQ-71: the ledger, append-only; every row carries its property-local business date (BR-MNY-06). */
+export class PgLedgerRepository implements LedgerRepository {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly ids: IdGenerator,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorId: string | null,
+  ) {}
+
+  async append(record: LedgerRecord): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.ledger_entry (
+         id, tenant_id, property_id, account_id, seq, business_date, entry_type, balance_delta, advance_delta,
+         balance_after, advance_after, ref_type, ref_id, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'invoice', $12, $13, $13)`,
+      [
+        this.ids.next(),
+        this.tenantId,
+        this.propertyId,
+        record.accountId,
+        record.seq,
+        record.businessDate,
+        record.entryType,
+        m(record.balanceDelta),
+        m(record.advanceDelta),
+        m(record.balanceAfter),
+        m(record.advanceAfter),
+        record.refId,
+        this.actorId,
+      ],
+    );
+  }
+
+  async list(accountId: string): Promise<LedgerRecord[]> {
+    const { rows } = await this.client.query<{
+      account_id: string;
+      seq: bigint;
+      business_date: string;
+      entry_type: LedgerRecord['entryType'];
+      balance_delta: bigint;
+      advance_delta: bigint;
+      balance_after: bigint;
+      advance_after: bigint;
+      ref_id: string;
+    }>(
+      `SELECT account_id, seq, business_date::text AS business_date, entry_type, balance_delta, advance_delta,
+              balance_after, advance_after, ref_id
+         FROM receivables.ledger_entry
+        WHERE tenant_id = $1 AND property_id = $2 AND account_id = $3
+        ORDER BY seq`,
+      [this.tenantId, this.propertyId, accountId],
+    );
+    return rows.map((r) => ({
+      accountId: r.account_id,
+      seq: Number(r.seq),
+      businessDate: r.business_date as LocalDate,
+      entryType: r.entry_type,
+      balanceDelta: r.balance_delta,
+      advanceDelta: r.advance_delta,
+      balanceAfter: r.balance_after,
+      advanceAfter: r.advance_after,
+      refId: r.ref_id,
+    }));
+  }
+}
+
+/**
+ * BR-MNY-05 / ADR-0007: the next number of a series, taken on the caller's connection. The series row is the last lock
+ * of the posting (ADR-0015); a series that is missing or foreign is NOT_FOUND (404), never a 500.
+ */
+export class PgNumbering implements NumberingPort {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+  ) {}
+
+  async allocate(seriesId: string, now: Date): Promise<{ sequence: number; prefix: string; financialYear: number }> {
+    try {
+      return await allocateSeriesNumber(this.client, {
+        tenantId: this.tenantId,
+        propertyId: this.propertyId,
+        seriesId,
+        now,
+      });
+    } catch (e) {
+      if (e instanceof NumberSeriesNotFoundError) abort(domainError('NOT_FOUND', 'Not found'));
+      throw e;
+    }
+  }
+}
+
+/**
+ * OQ-78 / ADR-0014: the bill-to name is sealed under the data subject's key (the member's key in the audit schema, scope =
+ * tenant), bound to the invoice id. A shredded key opens to null: the name is gone, the invoice row is not.
+ */
+export class SubjectBillToSeal implements BillToSeal {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly kek: Buffer,
+    private readonly tenantId: string,
+  ) {}
+
+  async seal(memberId: string, name: string, labelId: string): Promise<string> {
+    const dek = await getOrCreateDataKey(this.client, this.kek, this.tenantId, memberId);
+    if (dek === null) throw new Error('the bill-to subject key is shredded');
+    return encryptValue(dek, name, labelId, 0).toString('base64');
+  }
+
+  async open(memberId: string, sealed: string, labelId: string): Promise<string | null> {
+    const dek = await readDataKey(this.client, this.kek, this.tenantId, memberId);
+    if (!dek) return null;
+    return decryptValue(dek, Buffer.from(sealed, 'base64'), labelId, 0) as string;
+  }
+}

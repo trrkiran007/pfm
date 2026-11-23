@@ -16,6 +16,13 @@ import {
 import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
 import { ReceivablesErrorCodes } from '@propsquare/domain-receivables';
 import {
+  PgAccountRepository,
+  PgInvoiceRepository,
+  PgLedgerRepository,
+  PgNumbering,
+  SubjectBillToSeal,
+} from './invoice-repositories';
+import {
   DrizzleChangeUsageRepository,
   DrizzleEntityRepository,
   DrizzleNumberSeriesRepository,
@@ -151,6 +158,11 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
           usage: new DrizzleChangeUsageRepository(db, tenantId, propertyId),
           audit: new PgAuditRecorder(client, this.d),
           outbox: new SchemaOutbox(client, RECEIVABLES_SCHEMA, this.d),
+          accounts: new PgAccountRepository(client, this.d.ids, tenantId, propertyId, actor),
+          invoices: new PgInvoiceRepository(client, tenantId, propertyId, actor),
+          ledger: new PgLedgerRepository(client, this.d.ids, tenantId, propertyId, actor),
+          numbering: new PgNumbering(client, tenantId, propertyId),
+          billTo: new SubjectBillToSeal(client, this.d.kek, tenantId),
         });
       } catch (e) {
         mapSqlError(e);
