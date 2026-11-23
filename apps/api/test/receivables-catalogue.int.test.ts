@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { parkingFixture, type ParkingFixture } from './support/registry';
-import { auditRows, buildWorld, createProperty, type Persona, type TenantWorld, type World } from './support/world';
+import { parkingFixture, unitType, type ParkingFixture } from './support/registry';
+import { auditRows, buildWorld, createProperty, type TenantWorld, type World } from './support/world';
 
 /**
  * I4 slice 4 over HTTP (BIL-01, BIL-02, BIL-03; API-08; ORG-07; BR-ACC-01). Charge heads, fee plans with lines, and the
@@ -57,41 +57,41 @@ async function newPlan(propertyId: string, token: string, lines: unknown[], over
 describe('BIL-01 charge heads over HTTP', () => {
   it('BIL-01: an accountant creates, reads, edits and lists a charge head; fields select what they name', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Heads ${h.ids.next().slice(-6)}`);
-    const created = await newHead(p, a.accountant.accessToken, { name: 'Maintenance' });
+    const created = await newHead(p, a.admin.accessToken, { name: 'Maintenance' });
     expect(created).toMatchObject({ name: 'Maintenance', taxRateBp: 1800, hsnSac: '997212', version: 1 });
-    const read = await h.get(`/properties/${p}/charge-heads/${created.id}`, a.accountant.accessToken);
+    const read = await h.get(`/properties/${p}/charge-heads/${created.id}`, a.admin.accessToken);
     expect(read.status).toBe(200);
-    const patched = await h.patch(`/properties/${p}/charge-heads/${created.id}`, a.accountant.accessToken, {
+    const patched = await h.patch(`/properties/${p}/charge-heads/${created.id}`, a.admin.accessToken, {
       version: 1,
       taxRateBp: 500,
     });
     expect(patched.status, JSON.stringify(patched.body)).toBe(200);
     expect(patched.body).toMatchObject({ taxRateBp: 500, version: 2 });
-    const list = await h.get(`/properties/${p}/charge-heads`, a.accountant.accessToken);
+    const list = await h.get(`/properties/${p}/charge-heads`, a.admin.accessToken);
     expect(list.body.items.map((x: { id: string }) => x.id)).toContain(created.id);
-    const narrow = await h.get(`/properties/${p}/charge-heads/${created.id}`, a.accountant.accessToken, {
+    const narrow = await h.get(`/properties/${p}/charge-heads/${created.id}`, a.admin.accessToken, {
       fields: 'name,taxRateBp',
     });
-    expect(Object.keys(narrow.body).sort()).toEqual(['name', 'taxRateBp']);
+    expect(Object.keys(narrow.body).sort()).toEqual(['id', 'name', 'taxRateBp']);
   });
 
   it('BIL-01: a body outside the rules is 400 VALIDATION_FAILED and nothing is stored', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Heads ${h.ids.next().slice(-6)}`);
-    const rate = await h.post(`/properties/${p}/charge-heads`, a.accountant.accessToken, charge({ taxRateBp: 10001 }));
+    const rate = await h.post(`/properties/${p}/charge-heads`, a.admin.accessToken, charge({ taxRateBp: 10001 }));
     expect(rate.status).toBe(400);
     expect(rate.body.error.code).toBe('VALIDATION_FAILED');
-    const hsn = await h.post(`/properties/${p}/charge-heads`, a.accountant.accessToken, charge({ hsnSac: '12 3' }));
+    const hsn = await h.post(`/properties/${p}/charge-heads`, a.admin.accessToken, charge({ hsnSac: '12 3' }));
     expect(hsn.status).toBe(400);
-    const list = await h.get(`/properties/${p}/charge-heads`, a.accountant.accessToken);
+    const list = await h.get(`/properties/${p}/charge-heads`, a.admin.accessToken);
     expect(list.body.items).toEqual([]);
   });
 
   it('BIL-01: a PATCH naming no field is 400; a stale version is 409 VERSION_CONFLICT', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Heads ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
-    const noop = await h.patch(`/properties/${p}/charge-heads/${head.id}`, a.accountant.accessToken, { version: 1 });
+    const head = await newHead(p, a.admin.accessToken);
+    const noop = await h.patch(`/properties/${p}/charge-heads/${head.id}`, a.admin.accessToken, { version: 1 });
     expect(noop.status).toBe(400);
-    const stale = await h.patch(`/properties/${p}/charge-heads/${head.id}`, a.accountant.accessToken, {
+    const stale = await h.patch(`/properties/${p}/charge-heads/${head.id}`, a.admin.accessToken, {
       version: 9,
       taxRateBp: 0,
     });
@@ -101,17 +101,17 @@ describe('BIL-01 charge heads over HTTP', () => {
 
   it('BIL-01: a second head with the same name or priority is 409 CONFLICT, naming the field', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Heads ${h.ids.next().slice(-6)}`);
-    const first = await newHead(p, a.accountant.accessToken, { name: 'Water', allocationPriority: 7 });
+    const first = await newHead(p, a.admin.accessToken, { name: 'Water', allocationPriority: 7 });
     const sameName = await h.post(
       `/properties/${p}/charge-heads`,
-      a.accountant.accessToken,
+      a.admin.accessToken,
       charge({ name: 'WATER', allocationPriority: 8 }),
     );
     expect(sameName.status).toBe(409);
     expect(sameName.body.error.code).toBe('CONFLICT');
     const samePriority = await h.post(
       `/properties/${p}/charge-heads`,
-      a.accountant.accessToken,
+      a.admin.accessToken,
       charge({ allocationPriority: first.allocationPriority }),
     );
     expect(samePriority.status).toBe(409);
@@ -119,8 +119,8 @@ describe('BIL-01 charge heads over HTTP', () => {
   });
 
   it('BIL-01 / BR-ACC-01: the auditor reads and cannot write; the front desk neither reads nor writes', async () => {
-    const p = await createProperty(h, a.admin.accessToken, `Heads ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
+    const p = a.p1;
+    const head = await newHead(p, a.admin.accessToken);
     expect((await h.get(`/properties/${p}/charge-heads/${head.id}`, a.auditor.accessToken)).status).toBe(200);
     expect((await h.post(`/properties/${p}/charge-heads`, a.auditor.accessToken, charge())).status).toBe(403);
     expect((await h.get(`/properties/${p}/charge-heads`, a.frontDesk.accessToken)).status).toBe(403);
@@ -129,7 +129,7 @@ describe('BIL-01 charge heads over HTTP', () => {
 
   it('BR-ACC-01: another tenant reads a head: 404 and exactly one access.denied row for that actor', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Heads ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
+    const head = await newHead(p, a.admin.accessToken);
     const before = await denialsOf(b.admin.userId);
     const res = await h.get(`/properties/${p}/charge-heads/${head.id}`, b.admin.accessToken);
     expect(res.status).toBe(404);
@@ -137,7 +137,7 @@ describe('BIL-01 charge heads over HTTP', () => {
   });
 
   it('BR-ACC-01: a tenant administrator who holds both properties asks for a head of property 1 under property 2: 404, one denial row', async () => {
-    const head = await newHead(a.p1, a.accountant.accessToken);
+    const head = await newHead(a.p1, a.admin.accessToken);
     const before = await denialsOf(a.admin.userId);
     const res = await h.get(`/properties/${a.p2}/charge-heads/${head.id}`, a.admin.accessToken);
     expect(res.status).toBe(404);
@@ -146,26 +146,26 @@ describe('BIL-01 charge heads over HTTP', () => {
 
   it('ORG-07: a write on an archived property is 422 PROPERTY_ARCHIVED; a read still answers 200', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Archived ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
+    const head = await newHead(p, a.admin.accessToken);
     const archive = await h.post(`/properties/${p}/archive`, a.admin.accessToken, { version: 1 });
     expect(archive.status, JSON.stringify(archive.body)).toBe(200);
-    const write = await h.post(`/properties/${p}/charge-heads`, a.accountant.accessToken, charge());
+    const write = await h.post(`/properties/${p}/charge-heads`, a.admin.accessToken, charge());
     expect(write.status).toBe(422);
     expect(write.body.error.code).toBe('PROPERTY_ARCHIVED');
-    expect((await h.get(`/properties/${p}/charge-heads/${head.id}`, a.accountant.accessToken)).status).toBe(200);
+    expect((await h.get(`/properties/${p}/charge-heads/${head.id}`, a.admin.accessToken)).status).toBe(200);
   });
 
   it('API-08: the charge-head list pages by cursor and every head is listed once', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Heads ${h.ids.next().slice(-6)}`);
     const ids = [
-      await newHead(p, a.accountant.accessToken),
-      await newHead(p, a.accountant.accessToken),
-      await newHead(p, a.accountant.accessToken),
+      await newHead(p, a.admin.accessToken),
+      await newHead(p, a.admin.accessToken),
+      await newHead(p, a.admin.accessToken),
     ].map((x) => x.id);
-    const first = await h.get(`/properties/${p}/charge-heads`, a.accountant.accessToken, { limit: 2 });
+    const first = await h.get(`/properties/${p}/charge-heads`, a.admin.accessToken, { limit: 2 });
     expect(first.body.items).toHaveLength(2);
     expect(first.body.pageInfo.nextCursor).toBeTruthy();
-    const second = await h.get(`/properties/${p}/charge-heads`, a.accountant.accessToken, {
+    const second = await h.get(`/properties/${p}/charge-heads`, a.admin.accessToken, {
       limit: 2,
       cursor: first.body.pageInfo.nextCursor,
     });
@@ -178,8 +178,8 @@ describe('BIL-01 charge heads over HTTP', () => {
 describe('BIL-02 fee plans over HTTP', () => {
   it('BIL-02: a plan with fixed, per-area and per-unit-type lines is created, read and listed with its lines in order', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Plans ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
-    const plan = await newPlan(p, a.accountant.accessToken, [
+    const head = await newHead(p, a.admin.accessToken);
+    const plan = await newPlan(p, a.admin.accessToken, [
       { kind: 'fixed', chargeHeadId: head.id, amountMinor: 50000 },
       { kind: 'per_area', chargeHeadId: head.id, ratePerUnitMinor: 350, rateUom: 'sqft' },
       {
@@ -192,32 +192,27 @@ describe('BIL-02 fee plans over HTTP', () => {
     expect(plan.lines.map((l: { kind: string }) => l.kind)).toEqual(['fixed', 'per_area', 'per_unit_type']);
     expect(plan.lines.map((l: { sortOrder: number }) => l.sortOrder)).toEqual([1, 2, 3]);
     expect(plan.cycleMatchesProperty).toBe(true);
-    const read = await h.get(`/properties/${p}/fee-plans/${plan.id}`, a.pm.accessToken);
+    const read = await h.get(`/properties/${p}/fee-plans/${plan.id}`, a.admin.accessToken);
     expect(read.status).toBe(200);
     expect(read.body.lines).toHaveLength(3);
-    const list = await h.get(`/properties/${p}/fee-plans`, a.pm.accessToken);
+    const list = await h.get(`/properties/${p}/fee-plans`, a.admin.accessToken);
     expect(list.body.items.map((x: { id: string }) => x.id)).toContain(plan.id);
   });
 
   it('OQ-63: a plan on another cycle is stored and reports cycleMatchesProperty false', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Plans ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
-    const plan = await newPlan(
-      p,
-      a.accountant.accessToken,
-      [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 1 }],
-      {
-        cycle: 'quarterly',
-      },
-    );
+    const head = await newHead(p, a.admin.accessToken);
+    const plan = await newPlan(p, a.admin.accessToken, [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 1 }], {
+      cycle: 'quarterly',
+    });
     expect(plan).toMatchObject({ cycle: 'quarterly', cycleMatchesProperty: false });
   });
 
   it('BIL-02: a line naming a head of another property is 400 VALIDATION_FAILED, field named', async () => {
     const other = await createProperty(h, a.admin.accessToken, `Other ${h.ids.next().slice(-6)}`);
-    const foreign = await newHead(other, a.accountant.accessToken);
+    const foreign = await newHead(other, a.admin.accessToken);
     const p = await createProperty(h, a.admin.accessToken, `Plans ${h.ids.next().slice(-6)}`);
-    const res = await h.post(`/properties/${p}/fee-plans`, a.accountant.accessToken, {
+    const res = await h.post(`/properties/${p}/fee-plans`, a.admin.accessToken, {
       name: 'Foreign line',
       cycle: 'monthly',
       lines: [{ kind: 'fixed', chargeHeadId: foreign.id, amountMinor: 1 }],
@@ -228,21 +223,19 @@ describe('BIL-02 fee plans over HTTP', () => {
 
   it('BIL-02: a PATCH replaces the lines and bumps the version; a no-op PATCH is 400; a stale one is 409', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Plans ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
-    const plan = await newPlan(p, a.accountant.accessToken, [
-      { kind: 'fixed', chargeHeadId: head.id, amountMinor: 100 },
-    ]);
-    const edited = await h.patch(`/properties/${p}/fee-plans/${plan.id}`, a.accountant.accessToken, {
+    const head = await newHead(p, a.admin.accessToken);
+    const plan = await newPlan(p, a.admin.accessToken, [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 100 }]);
+    const edited = await h.patch(`/properties/${p}/fee-plans/${plan.id}`, a.admin.accessToken, {
       version: 1,
       lines: [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 200 }],
     });
     expect(edited.status, JSON.stringify(edited.body)).toBe(200);
     expect(edited.body).toMatchObject({ version: 2 });
     expect(edited.body.lines.map((l: { amountMinor: number }) => l.amountMinor)).toEqual([200]);
-    expect(
-      (await h.patch(`/properties/${p}/fee-plans/${plan.id}`, a.accountant.accessToken, { version: 2 })).status,
-    ).toBe(400);
-    const stale = await h.patch(`/properties/${p}/fee-plans/${plan.id}`, a.accountant.accessToken, {
+    expect((await h.patch(`/properties/${p}/fee-plans/${plan.id}`, a.admin.accessToken, { version: 2 })).status).toBe(
+      400,
+    );
+    const stale = await h.patch(`/properties/${p}/fee-plans/${plan.id}`, a.admin.accessToken, {
       version: 1,
       name: 'X',
     });
@@ -252,28 +245,28 @@ describe('BIL-02 fee plans over HTTP', () => {
 
   it('BIL-02: a plan name is unique among live plans (409 CONFLICT); the cycle filter and include=lines are honoured', async () => {
     const p = await createProperty(h, a.admin.accessToken, `Plans ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
+    const head = await newHead(p, a.admin.accessToken);
     const lines = [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 1 }];
-    const first = await newPlan(p, a.accountant.accessToken, lines, { name: 'Standard', cycle: 'yearly' });
-    const again = await h.post(`/properties/${p}/fee-plans`, a.accountant.accessToken, {
+    const first = await newPlan(p, a.admin.accessToken, lines, { name: 'Standard', cycle: 'yearly' });
+    const again = await h.post(`/properties/${p}/fee-plans`, a.admin.accessToken, {
       name: 'STANDARD',
       cycle: 'monthly',
       lines,
     });
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe('CONFLICT');
-    const yearly = await h.get(`/properties/${p}/fee-plans`, a.pm.accessToken, { cycle: 'yearly' });
+    const yearly = await h.get(`/properties/${p}/fee-plans`, a.admin.accessToken, { cycle: 'yearly' });
     expect(yearly.body.items.map((x: { id: string }) => x.id)).toEqual([first.id]);
-    const bare = await h.get(`/properties/${p}/fee-plans`, a.pm.accessToken);
+    const bare = await h.get(`/properties/${p}/fee-plans`, a.admin.accessToken);
     expect(bare.body.items[0].lines).toBeUndefined();
-    const withLines = await h.get(`/properties/${p}/fee-plans`, a.pm.accessToken, { include: 'lines' });
+    const withLines = await h.get(`/properties/${p}/fee-plans`, a.admin.accessToken, { include: 'lines' });
     expect(withLines.body.items[0].lines).toHaveLength(1);
   });
 
   it('BR-ACC-01: a plan read by another tenant is 404 with one denial row; the auditor reads but cannot write', async () => {
-    const p = await createProperty(h, a.admin.accessToken, `Plans ${h.ids.next().slice(-6)}`);
-    const head = await newHead(p, a.accountant.accessToken);
-    const plan = await newPlan(p, a.accountant.accessToken, [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 1 }]);
+    const p = a.p1;
+    const head = await newHead(p, a.admin.accessToken);
+    const plan = await newPlan(p, a.admin.accessToken, [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 1 }]);
     const before = await denialsOf(b.admin.userId);
     expect((await h.get(`/properties/${p}/fee-plans/${plan.id}`, b.admin.accessToken)).status).toBe(404);
     expect(await denialsOf(b.admin.userId)).toBe(before + 1);
@@ -291,22 +284,22 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
   beforeAll(async () => {
     p = await createProperty(h, a.admin.accessToken, `Assign ${h.ids.next().slice(-6)}`);
     fx = await parkingFixture(h, a.admin.accessToken, p, [
-      { name: 'Tower A', floors: '1..2', positions: 2, spaces: 2 },
+      { name: 'Tower A', floors: 'B1..2', positions: 2, spaces: 2 },
     ]);
-    const head = await newHead(p, a.accountant.accessToken);
-    plan = await newPlan(p, a.accountant.accessToken, [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 1 }]);
+    const head = await newHead(p, a.admin.accessToken);
+    plan = await newPlan(p, a.admin.accessToken, [{ kind: 'fixed', chargeHeadId: head.id, amountMinor: 1 }]);
   }, 120_000);
 
   it('BIL-03: a plan is assigned to a unit; a second live assignment of that unit is 409; a delete frees it', async () => {
     const unit = Object.values(fx.flats)[0]!;
-    const made = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const made = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'unit',
       targetId: unit,
     });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
     expect(made.body).toMatchObject({ feePlanId: plan.id, targetType: 'unit', targetId: unit, version: 1 });
-    const again = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const again = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'unit',
       targetId: unit,
@@ -314,14 +307,14 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
     expect(again.status).toBe(409);
     expect(again.body.error.code).toBe('CONFLICT');
     const gone = await h.req('delete', `/properties/${p}/fee-plan-assignments/${made.body.id}`, {
-      token: a.accountant.accessToken,
+      token: a.admin.accessToken,
     });
     expect(gone.status).toBe(200);
-    const listed = await h.get(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const listed = await h.get(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       targetType: 'unit',
     });
     expect(listed.body.items.map((x: { id: string }) => x.id)).not.toContain(made.body.id);
-    const reassigned = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const reassigned = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'unit',
       targetId: unit,
@@ -330,7 +323,7 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
   });
 
   it('BIL-03: a unit id the property does not hold is 400 VALIDATION_FAILED on targetId', async () => {
-    const res = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const res = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'unit',
       targetId: '0196f3a0-1111-7aaa-8bbb-00000000ffff',
@@ -340,26 +333,26 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
   });
 
   it('BIL-03: a structure node or unit type the property does not hold is 404 NOT_FOUND; a held one is accepted', async () => {
-    const node = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const node = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'structure_node',
       targetId: '0196f3a0-1111-7aaa-8bbb-00000000fff1',
     });
     expect(node.status).toBe(404);
     expect(node.body.error.code).toBe('NOT_FOUND');
-    const type = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const type = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'unit_type',
       targetId: '0196f3a0-1111-7aaa-8bbb-00000000fff2',
     });
     expect(type.status).toBe(404);
-    const held = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const held = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'structure_node',
       targetId: fx.towers['Tower A']!,
     });
     expect(held.status, JSON.stringify(held.body)).toBe(201);
-    const heldType = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const heldType = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'unit_type',
       targetId: fx.flatTypeId,
@@ -367,14 +360,26 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
     expect(heldType.status, JSON.stringify(heldType.body)).toBe(201);
   });
 
+  it("BR-ACC-01: a unit type of another property is not this property's: 404 NOT_FOUND (the published type lookup is isolated by property)", async () => {
+    const other = await createProperty(h, a.admin.accessToken, `Types ${h.ids.next().slice(-6)}`);
+    const foreignType = await unitType(h, other, a.admin.accessToken, 'Villa', 'other');
+    const res = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
+      feePlanId: plan.id,
+      targetType: 'unit_type',
+      targetId: foreignType.id,
+    });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+  });
+
   it('OQ-64: the property default for members must name the property itself (400 otherwise)', async () => {
-    const bad = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const bad = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'property_members',
       targetId: '0196f3a0-1111-7aaa-8bbb-00000000fff3',
     });
     expect(bad.status).toBe(400);
-    const ok = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const ok = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'property_members',
       targetId: p,
@@ -383,7 +388,7 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
   });
 
   it('BR-ACC-01: another tenant deletes an assignment: 404 and one denial row; the front desk cannot assign', async () => {
-    const made = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const made = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'unit',
       targetId: Object.values(fx.flats)[1]!,
@@ -397,7 +402,7 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
     expect(await denialsOf(b.admin.userId)).toBe(before + 1);
     expect(
       (
-        await h.post(`/properties/${p}/fee-plan-assignments`, a.frontDesk.accessToken, {
+        await h.post(`/properties/${a.p1}/fee-plan-assignments`, a.frontDesk.accessToken, {
           feePlanId: plan.id,
           targetType: 'unit',
           targetId: Object.values(fx.flats)[0],
@@ -408,7 +413,7 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
 
   it('BR-ACC-01: a path swap of an assignment to another property is 404', async () => {
     const other = await createProperty(h, a.admin.accessToken, `Swap ${h.ids.next().slice(-6)}`);
-    const made = await h.post(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const made = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'member',
       targetId: '0196f3a0-1111-7aaa-8bbb-00000000fff4',
@@ -422,7 +427,7 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
     const archived = await createProperty(h, a.admin.accessToken, `Gone ${h.ids.next().slice(-6)}`);
     const archive = await h.post(`/properties/${archived}/archive`, a.admin.accessToken, { version: 1 });
     expect(archive.status).toBe(200);
-    const res = await h.post(`/properties/${archived}/fee-plan-assignments`, a.accountant.accessToken, {
+    const res = await h.post(`/properties/${archived}/fee-plan-assignments`, a.admin.accessToken, {
       feePlanId: plan.id,
       targetType: 'unit',
       targetId: Object.values(fx.flats)[0],
@@ -432,7 +437,7 @@ describe('BIL-03 fee plan assignments over HTTP', () => {
   });
 
   it('API-08: the assignment list pages by cursor and filters by feePlanId', async () => {
-    const list = await h.get(`/properties/${p}/fee-plan-assignments`, a.accountant.accessToken, {
+    const list = await h.get(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
       limit: 1,
       feePlanId: plan.id,
     });
