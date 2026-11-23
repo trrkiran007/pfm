@@ -341,6 +341,44 @@ describe('@concurrency invoice runs (NFR-02, BR-MNY-05)', () => {
   });
 });
 
+describe('@concurrency pool pressure and lock order (NFR-02, ADR-0015)', () => {
+  it('@concurrency: more requests than pool connections all complete', async () => {
+    const w = makeWorld(db, IST);
+    const fixtures = await Promise.all(Array.from({ length: 30 }, () => fixture(w, ['vacant'], 1)));
+    const runs = await Promise.all(
+      fixtures.map((f) =>
+        new InvoiceRunService(w.deps).preview(w.admin, f.property, { kind: 'recurring', period: PERIOD }, { key: key(), requestHash: 'h' }, w.meta),
+      ),
+    );
+    expect(runs.every((r) => r.ok)).toBe(true);
+  });
+
+  it('@concurrency: two runs over the same accounts post at the same time with no deadlock recorded', async () => {
+    const w = makeWorld(db, IST);
+    const { property } = await fixture(w, ['vacant', 'vacant', 'vacant'], 3);
+    const first = await preview(w, property);
+    const second = value(
+      await new InvoiceRunService(w.deps).preview(
+        w.admin,
+        property,
+        { kind: 'recurring', period: '2027-01-01' as LocalDate },
+        { key: key(), requestHash: 'h' },
+        w.meta,
+      ),
+    ).body;
+    const deadlocks = async () =>
+      Number((await db.superPool.query<{ d: string }>(`SELECT deadlocks::text AS d FROM pg_stat_database WHERE datname = current_database()`)).rows[0]?.d ?? 0);
+    const before = await deadlocks();
+    value(await postRun(w, property, first));
+    value(await postRun(w, property, second));
+    const poster = new InvoiceRunPoster(w.deps);
+    await Promise.all([poster.postRequested(jobFor(w, property, first.id)), poster.postRequested(jobFor(w, property, second.id))]);
+    expect(await deadlocks()).toBe(before);
+    expect(await runInvoices(first.id)).toBe(3);
+    expect(await runInvoices(second.id)).toBe(3);
+  });
+});
+
 describe('@isolation worker jobs (NFR-08, ADR-0004)', () => {
   it('@isolation: a job for another tenant cannot read or post this run', async () => {
     const w = makeWorld(db, IST);

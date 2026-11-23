@@ -19,7 +19,8 @@
     "test": "vitest run",
     "test:int": "vitest run --config vitest.int.config.mjs",
     "test:concurrency": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @concurrency",
-    "test:isolation": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @isolation"
+    "test:isolation": "vitest run --config vitest.int.config.mjs --passWithNoTests -t @isolation",
+    "test:perf": "vitest run --config vitest.perf.config.mjs"
   },
   "dependencies": {
     "@propsquare/application-receivables": "workspace:*",
