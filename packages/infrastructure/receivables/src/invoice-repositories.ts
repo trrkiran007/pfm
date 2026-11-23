@@ -18,6 +18,13 @@ import { decryptValue, encryptValue, getOrCreateDataKey, readDataKey } from '@pr
 import { checkedCursor, type PoolClient } from '@propsquare/platform';
 import { domainError, type IdGenerator, type LocalDate } from '@propsquare/shared-kernel';
 import { allocateSeriesNumber, NumberSeriesNotFoundError } from './allocation';
+import type {
+  CreditApplicationRow,
+  CreditLotRow,
+  CreditRepository,
+  OpeningImportRepository,
+  OpeningImportRow,
+} from '@propsquare/application-receivables';
 
 /**
  * The receivables adapters of I4 slice 2 (ADR-0015 addendum B, ADR-0014). Each runs on the transaction's own connection,
@@ -155,7 +162,7 @@ interface InvoiceDbRow {
   collecting_entity_id: string;
   entity_legal_name: string;
   entity_tax_registration: string | null;
-  source: 'ad_hoc';
+  source: 'ad_hoc' | 'opening';
   status: InvoiceState;
   issue_date: string | null;
   due_date: string | null;
@@ -487,7 +494,7 @@ export class PgLedgerRepository implements LedgerRepository {
       `INSERT INTO receivables.ledger_entry (
          id, tenant_id, property_id, account_id, seq, business_date, entry_type, balance_delta, advance_delta,
          balance_after, advance_after, ref_type, ref_id, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, 'invoice', $12, $13, $13)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)`,
       [
         this.ids.next(),
         this.tenantId,
@@ -500,6 +507,7 @@ export class PgLedgerRepository implements LedgerRepository {
         m(record.advanceDelta),
         m(record.balanceAfter),
         m(record.advanceAfter),
+        record.refType,
         record.refId,
         this.actorId,
       ],
@@ -512,13 +520,14 @@ export class PgLedgerRepository implements LedgerRepository {
       seq: bigint;
       business_date: string;
       entry_type: LedgerRecord['entryType'];
+      ref_type: LedgerRecord['refType'];
       balance_delta: bigint;
       advance_delta: bigint;
       balance_after: bigint;
       advance_after: bigint;
       ref_id: string;
     }>(
-      `SELECT account_id, seq, business_date::text AS business_date, entry_type, balance_delta, advance_delta,
+      `SELECT account_id, seq, business_date::text AS business_date, entry_type, ref_type, balance_delta, advance_delta,
               balance_after, advance_after, ref_id
          FROM receivables.ledger_entry
         WHERE tenant_id = $1 AND property_id = $2 AND account_id = $3
@@ -530,6 +539,7 @@ export class PgLedgerRepository implements LedgerRepository {
       seq: Number(r.seq),
       businessDate: r.business_date as LocalDate,
       entryType: r.entry_type,
+      refType: r.ref_type,
       balanceDelta: r.balance_delta,
       advanceDelta: r.advance_delta,
       balanceAfter: r.balance_after,
@@ -602,5 +612,214 @@ export class SubjectBillToSeal implements BillToSeal {
       );
     }
     return out;
+  }
+}
+
+/**
+ * BIL-12 / OQ-62 / ADR-0015: advance lots and their applications, on the caller's connection. A lot is protected by its
+ * account's lock (taken by the caller before any read here); rows are append-only, so a reversal is a new row.
+ */
+export class PgCreditRepository implements CreditRepository {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly ids: IdGenerator,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorId: string | null,
+  ) {}
+
+  async lotsOf(accountId: string): Promise<CreditLotRow[]> {
+    const { rows } = await this.client.query<{
+      id: string;
+      account_id: string;
+      credit_on: string;
+      original_minor: bigint;
+      origin: CreditLotRow['origin'];
+      remaining: bigint;
+    }>(
+      `SELECT l.id, l.account_id, l.credit_on::text AS credit_on, l.original_minor, l.origin,
+              (l.original_minor - COALESCE((SELECT SUM(a.amount_minor) FROM receivables.credit_application a
+                                             WHERE a.lot_id = l.id AND a.tenant_id = l.tenant_id
+                                               AND a.property_id = l.property_id), 0))::bigint AS remaining
+         FROM receivables.advance_credit l
+        WHERE l.tenant_id = $1 AND l.property_id = $2 AND l.account_id = $3 AND l.deleted_at IS NULL
+        ORDER BY l.credit_on, l.id`,
+      [this.tenantId, this.propertyId, accountId],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      accountId: r.account_id,
+      creditOn: r.credit_on as LocalDate,
+      originalMinor: r.original_minor,
+      remainingMinor: r.remaining,
+      origin: r.origin,
+    }));
+  }
+
+  async insertLot(row: Parameters<CreditRepository['insertLot']>[0]): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.advance_credit (
+         id, tenant_id, property_id, account_id, credit_on, original_minor, origin, ref_type, ref_id, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.accountId,
+        row.creditOn,
+        m(row.originalMinor),
+        row.origin,
+        row.refType,
+        row.refId,
+        this.actorId,
+      ],
+    );
+  }
+
+  async insertApplication(
+    row: Parameters<CreditRepository['insertApplication']>[0],
+    reason: string | null,
+  ): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.credit_application (
+         id, tenant_id, property_id, account_id, lot_id, invoice_id, reverses_id, amount_minor, reason, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $10)`,
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.accountId,
+        row.lotId,
+        row.invoiceId,
+        row.reversesId,
+        m(row.amountMinor),
+        reason,
+        this.actorId,
+      ],
+    );
+  }
+
+  async getApplication(id: string): Promise<CreditApplicationRow | null> {
+    const { rows } = await this.client.query<{
+      id: string;
+      account_id: string;
+      lot_id: string;
+      invoice_id: string;
+      reverses_id: string | null;
+      amount_minor: bigint;
+      created_at: Date;
+      reversed: boolean;
+    }>(
+      `SELECT a.id, a.account_id, a.lot_id, a.invoice_id, a.reverses_id, a.amount_minor, a.created_at,
+              EXISTS (SELECT 1 FROM receivables.credit_application r WHERE r.reverses_id = a.id) AS reversed
+         FROM receivables.credit_application a
+        WHERE a.id = $1 AND a.tenant_id = $2 AND a.property_id = $3`,
+      [id, this.tenantId, this.propertyId],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      accountId: r.account_id,
+      lotId: r.lot_id,
+      invoiceId: r.invoice_id,
+      reversesId: r.reverses_id,
+      amountMinor: r.amount_minor,
+      reversed: r.reversed,
+      createdAt: r.created_at,
+    };
+  }
+}
+
+/**
+ * BIL-11 / OQ-74: the opening import record, written once (a dry run or a commit), and the parties that already have an
+ * active opening set. The results are row numbers, fields, codes and ids; no name is stored in clear.
+ */
+export class PgOpeningImportRepository implements OpeningImportRepository {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly ids: IdGenerator,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorId: string | null,
+  ) {}
+
+  async insert(row: OpeningImportRow, createdBy: string | null): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.opening_import (
+         id, tenant_id, property_id, mode, file_hash, business_date, row_count, loaded_count, rejected_count,
+         loaded_total_minor, results, created_at, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb, $12, $13, $13)`,
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.mode,
+        row.fileHash,
+        row.businessDate,
+        row.rowCount,
+        row.loadedCount,
+        row.rejectedCount,
+        m(row.loadedTotalMinor),
+        JSON.stringify(row.results),
+        row.createdAt,
+        createdBy ?? this.actorId,
+      ],
+    );
+  }
+
+  async get(id: string): Promise<OpeningImportRow | null> {
+    const { rows } = await this.client.query<{
+      id: string;
+      mode: OpeningImportRow['mode'];
+      file_hash: string;
+      business_date: string;
+      row_count: number;
+      loaded_count: number;
+      rejected_count: number;
+      loaded_total_minor: bigint;
+      results: unknown[];
+      created_at: Date;
+    }>(
+      `SELECT id, mode, file_hash, business_date::text AS business_date, row_count, loaded_count, rejected_count,
+              loaded_total_minor, results, created_at
+         FROM receivables.opening_import
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL`,
+      [id, this.tenantId, this.propertyId],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      mode: r.mode,
+      fileHash: r.file_hash,
+      businessDate: r.business_date as LocalDate,
+      rowCount: r.row_count,
+      loadedCount: r.loaded_count,
+      rejectedCount: r.rejected_count,
+      loadedTotalMinor: r.loaded_total_minor,
+      results: r.results,
+      createdAt: r.created_at,
+    };
+  }
+
+  async activeSets(parties: readonly AccountParty[]): Promise<Set<string>> {
+    const unitIds = parties.filter((p) => p.kind === 'unit').map((p) => p.id);
+    const memberIds = parties.filter((p) => p.kind === 'member').map((p) => p.id);
+    if (unitIds.length + memberIds.length === 0) return new Set();
+    const { rows } = await this.client.query<{ key: string }>(
+      `SELECT CASE WHEN a.unit_id IS NOT NULL THEN 'unit:' || a.unit_id::text ELSE 'member:' || a.member_id::text END AS key
+         FROM receivables.billable_account a
+        WHERE a.tenant_id = $1 AND a.property_id = $2
+          AND (a.unit_id = ANY($3::uuid[]) OR a.member_id = ANY($4::uuid[]))
+          AND (EXISTS (SELECT 1 FROM receivables.invoice i
+                        WHERE i.account_id = a.id AND i.tenant_id = a.tenant_id AND i.property_id = a.property_id
+                          AND i.source = 'opening' AND i.status <> 'cancelled')
+               OR EXISTS (SELECT 1 FROM receivables.advance_credit l
+                           WHERE l.account_id = a.id AND l.tenant_id = a.tenant_id AND l.property_id = a.property_id
+                             AND l.origin = 'opening_advance'))`,
+      [this.tenantId, this.propertyId, unitIds, memberIds],
+    );
+    return new Set(rows.map((r) => r.key));
   }
 }

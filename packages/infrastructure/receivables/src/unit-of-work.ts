@@ -17,9 +17,11 @@ import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-ke
 import { ReceivablesErrorCodes } from '@propsquare/domain-receivables';
 import {
   PgAccountRepository,
+  PgCreditRepository,
   PgInvoiceRepository,
   PgLedgerRepository,
   PgNumbering,
+  PgOpeningImportRepository,
   SubjectBillToSeal,
 } from './invoice-repositories';
 import {
@@ -176,6 +178,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
           ledger: new PgLedgerRepository(client, this.d.ids, tenantId, propertyId, actor),
           numbering: new PgNumbering(client, tenantId, propertyId),
           billTo: new SubjectBillToSeal(client, this.d.kek, tenantId),
+          credit: new PgCreditRepository(client, this.d.ids, tenantId, propertyId, actor),
+          openings: new PgOpeningImportRepository(client, this.d.ids, tenantId, propertyId, actor),
         });
       } catch (e) {
         mapSqlError(e);
