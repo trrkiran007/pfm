@@ -564,7 +564,8 @@ describe('BIL-11 response shape against the generated OpenAPI (API-03, BR-MNY-01
     expect(Number.isSafeInteger(res.body.loadedTotalMinor)).toBe(true);
     const text = JSON.stringify(res.body);
     for (const secret of ['Qa Shape Resident', '9800000884', 'Qa Shape']) expect(text).not.toContain(secret);
-    const got = await h.get(`/properties/${R.id}/opening-balances/imports/${res.body.id}`, token);
+    // m3 (I4 slice 3 fix): the row results are left out of a read unless include=rows asks for them; this request asks.
+    const got = await h.get(`/properties/${R.id}/opening-balances/imports/${res.body.id}?include=rows`, token);
     expect(got.status).toBe(200);
     expect(got.body).toEqual(res.body);
     // The stored row, the stored idempotency response and every audit row of the import hold no personal data either.

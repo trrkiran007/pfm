@@ -148,7 +148,13 @@ export class OpeningService {
               'This Idempotency-Key was already used for a different request',
             ),
           );
-        return ok({ status: stored.statusCode, body: stored.response as OpeningImportDto, replayed: true });
+        // m7: the stored response names the import only; its body is read back from the import record.
+        const importId = (stored.response as { importId: string }).importId;
+        const record = await this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, (tx) =>
+          tx.openings.get(importId),
+        );
+        if (!record) throw new Error('the import of a stored idempotent response is missing');
+        return ok({ status: stored.statusCode, body: toDto(record), replayed: true });
       }
     }
     const checked = await this.check(tenantId, propertyId, file.value.rows);
@@ -340,13 +346,21 @@ export class OpeningService {
       this.d.uow.run(scope, async (tx) => {
         const now = this.d.clock.now();
         if (mode.dryRun || !idem) return ok({ status: 201, body: await work(tx, now), replayed: false });
-        // ADR-0007: the key is claimed before the work, so a racing replay waits for this transaction's result.
+        // ADR-0007: the key is claimed before the work, so a racing replay waits for this transaction's result. m7: the
+        // stored response is the import id; a first answer is the record just written.
+        let made: OpeningImportDto | null = null;
         const written = await idempotentWrite(
           tx.idempotency,
           { key: idem.key, tenantId, actorId: actor.userId, requestHash: idem.requestHash, now },
-          async () => ({ status: 201, body: await work(tx, now) }),
+          async () => {
+            made = await work(tx, now);
+            return { status: 201, body: { importId: made.id } };
+          },
         );
-        return ok({ status: written.status, body: written.body as OpeningImportDto, replayed: written.replayed });
+        const body = written.replayed
+          ? toDto((await tx.openings.get((written.body as { importId: string }).importId))!)
+          : made!;
+        return ok({ status: written.status, body, replayed: written.replayed });
       }),
     );
   }
