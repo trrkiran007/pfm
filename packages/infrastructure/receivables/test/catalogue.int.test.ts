@@ -1,6 +1,7 @@
 import type { AssignmentRow, ChargeHeadRow, FeePlanLineRow, FeePlanRow } from '@propsquare/application-receivables';
 import { type PoolClient, UuidV7Generator, withRequestTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { mapSqlErrorForTest } from '../src/unit-of-work';
 import { startDb, type TestDb } from './support/db';
 import { makeWorld } from './support/world';
 
@@ -539,7 +540,6 @@ describe('I4 slice 4 fix pass: the database holds the rules the domain holds (M1
   });
 
   it('M1 / mapping: a check failure on an invoice line is a stable 4xx envelope, never a storage failure (500)', async () => {
-    const { mapSqlErrorForTest } = await import('../src/unit-of-work');
     let thrown: unknown = null;
     try {
       mapSqlErrorForTest({ code: '23514', constraint: 'invoice_line_hsn_sac_check', message: 'violates check' });

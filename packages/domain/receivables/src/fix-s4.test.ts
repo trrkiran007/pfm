@@ -12,7 +12,11 @@ const TYPE_B = '0190f0a0-0000-7000-8000-00000000000b';
 const PROPERTY = '0190f0a0-0000-7000-8000-0000000000aa';
 const MAX = MAX_MONEY_PAISE;
 
-const fixed = (amountMinor: bigint, chargeHeadId = HEAD): PlanLineInput => ({ kind: 'fixed', chargeHeadId, amountMinor });
+const fixed = (amountMinor: bigint, chargeHeadId = HEAD): PlanLineInput => ({
+  kind: 'fixed',
+  chargeHeadId,
+  amountMinor,
+});
 const perArea = (ratePerUnitMinor: bigint, rateUom: 'sqft' | 'sqm' = 'sqft', chargeHeadId = HEAD): PlanLineInput => ({
   kind: 'per_area',
   chargeHeadId,
@@ -25,7 +29,11 @@ const perType = (unitTypeId: string, amountMinor: bigint, chargeHeadId = HEAD): 
   unitTypeId,
   amountMinor,
 });
-const unitOf = (unitTypeId: string, areaX100: bigint | null = null, areaUom: 'sqft' | 'sqm' | null = null): PlanSubject => ({
+const unitOf = (
+  unitTypeId: string,
+  areaX100: bigint | null = null,
+  areaUom: 'sqft' | 'sqm' | null = null,
+): PlanSubject => ({
   kind: 'unit',
   unit: { unitTypeId, areaX100, areaUom },
 });
@@ -40,7 +48,9 @@ describe('M1 HSN/SAC is one rule with the invoice: 2 to 8 digits', () => {
     ['12345678', true],
     ['123456789', false],
   ])('M1: HSN/SAC %j is accepted: %s', (hsnSac, accepted) => {
-    expect(chargeHeadValues({ name: 'Head', taxRateBp: 0, hsnSac, ledgerCode: null, allocationPriority: 1 }).ok).toBe(accepted);
+    expect(chargeHeadValues({ name: 'Head', taxRateBp: 0, hsnSac, ledgerCode: null, allocationPriority: 1 }).ok).toBe(
+      accepted,
+    );
   });
 });
 
@@ -107,7 +117,10 @@ describe('m4 one definition of the per-area amount (fee-plan lines and invoice l
 describe('m5 members: a fixed line prices a member; a per-area or per-unit-type line needs a unit', () => {
   const member: PlanSubject = { kind: 'member' };
   it('m5: a fixed line prices a member', () => {
-    expect(planAmounts([fixed(500n)], member)).toMatchObject({ ok: true, value: { lines: [{ index: 0, amountMinor: 500n }] } });
+    expect(planAmounts([fixed(500n)], member)).toMatchObject({
+      ok: true,
+      value: { lines: [{ index: 0, amountMinor: 500n }] },
+    });
   });
 
   it('m5: a per-area or per-unit-type line for a member is LINE_NEEDS_UNIT', () => {
@@ -129,6 +142,8 @@ describe('probe: a line above 2^53-1 paise is AMOUNT_OUT_OF_RANGE at the line', 
 
 describe('assignment targets: the property default is compared without case (C7)', () => {
   it('C7: the property id in upper case names the property default', () => {
-    expect(assignmentValues({ targetType: 'property_members', targetId: PROPERTY.toUpperCase() }, PROPERTY).ok).toBe(true);
+    expect(assignmentValues({ targetType: 'property_members', targetId: PROPERTY.toUpperCase() }, PROPERTY).ok).toBe(
+      true,
+    );
   });
 });
