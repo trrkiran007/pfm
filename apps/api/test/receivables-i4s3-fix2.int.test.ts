@@ -2,7 +2,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { BANK, newKey, postInvoice, sql } from './support/receivables-s2';
 import { expectCreditInvariants } from './support/receivables-invariants';
-import { accountOf, financialCounts, importCsv, lotsOf, makeOpeningProperty, openingCsv, reverseCredit } from './support/receivables-s3';
+import {
+  accountOf,
+  financialCounts,
+  importCsv,
+  lotsOf,
+  makeOpeningProperty,
+  openingCsv,
+  reverseCredit,
+} from './support/receivables-s3';
 import { buildWorld, type TenantWorld } from './support/world';
 
 /**
@@ -54,7 +62,9 @@ describe('R1 / D1 (I4 S3 fix2): an import row carries the physical line of its f
   });
 
   it('R1: a commit answers the same lines, and a stored import reads them back', async () => {
-    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Lines Commit', [{ code: 'M-1', status: 'vacant' }]);
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Lines Commit', [
+      { code: 'M-1', status: 'vacant' },
+    ]);
     const csv = `kind,unitId,memberId,amountMinor,date\r\n\r\ndue,${P.units['M-1']},,100,${D}\r\n`;
     const commit = await importCsv(h, a.admin.accessToken, P.id, csv);
     expect(commit.status, JSON.stringify(commit.body)).toBe(201);
@@ -66,7 +76,9 @@ describe('R1 / D1 (I4 S3 fix2): an import row carries the physical line of its f
   });
 
   it('R1: the overflow detail names the row and its line in both modes', async () => {
-    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Overflow Line', [{ code: 'O-1', status: 'vacant' }]);
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Overflow Line', [
+      { code: 'O-1', status: 'vacant' },
+    ]);
     const u = P.units['O-1']!;
     const csv = `kind,unitId,memberId,amountMinor,date\r\n\r\ndue,${u},,${MAX},${D}\r\ndue,${u},,1,${D}\r\n`;
     for (const dryRun of [true, false]) {
@@ -136,7 +148,9 @@ describe('L1 / B2 / ADR-0015: the credit and the lot reversals refuse with NO_CO
   });
 
   it('L1: a lot reversal on a property with no entity in force is 422 NO_COLLECTING_ENTITY; the lot stays unused and nothing is written', async () => {
-    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 NoEntity Lot', [{ code: 'NL-1', status: 'vacant' }]);
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 NoEntity Lot', [
+      { code: 'NL-1', status: 'vacant' },
+    ]);
     const unit = P.units['NL-1']!;
     const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '9000', D]]));
     expect(lot.status, JSON.stringify(lot.body)).toBe(201);
@@ -155,7 +169,12 @@ describe('L1 / B2 / ADR-0015: the credit and the lot reversals refuse with NO_CO
     const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Lot Blocks Change', [
       { code: 'BC-1', status: 'vacant' },
     ]);
-    const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', P.units['BC-1']!, '', '4000', D]]));
+    const lot = await importCsv(
+      h,
+      a.admin.accessToken,
+      P.id,
+      openingCsv([['advance', P.units['BC-1']!, '', '4000', D]]),
+    );
     expect(lot.status, JSON.stringify(lot.body)).toBe(201);
     const [entity] = await sql<{ id: string; version: number }>(
       h,
@@ -186,7 +205,9 @@ describe('L1 / B2 / ADR-0015: the credit and the lot reversals refuse with NO_CO
 
 describe('L2 / BIL-12: two lots with the same credit date are applied in id order, over HTTP', () => {
   it('L2: a posting that takes 4000 of two 3000-paise lots of one date uses the lower id first, then the higher id for the rest', async () => {
-    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Same Date Lots', [{ code: 'SD-1', status: 'vacant' }]);
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Same Date Lots', [
+      { code: 'SD-1', status: 'vacant' },
+    ]);
     const unit = P.units['SD-1']!;
     const made = await importCsv(
       h,
@@ -231,7 +252,9 @@ async function untilLockWait(table: string, timeoutMs = 20_000): Promise<void> {
 
 describe('L5 / ADR-0015 lock order: both reversals take the posting gate FOR SHARE before any account row', () => {
   it('@concurrency L5 gate: a lot reversal waits while another transaction holds the gate row FOR UPDATE, then answers 200', async () => {
-    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Gate Wait Lot', [{ code: 'GL-1', status: 'vacant' }]);
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Gate Wait Lot', [
+      { code: 'GL-1', status: 'vacant' },
+    ]);
     const unit = P.units['GL-1']!;
     const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '900', D]]));
     expect(lot.status, JSON.stringify(lot.body)).toBe(201);
@@ -239,7 +262,9 @@ describe('L5 / ADR-0015 lock order: both reversals take the posting gate FOR SHA
     const holder = await h.db.superPool.connect();
     try {
       await holder.query('BEGIN');
-      await holder.query('SELECT property_id FROM receivables.property_billing WHERE property_id = $1 FOR UPDATE', [P.id]);
+      await holder.query('SELECT property_id FROM receivables.property_billing WHERE property_id = $1 FOR UPDATE', [
+        P.id,
+      ]);
       // A supertest request starts when it is awaited or then-ed: .then starts it now, before the holder commits.
       const pending = reverseLot(P.id, lotId, { reason: 'Gate wait' }).then((r) => r);
       await untilLockWait('property_billing');
@@ -254,7 +279,9 @@ describe('L5 / ADR-0015 lock order: both reversals take the posting gate FOR SHA
   });
 
   it('@concurrency L5 gate: a credit reversal waits while another transaction holds the gate row FOR UPDATE, then answers 200', async () => {
-    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Gate Wait Credit', [{ code: 'GC-1', status: 'vacant' }]);
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix2 Gate Wait Credit', [
+      { code: 'GC-1', status: 'vacant' },
+    ]);
     const unit = P.units['GC-1']!;
     const lot = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '2000', D]]));
     expect(lot.status, JSON.stringify(lot.body)).toBe(201);
@@ -271,7 +298,9 @@ describe('L5 / ADR-0015 lock order: both reversals take the posting gate FOR SHA
     const holder = await h.db.superPool.connect();
     try {
       await holder.query('BEGIN');
-      await holder.query('SELECT property_id FROM receivables.property_billing WHERE property_id = $1 FOR UPDATE', [P.id]);
+      await holder.query('SELECT property_id FROM receivables.property_billing WHERE property_id = $1 FOR UPDATE', [
+        P.id,
+      ]);
       const pending = reverseCredit(h, a.admin.accessToken, P.id, app!.id, { reason: 'Gate wait' }).then((r) => r);
       await untilLockWait('property_billing');
       await holder.query('COMMIT');

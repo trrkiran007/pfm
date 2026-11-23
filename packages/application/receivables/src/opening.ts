@@ -95,8 +95,7 @@ export class OpeningService {
     const members = allMembers.length ? await this.d.parties.members(tenantId, propertyId, allMembers) : [];
     const memberById = new Map(members.map((m) => [m.id, m] as const));
     return shaped.map(({ row, line, result }): Checked => {
-      if (!result.ok)
-        return { row, line, billTo: null, fault: { field: result.error.field, code: result.error.code } };
+      if (!result.ok) return { row, line, billTo: null, fault: { field: result.error.field, code: result.error.code } };
       const v = result.value;
       if (v.party.kind === 'unit') {
         const unit = unitById.get(v.party.id);

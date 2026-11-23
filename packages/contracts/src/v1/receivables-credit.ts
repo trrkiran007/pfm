@@ -59,7 +59,9 @@ export const OpeningImportReadQuery = ReadParamsSchema.extend({
     .string()
     .max(200)
     .optional()
-    .openapi({ description: 'API-08: `rows` embeds the row results; they are left out by default. Other values are ignored.' }),
+    .openapi({
+      description: 'API-08: `rows` embeds the row results; they are left out by default. Other values are ignored.',
+    }),
 });
 
 /** BIL-11: `dryRun=true` validates and writes nothing but the import record; a commit needs an Idempotency-Key. */
