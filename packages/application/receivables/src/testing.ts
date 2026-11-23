@@ -194,10 +194,12 @@ export class FakeReceivables {
   readonly ids = new SequenceIds();
   readonly clock = fixedClock();
 
+  /** D1: the properties the tenancy context reports as archived (the real directory reads the status). */
+  readonly archivedProperties = new Set<string>();
   readonly properties: PropertyDirectory = {
     find: async (tenantId, propertyId) =>
       tenantId === TENANT && (propertyId === PROPERTY || propertyId === OTHER_PROPERTY)
-        ? { timezone: 'Asia/Kolkata' }
+        ? { timezone: 'Asia/Kolkata', archived: this.archivedProperties.has(propertyId) }
         : null,
   };
   readonly modules: ModuleReader = { isEnabled: async () => this.moduleEnabled };

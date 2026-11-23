@@ -67,6 +67,7 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['ENTITY_CHANGE_PENDING', 'ENTITY_CHANGE_BLOCKED', 'CONFLICT', 'INVALID_STATE', 'VERSION_CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
   },
   getCollectingEntity: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   updateCollectingEntity: {
@@ -74,12 +75,14 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE', 'ENTITY_CHANGE_BLOCKED', 'CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
   },
   cancelCollectingEntityChange: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+    422: ['PROPERTY_ARCHIVED'],
   },
   getBillingSettings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   updateBillingSettings: {
@@ -87,6 +90,7 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND', 'FEATURE_DISABLED'],
     409: ['VERSION_CONFLICT', 'NUMBER_SERIES_IN_USE', 'CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
   },
   listNumberSeries: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   openNumberSeries: {
@@ -94,12 +98,14 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['CONFLICT', 'INVALID_STATE'],
+    422: ['PROPERTY_ARCHIVED'],
   },
   updateNumberSeries: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'NUMBER_SERIES_IN_USE', 'CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
   },
 } as const;
 

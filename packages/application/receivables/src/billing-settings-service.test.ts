@@ -22,6 +22,18 @@ const setup = () => {
   return { fake, svc: new BillingSettingsService(fake.deps()) };
 };
 
+describe('D1 / ORG-07 an archived property is read-only for receivables', () => {
+  it('D1: a change on an archived property is 422 PROPERTY_ARCHIVED and writes nothing; a read still answers', async () => {
+    const { fake, svc } = setup();
+    fake.archivedProperties.add(PROPERTY);
+    const r = await svc.update(ACCOUNTANT, PROPERTY, { invoiceDay: 5 }, 1, META);
+    expect(r.ok).toBe(false);
+    expect(!r.ok && r.error.code).toBe('PROPERTY_ARCHIVED');
+    expect(fake.state.writes).toBe(0);
+    expect((await svc.get(PM, PROPERTY, META)).ok).toBe(true);
+  });
+});
+
 describe('BIL-04 billing settings with BRD defaults as data', () => {
   it('BIL-04: a property without a settings row reads the defaults at version 1 and writes nothing', async () => {
     const { fake, svc } = setup();
