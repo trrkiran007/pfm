@@ -380,12 +380,12 @@ describe('BIL-01 / BIL-02 / BIL-03 repositories persist and read back what their
     expect(replaced).toBe(true);
     const after = await w.deps.uow.run(scope, (tx) => tx.feePlans.linesOf([planId]));
     expect(after.get(planId)?.map((l) => l.amountMinor)).toEqual([999n]);
-    const stored = await db.superPool.query<{ live: string; dead: string }>(
-      `SELECT count(*) FILTER (WHERE deleted_at IS NULL) AS live, count(*) FILTER (WHERE deleted_at IS NOT NULL) AS dead
+    const stored = await db.superPool.query<{ live: number; dead: number }>(
+      `SELECT (count(*) FILTER (WHERE deleted_at IS NULL))::int AS live, (count(*) FILTER (WHERE deleted_at IS NOT NULL))::int AS dead
          FROM receivables.fee_plan_line WHERE fee_plan_id = $1`,
       [planId],
     );
-    expect(stored.rows[0]).toEqual({ live: '1', dead: '2' });
+    expect(stored.rows[0]).toEqual({ live: 1, dead: 2 });
   });
 
   it('BIL-02: a plan name is found live and ignoring case; a stale plan update changes nothing', async () => {
