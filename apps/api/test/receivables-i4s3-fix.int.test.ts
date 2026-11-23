@@ -513,3 +513,92 @@ describe('m7 / ADR-0007: an import commit stores its import id only, and a repla
     expect(imports[0]!.n).toBe('1');
   });
 });
+
+describe('m6 / ORG-07 / BR-ACC-01: archived properties refuse the reversals, and a path swap is one denial row', () => {
+  it('m6: a credit reversal and an opening lot reversal on an archived property are 422 PROPERTY_ARCHIVED and write nothing', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Archived Rev', [{ code: 'AR-1', status: 'vacant' }]);
+    const unit = P.units['AR-1']!;
+    const lot = (await lotsForUnit(P.id, unit, ['20000', '30000'])).lots;
+    const posted = await postInvoice(h, a.admin.accessToken, P.id, {
+      target: { unitId: unit },
+      lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 10_000 }],
+    });
+    const [app] = await sql<{ id: string }>(
+      h,
+      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1 AND reverses_id IS NULL`,
+      [posted.body.id],
+    );
+    const archived = await h.post(`/properties/${P.id}/archive`, a.admin.accessToken, { version: 1 });
+    expect(archived.status, JSON.stringify(archived.body)).toBe(200);
+    const before = await financialCounts(h, P.id);
+    const credit = await reverseCredit(h, a.admin.accessToken, P.id, app!.id, { reason: 'Archived' });
+    expect(credit.status).toBe(422);
+    expect(credit.body.error.code).toBe('PROPERTY_ARCHIVED');
+    const unused = await reverseLot(h, a.admin.accessToken, P.id, lot[1]!, { reason: 'Archived' });
+    expect(unused.status).toBe(422);
+    expect(unused.body.error.code).toBe('PROPERTY_ARCHIVED');
+    expect(await financialCounts(h, P.id)).toEqual(before);
+  });
+
+  it('BR-ACC-01: a GET of an import of property P through property Q is 404 with exactly one denial row', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Import Swap P', [{ code: 'SW-1', status: 'vacant' }]);
+    const Q = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Import Swap Q', [{ code: 'SW-2', status: 'vacant' }]);
+    const made = await importCsv(h, a.admin.accessToken, P.id, openingCsv([['due', P.units['SW-1']!, '', '100', D]]));
+    const id = made.body.id as string;
+    const before = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM audit.audit_log WHERE action = 'access.denied' AND entity_id = $1`,
+      [id],
+    );
+    const swapped = await h.req('get', `/properties/${Q.id}/opening-balances/imports/${id}`, { token: a.admin.accessToken });
+    expect(swapped.status).toBe(404);
+    const after = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM audit.audit_log WHERE action = 'access.denied' AND entity_id = $1`,
+      [id],
+    );
+    expect(Number(after[0]!.n) - Number(before[0]!.n)).toBe(1);
+  });
+});
+
+describe('D3 / ADR-0014: a credit reversal reason is kept out of the audit row and the stored response, in clear', () => {
+  it('D3: the reason is stored with the reversal row only; the audit row and the idempotency response hold its length, never its words', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix Reason Clear', [{ code: 'RC-1', status: 'vacant' }]);
+    const unit = P.units['RC-1']!;
+    await lotsForUnit(P.id, unit, ['20000']);
+    const posted = await postInvoice(h, a.admin.accessToken, P.id, {
+      target: { unitId: unit },
+      lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 5_000 }],
+    });
+    const [app] = await sql<{ id: string }>(
+      h,
+      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1 AND reverses_id IS NULL`,
+      [posted.body.id],
+    );
+    const reason = 'Client wanted the levy on the other flat';
+    const key = newKey(h);
+    const res = await reverseCredit(h, a.admin.accessToken, P.id, app!.id, { reason }, key);
+    expect(res.status).toBe(200);
+    const audit = await sql<{ text: string }>(
+      h,
+      `SELECT (COALESCE(before::text, '') || COALESCE(after::text, '')) AS text FROM audit.audit_log
+        WHERE property_id = $1 AND action LIKE 'receivables.credit.%'`,
+      [P.id],
+    );
+    expect(audit.length).toBeGreaterThan(0);
+    for (const r of audit) expect(r.text).not.toContain(reason);
+    const idem = await sql<{ text: string }>(
+      h,
+      `SELECT response::text AS text FROM receivables.idempotency_key WHERE key LIKE '%' || $1`,
+      [key],
+    );
+    expect(idem).toHaveLength(1);
+    expect(idem[0]!.text).not.toContain(reason);
+    const [stored] = await sql<{ reason: string }>(
+      h,
+      `SELECT reason FROM receivables.credit_application WHERE reverses_id = $1`,
+      [app!.id],
+    );
+    expect(stored!.reason).toBe(reason);
+  });
+});
