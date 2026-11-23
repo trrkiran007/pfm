@@ -57,6 +57,8 @@ import {
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 import {
   AccountService,
+  CreditService,
+  OpeningService,
   BillingSettingsService,
   CollectingEntityService,
   InvoiceService,
@@ -337,6 +339,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),
+    credits: new CreditService(receivablesDeps),
+    openings: new OpeningService(receivablesDeps),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };

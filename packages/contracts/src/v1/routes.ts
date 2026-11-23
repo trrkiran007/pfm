@@ -18,6 +18,8 @@ import * as RC from './receivables';
 import * as RD from './receivables-docs';
 import * as RI from './receivables-invoices';
 import * as ID from './receivables-invoices-docs';
+import * as RCR from './receivables-credit';
+import * as RCD from './receivables-credit-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -1986,6 +1988,54 @@ export const V1_ROUTES: readonly RouteDef[] = [
     status: 200,
     errors: [400, 403, 404, 409, 422],
     idempotent: true,
+  }),
+  INV({
+    method: 'post',
+    path: '/properties/{propertyId}/credit-applications/{applicationId}/reverse',
+    operationId: 'reverseCreditApplication',
+    codes: RCD.codes.reverseCredit,
+    examples: RCD.examples.reverseCredit,
+    summary: 'Reverse one credit application: the amount returns to its lot and the invoice moves back',
+    description:
+      'OQ-62 / BR-BIL-08 / ADR-0015. Tenant administrator and accountant (invoice:delete). The reason is required. The reversal returns the amount to its original lot in one ledger row, moves the invoice back to the settlement its allocations now give, and is audited. A cancelled invoice is 409 INVALID_STATE; an application is reversed at most once. Idempotent (ADR-0007).',
+    requirements: ['BIL-12', 'BR-BIL-08', 'BR-MNY-03', 'OQ-62'],
+    params: RCR.CreditItemParams,
+    body: RCR.ReverseCreditBody,
+    response: RCR.CreditApplicationView,
+    status: 200,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  INV({
+    method: 'post',
+    path: '/properties/{propertyId}/opening-balances/import',
+    operationId: 'importOpeningBalances',
+    codes: RCD.codes.importOpeningBalances,
+    examples: RCD.examples.importOpeningBalances,
+    summary: 'Import opening dues and advances from CSV (dry run or commit)',
+    description:
+      'BIL-11 / OQ-02 / OQ-74. The body is text/csv (up to 2 MB) with the header kind,unitId,memberId,amountMinor,date. `dryRun=true` validates every row and writes only the import record. A commit needs an Idempotency-Key and loads the valid rows: a due becomes an opening invoice on the opening series with its original due date and no tax; an advance becomes a credit lot. Each bad row is reported with its row number, field and a stable code: INVALID_KIND, ONE_PARTY, INVALID_VALUE, AMOUNT_OUT_OF_RANGE, INVALID_DATE, UNIT_NOT_FOUND, UNIT_NOT_BILLABLE (a parking space), MEMBER_NOT_BILLABLE, OPENING_SET_ACTIVE (an account already has an opening set).',
+    requirements: ['BIL-11', 'BIL-12', 'OQ-02', 'OQ-74', 'BR-PRK-08'],
+    params: RC.ReceivablesParams,
+    query: RCR.OpeningImportQuery,
+    body: z.string().max(2_000_000),
+    bodyType: 'text/csv',
+    response: RCR.OpeningImportView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  INV({
+    method: 'get',
+    path: '/properties/{propertyId}/opening-balances/imports/{importId}',
+    operationId: 'getOpeningImport',
+    codes: RCD.codes.getOpeningImport,
+    examples: RCD.examples.getOpeningImport,
+    summary: 'Read one opening import with its row results',
+    requirements: ['BIL-11', 'API-08'],
+    params: RCR.OpeningImportItemParams,
+    query: ReadParamsSchema,
+    response: RCR.OpeningImportView,
+    errors: [400, 403, 404],
   }),
   INV({
     method: 'get',

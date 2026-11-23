@@ -14,6 +14,8 @@ import type { RegistrationService, ResidencyQueries, ResidencyService } from '@p
 import type { TenancyQueries, TenancyService, UploadSigner } from '@propsquare/application-tenancy';
 import type {
   AccountService,
+  CreditService,
+  OpeningService,
   BillingSettingsService,
   CollectingEntityService,
   InvoiceService,
@@ -67,6 +69,9 @@ export interface AppServices {
     /** I4 slice 2: ad-hoc invoices, cancellation (BIL-08, BIL-10) and the billable accounts (BR-MNY-04). */
     readonly invoices: InvoiceService;
     readonly accounts: AccountService;
+    /** I4 slice 3: the reversal of a credit application (OQ-62) and the opening-balance import (BIL-11). */
+    readonly credits: CreditService;
+    readonly openings: OpeningService;
     /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
     readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
   };
