@@ -1,5 +1,4 @@
 import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
-import { ReceivablesErrorCodes } from './errors';
 import type { InvoiceState } from './invoice-machine';
 
 /**
@@ -21,7 +20,7 @@ export interface CreditUse {
   readonly amountMinor: bigint;
 }
 
-const invalid = (message: string): DomainError => domainError(ReceivablesErrorCodes.INVALID_STATE, message);
+const invalid = (message: string): DomainError => domainError('INVALID_STATE', message);
 
 /** Oldest credit date first, then id (BR-BIL-05): a total order, so a replay chooses the same lots. */
 const oldestFirst = (a: CreditLot, b: CreditLot): number => {
