@@ -1,6 +1,15 @@
+import { RECEIVABLES_EVENT_SCHEMAS } from '@propsquare/contracts';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { LINE, makeProperty, postInvoice, sql, unitBody, type PropertyFixture } from './support/receivables-s2';
+import {
+  cancelInvoice,
+  LINE,
+  makeProperty,
+  postInvoice,
+  sql,
+  unitBody,
+  type PropertyFixture,
+} from './support/receivables-s2';
 import { buildWorld, type World } from './support/world';
 
 /**
@@ -104,5 +113,30 @@ describe('BR-BIL-04 (R2): a blocked unit is never invoiced', () => {
   it('BR-BIL-04: a vacant unit of the same property still posts', async () => {
     const r = await postInvoice(h, admin, P.id, unitBody(P.units['K-002']!));
     expect(r.status, JSON.stringify(r.body)).toBe(201);
+  });
+});
+
+describe('R4 (CLAUDE.md section 9): the outbox rows of a real posting and cancellation parse with the registered schemas', () => {
+  it('R4: invoice.posted.v1 and invoice.cancelled.v1 rows parse and carry no number, name or reason', async () => {
+    const P = await makeProperty(h, admin, 'Fix Outbox', { unitCodes: ['O-001'] });
+    const posted = await postInvoice(h, admin, P.id, unitBody(P.units['O-001']!));
+    expect(posted.status, JSON.stringify(posted.body)).toBe(201);
+    const cancelled = await cancelInvoice(h, admin, P.id, posted.body.id, {
+      reason: 'Synthetic outbox reason',
+      version: 1,
+    });
+    expect(cancelled.status, JSON.stringify(cancelled.body)).toBe(200);
+    const rows = await sql<{ type: string; payload: Record<string, unknown> }>(
+      h,
+      `SELECT type, payload FROM receivables.outbox_event WHERE property_id = $1 AND aggregate_id = $2 ORDER BY occurred_at, type`,
+      [P.id, posted.body.id],
+    );
+    expect(rows.map((r) => r.type).sort()).toEqual(['receivables.invoice.cancelled.v1', 'receivables.invoice.posted.v1']);
+    for (const r of rows) {
+      const schema = RECEIVABLES_EVENT_SCHEMAS[r.type as keyof typeof RECEIVABLES_EVENT_SCHEMAS];
+      expect(schema.safeParse(r.payload).success, r.type).toBe(true);
+      expect(JSON.stringify(r.payload)).not.toContain('Synthetic outbox reason');
+      expect(JSON.stringify(r.payload)).not.toContain(posted.body.number);
+    }
   });
 });
