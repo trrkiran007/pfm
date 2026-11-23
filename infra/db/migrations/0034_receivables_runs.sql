@@ -29,6 +29,9 @@ CREATE TABLE receivables.invoice_run (
   exception_count integer     NOT NULL DEFAULT 0 CHECK (exception_count >= 0),
   total_minor     bigint      NOT NULL DEFAULT 0 CHECK (total_minor >= 0 AND total_minor <= 9007199254740991),
   failure_code    text,
+  -- BIL-08: the lines of a bulk ad-hoc run (charge head, amount, description). Empty for a recurring run. The poster
+  -- recomputes the snapshot from them on the posting day (OQ-66), so they are fixed with the run.
+  ad_hoc_lines    jsonb       NOT NULL DEFAULT '[]'::jsonb,
   created_at      timestamptz NOT NULL DEFAULT now(),
   updated_at      timestamptz NOT NULL DEFAULT now(),
   created_by      uuid,
@@ -61,6 +64,7 @@ BEGIN
      OR NEW.cycle IS DISTINCT FROM OLD.cycle
      OR NEW.snapshot_hash IS DISTINCT FROM OLD.snapshot_hash
      OR NEW.batch_size IS DISTINCT FROM OLD.batch_size
+     OR NEW.ad_hoc_lines IS DISTINCT FROM OLD.ad_hoc_lines
      OR (OLD.issue_date IS NOT NULL AND NEW.issue_date IS DISTINCT FROM OLD.issue_date)
      OR (OLD.due_date IS NOT NULL AND NEW.due_date IS DISTINCT FROM OLD.due_date) THEN
     RAISE EXCEPTION 'invoice run is fixed: its kind, period, snapshot, issue date and due date cannot change (OQ-66)'

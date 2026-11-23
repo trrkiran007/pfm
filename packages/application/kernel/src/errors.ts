@@ -48,6 +48,10 @@ export const AppErrorCodes = {
   UNIT_BLOCKED: 'UNIT_BLOCKED',
   UNIT_NOT_BILLABLE: 'UNIT_NOT_BILLABLE',
   OPENING_FILE_TOO_LARGE: 'OPENING_FILE_TOO_LARGE',
+  // I4 slice 5 (BIL-05): one live recurring run per period, and a preview whose inputs changed.
+  RUN_EXISTS: 'RUN_EXISTS',
+  PREVIEW_STALE: 'PREVIEW_STALE',
+  ALREADY_INVOICED: 'ALREADY_INVOICED',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -94,5 +98,8 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   ENTITY_CHANGE_BLOCKED: 409,
   ENTITY_CHANGE_PENDING: 409,
   NUMBER_SERIES_IN_USE: 409,
+  // I4 slice 5 (BIL-05): a second live recurring run of a period and a stale preview are conflicts.
+  RUN_EXISTS: 409,
+  PREVIEW_STALE: 409,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

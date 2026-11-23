@@ -42,7 +42,12 @@ async function head(p: string, token: string, over: Record<string, unknown> = {}
   return res.body.id as string;
 }
 
-async function plan(p: string, token: string, chargeHeadId: string, amountMinor = 100000): Promise<{ id: string; version: number }> {
+async function plan(
+  p: string,
+  token: string,
+  chargeHeadId: string,
+  amountMinor = 100000,
+): Promise<{ id: string; version: number }> {
   const res = await h.post(`/properties/${p}/fee-plans`, token, {
     name: `Run plan ${h.ids.next().slice(-8)}`,
     cycle: 'monthly',
@@ -80,8 +85,16 @@ const preview = (p: string, token: string, body: unknown = { kind: 'recurring' }
 
 /** Writes that create money or bookings of this slice: a count of the financial rows of a property. */
 async function financialRows(p: string) {
-  const [inv] = await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [p]);
-  const [led] = await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.ledger_entry WHERE property_id = $1`, [p]);
+  const [inv] = await sql<{ n: string }>(
+    h,
+    `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`,
+    [p],
+  );
+  const [led] = await sql<{ n: string }>(
+    h,
+    `SELECT count(*)::text AS n FROM receivables.ledger_entry WHERE property_id = $1`,
+    [p],
+  );
   const [ser] = await sql<{ n: string }>(
     h,
     `SELECT coalesce(sum(next_number),0)::text AS n FROM receivables.number_series WHERE property_id = $1`,
@@ -99,14 +112,22 @@ describe('BIL-05 preview over HTTP', () => {
     const before = await financialRows(fx.id);
     const res = await preview(fx.id, a.admin.accessToken, { kind: 'recurring', period: todayIst(h) });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
-    expect(res.body).toMatchObject({ kind: 'recurring', state: 'previewed', counts: { ready: 2, exception: 1, skipped: 0 } });
+    expect(res.body).toMatchObject({
+      kind: 'recurring',
+      state: 'previewed',
+      counts: { ready: 2, exception: 1, skipped: 0 },
+    });
     expect(res.body.snapshotHash).toMatch(/^[0-9a-f]{64}$/);
     expect(res.body.issueDate).toBeNull();
     expect(await financialRows(fx.id)).toEqual(before);
     const items = await h.get(`${runsPath(fx.id)}/${res.body.id}/items`, a.admin.accessToken, { state: 'exception' });
     expect(items.status).toBe(200);
     expect(items.body.items).toHaveLength(1);
-    expect(items.body.items[0]).toMatchObject({ state: 'exception', code: 'NO_FEE_PLAN', subjectId: fx.units['Q-003'] });
+    expect(items.body.items[0]).toMatchObject({
+      state: 'exception',
+      code: 'NO_FEE_PLAN',
+      subjectId: fx.units['Q-003'],
+    });
   });
 
   it('BIL-05: a preview reads published queries in a bounded number of calls and issues no account or invoice', async () => {
@@ -152,12 +173,12 @@ describe('BIL-05 preview over HTTP', () => {
   });
 
   it('permission: a front desk user cannot preview (invoice:create); an auditor can read but not preview', async () => {
-    const { fx } = await sample();
-    const frontDesk = await preview(fx.id, a.frontDesk.accessToken);
+    // The staff personas are scoped to the tenant's first property (p1): the permission answer is given there.
+    const frontDesk = await preview(a.p1, a.frontDesk.accessToken);
     expect(frontDesk.status).toBe(403);
-    const audit = await preview(fx.id, a.auditor.accessToken);
+    const audit = await preview(a.p1, a.auditor.accessToken);
     expect(audit.status).toBe(403);
-    const list = await h.get(runsPath(fx.id), a.auditor.accessToken);
+    const list = await h.get(runsPath(a.p1), a.auditor.accessToken);
     expect(list.status).toBe(200);
   });
 
@@ -173,7 +194,11 @@ describe('BIL-05 preview over HTTP', () => {
     const reused = await preview(
       fx.id,
       a.admin.accessToken,
-      { kind: 'ad_hoc', targets: [{ kind: 'unit', id: fx.units['Q-003'] }], lines: [{ chargeHeadId: headId, amountMinor: 1000 }] },
+      {
+        kind: 'ad_hoc',
+        targets: [{ kind: 'unit', id: fx.units['Q-003'] }],
+        lines: [{ chargeHeadId: headId, amountMinor: 1000 }],
+      },
       key,
     );
     expect(reused.status).toBe(422);
@@ -212,15 +237,19 @@ describe('BIL-08 bulk ad-hoc run over HTTP', () => {
   });
 
   it('BIL-08: a parking space in a bulk run is an item exception UNIT_NOT_BILLABLE, never invoiced (BR-PRK-08)', async () => {
-    const fx = await makeProperty(h, a.admin.accessToken, `Bulk P ${h.ids.next().slice(-6)}`, { unitCodes: ['Q-001'] });
-    const parking = await parkingFixture(h, a.admin.accessToken, fx.id, [
+    const p = await createProperty(h, a.admin.accessToken, `Bulk P ${h.ids.next().slice(-6)}`);
+    const parking = await parkingFixture(h, a.admin.accessToken, p, [
       { name: 'Park Tower', floors: 'B1..2', positions: 2, spaces: 1 },
     ]);
-    const headId = await head(fx.id, a.admin.accessToken);
+    const headId = await head(p, a.admin.accessToken);
     const space = Object.values(parking.spaces)[0]!;
-    const res = await preview(fx.id, a.admin.accessToken, {
+    const flat = Object.values(parking.flats)[0]!;
+    const res = await preview(p, a.admin.accessToken, {
       kind: 'ad_hoc',
-      targets: [{ kind: 'unit', id: fx.units['Q-001'] }, { kind: 'unit', id: space }],
+      targets: [
+        { kind: 'unit', id: flat },
+        { kind: 'unit', id: space },
+      ],
       lines: [{ chargeHeadId: headId, amountMinor: 5000 }],
     });
     expect(res.status, JSON.stringify(res.body)).toBe(201);

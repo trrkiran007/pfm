@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
 import { AuditService } from '@propsquare/application-audit';
 import {
@@ -65,6 +66,7 @@ import {
   CollectingEntityService,
   InvoiceService,
   NumberSeriesService,
+  InvoiceRunService,
   type ReceivablesDeps,
 } from '@propsquare/application-receivables';
 import {
@@ -321,10 +323,23 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     },
     modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
     numberLookups: opts.rateLimiter ?? new InMemoryRateLimiter(),
+    // I4 slice 5 (OQ-66): the SHA-256 of a run's planning content, bound here (the application has no crypto API).
+    digest: (text) => createHash('sha256').update(text).digest('hex'),
     bank: new ReceivablesBankVault(receivablesKek),
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
     // I4 slice 2 (OQ-64): the unit facts, primary occupants and member names a posting reads before its transaction.
     parties: {
+      // I4 slice 5 (BIL-05): every unit of the property with its facts, for a recurring run (one published query).
+      allUnits: async (t, p) =>
+        (await registryQueries.getUnitFacts(t, p, null)).map((u) => ({
+          id: u.id,
+          status: u.status,
+          isParkingSpace: u.isParkingSpace,
+          unitTypeId: u.unitTypeId,
+          areaX100: areaHundredths(u.area),
+          areaUom: u.areaUom,
+          ancestry: u.ancestry,
+        })),
       units: async (t, p, unitIds) =>
         (await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => ({
           id: u.id,
@@ -369,6 +384,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     openings: new OpeningService(receivablesDeps),
     catalogue: new ReceivablesCatalogueService(receivablesDeps),
     lots: new LotService(receivablesDeps),
+    runs: new InvoiceRunService(receivablesDeps),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };

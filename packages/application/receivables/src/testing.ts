@@ -296,6 +296,8 @@ export class FakeReceivables {
   };
 
   readonly uow: ReceivablesUnitOfWork = {
+    snapshot: async <T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> =>
+      this.uow.run(scope, fn),
     run: async <T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> => {
       this.txRuns += 1;
       const work = cloneState(this.state);
@@ -355,6 +357,7 @@ export class FakeReceivables {
       update: async (row, expectedVersion) => versionedUpdate(s.chargeHeads, row, expectedVersion),
     };
     const feePlans: FeePlanRepository = {
+      listLive: async () => live(s.feePlans).filter((p) => here(p)),
       page: async (request, filter) =>
         pageOf(
           live(s.feePlans).filter((p) => here(p) && (!filter.cycle || p.cycle === filter.cycle)),
@@ -595,6 +598,11 @@ export class FakeReceivables {
       }),
     };
     return {
+      // I4 slice 5: the invoice runs are proved over HTTP and in the infrastructure tests; the fake does not model them.
+      runs: unmodelledRuns(),
+      runItems: unmodelledRuns() as unknown as ReceivablesTx['runItems'],
+      inbox: { seen: async () => false, record: async () => undefined },
+      savepoint: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
       idempotency: {
         claim: async (c) => {
           const row = s.idem.find((r) => r.tenantId === c.tenantId && r.key === `${c.actorId}:${c.key}`);
@@ -693,7 +701,9 @@ export class FakeReceivables {
       bank: this.bank,
       flags: { isEnabled: async (_tenantId, flag) => !this.flagsOff.has(flag) },
       numberLookups: { hit: async () => ({ allowed: true }) },
+      digest: fakeDigest,
       parties: {
+        allUnits: async () => this.facts.units,
         units: async (_tenantId, _propertyId, unitIds) => {
           this.partyCalls.units += 1;
           return this.facts.units.filter((u) => unitIds.includes(u.id));
@@ -865,3 +875,27 @@ function unsupportedInFake<T extends object>(name: string): T {
 }
 
 export const META = { requestId: '0195f3a0-0000-7000-8000-0000000000ff', ip: null, userAgent: null };
+
+/** The invoice runs are not modelled by the in-memory fake: any use is a test error, never a silent answer. */
+function unmodelledRuns(): never {
+  return new Proxy(
+    {},
+    {
+      get: () => () => {
+        throw new Error(
+          'the application fake does not model invoice runs (proved over HTTP and in infrastructure tests)',
+        );
+      },
+    },
+  ) as never;
+}
+
+/** A deterministic 64-character digest for the in-memory fake (the production digest is SHA-256, bound in composition). */
+export function fakeDigest(text: string): string {
+  let h = 2166136261;
+  for (const ch of text) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0').repeat(8);
+}

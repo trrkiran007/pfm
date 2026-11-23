@@ -193,6 +193,11 @@ export class DrizzleFeePlanRepository implements FeePlanRepository {
     return pageOf(rows, request.limit, toPlan);
   }
 
+  async listLive(): Promise<FeePlanRow[]> {
+    const rows = await this.db.select().from(s.feePlan).where(this.live()).orderBy(asc(s.feePlan.id));
+    return rows.map(toPlan);
+  }
+
   async get(id: string): Promise<FeePlanRow | null> {
     const [r] = await this.db
       .select()

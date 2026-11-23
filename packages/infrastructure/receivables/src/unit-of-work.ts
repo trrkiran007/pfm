@@ -12,6 +12,7 @@ import {
   withRequestTransaction,
   type Pool,
   type PoolClient,
+  type Tx,
 } from '@propsquare/platform';
 import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
 import { ReceivablesErrorCodes } from '@propsquare/domain-receivables';
@@ -29,6 +30,8 @@ import {
   DrizzleChargeHeadRepository,
   DrizzleFeePlanRepository,
 } from './catalogue-repositories';
+import { PgInvoiceRunItemRepository, PgInvoiceRunRepository } from './invoice-run-repositories';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import {
   DrizzleChangeUsageRepository,
   DrizzleEntityRepository,
@@ -92,6 +95,17 @@ function mapSqlError(e: unknown): never {
     abort(
       domainError(ReceivablesErrorCodes.ENTITY_CHANGE_PENDING, 'A collecting entity change overlaps another period'),
     );
+  // I4 slice 5 (BR-BIL-01, OQ-03): one live recurring run per period is RUN_EXISTS (409); a recurring invoice that the
+  // unique index or the overlap exclusion refuses is ALREADY_INVOICED, which the poster turns into a skipped item.
+  if (code === '23505' && constraint === 'invoice_run_one_live_recurring')
+    abort(domainError(ReceivablesErrorCodes.RUN_EXISTS, 'A recurring run of this period is already live (BR-BIL-01)'));
+  if (
+    (code === '23505' || code === '23P01') &&
+    (constraint === 'invoice_recurring_once' || constraint === 'invoice_recurring_no_overlap')
+  )
+    abort(
+      domainError(ReceivablesErrorCodes.ALREADY_INVOICED, 'The account is already invoiced for this plan and period'),
+    );
   if (code === '23505') {
     const known = UNIQUE_CONFLICTS[constraint ?? ''];
     abort(
@@ -102,6 +116,12 @@ function mapSqlError(e: unknown): never {
       ),
     );
   }
+  // I4 slice 5 (OQ-66, BIL-05): a run or an item that is fixed refuses the change as a state conflict, never a 500.
+  if (
+    code === '23514' &&
+    /run is fixed|run item content is fixed|decided invoice run item is fixed/.test(top.message ?? '')
+  )
+    abort(appError(AppErrorCodes.INVALID_STATE, 'The invoice run is fixed: its content cannot change (OQ-66)'));
   // m5 / BIL-09: the database refuses a change to a fixed invoice (its guard or its paid check): a 409, never a 500.
   if (code === '23514' && (constraint === 'invoice_cancelled_unpaid' || FIXED_INVOICE.test(top.message ?? '')))
     abort(
@@ -172,32 +192,101 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       // m8: a bounded lock wait, transaction-local (the constant is numeric, never caller input).
       await client.query(`SET LOCAL lock_timeout = '${RECEIVABLES_LOCK_TIMEOUT_MS}ms'`);
       try {
-        return await fn({
-          idempotency: new PgIdempotencyLedger(client, {
-            schema: RECEIVABLES_SCHEMA,
-            retentionMs: RECEIVABLES_IDEMPOTENCY_RETENTION_MS,
-          }),
-          entities: new DrizzleEntityRepository(db, tenantId, propertyId, actor),
-          series: new DrizzleNumberSeriesRepository(db, tenantId, propertyId, actor),
-          prefixes: new DrizzlePrefixRepository(db, tenantId, propertyId),
-          settings: new DrizzleSettingsRepository(db, tenantId, propertyId, this.d.ids, actor),
-          usage: new DrizzleChangeUsageRepository(db, tenantId, propertyId),
-          audit: new PgAuditRecorder(client, this.d),
-          outbox: new SchemaOutbox(client, RECEIVABLES_SCHEMA, this.d),
-          accounts: new PgAccountRepository(client, this.d.ids, tenantId, propertyId, actor),
-          invoices: new PgInvoiceRepository(client, tenantId, propertyId, actor),
-          ledger: new PgLedgerRepository(client, this.d.ids, tenantId, propertyId, actor),
-          numbering: new PgNumbering(client, tenantId, propertyId),
-          billTo: new SubjectBillToSeal(client, this.d.kek, tenantId),
-          credit: new PgCreditRepository(client, this.d.ids, tenantId, propertyId, actor),
-          openings: new PgOpeningImportRepository(client, this.d.ids, tenantId, propertyId, actor),
-          chargeHeads: new DrizzleChargeHeadRepository(db, tenantId, propertyId, actor),
-          feePlans: new DrizzleFeePlanRepository(db, tenantId, propertyId, actor),
-          assignments: new DrizzleAssignmentRepository(db, tenantId, propertyId, actor),
-        });
+        return await fn(this.txOf(client, db, tenantId, propertyId, actor));
       } catch (e) {
         mapSqlError(e);
       }
     });
+  }
+
+  /**
+   * I4 slice 5 (m1, OQ-66): the planning reads of a run in one REPEATABLE READ transaction, so the assignments, plans,
+   * lines, heads, settings and existing invoices describe one moment. The transaction is read-only by construction.
+   */
+  async snapshot<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> {
+    const { tenantId, propertyId } = scope;
+    const actor = scope.userId ?? null;
+    const client = await this.d.pool.connect();
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      await client.query(
+        `SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true),
+                set_config('app.user_id', $3, true), set_config('app.scope', 'tenant', true)`,
+        [tenantId, propertyId, actor ?? ''],
+      );
+      await client.query(`SET LOCAL lock_timeout = '${RECEIVABLES_LOCK_TIMEOUT_MS}ms'`);
+      const result = await fn(this.txOf(client, drizzle(client) as Tx['db'], tenantId, propertyId, actor));
+      await client.query('COMMIT');
+      return result;
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => undefined);
+      mapSqlError(e);
+    } finally {
+      client.release();
+    }
+  }
+
+  private txOf(
+    client: PoolClient,
+    db: Tx['db'],
+    tenantId: string,
+    propertyId: string,
+    actor: string | null,
+  ): ReceivablesTx {
+    let savepoints = 0;
+    return {
+      idempotency: new PgIdempotencyLedger(client, {
+        schema: RECEIVABLES_SCHEMA,
+        retentionMs: RECEIVABLES_IDEMPOTENCY_RETENTION_MS,
+      }),
+      entities: new DrizzleEntityRepository(db, tenantId, propertyId, actor),
+      series: new DrizzleNumberSeriesRepository(db, tenantId, propertyId, actor),
+      prefixes: new DrizzlePrefixRepository(db, tenantId, propertyId),
+      settings: new DrizzleSettingsRepository(db, tenantId, propertyId, this.d.ids, actor),
+      usage: new DrizzleChangeUsageRepository(db, tenantId, propertyId),
+      audit: new PgAuditRecorder(client, this.d),
+      outbox: new SchemaOutbox(client, RECEIVABLES_SCHEMA, this.d),
+      accounts: new PgAccountRepository(client, this.d.ids, tenantId, propertyId, actor),
+      invoices: new PgInvoiceRepository(client, tenantId, propertyId, actor),
+      ledger: new PgLedgerRepository(client, this.d.ids, tenantId, propertyId, actor),
+      numbering: new PgNumbering(client, tenantId, propertyId),
+      billTo: new SubjectBillToSeal(client, this.d.kek, tenantId),
+      credit: new PgCreditRepository(client, this.d.ids, tenantId, propertyId, actor),
+      openings: new PgOpeningImportRepository(client, this.d.ids, tenantId, propertyId, actor),
+      chargeHeads: new DrizzleChargeHeadRepository(db, tenantId, propertyId, actor),
+      feePlans: new DrizzleFeePlanRepository(db, tenantId, propertyId, actor),
+      assignments: new DrizzleAssignmentRepository(db, tenantId, propertyId, actor),
+      runs: new PgInvoiceRunRepository(client, tenantId, propertyId, actor),
+      runItems: new PgInvoiceRunItemRepository(client, tenantId, propertyId, actor),
+      inbox: {
+        seen: async (consumer, eventId) => {
+          const { rows } = await client.query(
+            `SELECT 1 FROM receivables.inbox_event WHERE consumer = $1 AND event_id = $2`,
+            [consumer, eventId],
+          );
+          return rows.length > 0;
+        },
+        record: async (consumer, eventId, tid) => {
+          await client.query(
+            `INSERT INTO receivables.inbox_event (consumer, event_id, tenant_id) VALUES ($1, $2, $3)
+                 ON CONFLICT (consumer, event_id) DO NOTHING`,
+            [consumer, eventId, tid],
+          );
+        },
+      },
+      savepoint: async (fn) => {
+        savepoints += 1;
+        const name = 'sp_' + String(savepoints);
+        await client.query(`SAVEPOINT ${name}`);
+        try {
+          const result = await fn();
+          await client.query(`RELEASE SAVEPOINT ${name}`);
+          return result;
+        } catch (e) {
+          await client.query(`ROLLBACK TO SAVEPOINT ${name}`).catch(() => undefined);
+          return mapSqlError(e);
+        }
+      },
+    };
   }
 }

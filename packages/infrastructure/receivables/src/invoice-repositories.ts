@@ -33,10 +33,10 @@ import type {
  */
 
 const cursorOf = (id: string) => Buffer.from(id).toString('base64url');
-const idOfCursor = (cursor: string | undefined): string | null =>
+export const idOfCursor = (cursor: string | undefined): string | null =>
   cursor ? (checkedCursor([Buffer.from(cursor, 'base64url').toString('utf8')], ['uuid'])?.[0] ?? null) : null;
 
-function pageOf<R extends { id: string }, T>(rows: R[], limit: number, map: (row: R) => T): Page<T> {
+export function pageOf<R extends { id: string }, T>(rows: R[], limit: number, map: (row: R) => T): Page<T> {
   const shown = rows.slice(0, limit);
   const last = shown[shown.length - 1];
   return { items: shown.map(map), nextCursor: rows.length > limit && last ? cursorOf(last.id) : null };
@@ -92,19 +92,24 @@ export class PgAccountRepository implements AccountRepository {
       .map((p) => p.id)
       .sort();
     // A concurrent creation converges on one row: the partial unique index is the conflict target, and nothing else is.
-    for (const unitId of unitIds)
+    // I4 slice 5 (carried): one statement per kind of party for the whole batch, never one per account.
+    if (unitIds.length > 0)
       await this.client.query(
         `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, created_by, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $5)
+         SELECT t.id, $1, $2, t.unit_id, $3, $3
+           FROM unnest($4::uuid[], $5::uuid[]) AS t(id, unit_id)
+          ORDER BY t.unit_id
          ON CONFLICT (tenant_id, property_id, unit_id) WHERE unit_id IS NOT NULL DO NOTHING`,
-        [this.ids.next(), this.tenantId, this.propertyId, unitId, this.actorId],
+        [this.tenantId, this.propertyId, this.actorId, unitIds.map(() => this.ids.next()), unitIds],
       );
-    for (const memberId of memberIds)
+    if (memberIds.length > 0)
       await this.client.query(
         `INSERT INTO receivables.billable_account (id, tenant_id, property_id, member_id, created_by, updated_by)
-         VALUES ($1, $2, $3, $4, $5, $5)
+         SELECT t.id, $1, $2, t.member_id, $3, $3
+           FROM unnest($4::uuid[], $5::uuid[]) AS t(id, member_id)
+          ORDER BY t.member_id
          ON CONFLICT (tenant_id, property_id, member_id) WHERE member_id IS NOT NULL DO NOTHING`,
-        [this.ids.next(), this.tenantId, this.propertyId, memberId, this.actorId],
+        [this.tenantId, this.propertyId, this.actorId, memberIds.map(() => this.ids.next()), memberIds],
       );
     // ORDER BY id before FOR UPDATE: the rows are locked in ascending id, whatever order the caller named them (ADR-0015).
     const { rows } = await this.client.query<AccountDbRow>(
@@ -311,8 +316,10 @@ export class PgInvoiceRepository implements InvoiceRepository {
       `INSERT INTO receivables.invoice (
          id, tenant_id, property_id, account_id, status, collecting_entity_id, entity_legal_name,
          entity_tax_registration, source, subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor,
-         previous_balance_minor, bill_to_member_id, bill_to_sealed, created_at, created_by, updated_by, version)
-       VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18, $19)`,
+         previous_balance_minor, bill_to_member_id, bill_to_sealed, created_at, created_by, updated_by, version,
+         fee_plan_id, period_start, period_end, run_id)
+       VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18, $19,
+         $20, $21, $22, $23)`,
       [
         row.id,
         this.tenantId,
@@ -333,6 +340,10 @@ export class PgInvoiceRepository implements InvoiceRepository {
         row.createdAt,
         this.actorId,
         row.version,
+        row.feePlanId ?? null,
+        row.periodStart ?? null,
+        row.periodEnd ?? null,
+        row.runId ?? null,
       ],
     );
     if (lines.length > 0) {
@@ -352,16 +363,19 @@ export class PgInvoiceRepository implements InvoiceRepository {
           m(line.taxMinor),
           m(line.cgstMinor),
           m(line.sgstMinor),
+          line.chargeHeadId ?? null,
+          line.allocationPriority ?? null,
+          line.ledgerCode ?? null,
           this.actorId,
         );
-        const base = i * 14;
-        const ph = Array.from({ length: 14 }, (_, k) => `$${base + k + 1}`);
-        return `(${ph.join(', ')}, ${ph[13]})`;
+        const base = i * 17;
+        const ph = Array.from({ length: 17 }, (_, k) => `$${base + k + 1}`);
+        return `(${ph.join(', ')}, ${ph[16]})`;
       });
       await this.client.query(
         `INSERT INTO receivables.invoice_line (
            id, tenant_id, property_id, invoice_id, position, kind, description, hsn_sac, tax_rate_bp, amount_minor,
-           tax_minor, cgst_minor, sgst_minor, created_by, updated_by)
+           tax_minor, cgst_minor, sgst_minor, charge_head_id, allocation_priority, ledger_code, created_by, updated_by)
          VALUES ${tuples.join(', ')}`,
         values,
       );
@@ -395,6 +409,20 @@ export class PgInvoiceRepository implements InvoiceRepository {
       [id, this.tenantId, this.propertyId],
     );
     return rows[0] ? toInvoice(rows[0]) : null;
+  }
+
+  async recurringPeriodsOf(
+    accountIds: readonly string[],
+    periodStart: LocalDate,
+  ): Promise<{ readonly accountId: string; readonly feePlanId: string }[]> {
+    if (accountIds.length === 0) return [];
+    const { rows } = await this.client.query<{ account_id: string; fee_plan_id: string }>(
+      `SELECT account_id, fee_plan_id FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND source = 'recurring' AND status <> 'cancelled'
+          AND period_start = $3 AND account_id = ANY($4::uuid[])`,
+      [this.tenantId, this.propertyId, periodStart, [...accountIds]],
+    );
+    return rows.map((r) => ({ accountId: r.account_id, feePlanId: r.fee_plan_id }));
   }
 
   async linesOf(invoiceIds: readonly string[]): Promise<Map<string, InvoiceLineRow[]>> {

@@ -125,7 +125,7 @@ export interface InvoiceDto {
   readonly number: string | null;
   readonly financialYear: number | null;
   readonly status: InvoiceState;
-  readonly source: 'ad_hoc' | 'opening';
+  readonly source: 'ad_hoc' | 'opening' | 'recurring';
   readonly issueDate: LocalDate;
   readonly dueDate: LocalDate;
   /** BR-BIL-06: computed on read in the property's day; never stored. */
@@ -209,4 +209,57 @@ export interface OpeningImportDto {
   readonly loadedTotalMinor: number;
   readonly createdAt: string;
   readonly rows: readonly OpeningRowResultDto[];
+}
+
+/** I4 slice 5 (BIL-05): the count of items of a run by state. */
+export interface InvoiceRunCountsDto {
+  readonly items: number;
+  readonly ready: number;
+  readonly posted: number;
+  readonly skipped: number;
+  readonly exception: number;
+}
+
+/** I4 slice 5 (BIL-05): a run as the API states it. `dangling` is answered by a preview only (m11). */
+export interface InvoiceRunDto {
+  readonly id: string;
+  readonly propertyId: string;
+  readonly kind: 'recurring' | 'ad_hoc';
+  readonly state: 'previewed' | 'awaiting_approval' | 'posting' | 'posted' | 'failed' | 'discarded';
+  readonly periodStart: string | null;
+  readonly periodEnd: string | null;
+  readonly cycle: 'monthly' | 'quarterly' | 'half_yearly' | 'yearly' | null;
+  readonly issueDate: string | null;
+  readonly dueDate: string | null;
+  readonly batchSize: number;
+  readonly snapshotHash: string;
+  readonly counts: InvoiceRunCountsDto;
+  readonly currency: 'INR';
+  readonly totalMinor: number;
+  readonly failureCode: string | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly version: number;
+  readonly dangling?: readonly {
+    readonly assignmentId: string;
+    readonly targetType: string;
+    readonly targetId: string;
+  }[];
+  readonly items?: readonly InvoiceRunItemDto[];
+}
+
+/** I4 slice 5 (BIL-05): one account subject of a run. */
+export interface InvoiceRunItemDto {
+  readonly id: string;
+  readonly position: number;
+  readonly subjectKind: 'unit' | 'member';
+  readonly subjectId: string;
+  readonly accountId: string | null;
+  readonly state: 'ready' | 'posted' | 'skipped' | 'exception';
+  readonly code: string | null;
+  readonly warnings: readonly string[];
+  readonly feePlanId: string | null;
+  readonly feePlanVersion: number | null;
+  readonly totalMinor: number;
+  readonly invoiceId: string | null;
 }

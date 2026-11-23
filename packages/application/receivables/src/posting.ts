@@ -56,6 +56,8 @@ export interface PostingContext {
   readonly meta: RequestMeta;
   readonly ids: IdGenerator;
   readonly clock: Clock;
+  /** I4 slice 5 (OQ-66): a run fixes its issue date at post; a resume posts with that date, never the day's. */
+  readonly issueOn?: LocalDate;
 }
 
 export interface PostingDraft {
@@ -64,9 +66,12 @@ export interface PostingDraft {
   /** OQ-64 / OQ-78: the bill-to person, read before the transaction; null for a vacant unit. */
   readonly billTo: { readonly memberId: string; readonly name: string } | null;
   /** OQ-02: an opening due (no credit, no round-off, numbered on the opening series). Ad-hoc when absent. */
-  readonly source?: 'ad_hoc' | 'opening';
+  readonly source?: 'ad_hoc' | 'opening' | 'recurring';
   /** OQ-02: the original due date of an opening due; an ad-hoc invoice takes the property's offset. */
   readonly dueDate?: LocalDate;
+  /** I4 slice 5 (OQ-03): a recurring draft names its plan and period, and the run that posts it. */
+  readonly recurring?: { readonly feePlanId: string; readonly periodStart: LocalDate; readonly periodEnd: LocalDate };
+  readonly runId?: string;
 }
 
 export interface PostedInvoice {
@@ -76,6 +81,10 @@ export interface PostedInvoice {
 }
 
 const partyKey = (p: AccountParty) => `${p.kind}:${p.id}`;
+
+/** The invoice source of a draft: a run's recurring draft, an opening due, or an ad-hoc invoice (BIL-05, OQ-02). */
+const sourceOf = (draft: PostingDraft, opening: boolean): 'ad_hoc' | 'opening' | 'recurring' =>
+  draft.source === 'recurring' ? 'recurring' : opening ? 'opening' : 'ad_hoc';
 
 /** The series of an entity for a financial year and kind: open already, or opened now from the latest prefix (OQ-84). */
 async function seriesFor(
@@ -172,7 +181,8 @@ export async function postInvoices(
     abort(domainError('INVALID_STATE', 'A posting cannot mix opening and ad-hoc invoices in one batch'));
   const kind: SeriesKind = opening > 0 ? 'opening' : 'invoice';
   // 1-2. The gate and the issuing entity on the issue date (ADR-0015, OQ-67, BR-RWA-01), shared with every writer.
-  const { settings, entity, today } = await enterPostingGate(tx, ctx);
+  const { settings, entity, today: gateToday } = await enterPostingGate(tx, ctx);
+  const today = ctx.issueOn ?? gateToday;
   const now = ctx.clock.now();
   // OQ-70: a taxed line needs the issuing entity's tax registration. Untaxed lines still post without one.
   const taxed = drafts.some((d) => d.lines.some((l) => l.taxRateBp > 0n));
@@ -282,8 +292,12 @@ export async function postInvoices(
       collectingEntityId: entity.id,
       entityLegalName: entity.legalName,
       entityTaxRegistration: entity.taxRegistration,
-      source: p.opening ? 'opening' : 'ad_hoc',
+      source: sourceOf(p.draft, p.opening),
       status: 'posted',
+      feePlanId: p.draft.recurring?.feePlanId ?? null,
+      periodStart: p.draft.recurring?.periodStart ?? null,
+      periodEnd: p.draft.recurring?.periodEnd ?? null,
+      runId: p.draft.runId ?? null,
       issueDate: today,
       dueDate,
       subtotalMinor: p.totals.subtotalMinor,
@@ -311,6 +325,9 @@ export async function postInvoices(
       taxMinor: l.taxMinor,
       cgstMinor: l.cgstMinor,
       sgstMinor: l.sgstMinor,
+      chargeHeadId: p.draft.lines[i]?.chargeHeadId ?? null,
+      allocationPriority: p.draft.lines[i]?.allocationPriority ?? null,
+      ledgerCode: p.draft.lines[i]?.ledgerCode ?? null,
     }));
     if (p.totals.roundOffMinor !== 0n)
       lines.push({
@@ -419,7 +436,7 @@ export async function postInvoices(
       roundOffMinor: p.totals.roundOffMinor.toString(),
       totalMinor: total.toString(),
       state: 'posted',
-      source: p.opening ? 'opening' : 'ad_hoc',
+      source: sourceOf(p.draft, p.opening),
       creditAppliedMinor: p.allocated.toString(),
       amountDueMinor: (total - p.allocated).toString(),
     };

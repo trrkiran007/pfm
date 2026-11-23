@@ -20,6 +20,7 @@ import { BookingsController } from './modules/bookings.controller';
 import { ReceivablesController } from './modules/receivables.controller';
 import { InvoicesController } from './modules/invoices.controller';
 import { ReceivablesCatalogueController } from './modules/receivables-catalogue.controller';
+import { ReceivablesRunsController } from './modules/receivables-runs.controller';
 import { AdvanceLotController, CreditController, OpeningController } from './modules/receivables-credit.controller';
 import { ParkingController } from './modules/parking.controller';
 import { StructureController } from './modules/structure.controller';
@@ -61,6 +62,7 @@ export class AppModule {
         ReceivablesController,
         InvoicesController,
         ReceivablesCatalogueController,
+        ReceivablesRunsController,
         CreditController,
         AdvanceLotController,
         OpeningController,

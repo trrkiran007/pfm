@@ -16,6 +16,7 @@ import type {
   AccountService,
   CreditService,
   LotService,
+  InvoiceRunService,
   OpeningService,
   BillingSettingsService,
   CollectingEntityService,
@@ -74,6 +75,7 @@ export interface AppServices {
     /** I4 slice 3: the reversal of a credit application (OQ-62) and the opening-balance import (BIL-11). */
     readonly credits: CreditService;
     readonly lots: LotService;
+    readonly runs: InvoiceRunService;
     readonly openings: OpeningService;
     /** I4 slice 4: charge heads (BIL-01), fee plans (BIL-02), assignments (BIL-03) and plan resolution (BR-BIL-02). */
     readonly catalogue: ReceivablesCatalogueService;

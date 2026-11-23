@@ -14,3 +14,4 @@ export * from './credit';
 export * from './opening';
 export * from './opening-input';
 export * from './access';
+export * from './invoice-runs';

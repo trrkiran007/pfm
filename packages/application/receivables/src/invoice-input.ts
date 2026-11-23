@@ -22,6 +22,10 @@ export interface ValidInvoiceLine {
   readonly hsnSac: string | null;
   readonly taxRateBp: bigint;
   readonly amountMinor: bigint;
+  /** I4 slice 5 (0034): the charge head snapshot of a run's line (required on a recurring charge line). */
+  readonly chargeHeadId?: string | null;
+  readonly allocationPriority?: number | null;
+  readonly ledgerCode?: string | null;
 }
 
 export interface ValidCreateInvoice {

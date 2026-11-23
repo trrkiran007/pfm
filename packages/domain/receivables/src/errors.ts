@@ -23,5 +23,11 @@ export const ReceivablesErrorCodes = {
   UNIT_BLOCKED: 'UNIT_BLOCKED',
   /** BR-PRK-08: a parking space is never invoiced on its own. */
   UNIT_NOT_BILLABLE: 'UNIT_NOT_BILLABLE',
+  /** I4 slice 5 (BR-BIL-01, OQ-03): a live recurring run already exists for the property and period. */
+  RUN_EXISTS: 'RUN_EXISTS',
+  /** I4 slice 5 (OQ-66): the inputs changed after the preview; the run must be previewed again. */
+  PREVIEW_STALE: 'PREVIEW_STALE',
+  /** I4 slice 5 (BR-BIL-01): the account is already invoiced for this plan and period (an item skip, never a request error). */
+  ALREADY_INVOICED: 'ALREADY_INVOICED',
 } as const;
 export type ReceivablesErrorCode = (typeof ReceivablesErrorCodes)[keyof typeof ReceivablesErrorCodes];

@@ -1,0 +1,1394 @@
+import {
+  abort,
+  abortable,
+  appError,
+  AppErrorCodes,
+  auditBy,
+  idempotentWrite,
+  notFoundLogged,
+  UseCaseAbort,
+  type IdempotentResponse,
+  type Page,
+  type PageRequest,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
+import {
+  billingPeriodContaining,
+  danglingAssignments,
+  DEFAULT_BILLING_SETTINGS,
+  dueDateFor,
+  invoiceRunMachine,
+  previewAccount,
+  ReceivablesErrorCodes,
+  resolvePlans,
+  runSnapshotText,
+  unitBillingRule,
+  type AssignmentRecord,
+  type BillingSettings,
+  type HeadValues,
+  type PlanLineInput,
+  type PreviewAccountResult,
+  type ResolutionSubject,
+  type RunItemSnapshot,
+  type RunResolution,
+} from '@propsquare/domain-receivables';
+import {
+  domainError,
+  err,
+  localDateInZone,
+  ok,
+  type Actor,
+  type DomainError,
+  type LocalDate,
+  type Result,
+} from '@propsquare/shared-kernel';
+import { auditDenialAfter, enter } from './access';
+import { toMinor, type InvoiceRunDto, type InvoiceRunItemDto } from './dto';
+import { enterPostingGate, postInvoices, type PostingContext, type PostingDraft } from './posting';
+import type { ValidInvoiceLine } from './invoice-input';
+import { billToOf, type BillTarget } from './posting-plan';
+import { INVOICE_RUN_COMPLETED, INVOICE_RUN_POST_REQUESTED } from './events';
+import type {
+  AccountParty,
+  ChargeHeadRow,
+  FeePlanLineRow,
+  FeePlanRow,
+  InvoiceRunFilter,
+  InvoiceRunItemRow,
+  InvoiceRunRow,
+  InvoiceRunStateName,
+  MemberRef,
+  R,
+  ReceivablesDeps,
+  ReceivablesTx,
+  RunAdHocLine,
+  RunItemPayload,
+  RunItemStateName,
+  UnitRef,
+} from './ports';
+
+/**
+ * I4 slice 5 (BIL-05, BIL-08, BR-BIL-01 to 04, OQ-66, NFR-02). A run is previewed first: nothing financial is written.
+ * The post reads the planning facts again on the posting day and refuses with PREVIEW_STALE when their content changed.
+ * The worker then posts the ready items in batches, one transaction each, through the posting engine (ADR-0015 order);
+ * a crash resumes from the unposted items with the stored content. A run's issue and due dates are fixed at post.
+ */
+
+/** The consumer name the run poster records in the inbox (ADR-0006). */
+export const RUN_POSTER_CONSUMER = 'receivables.invoice-run-poster';
+
+/** Upper bound of a bulk run's targets and of one page read for the planning (NFR-02). */
+const MAX_TARGETS = 5000;
+const MAX_LINES = 50;
+
+export interface RunTargetInput {
+  readonly kind: 'unit' | 'member';
+  readonly id: string;
+}
+
+export interface RunLineInput {
+  readonly chargeHeadId: string;
+  readonly amountMinor: bigint;
+  readonly description: string | null;
+}
+
+/** The validated input of a preview (the controller parses the transport shape). */
+export type RunPreviewInput =
+  | { readonly kind: 'recurring'; readonly period: LocalDate | null }
+  | { readonly kind: 'ad_hoc'; readonly targets: readonly RunTargetInput[]; readonly lines: readonly RunLineInput[] };
+
+const zero = 0n;
+const subjectKeyOf = (kind: 'unit' | 'member', id: string): string => `${kind}:${id}`;
+
+/** The API view of a stored run. */
+export const runView = (r: InvoiceRunRow, dangling?: InvoiceRunDto['dangling']): InvoiceRunDto => ({
+  id: r.id,
+  propertyId: r.propertyId,
+  kind: r.kind,
+  state: r.state,
+  periodStart: r.periodStart,
+  periodEnd: r.periodEnd,
+  cycle: r.cycle,
+  issueDate: r.issueDate,
+  dueDate: r.dueDate,
+  batchSize: r.batchSize,
+  snapshotHash: r.snapshotHash,
+  counts: {
+    items: r.itemCount,
+    ready: r.readyCount,
+    posted: r.postedCount,
+    skipped: r.skippedCount,
+    exception: r.exceptionCount,
+  },
+  currency: 'INR',
+  totalMinor: toMinor(r.totalMinor),
+  failureCode: r.failureCode,
+  createdAt: r.createdAt.toISOString(),
+  updatedAt: r.updatedAt.toISOString(),
+  version: r.version,
+  ...(dangling ? { dangling } : {}),
+});
+
+/** The API view of a stored item. */
+export const runItemView = (i: InvoiceRunItemRow): InvoiceRunItemDto => ({
+  id: i.id,
+  position: i.position,
+  subjectKind: i.subjectKind,
+  subjectId: i.subjectId,
+  accountId: i.accountId,
+  state: i.state,
+  code: i.code,
+  warnings: [...i.warnings],
+  feePlanId: i.feePlanId,
+  feePlanVersion: i.feePlanVersion,
+  totalMinor: toMinor(i.totalMinor),
+  invoiceId: i.invoiceId,
+});
+
+/** One item as the planning decided it, before it is stored. */
+interface PlannedItem {
+  readonly subjectKind: 'unit' | 'member';
+  readonly subjectId: string;
+  readonly state: RunItemStateName;
+  readonly code: string | null;
+  readonly warnings: readonly string[];
+  readonly feePlanId: string | null;
+  readonly feePlanVersion: number | null;
+  readonly payload: RunItemPayload | null;
+  readonly totalMinor: bigint;
+  /** The hashed content of a ready item (no line id, no name, OQ-66); null for an item that holds no content. */
+  readonly content: RunItemSnapshot | null;
+}
+
+/** The planning facts of one moment, read in one REPEATABLE READ transaction (m1). */
+interface PlanningFacts {
+  readonly settings: BillingSettings;
+  readonly period: { readonly start: LocalDate; readonly end: LocalDate } | null;
+  readonly heads: ReadonlyMap<string, ChargeHeadRow>;
+  readonly headValues: ReadonlyMap<string, HeadValues>;
+  readonly plans: ReadonlyMap<string, FeePlanRow>;
+  readonly lines: ReadonlyMap<string, readonly PlanLineInput[]>;
+  readonly assignments: readonly AssignmentRecord[];
+  readonly assignmentRows: readonly AssignmentRecord[];
+  readonly accountOf: ReadonlyMap<string, string>;
+  readonly invoiced: ReadonlySet<string>;
+}
+
+/** The result of planning one moment: the items, the snapshot hash and the dangling assignments (m11). */
+interface Planning {
+  readonly settings: BillingSettings;
+  readonly period: { readonly start: LocalDate; readonly end: LocalDate } | null;
+  readonly items: readonly PlannedItem[];
+  readonly hash: string;
+  readonly dangling: ReturnType<typeof danglingAssignments>;
+}
+
+const headValuesOf = (h: ChargeHeadRow): HeadValues => ({
+  chargeHeadId: h.id,
+  taxRateBp: BigInt(h.taxRateBp),
+  hsnSac: h.hsnSac,
+  ledgerCode: h.ledgerCode,
+  allocationPriority: h.allocationPriority,
+});
+
+/** A stored plan line as the domain prices it; a row missing its amount or unit is no line (a stored plan has them all). */
+function lineInputOf(l: FeePlanLineRow): PlanLineInput | null {
+  switch (l.kind) {
+    case 'fixed':
+      return l.amountMinor === null
+        ? null
+        : { kind: 'fixed', chargeHeadId: l.chargeHeadId, amountMinor: l.amountMinor };
+    case 'per_area':
+      return l.ratePerUnitMinor === null || l.rateUom === null
+        ? null
+        : { kind: 'per_area', chargeHeadId: l.chargeHeadId, ratePerUnitMinor: l.ratePerUnitMinor, rateUom: l.rateUom };
+    case 'per_unit_type':
+      return l.amountMinor === null || l.unitTypeId === null
+        ? null
+        : { kind: 'per_unit_type', chargeHeadId: l.chargeHeadId, unitTypeId: l.unitTypeId, amountMinor: l.amountMinor };
+  }
+}
+
+/** The stored content of a ready item: money as digit strings, the head values it used, the totals (no name, no line id). */
+function payloadOf(
+  result: PreviewAccountResult,
+  heads: ReadonlyMap<string, ChargeHeadRow>,
+  descriptions: ReadonlyMap<string, string>,
+): RunItemPayload {
+  const used = [...new Set(result.lines.map((l) => l.chargeHeadId))];
+  return {
+    lines: result.lines.map((l) => ({
+      chargeHeadId: l.chargeHeadId,
+      description: descriptions.get(l.chargeHeadId) ?? heads.get(l.chargeHeadId)?.name ?? '',
+      hsnSac: heads.get(l.chargeHeadId)?.hsnSac ?? null,
+      taxRateBp: l.taxRateBp.toString(),
+      amountMinor: l.amountMinor.toString(),
+      taxMinor: l.taxMinor.toString(),
+      cgstMinor: l.cgstMinor.toString(),
+      sgstMinor: l.sgstMinor.toString(),
+    })),
+    headValues: used.flatMap((id) => {
+      const h = heads.get(id);
+      return h
+        ? [
+            {
+              chargeHeadId: id,
+              taxRateBp: BigInt(h.taxRateBp).toString(),
+              hsnSac: h.hsnSac,
+              ledgerCode: h.ledgerCode,
+              allocationPriority: h.allocationPriority,
+            },
+          ]
+        : [];
+    }),
+    roundOffMinor: result.roundOffMinor.toString(),
+    subtotalMinor: result.subtotalMinor.toString(),
+    taxMinor: result.taxMinor.toString(),
+    totalMinor: result.totalMinor.toString(),
+  };
+}
+
+/** The content of a ready item as the snapshot hashes it: the plan version, the head values, the lines and the total. */
+function contentOf(
+  subjectKey: string,
+  feePlanId: string,
+  feePlanVersion: number,
+  result: PreviewAccountResult,
+  headValues: ReadonlyMap<string, HeadValues>,
+): RunItemSnapshot {
+  return {
+    subjectKey,
+    feePlanId,
+    feePlanVersion,
+    headValues: [...new Set(result.lines.map((l) => l.chargeHeadId))].flatMap((id) => {
+      const h = headValues.get(id);
+      return h ? [h] : [];
+    }),
+    lines: result.lines.map((l) => ({
+      chargeHeadId: l.chargeHeadId,
+      kind: 'charge' as const,
+      amountMinor: l.amountMinor,
+      taxRateBp: l.taxRateBp,
+      taxMinor: l.taxMinor,
+    })),
+    totalMinor: result.totalMinor,
+  };
+}
+
+const plannedWith = (
+  subjectKind: 'unit' | 'member',
+  subjectId: string,
+  state: RunItemStateName,
+  code: string | null,
+  extra: Partial<PlannedItem> = {},
+): PlannedItem => ({
+  subjectKind,
+  subjectId,
+  state,
+  code,
+  warnings: [],
+  feePlanId: null,
+  feePlanVersion: null,
+  payload: null,
+  totalMinor: zero,
+  content: null,
+  ...extra,
+});
+
+/** Maps one domain preview into the stored item form: a ready item carries its content, the others their code. */
+function fromPreview(
+  kind: 'unit' | 'member',
+  id: string,
+  result: PreviewAccountResult,
+  heads: ReadonlyMap<string, ChargeHeadRow>,
+  headValues: ReadonlyMap<string, HeadValues>,
+  descriptions: ReadonlyMap<string, string>,
+  feePlan: { readonly id: string; readonly version: number } | null,
+  key: string,
+): PlannedItem {
+  if (result.state !== 'ready')
+    return plannedWith(kind, id, result.state, result.code, { warnings: [...result.warnings] });
+  const planId = feePlan?.id ?? 'ad-hoc';
+  const planVersion = feePlan?.version ?? 0;
+  return plannedWith(kind, id, 'ready', null, {
+    warnings: [...result.warnings],
+    feePlanId: feePlan?.id ?? null,
+    feePlanVersion: feePlan?.version ?? null,
+    payload: payloadOf(result, heads, descriptions),
+    totalMinor: result.totalMinor,
+    content: contentOf(key, planId, planVersion, result, headValues),
+  });
+}
+
+/**
+ * BIL-05 / BR-BIL-02 / BR-BIL-04 (pure, given the facts): every item of a recurring run, one per billable unit. A unit is
+ * priced by the domain's preview of one account; a blocked unit and a parking space are listed as skipped.
+ */
+function planRecurring(units: readonly UnitRef[], f: PlanningFacts): PlannedItem[] {
+  const subjects: ResolutionSubject[] = units.map((u) => ({
+    kind: 'unit',
+    unitId: u.id,
+    unitTypeId: u.unitTypeId,
+    ancestry: u.ancestry,
+  }));
+  const resolved = resolvePlans(subjects, f.assignments);
+  return units.map((u) => {
+    const key = subjectKeyOf('unit', u.id);
+    const rule = unitBillingRule(u, f.settings.skipVacantUnits);
+    if (rule === 'blocked') return plannedWith('unit', u.id, 'skipped', 'UNIT_BLOCKED');
+    if (rule === 'parking') return plannedWith('unit', u.id, 'skipped', 'UNIT_NOT_BILLABLE');
+    const r = resolved.get(key);
+    const plan = r && r.ok ? f.plans.get(r.feePlanId) : undefined;
+    const resolution: RunResolution = plan
+      ? { ok: true, feePlanId: plan.id, feePlanVersion: plan.version }
+      : { ok: false, code: 'NO_FEE_PLAN' };
+    const accountId = f.accountOf.get(key) ?? null;
+    const alreadyInvoiced = plan !== undefined && accountId !== null && f.invoiced.has(`${accountId}|${plan.id}`);
+    const result = previewAccount({
+      subject: { kind: 'unit', unit: { unitTypeId: u.unitTypeId, areaX100: u.areaX100, areaUom: u.areaUom } },
+      resolution,
+      planCycle: plan?.cycle ?? f.settings.cycle,
+      propertyCycle: f.settings.cycle,
+      lines: plan ? (f.lines.get(plan.id) ?? []) : [],
+      heads: f.headValues,
+      alreadyInvoiced,
+      roundOffEnabled: f.settings.roundOffEnabled,
+      vacant: u.status === 'vacant',
+      skipVacantUnits: f.settings.skipVacantUnits,
+    });
+    return fromPreview(
+      'unit',
+      u.id,
+      result,
+      f.heads,
+      f.headValues,
+      new Map(),
+      plan ? { id: plan.id, version: plan.version } : null,
+      key,
+    );
+  });
+}
+
+/**
+ * BIL-08 (pure, given the facts): the bulk ad-hoc subjects with the run's fixed lines (any charge head of the property). A
+ * blocked unit and a parking space are exceptions here, each named by its code (BR-BIL-04, BR-PRK-08).
+ */
+function planAdHoc(
+  targets: readonly RunTargetInput[],
+  units: ReadonlyMap<string, UnitRef>,
+  lines: readonly RunLineInput[],
+  f: PlanningFacts,
+): PlannedItem[] {
+  const pricing: PlanLineInput[] = lines.map((l) => ({
+    kind: 'fixed',
+    chargeHeadId: l.chargeHeadId,
+    amountMinor: l.amountMinor,
+  }));
+  const descriptions = new Map(lines.map((l) => [l.chargeHeadId, l.description ?? ''] as const));
+  return targets.map((t) => {
+    const key = subjectKeyOf(t.kind, t.id);
+    if (t.kind === 'member') {
+      const result = previewAccount({
+        subject: { kind: 'member', memberId: t.id },
+        resolution: { ok: true, feePlanId: 'ad-hoc', feePlanVersion: 0 },
+        planCycle: f.settings.cycle,
+        propertyCycle: f.settings.cycle,
+        lines: pricing,
+        heads: f.headValues,
+        alreadyInvoiced: false,
+        roundOffEnabled: f.settings.roundOffEnabled,
+        vacant: false,
+        skipVacantUnits: false,
+      });
+      return fromPreview('member', t.id, result, f.heads, f.headValues, descriptions, null, key);
+    }
+    const unit = units.get(t.id);
+    if (!unit) return plannedWith('unit', t.id, 'exception', 'CHARGE_HEAD_MISSING');
+    const rule = unitBillingRule(unit, false);
+    if (rule === 'blocked') return plannedWith('unit', t.id, 'exception', 'UNIT_BLOCKED');
+    if (rule === 'parking') return plannedWith('unit', t.id, 'exception', 'UNIT_NOT_BILLABLE');
+    const result = previewAccount({
+      subject: { kind: 'unit', unit: { unitTypeId: unit.unitTypeId, areaX100: unit.areaX100, areaUom: unit.areaUom } },
+      resolution: { ok: true, feePlanId: 'ad-hoc', feePlanVersion: 0 },
+      planCycle: f.settings.cycle,
+      propertyCycle: f.settings.cycle,
+      lines: pricing,
+      heads: f.headValues,
+      alreadyInvoiced: false,
+      roundOffEnabled: f.settings.roundOffEnabled,
+      vacant: unit.status === 'vacant',
+      skipVacantUnits: false,
+    });
+    return fromPreview('unit', t.id, result, f.heads, f.headValues, descriptions, null, key);
+  });
+}
+
+/**
+ * OQ-66: the snapshot hash of a run. It covers every item's decision, every ready item's content and the settings that change
+ * a total (cycle, round-off, due offset, vacant rule). It never covers a line id or a name.
+ */
+function snapshotHashOf(
+  items: readonly PlannedItem[],
+  settings: BillingSettings,
+  digest: (text: string) => string,
+): string {
+  const contents = items.flatMap((i) => (i.content ? [i.content] : []));
+  const decisions = items
+    .map((i) => `${subjectKeyOf(i.subjectKind, i.subjectId)}:${i.state}:${i.code ?? ''}`)
+    .sort()
+    .join('\n');
+  const settingsText = JSON.stringify({
+    cycle: settings.cycle,
+    roundOff: settings.roundOffEnabled,
+    dueOffsetDays: settings.dueOffsetDays,
+    skipVacant: settings.skipVacantUnits,
+  });
+  return digest(`${runSnapshotText(contents)}\n${decisions}\n${settingsText}`);
+}
+
+const itemHashOf = (item: PlannedItem, digest: (text: string) => string): string =>
+  digest(
+    item.content
+      ? runSnapshotText([item.content])
+      : `${item.state}|${item.code ?? ''}|${item.subjectKind}:${item.subjectId}`,
+  );
+
+/** The planning reads of one moment, in one REPEATABLE READ transaction (m1): the rows the rules need, no writes. */
+async function readFacts(
+  tx: ReceivablesTx,
+  subjects: { readonly unitIds: readonly string[]; readonly memberIds: readonly string[] },
+  day: LocalDate | null,
+): Promise<PlanningFacts> {
+  // The stored settings, or the BRD defaults (CLAUDE.md section 1.12) when the property has never saved any.
+  const settings = (await tx.settings.get())?.settings ?? DEFAULT_BILLING_SETTINGS;
+  const period = day === null ? null : billingPeriodContaining(day, settings);
+  const chargeHeads = await tx.chargeHeads.listLive();
+  const heads = new Map(chargeHeads.map((h) => [h.id, h] as const));
+  const headValues = new Map(chargeHeads.map((h) => [h.id, headValuesOf(h)] as const));
+  const plans = new Map((await tx.feePlans.listLive()).map((p) => [p.id, p] as const));
+  const linesByPlan = await tx.feePlans.linesOf([...plans.keys()]);
+  const lines = new Map<string, readonly PlanLineInput[]>();
+  for (const [planId, rows] of linesByPlan) {
+    lines.set(
+      planId,
+      rows.flatMap((r) => {
+        const input = lineInputOf(r);
+        return input ? [input] : [];
+      }),
+    );
+  }
+  const assignmentRows = await tx.assignments.listLive();
+  const assignments: AssignmentRecord[] = assignmentRows.map((a) => ({
+    id: a.id,
+    feePlanId: a.feePlanId,
+    targetType: a.targetType,
+    targetId: a.targetId,
+  }));
+  const parties: AccountParty[] = [
+    ...subjects.unitIds.map((id) => ({ kind: 'unit' as const, id })),
+    ...subjects.memberIds.map((id) => ({ kind: 'member' as const, id })),
+  ];
+  const accountOf = new Map<string, string>();
+  for (const a of await tx.accounts.peekParties(parties))
+    accountOf.set(a.unitId ? subjectKeyOf('unit', a.unitId) : subjectKeyOf('member', a.memberId ?? ''), a.id);
+  const invoiced = new Set<string>();
+  if (period !== null) {
+    for (const row of await tx.invoices.recurringPeriodsOf([...accountOf.values()], period.start))
+      invoiced.add(`${row.accountId}|${row.feePlanId}`);
+  }
+  return {
+    settings,
+    period,
+    heads,
+    headValues,
+    plans,
+    lines,
+    assignments,
+    assignmentRows: assignments,
+    accountOf,
+    invoiced,
+  };
+}
+
+export class InvoiceRunService {
+  constructor(private readonly d: ReceivablesDeps) {}
+
+  /** Plans one moment: the published facts are read before the transaction; the rules and the hash are pure. */
+  private async planning(
+    tenantId: string,
+    propertyId: string,
+    input: RunPreviewInput,
+    day: LocalDate | null,
+    facts: { readonly units: readonly UnitRef[]; readonly members: readonly MemberRef[] },
+  ): Promise<Planning> {
+    const unitIds = facts.units.map((u) => u.id);
+    const memberIds = facts.members.map((m) => m.id);
+    return this.d.uow.snapshot({ tenantId, propertyId }, async (tx) => {
+      const f = await readFacts(tx, { unitIds, memberIds }, input.kind === 'recurring' ? day : null);
+      const items =
+        input.kind === 'recurring'
+          ? planRecurring(facts.units, f)
+          : planAdHoc(input.targets, new Map(facts.units.map((u) => [u.id, u] as const)), input.lines, f);
+      const dangling = danglingAssignments(f.assignmentRows, {
+        unit: new Set(unitIds),
+        structure_node: new Set(),
+        unit_type: new Set(facts.units.map((u) => u.unitTypeId)),
+        member: new Set(memberIds),
+        property_members: new Set([propertyId]),
+      });
+      return {
+        settings: f.settings,
+        period: f.period,
+        items,
+        hash: snapshotHashOf(items, f.settings, this.d.digest),
+        dangling,
+      };
+    });
+  }
+
+  /** The unit and member facts a request names, read before any transaction opens; a target the property lacks is a 404. */
+  private async factsOf(
+    tenantId: string,
+    propertyId: string,
+    input: RunPreviewInput,
+  ): Promise<
+    | { readonly ok: true; readonly units: UnitRef[]; readonly members: MemberRef[] }
+    | { readonly ok: false; readonly kind: 'unit' | 'member'; readonly id: string }
+  > {
+    if (input.kind === 'recurring')
+      return { ok: true, units: await this.d.parties.allUnits(tenantId, propertyId), members: [] };
+    const unitIds = input.targets.filter((t) => t.kind === 'unit').map((t) => t.id);
+    const memberIds = input.targets.filter((t) => t.kind === 'member').map((t) => t.id);
+    const units = unitIds.length ? await this.d.parties.units(tenantId, propertyId, unitIds) : [];
+    const members = memberIds.length ? await this.d.parties.members(tenantId, propertyId, memberIds) : [];
+    const haveUnit = new Set(units.map((u) => u.id));
+    const haveMember = new Set(members.filter((m) => m.status !== 'archived').map((m) => m.id));
+    const lackUnit = unitIds.find((id) => !haveUnit.has(id));
+    if (lackUnit !== undefined) return { ok: false, kind: 'unit', id: lackUnit };
+    const lackMember = memberIds.find((id) => !haveMember.has(id));
+    if (lackMember !== undefined) return { ok: false, kind: 'member', id: lackMember };
+    return { ok: true, units, members };
+  }
+
+  /** BIL-05 / BIL-08: a preview. Writes the run and its items only; no invoice, number, ledger row or account. */
+  async preview(
+    actor: Actor,
+    propertyId: string,
+    input: RunPreviewInput,
+    idem: { readonly key: string; readonly requestHash: string },
+    meta: RequestMeta,
+  ): R<IdempotentResponse<InvoiceRunDto>> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:create', meta, { type: 'invoice_run' });
+    if (!e.ok) return e;
+    const checked = validatePreview(input);
+    if (!checked.ok) return checked;
+    const tenantId = e.value.tenantId;
+    const stored = await this.d.uow.storedIdempotency({ tenantId, propertyId }, actor.userId, idem.key);
+    if (stored && stored.statusCode !== null) {
+      if (stored.requestHash !== idem.requestHash)
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
+      return ok({ status: stored.statusCode, body: stored.response as InvoiceRunDto, replayed: true });
+    }
+    const facts = await this.factsOf(tenantId, propertyId, input);
+    if (!facts.ok)
+      return notFoundLogged(
+        this.d.denials,
+        actor,
+        'invoice:create',
+        { tenantId, propertyId, entityType: facts.kind, entityId: facts.id },
+        meta,
+      );
+    const day =
+      input.kind === 'recurring' ? (input.period ?? localDateInZone(this.d.clock.now(), e.value.timezone)) : null;
+    const plan = await this.planning(tenantId, propertyId, input, day, facts);
+    const scope = { tenantId, propertyId, userId: actor.userId };
+    return abortable(() =>
+      this.d.uow.run(scope, async (tx) => {
+        const written = await idempotentWrite(
+          tx.idempotency,
+          { key: idem.key, tenantId, actorId: actor.userId, requestHash: idem.requestHash, now: this.d.clock.now() },
+          async () => {
+            if (plan.period !== null && (await tx.runs.liveRecurringFor(plan.period.start)) !== null)
+              abort(
+                domainError(
+                  ReceivablesErrorCodes.RUN_EXISTS,
+                  'A recurring run of this period is already live (BR-BIL-01)',
+                ),
+              );
+            const now = this.d.clock.now();
+            const id = this.d.ids.next();
+            const counts = {
+              ready: plan.items.filter((i) => i.state === 'ready').length,
+              skipped: plan.items.filter((i) => i.state === 'skipped').length,
+              exception: plan.items.filter((i) => i.state === 'exception').length,
+            };
+            const run: InvoiceRunRow = {
+              id,
+              tenantId,
+              propertyId,
+              kind: input.kind,
+              state: 'previewed',
+              periodStart: plan.period?.start ?? null,
+              periodEnd: plan.period?.end ?? null,
+              cycle: input.kind === 'recurring' ? plan.settings.cycle : null,
+              issueDate: null,
+              dueDate: null,
+              batchSize: plan.settings.batchSize,
+              snapshotHash: plan.hash,
+              itemCount: plan.items.length,
+              readyCount: counts.ready,
+              postedCount: 0,
+              skippedCount: counts.skipped,
+              exceptionCount: counts.exception,
+              totalMinor: plan.items.reduce((sum, i) => sum + (i.state === 'ready' ? i.totalMinor : zero), zero),
+              failureCode: null,
+              adHocLines: input.kind === 'ad_hoc' ? adHocLinesOf(input.lines) : [],
+              createdAt: now,
+              updatedAt: now,
+              createdBy: actor.userId,
+              version: 1,
+            };
+            const items: InvoiceRunItemRow[] = plan.items.map((p, i) => ({
+              id: this.d.ids.next(),
+              tenantId,
+              propertyId,
+              runId: id,
+              position: i + 1,
+              subjectKind: p.subjectKind,
+              subjectId: p.subjectId,
+              accountId: null,
+              state: p.state,
+              code: p.code,
+              warnings: [...p.warnings],
+              feePlanId: p.feePlanId,
+              feePlanVersion: p.feePlanVersion,
+              snapshot: p.payload,
+              itemHash: itemHashOf(p, this.d.digest),
+              totalMinor: p.totalMinor,
+              invoiceId: null,
+              version: 1,
+            }));
+            await tx.runs.insert(run, items);
+            await tx.audit.record({
+              action: 'receivables.invoice-run.previewed',
+              entityType: 'invoice_run',
+              entityId: id,
+              tenantId,
+              propertyId,
+              ...auditBy(actor, meta),
+              after: {
+                kind: run.kind,
+                itemCount: run.itemCount,
+                readyCount: run.readyCount,
+                exceptionCount: run.exceptionCount,
+              },
+            });
+            return {
+              status: 201,
+              body: runView(run, plan.dangling.length ? plan.dangling.map(danglingView) : undefined),
+            };
+          },
+        );
+        return ok({ status: written.status, body: written.body as InvoiceRunDto, replayed: written.replayed });
+      }),
+    );
+  }
+
+  /** BR-ACC-01 / API-08: one run of the property; `include=items` embeds its first page of items. */
+  async get(
+    actor: Actor,
+    propertyId: string,
+    runId: string,
+    includeItems: boolean,
+    meta: RequestMeta,
+  ): R<InvoiceRunDto> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'invoice_run', id: runId });
+    if (!e.ok) return e;
+    return auditDenialAfter(this.d, actor, 'invoice:read', e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.snapshot({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          const run = await tx.runs.get(runId);
+          if (!run) return deny({ type: 'invoice_run', id: runId });
+          const items = includeItems ? await tx.runItems.firstOf(runId, 100) : null;
+          const view = runView(run);
+          return ok(items ? { ...view, items: items.map(runItemView) } : view);
+        }),
+      ),
+    );
+  }
+
+  /** API-08: a keyset page of the property's runs, filtered by state and kind. */
+  async list(
+    actor: Actor,
+    propertyId: string,
+    request: PageRequest,
+    filter: InvoiceRunFilter,
+    meta: RequestMeta,
+  ): R<Page<InvoiceRunDto>> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'invoice_run' });
+    if (!e.ok) return e;
+    return abortable(async () =>
+      ok(
+        await this.d.uow.snapshot({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          const page = await tx.runs.page(request, filter);
+          return { items: page.items.map((r) => runView(r)), nextCursor: page.nextCursor };
+        }),
+      ),
+    );
+  }
+
+  /** API-08: a keyset page of one run's items, filtered by state and exception code. */
+  async items(
+    actor: Actor,
+    propertyId: string,
+    runId: string,
+    request: PageRequest,
+    filter: { readonly state?: RunItemStateName; readonly code?: string },
+    meta: RequestMeta,
+  ): R<Page<InvoiceRunItemDto>> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'invoice_run', id: runId });
+    if (!e.ok) return e;
+    return auditDenialAfter(this.d, actor, 'invoice:read', e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.snapshot({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          if (!(await tx.runs.get(runId))) return deny({ type: 'invoice_run', id: runId });
+          const page = await tx.runItems.page(request, runId, filter);
+          return ok({ items: page.items.map(runItemView), nextCursor: page.nextCursor });
+        }),
+      ),
+    );
+  }
+
+  /** BIL-05: the post. A changed planning content since the preview is PREVIEW_STALE; the run stays previewed. */
+  async post(
+    actor: Actor,
+    propertyId: string,
+    runId: string,
+    version: number,
+    idem: IdemKey,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<InvoiceRunDto>> {
+    return this.startPosting(actor, propertyId, runId, version, idem, meta, 'post');
+  }
+
+  /** BIL-05: a failed run posts again from its unposted items, with the stored issue date and snapshot (no re-read). */
+  async resume(
+    actor: Actor,
+    propertyId: string,
+    runId: string,
+    version: number,
+    idem: IdemKey,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<InvoiceRunDto>> {
+    return this.startPosting(actor, propertyId, runId, version, idem, meta, 'resume');
+  }
+
+  private async startPosting(
+    actor: Actor,
+    propertyId: string,
+    runId: string,
+    version: number,
+    idem: IdemKey,
+    meta: RequestMeta,
+    mode: 'post' | 'resume',
+  ): R<IdempotentResponse<InvoiceRunDto>> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:create', meta, { type: 'invoice_run', id: runId });
+    if (!e.ok) return e;
+    const tenantId = e.value.tenantId;
+    const stored = await this.d.uow.storedIdempotency({ tenantId, propertyId }, actor.userId, idem.key);
+    if (stored && stored.statusCode !== null) {
+      if (stored.requestHash !== idem.requestHash)
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
+      return ok({ status: stored.statusCode, body: stored.response as InvoiceRunDto, replayed: true });
+    }
+    const current = await this.d.uow.snapshot({ tenantId, propertyId, userId: actor.userId }, (tx) =>
+      tx.runs.get(runId),
+    );
+    if (!current)
+      return notFoundLogged(
+        this.d.denials,
+        actor,
+        'invoice:create',
+        { tenantId, propertyId, entityType: 'invoice_run', entityId: runId },
+        meta,
+      );
+    if (mode === 'resume' && current.state !== 'failed') return err(invalidRunState(current.state));
+    if (mode === 'post') {
+      if (!invoiceRunMachine.canTransition(current.state, 'posting')) return err(invalidRunState(current.state));
+      // OQ-66: the re-read on the posting day. A change of any planning input since the preview is PREVIEW_STALE.
+      const input = await this.inputOf(current);
+      const facts = await this.factsOf(tenantId, propertyId, input);
+      if (!facts.ok)
+        return notFoundLogged(
+          this.d.denials,
+          actor,
+          'invoice:create',
+          { tenantId, propertyId, entityType: facts.kind, entityId: facts.id },
+          meta,
+        );
+      const again = await this.planning(tenantId, propertyId, input, current.periodStart, facts);
+      if (again.hash !== current.snapshotHash)
+        return err(
+          appError(AppErrorCodes.PREVIEW_STALE, 'The run was previewed on other inputs; preview it again (OQ-66)'),
+        );
+    }
+    return abortable(() =>
+      this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
+        const written = await idempotentWrite(
+          tx.idempotency,
+          { key: idem.key, tenantId, actorId: actor.userId, requestHash: idem.requestHash, now: this.d.clock.now() },
+          async () => {
+            const gate = await enterPostingGate(tx, { timezone: e.value.timezone, clock: this.d.clock });
+            const run = await tx.runs.get(runId, { forUpdate: true });
+            if (!run) abort(domainError('NOT_FOUND', 'Not found'));
+            if (!invoiceRunMachine.canTransition(run.state, 'posting')) abort(invalidRunState(run.state));
+            if (mode === 'resume' && run.state !== 'failed') abort(invalidRunState(run.state));
+            if (run.version !== version) abort(versionConflict());
+            // OQ-66: the issue date is the posting day and never changes after the first post; the due date follows it.
+            const issueDate = run.issueDate ?? gate.today;
+            const dueDate = run.dueDate ?? dueDateFor(issueDate, gate.settings.dueOffsetDays);
+            const next: InvoiceRunRow = {
+              ...run,
+              state: 'posting',
+              issueDate,
+              dueDate,
+              failureCode: null,
+              version: run.version + 1,
+              updatedAt: this.d.clock.now(),
+            };
+            if (!(await tx.runs.update(next, run.version))) abort(versionConflict());
+            await tx.outbox.append({
+              type: INVOICE_RUN_POST_REQUESTED,
+              tenantId,
+              propertyId,
+              aggregateId: run.id,
+              payload: { runId: run.id, requestedBy: actor.userId, issueDate, dueDate },
+            });
+            await tx.audit.record({
+              action:
+                mode === 'post' ? 'receivables.invoice-run.post-requested' : 'receivables.invoice-run.resume-requested',
+              entityType: 'invoice_run',
+              entityId: run.id,
+              tenantId,
+              propertyId,
+              ...auditBy(actor, meta),
+              before: { state: run.state },
+              after: { state: 'posting', issueDate, dueDate },
+            });
+            return { status: 202, body: runView(next) };
+          },
+        );
+        return ok({ status: written.status, body: written.body as InvoiceRunDto, replayed: written.replayed });
+      }),
+    );
+  }
+
+  /** The input a stored run is planned from again: its kind, its period and, for a bulk run, its targets and lines. */
+  private async inputOf(run: InvoiceRunRow): Promise<RunPreviewInput> {
+    if (run.kind === 'recurring') return { kind: 'recurring', period: run.periodStart };
+    const items = await this.d.uow.snapshot({ tenantId: run.tenantId, propertyId: run.propertyId }, (tx) =>
+      tx.runItems.firstOf(run.id, MAX_TARGETS),
+    );
+    return {
+      kind: 'ad_hoc',
+      targets: items.map((i) => ({ kind: i.subjectKind, id: i.subjectId })),
+      lines: run.adHocLines.map((l) => ({
+        chargeHeadId: l.chargeHeadId,
+        amountMinor: BigInt(l.amountMinor),
+        description: l.description,
+      })),
+    };
+  }
+
+  /** BIL-05: a discard of a run that is not posting; version-checked. */
+  async discard(actor: Actor, propertyId: string, runId: string, version: number, meta: RequestMeta): R<InvoiceRunDto> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:delete', meta, { type: 'invoice_run', id: runId });
+    if (!e.ok) return e;
+    const tenantId = e.value.tenantId;
+    return abortable(() =>
+      this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
+        const run = await tx.runs.get(runId, { forUpdate: true });
+        if (!run)
+          return notFoundLogged(
+            this.d.denials,
+            actor,
+            'invoice:delete',
+            { tenantId, propertyId, entityType: 'invoice_run', entityId: runId },
+            meta,
+          );
+        if (!invoiceRunMachine.canTransition(run.state, 'discarded')) return err(invalidRunState(run.state));
+        if (run.version !== version) return err(versionConflict());
+        const next: InvoiceRunRow = {
+          ...run,
+          state: 'discarded',
+          version: run.version + 1,
+          updatedAt: this.d.clock.now(),
+        };
+        if (!(await tx.runs.update(next, run.version))) return err(versionConflict());
+        await tx.audit.record({
+          action: 'receivables.invoice-run.discarded',
+          entityType: 'invoice_run',
+          entityId: run.id,
+          tenantId,
+          propertyId,
+          ...auditBy(actor, meta),
+          before: { state: run.state },
+          after: { state: 'discarded' },
+        });
+        return ok(runView(next));
+      }),
+    );
+  }
+}
+
+/** The idempotency key of a run write, with its request hash (ADR-0007). */
+export interface IdemKey {
+  readonly key: string;
+  readonly requestHash: string;
+}
+
+/** The outcome of one poster invocation (for the worker and the tests). */
+export interface PostOutcome {
+  readonly status: 'completed' | 'in_progress' | 'failed' | 'duplicate' | 'not_posting' | 'not_found';
+  readonly invoices: number;
+  readonly skipped: number;
+  readonly code?: string;
+}
+
+/** The worker's processor: posts the ready items of a run in batches of its stored size, one transaction each. */
+export class InvoiceRunPoster {
+  constructor(private readonly d: ReceivablesDeps) {}
+
+  async postRequested(job: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly runId: string;
+    readonly eventId: string;
+    readonly requestedBy: string;
+    readonly requestId: string;
+  }): Promise<PostOutcome> {
+    const scope = { tenantId: job.tenantId, propertyId: job.propertyId };
+    const property = await this.d.properties.find(job.tenantId, job.propertyId);
+    if (!property) return { status: 'not_found', invoices: 0, skipped: 0 };
+    const meta: RequestMeta = { requestId: job.requestId, ip: null, userAgent: null };
+    const actor: Actor = {
+      userId: job.requestedBy,
+      sessionId: job.requestId,
+      isPlatformAdmin: false,
+      activeTenantId: job.tenantId,
+      activePropertyId: job.propertyId,
+      grants: [],
+    };
+    let invoices = 0;
+    let skipped = 0;
+    for (;;) {
+      const prefetch = await this.d.uow.snapshot(scope, async (tx) => {
+        const run = await tx.runs.get(job.runId);
+        if (!run) return null;
+        return { run, batch: await tx.runItems.readyAfter(job.runId, 0, run.batchSize) };
+      });
+      if (!prefetch || prefetch.run.propertyId !== job.propertyId) return { status: 'not_found', invoices, skipped };
+      const { run, batch } = prefetch;
+      if (run.state === 'failed') return { status: 'failed', invoices, skipped, code: run.failureCode ?? undefined };
+      if (run.state === 'posted' || run.state === 'discarded') return { status: 'completed', invoices, skipped };
+      if (run.state !== 'posting') return { status: 'not_posting', invoices, skipped };
+      if (batch.length === 0) {
+        await this.finish(scope, job, actor);
+        return { status: 'completed', invoices, skipped };
+      }
+      const names = await this.namesOf(job.tenantId, job.propertyId, batch);
+      try {
+        const outcome = await this.d.uow.run(scope, (tx) =>
+          this.postBatch(tx, { candidate: batch, names, timezone: property.timezone, actor, meta, job }),
+        );
+        if (outcome === 'retry') continue;
+        invoices += outcome.invoices;
+        skipped += outcome.skipped;
+      } catch (e) {
+        if (!(e instanceof UseCaseAbort)) throw e;
+        await this.fail(scope, job.runId, e.error.code);
+        return { status: 'failed', invoices, skipped, code: e.error.code };
+      }
+    }
+  }
+
+  /** The bill-to names of a batch, read before its transaction (OQ-64, OQ-78); archived members are never billed. */
+  private async namesOf(
+    tenantId: string,
+    propertyId: string,
+    batch: readonly InvoiceRunItemRow[],
+  ): Promise<{ readonly occupantOf: ReadonlyMap<string, string | null>; readonly names: ReadonlyMap<string, string> }> {
+    const unitIds = [...new Set(batch.filter((i) => i.subjectKind === 'unit').map((i) => i.subjectId))];
+    const occupantOf = new Map<string, string | null>(unitIds.map((id) => [id, null] as const));
+    if (unitIds.length > 0)
+      for (const o of await this.d.parties.primaryOccupants(tenantId, propertyId, unitIds, this.d.clock.now()))
+        occupantOf.set(o.unitId, o.memberId);
+    const memberIds = [
+      ...new Set([
+        ...batch.filter((i) => i.subjectKind === 'member').map((i) => i.subjectId),
+        ...[...occupantOf.values()].filter((m): m is string => m !== null),
+      ]),
+    ];
+    const members = memberIds.length > 0 ? await this.d.parties.members(tenantId, propertyId, memberIds) : [];
+    return {
+      occupantOf,
+      names: new Map(members.filter((m) => m.status !== 'archived').map((m) => [m.id, m.name] as const)),
+    };
+  }
+
+  /**
+   * One batch in one transaction, in the ADR-0015 order: the gate (FOR SHARE), the run row (FOR UPDATE: the run-level
+   * serialisation of two replicas), the batch selected again under that lock, the accounts ascending, the recurring skip
+   * under the account lock, the posting engine (invoices, then the series last), the item decisions and the counters. A
+   * batch that differs from the prefetched one is a retry, never a wrong posting.
+   */
+  private async postBatch(
+    tx: ReceivablesTx,
+    c: {
+      readonly candidate: readonly InvoiceRunItemRow[];
+      readonly names: {
+        readonly occupantOf: ReadonlyMap<string, string | null>;
+        readonly names: ReadonlyMap<string, string>;
+      };
+      readonly timezone: string;
+      readonly actor: Actor;
+      readonly meta: RequestMeta;
+      readonly job: { readonly runId: string; readonly tenantId: string; readonly propertyId: string };
+    },
+  ): Promise<'retry' | { readonly invoices: number; readonly skipped: number }> {
+    const gate = await enterPostingGate(tx, { timezone: c.timezone, clock: this.d.clock });
+    const run = await tx.runs.get(c.job.runId, { forUpdate: true });
+    if (!run || run.state !== 'posting') return { invoices: 0, skipped: 0 };
+    const batch = await tx.runItems.readyAfter(c.job.runId, 0, run.batchSize);
+    if (batch.length !== c.candidate.length || batch.some((b, i) => b.id !== c.candidate[i]?.id)) return 'retry';
+    const locked = await tx.accounts.lockParties(batch.map((i) => ({ kind: i.subjectKind, id: i.subjectId })));
+    const accountOf = new Map<string, string>();
+    for (const a of locked)
+      accountOf.set(a.unitId ? subjectKeyOf('unit', a.unitId) : subjectKeyOf('member', a.memberId ?? ''), a.id);
+    const invoiced = new Set<string>();
+    if (run.kind === 'recurring' && run.periodStart !== null)
+      for (const row of await tx.invoices.recurringPeriodsOf([...accountOf.values()], run.periodStart))
+        invoiced.add(`${row.accountId}|${row.feePlanId}`);
+    const decisions: Decision[] = [];
+    const drafts: { readonly item: InvoiceRunItemRow; readonly draft: PostingDraft; readonly accountId: string }[] = [];
+    for (const item of batch) {
+      const accountId = accountOf.get(subjectKeyOf(item.subjectKind, item.subjectId));
+      if (!accountId) return 'retry';
+      if (item.feePlanId && invoiced.has(`${accountId}|${item.feePlanId}`)) {
+        decisions.push({
+          id: item.id,
+          state: 'skipped',
+          accountId,
+          invoiceId: null,
+          code: 'ALREADY_INVOICED',
+          total: zero,
+        });
+        continue;
+      }
+      drafts.push({ item, draft: draftOf(item, run, c.names), accountId });
+    }
+    const ctx: PostingContext = {
+      tenantId: c.job.tenantId,
+      propertyId: c.job.propertyId,
+      timezone: c.timezone,
+      actor: c.actor,
+      meta: c.meta,
+      ids: this.d.ids,
+      clock: this.d.clock,
+      issueOn: run.issueDate ?? gate.today,
+    };
+    const results = await postDrafts(tx, ctx, drafts);
+    for (const r of results)
+      decisions.push(
+        r.invoiceId
+          ? {
+              id: r.item.id,
+              state: 'posted',
+              accountId: r.accountId,
+              invoiceId: r.invoiceId,
+              code: null,
+              total: r.total,
+            }
+          : {
+              id: r.item.id,
+              state: 'skipped',
+              accountId: r.accountId,
+              invoiceId: null,
+              code: r.skipCode ?? 'ALREADY_INVOICED',
+              total: zero,
+            },
+      );
+    await tx.runItems.decide(
+      decisions.map((d) => ({
+        id: d.id,
+        state: d.state,
+        accountId: d.accountId,
+        invoiceId: d.invoiceId,
+        code: d.code,
+      })),
+    );
+    const counts = await tx.runItems.countsOf(c.job.runId);
+    const added = decisions.reduce((sum, d) => sum + d.total, zero);
+    const next: InvoiceRunRow = {
+      ...run,
+      readyCount: counts.ready,
+      postedCount: counts.posted,
+      skippedCount: counts.skipped,
+      exceptionCount: counts.exception,
+      totalMinor: run.totalMinor + added,
+      version: run.version + 1,
+      updatedAt: this.d.clock.now(),
+    };
+    if (!(await tx.runs.update(next, run.version))) throw new UseCaseAbort(versionConflict());
+    return {
+      invoices: decisions.filter((d) => d.state === 'posted').length,
+      skipped: decisions.filter((d) => d.state === 'skipped').length,
+    };
+  }
+
+  /**
+   * The last batch is posted: the run is posted, the inbox records the event in the same transaction, and the completion
+   * event is written (ADR-0006). Idempotent: a run that is no longer posting is left as it is.
+   */
+  private async finish(
+    scope: { readonly tenantId: string; readonly propertyId: string },
+    job: { readonly runId: string; readonly eventId: string; readonly requestId: string },
+    actor: Actor,
+  ): Promise<void> {
+    await this.d.uow.run(scope, async (tx) => {
+      const run = await tx.runs.get(job.runId, { forUpdate: true });
+      if (!run || run.state !== 'posting') return;
+      const counts = await tx.runItems.countsOf(job.runId);
+      const next: InvoiceRunRow = {
+        ...run,
+        state: 'posted',
+        readyCount: counts.ready,
+        postedCount: counts.posted,
+        skippedCount: counts.skipped,
+        exceptionCount: counts.exception,
+        version: run.version + 1,
+        updatedAt: this.d.clock.now(),
+      };
+      if (!(await tx.runs.update(next, run.version))) throw new UseCaseAbort(versionConflict());
+      await tx.inbox.record(RUN_POSTER_CONSUMER, job.eventId, scope.tenantId);
+      await tx.outbox.append({
+        type: INVOICE_RUN_COMPLETED,
+        tenantId: scope.tenantId,
+        propertyId: scope.propertyId,
+        aggregateId: run.id,
+        payload: {
+          runId: run.id,
+          postedCount: String(counts.posted),
+          skippedCount: String(counts.skipped),
+          exceptionCount: String(counts.exception),
+          totalMinor: next.totalMinor.toString(),
+          issueDate: run.issueDate ?? '',
+        },
+      });
+      await tx.audit.record({
+        action: 'receivables.invoice-run.posted',
+        entityType: 'invoice_run',
+        entityId: run.id,
+        tenantId: scope.tenantId,
+        propertyId: scope.propertyId,
+        ...auditBy(actor, { requestId: job.requestId, ip: null, userAgent: null }),
+        before: { state: 'posting' },
+        after: {
+          state: 'posted',
+          postedCount: counts.posted,
+          skippedCount: counts.skipped,
+          totalMinor: next.totalMinor.toString(),
+        },
+      });
+    });
+  }
+
+  /** A run that cannot post is failed with its code; its unposted items stay ready for a resume (BIL-05). */
+  private async fail(
+    scope: { readonly tenantId: string; readonly propertyId: string },
+    runId: string,
+    code: string,
+  ): Promise<void> {
+    await this.d.uow.run(scope, async (tx) => {
+      const run = await tx.runs.get(runId, { forUpdate: true });
+      if (!run || run.state !== 'posting') return;
+      await tx.runs.update(
+        { ...run, state: 'failed', failureCode: code, version: run.version + 1, updatedAt: this.d.clock.now() },
+        run.version,
+      );
+    });
+  }
+}
+
+// ---------- helpers ----------
+
+interface Decision {
+  readonly id: string;
+  readonly state: 'posted' | 'skipped';
+  readonly accountId: string | null;
+  readonly invoiceId: string | null;
+  readonly code: string | null;
+  readonly total: bigint;
+}
+
+/** The posting draft of one ready item: its lines from the stored content, its bill-to, its source and its period. */
+function draftOf(
+  item: InvoiceRunItemRow,
+  run: InvoiceRunRow,
+  names: { readonly occupantOf: ReadonlyMap<string, string | null>; readonly names: ReadonlyMap<string, string> },
+): PostingDraft {
+  const payload: RunItemPayload = item.snapshot ?? {
+    lines: [],
+    headValues: [],
+    roundOffMinor: '0',
+    subtotalMinor: '0',
+    taxMinor: '0',
+    totalMinor: '0',
+  };
+  const heads = new Map(payload.headValues.map((h) => [h.chargeHeadId, h] as const));
+  const lines: ValidInvoiceLine[] = payload.lines.map((l) => {
+    const head = heads.get(l.chargeHeadId);
+    return {
+      description: l.description,
+      hsnSac: l.hsnSac,
+      taxRateBp: BigInt(l.taxRateBp),
+      amountMinor: BigInt(l.amountMinor),
+      chargeHeadId: l.chargeHeadId,
+      allocationPriority: head?.allocationPriority ?? null,
+      ledgerCode: head?.ledgerCode ?? null,
+    };
+  });
+  const memberId = item.subjectKind === 'unit' ? (names.occupantOf.get(item.subjectId) ?? null) : item.subjectId;
+  const name = memberId !== null ? names.names.get(memberId) : undefined;
+  const billTarget: BillTarget =
+    item.subjectKind === 'unit'
+      ? { kind: 'unit', occupantMemberId: memberId }
+      : { kind: 'member', memberId: item.subjectId };
+  const billTo = memberId !== null && name !== undefined ? billToOf(billTarget, new Map([[memberId, name]])) : null;
+  const recurring =
+    run.kind === 'recurring' && item.feePlanId && run.periodStart && run.periodEnd
+      ? { feePlanId: item.feePlanId, periodStart: run.periodStart, periodEnd: run.periodEnd }
+      : undefined;
+  return {
+    party: { kind: item.subjectKind, id: item.subjectId },
+    lines,
+    billTo,
+    source: run.kind === 'recurring' ? 'recurring' : 'ad_hoc',
+    dueDate: run.dueDate ?? undefined,
+    ...(recurring ? { recurring } : {}),
+    runId: run.id,
+  };
+}
+
+/**
+ * The batch through the posting engine (BR-BIL-01). The batch posts as one call inside a savepoint; a recurring duplicate
+ * that the unique index or the exclusion refuses (ALREADY_INVOICED) rolls that savepoint back, and the batch then posts item
+ * by item, so only that item is skipped. No other refusal is skipped: it fails the batch.
+ */
+async function postDrafts(
+  tx: ReceivablesTx,
+  ctx: PostingContext,
+  drafts: readonly { readonly item: InvoiceRunItemRow; readonly draft: PostingDraft; readonly accountId: string }[],
+): Promise<
+  {
+    readonly item: InvoiceRunItemRow;
+    readonly accountId: string;
+    readonly invoiceId: string | null;
+    readonly total: bigint;
+    readonly skipCode?: string;
+  }[]
+> {
+  if (drafts.length === 0) return [];
+  try {
+    const posted = await tx.savepoint(() =>
+      postInvoices(
+        tx,
+        ctx,
+        drafts.map((d) => d.draft),
+      ),
+    );
+    return drafts.map((d, i) => ({
+      item: d.item,
+      accountId: d.accountId,
+      invoiceId: posted[i]?.invoice.id ?? null,
+      total: posted[i]?.invoice.totalMinor ?? zero,
+    }));
+  } catch (e) {
+    if (!isAlreadyInvoiced(e)) throw e;
+  }
+  const out: {
+    readonly item: InvoiceRunItemRow;
+    readonly accountId: string;
+    readonly invoiceId: string | null;
+    readonly total: bigint;
+    readonly skipCode?: string;
+  }[] = [];
+  for (const d of drafts) {
+    try {
+      const [one] = await tx.savepoint(() => postInvoices(tx, ctx, [d.draft]));
+      out.push({
+        item: d.item,
+        accountId: d.accountId,
+        invoiceId: one?.invoice.id ?? null,
+        total: one?.invoice.totalMinor ?? zero,
+      });
+    } catch (e) {
+      if (!isAlreadyInvoiced(e)) throw e;
+      out.push({ item: d.item, accountId: d.accountId, invoiceId: null, total: zero, skipCode: 'ALREADY_INVOICED' });
+    }
+  }
+  return out;
+}
+
+const isAlreadyInvoiced = (e: unknown): boolean =>
+  e instanceof UseCaseAbort && e.error.code === ReceivablesErrorCodes.ALREADY_INVOICED;
+
+const invalidRunState = (state: InvoiceRunStateName): DomainError =>
+  domainError(AppErrorCodes.INVALID_STATE, `The run is ${state}; this change is not allowed from that state (BIL-05)`);
+
+const versionConflict = (): DomainError =>
+  domainError(AppErrorCodes.VERSION_CONFLICT, 'The record was changed by someone else; reload and retry');
+
+const danglingView = (d: {
+  readonly assignmentId: string;
+  readonly targetType: string;
+  readonly targetId: string;
+}) => ({
+  assignmentId: d.assignmentId,
+  targetType: d.targetType,
+  targetId: d.targetId,
+});
+
+const adHocLinesOf = (lines: readonly RunLineInput[]): RunAdHocLine[] =>
+  lines.map((l) => ({
+    chargeHeadId: l.chargeHeadId,
+    amountMinor: l.amountMinor.toString(),
+    description: l.description,
+  }));
+
+/** A preview's input is checked before any read: kinds, bounds, unique heads and targets, positive amounts (BIL-08, NFR-02). */
+function validatePreview(input: RunPreviewInput): Result<true, DomainError> {
+  const invalid = (field: string, message: string) =>
+    err(domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]));
+  if (input.kind === 'recurring') return ok(true);
+  if (input.targets.length === 0 || input.targets.length > MAX_TARGETS)
+    return invalid('targets', `name 1 to ${MAX_TARGETS} targets`);
+  if (input.lines.length === 0 || input.lines.length > MAX_LINES)
+    return invalid('lines', `name 1 to ${MAX_LINES} lines`);
+  if (new Set(input.lines.map((l) => l.chargeHeadId)).size !== input.lines.length)
+    return invalid('lines', 'a charge head appears once');
+  if (new Set(input.targets.map((t) => `${t.kind}:${t.id}`)).size !== input.targets.length)
+    return invalid('targets', 'a target appears once');
+  if (input.lines.some((l) => l.amountMinor <= zero)) return invalid('lines.amountMinor', 'must be greater than zero');
+  return ok(true);
+}

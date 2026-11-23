@@ -194,6 +194,16 @@ export interface ReceivablesTx {
   readonly chargeHeads: ChargeHeadRepository;
   readonly feePlans: FeePlanRepository;
   readonly assignments: AssignmentRepository;
+  /** I4 slice 5 (BIL-05): the runs and their items of the property. */
+  readonly runs: InvoiceRunRepository;
+  readonly runItems: InvoiceRunItemRepository;
+  /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
+  readonly inbox: {
+    seen(consumer: string, eventId: string): Promise<boolean>;
+    record(consumer: string, eventId: string, tenantId: string): Promise<void>;
+  };
+  /** I4 slice 5: runs `fn` inside a savepoint; a failure rolls back to it and rethrows (a single item's refusal, BIL-05). */
+  savepoint<T>(fn: () => Promise<T>): Promise<T>;
 }
 
 /** Scope of one unit of work: the tenant and property (RLS, ADR-0004) and the acting user, when there is one. */
@@ -211,6 +221,11 @@ export interface StoredIdempotency {
 
 export interface ReceivablesUnitOfWork {
   run<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T>;
+  /**
+   * I4 slice 5 (m1, OQ-66): one REPEATABLE READ transaction for the planning reads of a run (assignments, plans, lines,
+   * heads, settings, existing invoices) so that they describe one moment. Read-only by use: it writes nothing.
+   */
+  snapshot<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T>;
   /** Read-only lookup of a key's stored claim before the transaction opens (ADR-0007). */
   storedIdempotency(
     scope: { tenantId: string; propertyId: string },
@@ -220,6 +235,8 @@ export interface ReceivablesUnitOfWork {
 }
 
 export interface ReceivablesDeps {
+  /** I4 slice 5 (OQ-66): the SHA-256 hex digest of a canonical text; the infrastructure binds node:crypto. */
+  readonly digest: (text: string) => string;
   readonly uow: ReceivablesUnitOfWork;
   readonly denials: AccessDenialLog;
   readonly ids: IdGenerator;
@@ -265,6 +282,8 @@ export interface MemberRef {
 /** The published reads of other contexts that a posting needs (ADR-0005). Bound in composition to their queries. */
 export interface BillingParties {
   units(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]>;
+  /** I4 slice 5 (BIL-05): every unit of the property with its facts (null in property-registry means all units). */
+  allUnits(tenantId: string, propertyId: string): Promise<UnitRef[]>;
   /** The primary occupant of each unit as of the instant; a vacant unit has none. */
   primaryOccupants(
     tenantId: string,
@@ -320,7 +339,7 @@ export interface AccountRepository {
   advance(id: string, next: { balance: bigint; advance: bigint; ledgerSeq: number }): Promise<void>;
 }
 
-export type InvoiceSource = 'ad_hoc' | 'opening';
+export type InvoiceSource = 'ad_hoc' | 'opening' | 'recurring';
 
 /** One invoice as stored (BIL-07, BIL-09). A number is null exactly while the invoice is a draft (BR-MNY-05). */
 export interface InvoiceRow {
@@ -353,6 +372,11 @@ export interface InvoiceRow {
   readonly cancelReason: string | null;
   readonly createdAt: Date;
   readonly version: number;
+  /** I4 slice 5: a recurring invoice names its plan and period, and the run that posted it (OQ-03, BIL-05). */
+  readonly feePlanId?: string | null;
+  readonly periodStart?: LocalDate | null;
+  readonly periodEnd?: LocalDate | null;
+  readonly runId?: string | null;
 }
 
 export interface InvoiceLineRow {
@@ -367,6 +391,10 @@ export interface InvoiceLineRow {
   readonly taxMinor: bigint;
   readonly cgstMinor: bigint;
   readonly sgstMinor: bigint;
+  /** I4 slice 5 (0034): the charge head snapshot of a line; required on a recurring invoice's charge lines. */
+  readonly chargeHeadId?: string | null;
+  readonly allocationPriority?: number | null;
+  readonly ledgerCode?: string | null;
 }
 
 /** API-08 / N2: the orders the staff list accepts; `-` is descending. Keyset paging on (value, id). */
@@ -396,6 +424,11 @@ export interface NumberLookupCounter {
 export interface InvoiceRepository {
   /** Writes the invoice and its lines in the caller's transaction. */
   insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void>;
+  /** I4 slice 5 (BR-BIL-01): the non-cancelled recurring invoices of these accounts for one period, as account and plan. */
+  recurringPeriodsOf(
+    accountIds: readonly string[],
+    periodStart: LocalDate,
+  ): Promise<{ readonly accountId: string; readonly feePlanId: string }[]>;
   /** One invoice of the property; `forUpdate` takes the row lock. */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<InvoiceRow | null>;
   /** The lines of the given invoices in position order (one query, no N+1). */
@@ -591,6 +624,8 @@ export interface FeePlanLineRow {
 }
 
 export interface FeePlanRepository {
+  /** I4 slice 5: every live plan of the property (the preview resolves against them in one read). */
+  listLive(): Promise<FeePlanRow[]>;
   page(request: PageRequest, filter: { readonly cycle?: Cycle | undefined }): Promise<Page<FeePlanRow>>;
   get(id: string): Promise<FeePlanRow | null>;
   /** The live plan of the property with this name, ignoring case (names are unique among live plans). */
@@ -631,4 +666,134 @@ export interface AssignmentRepository {
   insert(row: AssignmentRow, createdBy: string | null): Promise<void>;
   /** Soft delete (BIL-03): sets deleted_at and bumps the version. */
   softDelete(id: string, updatedBy: string | null): Promise<boolean>;
+}
+
+// ---------- I4 slice 5: invoice runs (BIL-05 preview, batched post and resume, BIL-08 bulk ad-hoc) ----------
+export type InvoiceRunKind = 'recurring' | 'ad_hoc';
+export type InvoiceRunStateName = 'previewed' | 'awaiting_approval' | 'posting' | 'posted' | 'failed' | 'discarded';
+export type RunItemStateName = 'ready' | 'posted' | 'skipped' | 'exception';
+
+/** A run as stored: the snapshot hash, the issue and due dates once posting starts, and the counts of its items. */
+/** A line of a bulk ad-hoc run as stored (BIL-08): the charge head, the amount in paise as a digit string, the description. */
+export interface RunAdHocLine {
+  readonly chargeHeadId: string;
+  readonly amountMinor: string;
+  readonly description: string | null;
+}
+
+export interface InvoiceRunRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly kind: InvoiceRunKind;
+  readonly state: InvoiceRunStateName;
+  readonly periodStart: LocalDate | null;
+  readonly periodEnd: LocalDate | null;
+  readonly cycle: Cycle | null;
+  readonly issueDate: LocalDate | null;
+  readonly dueDate: LocalDate | null;
+  readonly batchSize: number;
+  readonly snapshotHash: string;
+  readonly itemCount: number;
+  readonly readyCount: number;
+  readonly postedCount: number;
+  readonly skippedCount: number;
+  readonly exceptionCount: number;
+  readonly totalMinor: bigint;
+  readonly failureCode: string | null;
+  /** BIL-08: the lines of a bulk ad-hoc run; empty for a recurring run. */
+  readonly adHocLines: readonly RunAdHocLine[];
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly createdBy: string | null;
+  readonly version: number;
+}
+
+/** One account subject of a run. The stored snapshot holds no personal data (0034). */
+export interface InvoiceRunItemRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly runId: string;
+  readonly position: number;
+  readonly subjectKind: 'unit' | 'member';
+  readonly subjectId: string;
+  readonly accountId: string | null;
+  readonly state: RunItemStateName;
+  readonly code: string | null;
+  readonly warnings: readonly string[];
+  readonly feePlanId: string | null;
+  readonly feePlanVersion: number | null;
+  readonly snapshot: RunItemPayload | null;
+  readonly itemHash: string;
+  readonly totalMinor: bigint;
+  readonly invoiceId: string | null;
+  readonly version: number;
+}
+
+/** The content of a ready item: its lines with their head values and totals (never a name, never a line id). */
+export interface RunItemPayload {
+  readonly lines: readonly {
+    readonly chargeHeadId: string;
+    readonly description: string;
+    readonly hsnSac: string | null;
+    readonly taxRateBp: string;
+    readonly amountMinor: string;
+    readonly taxMinor: string;
+    readonly cgstMinor: string;
+    readonly sgstMinor: string;
+  }[];
+  readonly headValues: readonly {
+    readonly chargeHeadId: string;
+    readonly taxRateBp: string;
+    readonly hsnSac: string | null;
+    readonly ledgerCode: string | null;
+    readonly allocationPriority: number;
+  }[];
+  readonly roundOffMinor: string;
+  readonly subtotalMinor: string;
+  readonly taxMinor: string;
+  readonly totalMinor: string;
+}
+
+export interface InvoiceRunFilter {
+  readonly state?: InvoiceRunStateName;
+  readonly kind?: InvoiceRunKind;
+}
+
+export interface InvoiceRunItemFilter {
+  readonly state?: RunItemStateName;
+  readonly code?: string;
+}
+
+export interface InvoiceRunRepository {
+  /** Writes the run and its items in the caller's transaction (items in batches of one statement each). */
+  insert(row: InvoiceRunRow, items: readonly InvoiceRunItemRow[]): Promise<void>;
+  /** One run of the property; `forUpdate` takes the row lock (the run-level serialisation, OQ-66). */
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<InvoiceRunRow | null>;
+  /** The live (not discarded) recurring run of the property for a period, if any (BR-BIL-01). */
+  liveRecurringFor(periodStart: LocalDate): Promise<InvoiceRunRow | null>;
+  page(request: PageRequest, filter: InvoiceRunFilter): Promise<Page<InvoiceRunRow>>;
+  /** Version-checked update (BIL-05 optimistic concurrency); false when the version moved. */
+  update(row: InvoiceRunRow, expectedVersion: number): Promise<boolean>;
+}
+
+export interface InvoiceRunItemRepository {
+  page(request: PageRequest, runId: string, filter: InvoiceRunItemFilter): Promise<Page<InvoiceRunItemRow>>;
+  /** The first items of a run in position order, with the stored snapshot (the first page of an embedded list). */
+  firstOf(runId: string, limit: number): Promise<InvoiceRunItemRow[]>;
+  /** The next ready items after a position, in order: the batch the poster takes under the run lock. */
+  readyAfter(runId: string, afterPosition: number, limit: number): Promise<InvoiceRunItemRow[]>;
+  /** Records the decision of items (ready to posted or skipped); the account and invoice are set with it. */
+  decide(
+    items: readonly {
+      readonly id: string;
+      readonly state: 'posted' | 'skipped';
+      readonly accountId: string | null;
+      readonly invoiceId: string | null;
+      readonly code: string | null;
+    }[],
+  ): Promise<void>;
+  /** The counts of a run's items by state (one query). */
+  countsOf(runId: string): Promise<Record<RunItemStateName, number>>;
 }
