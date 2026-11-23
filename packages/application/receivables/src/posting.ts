@@ -386,7 +386,8 @@ export async function cancelInvoice(
     propertyId: ctx.propertyId,
     ...auditBy(ctx.actor, ctx.meta),
     before: { status: invoice.status },
-    after: { status: 'cancelled', reason: input.reason },
+    // m11 / ADR-0014: the reason is free text; the audit row keeps its length, never its words.
+    after: { status: 'cancelled', reasonLength: input.reason.length },
   });
   const payload: InvoiceCancelledPayload = {
     invoiceId,

@@ -111,9 +111,17 @@ function toInvoiceDto(
   };
 }
 
-/** The response as stored: the name is replaced by null and the sealed value is kept beside it (never in clear). */
+/**
+ * The response as stored: the bill-to name is replaced by null and its sealed value kept beside it (OQ-78), and the free-text
+ * cancellation reason is replaced by null (m11). A cancelled invoice is immutable, so a replay reads the same reason back.
+ */
 function storedOf(dto: InvoiceDto, billToSealed: string | null): StoredInvoice {
-  return { ...dto, billTo: dto.billTo ? { memberId: dto.billTo.memberId, name: null } : null, billToSealed };
+  return {
+    ...dto,
+    cancelReason: null,
+    billTo: dto.billTo ? { memberId: dto.billTo.memberId, name: null } : null,
+    billToSealed,
+  };
 }
 
 export class InvoiceService {
@@ -186,7 +194,12 @@ export class InvoiceService {
 
   /** A replayed response, with its name opened from the sealed form (the first result, never current state). */
   private async fromStored(tx: ReceivablesTx, stored: StoredInvoice): Promise<InvoiceDto> {
-    const { billToSealed, ...dto } = stored;
+    const { billToSealed, ...stored0 } = stored;
+    // m11: a cancelled invoice never changes again, so its reason is read back from the row (the first result).
+    const dto: InvoiceDto =
+      stored0.status === 'cancelled'
+        ? { ...stored0, cancelReason: (await tx.invoices.get(stored0.id))?.cancelReason ?? null }
+        : stored0;
     if (!dto.billTo || billToSealed === null) return dto;
     const name = await tx.billTo.open(dto.billTo.memberId, billToSealed, dto.id);
     return { ...dto, billTo: { memberId: dto.billTo.memberId, name } };
