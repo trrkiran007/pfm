@@ -74,3 +74,35 @@ describe('OQ-70 (R1): an entity without a tax registration cannot post taxed lin
     expect(r.body.totalMinor).toBe(LINE.amountMinor);
   });
 });
+
+describe('BR-BIL-04 (R2): a blocked unit is never invoiced', () => {
+  let P: PropertyFixture;
+  let blocked: string;
+  beforeAll(async () => {
+    P = await makeProperty(h, admin, 'Fix Blocked', { unitCodes: ['K-001', 'K-002'] });
+    blocked = P.units['K-001']!;
+    const current = await h.get(`/properties/${P.id}/units/${blocked}`, admin);
+    expect(current.status, JSON.stringify(current.body)).toBe(200);
+    const set = await h.patch(`/properties/${P.id}/units/${blocked}`, admin, { status: 'blocked', version: current.body.version });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+  });
+
+  it('BR-BIL-04: an ad-hoc invoice for a blocked unit is 422 UNIT_BLOCKED; nothing is written and no account is created', async () => {
+    const before = await counts(P.id);
+    const r = await postInvoice(h, admin, P.id, unitBody(blocked));
+    expect(r.status, JSON.stringify(r.body)).toBe(422);
+    expect(r.body.error.code).toBe('UNIT_BLOCKED');
+    expect(await counts(P.id)).toEqual(before);
+    const accounts = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.billable_account WHERE property_id = $1 AND unit_id = $2`,
+      [P.id, blocked],
+    );
+    expect(accounts[0]!.n).toBe('0');
+  });
+
+  it('BR-BIL-04: a vacant unit of the same property still posts', async () => {
+    const r = await postInvoice(h, admin, P.id, unitBody(P.units['K-002']!));
+    expect(r.status, JSON.stringify(r.body)).toBe(201);
+  });
+});
