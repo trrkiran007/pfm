@@ -26,10 +26,17 @@ export async function createApp(
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(deps), {
     logger: false,
     bufferLogs: false,
+    // The body parsers are registered below, after the request id, so a body-parser refusal (413, malformed JSON)
+    // carries the real request id (CLAUDE.md section 8, API-02).
+    bodyParser: false,
   });
   // Client IPs for audit and rate limits come from the ingress (one proxy hop in LKE).
   app.set('trust proxy', opts.trustProxy ?? false);
-  // I2 registry CSV import: raw text bodies for text/csv only, up to 2 MB (JSON keeps the default limit).
+  app.use(requestIdMiddleware);
+  // The default JSON and form parsers Nest installs, then the I2 registry CSV import: raw text bodies for text/csv only,
+  // up to 2 MB (JSON keeps the default limit).
+  app.useBodyParser('json');
+  app.useBodyParser('urlencoded', { extended: true });
   app.useBodyParser('text', { type: 'text/csv', limit: '2mb' });
 
   // API-02: token auth, no cookies — so CORS never needs credentials.
@@ -49,7 +56,6 @@ export async function createApp(
       maxAge: 600,
     });
   }
-  app.use(requestIdMiddleware);
   if (opts.logger) {
     app.use(
       pinoHttp({

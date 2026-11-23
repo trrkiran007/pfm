@@ -333,3 +333,19 @@ describe('IAM-03 first tenant admin is the only way into a new tenant', () => {
     expect(lastInviteToken(h, t.adminEmail)).toBeTruthy();
   });
 });
+
+describe('API-02 / CLAUDE.md section 8: every body-parser refusal carries the real request id', () => {
+  it('API-02: malformed JSON is 400 and an oversize JSON body is 413, both with a request id that is a UUID', async () => {
+    const malformed = await h
+      .req('post', '/platform/tenants', { token: PA(), headers: { 'content-type': 'application/json' } })
+      .send('{"legalName":');
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.error.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    const oversize = await h
+      .req('post', '/platform/tenants', { token: PA(), headers: { 'content-type': 'application/json' } })
+      .send(JSON.stringify({ legalName: 'x'.repeat(200_000) }));
+    expect(oversize.status).toBe(413);
+    expect(oversize.body.error.code).toBe('PAYLOAD_TOO_LARGE');
+    expect(oversize.body.error.requestId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+});
