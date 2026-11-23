@@ -11,6 +11,8 @@ import {
   unitBody,
   type PropertyFixture,
 } from './support/receivables-s2';
+import { parkingFixture } from './support/registry';
+import { createProperty } from './support/world';
 import { auditRows, buildWorld, freshToken, type World } from './support/world';
 
 /**
@@ -461,5 +463,33 @@ describe('m10 / BR-RWA-02: the successor entity numbers from its own new series,
     } finally {
       h.clock.reset();
     }
+  });
+});
+
+describe('R3 / BR-PRK-08: a parking space is never invoiced on its own (UNIT_NOT_BILLABLE)', () => {
+  it('R3: an ad-hoc invoice to a parking space is 422 UNIT_NOT_BILLABLE; nothing is written and no number is taken; a flat still posts', async () => {
+    const pid = await createProperty(h, admin, `R3 Invoice ${h.ids.next().slice(-6)}`);
+    const fx = await parkingFixture(h, admin, pid, [{ name: 'R3', floors: 'B1..1', positions: 1, spaces: 2 }]);
+    const entity = await h.req('post', `/properties/${pid}/collecting-entities`, {
+      token: admin,
+      body: { legalName: 'R3 Trust', taxRegistration: '36SYNTH0003Q1Z5', bank: BANK },
+      headers: { 'Idempotency-Key': `r3-${h.ids.next()}` },
+    });
+    expect(entity.status, JSON.stringify(entity.body)).toBe(201);
+    const spaceId = Object.values(fx.spaces)[0]!;
+    const flatId = Object.values(fx.flats)[0]!;
+    const before = await counts(pid);
+    const refused = await postInvoice(h, admin, pid, unitBody(spaceId));
+    expect(refused.status, JSON.stringify(refused.body)).toBe(422);
+    expect(refused.body.error.code).toBe('UNIT_NOT_BILLABLE');
+    expect(await counts(pid)).toEqual(before);
+    const accounts = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.billable_account WHERE property_id = $1 AND unit_id = $2`,
+      [pid, spaceId],
+    );
+    expect(accounts[0]!.n).toBe('0');
+    const flat = await postInvoice(h, admin, pid, unitBody(flatId));
+    expect(flat.status, JSON.stringify(flat.body)).toBe(201);
   });
 });
