@@ -464,6 +464,16 @@ export interface CreditRepository {
   lotsOf(accountId: string): Promise<CreditLotRow[]>;
   /** M1: the lots of several accounts in one read, grouped by account in the same order as `lotsOf`. */
   lotsOfMany(accountIds: readonly string[]): Promise<Map<string, CreditLotRow[]>>;
+  /** OQ-74: one opening advance lot of the property, with whether it has been reversed; null when not in this property. */
+  getLot(id: string): Promise<(CreditLotRow & { readonly reversed: boolean }) | null>;
+  /** OQ-74 / OQ-62: writes the reversal of an unused opening lot (append-only) in the caller's transaction. */
+  insertLotReversal(row: {
+    readonly id: string;
+    readonly accountId: string;
+    readonly lotId: string;
+    readonly amountMinor: bigint;
+    readonly reason: string;
+  }): Promise<void>;
   insertLot(row: {
     readonly id: string;
     readonly accountId: string;

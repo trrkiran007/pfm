@@ -3,10 +3,12 @@ import type { Request } from 'express';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   CreditItemParams,
+  LotItemParams,
   OpeningImportItemParams,
   OpeningImportQuery,
   ReadParamsSchema,
   ReverseCreditBody,
+  ReverseLotBody,
 } from '@propsquare/contracts';
 import type { Actor } from '@propsquare/shared-kernel';
 import { CurrentActor, Meta } from '../http/decorators';
@@ -51,6 +53,38 @@ export class CreditController {
         p.applicationId,
         b,
         { key: idem.key, requestHash: this.keyedHash(req, body) },
+        meta,
+      ),
+    );
+    return r.body;
+  }
+}
+
+/** OQ-74 / OQ-62: the reversal of one unused opening advance lot (invoice:delete; Idempotency-Key; reason required). */
+@Controller({ path: 'properties', version: '1' })
+export class AdvanceLotController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Post(':propertyId/advance-lots/:lotId/reverse')
+  @HttpCode(200)
+  @Idempotent({ hashedByController: true })
+  async reverse(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+    @Req() req: Request,
+  ) {
+    const p = parse(LotItemParams, params);
+    const b = parse(ReverseLotBody, body);
+    const r = unwrap(
+      await this.s.receivables.lots.reverse(
+        actor,
+        p.propertyId,
+        p.lotId,
+        b,
+        { key: idem.key, requestHash: this.s.receivables.requestHash({ method: req.method, route: req.path, body }) },
         meta,
       ),
     );

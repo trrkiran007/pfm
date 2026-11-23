@@ -10,7 +10,7 @@ import {
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import { MAX_MONEY_PAISE, nextLedgerEntry } from '@propsquare/domain-receivables';
-import { err, localDateInZone, ok, type Actor, type LocalDate } from '@propsquare/shared-kernel';
+import { compareLocalDate, domainError, err, localDateInZone, ok, type Actor, type LocalDate } from '@propsquare/shared-kernel';
 import type { ReceivablesTx } from './ports';
 import { auditDenialAfter, enter } from './access';
 import { toMinor, type OpeningImportDto, type OpeningRowResultDto } from './dto';
@@ -21,6 +21,7 @@ import {
   type ValidOpeningRow,
 } from './opening-input';
 import { enterPostingGate, postInvoices, type PostingContext, type PostingDraft } from './posting';
+import { MAX_CREDIT_REVERSAL_REASON, type IdempotencyKeyInput } from './credit';
 import type { AccountParty, OpeningImportRow, R, ReceivablesDeps } from './ports';
 
 /** OQ-85 / ADR-0007: the Idempotency-Key of a commit (it creates money) and the keyed fingerprint of the file. */
@@ -195,6 +196,11 @@ export class OpeningService {
           outcome.push({ row: r.row, status: 'rejected', kind: r.valid.kind, field, code: 'OPENING_SET_ACTIVE' });
           continue;
         }
+        // D2: an advance is a balance already held, so its credit date may not be after the import's business date.
+        if (r.valid.kind === 'advance' && compareLocalDate(r.valid.date, today) > 0) {
+          outcome.push({ row: r.row, status: 'rejected', kind: 'advance', field: 'date', code: 'CREDIT_DATE_IN_FUTURE' });
+          continue;
+        }
         // BR-MNY-01: a balance or advance that would pass 2^53-1 paise refuses its own row, in both modes, before any write.
         const key = partyKey(r.valid.party);
         const slot = balanceOf.get(key) ?? { balance: 0n, advance: 0n };
@@ -255,6 +261,16 @@ export class OpeningService {
             origin: 'opening_advance',
             refType: 'opening_import',
             refId: importId,
+          });
+          // m4: every opening lot is audited with its ids and paise (never a name or a note).
+          await tx.audit.record({
+            action: 'receivables.advance_lot.opened',
+            entityType: 'advance_credit',
+            entityId: lotId,
+            tenantId,
+            propertyId,
+            ...auditBy(actor, meta),
+            after: { accountId: account.id, importId, amountMinor: l.valid.amountMinor.toString(), creditOn: l.valid.date },
           });
           const next = must(
             nextLedgerEntry(
@@ -345,6 +361,183 @@ export class OpeningService {
           const row = await tx.openings.get(importId);
           if (!row) return deny({ type: 'opening_import', id: importId });
           return ok(toDto(row));
+        }),
+      ),
+    );
+  }
+}
+
+/** OQ-74 / OQ-62: the reversal of one opening advance lot, as the staff API answers it. */
+export interface LotReversalDto {
+  readonly id: string;
+  readonly accountId: string;
+  readonly lotId: string;
+  /** The advance returned to the account, in the ledger's sign (negative). */
+  readonly amountMinor: number;
+  readonly createdAt: string;
+}
+
+export interface ReverseLotInput {
+  readonly reason: string;
+}
+
+/**
+ * OQ-74 / OQ-62 / ADR-0015: reverses an opening advance lot that has not been used. Order: the posting gate FOR SHARE
+ * (B2), the account FOR UPDATE, then the lot read again under that lock. A lot used by any application, reversed already or
+ * not an opening lot is 409 INVALID_STATE; nothing is written then. One reversal row and one ledger entry (ref = the
+ * reversal) move the advance balance back. Null when the lot is not in this property.
+ */
+export async function reverseOpeningLot(
+  tx: ReceivablesTx,
+  ctx: PostingContext,
+  lotId: string,
+  input: ReverseLotInput,
+): Promise<{ id: string; accountId: string; amountMinor: bigint; createdAt: Date } | null> {
+  await enterPostingGate(tx, ctx);
+  const first = await tx.credit.getLot(lotId);
+  if (!first) return null;
+  const account = await tx.accounts.get(first.accountId, { forUpdate: true });
+  if (!account) abort(appError(AppErrorCodes.INVALID_STATE, 'The account of the advance lot is missing'));
+  const lot = await tx.credit.getLot(lotId);
+  if (!lot) return null;
+  if (lot.origin !== 'opening_advance')
+    abort(appError(AppErrorCodes.INVALID_STATE, 'Only an opening advance lot can be reversed here'));
+  if (lot.reversed) abort(appError(AppErrorCodes.INVALID_STATE, 'This opening advance lot has already been reversed'));
+  if (lot.remainingMinor !== lot.originalMinor)
+    abort(
+      appError(
+        AppErrorCodes.INVALID_STATE,
+        'The lot has been used by a posting: reverse its credit applications first (OQ-62)',
+      ),
+    );
+  const now = ctx.clock.now();
+  const today = localDateInZone(now, ctx.timezone);
+  const amount = lot.originalMinor;
+  const next = must(
+    nextLedgerEntry(
+      { seq: account.ledgerSeq, balance: account.balanceMinor, advance: account.advanceBalanceMinor },
+      { balanceDelta: 0n, advanceDelta: -amount },
+    ),
+  );
+  const reversalId = ctx.ids.next();
+  await tx.credit.insertLotReversal({
+    id: reversalId,
+    accountId: account.id,
+    lotId,
+    amountMinor: amount,
+    reason: input.reason,
+  });
+  await tx.ledger.append({
+    accountId: account.id,
+    seq: next.seq,
+    businessDate: today,
+    // ADR-0015 keeps its entry-type list closed: the advance returned to the account is a credit_reversed entry whose
+    // reference is the reversal row (one entry per reversal, ref_id unique per account and type).
+    entryType: 'credit_reversed',
+    refType: 'advance_credit',
+    balanceDelta: 0n,
+    advanceDelta: -amount,
+    balanceAfter: next.balanceAfter,
+    advanceAfter: next.advanceAfter,
+    refId: reversalId,
+  });
+  await tx.accounts.advance(account.id, {
+    balance: next.balanceAfter,
+    advance: next.advanceAfter,
+    ledgerSeq: next.seq,
+  });
+  await tx.audit.record({
+    action: 'receivables.advance_lot.reversed',
+    entityType: 'advance_credit',
+    entityId: lotId,
+    tenantId: ctx.tenantId,
+    propertyId: ctx.propertyId,
+    ...auditBy(ctx.actor, ctx.meta),
+    before: { amountMinor: amount.toString() },
+    // m11 / ADR-0014: the reason is free text; the audit row keeps its length, never its words.
+    after: { reversalId, reasonLength: input.reason.length },
+  });
+  return { id: reversalId, accountId: account.id, amountMinor: -amount, createdAt: now };
+}
+
+/** OQ-74 / OQ-62: the reversal of an opening advance lot (invoice:delete; Idempotency-Key; the reason is required). */
+export class LotService {
+  constructor(private readonly d: ReceivablesDeps) {}
+
+  async reverse(
+    actor: Actor,
+    propertyId: string,
+    lotId: string,
+    input: ReverseLotInput,
+    idem: IdempotencyKeyInput,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<LotReversalDto>> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:delete', meta, { type: 'advance_credit', id: lotId });
+    if (!e.ok) return e;
+    if (
+      typeof input.reason !== 'string' ||
+      input.reason.trim() === '' ||
+      input.reason.length > MAX_CREDIT_REVERSAL_REASON
+    )
+      return err(
+        domainError('VALIDATION_FAILED', 'Validation failed', [
+          { field: 'reason', message: `is required and at most ${MAX_CREDIT_REVERSAL_REASON} characters` },
+        ]),
+      );
+    const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
+    const stored = await this.d.uow.storedIdempotency(
+      { tenantId: e.value.tenantId, propertyId },
+      actor.userId,
+      idem.key,
+    );
+    if (stored && stored.statusCode !== null) {
+      if (stored.requestHash !== idem.requestHash)
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
+      return ok({ status: stored.statusCode, body: stored.response as LotReversalDto, replayed: true });
+    }
+    const ctx: PostingContext = {
+      tenantId: e.value.tenantId,
+      propertyId,
+      timezone: e.value.timezone,
+      actor,
+      meta,
+      ids: this.d.ids,
+      clock: this.d.clock,
+    };
+    return auditDenialAfter(this.d, actor, 'invoice:delete', e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run(scope, async (tx) => {
+          let fresh: LotReversalDto | null = null;
+          const written = await idempotentWrite(
+            tx.idempotency,
+            {
+              key: idem.key,
+              tenantId: e.value.tenantId,
+              actorId: actor.userId,
+              requestHash: idem.requestHash,
+              now: this.d.clock.now(),
+            },
+            async () => {
+              const row = await reverseOpeningLot(tx, ctx, lotId, input);
+              if (!row) return deny({ type: 'advance_credit', id: lotId });
+              fresh = {
+                id: row.id,
+                accountId: row.accountId,
+                lotId,
+                amountMinor: toMinor(row.amountMinor),
+                createdAt: row.createdAt.toISOString(),
+              };
+              return { status: 200, body: fresh };
+            },
+          );
+          const body = written.replayed ? (written.body as LotReversalDto) : (fresh as LotReversalDto | null);
+          if (!body) throw new Error('the lot reversal response was not built');
+          return ok({ status: written.status, body, replayed: written.replayed });
         }),
       ),
     );

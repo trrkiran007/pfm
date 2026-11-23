@@ -674,6 +674,7 @@ export class PgCreditRepository implements CreditRepository {
                                                AND a.property_id = l.property_id), 0))::bigint AS remaining
          FROM receivables.advance_credit l
         WHERE l.tenant_id = $1 AND l.property_id = $2 AND l.account_id = ANY($3::uuid[]) AND l.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM receivables.advance_credit_reversal v WHERE v.lot_id = l.id)
         ORDER BY l.credit_on, l.id`,
       [this.tenantId, this.propertyId, [...accountIds]],
     );
@@ -689,6 +690,47 @@ export class PgCreditRepository implements CreditRepository {
       grouped.set(r.account_id, [...(grouped.get(r.account_id) ?? []), lot]);
     }
     return grouped;
+  }
+
+  async getLot(id: string): Promise<(CreditLotRow & { readonly reversed: boolean }) | null> {
+    const { rows } = await this.client.query<{
+      id: string;
+      account_id: string;
+      credit_on: string;
+      original_minor: bigint;
+      origin: CreditLotRow['origin'];
+      remaining: bigint;
+      reversed: boolean;
+    }>(
+      `SELECT l.id, l.account_id, l.credit_on::text AS credit_on, l.original_minor, l.origin,
+              (l.original_minor - COALESCE((SELECT SUM(a.amount_minor) FROM receivables.credit_application a
+                                             WHERE a.lot_id = l.id AND a.tenant_id = l.tenant_id
+                                               AND a.property_id = l.property_id), 0))::bigint AS remaining,
+              EXISTS (SELECT 1 FROM receivables.advance_credit_reversal v WHERE v.lot_id = l.id) AS reversed
+         FROM receivables.advance_credit l
+        WHERE l.id = $1 AND l.tenant_id = $2 AND l.property_id = $3 AND l.deleted_at IS NULL`,
+      [id, this.tenantId, this.propertyId],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      accountId: r.account_id,
+      creditOn: r.credit_on as LocalDate,
+      originalMinor: r.original_minor,
+      remainingMinor: r.remaining,
+      origin: r.origin,
+      reversed: r.reversed,
+    };
+  }
+
+  async insertLotReversal(row: Parameters<CreditRepository['insertLotReversal']>[0]): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.advance_credit_reversal (
+         id, tenant_id, property_id, account_id, lot_id, amount_minor, reason, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8)`,
+      [row.id, this.tenantId, this.propertyId, row.accountId, row.lotId, m(row.amountMinor), row.reason, this.actorId],
+    );
   }
 
   async insertLot(row: Parameters<CreditRepository['insertLot']>[0]): Promise<void> {
@@ -852,7 +894,8 @@ export class PgOpeningImportRepository implements OpeningImportRepository {
                           AND i.source = 'opening' AND i.status <> 'cancelled')
                OR EXISTS (SELECT 1 FROM receivables.advance_credit l
                            WHERE l.account_id = a.id AND l.tenant_id = a.tenant_id AND l.property_id = a.property_id
-                             AND l.origin = 'opening_advance'))`,
+                             AND l.origin = 'opening_advance'
+                             AND NOT EXISTS (SELECT 1 FROM receivables.advance_credit_reversal v WHERE v.lot_id = l.id)))`,
       [this.tenantId, this.propertyId, unitIds, memberIds],
     );
     return new Set(rows.map((r) => r.key));

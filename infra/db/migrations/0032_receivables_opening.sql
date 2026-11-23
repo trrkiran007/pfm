@@ -57,3 +57,46 @@ ALTER TABLE receivables.invoice DROP CONSTRAINT invoice_dates;
 ALTER TABLE receivables.invoice ADD CONSTRAINT invoice_dates CHECK (
   status = 'draft'
   OR (issue_date IS NOT NULL AND due_date IS NOT NULL AND (due_date >= issue_date OR source = 'opening')));
+
+-- ---------- Reversal of an opening advance lot (OQ-74, OQ-62): append-only, at most one per lot ----------
+-- The lot itself is immutable (0030). Reversing an unused opening lot writes one row here and one ledger entry that moves
+-- the advance balance back down (an ADR-0015 credit_reversed entry, ref = the reversal); the lot's remainder is then zero and it no longer counts for posting or for the account's
+-- opening set. The reason is free text: kept here as typed, never in an audit row or an idempotency response in clear (D3).
+CREATE TABLE receivables.advance_credit_reversal (
+  id              uuid        PRIMARY KEY,
+  tenant_id       uuid        NOT NULL,
+  property_id     uuid        NOT NULL,
+  account_id      uuid        NOT NULL,
+  lot_id          uuid        NOT NULL,
+  amount_minor    bigint      NOT NULL CHECK (amount_minor > 0),
+  reason          text        NOT NULL CHECK (char_length(reason) BETWEEN 1 AND 300),
+  created_at      timestamptz NOT NULL DEFAULT now(),
+  updated_at      timestamptz NOT NULL DEFAULT now(),
+  created_by      uuid,
+  updated_by      uuid,
+  deleted_at      timestamptz CHECK (deleted_at IS NULL),
+  version         integer     NOT NULL DEFAULT 1,
+  UNIQUE (tenant_id, property_id, id),
+  CONSTRAINT advance_credit_reversal_once UNIQUE (lot_id),
+  CONSTRAINT advance_credit_reversal_lot_same_account
+    FOREIGN KEY (tenant_id, property_id, account_id, lot_id)
+    REFERENCES receivables.advance_credit (tenant_id, property_id, account_id, id)
+);
+
+CREATE TRIGGER advance_credit_reversal_append_only BEFORE UPDATE OR DELETE ON receivables.advance_credit_reversal
+  FOR EACH ROW EXECUTE FUNCTION receivables.forbid_mutation();
+CREATE TRIGGER advance_credit_reversal_no_truncate BEFORE TRUNCATE ON receivables.advance_credit_reversal
+  FOR EACH STATEMENT EXECUTE FUNCTION receivables.forbid_mutation();
+
+ALTER TABLE receivables.advance_credit_reversal ENABLE ROW LEVEL SECURITY;
+ALTER TABLE receivables.advance_credit_reversal FORCE ROW LEVEL SECURITY;
+CREATE POLICY tenant_isolation ON receivables.advance_credit_reversal
+  USING (tenant_id = platform.current_tenant_id()) WITH CHECK (tenant_id = platform.current_tenant_id());
+CREATE POLICY property_scope ON receivables.advance_credit_reversal AS RESTRICTIVE
+  USING (platform.current_property_id() IS NULL OR property_id = platform.current_property_id())
+  WITH CHECK (platform.current_property_id() IS NULL OR property_id = platform.current_property_id());
+
+REVOKE UPDATE, DELETE ON receivables.advance_credit_reversal FROM ps_app;
+REVOKE ALL ON receivables.advance_credit_reversal FROM ps_system;
+-- A default privilege does not reach a table that already exists, so the reporting role is revoked by name (see 0029).
+REVOKE ALL ON receivables.advance_credit_reversal FROM ps_readonly;

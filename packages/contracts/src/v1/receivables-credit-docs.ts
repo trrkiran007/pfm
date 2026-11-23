@@ -43,6 +43,13 @@ export const codes = {
     409: ['INVALID_STATE', 'VERSION_CONFLICT', 'CONFLICT'],
     422: ['PROPERTY_ARCHIVED'],
   },
+  reverseOpeningLot: {
+    400: ['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['INVALID_STATE', 'CONFLICT', 'ENTITY_CHANGE_PENDING'],
+    422: ['PROPERTY_ARCHIVED', 'NO_COLLECTING_ENTITY', 'IDEMPOTENCY_KEY_REUSED'],
+  },
   importOpeningBalances: {
     // A commit without its Idempotency-Key is 400; a dry run needs none (the header is required only when dryRun=false).
     400: ['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED'],
@@ -70,6 +77,10 @@ export const examples = {
   importOpeningBalances: {
     request: 'kind,unitId,memberId,amountMinor,date\r\ndue,0196f3a0-2222-7aaa-8bbb-000000000002,,40000,2026-01-15\r\n',
     response: importView,
+  },
+  reverseOpeningLot: {
+    request: { reason: 'Imported twice by mistake' },
+    response: { id: REVERSAL, accountId: ACCOUNT, lotId: LOT, amountMinor: -30000, createdAt: '2026-11-23T09:10:00.000Z' },
   },
   getOpeningImport: { response: importView },
 } as const;

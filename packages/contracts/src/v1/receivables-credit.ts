@@ -28,6 +28,22 @@ export const CreditApplicationView = z
   })
   .openapi('CreditApplication');
 
+export const LotItemParams = ReceivablesParams.extend({ lotId: UuidV7Schema });
+
+/** OQ-74 / OQ-62: the reason is kept in the audit as its length only (ADR-0014); it is required. */
+export const ReverseLotBody = z.object({ reason: z.string().trim().min(1).max(300) }).strict().openapi('ReverseLot');
+
+/** OQ-74: the opening advance returned to its account, in the ledger's sign. */
+export const LotReversalView = z
+  .object({
+    id: UuidV7Schema,
+    accountId: UuidV7Schema,
+    lotId: UuidV7Schema,
+    amountMinor: z.number().int(),
+    createdAt: z.string().openapi({ format: 'date-time' }),
+  })
+  .openapi('LotReversal');
+
 export const OpeningImportItemParams = ReceivablesParams.extend({ importId: UuidV7Schema });
 
 /** BIL-11: `dryRun=true` validates and writes nothing but the import record; a commit needs an Idempotency-Key. */

@@ -20,6 +20,7 @@ import { expectLedgerAndNumbering } from './support/receivables-s2';
  */
 let h: Harness;
 let a: TenantWorld;
+let b: TenantWorld;
 const IST = '2026-11-23T10:00:00+05:30';
 const D = '2026-01-15';
 
@@ -31,6 +32,7 @@ beforeAll(async () => {
   h = await startHarness();
   const w = await buildWorld(h);
   a = w.alpha;
+  b = w.beta;
   await at(IST);
 }, 600_000);
 afterAll(async () => {
@@ -244,10 +246,10 @@ describe('B1 / OQ-74 / OQ-62 ADR-0015: an opening advance lot is reversed once, 
     const entries = await sql<{ advance_delta: string; ref_id: string; ref_type: string }>(
       h,
       `SELECT advance_delta::text, ref_id, ref_type FROM receivables.ledger_entry
-        WHERE account_id = $1 AND entry_type = 'opening_advance_reversed'`,
+        WHERE account_id = $1 AND entry_type = 'credit_reversed'`,
       [acc!.id],
     );
-    expect(entries).toEqual([{ advance_delta: '-30000', ref_id: res.body.id, ref_type: 'advance_credit_reversal' }]);
+    expect(entries).toEqual([{ advance_delta: '-30000', ref_id: res.body.id, ref_type: 'advance_credit' }]);
     const audit = await sql<{ after: Record<string, unknown>; text: string }>(
       h,
       `SELECT after, after::text AS text FROM audit.audit_log WHERE action = 'receivables.advance_lot.reversed' AND entity_id = $1`,

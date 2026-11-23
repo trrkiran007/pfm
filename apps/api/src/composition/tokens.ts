@@ -15,6 +15,7 @@ import type { TenancyQueries, TenancyService, UploadSigner } from '@propsquare/a
 import type {
   AccountService,
   CreditService,
+  LotService,
   OpeningService,
   BillingSettingsService,
   CollectingEntityService,
@@ -71,6 +72,7 @@ export interface AppServices {
     readonly accounts: AccountService;
     /** I4 slice 3: the reversal of a credit application (OQ-62) and the opening-balance import (BIL-11). */
     readonly credits: CreditService;
+    readonly lots: LotService;
     readonly openings: OpeningService;
     /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
     readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
