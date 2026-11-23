@@ -138,7 +138,13 @@ describe('C1 the documented codes are those the invoicing operations answer', ()
       number,
       readonly string[]
     >;
-    for (const code of ['NUMBER_SERIES_EXHAUSTED', 'TAX_REGISTRATION_REQUIRED', 'AMOUNT_OUT_OF_RANGE', 'UNIT_BLOCKED'])
+    for (const code of [
+      'NUMBER_SERIES_EXHAUSTED',
+      'TAX_REGISTRATION_REQUIRED',
+      'AMOUNT_OUT_OF_RANGE',
+      'UNIT_BLOCKED',
+      'UNIT_NOT_BILLABLE',
+    ])
       expect(create[422], code).toContain(code);
     const cancel = codesOf(INVOICING.find((r) => r.operationId === 'cancelInvoice')!) as Record<
       number,
