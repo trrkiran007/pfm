@@ -407,7 +407,7 @@ describe('ADM-04 / OQ-01 / OQ-69 number series in the database', () => {
     );
     await code(
       withTenantTransaction(db.appPool, { tenantId: t, propertyId: p }, async ({ client }) => {
-        await allocateSeriesNumber(client, { seriesId: sid });
+        await allocateSeriesNumber(client, { tenantId: t, propertyId: p, seriesId: sid });
         throw new Error('rolled back on purpose');
       }),
     );
@@ -430,7 +430,7 @@ describe('ADM-04 / OQ-01 / OQ-69 number series in the database', () => {
     );
     const alloc = () =>
       withTenantTransaction(db.appPool, { tenantId: t, propertyId: p }, ({ client }) =>
-        allocateSeriesNumber(client, { seriesId: sid }),
+        allocateSeriesNumber(client, { tenantId: t, propertyId: p, seriesId: sid }),
       );
     expect((await alloc()).sequence).toBe(999999);
     await expect(alloc()).rejects.toMatchObject({ error: { code: 'NUMBER_SERIES_EXHAUSTED' } });

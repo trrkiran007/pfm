@@ -284,7 +284,7 @@ describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
       db.appPool,
       { tenantId: w.tenant, propertyId: w.property },
       async ({ client }) => {
-        await allocateSeriesNumber(client, { seriesId });
+        await allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: w.property, seriesId });
         await sleep(300);
       },
     );
@@ -307,7 +307,7 @@ describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
     const seriesId = rows[0]?.id as string;
     expect((await w.svc.series.update(w.accountant, w.property, seriesId, { nextNumber: 50 }, 1, META)).ok).toBe(true);
     const n = await withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, ({ client }) =>
-      allocateSeriesNumber(client, { seriesId }),
+      allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: w.property, seriesId }),
     );
     expect(n.sequence).toBe(50);
   });

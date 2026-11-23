@@ -34,7 +34,7 @@ async function seedSeries(nextNumber = 1): Promise<{ tenant: string; property: s
 
 const alloc = (s: { tenant: string; property: string; series: string }, fail = false) =>
   withRequestTransaction(db.appPool, { tenantId: s.tenant, propertyId: s.property }, async ({ client }) => {
-    const n = await allocateSeriesNumber(client, { seriesId: s.series });
+    const n = await allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: s.property, seriesId: s.series });
     if (fail) throw new Error('rolled back on purpose');
     return n;
   });
@@ -80,9 +80,54 @@ describe('BR-MNY-05 gapless allocation (row lock, never a sequence)', () => {
     const s = await seedSeries();
     await expect(
       withRequestTransaction(db.appPool, { tenantId: s.tenant, propertyId: ids.next() }, ({ client }) =>
-        allocateSeriesNumber(client, { seriesId: s.series }),
+        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: ids.next(), seriesId: s.series }),
       ),
     ).rejects.toThrow(/not found/);
+  });
+
+  // D3: the statements name the tenant and the property themselves. The owner pool is not subject to RLS, so these
+  // cases prove the predicates, not the policies. A missing, retired or foreign series is one domain error.
+  const nextNumberOf = async (series: string) =>
+    (await db.superPool.query<{ next_number: number }>('SELECT next_number FROM receivables.number_series WHERE id = $1', [series])).rows[0]?.next_number;
+  const notFound = (p: Promise<unknown>) => expect(p).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+  it('D3: a missing series is NOT_FOUND and no number is taken', async () => {
+    const s = await seedSeries();
+    await notFound(
+      withRequestTransaction(db.appPool, { tenantId: s.tenant, propertyId: s.property }, ({ client }) =>
+        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: s.property, seriesId: ids.next() }),
+      ),
+    );
+    expect(await nextNumberOf(s.series)).toBe(1);
+  });
+
+  it('D3: a retired series is NOT_FOUND and its number does not move', async () => {
+    const s = await seedSeries();
+    await db.superPool.query('UPDATE receivables.number_series SET retired_at = now() WHERE id = $1', [s.series]);
+    await notFound(alloc(s));
+    expect(await nextNumberOf(s.series)).toBe(1);
+  });
+
+  it('D3: a series of another tenant is NOT_FOUND even when the property id matches (predicate, not RLS)', async () => {
+    const s = await seedSeries(5);
+    const foreign = ids.next();
+    await notFound(
+      withRequestTransaction(db.superPool, { tenantId: foreign, propertyId: s.property }, ({ client }) =>
+        allocateSeriesNumber(client, { tenantId: foreign, propertyId: s.property, seriesId: s.series }),
+      ),
+    );
+    expect(await nextNumberOf(s.series)).toBe(5);
+  });
+
+  it('D3: a series of another property of the same tenant is NOT_FOUND (predicate, not RLS)', async () => {
+    const s = await seedSeries(5);
+    const other = ids.next();
+    await notFound(
+      withRequestTransaction(db.superPool, { tenantId: s.tenant, propertyId: other }, ({ client }) =>
+        allocateSeriesNumber(client, { tenantId: s.tenant, propertyId: other, seriesId: s.series }),
+      ),
+    );
+    expect(await nextNumberOf(s.series)).toBe(5);
   });
 
   it('BR-MNY-05: receivables defines no database sequence (the number is never taken from one)', async () => {
