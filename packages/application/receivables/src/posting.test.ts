@@ -25,12 +25,7 @@ const entityInput = (taxRegistration: string | null) => ({
 describe('OQ-70 (R1) application: an entity without a tax registration cannot post a taxed line', () => {
   it('R1: postInvoices aborts TAX_REGISTRATION_REQUIRED before any lock or number; the series is unchanged', async () => {
     const fake = new FakeReceivables();
-    const created = await new CollectingEntityService(fake.deps()).create(
-      ADMIN,
-      PROPERTY,
-      entityInput(null),
-      META,
-    );
+    const created = await new CollectingEntityService(fake.deps()).create(ADMIN, PROPERTY, entityInput(null), META);
     expect(created.ok).toBe(true);
     const seriesBefore = JSON.stringify(fake.state.series);
     const deps = fake.deps();
