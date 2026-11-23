@@ -3,6 +3,7 @@ import type {
   AccountParty,
   AccountRepository,
   AccountRow,
+  BillToOpenItem,
   BillToSeal,
   InvoiceFilter,
   InvoiceLineRow,
@@ -584,5 +585,20 @@ export class SubjectBillToSeal implements BillToSeal {
     const dek = await readDataKey(this.client, this.kek, this.tenantId, memberId);
     if (!dek) return null;
     return decryptValue(dek, Buffer.from(sealed, 'base64'), labelId, 0) as string;
+  }
+
+  async openMany(items: readonly BillToOpenItem[]): Promise<Map<string, string | null>> {
+    // m2: each member's key is read once for the whole batch; a shredded key opens every one of its names to null.
+    const keys = new Map<string, Awaited<ReturnType<typeof readDataKey>>>();
+    const out = new Map<string, string | null>();
+    for (const item of items) {
+      if (!keys.has(item.memberId)) keys.set(item.memberId, await readDataKey(this.client, this.kek, this.tenantId, item.memberId));
+      const dek = keys.get(item.memberId);
+      out.set(
+        item.labelId,
+        dek ? (decryptValue(dek, Buffer.from(item.sealed, 'base64'), item.labelId, 0) as string) : null,
+      );
+    }
+    return out;
   }
 }

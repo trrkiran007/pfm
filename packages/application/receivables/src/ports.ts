@@ -408,4 +408,16 @@ export interface BillToSeal {
   seal(memberId: string, name: string, labelId: string): Promise<string | null>;
   /** The name, or null when the member's key was shredded. */
   open(memberId: string, sealed: string, labelId: string): Promise<string | null>;
+  /**
+   * m2 / API-08: the names of many invoices in one call, each member's key read once. Keyed by the label (invoice id);
+   * a shredded key gives null for that label.
+   */
+  openMany(items: readonly BillToOpenItem[]): Promise<Map<string, string | null>>;
+}
+
+/** One sealed bill-to name to open: the member whose key sealed it, the sealed value and the label it is bound to. */
+export interface BillToOpenItem {
+  readonly memberId: string;
+  readonly sealed: string;
+  readonly labelId: string;
 }

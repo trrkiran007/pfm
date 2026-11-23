@@ -310,8 +310,16 @@ export class InvoiceService {
       const today = localDateInZone(this.d.clock.now(), e.value.timezone);
       const page = await tx.invoices.page(request, { ...filter, today });
       const lines = includeLines ? await tx.invoices.linesOf(page.items.map((row) => row.id)) : null;
-      const items: InvoiceDto[] = [];
-      for (const row of page.items) items.push(await this.viewOf(tx, row, today, lines?.get(row.id)));
+      // m2: the bill-to names of the page are opened in one batch (one key read per member).
+      const sealed = page.items.flatMap((row) =>
+        row.billToMemberId && row.billToSealed
+          ? [{ memberId: row.billToMemberId, sealed: row.billToSealed, labelId: row.id }]
+          : [],
+      );
+      const names = sealed.length > 0 ? await tx.billTo.openMany(sealed) : new Map<string, string | null>();
+      const items: InvoiceDto[] = page.items.map((row) =>
+        toInvoiceDto(row, today, names.get(row.id) ?? null, lines?.get(row.id)),
+      );
       return ok({ items, nextCursor: page.nextCursor });
     });
   }
