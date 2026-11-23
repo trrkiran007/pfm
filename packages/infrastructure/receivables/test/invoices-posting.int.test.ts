@@ -1,5 +1,10 @@
 import { recomputeLedger, type LedgerDelta } from '@propsquare/domain-receivables';
-import { postInvoices, type PostingContext, type ReceivablesUnitOfWork } from '@propsquare/application-receivables';
+import {
+  cancelInvoice,
+  postInvoices,
+  type PostingContext,
+  type ReceivablesUnitOfWork,
+} from '@propsquare/application-receivables';
 import { UuidV7Generator } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PgReceivablesUnitOfWork } from '../src/unit-of-work';
@@ -959,4 +964,51 @@ describe('M1 / ADR-0015 addendum B: every bill-to is sealed before the first num
       expect(posted.map((r) => r.sequence_no).sort((x, y) => (x ?? 0) - (y ?? 0)), `round ${round}`).toEqual([1, 2, 3, 4]);
     }
   }, 120_000);
+});
+
+describe('m5 / BIL-09: a database refusal of a fixed invoice is a 409 envelope, never a 500; an account write must hit its row', () => {
+  it('m5: a change of a cancelled invoice refused by invoice_guard is 409 INVALID_STATE through the unit of work', async () => {
+    const w = makeWorld(db, IST_DAY);
+    const property = await readyProperty(w);
+    const unit = addUnit(w, property);
+    const scope = { tenantId: w.tenant, propertyId: property, userId: w.admin.userId };
+    const ctx: PostingContext = {
+      tenantId: w.tenant,
+      propertyId: property,
+      timezone: 'Asia/Kolkata',
+      actor: w.admin,
+      meta: w.meta,
+      ids,
+      clock: { now: () => new Date(`${IST_DAY}+05:30`) },
+    };
+    const [posted] = await w.deps.uow.run(scope, (tx) =>
+      postInvoices(tx, ctx, [
+        {
+          party: { kind: 'unit' as const, id: unit },
+          lines: [{ description: 'Maintenance', hsnSac: null, taxRateBp: 0n, amountMinor: 100n }],
+          billTo: null,
+        },
+      ]),
+    );
+    const invoiceId = posted!.invoice.id;
+    await w.deps.uow.run(scope, async (tx) => {
+      return cancelInvoice(tx, ctx, invoiceId, { reason: 'Original reason', version: 1 });
+    });
+    const refused = w.deps.uow.run(scope, async (tx) => {
+      const row = await tx.invoices.get(invoiceId);
+      return tx.invoices.update({ ...row!, cancelReason: 'Rewritten history' }, row!.version);
+    });
+    await expect(refused).rejects.toMatchObject({ error: { code: 'INVALID_STATE' } });
+  });
+
+  it('m5: advancing an account row that does not exist is an error, never a silent no-op', async () => {
+    const w = makeWorld(db, IST_DAY);
+    const property = await readyProperty(w);
+    const scope = { tenantId: w.tenant, propertyId: property, userId: w.admin.userId };
+    await expect(
+      w.deps.uow.run(scope, (tx) =>
+        tx.accounts.advance(ids.next(), { balance: 1n, advance: 0n, ledgerSeq: 1 }),
+      ),
+    ).rejects.toThrow(/account/);
+  });
 });
