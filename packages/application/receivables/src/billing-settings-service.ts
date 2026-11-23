@@ -85,8 +85,11 @@ export class BillingSettingsService {
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const current = await tx.settings.lockGateForUpdate();
           if (current.version !== expectedVersion) abort(versionConflict());
-          if (current.version === 1)
-            await new CatalogueService(this.d).copyTemplateChargeHeads(tx, actor, e.value, propertyId, template, meta);
+          // The copied heads are recorded in this write's own audit row (one row per write, as ADM-01 asserts).
+          const chargeHeadsCopied =
+            current.version === 1
+              ? await new CatalogueService(this.d).copyTemplateChargeHeads(tx, e.value, propertyId, template)
+              : 0;
           const next = must(mergeBillingSettings(current.settings, patch));
           // Restating the stored value is not a change (BIL-14, PRK-09).
           for (const { field, flag } of FLAGGED_SETTINGS)
@@ -114,7 +117,7 @@ export class BillingSettingsService {
             tenantId: e.value.tenantId,
             propertyId,
             before: { ...current.settings },
-            after: { ...next },
+            after: { ...next, chargeHeadsCopied },
           });
           return ok({ ...next, version: expectedVersion + 1 });
         }),

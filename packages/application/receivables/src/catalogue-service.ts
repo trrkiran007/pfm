@@ -319,14 +319,12 @@ export class CatalogueService {
    */
   async copyTemplateChargeHeads(
     tx: ReceivablesTx,
-    actor: Actor,
     e: Entered,
     propertyId: string,
     template: readonly { readonly name: string; readonly taxRateBp: number; readonly taxCode: string | null }[],
-    meta: RequestMeta,
-  ): Promise<void> {
-    if (template.length === 0) return;
-    if ((await tx.chargeHeads.listLive()).length > 0) return;
+  ): Promise<number> {
+    if (template.length === 0) return 0;
+    if ((await tx.chargeHeads.listLive()).length > 0) return 0;
     for (const [i, t] of template.entries()) {
       const values = must(
         chargeHeadValues({
@@ -345,17 +343,9 @@ export class CatalogueService {
         version: 1,
         deletedAt: null,
       };
-      await tx.chargeHeads.insert(row, actor.userId);
-      await tx.audit.record({
-        ...auditBy(actor, meta),
-        action: 'receivables.charge_head.created',
-        entityType: 'charge_head',
-        entityId: row.id,
-        tenantId: e.tenantId,
-        propertyId,
-        after: { ...this.headAudit(values), source: 'template' },
-      });
+      await tx.chargeHeads.insert(row, null);
     }
+    return template.length;
   }
 
   // ---------- BIL-02 fee plans ----------
