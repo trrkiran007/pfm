@@ -29,7 +29,9 @@ describe('API-03 generated OpenAPI document', () => {
     for (const { path, op } of ops) {
       for (const seg of path.match(/\{([^}]+)\}/g) ?? []) expect(seg, path).not.toMatch(forbidden);
       for (const p of op.parameters ?? []) {
-        if (p.in === 'path' || p.in === 'query') expect(p.name, path).not.toMatch(forbidden);
+        // N1: the staff list of invoices takes the exact `number` query, and nothing else of that name.
+        const exactNumber = p.in === 'query' && p.name === 'number' && /\/invoices$/.test(path);
+        if ((p.in === 'path' || p.in === 'query') && !exactNumber) expect(p.name, path).not.toMatch(forbidden);
       }
     }
   });
