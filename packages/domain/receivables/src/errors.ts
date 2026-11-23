@@ -19,5 +19,7 @@ export const ReceivablesErrorCodes = {
   AMOUNT_OUT_OF_RANGE: 'AMOUNT_OUT_OF_RANGE',
   /** OQ-70: an entity without a tax registration cannot post a line with a tax rate above zero. */
   TAX_REGISTRATION_REQUIRED: 'TAX_REGISTRATION_REQUIRED',
+  /** BR-BIL-04: a blocked unit is never invoiced (OQ-74 exempts opening dues only). */
+  UNIT_BLOCKED: 'UNIT_BLOCKED',
 } as const;
 export type ReceivablesErrorCode = (typeof ReceivablesErrorCodes)[keyof typeof ReceivablesErrorCodes];

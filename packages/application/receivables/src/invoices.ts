@@ -136,6 +136,9 @@ export class InvoiceService {
           { tenantId: e.tenantId, propertyId, entityType: 'unit', entityId: target.id },
           meta,
         );
+      // BR-BIL-04: a blocked unit is never invoiced; the published unit fact decides before any transaction opens.
+      if (unit.status === 'blocked')
+        return err(appError(AppErrorCodes.UNIT_BLOCKED, 'A blocked unit is never invoiced (BR-BIL-04)'));
       const occupant = (await this.d.parties.primaryOccupants(e.tenantId, propertyId, [target.id], now))[0];
       const names = await this.namesOf(e, propertyId, occupant ? [occupant.memberId] : []);
       const billTo = billToOf(
