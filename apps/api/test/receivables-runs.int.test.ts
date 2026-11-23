@@ -101,7 +101,24 @@ async function financialRows(p: string) {
     `SELECT coalesce(sum(next_number),0)::text AS n FROM receivables.number_series WHERE property_id = $1`,
     [p],
   );
-  return { invoices: inv!.n, ledger: led!.n, nextNumbers: ser!.n };
+  // Strengthened (I4 S5 fix): every financial table a posting writes is counted, not only invoices, ledger and series.
+  const [lines] = await sql<{ n: string }>(
+    h,
+    `SELECT count(*)::text AS n FROM receivables.invoice_line WHERE property_id = $1`,
+    [p],
+  );
+  const [accounts] = await sql<{ n: string }>(
+    h,
+    `SELECT count(*)::text AS n FROM receivables.billable_account WHERE property_id = $1`,
+    [p],
+  );
+  return {
+    invoices: inv!.n,
+    ledger: led!.n,
+    nextNumbers: ser!.n,
+    invoiceLines: lines!.n,
+    billableAccounts: accounts!.n,
+  };
 }
 
 const denialsOf = async (actorId: string) =>

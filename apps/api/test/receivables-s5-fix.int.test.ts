@@ -1,3 +1,4 @@
+import { vi } from 'vitest';
 import { INVOICE_POSTED_V1, InvoicePostedPayloadSchema } from '@propsquare/contracts';
 import { InvoiceRunPoster, type PostOutcome } from '@propsquare/application-receivables';
 import { UuidV7Generator } from '@propsquare/platform';
@@ -221,9 +222,11 @@ describe('A8 (M11, BR-BIL-01) BIL-05 a posted or discarded run does not block a 
     const invoiceCount = async () =>
       Number(
         (
-          await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1 AND source = 'recurring' AND status <> 'cancelled'`, [
-            fx.id,
-          ])
+          await sql<{ n: string }>(
+            h,
+            `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1 AND source = 'recurring' AND status <> 'cancelled'`,
+            [fx.id],
+          )
         )[0]!.n,
       );
     expect(await invoiceCount()).toBe(2);
@@ -233,12 +236,15 @@ describe('A8 (M11, BR-BIL-01) BIL-05 a posted or discarded run does not block a 
       `SELECT id::text FROM receivables.invoice WHERE property_id = $1 AND source = 'recurring' ORDER BY id LIMIT 1`,
       [fx.id],
     );
-    const cancel = await cancelInvoice(h, a.admin.accessToken, fx.id, one[0]!.id, { version: 1, reason: "Issued in error" });
+    const cancel = await cancelInvoice(h, a.admin.accessToken, fx.id, one[0]!.id, {
+      version: 1,
+      reason: 'Issued in error',
+    });
     expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
 
     const third = await preview(fx.id, { kind: 'recurring', period });
     expect(third.status, JSON.stringify(third.body)).toBe(201);
-    expect(third.body.counts, 'only the cancelled invoice\'s account is billed again').toMatchObject({
+    expect(third.body.counts, "only the cancelled invoice's account is billed again").toMatchObject({
       ready: 1,
       skipped: 1,
     });
@@ -307,4 +313,24 @@ describe('R1 BIL-05 the posted event of a recurring run parses against v1', () =
       expect(parsed.success && parsed.data.source).toBe('recurring');
     }
   });
+});
+
+describe('BIL-05 bounded published reads (NFR-02, hollow test strengthened)', () => {
+  it('BIL-05: a recurring preview of 200 units calls each published read at most once, whatever the unit count', async () => {
+    const codes = Array.from({ length: 200 }, (_, i) => `B-${String(i + 1).padStart(3, '0')}`);
+    const fx = await makeProperty(h, a.admin.accessToken, `B ${h.ids.next().slice(-6)}`, { unitCodes: codes });
+    const s = h.built.services;
+    const units = vi.spyOn(s.registryQueries, 'getUnitFacts');
+    const occupants = vi.spyOn(s.residencyQueries, 'getPrimaryOccupants');
+    try {
+      const res = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+      expect(res.status, JSON.stringify(res.body).slice(0, 200)).toBe(201);
+      expect(res.body.counts.items).toBe(200);
+      expect(units.mock.calls.length, 'one units read for the whole run').toBeLessThanOrEqual(1);
+      expect(occupants.mock.calls.length, 'no occupant read at preview').toBeLessThanOrEqual(0);
+    } finally {
+      units.mockRestore();
+      occupants.mockRestore();
+    }
+  }, 180_000);
 });

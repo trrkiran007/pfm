@@ -2321,7 +2321,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RRD.examples.postInvoiceRun,
     summary: 'Post a previewed invoice run: 202, the run moves to posting and the worker posts its batches',
     description:
-      'BIL-05 / OQ-66. The planning facts are read again on the posting day; a changed content is 409 PREVIEW_STALE and the run stays previewed. Otherwise the issue date is the property day, the due date follows from the settings, and the run is posting (202). The posting gate applies (NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING). Version-checked; idempotent (ADR-0007).',
+      'BIL-05 / OQ-66. The planning facts are read again on the posting day; a changed content is 409 PREVIEW_STALE and the run stays previewed. Otherwise the issue date is the property day, the due date follows from the settings, and the run is posting (202). The posting gate applies (NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING). R6 (accepted): the posting uses the stored snapshot, the invoice-date fact (BR-BIL-03, OQ-66), so a change that lands between the re-read and the posting lock is billed from the snapshot. Only a previewed run posts; a failed run posts again through resume (INVALID_STATE otherwise). Version-checked; idempotent (ADR-0007).',
     requirements: ['BIL-05', 'BR-BIL-01', 'BR-MNY-06', 'OQ-66', 'OQ-67', 'NFR-02'],
     params: RR.InvoiceRunItemParams,
     body: RR.RunVersionBody,
@@ -2339,7 +2339,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RRD.examples.resumeInvoiceRun,
     summary: 'Resume a failed invoice run: 202, posting continues from its unposted items',
     description:
-      'BIL-05. Only a failed run resumes. The stored issue date and snapshot are used unchanged (no re-read). Items already posted stay posted; a duplicate job is harmless. Version-checked; idempotent (ADR-0007).',
+      'BIL-05 / A3. A failed run resumes from its unposted items; the stored issue date and snapshot are used unchanged (no re-read). A run that is posting is resumed too: its post request is re-emitted and the run stays posting (202), so a crashed or lost job can be sent again. Items already posted stay posted; a duplicate job posts nothing twice. Version-checked; idempotent (ADR-0007).',
     requirements: ['BIL-05', 'NFR-02'],
     params: RR.InvoiceRunItemParams,
     body: RR.RunVersionBody,
