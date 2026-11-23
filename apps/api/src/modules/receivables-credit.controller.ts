@@ -6,7 +6,7 @@ import {
   LotItemParams,
   OpeningImportItemParams,
   OpeningImportQuery,
-  ReadParamsSchema,
+  OpeningImportReadQuery,
   ReverseCreditBody,
   ReverseLotBody,
 } from '@propsquare/contracts';
@@ -127,8 +127,11 @@ export class OpeningController {
     @Meta() meta: RequestMeta,
   ) {
     const p = parse(OpeningImportItemParams, params);
-    const q = parse(ReadParamsSchema, query);
+    const q = parse(OpeningImportReadQuery, query);
     const imp = unwrap(await this.s.receivables.openings.get(actor, p.propertyId, p.importId, meta));
-    return project(imp, parseList(q.fields));
+    // m3: the row results are left out unless the caller names them (include=rows).
+    const { rows, ...summary } = imp;
+    const body = parseList(q.include).has('rows') ? { ...summary, rows } : summary;
+    return project(body, parseList(q.fields));
   }
 }

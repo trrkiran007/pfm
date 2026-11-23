@@ -1,3 +1,4 @@
+import { ReadParamsSchema } from './shared';
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
 import { ReceivablesParams } from './receivables';
@@ -46,6 +47,24 @@ export const LotReversalView = z
 
 export const OpeningImportItemParams = ReceivablesParams.extend({ importId: UuidV7Schema });
 
+/** m3 / API-08: the row results are left out unless `include=rows` asks for them; any other include value is 400. */
+export const OpeningImportReadQuery = ReadParamsSchema.extend({
+  include: z
+    .string()
+    .max(200)
+    .refine(
+      (v) =>
+        v
+          .split(',')
+          .map((x) => x.trim())
+          .filter((x) => x !== '')
+          .every((x) => x === 'rows'),
+      { message: 'include accepts only rows' },
+    )
+    .optional()
+    .openapi({ description: 'API-08: `rows` embeds the row results; they are left out by default.' }),
+});
+
 /** BIL-11: `dryRun=true` validates and writes nothing but the import record; a commit needs an Idempotency-Key. */
 export const OpeningImportQuery = z.object({ dryRun: z.enum(['true', 'false']).default('false') });
 
@@ -71,6 +90,6 @@ export const OpeningImportView = z
     rejectedCount: z.number().int(),
     loadedTotalMinor: z.number().int(),
     createdAt: z.string().openapi({ format: 'date-time' }),
-    rows: z.array(OpeningRowView),
+    rows: z.array(OpeningRowView).optional(),
   })
   .openapi('OpeningImport');

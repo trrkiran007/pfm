@@ -2615,7 +2615,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Read one opening import with its row results
+     * Read one opening import (its row results only with include=rows)
      * @description Requirements: BIL-11, API-08
      */
     get: operations['getOpeningImport'];
@@ -5232,7 +5232,7 @@ export interface components {
       loadedTotalMinor: number;
       /** Format: date-time */
       createdAt: string;
-      rows: components['schemas']['OpeningRow'][];
+      rows?: components['schemas']['OpeningRow'][];
     };
     BillableAccount: {
       /**
@@ -20467,7 +20467,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Read one opening import with its row results */
+      /** @description Read one opening import (its row results only with include=rows) */
       200: {
         headers: {
           [name: string]: unknown;

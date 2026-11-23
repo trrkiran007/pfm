@@ -7913,8 +7913,7 @@
           "loadedCount",
           "rejectedCount",
           "loadedTotalMinor",
-          "createdAt",
-          "rows"
+          "createdAt"
         ]
       },
       "BillableAccount": {
@@ -29155,7 +29154,7 @@
         "tags": [
           "credit-opening"
         ],
-        "summary": "Read one opening import with its row results",
+        "summary": "Read one opening import (its row results only with include=rows)",
         "description": "Requirements: BIL-11, API-08",
         "security": [
           {
@@ -29199,7 +29198,7 @@
             "schema": {
               "type": "string",
               "maxLength": 200,
-              "description": "API-08: comma-separated related records to embed."
+              "description": "API-08: `rows` embeds the row results; they are left out by default."
             },
             "required": false,
             "name": "include",
@@ -29217,7 +29216,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Read one opening import with its row results",
+            "description": "Read one opening import (its row results only with include=rows)",
             "content": {
               "application/json": {
                 "schema": {
