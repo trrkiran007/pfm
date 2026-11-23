@@ -14,7 +14,7 @@ import type { ReceivablesTx } from './ports';
 import { auditDenialAfter, enter } from './access';
 import { toMinor, type OpeningImportDto, type OpeningRowResultDto } from './dto';
 import { readOpeningCsv, validateOpeningRow, type ValidOpeningRow } from './opening-input';
-import { postInvoices, type PostingContext, type PostingDraft } from './posting';
+import { enterPostingGate, postInvoices, type PostingContext, type PostingDraft } from './posting';
 import type { AccountParty, OpeningImportRow, R, ReceivablesDeps } from './ports';
 
 /** OQ-85 / ADR-0007: the Idempotency-Key of a commit (it creates money) and the keyed fingerprint of the file. */
@@ -148,15 +148,17 @@ export class OpeningService {
     };
     const scope = { tenantId, propertyId, userId: actor.userId };
     const work = async (tx: ReceivablesTx, now: Date): Promise<OpeningImportDto> => {
+      // B2 / ADR-0015: the posting gate and the issuing entity are checked before any write, in a dry run and a commit
+      // alike, so the two give one verdict (NO_COLLECTING_ENTITY 422, ENTITY_CHANGE_PENDING 409).
+      await enterPostingGate(tx, { timezone, clock: this.d.clock });
       const today: LocalDate = localDateInZone(now, timezone);
       const importId = this.d.ids.next();
       const partyOf = new Map<string, AccountParty>();
       for (const r of checked) if (r.valid) partyOf.set(partyKey(r.valid.party), r.valid.party);
       const parties = [...partyOf.values()];
-      // Commit only, in ADR-0015 order: the gate, then the accounts ascending (missing ones are created here).
+      // Commit only, in ADR-0015 order: the gate (above), then the accounts ascending (missing ones are created here).
       const accountIdOf = new Map<string, string>();
       if (!mode.dryRun) {
-        await tx.settings.lockGateForShare();
         for (const row of await tx.accounts.lockParties(parties))
           accountIdOf.set(
             partyKey(row.unitId ? { kind: 'unit', id: row.unitId } : { kind: 'member', id: row.memberId ?? '' }),

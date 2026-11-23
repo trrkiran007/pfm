@@ -13,7 +13,7 @@ import { nextLedgerEntry, reversalAmountOf, settlementOf } from '@propsquare/dom
 import { domainError, err, localDateInZone, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
 import { toMinor, type CreditApplicationDto } from './dto';
-import type { PostingContext } from './posting';
+import { enterPostingGate, type PostingContext } from './posting';
 import type { CreditApplicationRow, R, ReceivablesDeps, ReceivablesTx } from './ports';
 
 /** OQ-62: a reversal names its reason (1 to 300 characters, free text kept out of the audit row, m11). */
@@ -54,7 +54,8 @@ export async function reverseCredit(
   applicationId: string,
   input: ReverseCreditInput,
 ): Promise<CreditApplicationRow | null> {
-  await tx.settings.lockGateForShare();
+  // B2 / ADR-0015: the gate first (FOR SHARE), then the pending-change and entity checks, before any row is read or written.
+  await enterPostingGate(tx, ctx);
   const found = await tx.credit.getApplication(applicationId);
   if (!found) return null;
   const account = await tx.accounts.get(found.accountId, { forUpdate: true });

@@ -34,6 +34,7 @@ import type {
   InvoiceRow,
   NumberSeriesRow,
   ReceivablesTx,
+  SettingsRecord,
 } from './ports';
 
 /**
@@ -119,6 +120,41 @@ async function seriesFor(
 /** The ledger position of an account as the posting computes it: the last sequence and the balances after it. */
 const positionOf = (a: AccountRow) => ({ seq: a.ledgerSeq, balance: a.balanceMinor, advance: a.advanceBalanceMinor });
 
+/** The posting gate as a writer enters it: the property's settings, the issuing entity and the property-local day. */
+export interface PostingGate {
+  readonly settings: SettingsRecord['settings'];
+  readonly entity: CollectingEntityRow;
+  readonly today: LocalDate;
+}
+
+/**
+ * B2 / ADR-0015 / OQ-67 / BR-RWA-01: the one gate every writer that creates or moves money passes, before any other write:
+ * the gate row FOR SHARE (step 1 of the lock order), the issuing entity on the property-local day, and the refusals
+ * NO_COLLECTING_ENTITY (422) and ENTITY_CHANGE_PENDING (409). A dry run and a commit share it, so they give one verdict.
+ */
+export async function enterPostingGate(
+  tx: ReceivablesTx,
+  ctx: { readonly timezone: string; readonly clock: Clock },
+): Promise<PostingGate> {
+  const gate = await tx.settings.lockGateForShare();
+  if (!gate)
+    abort(
+      domainError(ReceivablesErrorCodes.NO_COLLECTING_ENTITY, 'No collecting entity is in force for this property'),
+    );
+  const today: LocalDate = localDateInZone(ctx.clock.now(), ctx.timezone);
+  const entities = await tx.entities.listForProperty();
+  const windows: EntityWindow[] = entities.map((e) => ({
+    id: e.id,
+    effectiveFrom: e.effectiveFrom,
+    effectiveTo: e.effectiveTo,
+    cancelled: e.cancelledAt !== null,
+  }));
+  const issuer = must(resolveIssuer(windows, today));
+  const entity = entities.find((e) => e.id === issuer.id);
+  if (!entity) abort(domainError('INVALID_STATE', 'The issuing collecting entity is missing'));
+  return { settings: gate.settings, entity, today };
+}
+
 /**
  * BIL-05 / BIL-08 / BIL-11 / BIL-12 / ADR-0015: posts the drafts as invoices in one transaction, locking in the order
  * above. An ad-hoc draft takes advance credit oldest first (BIL-12); an opening draft never does (OQ-74) and is numbered
@@ -131,27 +167,9 @@ export async function postInvoices(
   options: { readonly series?: SeriesKind } = {},
 ): Promise<PostedInvoice[]> {
   const kind: SeriesKind = options.series ?? 'invoice';
-  // 1. The gate: no entity has ever been set up when the gate row does not exist (NO_COLLECTING_ENTITY).
-  const gate = await tx.settings.lockGateForShare();
-  if (!gate)
-    abort(
-      domainError(ReceivablesErrorCodes.NO_COLLECTING_ENTITY, 'No collecting entity is in force for this property'),
-    );
-  const settings = gate.settings;
+  // 1-2. The gate and the issuing entity on the issue date (ADR-0015, OQ-67, BR-RWA-01), shared with every writer.
+  const { settings, entity, today } = await enterPostingGate(tx, ctx);
   const now = ctx.clock.now();
-  const today: LocalDate = localDateInZone(now, ctx.timezone);
-
-  // 2. The issuing entity on the issue date (OQ-67, BR-RWA-01).
-  const entities = await tx.entities.listForProperty();
-  const windows: EntityWindow[] = entities.map((e) => ({
-    id: e.id,
-    effectiveFrom: e.effectiveFrom,
-    effectiveTo: e.effectiveTo,
-    cancelled: e.cancelledAt !== null,
-  }));
-  const issuer = must(resolveIssuer(windows, today));
-  const entity = entities.find((e) => e.id === issuer.id);
-  if (!entity) abort(domainError('INVALID_STATE', 'The issuing collecting entity is missing'));
   // OQ-70: a taxed line needs the issuing entity's tax registration. Untaxed lines still post without one.
   const taxed = drafts.some((d) => d.lines.some((l) => l.taxRateBp > 0n));
   if (taxed && entity.taxRegistration === null)
