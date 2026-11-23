@@ -1,3 +1,4 @@
+import { INVOICE_POSTED_V1, InvoicePostedPayloadSchema } from '@propsquare/contracts';
 import { InvoiceRunPoster, type PostOutcome } from '@propsquare/application-receivables';
 import { UuidV7Generator } from '@propsquare/platform';
 import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
@@ -285,5 +286,25 @@ describe('A3 / m2 BIL-05 the run operations on a failed or posting run', () => {
     const out = await deliver(makePoster(), await jobOf(run.body.id));
     expect(out.status).toBe('completed');
     expect(out.invoices).toBe(2);
+  });
+});
+
+describe('R1 BIL-05 the posted event of a recurring run parses against v1', () => {
+  it('R1: a real outbox row of a recurring run posting parses against invoice.posted.v1 with source recurring', async () => {
+    const { fx } = await world(2);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect((await post(fx.id, run.body)).status).toBe(202);
+    await deliver(makePoster(), await jobOf(run.body.id));
+    const rows = await sql<{ payload: unknown }>(
+      h,
+      `SELECT payload FROM receivables.outbox_event WHERE type = $1 AND property_id = $2 ORDER BY occurred_at, id`,
+      [INVOICE_POSTED_V1, fx.id],
+    );
+    expect(rows).toHaveLength(2);
+    for (const r of rows) {
+      const parsed = InvoicePostedPayloadSchema.safeParse(r.payload);
+      expect(parsed.success, JSON.stringify(parsed)).toBe(true);
+      expect(parsed.success && parsed.data.source).toBe('recurring');
+    }
   });
 });

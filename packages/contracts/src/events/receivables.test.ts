@@ -118,7 +118,9 @@ describe('R4 invoice event payloads (BIL-07, BIL-09, BR-MNY-01, CLAUDE.md sectio
     const extended = { ...posted, source: 'ad_hoc', creditAppliedMinor: '30000', amountDueMinor: '87960' };
     expect(InvoicePostedPayloadSchema.parse(extended)).toEqual(extended);
     expect(InvoicePostedPayloadSchema.parse(posted)).toEqual(posted);
-    expect(InvoicePostedPayloadSchema.safeParse({ ...posted, source: 'recurring' }).success).toBe(false);
+    // R1 (authorised): a recurring run posts recurring invoices, so the source admits 'recurring' on v1 (unreleased).
+    expect(InvoicePostedPayloadSchema.safeParse({ ...posted, source: 'recurring' }).success).toBe(true);
+    expect(InvoicePostedPayloadSchema.safeParse({ ...posted, source: 'bogus' }).success).toBe(false);
     expect(InvoicePostedPayloadSchema.safeParse({ ...posted, creditAppliedMinor: 30000 }).success).toBe(false);
     expect(InvoicePostedPayloadSchema.safeParse({ ...posted, state: 'partially_paid' }).success).toBe(false);
   });
