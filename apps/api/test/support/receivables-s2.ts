@@ -189,8 +189,10 @@ export async function expectLedgerAndNumbering(
   expect(bad, `${label}: invoice totals equal the sum of their lines (BR-MNY-02)`).toEqual([]);
 
   // BR-MNY-05: per series, sequence numbers are exactly 1..n (cancelled ones included), next_number is n + 1.
+  // H1: every series kind (invoice and opening, I4 slice 3) is gapless, not only the invoice series.
   const series = await sql<{
     id: string;
+    series: string;
     prefix: string;
     financial_year: number;
     next_number: string;
@@ -200,21 +202,20 @@ export async function expectLedgerAndNumbering(
     wrong_number: string;
   }>(
     h,
-    `SELECT s.id, s.prefix, s.financial_year, s.next_number::text, count(i.id)::text AS n, max(i.sequence_no)::text AS mx,
+    `SELECT s.id, s.series, s.prefix, s.financial_year, s.next_number::text, count(i.id)::text AS n, max(i.sequence_no)::text AS mx,
             count(DISTINCT i.sequence_no)::text AS distinct_n,
             count(*) FILTER (WHERE i.number IS DISTINCT FROM s.prefix || '/' ||
                 right(s.financial_year::text, 2) || right((s.financial_year + CASE WHEN $2 = 1 THEN 0 ELSE 1 END)::text, 2)
                 || '/' || lpad(i.sequence_no::text, 6, '0'))::text AS wrong_number
        FROM receivables.number_series s LEFT JOIN receivables.invoice i ON i.number_series_id = s.id
-      WHERE s.property_id = ANY($1::uuid[]) AND s.series = 'invoice' GROUP BY s.id`,
+      WHERE s.property_id = ANY($1::uuid[]) GROUP BY s.id`,
     [properties, o.startMonth ?? 4],
   );
   for (const s of series) {
-    expect(s.distinct_n, `${label}: series ${s.prefix}/${s.financial_year} has no duplicate number`).toBe(s.n);
-    expect(s.mx ?? '0', `${label}: series ${s.prefix}/${s.financial_year} is gapless 1..n (BR-MNY-05)`).toBe(s.n);
-    expect(s.next_number, `${label}: series ${s.prefix}/${s.financial_year} next_number is n + 1`).toBe(
-      String(Number(s.n) + 1),
-    );
-    expect(s.wrong_number, `${label}: series ${s.prefix}/${s.financial_year} numbers are PREFIX/YYNN/NNNNNN`).toBe('0');
+    const name = `${s.series} series ${s.prefix}/${s.financial_year}`;
+    expect(s.distinct_n, `${label}: ${name} has no duplicate number`).toBe(s.n);
+    expect(s.mx ?? '0', `${label}: ${name} is gapless 1..n (BR-MNY-05)`).toBe(s.n);
+    expect(s.next_number, `${label}: ${name} next_number is n + 1`).toBe(String(Number(s.n) + 1));
+    expect(s.wrong_number, `${label}: ${name} numbers are PREFIX/YYNN/NNNNNN`).toBe('0');
   }
 }

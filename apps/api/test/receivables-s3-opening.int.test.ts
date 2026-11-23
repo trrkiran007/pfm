@@ -293,3 +293,31 @@ describe('@concurrency opening import against postings (ADR-0015 lock order)', (
     await expectLedgerAndNumbering(h, [p.id], 'import races posting');
   });
 });
+
+describe('H2 / OQ-66 / BR-MNY-06: the opening series year is the property-local financial year of the import day', () => {
+  it('H2: an import on 31 March 23:30 IST numbers in the year that ends there; an import on 1 April 00:30 IST numbers in the next (UTC is still 31 March)', async () => {
+    await at('2027-03-31T23:30:00+05:30');
+    const B = await makeOpeningProperty(h, token, 'Opening Boundary', [
+      { code: 'Y-1', status: 'vacant' },
+      { code: 'Y-2', status: 'vacant' },
+    ]);
+    const before = await importCsv(h, token, B.id, openingCsv([['due', B.units['Y-1']!, '', '100', '2027-01-10']]));
+    expect(before.status, JSON.stringify(before.body)).toBe(201);
+    const [olderRow] = await sql<{ number: string }>(
+      h,
+      `SELECT number FROM receivables.invoice WHERE property_id = $1 AND source = 'opening'`,
+      [B.id],
+    );
+    expect(olderRow!.number).toMatch(/^OPN\/2627\/000001$/);
+    await at('2027-04-01T00:30:00+05:30');
+    const after = await importCsv(h, token, B.id, openingCsv([['due', B.units['Y-2']!, '', '200', '2027-01-10']]));
+    expect(after.status, JSON.stringify(after.body)).toBe(201);
+    const numbers = await sql<{ number: string }>(
+      h,
+      `SELECT number FROM receivables.invoice WHERE property_id = $1 AND source = 'opening' ORDER BY number`,
+      [B.id],
+    );
+    expect(numbers.map((r) => r.number)).toEqual(['OPN/2627/000001', 'OPN/2728/000001']);
+  });
+});
+
