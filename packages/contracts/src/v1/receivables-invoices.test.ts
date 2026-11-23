@@ -121,8 +121,24 @@ describe('C1 the documented codes are those the invoicing operations answer', ()
       for (const code of list) expect(codes[Number(status)] ?? [], `${status} ${code}`).toContain(code);
   });
 
-  it('ADR-0008: no invoicing operation documents the number-series exhaustion code (it belongs to the sequence)', () => {
-    for (const route of INVOICING)
+  it('M5 / ADR-0008: only createInvoice documents the number-series exhaustion code (422), because it takes the sequence', () => {
+    const create = INVOICING.find((r) => r.operationId === 'createInvoice')!;
+    expect((codesOf(create) as Record<number, readonly string[]>)[422]).toContain('NUMBER_SERIES_EXHAUSTED');
+    for (const route of INVOICING.filter((r) => r.operationId !== 'createInvoice'))
       expect(Object.values(codesOf(route)).flat(), route.operationId).not.toContain('NUMBER_SERIES_EXHAUSTED');
+  });
+
+  it('M5 / R1 / R2 / C1: createInvoice documents every 422 its posting can answer, and cancelInvoice the 409 INVALID_STATE', () => {
+    const create = codesOf(INVOICING.find((r) => r.operationId === 'createInvoice')!) as Record<
+      number,
+      readonly string[]
+    >;
+    for (const code of ['NUMBER_SERIES_EXHAUSTED', 'TAX_REGISTRATION_REQUIRED', 'AMOUNT_OUT_OF_RANGE', 'UNIT_BLOCKED'])
+      expect(create[422], code).toContain(code);
+    const cancel = codesOf(INVOICING.find((r) => r.operationId === 'cancelInvoice')!) as Record<
+      number,
+      readonly string[]
+    >;
+    expect(cancel[409]).toContain('INVALID_STATE');
   });
 });
