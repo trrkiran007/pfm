@@ -192,8 +192,8 @@ describe('BR-MNY-01 / BR-MNY-02 money is integer paise; tax is per line, half-up
     expect((await postInvoice(h, admin, P1.id, unitBody(unit('Q-003'), mk(51)))).status).toBe(400);
   });
 
-  it('BR-MNY-01: the largest accepted money value is returned exactly; a balance beyond 2^53 is never silently rounded', async () => {
-    // 90 invoices of 50 lines x 1e12 x 2 (100% tax) = 9e15 on one account, then one of 7,199,254,740,993 (total 2^53 + 1).
+  it('BR-MNY-01: the largest accepted money value is returned exactly; a posting beyond 2^53-1 is refused, never rounded', async () => {
+    // 90 invoices of 50 lines x 1e12 x 2 (100% tax) = 9e15 on one account. The largest accepted balance is 2^53-1 (BR-MNY-01).
     const solo = await makeProperty(h, admin, 'Rules Big', { unitCodes: ['B-001'] });
     const big = Array.from({ length: 50 }, (_, i) => ({
       description: `Big ${i}`,
@@ -205,23 +205,42 @@ describe('BR-MNY-01 / BR-MNY-02 money is integer paise; tax is per line, half-up
       const r = await postInvoice(h, admin, solo.id, unitBody(solo.units['B-001']!, big));
       expect(r.status, `invoice ${i}: ${JSON.stringify(r.body).slice(0, 300)}`).toBe(201);
     }
-    const target = 9_007_199_254_740_993n - 9_000_000_000_000_000n; // 7,199,254,740,993
-    const lines = [
+    const accountOf = async () =>
+      one<{ id: string; balance: string }>(
+        `SELECT id, balance_minor::text AS balance FROM receivables.billable_account WHERE property_id = $1`,
+        [solo.id],
+      );
+    // The largest accepted balance: 2^53-1 exactly. It is stored and returned without rounding.
+    const toMax = 9_007_199_254_740_991n - 9_000_000_000_000_000n; // 7,199,254,740,991
+    const maxLines = [
       ...Array.from({ length: 7 }, (_, i) => ({ description: `T${i}`, taxRateBp: 0, amountMinor: 1_000_000_000_000 })),
-      { description: 'T7', taxRateBp: 0, amountMinor: Number(target - 7_000_000_000_000n) },
+      { description: 'T7', taxRateBp: 0, amountMinor: Number(toMax - 7_000_000_000_000n) },
     ];
-    const last = await postInvoice(h, admin, solo.id, unitBody(solo.units['B-001']!, lines));
-    expect(last.status, JSON.stringify(last.body).slice(0, 300)).toBe(201);
-    const db = await one<{ id: string; balance: string }>(
-      `SELECT id, balance_minor::text AS balance FROM receivables.billable_account WHERE property_id = $1`,
+    const atMax = await postInvoice(h, admin, solo.id, unitBody(solo.units['B-001']!, maxLines));
+    expect(atMax.status, JSON.stringify(atMax.body).slice(0, 300)).toBe(201);
+    const full = await accountOf();
+    expect(full.balance).toBe('9007199254740991');
+    const fullAcc = await h.get(`/properties/${solo.id}/accounts/${full.id}`, admin);
+    expect(fullAcc.status).toBe(200);
+    expect(String(fullAcc.body.balanceMinor), 'API balanceMinor must equal the stored paise (BR-MNY-01)').toBe(full.balance);
+    // One paisa more would take the balance to 2^53: refused with 422, nothing written, no number taken.
+    const invoicesBefore = await one<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`,
       [solo.id],
     );
-    expect(db.balance).toBe('9007199254740993');
-    const acc = await h.get(`/properties/${solo.id}/accounts/${db.id}`, admin);
-    expect(acc.status).toBe(200);
-    // Expected: the API states the stored paise exactly, or refuses. It must not state 9007199254740992 for ...993.
-    expect(String(acc.body.balanceMinor), 'API balanceMinor must equal the stored paise (BR-MNY-01)').toBe(db.balance);
-    expect(String(last.body.totalMinor)).toBe(String(target));
+    const beyond = await postInvoice(h, admin, solo.id, unitBody(solo.units['B-001']!, [{ ...LINE, amountMinor: 1, taxRateBp: 0 }]));
+    expect(beyond.status, JSON.stringify(beyond.body).slice(0, 300)).toBe(422);
+    expect(beyond.body.error.code).toBe('AMOUNT_OUT_OF_RANGE');
+    const after = await accountOf();
+    expect(after.balance, 'the stored balance stays unchanged and at most 2^53-1 (BR-MNY-01)').toBe(full.balance);
+    expect(BigInt(after.balance) <= 9_007_199_254_740_991n).toBe(true);
+    const acc = await h.get(`/properties/${solo.id}/accounts/${after.id}`, admin);
+    expect(String(acc.body.balanceMinor)).toBe(after.balance);
+    const invoicesAfter = await one<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`,
+      [solo.id],
+    );
+    expect(invoicesAfter.n).toBe(invoicesBefore.n);
   }, 300_000);
 
   it('BR-MNY-04: a fresh invoice shows the previous balance apart; it is never added to the total', async () => {
