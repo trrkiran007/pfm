@@ -2473,6 +2473,114 @@ export interface paths {
     patch: operations['updateNumberSeries'];
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/invoices': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the invoices of a property, filtered by account and state (staff, cursor pages)
+     * @description Requirements: BIL-07, BR-ACC-01, API-08
+     */
+    get: operations['listInvoices'];
+    put?: never;
+    /**
+     * Post an ad-hoc invoice for one unit or one member
+     * @description BIL-08 / ADR-0015. One transaction: the posting gate, the issuing entity on the property day, the account, the invoice and its lines, the series number, the ledger row, the audit and the event. A pending entity change refuses with 409 ENTITY_CHANGE_PENDING and takes no number. The bill-to name is read from residency and sealed; a replay returns it from the sealed form. Idempotent (ADR-0007).
+     *
+     *     Requirements: BIL-08, BR-MNY-02, BR-MNY-03, BR-MNY-05, OQ-64, OQ-67, OQ-78
+     */
+    post: operations['createInvoice'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/invoices/{invoiceId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read one invoice; include=lines embeds its lines
+     * @description Requirements: BIL-07, BIL-09, BR-ACC-01, API-08
+     */
+    get: operations['getInvoice'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/invoices/{invoiceId}/cancel': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Cancel a posted unpaid invoice with a reason; the number is kept
+     * @description BIL-10 / BR-BIL-08 / OQ-62. Tenant administrator and accountant (invoice:delete). An invoice with a payment or a net applied credit is 422 INVOICE_HAS_ALLOCATIONS until the allocation is reversed. The series is not touched. Idempotent (ADR-0007).
+     *
+     *     Requirements: BIL-10, BR-BIL-08, BR-MNY-03, OQ-62
+     */
+    post: operations['cancelInvoice'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/accounts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * List the billable accounts of a property with their dues and advance
+     * @description Requirements: BIL-03, BR-MNY-04, API-08
+     */
+    get: operations['listAccounts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/accounts/{accountId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Read one billable account
+     * @description Requirements: BIL-03, BR-MNY-04, API-08
+     */
+    get: operations['getAccount'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -4821,6 +4929,164 @@ export interface components {
       /** @description OQ-69: unique per tax registration and financial year within the tenant, across both series and counting prefixes that will be carried forward (OQ-84). */
       prefix?: string;
       nextNumber?: number;
+    };
+    InvoiceLine: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      position: number;
+      /** @enum {string} */
+      kind: 'charge' | 'round_off';
+      description: string;
+      hsnSac: string | null;
+      taxRateBp: number;
+      amountMinor: number;
+      taxMinor: number;
+      cgstMinor: number;
+      sgstMinor: number;
+    };
+    Invoice: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string;
+      /**
+       * @description Display only (ADR-0008).
+       * @example INV/2627/000001
+       */
+      number: string | null;
+      /** @example 2026 */
+      financialYear: number | null;
+      /** @enum {string} */
+      status: 'draft' | 'posted' | 'partially_paid' | 'paid' | 'cancelled';
+      /** @enum {string} */
+      source: 'ad_hoc';
+      /**
+       * Format: date
+       * @example 2026-11-23
+       */
+      issueDate: string;
+      /**
+       * Format: date
+       * @example 2026-11-23
+       */
+      dueDate: string;
+      /** @description BR-BIL-06: computed on read in the property day, never stored. */
+      isOverdue: boolean;
+      /** @enum {string} */
+      currency: 'INR';
+      subtotalMinor: number;
+      taxMinor: number;
+      roundOffMinor: number;
+      totalMinor: number;
+      amountPaidMinor: number;
+      /** @description BR-MNY-04: shown apart; never part of the total. */
+      previousBalanceMinor: number;
+      billTo: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        memberId: string;
+        /** @description Null once the person has been erased (OQ-78). */
+        name: string | null;
+      } | null;
+      collectingEntity: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        id: string;
+        legalName: string;
+        taxRegistration: string | null;
+      };
+      cancelledAt: string | null;
+      cancelReason: string | null;
+      version: number;
+      /** @description Present with include=lines. */
+      lines?: components['schemas']['InvoiceLine'][];
+    };
+    InvoiceList: {
+      items: components['schemas']['Invoice'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    InvoiceTarget: {
+      /**
+       * Format: uuid
+       * @description The unit whose account is charged.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitId?: string;
+      /**
+       * Format: uuid
+       * @description The member whose account is charged.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      memberId?: string;
+    };
+    InvoiceLineInput: {
+      description: string;
+      /** @description HSN or SAC code, digits only. */
+      hsnSac?: string | null;
+      /** @example 1800 */
+      taxRateBp: number;
+      /** @example 100000 */
+      amountMinor: number;
+    };
+    CreateInvoice: {
+      target: components['schemas']['InvoiceTarget'];
+      lines: components['schemas']['InvoiceLineInput'][];
+    };
+    CancelInvoice: {
+      reason: string;
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
+    BillableAccount: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitId: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      memberId: string | null;
+      /** @description Unpaid dues: the ledger recomputation (BR-MNY-04). */
+      balanceMinor: number;
+      /** @description Unapplied credit, never netted against dues. */
+      advanceBalanceMinor: number;
+      /** @enum {string} */
+      currency: 'INR';
+      version: number;
+    };
+    BillableAccountList: {
+      items: components['schemas']['BillableAccount'][];
+      pageInfo: components['schemas']['PageInfo'];
     };
   };
   responses: never;
@@ -18766,6 +19032,918 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listInvoices: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        accountId?: string;
+        status?: 'draft' | 'posted' | 'partially_paid' | 'paid' | 'cancelled';
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the invoices of a property, filtered by account and state (staff, cursor pages) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f4f0-7777-7aaa-8bbb-000000000007",
+           *           "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *           "accountId": "0196f3a0-3333-7aaa-8bbb-000000000003",
+           *           "number": "INV/2627/000001",
+           *           "financialYear": 2026,
+           *           "status": "posted",
+           *           "source": "ad_hoc",
+           *           "issueDate": "2026-11-23",
+           *           "dueDate": "2026-12-08",
+           *           "isOverdue": false,
+           *           "currency": "INR",
+           *           "subtotalMinor": 100000,
+           *           "taxMinor": 18000,
+           *           "roundOffMinor": 0,
+           *           "totalMinor": 118000,
+           *           "amountPaidMinor": 0,
+           *           "previousBalanceMinor": 0,
+           *           "billTo": {
+           *             "memberId": "0196f4f0-8888-7aaa-8bbb-000000000008",
+           *             "name": "Synthetic Resident One"
+           *           },
+           *           "collectingEntity": {
+           *             "id": "0196f4e0-5555-7fff-8aaa-000000000005",
+           *             "legalName": "Green Meadows Maintenance Trust",
+           *             "taxRegistration": null
+           *           },
+           *           "cancelledAt": null,
+           *           "cancelReason": null,
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['InvoiceList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createInvoice: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "target": {
+         *         "unitId": "0196f3a0-2222-7aaa-8bbb-000000000002"
+         *       },
+         *       "lines": [
+         *         {
+         *           "description": "Maintenance charge",
+         *           "hsnSac": "998713",
+         *           "taxRateBp": 1800,
+         *           "amountMinor": 100000
+         *         }
+         *       ]
+         *     }
+         */
+        'application/json': components['schemas']['CreateInvoice'];
+      };
+    };
+    responses: {
+      /** @description Post an ad-hoc invoice for one unit or one member */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4f0-7777-7aaa-8bbb-000000000007",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "accountId": "0196f3a0-3333-7aaa-8bbb-000000000003",
+           *       "number": "INV/2627/000001",
+           *       "financialYear": 2026,
+           *       "status": "posted",
+           *       "source": "ad_hoc",
+           *       "issueDate": "2026-11-23",
+           *       "dueDate": "2026-12-08",
+           *       "isOverdue": false,
+           *       "currency": "INR",
+           *       "subtotalMinor": 100000,
+           *       "taxMinor": 18000,
+           *       "roundOffMinor": 0,
+           *       "totalMinor": 118000,
+           *       "amountPaidMinor": 0,
+           *       "previousBalanceMinor": 0,
+           *       "billTo": {
+           *         "memberId": "0196f4f0-8888-7aaa-8bbb-000000000008",
+           *         "name": "Synthetic Resident One"
+           *       },
+           *       "collectingEntity": {
+           *         "id": "0196f4e0-5555-7fff-8aaa-000000000005",
+           *         "legalName": "Green Meadows Maintenance Trust",
+           *         "taxRegistration": null
+           *       },
+           *       "cancelledAt": null,
+           *       "cancelReason": null,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Invoice'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "ENTITY_CHANGE_PENDING",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NO_COLLECTING_ENTITY",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getInvoice: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        invoiceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read one invoice; include=lines embeds its lines */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4f0-7777-7aaa-8bbb-000000000007",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "accountId": "0196f3a0-3333-7aaa-8bbb-000000000003",
+           *       "number": "INV/2627/000001",
+           *       "financialYear": 2026,
+           *       "status": "posted",
+           *       "source": "ad_hoc",
+           *       "issueDate": "2026-11-23",
+           *       "dueDate": "2026-12-08",
+           *       "isOverdue": false,
+           *       "currency": "INR",
+           *       "subtotalMinor": 100000,
+           *       "taxMinor": 18000,
+           *       "roundOffMinor": 0,
+           *       "totalMinor": 118000,
+           *       "amountPaidMinor": 0,
+           *       "previousBalanceMinor": 0,
+           *       "billTo": {
+           *         "memberId": "0196f4f0-8888-7aaa-8bbb-000000000008",
+           *         "name": "Synthetic Resident One"
+           *       },
+           *       "collectingEntity": {
+           *         "id": "0196f4e0-5555-7fff-8aaa-000000000005",
+           *         "legalName": "Green Meadows Maintenance Trust",
+           *         "taxRegistration": null
+           *       },
+           *       "cancelledAt": null,
+           *       "cancelReason": null,
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Invoice'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  cancelInvoice: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        invoiceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "reason": "Raised against the wrong unit",
+         *       "version": 1
+         *     }
+         */
+        'application/json': components['schemas']['CancelInvoice'];
+      };
+    };
+    responses: {
+      /** @description Cancel a posted unpaid invoice with a reason; the number is kept */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4f0-7777-7aaa-8bbb-000000000007",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "accountId": "0196f3a0-3333-7aaa-8bbb-000000000003",
+           *       "number": "INV/2627/000001",
+           *       "financialYear": 2026,
+           *       "status": "cancelled",
+           *       "source": "ad_hoc",
+           *       "issueDate": "2026-11-23",
+           *       "dueDate": "2026-12-08",
+           *       "isOverdue": false,
+           *       "currency": "INR",
+           *       "subtotalMinor": 100000,
+           *       "taxMinor": 18000,
+           *       "roundOffMinor": 0,
+           *       "totalMinor": 118000,
+           *       "amountPaidMinor": 0,
+           *       "previousBalanceMinor": 0,
+           *       "billTo": {
+           *         "memberId": "0196f4f0-8888-7aaa-8bbb-000000000008",
+           *         "name": "Synthetic Resident One"
+           *       },
+           *       "collectingEntity": {
+           *         "id": "0196f4e0-5555-7fff-8aaa-000000000005",
+           *         "legalName": "Green Meadows Maintenance Trust",
+           *         "taxRegistration": null
+           *       },
+           *       "cancelledAt": "2026-11-24T09:00:00.000Z",
+           *       "cancelReason": "Raised against the wrong unit",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['Invoice'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: INVOICE_HAS_ALLOCATIONS, PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVOICE_HAS_ALLOCATIONS",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listAccounts: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description List the billable accounts of a property with their dues and advance */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3a0-3333-7aaa-8bbb-000000000003",
+           *           "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *           "unitId": "0196f3a0-2222-7aaa-8bbb-000000000002",
+           *           "memberId": null,
+           *           "balanceMinor": 118000,
+           *           "advanceBalanceMinor": 0,
+           *           "currency": "INR",
+           *           "version": 2
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['BillableAccountList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getAccount: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        accountId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Read one billable account */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3a0-3333-7aaa-8bbb-000000000003",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "unitId": "0196f3a0-2222-7aaa-8bbb-000000000002",
+           *       "memberId": null,
+           *       "balanceMinor": 118000,
+           *       "advanceBalanceMinor": 0,
+           *       "currency": "INR",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['BillableAccount'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
