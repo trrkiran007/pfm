@@ -99,6 +99,25 @@ const create = (w: World, key: string, over: Record<string, unknown> = {}) =>
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * H3: resolves once a backend of this database is waiting on a lock while running a `FOR UPDATE` on `table`. It polls the
+ * server's own view (pg_stat_activity), so a test proves that the second transaction waited, not that a timer ran out.
+ */
+async function untilLockWait(table: string): Promise<void> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const { rows } = await db.superPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid()
+          AND wait_event_type = 'Lock' AND query ILIKE $1 AND query ILIKE '%for update%'`,
+      [`%${table}%`],
+    );
+    if ((rows[0]?.n ?? 0) > 0) return;
+    if (Date.now() > deadline) throw new Error(`no backend waited on a FOR UPDATE of ${table}`);
+    await sleep(10);
+  }
+}
+
 /** OQ-86: the id of a created entity, named by a later change (replacesEntityId with its version 1). */
 const replaces = (r: unknown) => ({
   replacesEntityId: (r as { value: { body: { id: string } } }).value.body.id,
@@ -231,7 +250,8 @@ describe('OQ-67 changes, the gate and the change guard', () => {
           return r;
         },
       );
-      await sleep(300);
+      // H3: the change is blocked on the gate's row lock (the server reports the wait), and so has not finished.
+      await untilLockWait('property_billing');
       expect(finished).toBe(false);
     } finally {
       // Always release the holder, so a failing run cannot leave a transaction (and a pool connection) open.
@@ -284,12 +304,15 @@ describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
       db.appPool,
       { tenantId: w.tenant, propertyId: w.property },
       async ({ client }) => {
-        await allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: w.property, seriesId });
+        await allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: w.property, seriesId, now: new Date() });
         await sleep(300);
       },
     );
     await sleep(100);
-    const stale = await w.svc.series.update(w.accountant, w.property, seriesId, { prefix: 'NEW' }, 1, META);
+    // H3: the edit is started while the allocation holds the row, and the server must report it waiting on that row.
+    const staleEdit = w.svc.series.update(w.accountant, w.property, seriesId, { prefix: 'NEW' }, 1, META);
+    await untilLockWait('number_series');
+    const stale = await staleEdit;
     await holder;
     // The allocation bumped the row version, so the edit based on version 1 is stale; a fresh read sees the lock.
     expect(!stale.ok && stale.error.code).toBe('VERSION_CONFLICT');
@@ -307,7 +330,7 @@ describe('BIL-04 / ADM-04 / OQ-68 settings and series', () => {
     const seriesId = rows[0]?.id as string;
     expect((await w.svc.series.update(w.accountant, w.property, seriesId, { nextNumber: 50 }, 1, META)).ok).toBe(true);
     const n = await withRequestTransaction(db.appPool, { tenantId: w.tenant, propertyId: w.property }, ({ client }) =>
-      allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: w.property, seriesId }),
+      allocateSeriesNumber(client, { tenantId: w.tenant, propertyId: w.property, seriesId, now: new Date() }),
     );
     expect(n.sequence).toBe(50);
   });
