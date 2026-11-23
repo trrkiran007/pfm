@@ -121,7 +121,14 @@ CREATE TABLE receivables.invoice_run_item (
   CONSTRAINT invoice_run_item_invoice_same_property
     FOREIGN KEY (tenant_id, property_id, invoice_id) REFERENCES receivables.invoice (tenant_id, property_id, id),
   CONSTRAINT invoice_run_item_posted_has_invoice CHECK (state <> 'posted' OR invoice_id IS NOT NULL),
-  CONSTRAINT invoice_run_item_exception_has_code CHECK (state <> 'exception' OR code IS NOT NULL)
+  CONSTRAINT invoice_run_item_exception_has_code CHECK (state <> 'exception' OR code IS NOT NULL),
+  -- C9: a code is one of the documented stable codes (the domain's RUN_EXCEPTION_CODES, RUN_SKIP_CODES and the poster's
+  -- per-item refusals, A3). The list is mirrored in packages/domain/receivables/src/invoice-run.ts and tested against it.
+  CONSTRAINT invoice_run_item_code_known CHECK (code IS NULL OR code IN (
+    'NO_FEE_PLAN', 'PLAN_CYCLE_MISMATCH', 'NO_APPLICABLE_LINE', 'LINE_NEEDS_UNIT', 'NO_AREA',
+    'UNIT_OF_MEASURE_MISMATCH', 'CHARGE_HEAD_MISSING', 'LEDGER_CODE_MISSING', 'ZERO_TOTAL', 'AMOUNT_OUT_OF_RANGE',
+    'TAX_REGISTRATION_REQUIRED', 'UNIT_NOT_FOUND', 'UNIT_BLOCKED', 'UNIT_NOT_BILLABLE',
+    'ALREADY_INVOICED', 'VACANT_SKIPPED'))
 );
 CREATE UNIQUE INDEX invoice_run_item_position ON receivables.invoice_run_item (run_id, position);
 CREATE UNIQUE INDEX invoice_run_item_subject ON receivables.invoice_run_item (run_id, subject_kind, subject_id);
@@ -145,8 +152,12 @@ BEGIN
      OR NEW.warnings IS DISTINCT FROM OLD.warnings THEN
     RAISE EXCEPTION 'invoice run item content is fixed once the run is previewed (OQ-66)' USING ERRCODE = '23514';
   END IF;
-  -- A decision is taken once: only a ready item moves, to posted or skipped, and its code may be set with it (BIL-05).
-  IF OLD.state <> 'ready' AND NEW.state IS DISTINCT FROM OLD.state THEN
+  -- A decision is taken once (BIL-05, C8). A ready item moves to posted or skipped (the batch poster) or to exception (the
+  -- poster's per-item refusal, A3; its code must be a documented code, see invoice_run_item_code_known). A decided item,
+  -- posted, skipped or exception, is fixed in every column except its audit columns (updated_at, updated_by, version): the
+  -- state, account, invoice, code, warnings, plan, snapshot, hash and totals all compare equal to the stored row.
+  IF OLD.state <> 'ready'
+     AND (to_jsonb(NEW) - 'updated_at' - 'updated_by' - 'version') IS DISTINCT FROM (to_jsonb(OLD) - 'updated_at' - 'updated_by' - 'version') THEN
     RAISE EXCEPTION 'a decided invoice run item is fixed (BIL-05)' USING ERRCODE = '23514';
   END IF;
   RETURN NEW;
