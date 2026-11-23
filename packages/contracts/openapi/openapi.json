@@ -29198,7 +29198,7 @@
             "schema": {
               "type": "string",
               "maxLength": 200,
-              "description": "API-08: `rows` embeds the row results; they are left out by default."
+              "description": "API-08: `rows` embeds the row results; they are left out by default. Other values are ignored."
             },
             "required": false,
             "name": "include",

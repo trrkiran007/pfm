@@ -50,22 +50,16 @@ export const LotReversalView = z
 
 export const OpeningImportItemParams = ReceivablesParams.extend({ importId: UuidV7Schema });
 
-/** m3 / API-08: the row results are left out unless `include=rows` asks for them; any other include value is 400. */
+/**
+ * m3 / API-08 / R4: the row results are left out unless `include=rows` asks for them. Any other include value is ignored,
+ * as the sibling invoice reads ignore unknown values (the read is not refused for a name it does not offer).
+ */
 export const OpeningImportReadQuery = ReadParamsSchema.extend({
   include: z
     .string()
     .max(200)
-    .refine(
-      (v) =>
-        v
-          .split(',')
-          .map((x) => x.trim())
-          .filter((x) => x !== '')
-          .every((x) => x === 'rows'),
-      { message: 'include accepts only rows' },
-    )
     .optional()
-    .openapi({ description: 'API-08: `rows` embeds the row results; they are left out by default.' }),
+    .openapi({ description: 'API-08: `rows` embeds the row results; they are left out by default. Other values are ignored.' }),
 });
 
 /** BIL-11: `dryRun=true` validates and writes nothing but the import record; a commit needs an Idempotency-Key. */
