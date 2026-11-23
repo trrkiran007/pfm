@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { RECEIVABLES_EVENT_SCHEMAS } from '@propsquare/contracts';
 import { startHarness, type Harness } from './support/harness';
-import { BANK, LINE, cancelInvoice, makeProperty, newKey, postInvoice, sql } from './support/receivables-s2';
+import { BANK, LINE, cancelInvoice, deadlocks, makeProperty, newKey, postInvoice, sql } from './support/receivables-s2';
 import {
   accountOf,
   financialCounts,
@@ -13,6 +13,7 @@ import {
 } from './support/receivables-s3';
 import { buildWorld, createStaff, type TenantWorld } from './support/world';
 import { expectLedgerAndNumbering } from './support/receivables-s2';
+import { expectCreditInvariants } from './support/receivables-invariants';
 
 /**
  * I4 slice 3 fix pass (B2, C3, M1, M4, M5, M6, H1, H2, D1-D3, m1-m8): the posting gate of ADR-0015 is checked by every
@@ -260,6 +261,8 @@ describe('B1 / OQ-74 / OQ-62 ADR-0015: an opening advance lot is reversed once, 
     expect(audit[0]!.after).toMatchObject({ reasonLength: reason.length });
     expect(audit[0]!.text).not.toContain(reason);
     await expectLedgerAndNumbering(h, [P.id], 'B1 reversal');
+
+    await expectCreditInvariants(h, [P.id], 'B1 reversal');
   });
 
   it('B1: a lot reversed twice is 409 INVALID_STATE on the second call, and the ledger holds one reversal', async () => {
@@ -293,6 +296,8 @@ describe('B1 / OQ-74 / OQ-62 ADR-0015: an opening advance lot is reversed once, 
     expect(res.body.error.code).toBe('INVALID_STATE');
     expect(await financialCounts(h, P.id)).toEqual(before);
     await expectLedgerAndNumbering(h, [P.id], 'B1 partly used');
+
+    await expectCreditInvariants(h, [P.id], 'B1 partly used');
   });
 
   it('B1: once its lot is reversed the unit takes a new opening import; before that the same unit is OPENING_SET_ACTIVE', async () => {
@@ -306,6 +311,8 @@ describe('B1 / OQ-74 / OQ-62 ADR-0015: an opening advance lot is reversed once, 
     expect(again.status, JSON.stringify(again.body)).toBe(201);
     expect(again.body.loadedCount).toBe(1);
     await expectLedgerAndNumbering(h, [P.id], 'B1 re-import');
+
+    await expectCreditInvariants(h, [P.id], 'B1 re-import');
   });
 
   it('OQ-74: a cancelled opening due no longer makes its unit an active set, so the unit can be imported again', async () => {
@@ -600,5 +607,120 @@ describe('D3 / ADR-0014: a credit reversal reason is kept out of the audit row a
       [app!.id],
     );
     expect(stored!.reason).toBe(reason);
+  });
+});
+
+/** M6: waits until a statement of the given table is blocked on a lock (pg_stat_activity, never a sleep). */
+async function untilLockWait(table: string, timeoutMs = 20_000): Promise<void> {
+  const start = Date.now();
+  for (;;) {
+    const [row] = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock' AND query LIKE $1`,
+      [`%${table}%`],
+    );
+    if (Number(row!.n) > 0) return;
+    if (Date.now() - start > timeoutMs) throw new Error(`no lock wait on ${table} within ${timeoutMs} ms`);
+    await new Promise((r) => setTimeout(r, 25));
+  }
+}
+
+describe('@concurrency M6 / ADR-0015 lock order: the lot reversal waits for the account lock; parallel reversals and a reversal racing a cancel are consistent', () => {
+  it('@concurrency M6a: a reversal waits for the account row lock held by another transaction, then answers 200', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix M6 Wait', [{ code: 'W-1', status: 'vacant' }]);
+    const unit = P.units['W-1']!;
+    const lot = (await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '900', D]]))).body.rows[0]
+      .creditLotId as string;
+    const account = (await accountOf(h, P.id, unit))!.id;
+    const holder = await h.db.superPool.connect();
+    try {
+      await holder.query('BEGIN');
+      await holder.query('SELECT id FROM receivables.billable_account WHERE id = $1 FOR UPDATE', [account]);
+      const pending = reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Lock wait' }).then((r) => r);
+      await untilLockWait('receivables.billable_account');
+      await holder.query('COMMIT');
+      const res = await pending;
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+    } finally {
+      holder.release();
+    }
+    expect((await accountOf(h, P.id, unit))!.advance).toBe('0');
+    await expectLedgerAndNumbering(h, [P.id], 'M6a');
+
+    await expectCreditInvariants(h, [P.id], 'M6a');
+  });
+
+  it('@concurrency M6d: two reversals of one lot race: exactly one is 200 and the other 409 INVALID_STATE; one reversal row', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix M6 Same Lot', [{ code: 'SL-1', status: 'vacant' }]);
+    const unit = P.units['SL-1']!;
+    const lot = (await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '777', D]]))).body.rows[0]
+      .creditLotId as string;
+    const rs = await Promise.all([
+      reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Race one' }),
+      reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Race two' }),
+    ]);
+    expect(rs.map((r) => r.status).sort()).toEqual([200, 409]);
+    const loser = rs.find((r) => r.status === 409)!;
+    expect(loser.body.error.code).toBe('INVALID_STATE');
+    const [n] = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.advance_credit_reversal WHERE lot_id = $1`,
+      [lot],
+    );
+    expect(n!.n).toBe('1');
+    await expectLedgerAndNumbering(h, [P.id], 'M6d');
+
+    await expectCreditInvariants(h, [P.id], 'M6d');
+  });
+
+  it('@concurrency M6b: five reversals of five lots on one account all answer 200, and the ledger sequence stays contiguous', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix M6 Parallel', [{ code: 'PL-1', status: 'vacant' }]);
+    const unit = P.units['PL-1']!;
+    const lots = (
+      await importCsv(
+        h,
+        a.admin.accessToken,
+        P.id,
+        openingCsv(['101', '102', '103', '104', '105'].map((m) => ['advance', unit, '', m, D])),
+      )
+    ).body.rows.map((r: { creditLotId: string }) => r.creditLotId);
+    const results = await Promise.all(lots.map((lot: string) => reverseLot(h, a.admin.accessToken, P.id, lot, { reason: 'Parallel' })));
+    for (const r of results) expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect((await accountOf(h, P.id, unit))!.advance).toBe('0');
+    await expectLedgerAndNumbering(h, [P.id], 'M6b');
+
+    await expectCreditInvariants(h, [P.id], 'M6b');
+  });
+
+  it('@concurrency M6c: a credit reversal racing a cancel of the same invoice leaves a serial outcome and no deadlock', async () => {
+    const P = await makeOpeningProperty(h, a.admin.accessToken, 'Fix M6 Cancel', [{ code: 'CN-1', status: 'vacant' }]);
+    const unit = P.units['CN-1']!;
+    await importCsv(h, a.admin.accessToken, P.id, openingCsv([['advance', unit, '', '50000', D]]));
+    const posted = await postInvoice(h, a.admin.accessToken, P.id, {
+      target: { unitId: unit },
+      lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 20_000 }],
+    });
+    const [app] = await sql<{ id: string }>(
+      h,
+      `SELECT id FROM receivables.credit_application WHERE invoice_id = $1 AND reverses_id IS NULL`,
+      [posted.body.id],
+    );
+    const before = await deadlocks(h);
+    const rs = await Promise.all([
+      reverseCredit(h, a.admin.accessToken, P.id, app!.id, { reason: 'Race cancel' }),
+      cancelInvoice(h, a.admin.accessToken, P.id, posted.body.id, { reason: 'Race cancel', version: posted.body.version }),
+    ]);
+    // Serial outcomes are all correct: the cancel first is refused (INVOICE_HAS_ALLOCATIONS, 422); the reversal first lets
+    // the cancel through (200) or leaves it on a stale version (409). Never a deadlock, never a half-applied state.
+    expect(rs[0]!.status).toBe(200);
+    // The reversal also moves the invoice's version, so a cancel that read the old version after it is VERSION_CONFLICT.
+    expect([200, 409, 422]).toContain(rs[1]!.status);
+    if (rs[1]!.status === 422) expect(rs[1]!.body.error.code).toBe('INVOICE_HAS_ALLOCATIONS');
+    if (rs[1]!.status === 409) expect(rs[1]!.body.error.code).toBe('VERSION_CONFLICT');
+    expect(await deadlocks(h)).toBe(before);
+    await expectLedgerAndNumbering(h, [P.id], 'M6c');
+
+    await expectCreditInvariants(h, [P.id], 'M6c');
   });
 });

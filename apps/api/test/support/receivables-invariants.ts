@@ -127,3 +127,39 @@ export async function expectInvariants(
     expect(new Set(prefixes).size, `${label}: prefix printed twice in ${k}: ${list.join(', ')}`).toBe(prefixes.length);
   }
 }
+
+/**
+ * M5 / BR-MNY-04 / BIL-12 / OQ-62 / OQ-74 (I4 slice 3): per account, the cached advance balance equals the sum of the
+ * remainders of its live lots (a reversed opening lot counts nothing), and no remainder is negative; per invoice, the
+ * amount paid equals the net of its credit applications (reversals are negative rows).
+ */
+export async function expectCreditInvariants(h: Harness, properties: string[], label: string): Promise<void> {
+  const accounts = await sqlOf<{ id: string; advance: string; lots: string; min_remaining: string | null }>(
+    h,
+    `SELECT a.id, a.advance_balance_minor::text AS advance,
+            COALESCE(sum(r.remaining) FILTER (WHERE NOT r.reversed), 0)::text AS lots,
+            min(r.remaining)::text AS min_remaining
+       FROM receivables.billable_account a
+       LEFT JOIN (
+         SELECT l.account_id, l.id, l.property_id,
+                (l.original_minor - COALESCE((SELECT sum(c.amount_minor) FROM receivables.credit_application c
+                                               WHERE c.lot_id = l.id), 0)) AS remaining,
+                EXISTS (SELECT 1 FROM receivables.advance_credit_reversal v WHERE v.lot_id = l.id) AS reversed
+           FROM receivables.advance_credit l) r ON r.account_id = a.id
+      WHERE a.property_id = ANY($1::uuid[]) GROUP BY a.id`,
+    [properties],
+  );
+  for (const a of accounts) {
+    expect(a.advance, `${label}: account ${a.id} advance balance is the sum of its live lot remainders`).toBe(a.lots);
+    expect(Number(a.min_remaining ?? 0), `${label}: account ${a.id} no lot remainder is negative`).toBeGreaterThanOrEqual(0);
+  }
+  const paid = await sqlOf<{ id: string; amount_paid: string; applied: string }>(
+    h,
+    `SELECT i.id, i.amount_paid_minor::text AS amount_paid, COALESCE(sum(c.amount_minor), 0)::text AS applied
+       FROM receivables.invoice i LEFT JOIN receivables.credit_application c ON c.invoice_id = i.id
+      WHERE i.property_id = ANY($1::uuid[]) GROUP BY i.id`,
+    [properties],
+  );
+  for (const i of paid)
+    expect(i.amount_paid, `${label}: invoice ${i.id} amount paid is the net of its credit applications`).toBe(i.applied);
+}
