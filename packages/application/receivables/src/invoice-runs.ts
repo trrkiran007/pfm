@@ -4,6 +4,7 @@ import {
   appError,
   AppErrorCodes,
   auditBy,
+  isContention,
   idempotentWrite,
   notFoundLogged,
   UseCaseAbort,
@@ -125,6 +126,7 @@ export const runView = (r: InvoiceRunRow, dangling?: InvoiceRunDto['dangling']):
   },
   currency: 'INR',
   totalMinor: toMinor(r.totalMinor),
+  postedTotalMinor: toMinor(r.postedTotalMinor),
   failureCode: r.failureCode,
   createdAt: r.createdAt.toISOString(),
   updatedAt: r.updatedAt.toISOString(),
@@ -660,6 +662,7 @@ export class InvoiceRunService {
               skippedCount: counts.skipped,
               exceptionCount: counts.exception,
               totalMinor: plan.items.reduce((sum, i) => sum + (i.state === 'ready' ? i.totalMinor : zero), zero),
+              postedTotalMinor: zero,
               failureCode: null,
               adHocLines: input.kind === 'ad_hoc' ? adHocLinesOf(input.lines) : [],
               createdAt: now,
@@ -1038,6 +1041,9 @@ export class InvoiceRunPoster {
         skipped += outcome.skipped;
       } catch (e) {
         if (!(e instanceof UseCaseAbort)) throw e;
+        // A2 (M2): contention is transient. The batch rolled back, nothing is decided, and the job is rethrown so the queue
+        // redelivers it (CLAUDE.md section 9). Only a deterministic refusal fails the run.
+        if (isContention(e.error)) throw e;
         await this.fail(scope, job.runId, e.error.code);
         return { status: 'failed', invoices, skipped, code: e.error.code };
       }
@@ -1160,14 +1166,14 @@ export class InvoiceRunPoster {
       })),
     );
     const counts = await tx.runItems.countsOf(c.job.runId);
-    const added = decisions.reduce((sum, d) => sum + d.total, zero);
     const next: InvoiceRunRow = {
       ...run,
       readyCount: counts.ready,
       postedCount: counts.posted,
       skippedCount: counts.skipped,
       exceptionCount: counts.exception,
-      totalMinor: run.totalMinor + added,
+      // A1 (M1): the previewed total stays; the posted total is recomputed from the invoices of the run.
+      postedTotalMinor: await tx.runItems.postedTotalOf(c.job.runId),
       version: run.version + 1,
       updatedAt: this.d.clock.now(),
     };
@@ -1198,6 +1204,7 @@ export class InvoiceRunPoster {
         postedCount: counts.posted,
         skippedCount: counts.skipped,
         exceptionCount: counts.exception,
+        postedTotalMinor: await tx.runItems.postedTotalOf(job.runId),
         version: run.version + 1,
         updatedAt: this.d.clock.now(),
       };
@@ -1213,7 +1220,7 @@ export class InvoiceRunPoster {
           postedCount: String(counts.posted),
           skippedCount: String(counts.skipped),
           exceptionCount: String(counts.exception),
-          totalMinor: next.totalMinor.toString(),
+          totalMinor: next.postedTotalMinor.toString(),
           issueDate: run.issueDate ?? '',
         },
       });
@@ -1229,7 +1236,7 @@ export class InvoiceRunPoster {
           state: 'posted',
           postedCount: counts.posted,
           skippedCount: counts.skipped,
-          totalMinor: next.totalMinor.toString(),
+          totalMinor: next.postedTotalMinor.toString(),
         },
       });
     });

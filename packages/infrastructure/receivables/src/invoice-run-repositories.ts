@@ -21,8 +21,8 @@ import { idOfCursor, pageOf } from './invoice-repositories';
 
 const RUN_COLUMNS = `id, tenant_id, property_id, kind, state, period_start::text AS period_start, period_end::text AS period_end,
   cycle, issue_date::text AS issue_date, due_date::text AS due_date, batch_size, snapshot_hash, item_count, ready_count,
-  posted_count, skipped_count, exception_count, total_minor, failure_code, ad_hoc_lines, created_at, updated_at, created_by,
-  version`;
+  posted_count, skipped_count, exception_count, total_minor, posted_total_minor, failure_code, ad_hoc_lines, created_at,
+  updated_at, created_by, version`;
 
 interface RunDbRow {
   id: string;
@@ -43,6 +43,7 @@ interface RunDbRow {
   skipped_count: number;
   exception_count: number;
   total_minor: bigint;
+  posted_total_minor: bigint;
   failure_code: string | null;
   ad_hoc_lines: InvoiceRunRow['adHocLines'];
   created_at: Date;
@@ -70,6 +71,7 @@ const toRun = (r: RunDbRow): InvoiceRunRow => ({
   skippedCount: r.skipped_count,
   exceptionCount: r.exception_count,
   totalMinor: BigInt(r.total_minor),
+  postedTotalMinor: BigInt(r.posted_total_minor),
   failureCode: r.failure_code,
   adHocLines: r.ad_hoc_lines,
   createdAt: r.created_at,
@@ -138,8 +140,9 @@ export class PgInvoiceRunRepository implements InvoiceRunRepository {
     await this.client.query(
       `INSERT INTO receivables.invoice_run (id, tenant_id, property_id, kind, state, period_start, period_end, cycle,
          issue_date, due_date, batch_size, snapshot_hash, item_count, ready_count, posted_count, skipped_count,
-         exception_count, total_minor, failure_code, ad_hoc_lines, created_at, updated_at, created_by, updated_by, version)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb, $21, $21, $22, $22, $23)`,
+         exception_count, total_minor, failure_code, ad_hoc_lines, created_at, updated_at, created_by, updated_by, version,
+         posted_total_minor)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20::jsonb, $21, $21, $22, $22, $23, $24)`,
       [
         row.id,
         this.tenantId,
@@ -164,6 +167,7 @@ export class PgInvoiceRunRepository implements InvoiceRunRepository {
         row.createdAt,
         this.actorId,
         row.version,
+        row.postedTotalMinor.toString(),
       ],
     );
     for (let start = 0; start < items.length; start += ITEM_CHUNK) {
@@ -266,8 +270,8 @@ export class PgInvoiceRunRepository implements InvoiceRunRepository {
       `UPDATE receivables.invoice_run
           SET state = $4, issue_date = $5, due_date = $6, item_count = $7, ready_count = $8, posted_count = $9,
               skipped_count = $10, exception_count = $11, total_minor = $12, failure_code = $13,
-              updated_at = now(), updated_by = $14, version = version + 1
-        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $15`,
+              posted_total_minor = $15, updated_at = now(), updated_by = $14, version = version + 1
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $16`,
       [
         row.id,
         this.tenantId,
@@ -283,6 +287,7 @@ export class PgInvoiceRunRepository implements InvoiceRunRepository {
         row.totalMinor.toString(),
         row.failureCode,
         this.actorId,
+        row.postedTotalMinor.toString(),
         expectedVersion,
       ],
     );
@@ -350,6 +355,16 @@ export class PgInvoiceRunItemRepository implements InvoiceRunItemRepository {
       );
       if (rowCount !== 1) throw new Error('a run item was decided by another transaction (BIL-05)');
     }
+  }
+
+  /** A1: the sum of the invoices a run posted (the invoices that carry its run id), in paise. */
+  async postedTotalOf(runId: string): Promise<bigint> {
+    const { rows } = await this.client.query<{ s: string }>(
+      `SELECT COALESCE(sum(total_minor), 0)::text AS s FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND run_id = $3`,
+      [this.tenantId, this.propertyId, runId],
+    );
+    return BigInt(rows[0]?.s ?? '0');
   }
 
   async countsOf(runId: string): Promise<Record<RunItemStateName, number>> {

@@ -1,4 +1,11 @@
-import { abort, appError, AppErrorCodes, type EventOutbox, type OutboxEvent } from '@propsquare/application-kernel';
+import {
+  abort,
+  appError,
+  AppErrorCodes,
+  CONTENTION_DETAIL,
+  type EventOutbox,
+  type OutboxEvent,
+} from '@propsquare/application-kernel';
 import type {
   ReceivablesScope,
   ReceivablesTx,
@@ -136,11 +143,20 @@ function mapSqlError(e: unknown): never {
   // M1: a check on an invoice line that the application did not refuse first is a stable 400, never a storage failure.
   if (code === '23514' && (constraint ?? '').startsWith('invoice_line'))
     abort(appError(AppErrorCodes.VALIDATION_FAILED, 'An invoice line fails its rule', []));
+  // A2: a serialization failure or a deadlock is contention: the job may retry it (the marker), the API answers 409.
   if (code === '40001' || code === '40P01')
-    abort(appError(AppErrorCodes.CONFLICT, 'A concurrent change collided with this one; reload and retry'));
+    abort(
+      domainError(AppErrorCodes.CONFLICT, 'A concurrent change collided with this one; reload and retry', [
+        CONTENTION_DETAIL,
+      ]),
+    );
   // m8: the row is held by another change (lock_timeout); the caller may retry, so it is a 409, never a 500.
   if (code === '55P03')
-    abort(appError(AppErrorCodes.CONFLICT, 'The record is being changed by someone else; reload and retry'));
+    abort(
+      domainError(AppErrorCodes.CONFLICT, 'The record is being changed by someone else; reload and retry', [
+        CONTENTION_DETAIL,
+      ]),
+    );
   // RWA-01 / CLAUDE.md section 10: the driver's error holds the parameters and the failing row, and the API logs what
   // it catches. Only the SQLSTATE and the constraint go on.
   if ('query' in top || (typeof code === 'string' && SQLSTATE_RE.test(code)))

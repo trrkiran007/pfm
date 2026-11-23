@@ -703,7 +703,10 @@ export interface InvoiceRunRow {
   readonly postedCount: number;
   readonly skippedCount: number;
   readonly exceptionCount: number;
+  /** The previewed total of the ready items; fixed at the preview (A1). */
   readonly totalMinor: bigint;
+  /** A1: the sum of the posted invoices, recomputed from the items in the posting transaction. */
+  readonly postedTotalMinor: bigint;
   readonly failureCode: string | null;
   /** BIL-08: the lines of a bulk ad-hoc run; empty for a recurring run. */
   readonly adHocLines: readonly RunAdHocLine[];
@@ -800,4 +803,6 @@ export interface InvoiceRunItemRepository {
   ): Promise<void>;
   /** The counts of a run's items by state (one query). */
   countsOf(runId: string): Promise<Record<RunItemStateName, number>>;
+  /** A1: the sum of the posted items' totals of a run, in paise (one query). */
+  postedTotalOf(runId: string): Promise<bigint>;
 }

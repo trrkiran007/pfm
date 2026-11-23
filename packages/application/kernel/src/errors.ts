@@ -61,6 +61,17 @@ export const appError = (
   details?: ReadonlyArray<Record<string, unknown>>,
 ): DomainError => domainError(code, message, details);
 
+/**
+ * A2 (M2, CLAUDE.md section 9): the detail of a storage contention abort (a lock wait past lock_timeout, a serialization
+ * failure or a deadlock). The transaction rolled back and nothing is decided: the caller may retry the whole job. It is a
+ * 409 CONFLICT on the API, as before; only the job runner reads this marker.
+ */
+export const CONTENTION_DETAIL = { reason: 'contention' } as const;
+
+/** True for an abort that is storage contention (retryable), never for a deterministic refusal. */
+export const isContention = (error: DomainError): boolean =>
+  (error.details ?? []).some((d) => d.reason === CONTENTION_DETAIL.reason);
+
 /** HTTP status for each code; anything unlisted is a 422 business-rule violation. */
 export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   NOT_FOUND: 404,

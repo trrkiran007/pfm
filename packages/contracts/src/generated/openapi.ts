@@ -5839,7 +5839,10 @@ export interface components {
       counts: components['schemas']['InvoiceRunCounts'];
       /** @enum {string} */
       currency: 'INR';
+      /** @description The previewed total of the ready items; fixed at the preview (A1). */
       totalMinor: number;
+      /** @description The sum of the posted invoices, recomputed from the items (A1). */
+      postedTotalMinor: number;
       failureCode: string | null;
       /** Format: date-time */
       createdAt: string;
@@ -23183,6 +23186,7 @@ export interface operations {
            *           },
            *           "currency": "INR",
            *           "totalMinor": 236000,
+           *           "postedTotalMinor": 0,
            *           "failureCode": null,
            *           "createdAt": "2026-11-23T09:00:00.000Z",
            *           "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -23327,6 +23331,7 @@ export interface operations {
            *       },
            *       "currency": "INR",
            *       "totalMinor": 236000,
+           *       "postedTotalMinor": 0,
            *       "failureCode": null,
            *       "createdAt": "2026-11-23T09:00:00.000Z",
            *       "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -23505,6 +23510,7 @@ export interface operations {
            *       },
            *       "currency": "INR",
            *       "totalMinor": 236000,
+           *       "postedTotalMinor": 0,
            *       "failureCode": null,
            *       "createdAt": "2026-11-23T09:00:00.000Z",
            *       "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -23788,6 +23794,7 @@ export interface operations {
            *       },
            *       "currency": "INR",
            *       "totalMinor": 236000,
+           *       "postedTotalMinor": 0,
            *       "failureCode": null,
            *       "createdAt": "2026-11-23T09:00:00.000Z",
            *       "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -23973,6 +23980,7 @@ export interface operations {
            *       },
            *       "currency": "INR",
            *       "totalMinor": 236000,
+           *       "postedTotalMinor": 0,
            *       "failureCode": null,
            *       "createdAt": "2026-11-23T09:00:00.000Z",
            *       "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -24157,6 +24165,7 @@ export interface operations {
            *       },
            *       "currency": "INR",
            *       "totalMinor": 236000,
+           *       "postedTotalMinor": 0,
            *       "failureCode": null,
            *       "createdAt": "2026-11-23T09:00:00.000Z",
            *       "updatedAt": "2026-11-23T09:00:00.000Z",

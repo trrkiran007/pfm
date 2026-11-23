@@ -8831,7 +8831,14 @@
           "totalMinor": {
             "type": "integer",
             "minimum": 0,
-            "maximum": 9007199254740991
+            "maximum": 9007199254740991,
+            "description": "The previewed total of the ready items; fixed at the preview (A1)."
+          },
+          "postedTotalMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "The sum of the posted invoices, recomputed from the items (A1)."
           },
           "failureCode": {
             "type": [
@@ -8881,6 +8888,7 @@
           "counts",
           "currency",
           "totalMinor",
+          "postedTotalMinor",
           "failureCode",
           "createdAt",
           "updatedAt",
@@ -32962,6 +32970,7 @@
                   },
                   "currency": "INR",
                   "totalMinor": 236000,
+                  "postedTotalMinor": 0,
                   "failureCode": null,
                   "createdAt": "2026-11-23T09:00:00.000Z",
                   "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -33225,6 +33234,7 @@
                       },
                       "currency": "INR",
                       "totalMinor": 236000,
+                      "postedTotalMinor": 0,
                       "failureCode": null,
                       "createdAt": "2026-11-23T09:00:00.000Z",
                       "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -33411,6 +33421,7 @@
                   },
                   "currency": "INR",
                   "totalMinor": 236000,
+                  "postedTotalMinor": 0,
                   "failureCode": null,
                   "createdAt": "2026-11-23T09:00:00.000Z",
                   "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -33828,6 +33839,7 @@
                   },
                   "currency": "INR",
                   "totalMinor": 236000,
+                  "postedTotalMinor": 0,
                   "failureCode": null,
                   "createdAt": "2026-11-23T09:00:00.000Z",
                   "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -34058,6 +34070,7 @@
                   },
                   "currency": "INR",
                   "totalMinor": 236000,
+                  "postedTotalMinor": 0,
                   "failureCode": null,
                   "createdAt": "2026-11-23T09:00:00.000Z",
                   "updatedAt": "2026-11-23T09:00:00.000Z",
@@ -34277,6 +34290,7 @@
                   },
                   "currency": "INR",
                   "totalMinor": 236000,
+                  "postedTotalMinor": 0,
                   "failureCode": null,
                   "createdAt": "2026-11-23T09:00:00.000Z",
                   "updatedAt": "2026-11-23T09:00:00.000Z",

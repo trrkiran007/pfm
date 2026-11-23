@@ -27,7 +27,10 @@ CREATE TABLE receivables.invoice_run (
   posted_count    integer     NOT NULL DEFAULT 0 CHECK (posted_count >= 0),
   skipped_count   integer     NOT NULL DEFAULT 0 CHECK (skipped_count >= 0),
   exception_count integer     NOT NULL DEFAULT 0 CHECK (exception_count >= 0),
+  -- A1 (M1): total_minor is the previewed total of the ready items and never changes after the preview. posted_total_minor
+  -- is the sum of the posted invoices, recomputed from the items in the same transaction as each batch and as the finish.
   total_minor     bigint      NOT NULL DEFAULT 0 CHECK (total_minor >= 0 AND total_minor <= 9007199254740991),
+  posted_total_minor bigint   NOT NULL DEFAULT 0 CHECK (posted_total_minor >= 0 AND posted_total_minor <= 9007199254740991),
   failure_code    text,
   -- BIL-08: the lines of a bulk ad-hoc run (charge head, amount, description). Empty for a recurring run. The poster
   -- recomputes the snapshot from them on the posting day (OQ-66), so they are fixed with the run.
@@ -64,6 +67,7 @@ BEGIN
      OR NEW.cycle IS DISTINCT FROM OLD.cycle
      OR NEW.snapshot_hash IS DISTINCT FROM OLD.snapshot_hash
      OR NEW.batch_size IS DISTINCT FROM OLD.batch_size
+     OR NEW.total_minor IS DISTINCT FROM OLD.total_minor
      OR NEW.ad_hoc_lines IS DISTINCT FROM OLD.ad_hoc_lines
      OR (OLD.issue_date IS NOT NULL AND NEW.issue_date IS DISTINCT FROM OLD.issue_date)
      OR (OLD.due_date IS NOT NULL AND NEW.due_date IS DISTINCT FROM OLD.due_date) THEN

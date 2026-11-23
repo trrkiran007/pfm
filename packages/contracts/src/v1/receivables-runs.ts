@@ -165,7 +165,12 @@ export const InvoiceRunView = z
       .openapi({ description: 'SHA-256 of the planning content (no names, no line ids).' }),
     counts: CountsSchema,
     currency: z.literal('INR'),
-    totalMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
+    totalMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).openapi({
+      description: 'The previewed total of the ready items; fixed at the preview (A1).',
+    }),
+    postedTotalMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).openapi({
+      description: 'The sum of the posted invoices, recomputed from the items (A1).',
+    }),
     failureCode: z.string().nullable(),
     createdAt: z.string().datetime(),
     updatedAt: z.string().datetime(),

@@ -235,7 +235,10 @@ export interface InvoiceRunDto {
   readonly snapshotHash: string;
   readonly counts: InvoiceRunCountsDto;
   readonly currency: 'INR';
+  /** The previewed total of the ready items (A1). */
   readonly totalMinor: number;
+  /** The sum of the posted invoices, recomputed from the items (A1). */
+  readonly postedTotalMinor: number;
   readonly failureCode: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
