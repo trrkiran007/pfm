@@ -117,7 +117,55 @@ Replacing an entity (OQ-86)
 - A change names `replacesEntityId` and that entity's version. A create without them is 409 once an
   entity exists. The posting gate and the OQ-67 timing are unchanged.
 
+## Addendum B: lock order with prefix locks, lazy series creation and year opening (2026-11-23)
+
+Records what Slice 1 built and the reviews checked. It narrows Addendum A; it changes no owner ruling.
+
+Lock order (extends OQ-67)
+
+- Inside one transaction: the idempotency claim, then the `property_billing` gate (`FOR SHARE` for
+  posting and cancellation, `FOR UPDATE` for setup writes), then the entity rows being changed, then
+  one transaction-scoped advisory lock per tax registration touched, taken in ascending key order
+  (`receivables.prefix:<tenant>:<registration>`; entities without a registration share one key per
+  tenant), then `number_series` rows last.
+- Posting keeps the order of the decision: gate, accounts ascending, invoices ascending, series last.
+  It takes a registration lock only when it must create a series.
+- Every receivables transaction runs with `lock_timeout` 2 s; a lock wait that times out (55P03) is a retryable 409
+  `CONFLICT`, never a 500.
+
+Prefix uniqueness across properties (OQ-83)
+
+- Checking that a prefix is free reads the tenant's live series of the same registration across all
+  properties. The read widens `app.property_id` for that statement only, restores it on success and
+  on error, and never crosses the tenant.
+- A prefix also counts as taken for a year when an entity that is live in that year will carry it
+  forward (its latest series). To other properties, a scheduled end that can still be cancelled
+  counts as open-ended.
+
+Lazy series creation (OQ-84)
+
+- The first posting in a year with no series creates it only for the current property-local
+  financial year, with the prefix of the entity's latest series, starting at 1, using
+  `INSERT ... ON CONFLICT ON CONSTRAINT number_series_one_per_year DO NOTHING` and then the row lock.
+  Never a bare `DO NOTHING`.
+
+Opening a year (OQ-84)
+
+- `POST /properties/{propertyId}/number-series` opens only the current or the next property-local
+  financial year, only when that year has no series and the entity is live in it. An existing year
+  is 409.
+
+Changing the start month (OQ-68)
+
+- Every unused series of each entity moves by the same offset, nearest-collision last, under row
+  locks and audited. A clash is 409 and rolls back the whole settings change.
+
+Archived properties (ORG-07)
+
+- Receivables writes on an archived property are 422 `PROPERTY_ARCHIVED`; reads continue. Invoice runs exclude
+  archived properties (Slice 5).
+
 ## Related requirements
 
 BR-MNY-03, BR-MNY-04, BR-MNY-05, BR-BIL-01, BR-BIL-03, BR-BIL-05, BR-BIL-08, BR-RWA-01, BR-RWA-02,
-BIL-10, BIL-11, BIL-12, ADM-04, RWA-01, NFR-02, NFR-10; ADR-0002, 0007, 0008, 0011, 0014.
+BIL-10, BIL-11, BIL-12, ADM-04, RWA-01, ORG-07, NFR-02, NFR-10; ADR-0002, 0007, 0008, 0011, 0014.
