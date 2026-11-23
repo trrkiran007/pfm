@@ -48,7 +48,12 @@ const account = {
 };
 
 export const codes = {
-  listInvoices: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  listInvoices: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    429: ['RATE_LIMITED'],
+  },
   createInvoice: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],

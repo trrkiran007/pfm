@@ -27292,8 +27292,8 @@
         "tags": [
           "invoicing"
         ],
-        "summary": "List the invoices of a property, filtered by account and state (staff, cursor pages)",
-        "description": "Requirements: BIL-07, BR-ACC-01, API-08",
+        "summary": "List the invoices of a property: filters by account, state, source, issue and due dates and overdue; a sort; include=lines (staff, cursor pages)",
+        "description": "Requirements: BIL-07, BR-ACC-01, API-08, BR-BIL-06, ADR-0008",
         "security": [
           {
             "bearerAuth": []
@@ -27387,6 +27387,89 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            },
+            "required": false,
+            "name": "isOverdue",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "ad_hoc"
+              ]
+            },
+            "required": false,
+            "name": "source",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "example": "2026-11-23"
+            },
+            "required": false,
+            "name": "issuedFrom",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "example": "2026-11-23"
+            },
+            "required": false,
+            "name": "issuedTo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "example": "2026-11-23"
+            },
+            "required": false,
+            "name": "dueFrom",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "example": "2026-11-23"
+            },
+            "required": false,
+            "name": "dueTo",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "id",
+                "-id",
+                "issueDate",
+                "-issueDate",
+                "dueDate",
+                "-dueDate"
+              ]
+            },
+            "required": false,
+            "name": "sort",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Client semver (API-05)."
             },
             "required": false,
@@ -27396,7 +27479,7 @@
         ],
         "responses": {
           "200": {
-            "description": "List the invoices of a property, filtered by account and state (staff, cursor pages)",
+            "description": "List the invoices of a property: filters by account, state, source, issue and due dates and overdue; a sort; include=lines (staff, cursor pages)",
             "content": {
               "application/json": {
                 "schema": {
@@ -27514,6 +27597,24 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }

@@ -2481,8 +2481,8 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * List the invoices of a property, filtered by account and state (staff, cursor pages)
-     * @description Requirements: BIL-07, BR-ACC-01, API-08
+     * List the invoices of a property: filters by account, state, source, issue and due dates and overdue; a sort; include=lines (staff, cursor pages)
+     * @description Requirements: BIL-07, BR-ACC-01, API-08, BR-BIL-06, ADR-0008
      */
     get: operations['listInvoices'];
     put?: never;
@@ -19062,6 +19062,13 @@ export interface operations {
         accountId?: string;
         status?: 'draft' | 'posted' | 'partially_paid' | 'paid' | 'cancelled';
         number?: string;
+        isOverdue?: 'true' | 'false';
+        source?: 'ad_hoc';
+        issuedFrom?: string;
+        issuedTo?: string;
+        dueFrom?: string;
+        dueTo?: string;
+        sort?: 'id' | '-id' | 'issueDate' | '-issueDate' | 'dueDate' | '-dueDate';
       };
       header?: {
         'x-client-version'?: string;
@@ -19073,7 +19080,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description List the invoices of a property, filtered by account and state (staff, cursor pages) */
+      /** @description List the invoices of a property: filters by account, state, source, issue and due dates and overdue; a sort; include=lines (staff, cursor pages) */
       200: {
         headers: {
           [name: string]: unknown;
@@ -19195,6 +19202,25 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

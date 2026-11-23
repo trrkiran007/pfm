@@ -1932,12 +1932,13 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'listInvoices',
     codes: ID.codes.listInvoices,
     examples: ID.examples.listInvoices,
-    summary: 'List the invoices of a property, filtered by account and state (staff, cursor pages)',
-    requirements: ['BIL-07', 'BR-ACC-01', 'API-08'],
+    summary:
+      'List the invoices of a property: filters by account, state, source, issue and due dates and overdue; a sort; include=lines (staff, cursor pages)',
+    requirements: ['BIL-07', 'BR-ACC-01', 'API-08', 'BR-BIL-06', 'ADR-0008'],
     params: RC.ReceivablesParams,
     query: RI.InvoiceListQuery,
     response: RI.InvoiceList,
-    errors: [403, 404],
+    errors: [400, 403, 404, 429],
   }),
   INV({
     method: 'post',

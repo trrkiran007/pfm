@@ -233,6 +233,30 @@ const toLine = (r: LineDbRow): InvoiceLineRow => ({
   sgstMinor: r.sgst_minor,
 });
 
+const DATE_KEY = /^\d{4}-\d{2}-\d{2}$/;
+
+/** N2: the keyset of a page. A date sort carries (date, id) in its cursor; `id` carries the id alone. Invalid: first page. */
+function keyOfCursor(cursor: string | undefined, column: string): { value: string | null; id: string | null } {
+  const none = { value: null, id: null };
+  if (!cursor) return none;
+  if (column === 'id') return { value: null, id: idOfCursor(cursor) };
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
+    if (!Array.isArray(parsed) || typeof parsed[0] !== 'string' || !DATE_KEY.test(parsed[0])) return none;
+    const id = checkedCursor([parsed[1]], ['uuid'])?.[0] ?? null;
+    return id ? { value: parsed[0], id } : none;
+  } catch {
+    return none;
+  }
+}
+
+/** N2: the cursor of the last row shown, under the same sort. */
+function encodeKey(row: InvoiceDbRow, column: string): string {
+  if (column === 'id') return cursorOf(row.id);
+  const date = column === 'issue_date' ? row.issue_date : row.due_date;
+  return Buffer.from(JSON.stringify([date, row.id])).toString('base64url');
+}
+
 /** BIL-07 / BIL-09 / BIL-10: invoices and their lines. The database refuses changes to a posted invoice's substance. */
 export class PgInvoiceRepository implements InvoiceRepository {
   constructor(
@@ -356,27 +380,60 @@ export class PgInvoiceRepository implements InvoiceRepository {
     return out;
   }
 
+  /**
+   * API-08 / N2: one keyset page of the property's invoices. The order is (date, id) for a date sort and id for `id`; the
+   * cursor carries the last row's key. An invalid cursor answers the first page. The column and direction come from the
+   * whitelisted sort only; every caller value is a bound parameter.
+   */
   async page(request: PageRequest, filter: InvoiceFilter): Promise<Page<InvoiceRow>> {
-    const after = idOfCursor(request.cursor);
+    const sort = filter.sort ?? 'id';
+    const desc = sort.startsWith('-');
+    const field = desc ? sort.slice(1) : sort;
+    const column = field === 'issueDate' ? 'issue_date' : field === 'dueDate' ? 'due_date' : 'id';
+    const key = keyOfCursor(request.cursor, column);
+    const op = desc ? '<' : '>';
+    const dir = desc ? 'DESC' : 'ASC';
+    const lhs = column === 'id' ? 'id' : `(${column}, id)`;
+    const rhs = column === 'id' ? '$6::uuid' : '($5::date, $6::uuid)';
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
         WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL
           AND ($3::uuid IS NULL OR account_id = $3::uuid)
           AND ($4::text IS NULL OR status = $4::text)
-          AND ($5::uuid IS NULL OR id > $5::uuid)
-          AND ($6::text IS NULL OR number = $6::text)
-        ORDER BY id LIMIT $7`,
+          AND ($5::date IS NULL OR $6::uuid IS NULL OR ${lhs} ${op} ${rhs})
+          AND ($7::text IS NULL OR number = $7::text)
+          AND ($9::boolean IS NULL OR ((status IN ('posted', 'partially_paid') AND due_date < $10::date)) = $9::boolean)
+          AND ($11::text IS NULL OR source = $11::text)
+          AND ($12::date IS NULL OR issue_date >= $12::date)
+          AND ($13::date IS NULL OR issue_date <= $13::date)
+          AND ($14::date IS NULL OR due_date >= $14::date)
+          AND ($15::date IS NULL OR due_date <= $15::date)
+        ORDER BY ${column} ${dir}, id ${dir}
+        LIMIT $8`,
       [
         this.tenantId,
         this.propertyId,
         filter.accountId ?? null,
         filter.status ?? null,
-        after,
+        key.value,
+        key.id,
         filter.number ?? null,
         request.limit + 1,
+        filter.isOverdue ?? null,
+        filter.today ?? null,
+        filter.source ?? null,
+        filter.issuedFrom ?? null,
+        filter.issuedTo ?? null,
+        filter.dueFrom ?? null,
+        filter.dueTo ?? null,
       ],
     );
-    return pageOf(rows, request.limit, toInvoice);
+    const shown = rows.slice(0, request.limit);
+    const last = shown[shown.length - 1];
+    return {
+      items: shown.map(toInvoice),
+      nextCursor: rows.length > request.limit && last ? encodeKey(last, column) : null,
+    };
   }
 
   async update(row: InvoiceRow, expectedVersion: number): Promise<boolean> {

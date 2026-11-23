@@ -51,8 +51,20 @@ export class InvoicesController {
         actor,
         id,
         { limit: q.limit, cursor: q.cursor },
-        { accountId: q.accountId, status: q.status, number: q.number },
+        {
+          accountId: q.accountId,
+          status: q.status,
+          number: q.number,
+          isOverdue: q.isOverdue,
+          source: q.source,
+          issuedFrom: q.issuedFrom,
+          issuedTo: q.issuedTo,
+          dueFrom: q.dueFrom,
+          dueTo: q.dueTo,
+          sort: q.sort,
+        },
         meta,
+        parseList(q.include).has('lines'),
       ),
     );
     const fields = parseList(q.fields);

@@ -280,6 +280,7 @@ export class InvoiceService {
     request: PageRequest,
     filter: InvoiceFilter,
     meta: RequestMeta,
+    includeLines = false,
   ): R<Page<InvoiceDto>> {
     const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'invoice' });
     if (!e.ok) return e;
@@ -294,9 +295,10 @@ export class InvoiceService {
     }
     return this.d.uow.run(invoiceScope(e.value, propertyId, actor.userId), async (tx) => {
       const today = localDateInZone(this.d.clock.now(), e.value.timezone);
-      const page = await tx.invoices.page(request, filter);
+      const page = await tx.invoices.page(request, { ...filter, today });
+      const lines = includeLines ? await tx.invoices.linesOf(page.items.map((row) => row.id)) : null;
       const items: InvoiceDto[] = [];
-      for (const row of page.items) items.push(await this.viewOf(tx, row, today));
+      for (const row of page.items) items.push(await this.viewOf(tx, row, today, lines?.get(row.id)));
       return ok({ items, nextCursor: page.nextCursor });
     });
   }

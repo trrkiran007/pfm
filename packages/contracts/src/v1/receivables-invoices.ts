@@ -10,9 +10,15 @@ import { ReceivablesParams } from './receivables';
  * reads and never stored or returned in clear by a replay (OQ-78).
  */
 
+/** A calendar date, YYYY-MM-DD: an impossible day such as 2026-13-40 is a validation failure, never a database error. */
 const LocalDateSchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date YYYY-MM-DD')
+  .refine((v) => {
+    const [y, m, d] = v.split('-').map(Number) as [number, number, number];
+    const t = new Date(Date.UTC(y, m - 1, d));
+    return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+  }, 'must be a real calendar date')
   .openapi({ format: 'date', example: '2026-11-23' });
 
 export const InvoiceItemParams = ReceivablesParams.extend({ invoiceId: UuidV7Schema });
@@ -132,6 +138,18 @@ export const InvoiceListQuery = z.object({
     .string()
     .regex(/^[A-Z0-9-]{1,4}\/[0-9]{4}\/[0-9]{6}$/, 'must be a document number such as INV/2627/000001')
     .optional(),
+  /** BR-BIL-06: `true` lists the overdue ones (posted or partly paid past the due date), `false` the rest. */
+  isOverdue: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+  source: z.enum(['ad_hoc']).optional(),
+  issuedFrom: LocalDateSchema.optional(),
+  issuedTo: LocalDateSchema.optional(),
+  dueFrom: LocalDateSchema.optional(),
+  dueTo: LocalDateSchema.optional(),
+  /** API-08: the order of the page; the keyset is (date, id) for the dates and id for `id`. */
+  sort: z.enum(['id', '-id', 'issueDate', '-issueDate', 'dueDate', '-dueDate']).optional(),
 });
 
 /** BIL-03 / BR-MNY-04: a billable account; dues and advance are kept apart (OQ-71). */

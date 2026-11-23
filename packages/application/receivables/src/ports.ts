@@ -330,11 +330,23 @@ export interface InvoiceLineRow {
   readonly sgstMinor: bigint;
 }
 
+/** API-08 / N2: the orders the staff list accepts; `-` is descending. Keyset paging on (value, id). */
+export type InvoiceSort = 'id' | '-id' | 'issueDate' | '-issueDate' | 'dueDate' | '-dueDate';
+
 export interface InvoiceFilter {
   readonly accountId?: string;
   readonly status?: InvoiceState;
   /** N1 / ADR-0008: an exact display number, matched inside the property only. */
   readonly number?: string;
+  /** BR-BIL-06: the overdue test, computed on the property's day `today` (never stored). */
+  readonly isOverdue?: boolean;
+  readonly today?: string;
+  readonly source?: 'ad_hoc';
+  readonly issuedFrom?: string;
+  readonly issuedTo?: string;
+  readonly dueFrom?: string;
+  readonly dueTo?: string;
+  readonly sort?: InvoiceSort;
 }
 
 /** N1: counts the number lookups per user in a window; the composition root supplies the shared limiter (as residency). */
