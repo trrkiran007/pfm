@@ -80,8 +80,9 @@ CREATE TRIGGER invoice_run_no_truncate BEFORE TRUNCATE ON receivables.invoice_ru
   FOR EACH STATEMENT EXECUTE FUNCTION receivables.invoice_run_no_truncate();
 
 -- ---------- Invoice run item (BIL-05) ----------
--- One item per account subject: a unit or a member. The stored snapshot is non-personal JSON (the lines, the head values,
--- the totals and the plan version); no name is stored here. A ready item is decided once (posted or skipped); its content
+-- One item per account subject: a unit or a member. The account is set once, when the batch posts (the account row is
+-- created then, BR-ACC-02 aside, under the posting lock order). The stored snapshot is non-personal JSON (the lines, the
+-- head values, the totals and the plan version); no name is stored here. A ready item is decided once (posted or skipped); its content
 -- never changes. An exception is terminal and never posts.
 CREATE TABLE receivables.invoice_run_item (
   id                uuid        PRIMARY KEY,
@@ -131,7 +132,7 @@ BEGIN
      OR NEW.position IS DISTINCT FROM OLD.position
      OR NEW.subject_kind IS DISTINCT FROM OLD.subject_kind
      OR NEW.subject_id IS DISTINCT FROM OLD.subject_id
-     OR NEW.account_id IS DISTINCT FROM OLD.account_id
+     OR (OLD.account_id IS NOT NULL AND NEW.account_id IS DISTINCT FROM OLD.account_id)
      OR NEW.fee_plan_id IS DISTINCT FROM OLD.fee_plan_id
      OR NEW.fee_plan_version IS DISTINCT FROM OLD.fee_plan_version
      OR NEW.snapshot IS DISTINCT FROM OLD.snapshot

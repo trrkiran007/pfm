@@ -257,6 +257,22 @@ describe('BIL-05 invoice run schema (migration 0034)', () => {
     await expect(insertRecurringInvoice(b, runOfA)).rejects.toMatchObject({ code: '23503' });
   });
 
+  it('BR-BIL-01: an item gets its billable account once, when its batch posts; a set account cannot change', async () => {
+    const p = await seedProperty();
+    const run = await insertRun(p, { state: 'posting', issueDate: '2026-11-01', dueDate: '2026-11-16' });
+    const item = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.invoice_run_item (id, tenant_id, property_id, run_id, position, subject_kind, subject_id,
+         state, snapshot, item_hash, total_minor)
+       VALUES ($1,$2,$3,$4,1,'unit',$5,'ready','{}'::jsonb,$6,0)`,
+      [item, p.tenant, p.property, run, ids.next(), HASH],
+    );
+    await db.superPool.query(`UPDATE receivables.invoice_run_item SET account_id = $2 WHERE id = $1`, [item, p.account]);
+    await expect(
+      db.superPool.query(`UPDATE receivables.invoice_run_item SET account_id = $2 WHERE id = $1`, [item, ids.next()]),
+    ).rejects.toThrow(/fixed/);
+  });
+
   it('BR-BIL-01: an item of a decided run is fixed: its total and its hash cannot change', async () => {
     const p = await seedProperty();
     const run = await insertRun(p, { state: 'posting', issueDate: '2026-11-01', dueDate: '2026-11-16' });
