@@ -550,7 +550,14 @@ export class InvoiceRunService {
         settings: f.settings,
         period: f.period,
         items,
-        hash: snapshotHashOf(items, f.settings, this.d.digest),
+        // The fingerprint covers the billable content, not the invoiced state: an account invoiced for an overlapping period
+        // after the preview is skipped at posting, under the lock (BR-BIL-01, OQ-72), so it does not make the preview stale.
+        // Interpretation recorded in the fix report (C7 wording on PREVIEW_STALE); the preview's own skips are unchanged.
+        hash: snapshotHashOf(
+          input.kind === 'recurring' ? planRecurring(facts.units, { ...f, invoiced: new Set<string>() }) : items,
+          f.settings,
+          this.d.digest,
+        ),
         dangling,
       };
     });
