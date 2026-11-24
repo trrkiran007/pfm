@@ -179,7 +179,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
   async billingPropertyIds(tenantId: string): Promise<string[]> {
     return withTenantTransaction(this.d.pool, { tenantId }, async ({ client }) => {
       const { rows } = await client.query<{ property_id: string }>(
-        `SELECT property_id FROM receivables.property_billing WHERE deleted_at IS NULL ORDER BY property_id`,
+        `SELECT property_id FROM receivables.property_billing WHERE tenant_id = $1 AND deleted_at IS NULL ORDER BY property_id`,
+        [tenantId],
       );
       return rows.map((r) => r.property_id);
     });
@@ -193,8 +194,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
     return withTenantTransaction(this.d.pool, { tenantId }, async ({ client }) => {
       const { rows } = await client.query<{ id: string; property_id: string; version: number }>(
         `SELECT id, property_id, version FROM receivables.invoice_run
-          WHERE state = 'posting' AND updated_at < $1 ORDER BY updated_at, id LIMIT 200`,
-        [updatedBefore],
+          WHERE tenant_id = $2 AND state = 'posting' AND updated_at < $1 ORDER BY updated_at, id LIMIT 200`,
+        [updatedBefore, tenantId],
       );
       return rows.map((r) => ({ id: r.id, propertyId: r.property_id, version: r.version }));
     });

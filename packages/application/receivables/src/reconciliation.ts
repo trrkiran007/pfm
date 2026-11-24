@@ -117,7 +117,11 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
   const accounts = await reader.accounts();
   const ledger = await reader.ledgerRows();
   const byAccount = new Map<string, typeof ledger>();
-  for (const row of ledger) byAccount.set(row.accountId, [...(byAccount.get(row.accountId) ?? []), row]);
+  for (const row of ledger) {
+    const rows = byAccount.get(row.accountId);
+    if (rows) rows.push(row);
+    else byAccount.set(row.accountId, [row]);
+  }
   for (const account of accounts) {
     const rows = byAccount.get(account.id) ?? [];
     const recomputed = recomputeLedger(
