@@ -108,13 +108,13 @@ const post = (p: string, run: { id: string; version: number }) =>
   });
 const readRun = async (p: string, id: string) => (await h.get(`${runsPath(p)}/${id}`, a.admin.accessToken)).body;
 
-interface JobRow {
+type JobRow = {
   id: string;
   tenant_id: string;
   property_id: string;
   aggregate_id: string;
   payload: { requestedBy: string };
-}
+};
 async function jobOf(runId: string): Promise<JobRow> {
   const rows = await sql<JobRow>(
     h,
