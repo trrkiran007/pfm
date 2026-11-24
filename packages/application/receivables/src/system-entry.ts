@@ -178,19 +178,27 @@ export class InvoiceRunScheduler {
     const today = localDateInZone(this.d.clock.now(), property.timezone);
     const record = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) => tx.settings.get());
     if (!record) return { propertyId, outcome: 'not_due', runId: null, code: null };
-    // BIL-06: due on the invoice day only (the catch-up of OQ-89 is blocked, see the fix report).
-    const period = billingPeriodContaining(today, record.settings);
-    if (period.issueDate !== today) return { propertyId, outcome: 'not_due', runId: null, code: null };
     const auto = record.settings.runMode === 'auto_post';
+    // O1 (OQ-89): due from the invoice day to the end of the period, until a run of the period exists (a discarded run does not
+    // count). The period containing today has started on its invoice day or before, so a missed day is caught up here.
+    const period = billingPeriodContaining(today, record.settings);
+    if (today < period.issueDate) return { propertyId, outcome: 'not_due', runId: null, code: null };
     const existing = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) =>
       tx.runs.nonDiscardedRecurringFor(period.start),
     );
     if (existing) return this.onExisting(tenantId, propertyId, existing, auto, requestId);
+    // m2: the key of this plan carries the discards of the period, so a discarded run's stored answer is never replayed.
+    const discards = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) =>
+      tx.runs.discardedRecurringCountFor(period.start),
+    );
     const previewed = await this.runs.preview(
       systemActorOf(tenantId, propertyId),
       propertyId,
       { kind: 'recurring', period: period.start },
-      { key: `system-preview:${propertyId}:${period.start}`, requestHash: `system-preview:${period.start}` },
+      {
+        key: `system-preview:${propertyId}:${period.start}:${discards}`,
+        requestHash: `system-preview:${period.start}:${discards}`,
+      },
       metaOf(requestId),
       { awaitingApproval: !auto },
     );
