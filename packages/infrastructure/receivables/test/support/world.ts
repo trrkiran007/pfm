@@ -146,7 +146,8 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
     ids,
     clock,
     properties: {
-      find: async (t, p) => (t === tenant && properties.has(p) ? { timezone: 'Asia/Kolkata', archived: false } : null),
+      find: async (t, p) =>
+        t === tenant && properties.has(p) ? { timezone: 'Asia/Kolkata', archived: false, name: 'Green Meadows' } : null,
     },
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(RECEIVABLES_KEY),

@@ -101,6 +101,7 @@ async function main(): Promise<void> {
       clock: new SystemClock(),
     },
     (line) => logger.info(line),
+    env.WEB_BASE_URL,
   );
   const dispatcher = buildDispatcher({
     pool: appPool,

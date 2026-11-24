@@ -119,7 +119,7 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     properties: {
       find: async (t, p) => {
         const brief = (await receivablesTenancy.getProperties(t, [p]))[0];
-        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived' } : null;
+        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived', name: brief.name } : null;
       },
     },
     parties: {

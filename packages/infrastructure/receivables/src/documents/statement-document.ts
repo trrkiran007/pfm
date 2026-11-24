@@ -19,6 +19,10 @@ export interface StatementDocumentView {
   readonly exportId: string;
   readonly from: string;
   readonly to: string;
+  /** m13 (fix 3, BIL-13): the issuer (collecting entity legal name), the property name and the account label, as text. */
+  readonly issuerName: string | null;
+  readonly propertyName: string | null;
+  readonly accountLabel: string;
   readonly opening: { readonly balanceMinor: number; readonly advanceMinor: number };
   readonly lines: readonly StatementDocumentLine[];
   readonly closing: { readonly balanceMinor: number; readonly advanceMinor: number };
@@ -60,6 +64,8 @@ export function renderStatementHtml(v: StatementDocumentView): string {
 <body>
 <header>
   <h1>Account statement</h1>
+  <p>Issued by ${v.issuerName === null ? '&mdash;' : e(v.issuerName)}</p>
+  <p>Property ${v.propertyName === null ? '&mdash;' : e(v.propertyName)} &middot; ${e(v.accountLabel)}</p>
   <p>Period ${e(v.from)} to ${e(v.to)}</p>
   <p>Opening balance ${money(v.opening.balanceMinor)} &middot; Opening advance ${money(v.opening.advanceMinor)}</p>
 </header>

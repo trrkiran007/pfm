@@ -23,7 +23,11 @@ import type { Clock, DomainError, IdGenerator, LocalDate, Result } from '@propsq
 /** Property facts from the tenancy published query (ADR-0005): existence and the timezone of document dates. */
 export interface PropertyDirectory {
   /** D1 / ORG-07: an archived property is read-only for receivables writes (reads still answer). */
-  find(tenantId: string, propertyId: string): Promise<{ readonly timezone: string; readonly archived: boolean } | null>;
+  /** m13 (fix 3): the property's name is the display identification on a statement (BIL-13); it is never a key. */
+  find(
+    tenantId: string,
+    propertyId: string,
+  ): Promise<{ readonly timezone: string; readonly archived: boolean; readonly name: string } | null>;
 }
 
 /** ORG-04 module state from tenancy. Checked after authorisation so denied attempts stay audited 404s. */

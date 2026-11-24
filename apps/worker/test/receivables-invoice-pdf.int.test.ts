@@ -11,10 +11,18 @@ import { FixedClock, type Actor } from '@propsquare/shared-kernel';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ChromiumInvoicePdfRenderer } from '../src/composition/invoice-pdf';
+import { ChromiumPdfRenderer } from '../src/composition/pdf-renderer';
 import { InvoicePdfHandler } from '../src/receivables/invoice-pdf.handler';
 import { startObjectStore, type WorkerObjectStore } from './support/object-store';
 import { startWorkerDb, type WorkerDb } from './support/db';
-import { fakeParties, flat, receivablesDepsFor, seedBilling, type FakeProperty } from './support/receivables';
+import {
+  fakeParties,
+  flat,
+  receivablesDepsFor,
+  seedBilling,
+  TEST_WEB_BASE_URL,
+  type FakeProperty,
+} from './support/receivables';
 
 /**
  * I4 slice 7 (BIL-07, BR-BIL-03, NFR-08): the invoice PDF consumer of invoice.posted.v1 renders the stored invoice only, to
@@ -128,7 +136,7 @@ function consumerOf(
 describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, UUID key, inbox-deduped)', () => {
   it('BIL-07: a posted invoice renders once to its UUID key, sets the key on the invoice, and the PDF shows the snapshot', async () => {
     const p = await postedInvoice();
-    const renderer = new ChromiumInvoicePdfRenderer();
+    const renderer = new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL);
     const renders = { count: 0 };
     const logs: Record<string, unknown>[] = [];
     const handler = consumerOf(renders, renderer, p, logs);
@@ -158,7 +166,7 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
 
   it('BIL-07: a duplicate delivery of the same event renders once and records one inbox row', async () => {
     const p = await postedInvoice();
-    const renderer = new ChromiumInvoicePdfRenderer();
+    const renderer = new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL);
     const renders = { count: 0 };
     const logs: Record<string, unknown>[] = [];
     const handler = consumerOf(renders, renderer, p, logs);
@@ -176,7 +184,7 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
 
   it('BIL-07: a re-render of the same stored snapshot gives the same key and the same PDF text', async () => {
     const p = await postedInvoice();
-    const renderer = new ChromiumInvoicePdfRenderer();
+    const renderer = new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL);
     const renders = { count: 0 };
     const logs: Record<string, unknown>[] = [];
     const handler = consumerOf(renders, renderer, p, logs);
@@ -205,7 +213,7 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
 
   it('BR-BIL-03: a later unit rename changes neither the invoice nor its PDF text', async () => {
     const p = await postedInvoice();
-    const renderer = new ChromiumInvoicePdfRenderer();
+    const renderer = new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL);
     const renders = { count: 0 };
     const handler = consumerOf(renders, renderer, p, []);
     await handler.handle(p.envelope);
@@ -241,7 +249,7 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
 
   it('@isolation BIL-07 / NFR-08: an event naming another tenant or another property renders, stores and marks nothing', async () => {
     const p = await postedInvoice();
-    const renderer = new ChromiumInvoicePdfRenderer();
+    const renderer = new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL);
     const renders = { count: 0 };
     const logs: Record<string, unknown>[] = [];
     const handler = consumerOf(renders, renderer, p, logs);
@@ -310,7 +318,7 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
     ).rows[0]!;
     expect(run.source).toBe('recurring');
     expect(run.unit_label).toBe('A-101');
-    const renderer = new ChromiumInvoicePdfRenderer();
+    const renderer = new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL);
     const handler = consumerOf({ count: 0 }, renderer, { deps, clock }, []);
     const event = (
       await db.superPool.query(

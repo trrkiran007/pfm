@@ -18,7 +18,7 @@ import type {
 import { ChromiumPdfRenderer, type PdfRenderer } from './pdf-renderer';
 
 /** The stored snapshot as the template reads it: the same facts, nothing read from the live catalogue (BR-BIL-03). */
-export function invoiceDocumentView(s: InvoiceDocumentSnapshot): InvoiceDocumentView {
+export function invoiceDocumentView(s: InvoiceDocumentSnapshot, webBaseUrl: string): InvoiceDocumentView {
   return {
     invoiceId: s.invoiceId,
     number: s.number,
@@ -36,7 +36,8 @@ export function invoiceDocumentView(s: InvoiceDocumentSnapshot): InvoiceDocument
     roundOffMinor: s.roundOffMinor,
     totalMinor: s.totalMinor,
     previousBalanceMinor: s.previousBalanceMinor,
-    deepLink: s.deepLink,
+    // m13 (fix 3, OQ-77): the deep link is absolute, from the configured web base (WEB_BASE_URL).
+    deepLink: `${webBaseUrl.replace(/\/+$/, '')}${s.deepLink}`,
   };
 }
 
@@ -46,6 +47,9 @@ export function statementDocumentView(s: StatementDocumentSnapshot): StatementDo
     exportId: s.exportId,
     from: s.from,
     to: s.to,
+    issuerName: s.issuerName,
+    propertyName: s.propertyName,
+    accountLabel: s.accountLabel,
     opening: { ...s.opening },
     lines: s.lines.map((l) => ({ ...l })),
     closing: { ...s.closing },
@@ -54,10 +58,14 @@ export function statementDocumentView(s: StatementDocumentSnapshot): StatementDo
 
 /** The receivables documents (invoices and statements) rendered by headless Chromium (ADR-0003, OQ-79). */
 export class ChromiumInvoicePdfRenderer implements InvoicePdfRenderer, StatementPdfRenderer {
-  constructor(private readonly pdf: PdfRenderer = new ChromiumPdfRenderer()) {}
+  constructor(
+    private readonly pdf: PdfRenderer,
+    /** m13: the web app's origin, from WEB_BASE_URL; the invoice's deep link is built on it. */
+    private readonly webBaseUrl: string,
+  ) {}
 
   async renderInvoice(snapshot: InvoiceDocumentSnapshot): Promise<Uint8Array> {
-    return (await this.pdf.render(renderInvoiceHtml(invoiceDocumentView(snapshot)))).pdf;
+    return (await this.pdf.render(renderInvoiceHtml(invoiceDocumentView(snapshot, this.webBaseUrl)))).pdf;
   }
 
   async renderStatement(snapshot: StatementDocumentSnapshot): Promise<Uint8Array> {
@@ -77,13 +85,14 @@ export class ChromiumInvoicePdfRenderer implements InvoicePdfRenderer, Statement
 export function invoicePdfDeps(
   s3: ReceivablesS3Config,
   log: (line: Record<string, unknown>) => void,
-  pdf?: PdfRenderer,
+  webBaseUrl: string,
+  pdf: PdfRenderer = new ChromiumPdfRenderer(),
 ): {
   readonly renderer: InvoicePdfRenderer & StatementPdfRenderer;
   readonly objects: ReceivablesObjectStore;
   readonly log: (line: Record<string, unknown>) => void;
   readonly close: () => Promise<void>;
 } {
-  const renderer = new ChromiumInvoicePdfRenderer(pdf);
+  const renderer = new ChromiumInvoicePdfRenderer(pdf, webBaseUrl);
   return { renderer, objects: new S3ReceivablesObjectStore(s3), log, close: () => renderer.close() };
 }

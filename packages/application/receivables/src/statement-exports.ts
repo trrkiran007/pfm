@@ -8,7 +8,7 @@ import {
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import { err, ok, type Actor, type DomainError, type Permission, type Result } from '@propsquare/shared-kernel';
+import { err, ok, type Actor, type DomainError, type LocalDate, type Permission, type Result } from '@propsquare/shared-kernel';
 import { canViewAccount, type VisibleAccount, type ConsumerFacts } from './consumer-access';
 import { auditDenialAfter, enter } from './access';
 import { DEFAULT_SIGNED_LINK_SECONDS, signedLinkSecondsOf } from '@propsquare/domain-receivables';
@@ -16,7 +16,13 @@ import { checkRange, statementInTx, type StatementDto, type StatementLineDto, ty
 import { statementPdfKey } from './storage-keys';
 import { releaseRenderClaim, takeRenderClaim } from './render-claim';
 import { presignDocumentLink } from './document-links';
-import type { R, ReceivablesDeps, ReceivablesObjectStore, StatementExportRow } from './ports';
+import type {
+  CollectingEntityRow,
+  R,
+  ReceivablesDeps,
+  ReceivablesObjectStore,
+  StatementExportRow,
+} from './ports';
 import { STATEMENT_REQUESTED } from './events';
 
 /** The inbox name of the statement renderer (ADR-0006); its own retry budget in the worker. */
@@ -43,6 +49,11 @@ export interface StatementDocumentSnapshot {
   readonly exportId: string;
   readonly from: string;
   readonly to: string;
+  /** m13 (fix 3, BIL-13): the issuer (the collecting entity in force at the period end), the property and the account. */
+  readonly issuerName: string | null;
+  readonly propertyName: string | null;
+  /** 'Unit <code>' for a unit account, 'Member account' for a member's own account (no name, OQ-78). */
+  readonly accountLabel: string;
   readonly opening: StatementDto['opening'];
   readonly lines: readonly StatementLineDto[];
   readonly closing: StatementDto['closing'];
@@ -82,6 +93,17 @@ export interface StatementExportStorage {
   readonly renderer?: StatementPdfRenderer;
   /** R1: the lifetime for a property that has no billing row yet (the stored setting wins once it exists). */
   readonly linkSeconds?: number;
+}
+
+/**
+ * m13 (fix 3, BIL-13): the issuer of a statement is the collecting entity in force on the period's last day, else the
+ * latest entity not cancelled (an entity cancelled before the period end is not the issuer of it).
+ */
+function issuerAt(entities: readonly CollectingEntityRow[], on: LocalDate): CollectingEntityRow | null {
+  const live = entities.filter((e) => e.cancelledAt === null);
+  const inForce = live.find((e) => e.effectiveFrom <= on && (e.effectiveTo === null || e.effectiveTo > on));
+  if (inForce) return inForce;
+  return live.filter((e) => e.effectiveFrom <= on).sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0] ?? null;
 }
 
 function dtoOf(row: StatementExportRow, url: string | null, urlExpiresAt: string | null): StatementExportDto {
@@ -290,24 +312,37 @@ export class StatementExportService {
     if ('done' in claim) return claim.done;
     if ('busy' in claim) return 'in_progress';
     try {
-      const snapshot = await this.d.uow.snapshot(scope, async (tx): Promise<StatementDocumentSnapshot | null> => {
+      const base = await this.d.uow.snapshot(scope, async (tx) => {
         const row = await tx.statementExports.get(input.exportId);
         if (!row) return null;
         const built = await statementInTx(tx, row.accountId, { from: row.periodFrom, to: row.periodTo });
         if (!built.ok) throw new Error(`the statement of export ${row.id} could not be built: ${built.error.code}`);
+        const account = await tx.accounts.get(row.accountId);
+        const issuer = issuerAt(await tx.entities.listForProperty(), built.value.to as LocalDate);
         return {
           exportId: row.id,
           from: built.value.from,
           to: built.value.to,
+          issuerName: issuer?.legalName ?? null,
+          unitId: account?.unitId ?? null,
           opening: built.value.opening,
           lines: built.value.lines,
           closing: built.value.closing,
         };
       });
-      if (snapshot === null) {
+      if (base === null) {
         await releaseRenderClaim(this.d.uow, scope, STATEMENT_RENDERER_CONSUMER, input.exportId, ownerId);
         return 'not_found';
       }
+      // m13 (fix 3, BIL-13): the property's name and the unit's code are published reads, taken outside the transaction.
+      const { unitId, ...facts } = base;
+      const property = await this.d.properties.find(input.tenantId, input.propertyId);
+      const unit = unitId ? ((await this.d.parties.units(input.tenantId, input.propertyId, [unitId]))[0] ?? null) : null;
+      const snapshot: StatementDocumentSnapshot = {
+        ...facts,
+        propertyName: property?.name ?? null,
+        accountLabel: unitId === null ? 'Member account' : unit ? `Unit ${unit.code}` : 'Unit account',
+      };
       // No transaction is open while the statement is rendered and stored (F5 rework, M4 lesson).
       const pdf = await renderer.renderStatement(snapshot);
       const key = statementPdfKey(input.tenantId, input.propertyId, input.exportId);

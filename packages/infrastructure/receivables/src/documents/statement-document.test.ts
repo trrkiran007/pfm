@@ -5,6 +5,9 @@ const view: StatementDocumentView = {
   exportId: '0193a1c2-7b4e-7c1d-9f00-0000000000d1',
   from: '2026-04-01',
   to: '2026-04-30',
+  issuerName: 'Green Meadows Developers LLP',
+  propertyName: 'Green Meadows',
+  accountLabel: 'Unit A-101',
   opening: { balanceMinor: 0, advanceMinor: 500 },
   lines: [
     {

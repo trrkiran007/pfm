@@ -37,7 +37,7 @@ function makePoster(): InvoiceRunPoster {
     properties: {
       find: async (t, p) => {
         const brief = (await s.tenancyQueries.getProperties(t, [p]))[0];
-        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived' } : null;
+        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived', name: brief.name } : null;
       },
     },
     parties: {

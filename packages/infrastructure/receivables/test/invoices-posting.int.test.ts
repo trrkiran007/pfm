@@ -432,7 +432,7 @@ describe('OQ-67 / BR-RWA-01 the entity on the issue date; ENTITY_CHANGE_PENDING;
     const state = { archived: false };
     const w = makeWorld(db, IST_DAY, {
       properties: {
-        find: async (t, p) => ({ timezone: 'Asia/Kolkata', archived: state.archived && t !== '' && p !== '' }),
+        find: async (t, p) => ({ timezone: 'Asia/Kolkata', archived: state.archived && t !== '' && p !== '', name: 'Green Meadows' }),
       },
     });
     const property = await readyProperty(w);

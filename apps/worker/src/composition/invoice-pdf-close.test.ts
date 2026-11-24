@@ -17,14 +17,14 @@ function fakePdf(): PdfRenderer & { close: ReturnType<typeof vi.fn> } {
 describe('BIL-07 worker shutdown closes Chromium', () => {
   it('BIL-07: the composition close hook closes the headless browser once', async () => {
     const pdf = fakePdf();
-    const deps = invoicePdfDeps(S3, () => undefined, pdf);
+    const deps = invoicePdfDeps(S3, () => undefined, 'http://localhost:3001', pdf);
     await deps.close();
     expect(pdf.close).toHaveBeenCalledTimes(1);
   });
 
   it('BIL-07: the renderer closes the browser it renders with, and a second close is harmless', async () => {
     const pdf = fakePdf();
-    const renderer = new ChromiumInvoicePdfRenderer(pdf);
+    const renderer = new ChromiumInvoicePdfRenderer(pdf, 'http://localhost:3001');
     await renderer.close();
     await renderer.close();
     expect(pdf.close).toHaveBeenCalledTimes(2);

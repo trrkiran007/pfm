@@ -37,7 +37,7 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
     properties: {
       find: async (t, p) => {
         const brief = (await tenancyQueries.getProperties(t, [p]))[0];
-        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived' } : null;
+        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived', name: brief.name } : null;
       },
     },
     modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },

@@ -259,7 +259,7 @@ export class FakeReceivables {
   readonly properties: PropertyDirectory = {
     find: async (tenantId, propertyId) =>
       tenantId === TENANT && (propertyId === PROPERTY || propertyId === OTHER_PROPERTY)
-        ? { timezone: 'Asia/Kolkata', archived: this.archivedProperties.has(propertyId) }
+        ? { timezone: 'Asia/Kolkata', archived: this.archivedProperties.has(propertyId), name: 'Green Meadows' }
         : null,
   };
   readonly modules: ModuleReader = { isEnabled: async () => this.moduleEnabled };

@@ -21,12 +21,16 @@ import type { WorkerDb } from './db';
  */
 
 export const TEST_RECEIVABLES_KEK = Buffer.alloc(32, 9);
+/** m13: the web base the test renders deep links on (the WEB_BASE_URL default). */
+export const TEST_WEB_BASE_URL = 'http://localhost:3001';
 
 export interface FakeProperty {
   readonly tenantId: string;
   readonly propertyId: string;
   readonly timezone: string;
   readonly archived?: boolean;
+  /** m13: the property's name, as the directory publishes it (a statement shows it). */
+  readonly name?: string;
   readonly units: readonly UnitRef[];
   /** unit id to the member who is its primary occupant (A6). */
   readonly occupants?: Readonly<Record<string, string>>;
@@ -56,7 +60,7 @@ export function fakeParties(properties: readonly FakeProperty[]) {
   const directory: PropertyDirectory = {
     find: async (t, p) => {
       const f = ofTenant(t, p);
-      return f ? { timezone: f.timezone, archived: f.archived === true } : null;
+      return f ? { timezone: f.timezone, archived: f.archived === true, name: f.name ?? 'Green Meadows' } : null;
     },
   };
   const modules: ModuleReader = { isEnabled: async (t, p) => ofTenant(t, p) !== undefined };
