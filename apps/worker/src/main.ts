@@ -150,7 +150,12 @@ async function main(): Promise<void> {
       }),
       // BIL-06 / R-01: the run scheduler, the stale-posting sweep and the nightly reconciliation (tenant jobs, run per tenant).
       ...receivablesRunJobs(
-        { scheduleEveryMs: RUN_SCHEDULE_EVERY_MS, sweepEveryMs: RUN_SWEEP_EVERY_MS, staleAfterMs: RUN_STALE_AFTER_MS, reconcileEveryMs: RECONCILE_EVERY_MS },
+        {
+          scheduleEveryMs: RUN_SCHEDULE_EVERY_MS,
+          sweepEveryMs: RUN_SWEEP_EVERY_MS,
+          staleAfterMs: RUN_STALE_AFTER_MS,
+          reconcileEveryMs: RECONCILE_EVERY_MS,
+        },
         receivablesWorkerDeps({ pool: appPool, kek, ids, clock: new SystemClock() }),
         alerts,
       ),

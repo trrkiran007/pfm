@@ -45,7 +45,12 @@ function newTenant(): Tenant {
 /** A property of a tenant with two flats, billing seeded with the invoice day and run mode. */
 async function setUp(
   t: Tenant,
-  opts: { timezone?: string; invoiceDay?: number; runMode?: 'wait_for_approval' | 'auto_post'; archived?: boolean } = {},
+  opts: {
+    timezone?: string;
+    invoiceDay?: number;
+    runMode?: 'wait_for_approval' | 'auto_post';
+    archived?: boolean;
+  } = {},
   clock = new FixedClock(KOLKATA_FIRST),
 ) {
   const property: FakeProperty = {
@@ -82,7 +87,13 @@ const outboxOf = async (type: string, propertyId: string) =>
         WHERE type = $1 AND property_id = $2 ORDER BY occurred_at, id`,
       [type, propertyId],
     )
-  ).rows as { id: string; tenant_id: string; property_id: string; aggregate_id: string; payload: Record<string, unknown> }[];
+  ).rows as {
+    id: string;
+    tenant_id: string;
+    property_id: string;
+    aggregate_id: string;
+    payload: Record<string, unknown>;
+  }[];
 
 /** Delivers the post requests of a property as the relay and the worker's handler would (the poster is the worker's). */
 async function drainPosts(deps: ReturnType<typeof receivablesDepsFor>, propertyId: string): Promise<void> {
@@ -116,7 +127,12 @@ describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
     expect(runs[0]!.period_start).toBe('2026-12-01');
     const events = await outboxOf('receivables.invoice-run.awaiting-approval.v1', t.property);
     expect(events).toHaveLength(1);
-    expect(events[0]!.payload).toEqual({ runId: runs[0]!.id, kind: 'recurring', periodStart: '2026-12-01', periodEnd: '2026-12-31' });
+    expect(events[0]!.payload).toEqual({
+      runId: runs[0]!.id,
+      kind: 'recurring',
+      periodStart: '2026-12-01',
+      periodEnd: '2026-12-31',
+    });
   });
 
   it('BIL-06: Given a run awaiting approval, When the slot runs again the same day and a second replica runs it at the same time, Then still one run and one event', async () => {
@@ -140,7 +156,13 @@ describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
       timezone: 'America/Los_Angeles',
       units: la.units.map((u) => flat(u, ids.next(), TYPE)),
     };
-    await seedBilling(db, { tenantId: la.id, propertyId: la.property, invoiceDay: 1, runMode: 'wait_for_approval', units: la.units });
+    await seedBilling(db, {
+      tenantId: la.id,
+      propertyId: la.property,
+      invoiceDay: 1,
+      runMode: 'wait_for_approval',
+      units: la.units,
+    });
     const both = fakeParties([kolkata.property, laProperty]);
     const deps = receivablesDepsFor(db, laClock, both);
     const scheduler = new InvoiceRunScheduler(deps);
@@ -237,9 +259,10 @@ describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
     const clock = new FixedClock(KOLKATA_FIRST);
     const { deps } = await setUp(t, { runMode: 'auto_post' }, clock);
     await new InvoiceRunScheduler(deps).runTenant(t.id, 'req-stuck');
-    await db.superPool.query(`UPDATE receivables.invoice_run SET updated_at = now() - interval '2 hours' WHERE property_id = $1`, [
-      t.property,
-    ]);
+    await db.superPool.query(
+      `UPDATE receivables.invoice_run SET updated_at = now() - interval '2 hours' WHERE property_id = $1`,
+      [t.property],
+    );
     const before = (await outboxOf('receivables.invoice-run.post-requested.v1', t.property)).length;
     const swept = await new InvoiceRunScheduler(deps).sweepStalePosting(t.id, 3_600_000, 'req-sweep');
     expect(swept).toHaveLength(1);

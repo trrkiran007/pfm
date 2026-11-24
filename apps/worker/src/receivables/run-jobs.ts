@@ -3,7 +3,11 @@
 // the worker's slot, so a job never names a tenant from its payload and the tenant's own properties are the only ones it
 // reads or writes (CLAUDE.md sections 5 and 9). The slot id makes each slot run once across replicas.
 import type { ReceivablesDeps } from '@propsquare/application-receivables';
-import { InvoiceReconciliation, InvoiceRunScheduler, type ReconciliationAlertSink } from '@propsquare/application-receivables/system-entry';
+import {
+  InvoiceReconciliation,
+  InvoiceRunScheduler,
+  type ReconciliationAlertSink,
+} from '@propsquare/application-receivables/system-entry';
 import type { TenantJobDefinition } from '@propsquare/platform';
 
 export const RECEIVABLES_RUN_JOB_NAMES = [

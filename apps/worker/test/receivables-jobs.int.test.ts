@@ -60,7 +60,10 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
     );
     await schedule!.run!({ tenantId: a, now: KOLKATA_FIRST, slot: KOLKATA_FIRST, tx: undefined as never });
     const count = async (p: string) =>
-      Number((await db.superPool.query(`SELECT count(*) FROM receivables.invoice_run WHERE property_id = $1`, [p])).rows[0].count);
+      Number(
+        (await db.superPool.query(`SELECT count(*) FROM receivables.invoice_run WHERE property_id = $1`, [p])).rows[0]
+          .count,
+      );
     expect(await count(pa)).toBe(1);
     expect(await count(pb)).toBe(0);
   });
@@ -69,7 +72,9 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
     const t = ids.next();
     const p = ids.next();
     const u = [ids.next()];
-    const props: FakeProperty[] = [{ tenantId: t, propertyId: p, timezone: 'Asia/Kolkata', units: u.map((x) => flat(x, ids.next(), TYPE)) }];
+    const props: FakeProperty[] = [
+      { tenantId: t, propertyId: p, timezone: 'Asia/Kolkata', units: u.map((x) => flat(x, ids.next(), TYPE)) },
+    ];
     await seedBilling(db, { tenantId: t, propertyId: p, invoiceDay: 1, runMode: 'wait_for_approval', units: u });
     const deps = receivablesDepsFor(db, new FixedClock(KOLKATA_FIRST), fakeParties(props));
     const jobs = receivablesRunJobs(
@@ -79,14 +84,19 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
     );
     const recon = jobs.find((j) => j.name === 'receivables.reconciliation')!;
     await recon.run!({ tenantId: t, now: KOLKATA_FIRST, slot: KOLKATA_FIRST, tx: undefined as never });
-    const { rows } = await db.superPool.query(`SELECT count(*) FROM receivables.reconciliation_finding WHERE tenant_id = $1`, [t]);
+    const { rows } = await db.superPool.query(
+      `SELECT count(*) FROM receivables.reconciliation_finding WHERE tenant_id = $1`,
+      [t],
+    );
     expect(Number(rows[0].count)).toBe(0);
   });
 
   it('BIL-06: Given an invoice.posted event of a bill-to member, When the worker dispatches it to the notification handler, Then the resident is notified under the consumer name', async () => {
     const port = new FakeNotificationPort(ids);
     const deps = receivablesDepsFor(db, new FixedClock(KOLKATA_FIRST), fakeParties([]));
-    const handler = new InvoicePostedNotificationHandler(new ReceivablesNotifier({ uow: deps.uow, notifications: port }));
+    const handler = new InvoicePostedNotificationHandler(
+      new ReceivablesNotifier({ uow: deps.uow, notifications: port }),
+    );
     expect(handler.eventType).toBe(INVOICE_POSTED_V1);
     const tenantId = ids.next();
     const propertyId = ids.next();
@@ -99,7 +109,18 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
       tenantId,
       propertyId,
       aggregateId: invoiceId,
-      payload: { invoiceId, accountId: ids.next(), collectingEntityId: ids.next(), issueDate: '2026-12-01', dueDate: '2026-12-16', subtotalMinor: '0', taxMinor: '0', roundOffMinor: '0', totalMinor: '0', state: 'posted' },
+      payload: {
+        invoiceId,
+        accountId: ids.next(),
+        collectingEntityId: ids.next(),
+        issueDate: '2026-12-01',
+        dueDate: '2026-12-16',
+        subtotalMinor: '0',
+        taxMinor: '0',
+        roundOffMinor: '0',
+        totalMinor: '0',
+        state: 'posted',
+      },
       occurredAt: KOLKATA_FIRST.toISOString(),
       traceparent: null,
     } as unknown as EventEnvelope;

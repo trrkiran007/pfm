@@ -73,20 +73,48 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
   for (const row of ledger) byAccount.set(row.accountId, [...(byAccount.get(row.accountId) ?? []), row]);
   for (const account of accounts) {
     const rows = byAccount.get(account.id) ?? [];
-    const recomputed = recomputeLedger(rows.map((r) => ({ balanceDelta: r.balanceDelta, advanceDelta: r.advanceDelta })));
+    const recomputed = recomputeLedger(
+      rows.map((r) => ({ balanceDelta: r.balanceDelta, advanceDelta: r.advanceDelta })),
+    );
     if (!recomputed.ok) {
-      out.push({ kind: 'balance_mismatch', subjectKind: 'billable_account', subjectId: account.id, expected: 'ledger_invalid', actual: account.balanceMinor.toString() });
+      out.push({
+        kind: 'balance_mismatch',
+        subjectKind: 'billable_account',
+        subjectId: account.id,
+        expected: 'ledger_invalid',
+        actual: account.balanceMinor.toString(),
+      });
       continue;
     }
     const dues = balanceFinding(account.balanceMinor, recomputed.value.balance);
-    if (dues) out.push({ kind: 'balance_mismatch', subjectKind: 'billable_account', subjectId: account.id, expected: dues.expected, actual: dues.actual });
+    if (dues)
+      out.push({
+        kind: 'balance_mismatch',
+        subjectKind: 'billable_account',
+        subjectId: account.id,
+        expected: dues.expected,
+        actual: dues.actual,
+      });
     const advance = balanceFinding(account.advanceBalanceMinor, recomputed.value.advance);
-    if (advance) out.push({ kind: 'advance_mismatch', subjectKind: 'billable_account', subjectId: account.id, expected: advance.expected, actual: advance.actual });
+    if (advance)
+      out.push({
+        kind: 'advance_mismatch',
+        subjectKind: 'billable_account',
+        subjectId: account.id,
+        expected: advance.expected,
+        actual: advance.actual,
+      });
   }
 
   for (const invoice of await reader.invoices())
     if (invoice.amountPaidMinor !== invoice.appliedMinor)
-      out.push({ kind: 'amount_paid_mismatch', subjectKind: 'invoice', subjectId: invoice.id, expected: invoice.appliedMinor.toString(), actual: invoice.amountPaidMinor.toString() });
+      out.push({
+        kind: 'amount_paid_mismatch',
+        subjectKind: 'invoice',
+        subjectId: invoice.id,
+        expected: invoice.appliedMinor.toString(),
+        actual: invoice.amountPaidMinor.toString(),
+      });
 
   for (const series of await reader.series())
     for (const f of seriesFindings(series.numbers, series.nextNumber)) {
@@ -97,9 +125,21 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
   for (const run of await reader.runs()) {
     if (run.state !== 'posted') continue;
     if (run.postedCount !== run.invoiceCount)
-      out.push({ kind: 'run_count_mismatch', subjectKind: 'invoice_run', subjectId: run.id, expected: String(run.invoiceCount), actual: String(run.postedCount) });
+      out.push({
+        kind: 'run_count_mismatch',
+        subjectKind: 'invoice_run',
+        subjectId: run.id,
+        expected: String(run.invoiceCount),
+        actual: String(run.postedCount),
+      });
     if (run.postedTotalMinor !== run.invoiceTotalMinor)
-      out.push({ kind: 'run_total_mismatch', subjectKind: 'invoice_run', subjectId: run.id, expected: run.invoiceTotalMinor.toString(), actual: run.postedTotalMinor.toString() });
+      out.push({
+        kind: 'run_total_mismatch',
+        subjectKind: 'invoice_run',
+        subjectId: run.id,
+        expected: run.invoiceTotalMinor.toString(),
+        actual: run.postedTotalMinor.toString(),
+      });
   }
   return out;
 }

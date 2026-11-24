@@ -91,7 +91,11 @@ const findingsOf = async (propertyId: string) =>
     )
   ).rows as { kind: string; subject_kind: string; expected: string; actual: string }[];
 
-function reconciler(deps: ReturnType<typeof postedTenant> extends Promise<infer T> ? T['deps'] : never, alerts: Alert[], clock = new FixedClock(KOLKATA_FIRST)) {
+function reconciler(
+  deps: ReturnType<typeof postedTenant> extends Promise<infer T> ? T['deps'] : never,
+  alerts: Alert[],
+  clock = new FixedClock(KOLKATA_FIRST),
+) {
   return new InvoiceReconciliation({
     uow: deps.uow,
     ids: deps.ids,
@@ -112,8 +116,11 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
 
   it('R-01: Given a cached account balance that differs from its ledger, When the reconciliation runs, Then one balance finding is written, the alert is raised, and the cache is not corrected', async () => {
     const t = await postedTenant();
-    await tamper(`UPDATE receivables.billable_account SET balance_minor = balance_minor + 7 WHERE property_id = $1 AND id = (
-      SELECT id FROM receivables.billable_account WHERE property_id = $1 ORDER BY id LIMIT 1)`, [t.propertyId]);
+    await tamper(
+      `UPDATE receivables.billable_account SET balance_minor = balance_minor + 7 WHERE property_id = $1 AND id = (
+      SELECT id FROM receivables.billable_account WHERE property_id = $1 ORDER BY id LIMIT 1)`,
+      [t.propertyId],
+    );
     const alerts: Alert[] = [];
     await reconciler(t.deps, alerts).checkTenant(t.tenantId, 'req-bal');
     const found = await findingsOf(t.propertyId);
@@ -129,7 +136,9 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
 
   it('R-01: Given a number series whose next number is wrong, When the reconciliation runs, Then one series finding names the expected next number', async () => {
     const t = await postedTenant();
-    await tamper(`UPDATE receivables.number_series SET next_number = next_number + 1 WHERE property_id = $1`, [t.propertyId]);
+    await tamper(`UPDATE receivables.number_series SET next_number = next_number + 1 WHERE property_id = $1`, [
+      t.propertyId,
+    ]);
     const alerts: Alert[] = [];
     await reconciler(t.deps, alerts).checkTenant(t.tenantId, 'req-series');
     const found = await findingsOf(t.propertyId);
@@ -139,7 +148,9 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
 
   it('R-01: Given a gap in the invoice sequence, When the reconciliation runs, Then one series_gap finding is written', async () => {
     const t = await postedTenant();
-    await tamper(`UPDATE receivables.invoice SET sequence_no = 9 WHERE property_id = $1 AND sequence_no = 2`, [t.propertyId]);
+    await tamper(`UPDATE receivables.invoice SET sequence_no = 9 WHERE property_id = $1 AND sequence_no = 2`, [
+      t.propertyId,
+    ]);
     const alerts: Alert[] = [];
     await reconciler(t.deps, alerts).checkTenant(t.tenantId, 'req-gap');
     const found = await findingsOf(t.propertyId);
@@ -149,7 +160,9 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
 
   it('R-01: Given a run whose posted count differs from its invoices, When the reconciliation runs, Then one run_count_mismatch finding is written', async () => {
     const t = await postedTenant();
-    await tamper(`UPDATE receivables.invoice_run SET posted_count = posted_count + 1 WHERE property_id = $1`, [t.propertyId]);
+    await tamper(`UPDATE receivables.invoice_run SET posted_count = posted_count + 1 WHERE property_id = $1`, [
+      t.propertyId,
+    ]);
     const alerts: Alert[] = [];
     await reconciler(t.deps, alerts).checkTenant(t.tenantId, 'req-run');
     expect((await findingsOf(t.propertyId)).filter((f) => f.kind === 'run_count_mismatch')).toHaveLength(1);
@@ -157,8 +170,11 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
 
   it('R-01: Given the same mismatch checked again the same day, When the reconciliation runs twice, Then the finding is written once', async () => {
     const t = await postedTenant();
-    await tamper(`UPDATE receivables.billable_account SET advance_balance_minor = advance_balance_minor + 3 WHERE property_id = $1 AND id = (
-      SELECT id FROM receivables.billable_account WHERE property_id = $1 ORDER BY id LIMIT 1)`, [t.propertyId]);
+    await tamper(
+      `UPDATE receivables.billable_account SET advance_balance_minor = advance_balance_minor + 3 WHERE property_id = $1 AND id = (
+      SELECT id FROM receivables.billable_account WHERE property_id = $1 ORDER BY id LIMIT 1)`,
+      [t.propertyId],
+    );
     const clock = new FixedClock(KOLKATA_FIRST);
     const alerts: Alert[] = [];
     await reconciler(t.deps, alerts, clock).checkTenant(t.tenantId, 'req-d1');
@@ -169,7 +185,9 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
   it('R-01 (@isolation): Given tenant B has a mismatch, When tenant A is reconciled, Then no finding of B is read or written under A', async () => {
     const a = await postedTenant();
     const b = await postedTenant();
-    await tamper(`UPDATE receivables.billable_account SET balance_minor = balance_minor + 1 WHERE property_id = $1`, [b.propertyId]);
+    await tamper(`UPDATE receivables.billable_account SET balance_minor = balance_minor + 1 WHERE property_id = $1`, [
+      b.propertyId,
+    ]);
     const alerts: Alert[] = [];
     const reports = await reconciler(a.deps, alerts).checkTenant(a.tenantId, 'req-iso');
     expect(reports.every((r) => r.propertyId !== b.propertyId)).toBe(true);
@@ -179,7 +197,9 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
 
   it('R-01: Given a finding raised, When its alert is recorded, Then the alert carries the kind and ids only (CLAUDE.md section 10)', async () => {
     const t = await postedTenant();
-    await tamper(`UPDATE receivables.billable_account SET balance_minor = balance_minor + 2 WHERE property_id = $1`, [t.propertyId]);
+    await tamper(`UPDATE receivables.billable_account SET balance_minor = balance_minor + 2 WHERE property_id = $1`, [
+      t.propertyId,
+    ]);
     const alerts: Alert[] = [];
     await reconciler(t.deps, alerts).checkTenant(t.tenantId, 'req-pii');
     expect(alerts.length).toBeGreaterThan(0);

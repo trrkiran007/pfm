@@ -113,7 +113,9 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   dispatcher.register(new InvoiceRunPostHandler(runPoster));
   // BIL-06 / OQ-12: the resident is told an invoice is issued (the bill-to member only, once per event).
   dispatcher.register(
-    new InvoicePostedNotificationHandler(new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications })),
+    new InvoicePostedNotificationHandler(
+      new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications }),
+    ),
   );
   return dispatcher;
 }

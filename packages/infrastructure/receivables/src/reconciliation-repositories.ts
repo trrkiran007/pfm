@@ -1,4 +1,8 @@
-import type { ReconciliationFinding, ReconciliationFindingRepository, ReconciliationReader } from '@propsquare/application-receivables';
+import type {
+  ReconciliationFinding,
+  ReconciliationFindingRepository,
+  ReconciliationReader,
+} from '@propsquare/application-receivables';
 import type { PoolClient } from '@propsquare/platform';
 import type { IdGenerator, LocalDate } from '@propsquare/shared-kernel';
 

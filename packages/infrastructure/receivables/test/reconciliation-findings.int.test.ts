@@ -95,9 +95,7 @@ describe('R-01 reconciliation findings are append-only and scoped (ADR-0004, CLA
   it('R-01: Given the system role, When it reads the findings, Then it is refused (no ps_system grant)', async () => {
     const s = scope();
     await insertFinding(db.appPool, s);
-    const code = await codeOf(
-      db.systemPool.query(`SELECT id FROM receivables.reconciliation_finding`),
-    );
+    const code = await codeOf(db.systemPool.query(`SELECT id FROM receivables.reconciliation_finding`));
     expect(code).toBe('42501');
   });
 });

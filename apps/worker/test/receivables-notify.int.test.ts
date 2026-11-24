@@ -118,10 +118,19 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
   it('BIL-06: Given a provider that fails, When the event is handled, Then the handler throws and records no inbox row, so the queue retries it and the retry sends once', async () => {
     const p = await postedProperty();
     const events = await postedEvents(p.propertyId);
-    const failing = { send: async () => { throw new Error('provider unavailable'); } };
+    const failing = {
+      send: async () => {
+        throw new Error('provider unavailable');
+      },
+    };
     const failed = new ReceivablesNotifier({ uow: p.deps.uow, notifications: failing });
     const e = events[0]!;
-    const input = { eventId: e.id, tenantId: e.tenant_id, propertyId: e.property_id, payload: { invoiceId: e.payload.invoiceId } };
+    const input = {
+      eventId: e.id,
+      tenantId: e.tenant_id,
+      propertyId: e.property_id,
+      payload: { invoiceId: e.payload.invoiceId },
+    };
     for (let attempt = 0; attempt < 4; attempt++) await expect(failed.handleInvoicePosted(input)).rejects.toThrow();
     const port = new FakeNotificationPort(ids);
     const ok = new ReceivablesNotifier({ uow: p.deps.uow, notifications: port });
@@ -140,7 +149,8 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
     ).rows as { type: string; payload: Record<string, unknown> }[];
     expect(rows.length).toBeGreaterThanOrEqual(3);
     for (const r of rows) {
-      const schema = (RECEIVABLES_EVENT_SCHEMAS as Record<string, { parse: (v: unknown) => unknown }>)[r.type] ??
+      const schema =
+        (RECEIVABLES_EVENT_SCHEMAS as Record<string, { parse: (v: unknown) => unknown }>)[r.type] ??
         (RUN_EVENT_SCHEMAS as Record<string, { parse: (v: unknown) => unknown }>)[r.type];
       expect(schema, r.type).toBeDefined();
       expect(() => schema!.parse(r.payload)).not.toThrow();

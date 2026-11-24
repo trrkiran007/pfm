@@ -138,7 +138,9 @@ export class InvoiceRunScheduler {
         const won = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) =>
           tx.runs.nonDiscardedRecurringFor(period.start),
         );
-        return won ? this.onExisting(tenantId, propertyId, won, auto, requestId) : { propertyId, outcome: 'existing', runId: null };
+        return won
+          ? this.onExisting(tenantId, propertyId, won, auto, requestId)
+          : { propertyId, outcome: 'existing', runId: null };
       }
       return { propertyId, outcome: 'refused', runId: null };
     }

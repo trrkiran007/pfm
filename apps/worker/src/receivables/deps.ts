@@ -31,11 +31,10 @@ function areaHundredths(area: string | null): bigint | null {
 export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps {
   const auditDeps = { kek: d.kek, ids: d.ids, clock: d.clock };
   const tenancyQueries = createTenancyQueries(new PgTenancyUnitOfWork({ pool: d.pool, ...auditDeps }));
-  const registryQueries = createPropertyRegistryQueries(new PgPropertyRegistryUnitOfWork({ pool: d.pool, ...auditDeps }));
-  const residencyQueries = createResidencyQueries(
-    new PgResidencyUnitOfWork({ pool: d.pool, ...auditDeps }),
-    d.clock,
+  const registryQueries = createPropertyRegistryQueries(
+    new PgPropertyRegistryUnitOfWork({ pool: d.pool, ...auditDeps }),
   );
+  const residencyQueries = createResidencyQueries(new PgResidencyUnitOfWork({ pool: d.pool, ...auditDeps }), d.clock);
   return {
     digest: (text) => createHash('sha256').update(text).digest('hex'),
     uow: new PgReceivablesUnitOfWork({ pool: d.pool, ...auditDeps }),
@@ -78,7 +77,8 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
           ancestry: u.ancestry,
         })),
       existingUnitIds: (t, p, unitIds) => registryQueries.unitsExist(t, p, [...unitIds]),
-      structureNodeIds: async (t, p, nodeIds) => Object.keys(await registryQueries.getStructureAncestry(t, p, [...nodeIds])),
+      structureNodeIds: async (t, p, nodeIds) =>
+        Object.keys(await registryQueries.getStructureAncestry(t, p, [...nodeIds])),
       unitTypeIds: async (t, p, typeIds) => (await registryQueries.getUnitTypes(t, p, [...typeIds])).map((u) => u.id),
       templateChargeHeads: async (t, p) =>
         ((await tenancyQueries.getBillingProfile(t, p))?.defaultChargeHeads ?? []).map((h) => ({

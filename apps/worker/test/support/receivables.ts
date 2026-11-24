@@ -139,11 +139,10 @@ export async function seedBilling(db: WorkerDb, s: SeedProperty): Promise<{ enti
      VALUES ($1,$2,$3,'Maintenance',0,'GL-4100',100)`,
     [headId, s.tenantId, s.propertyId],
   );
-  await db.superPool.query(`INSERT INTO receivables.fee_plan (id, tenant_id, property_id, name, cycle) VALUES ($1,$2,$3,'Monthly','monthly')`, [
-    planId,
-    s.tenantId,
-    s.propertyId,
-  ]);
+  await db.superPool.query(
+    `INSERT INTO receivables.fee_plan (id, tenant_id, property_id, name, cycle) VALUES ($1,$2,$3,'Monthly','monthly')`,
+    [planId, s.tenantId, s.propertyId],
+  );
   await db.superPool.query(
     `INSERT INTO receivables.fee_plan_line (id, tenant_id, property_id, fee_plan_id, sort_order, charge_head_id, kind, amount_minor)
      VALUES ($1,$2,$3,$4,1,$5,'fixed',$6)`,
