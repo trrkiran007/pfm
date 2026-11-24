@@ -6,6 +6,10 @@
 ALTER TABLE receivables.invoice ADD COLUMN pdf_key text
   CHECK (pdf_key IS NULL OR pdf_key ~ '^receivables/[0-9a-f-]{36}/[0-9a-f-]{36}/invoices/[0-9a-f-]{36}\.pdf$');
 
+-- M1 (I4 slice 7 fix 2, ADR-0008): the key names exactly the row's own tenant, property and id (equality, not a shape).
+ALTER TABLE receivables.invoice ADD CONSTRAINT invoice_pdf_key_owner CHECK (
+  pdf_key IS NULL OR pdf_key = 'receivables/' || tenant_id::text || '/' || property_id::text || '/invoices/' || id::text || '.pdf');
+
 CREATE FUNCTION receivables.invoice_pdf_key_once() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
   IF OLD.pdf_key IS NOT NULL AND NEW.pdf_key IS DISTINCT FROM OLD.pdf_key THEN
