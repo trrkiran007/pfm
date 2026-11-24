@@ -29,7 +29,9 @@ export class S3ReceivablesObjectStore implements ReceivablesObjectStore {
   }
 
   async putObject(key: string, body: Buffer, contentType: 'application/pdf'): Promise<void> {
-    await this.s3.send(new PutObjectCommand({ Bucket: this.cfg.bucket, Key: key, Body: body, ContentType: contentType }));
+    await this.s3.send(
+      new PutObjectCommand({ Bucket: this.cfg.bucket, Key: key, Body: body, ContentType: contentType }),
+    );
   }
 
   async presignGet(key: string, lifetimeSeconds: number): Promise<{ url: string; expiresAt: string }> {

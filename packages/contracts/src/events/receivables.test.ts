@@ -168,9 +168,8 @@ describe('BIL-13 receivables.statement.requested.v1 (ids and dates only, ADR-000
     // No name, number, unit code or e-mail rides on the event (CLAUDE.md section 10).
     expect(StatementRequestedPayloadSchema.safeParse({ ...payload, accountName: 'Asha Rao' }).success).toBe(false);
     expect(StatementRequestedPayloadSchema.safeParse({ ...payload, periodTo: '30/04/2026' }).success).toBe(false);
-    expect(StatementRequestedPayloadSchema.safeParse({ ...payload, statementExportId: 'INV/2627/000001' }).success).toBe(
-      false,
-    );
+    expect(
+      StatementRequestedPayloadSchema.safeParse({ ...payload, statementExportId: 'INV/2627/000001' }).success,
+    ).toBe(false);
   });
 });
-

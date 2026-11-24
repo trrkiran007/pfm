@@ -241,4 +241,3 @@ export class StatementExportService {
     return 'rendered';
   }
 }
-

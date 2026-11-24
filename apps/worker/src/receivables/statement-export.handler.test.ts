@@ -28,7 +28,10 @@ const payload = {
 
 describe('BIL-13 statement export consumer (its own retry policy, ids-only log)', () => {
   it('BIL-13: the statement consumer has its own name and budget, and reads statement.requested.v1 only', () => {
-    const handler = new StatementRenderHandler({ service: { renderRequested: async () => 'rendered' }, log: () => undefined });
+    const handler = new StatementRenderHandler({
+      service: { renderRequested: async () => 'rendered' },
+      log: () => undefined,
+    });
     expect(handler.consumer).toBe(STATEMENT_RENDERER_CONSUMER);
     expect(handler.eventType).toBe(STATEMENT_REQUESTED_V1);
     expect(handler.attempts).toBe(DEFAULT_EVENT_ATTEMPTS);
@@ -57,7 +60,13 @@ describe('BIL-13 statement export consumer (its own retry policy, ids-only log)'
     });
     await handler.handle(event(payload));
     expect(lines).toHaveLength(1);
-    expect(lines[0]).toMatchObject({ tenantId: TENANT, propertyId: PROPERTY, statementExportId: EXPORT, eventId: EVENT, outcome: 'rendered' });
+    expect(lines[0]).toMatchObject({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      statementExportId: EXPORT,
+      eventId: EVENT,
+      outcome: 'rendered',
+    });
     expect(typeof lines[0]!.renderMs).toBe('number');
     expect(JSON.stringify(lines[0])).not.toMatch(/Asha|INV\/|2026-04/);
   });

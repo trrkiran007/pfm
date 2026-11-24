@@ -53,7 +53,11 @@ export interface InvoiceDocumentDeps {
   readonly ids: IdGenerator;
 }
 
-function snapshotOf(row: InvoiceRow, lines: readonly InvoiceLineRow[], billToName: string | null): InvoiceDocumentSnapshot {
+function snapshotOf(
+  row: InvoiceRow,
+  lines: readonly InvoiceLineRow[],
+  billToName: string | null,
+): InvoiceDocumentSnapshot {
   if (row.number === null) throw new Error('a posted invoice has a number (BR-MNY-05)');
   return {
     invoiceId: row.id,

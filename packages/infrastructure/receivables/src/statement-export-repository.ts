@@ -53,7 +53,16 @@ export class PgStatementExportRepository implements StatementExportRepository {
       `INSERT INTO receivables.statement_export (id, tenant_id, property_id, account_id, period_from, period_to, state,
          created_at, updated_at, created_by, updated_by, version)
        VALUES ($1, $2, $3, $4, $5, $6, 'requested', $7, $7, $8, $8, 1)`,
-      [row.id, this.tenantId, this.propertyId, row.accountId, row.periodFrom, row.periodTo, row.createdAt, this.actorId],
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.accountId,
+        row.periodFrom,
+        row.periodTo,
+        row.createdAt,
+        this.actorId,
+      ],
     );
   }
 

@@ -1,4 +1,9 @@
-import { InvoiceDocumentService, InvoiceRunPoster, InvoiceService, invoicePdfKey } from '@propsquare/application-receivables';
+import {
+  InvoiceDocumentService,
+  InvoiceRunPoster,
+  InvoiceService,
+  invoicePdfKey,
+} from '@propsquare/application-receivables';
 import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { INVOICE_POSTED_V1, type EventEnvelope } from '@propsquare/contracts';
 import { UuidV7Generator } from '@propsquare/platform';
@@ -99,7 +104,12 @@ async function postedInvoice() {
   return { tenantId, propertyId, invoiceId: row.id, number: row.number, envelope, deps, clock };
 }
 
-function consumerOf(renders: { count: number }, renderer: ChromiumInvoicePdfRenderer, p: { deps: ReturnType<typeof receivablesDepsFor>; clock: FixedClock }, logs: Record<string, unknown>[]) {
+function consumerOf(
+  renders: { count: number },
+  renderer: ChromiumInvoicePdfRenderer,
+  p: { deps: ReturnType<typeof receivablesDepsFor>; clock: FixedClock },
+  logs: Record<string, unknown>[],
+) {
   const documents = new InvoiceDocumentService({
     uow: p.deps.uow,
     objects: objects.store,
@@ -180,7 +190,14 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
       clock: p.clock,
       ids: p.deps.ids,
     });
-    expect(await documents.renderPosted({ tenantId: p.tenantId, propertyId: p.propertyId, invoiceId: p.invoiceId, eventId: ids.next() })).toBe('rendered');
+    expect(
+      await documents.renderPosted({
+        tenantId: p.tenantId,
+        propertyId: p.propertyId,
+        invoiceId: p.invoiceId,
+        eventId: ids.next(),
+      }),
+    ).toBe('rendered');
     const again = await pdfText(await objects.store.read(key));
     expect(again).toBe(first);
     await renderer.close();
@@ -203,12 +220,21 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
       clock: p.clock,
       ids: p.deps.ids,
     });
-    await documents.renderPosted({ tenantId: p.tenantId, propertyId: p.propertyId, invoiceId: p.invoiceId, eventId: ids.next() });
+    await documents.renderPosted({
+      tenantId: p.tenantId,
+      propertyId: p.propertyId,
+      invoiceId: p.invoiceId,
+      eventId: ids.next(),
+    });
     const after = await pdfText(await objects.store.read(key));
     expect(after).toBe(before);
     expect(after).toContain('A-101');
     expect(after).not.toContain('B-202');
-    const label = (await db.superPool.query<{ unit_label: string }>(`SELECT unit_label FROM receivables.invoice WHERE id = $1`, [p.invoiceId])).rows[0]!;
+    const label = (
+      await db.superPool.query<{ unit_label: string }>(`SELECT unit_label FROM receivables.invoice WHERE id = $1`, [
+        p.invoiceId,
+      ])
+    ).rows[0]!;
     expect(label.unit_label).toBe('A-101');
     await renderer.close();
   });
@@ -224,7 +250,11 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
     await handler.handle({ ...p.envelope, id: ids.next(), propertyId: ids.next() });
     expect(renders.count).toBe(0);
     expect(logs.map((l) => l.outcome)).toEqual(['not_found', 'not_found']);
-    const stored = (await db.superPool.query<{ pdf_key: string | null }>(`SELECT pdf_key FROM receivables.invoice WHERE id = $1`, [p.invoiceId])).rows[0]!;
+    const stored = (
+      await db.superPool.query<{ pdf_key: string | null }>(`SELECT pdf_key FROM receivables.invoice WHERE id = $1`, [
+        p.invoiceId,
+      ])
+    ).rows[0]!;
     expect(stored.pdf_key).toBeNull();
     await expect(objects.store.read(invoicePdfKey(otherTenant, p.propertyId, p.invoiceId))).rejects.toThrow();
     await renderer.close();
@@ -314,7 +344,11 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
     const after = await pdfText(await objects.store.read(key));
     expect(after).toBe(before);
     expect(after).not.toContain('B-202');
-    const label = (await db.superPool.query<{ unit_label: string }>(`SELECT unit_label FROM receivables.invoice WHERE id = $1`, [run.id])).rows[0]!;
+    const label = (
+      await db.superPool.query<{ unit_label: string }>(`SELECT unit_label FROM receivables.invoice WHERE id = $1`, [
+        run.id,
+      ])
+    ).rows[0]!;
     expect(label.unit_label).toBe('A-101');
     await renderer.close();
   });

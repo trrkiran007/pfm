@@ -67,7 +67,13 @@ describe('BIL-07 invoice PDF consumer (its own retry policy, ids-only log, the s
     await handler.handle(event(payload));
     expect(lines).toHaveLength(1);
     const line = lines[0]!;
-    expect(line).toMatchObject({ tenantId: TENANT, propertyId: PROPERTY, invoiceId: INVOICE, eventId: EVENT, outcome: 'rendered' });
+    expect(line).toMatchObject({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      invoiceId: INVOICE,
+      eventId: EVENT,
+      outcome: 'rendered',
+    });
     expect(typeof line.renderMs).toBe('number');
     expect(JSON.stringify(line)).not.toMatch(/INV\/|@|Resident/);
   });

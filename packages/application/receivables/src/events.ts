@@ -61,4 +61,3 @@ export interface InvoiceCancelledPayload extends Record<string, unknown> {
 
 /** I4 slice 7 (BIL-13): a statement export was requested; the worker renders it. Ids and dates only (CLAUDE.md section 10). */
 export const STATEMENT_REQUESTED = 'receivables.statement.requested.v1';
-

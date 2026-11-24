@@ -73,14 +73,19 @@ async function unitAccount() {
   );
   expect(created.ok, JSON.stringify(created)).toBe(true);
   const accountId = (
-    await db.superPool.query<{ account_id: string }>(`SELECT account_id FROM receivables.invoice WHERE property_id = $1`, [
-      propertyId,
-    ])
+    await db.superPool.query<{ account_id: string }>(
+      `SELECT account_id FROM receivables.invoice WHERE property_id = $1`,
+      [propertyId],
+    )
   ).rows[0]!.account_id;
   return { tenantId, propertyId, accountId, actor, meta, deps, clock };
 }
 
-function serviceOf(p: Awaited<ReturnType<typeof unitAccount>>, renders: { count: number }, renderer: ChromiumInvoicePdfRenderer) {
+function serviceOf(
+  p: Awaited<ReturnType<typeof unitAccount>>,
+  renders: { count: number },
+  renderer: ChromiumInvoicePdfRenderer,
+) {
   return new StatementExportService(p.deps, {
     objects: objects.store,
     renderer: {
@@ -118,40 +123,89 @@ describe('BIL-13 statement exports (request under Idempotency-Key, one event, re
     const p = await unitAccount();
     const svc = serviceOf(p, { count: 0 }, new ChromiumInvoicePdfRenderer());
     const key = ids.next();
-    const first = await svc.request(p.actor, p.propertyId, p.accountId, { from: FROM, to: TO }, { key, requestHash: 'h-1' }, p.meta);
+    const first = await svc.request(
+      p.actor,
+      p.propertyId,
+      p.accountId,
+      { from: FROM, to: TO },
+      { key, requestHash: 'h-1' },
+      p.meta,
+    );
     expect(first.ok, JSON.stringify(first)).toBe(true);
     if (!first.ok) return;
     const body = first.value.body;
     expect(body.state).toBe('requested');
     expect(body.url).toBeNull();
-    const rows = await db.superPool.query(`SELECT state, pdf_key FROM receivables.statement_export WHERE property_id = $1`, [p.propertyId]);
+    const rows = await db.superPool.query(
+      `SELECT state, pdf_key FROM receivables.statement_export WHERE property_id = $1`,
+      [p.propertyId],
+    );
     expect(rows.rows).toEqual([{ state: 'requested', pdf_key: null }]);
-    const event = await db.superPool.query(`SELECT payload FROM receivables.outbox_event WHERE type = $1 AND property_id = $2`, [
-      STATEMENT_REQUESTED_V1,
-      p.propertyId,
-    ]);
+    const event = await db.superPool.query(
+      `SELECT payload FROM receivables.outbox_event WHERE type = $1 AND property_id = $2`,
+      [STATEMENT_REQUESTED_V1, p.propertyId],
+    );
     expect(event.rows).toHaveLength(1);
-    expect(event.rows[0]!.payload).toEqual({ statementExportId: body.id, accountId: p.accountId, periodFrom: FROM, periodTo: TO });
+    expect(event.rows[0]!.payload).toEqual({
+      statementExportId: body.id,
+      accountId: p.accountId,
+      periodFrom: FROM,
+      periodTo: TO,
+    });
 
-    const replay = await svc.request(p.actor, p.propertyId, p.accountId, { from: FROM, to: TO }, { key, requestHash: 'h-1' }, p.meta);
+    const replay = await svc.request(
+      p.actor,
+      p.propertyId,
+      p.accountId,
+      { from: FROM, to: TO },
+      { key, requestHash: 'h-1' },
+      p.meta,
+    );
     expect(replay.ok && replay.value.replayed).toBe(true);
     expect(replay.ok && replay.value.body.id).toBe(body.id);
-    const reused = await svc.request(p.actor, p.propertyId, p.accountId, { from: FROM, to: '2026-12-30' }, { key, requestHash: 'h-2' }, p.meta);
+    const reused = await svc.request(
+      p.actor,
+      p.propertyId,
+      p.accountId,
+      { from: FROM, to: '2026-12-30' },
+      { key, requestHash: 'h-2' },
+      p.meta,
+    );
     expect(reused.ok).toBe(false);
     expect(!reused.ok && reused.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
-    const count = await db.superPool.query<{ n: string }>(`SELECT count(*)::text AS n FROM receivables.statement_export WHERE property_id = $1`, [p.propertyId]);
+    const count = await db.superPool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.statement_export WHERE property_id = $1`,
+      [p.propertyId],
+    );
     expect(count.rows[0]!.n).toBe('1');
   });
 
   it('BIL-13: a range of 366 days is accepted and one of 367 days is refused with nothing written', async () => {
     const p = await unitAccount();
     const svc = serviceOf(p, { count: 0 }, new ChromiumInvoicePdfRenderer());
-    const accepted = await svc.request(p.actor, p.propertyId, p.accountId, { from: '2025-01-01', to: '2026-01-01' }, { key: ids.next(), requestHash: 'r-366' }, p.meta);
+    const accepted = await svc.request(
+      p.actor,
+      p.propertyId,
+      p.accountId,
+      { from: '2025-01-01', to: '2026-01-01' },
+      { key: ids.next(), requestHash: 'r-366' },
+      p.meta,
+    );
     expect(accepted.ok, JSON.stringify(accepted)).toBe(true);
-    const refused = await svc.request(p.actor, p.propertyId, p.accountId, { from: '2025-01-01', to: '2026-01-02' }, { key: ids.next(), requestHash: 'r-367' }, p.meta);
+    const refused = await svc.request(
+      p.actor,
+      p.propertyId,
+      p.accountId,
+      { from: '2025-01-01', to: '2026-01-02' },
+      { key: ids.next(), requestHash: 'r-367' },
+      p.meta,
+    );
     expect(refused.ok).toBe(false);
     expect(!refused.ok && refused.error.code).toBe('VALIDATION_FAILED');
-    const count = await db.superPool.query<{ n: string }>(`SELECT count(*)::text AS n FROM receivables.statement_export WHERE property_id = $1`, [p.propertyId]);
+    const count = await db.superPool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.statement_export WHERE property_id = $1`,
+      [p.propertyId],
+    );
     expect(count.rows[0]!.n).toBe('1');
   });
 
@@ -159,9 +213,19 @@ describe('BIL-13 statement exports (request under Idempotency-Key, one event, re
     const p = await unitAccount();
     const svc = serviceOf(p, { count: 0 }, new ChromiumInvoicePdfRenderer());
     const stranger: Actor = { ...p.actor, grants: [] };
-    const r = await svc.request(stranger, p.propertyId, p.accountId, { from: FROM, to: TO }, { key: ids.next(), requestHash: 'p-1' }, p.meta);
+    const r = await svc.request(
+      stranger,
+      p.propertyId,
+      p.accountId,
+      { from: FROM, to: TO },
+      { key: ids.next(), requestHash: 'p-1' },
+      p.meta,
+    );
     expect(r.ok).toBe(false);
-    const count = await db.superPool.query<{ n: string }>(`SELECT count(*)::text AS n FROM receivables.statement_export WHERE property_id = $1`, [p.propertyId]);
+    const count = await db.superPool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.statement_export WHERE property_id = $1`,
+      [p.propertyId],
+    );
     expect(count.rows[0]!.n).toBe('0');
   });
 
@@ -170,7 +234,14 @@ describe('BIL-13 statement exports (request under Idempotency-Key, one event, re
     const renderer = new ChromiumInvoicePdfRenderer();
     const renders = { count: 0 };
     const svc = serviceOf(p, renders, renderer);
-    const created = await svc.request(p.actor, p.propertyId, p.accountId, { from: FROM, to: TO }, { key: ids.next(), requestHash: 'g-1' }, p.meta);
+    const created = await svc.request(
+      p.actor,
+      p.propertyId,
+      p.accountId,
+      { from: FROM, to: TO },
+      { key: ids.next(), requestHash: 'g-1' },
+      p.meta,
+    );
     expect(created.ok, JSON.stringify(created)).toBe(true);
     if (!created.ok) return;
     const exportId = created.value.body.id;
@@ -209,15 +280,31 @@ describe('BIL-13 statement exports (request under Idempotency-Key, one event, re
     const renderer = new ChromiumInvoicePdfRenderer();
     const renders = { count: 0 };
     const svc = serviceOf(p, renders, renderer);
-    const created = await svc.request(p.actor, p.propertyId, p.accountId, { from: FROM, to: TO }, { key: ids.next(), requestHash: 'i-1' }, p.meta);
+    const created = await svc.request(
+      p.actor,
+      p.propertyId,
+      p.accountId,
+      { from: FROM, to: TO },
+      { key: ids.next(), requestHash: 'i-1' },
+      p.meta,
+    );
     expect(created.ok).toBe(true);
     if (!created.ok) return;
     const exportId = created.value.body.id;
     const otherTenant = ids.next();
-    const outcome = await svc.renderRequested({ tenantId: otherTenant, propertyId: p.propertyId, exportId, eventId: ids.next() });
+    const outcome = await svc.renderRequested({
+      tenantId: otherTenant,
+      propertyId: p.propertyId,
+      exportId,
+      eventId: ids.next(),
+    });
     expect(outcome).toBe('not_found');
     expect(renders.count).toBe(0);
-    const row = (await db.superPool.query<{ state: string }>(`SELECT state FROM receivables.statement_export WHERE id = $1`, [exportId])).rows[0]!;
+    const row = (
+      await db.superPool.query<{ state: string }>(`SELECT state FROM receivables.statement_export WHERE id = $1`, [
+        exportId,
+      ])
+    ).rows[0]!;
     expect(row.state).toBe('requested');
     await expect(objects.store.read(statementPdfKey(otherTenant, p.propertyId, exportId))).rejects.toThrow();
     const wrongAccount = await svc.get(p.actor, p.propertyId, ids.next(), exportId, p.meta);
