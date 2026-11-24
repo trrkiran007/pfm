@@ -117,6 +117,27 @@ async function drainPosts(deps: ReturnType<typeof receivablesDepsFor>, propertyI
 }
 
 describe('BIL-06 isolation of the slot (M3)', () => {
+  it('M2 (OQ-66, BIL-05): Given a system run awaiting approval whose planning changed, and the property switched to auto-post, When the slot runs, Then the stale run is discarded by the system, the period is previewed again and posted, and the slot does not fail', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t, { runMode: 'wait_for_approval' });
+    const scheduler = new InvoiceRunScheduler(deps);
+    await scheduler.runTenant(t.id, 'req-m2-a');
+    const [first] = await runsOf(t.property);
+    await db.superPool.query(`UPDATE receivables.fee_plan_line SET amount_minor = amount_minor + 100 WHERE property_id = $1`, [
+      t.property,
+    ]);
+    await db.superPool.query(`UPDATE receivables.property_billing SET run_mode = 'auto_post' WHERE property_id = $1`, [
+      t.property,
+    ]);
+    const outcomes = await scheduler.runTenant(t.id, 'req-m2-b');
+    expect(outcomes.map((o) => o.outcome)).toEqual(['posting']);
+    await drainPosts(deps, t.property);
+    const after = await runsOf(t.property);
+    expect(after.map((r) => r.state).sort()).toEqual(['discarded', 'posted']);
+    expect(after.find((r) => r.id === first!.id)!.state).toBe('discarded');
+    await expectLedgerMatchesCache(db, [t.property]);
+  });
+
   it('M3: Given three properties of one tenant and the first one throws, When the slot runs, Then the other two are processed and the slot fails with ids only', async () => {
     const t = newTenant();
     const props = [ids.next(), ids.next(), ids.next()];
