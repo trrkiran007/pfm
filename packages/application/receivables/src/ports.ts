@@ -135,6 +135,8 @@ export interface SettingsRecord {
   readonly propertyId: string;
   readonly settings: BillingSettings;
   readonly version: number;
+  /** API-07 / R1: the lifetime of the property's signed document links, in whole seconds (60 to 900). */
+  readonly signedLinkSeconds: number;
   /** When the billing was configured (property_billing.created_at, OQ-89): the catch-up applies to periods after it. */
   readonly configuredAt: Date;
 }
@@ -148,7 +150,7 @@ export interface SettingsRepository {
    */
   lockGateForUpdate(): Promise<SettingsRecord>;
   /** Optimistic: false when the stored version is not `expectedVersion`. The first change of a property inserts the row. */
-  save(settings: BillingSettings, expectedVersion: number): Promise<boolean>;
+  save(settings: BillingSettings, signedLinkSeconds: number, expectedVersion: number): Promise<boolean>;
   /**
    * The posting gate FOR SHARE (ADR-0015, OQ-67): posting and cancellation take it so an entity change (FOR UPDATE)
    * cannot interleave. Null when the property has never had a collecting entity, so there is no gate row yet.

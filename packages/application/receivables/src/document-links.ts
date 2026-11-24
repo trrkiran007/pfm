@@ -1,7 +1,7 @@
 import { abortable, appError, AppErrorCodes, type RequestMeta } from '@propsquare/application-kernel';
 import { err, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
-import { DEFAULT_SIGNED_LINK_SECONDS } from './statement-exports';
+import { DEFAULT_SIGNED_LINK_SECONDS } from '@propsquare/domain-receivables';
 import type { R, ReceivablesDeps, ReceivablesObjectStore } from './ports';
 
 /** BIL-07 / API-07: a signed link to one stored document, with the instant it stops working. */
@@ -29,18 +29,20 @@ export class InvoiceDocumentLinks {
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const row = await tx.invoices.get(invoiceId);
           if (!row) return deny({ type: 'invoice', id: invoiceId });
-          return ok(row.pdfKey ?? null);
+          // R1 / API-07: the lifetime is the property's stored setting, read in this transaction.
+          const stored = await tx.settings.get();
+          return ok({ key: row.pdfKey ?? null, lifetime: stored?.signedLinkSeconds ?? DEFAULT_SIGNED_LINK_SECONDS });
         }),
       ),
     );
     if (!key.ok) return key;
-    if (key.value === null)
+    if (key.value.key === null)
       return err(
         appError(AppErrorCodes.INVALID_STATE, 'The invoice PDF is not rendered yet (BIL-07)', [
           { reason: 'pdf_not_rendered' },
         ]),
       );
-    const link = await this.objects.presignGet(key.value, DEFAULT_SIGNED_LINK_SECONDS);
+    const link = await this.objects.presignGet(key.value.key, key.value.lifetime);
     return ok({ url: link.url, expiresAt: link.expiresAt });
   }
 }

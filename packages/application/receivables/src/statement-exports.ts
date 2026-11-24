@@ -10,16 +10,15 @@ import {
 import { err, ok, type Actor, type DomainError, type Permission, type Result } from '@propsquare/shared-kernel';
 import { canViewAccount, type VisibleAccount, type ConsumerFacts } from './consumer-access';
 import { auditDenialAfter, enter } from './access';
+import { DEFAULT_SIGNED_LINK_SECONDS, signedLinkSecondsOf } from '@propsquare/domain-receivables';
 import { checkRange, statementInTx, type StatementDto, type StatementLineDto, type StatementRange } from './statements';
-import { signedLinkExpiry } from './consumer-access';
 import { statementPdfKey } from './storage-keys';
 import type { R, ReceivablesDeps, ReceivablesObjectStore, StatementExportRow } from './ports';
 import { STATEMENT_REQUESTED } from './events';
 
 /** The inbox name of the statement renderer (ADR-0006); its own retry budget in the worker. */
 export const STATEMENT_RENDERER_CONSUMER = 'receivables.statement-renderer';
-/** API-07: a signed statement link lasts this long unless the stored setting says otherwise (60 to 900 seconds). */
-export const DEFAULT_SIGNED_LINK_SECONDS = 300;
+export { DEFAULT_SIGNED_LINK_SECONDS };
 
 /** BIL-13 API view of one export: its state, and a signed link once it is rendered. Ids and dates only, never a number. */
 export interface StatementExportDto {
@@ -74,8 +73,8 @@ export interface StatementExportStorage {
   readonly objects: ReceivablesObjectStore;
   /** Bound by the worker only: the API requests and reads exports, it never renders them. */
   readonly renderer?: StatementPdfRenderer;
-  /** API-07: the lifetime of a signed link, validated against the 60 to 900 second bounds at construction. */
-  readonly linkSeconds: number;
+  /** R1: the lifetime for a property that has no billing row yet (the stored setting wins once it exists). */
+  readonly linkSeconds?: number;
 }
 
 function dtoOf(row: StatementExportRow, url: string | null, urlExpiresAt: string | null): StatementExportDto {
@@ -99,10 +98,15 @@ function dtoOf(row: StatementExportRow, url: string | null, urlExpiresAt: string
 export class StatementExportService {
   constructor(
     private readonly d: ReceivablesDeps,
-    private readonly storage: StatementExportStorage,
+    private readonly storage: Pick<StatementExportStorage, 'objects' | 'renderer' | 'linkSeconds'>,
   ) {
-    if (!signedLinkExpiry(new Date(0), storage.linkSeconds).ok)
+    const fallback = storage.linkSeconds ?? DEFAULT_SIGNED_LINK_SECONDS;
+    if (!signedLinkSecondsOf(fallback).ok)
       throw new Error('the statement link lifetime is outside its bounds (API-07)');
+  }
+
+  private fallbackSeconds(): number {
+    return this.storage.linkSeconds ?? DEFAULT_SIGNED_LINK_SECONDS;
   }
 
   async request(
@@ -217,28 +221,24 @@ export class StatementExportService {
       gate.scope,
     );
     if (!e.ok) return e;
-    const found: Result<StatementExportRow, DomainError> = await auditDenialAfter(
-      this.d,
-      actor,
-      gate.permission,
-      e.value,
-      propertyId,
-      meta,
-      (deny) =>
+    const found: Result<{ readonly row: StatementExportRow; readonly lifetime: number }, DomainError> =
+      await auditDenialAfter(this.d, actor, gate.permission, e.value, propertyId, meta, (deny) =>
         abortable(() =>
           this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
             const row = await tx.statementExports.get(exportId);
             if (!row || row.accountId !== accountId) return deny({ type: 'statement_export', id: exportId });
             const account = await tx.accounts.get(accountId);
             if (!account || !gate.admit(account)) return deny({ type: 'billable_account', id: accountId });
-            return ok(row);
+            // R1 / API-07: the link lifetime is the property's stored setting, read in this transaction.
+            const stored = await tx.settings.get();
+            return ok({ row, lifetime: stored?.signedLinkSeconds ?? this.fallbackSeconds() });
           }),
         ),
-    );
+      );
     if (!found.ok) return found;
-    const row = found.value;
+    const { row, lifetime } = found.value;
     if (row.state !== 'rendered' || row.pdfKey === null) return ok(dtoOf(row, null, null));
-    const link = await this.storage.objects.presignGet(row.pdfKey, this.storage.linkSeconds);
+    const link = await this.storage.objects.presignGet(row.pdfKey, lifetime);
     return ok(dtoOf(row, link.url, link.expiresAt));
   }
 

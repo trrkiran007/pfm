@@ -114,6 +114,8 @@ export const BillingSettingsFields = z.object({
   proRataEnabled: z.boolean(),
   parkingIncluded: z.boolean(),
   financialYearStartMonth: z.number().int().min(1).max(12),
+  /** API-07 / R1: the lifetime of signed document links in seconds (a stored setting, 60 to 900; default 300). */
+  signedLinkSeconds: z.number().int().min(60).max(900),
 });
 
 export const PatchBillingSettingsBody = BillingSettingsFields.partial()

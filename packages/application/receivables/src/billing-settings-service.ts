@@ -9,8 +9,10 @@ import {
 } from '@propsquare/application-kernel';
 import {
   changeFinancialYearStart,
+  DEFAULT_SIGNED_LINK_SECONDS,
   mergeBillingSettings,
   rekeyPlan,
+  signedLinkSecondsOf,
   type BillingSettings,
 } from '@propsquare/domain-receivables';
 import { domainError, err, localDateInZone, ok, type Actor } from '@propsquare/shared-kernel';
@@ -18,6 +20,11 @@ import { auditDenialAfter, enter, versionConflict, type Entered } from './access
 import { copyTemplateChargeHeads } from './template-heads';
 
 import { DEFAULT_SETTINGS_DTO, type BillingSettingsDto } from './dto';
+
+/** R1 / API-07: the billing settings as the API shows them, with the signed-link lifetime of the property. */
+export interface BillingSettingsView extends BillingSettingsDto {
+  readonly signedLinkSeconds: number;
+}
 import { datedHolders, holderOf, refusePrefixClash } from './prefix-rules';
 import type {
   BillingFlag,
@@ -52,6 +59,17 @@ export class BillingSettingsService {
     });
   }
 
+  /** R1 / API-07: the settings with the signed-link lifetime (the API view; `get` keeps the BIL-04 shape). */
+  async view(actor: Actor, propertyId: string, meta: RequestMeta): R<BillingSettingsView> {
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, { type: 'billing_settings' });
+    if (!e.ok) return e;
+    return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const stored = await tx.settings.get();
+      if (!stored) return ok({ ...DEFAULT_SETTINGS_DTO(), signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS });
+      return ok({ ...stored.settings, version: stored.version, signedLinkSeconds: stored.signedLinkSeconds });
+    });
+  }
+
   /**
    * BIL-04 / OQ-73: change any settings field the patch names. Optimistic version: the defaults are read at version 1
    * and the first change creates the stored row at version 2. The start of the financial year locks once any series has
@@ -60,10 +78,10 @@ export class BillingSettingsService {
   async update(
     actor: Actor,
     propertyId: string,
-    patch: Partial<BillingSettings>,
+    patch: Partial<BillingSettings> & { readonly signedLinkSeconds?: number },
     expectedVersion: number,
     meta: RequestMeta,
-  ): R<BillingSettingsDto> {
+  ): R<BillingSettingsView> {
     const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'billing_settings' });
     if (!e.ok) return e;
     // D2: a PATCH that names no setting is refused before anything is written (no version bump, no audit row).
@@ -73,6 +91,10 @@ export class BillingSettingsService {
           { field: 'body', message: 'nothing to change' },
         ]),
       );
+    // R1: the link lifetime is validated before anything is written (a value outside 60 to 900 is never clamped).
+    const { signedLinkSeconds: linkPatch, ...settingsPatch } = patch;
+    const linkSeconds = linkPatch === undefined ? undefined : signedLinkSecondsOf(linkPatch);
+    if (linkSeconds && !linkSeconds.ok) return err(linkSeconds.error);
     // Read before the transaction opens (no second connection inside one), and only for a setting the patch names.
     const switchedOff = new Set<BillingFlag>();
     for (const { field, flag } of FLAGGED_SETTINGS)
@@ -95,7 +117,8 @@ export class BillingSettingsService {
                   template,
                 )
               : { copied: 0, skipped: 0 };
-          const next = must(mergeBillingSettings(current.settings, patch));
+          const next = must(mergeBillingSettings(current.settings, settingsPatch));
+          const link = linkSeconds?.ok ? linkSeconds.value : current.signedLinkSeconds;
           // Restating the stored value is not a change (BIL-14, PRK-09).
           for (const { field, flag } of FLAGGED_SETTINGS)
             if (switchedOff.has(flag) && next[field] !== current.settings[field])
@@ -113,7 +136,7 @@ export class BillingSettingsService {
             must(changeFinancialYearStart({ from, to, anySeriesUsed: await tx.series.anyUsedInProperty() }));
             await this.rekeyUnusedSeries(tx, actor, e.value, propertyId, meta, { from, to, series, entities, holders });
           }
-          if (!(await tx.settings.save(next, expectedVersion))) abort(versionConflict());
+          if (!(await tx.settings.save(next, link, expectedVersion))) abort(versionConflict());
           await tx.audit.record({
             ...auditBy(actor, meta),
             action: 'receivables.billing_settings.updated',
@@ -121,10 +144,15 @@ export class BillingSettingsService {
             entityId: current.propertyId,
             tenantId: e.value.tenantId,
             propertyId,
-            before: { ...current.settings },
-            after: { ...next, chargeHeadsCopied: copy.copied, chargeHeadsSkipped: copy.skipped },
+            before: { ...current.settings, signedLinkSeconds: current.signedLinkSeconds },
+            after: {
+              ...next,
+              signedLinkSeconds: link,
+              chargeHeadsCopied: copy.copied,
+              chargeHeadsSkipped: copy.skipped,
+            },
           });
-          return ok({ ...next, version: expectedVersion + 1 });
+          return ok({ ...next, signedLinkSeconds: link, version: expectedVersion + 1 });
         }),
       ),
     );

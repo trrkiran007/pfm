@@ -12,6 +12,7 @@ import type {
 } from '@propsquare/application-receivables';
 import {
   DEFAULT_BILLING_SETTINGS,
+  DEFAULT_SIGNED_LINK_SECONDS,
   type BillingSettings,
   type SeriesKind,
   type SeriesPrefix,
@@ -62,6 +63,7 @@ const toSettings = (r: typeof s.propertyBilling.$inferSelect): SettingsRecord =>
   propertyId: r.propertyId,
   version: r.version,
   configuredAt: r.createdAt,
+  signedLinkSeconds: r.signedLinkSeconds,
   settings: {
     cycle: r.cycle as BillingSettings['cycle'],
     invoiceDay: r.invoiceDay,
@@ -435,6 +437,7 @@ export class DrizzleSettingsRepository implements SettingsRepository {
         tenantId: this.tenantId,
         propertyId: this.propertyId,
         ...defaultsRow(),
+        signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
         version: 1,
         createdBy: this.userId,
         updatedBy: this.userId,
@@ -445,10 +448,16 @@ export class DrizzleSettingsRepository implements SettingsRepository {
     return toSettings(r);
   }
 
-  async save(settings: BillingSettings, expectedVersion: number): Promise<boolean> {
+  async save(settings: BillingSettings, signedLinkSeconds: number, expectedVersion: number): Promise<boolean> {
     const done = await this.db
       .update(s.propertyBilling)
-      .set({ ...toRow(settings), version: expectedVersion + 1, updatedAt: sql`now()`, updatedBy: this.userId })
+      .set({
+        ...toRow(settings),
+        signedLinkSeconds,
+        version: expectedVersion + 1,
+        updatedAt: sql`now()`,
+        updatedBy: this.userId,
+      })
       .where(and(this.inScope(), eq(s.propertyBilling.version, expectedVersion)))
       .returning({ id: s.propertyBilling.id });
     return done.length === 1;

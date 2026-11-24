@@ -15,7 +15,11 @@ import {
   type PageRequest,
 } from '@propsquare/application-kernel';
 import type { BankDetails, BillingSettings, ChangeUsage, SeriesKind } from '@propsquare/domain-receivables';
-import { DEFAULT_BILLING_SETTINGS, initialSeriesYear } from '@propsquare/domain-receivables';
+import {
+  DEFAULT_BILLING_SETTINGS,
+  DEFAULT_SIGNED_LINK_SECONDS,
+  initialSeriesYear,
+} from '@propsquare/domain-receivables';
 import type { Clock, IdGenerator, LocalDate, Uuid } from '@propsquare/shared-kernel';
 import type {
   CollectingEntityRow,
@@ -579,17 +583,24 @@ export class FakeReceivables {
         const current = s.settings.find((r) => r.propertyId === propertyId);
         if (current) return current;
         mark();
-        const created = { propertyId, settings: DEFAULT_BILLING_SETTINGS, version: 1, configuredAt: new Date(0) };
+        const created = {
+          propertyId,
+          settings: DEFAULT_BILLING_SETTINGS,
+          signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
+          version: 1,
+          configuredAt: new Date(0),
+        };
         s.settings.push(created);
         return created;
       },
-      save: async (next: BillingSettings, expectedVersion: number) => {
+      save: async (next: BillingSettings, signedLinkSeconds: number, expectedVersion: number) => {
         const i = s.settings.findIndex((r) => r.propertyId === propertyId);
         if (i < 0 || s.settings[i]?.version !== expectedVersion) return false;
         mark();
         s.settings[i] = {
           propertyId,
           settings: next,
+          signedLinkSeconds,
           version: expectedVersion + 1,
           configuredAt: s.settings[i]!.configuredAt,
         };
@@ -855,6 +866,7 @@ export class FakeReceivables {
       this.state.settings.push({
         propertyId: PROPERTY,
         settings: DEFAULT_BILLING_SETTINGS,
+        signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
         version: 1,
         configuredAt: new Date(0),
       });

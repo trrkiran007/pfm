@@ -1,3 +1,4 @@
+import { SIGNED_LINK_MAX_SECONDS, SIGNED_LINK_MIN_SECONDS } from '@propsquare/domain-receivables';
 import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
 
 /**
@@ -29,9 +30,8 @@ export function canViewAccount(account: VisibleAccount, facts: ConsumerFacts): b
   return false;
 }
 
-/** API-07: the lifetime of a signed download link is a stored setting between 60 and 900 whole seconds (default in the caller). */
-export const SIGNED_LINK_MIN_SECONDS = 60;
-export const SIGNED_LINK_MAX_SECONDS = 900;
+/** API-07: the signed-link bounds are the domain values (60 to 900 whole seconds, R1). */
+export { SIGNED_LINK_MAX_SECONDS, SIGNED_LINK_MIN_SECONDS };
 
 /** The instant a signed link stops working, from the injected clock. A lifetime outside the bounds is refused (INVALID_STATE). */
 export function signedLinkExpiry(now: Date, lifetimeSeconds: number): Result<Date, DomainError> {

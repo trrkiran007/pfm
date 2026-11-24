@@ -152,7 +152,7 @@ export class ReceivablesController {
   ) {
     const p = parse(ReceivablesParams, params);
     const q = parse(ReadParamsSchema, query);
-    const settings = unwrap(await this.s.receivables.settings.get(actor, p.propertyId, meta));
+    const settings = unwrap(await this.s.receivables.settings.view(actor, p.propertyId, meta));
     return project(settings, parseList(q.fields));
   }
 

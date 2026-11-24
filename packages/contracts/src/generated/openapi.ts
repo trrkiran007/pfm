@@ -5508,6 +5508,7 @@ export interface components {
       proRataEnabled: boolean;
       parkingIncluded: boolean;
       financialYearStartMonth: number;
+      signedLinkSeconds: number;
       version: number;
     };
     PatchBillingSettings: {
@@ -5523,6 +5524,7 @@ export interface components {
       proRataEnabled?: boolean;
       parkingIncluded?: boolean;
       financialYearStartMonth?: number;
+      signedLinkSeconds?: number;
       /** @description Current version of the record (optimistic locking). */
       version: number;
     };
@@ -19575,6 +19577,7 @@ export interface operations {
            *       "proRataEnabled": false,
            *       "parkingIncluded": true,
            *       "financialYearStartMonth": 4,
+           *       "signedLinkSeconds": 300,
            *       "version": 1
            *     }
            */
@@ -19699,6 +19702,7 @@ export interface operations {
            *       "proRataEnabled": false,
            *       "parkingIncluded": true,
            *       "financialYearStartMonth": 4,
+           *       "signedLinkSeconds": 300,
            *       "version": 2
            *     }
            */

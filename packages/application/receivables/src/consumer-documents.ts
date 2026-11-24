@@ -7,16 +7,12 @@ import {
   type PageRequest,
   type RequestMeta,
 } from '@propsquare/application-kernel';
+import { DEFAULT_SIGNED_LINK_SECONDS } from '@propsquare/domain-receivables';
 import { err, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
 import { canViewAccount, type ConsumerFacts } from './consumer-access';
 import { toMinor, type AccountDto } from './dto';
-import {
-  DEFAULT_SIGNED_LINK_SECONDS,
-  consumerExportGate,
-  type StatementExportDto,
-  type StatementExportService,
-} from './statement-exports';
+import { consumerExportGate, type StatementExportDto, type StatementExportService } from './statement-exports';
 import { checkRange, statementInTx, type StatementDto, type StatementRange } from './statements';
 import type { InvoiceLineRow, InvoiceRow, R, ReceivablesDeps, ReceivablesObjectStore } from './ports';
 import type { SignedDocumentLink } from './document-links';
@@ -184,7 +180,7 @@ export class ConsumerDocumentService {
     invoiceId: string,
     meta: RequestMeta,
     withLines: boolean,
-  ): R<{ row: InvoiceRow; lines: readonly InvoiceLineRow[] | undefined }> {
+  ): R<{ row: InvoiceRow; lines: readonly InvoiceLineRow[] | undefined; lifetime: number }> {
     const e = await this.enterOwn(actor, propertyId, meta, { type: 'invoice', id: invoiceId });
     if (!e.ok) return e;
     const facts = await this.factsFor(actor, e.value.tenantId, propertyId);
@@ -196,7 +192,9 @@ export class ConsumerDocumentService {
           const account = await tx.accounts.get(row.accountId);
           if (!account || !canViewAccount(account, facts)) return deny({ type: 'invoice', id: invoiceId });
           const lines = withLines ? ((await tx.invoices.linesOf([row.id])).get(row.id) ?? []) : undefined;
-          return ok({ row, lines });
+          // R1 / API-07: the link lifetime is the property's stored setting, read in this transaction.
+          const stored = await tx.settings.get();
+          return ok({ row, lines, lifetime: stored?.signedLinkSeconds ?? DEFAULT_SIGNED_LINK_SECONDS });
         }),
       ),
     );
@@ -226,7 +224,7 @@ export class ConsumerDocumentService {
           { reason: 'pdf_not_rendered' },
         ]),
       );
-    const link = await this.objects.presignGet(key, DEFAULT_SIGNED_LINK_SECONDS);
+    const link = await this.objects.presignGet(key, v.value.lifetime);
     return ok({ url: link.url, expiresAt: link.expiresAt });
   }
 

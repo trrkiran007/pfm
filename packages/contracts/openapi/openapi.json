@@ -7188,6 +7188,11 @@
             "minimum": 1,
             "maximum": 12
           },
+          "signedLinkSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 900
+          },
           "version": {
             "type": "integer"
           }
@@ -7203,6 +7208,7 @@
           "proRataEnabled",
           "parkingIncluded",
           "financialYearStartMonth",
+          "signedLinkSeconds",
           "version"
         ]
       },
@@ -7256,6 +7262,11 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 12
+          },
+          "signedLinkSeconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 900
           },
           "version": {
             "type": "integer",
@@ -28127,6 +28138,7 @@
                   "proRataEnabled": false,
                   "parkingIncluded": true,
                   "financialYearStartMonth": 4,
+                  "signedLinkSeconds": 300,
                   "version": 1
                 }
               }
@@ -28275,6 +28287,7 @@
                   "proRataEnabled": false,
                   "parkingIncluded": true,
                   "financialYearStartMonth": 4,
+                  "signedLinkSeconds": 300,
                   "version": 2
                 }
               }

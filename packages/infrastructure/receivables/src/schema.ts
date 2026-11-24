@@ -52,6 +52,7 @@ export const propertyBilling = receivablesSchema.table('property_billing', {
   proRataEnabled: boolean('pro_rata_enabled').notNull(),
   parkingIncluded: boolean('parking_included').notNull(),
   financialYearStartMonth: smallint('financial_year_start_month').notNull(),
+  signedLinkSeconds: integer('signed_link_seconds').notNull(),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),

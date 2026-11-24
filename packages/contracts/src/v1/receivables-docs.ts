@@ -45,6 +45,7 @@ const settings = {
   proRataEnabled: false,
   parkingIncluded: true,
   financialYearStartMonth: 4,
+  signedLinkSeconds: 300,
   version: 1,
 };
 
