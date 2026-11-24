@@ -730,6 +730,8 @@ describe('BR-MNY-05 / ADR-0015 numbering under concurrency', () => {
     const flaky: ReceivablesUnitOfWork = {
       snapshot: (scope, fn) => inner.snapshot(scope, fn),
       storedIdempotency: (scope, actor, k) => inner.storedIdempotency(scope, actor, k),
+      billingPropertyIds: (tenantId) => inner.billingPropertyIds(tenantId),
+      stalePostingRuns: (tenantId, updatedBefore) => inner.stalePostingRuns(tenantId, updatedBefore),
       run: (scope, fn) =>
         inner.run(scope, (tx) =>
           fn({

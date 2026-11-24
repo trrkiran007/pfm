@@ -23,7 +23,7 @@ import { startWorkerScheduler } from './scheduler/composition';
 import { bookingsScheduledJobs } from './composition/bookings-jobs';
 import { receivablesScheduledJobs } from './receivables/jobs';
 import { receivablesRunJobs } from './receivables/run-jobs';
-import { receivablesWorkerDeps } from './receivables/deps';
+import { receivablesWorkerDeps } from './composition/receivables-deps';
 import { notificationAttempts } from './bookings/notification-attempts';
 
 /** BIL-06 / BIL-05 / R-01 intervals: operational, not business rules; a run is due once a day on its invoice day. */
