@@ -206,3 +206,44 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
     for (const a of alerts) for (const v of Object.values(a.attrs)) expect(String(v)).not.toMatch(/@|INV\//);
   });
 });
+
+describe('m5 (R-01, BR-MNY-03): a reconciliation finding is append-only for the owner too, and never soft-deleted', () => {
+  /** One finding row, written as the owner (the fixture of the guards). */
+  async function oneFinding(): Promise<{ id: string; propertyId: string }> {
+    const propertyId = ids.next();
+    const id = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.reconciliation_finding (id, tenant_id, property_id, check_date, kind, subject_kind, subject_id, expected, actual)
+       VALUES ($1, $2, $3, '2026-12-01', 'series_gap', 'number_series', $4, '51', 'absent')`,
+      [id, ids.next(), propertyId, ids.next()],
+    );
+    return { id, propertyId };
+  }
+
+  it('m5: Given a finding, When the owner updates it, Then the append-only trigger refuses the change (not only the grant)', async () => {
+    const f = await oneFinding();
+    await expect(
+      db.superPool.query(`UPDATE receivables.reconciliation_finding SET expected = 'changed' WHERE id = $1`, [f.id]),
+    ).rejects.toThrow(/append-only/);
+  });
+
+  it('m5: Given findings, When the owner truncates the table, Then the statement-level trigger refuses it and the rows stay', async () => {
+    const f = await oneFinding();
+    await expect(db.superPool.query(`TRUNCATE receivables.reconciliation_finding`)).rejects.toThrow(/append-only/);
+    const left = await db.superPool.query(`SELECT count(*)::int AS n FROM receivables.reconciliation_finding WHERE id = $1`, [
+      f.id,
+    ]);
+    expect(left.rows[0].n).toBe(1);
+  });
+
+  it('m5: Given a finding, When it is written with a deleted_at, Then the CHECK refuses it (a finding is never soft-deleted)', async () => {
+    await expect(
+      db.superPool.query(
+        `INSERT INTO receivables.reconciliation_finding (id, tenant_id, property_id, check_date, kind, subject_kind, subject_id, expected, actual, deleted_at)
+         VALUES ($1, $2, $3, '2026-12-01', 'series_gap', 'number_series', $4, '51', 'absent', now())`,
+        [ids.next(), ids.next(), ids.next(), ids.next()],
+      ),
+    ).rejects.toThrow(/reconciliation_finding_not_deleted|check constraint/);
+  });
+});
+
