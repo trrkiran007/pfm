@@ -34,6 +34,7 @@
       "@propsquare/domain-receivables": ["packages/domain/receivables/src/index.ts"],
       "@propsquare/application-receivables": ["packages/application/receivables/src/index.ts"],
       "@propsquare/application-receivables/public": ["packages/application/receivables/src/public.ts"],
+      "@propsquare/application-receivables/system-entry": ["packages/application/receivables/src/system-entry.ts"],
       "@propsquare/infrastructure-receivables": ["packages/infrastructure/receivables/src/index.ts"]
     }
   },

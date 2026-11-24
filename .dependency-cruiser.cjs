@@ -160,6 +160,14 @@ module.exports = {
       from: { path: '^apps/(web|mobile|desktop)/' },
       to: { path: '^packages/(domain|application|infrastructure)/' },
     },
+    {
+      name: 'api-never-reaches-receivables-system-entry',
+      comment:
+        'I4 S5 R3 (CLAUDE.md sections 4 and 5): the actor-less system entry point of invoice runs is for the worker composition root only; the HTTP API cannot plan or post a run as the system actor.',
+      severity: 'error',
+      from: { path: '^apps/api/' },
+      to: { path: 'receivables/(src|dist)/system-entry\\.(ts|js|d\\.ts)$' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
