@@ -47,6 +47,18 @@ describe('BIL-07 invoice document: escaping and template (Chromium renders what 
     expect(cancelled).not.toMatch(/Status/);
   });
 
+  it('C1 (fix 3, BIL-07, OQ-93): the CANCELLED mark follows cancelled_at; the date line appears only when a date is stored', () => {
+    const markOnly = renderInvoiceHtml(view({ cancelled: true, cancelledOn: null }));
+    expect(markOnly).toContain('CANCELLED');
+    expect(markOnly).not.toContain('Cancelled on');
+    const dated = renderInvoiceHtml(view({ cancelled: true, cancelledOn: '2026-12-01' }));
+    expect(dated).toContain('CANCELLED');
+    expect(dated).toContain('Cancelled on 2026-12-01');
+    const posted = renderInvoiceHtml(view({ cancelled: false, cancelledOn: null }));
+    expect(posted).not.toContain('CANCELLED');
+    expect(posted).not.toContain('Cancelled on');
+  });
+
   it('BIL-07: escapeHtml escapes the five markup characters, once, in one function', () => {
     expect(escapeHtml(`<>&"'`)).toBe('&lt;&gt;&amp;&quot;&#39;');
     expect(escapeHtml('&amp;')).toBe('&amp;amp;');
