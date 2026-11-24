@@ -222,24 +222,19 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
   async snapshot<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> {
     const { tenantId, propertyId } = scope;
     const actor = scope.userId ?? null;
-    const client = await this.d.pool.connect();
-    try {
-      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      await client.query(
-        `SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true),
-                set_config('app.user_id', $3, true), set_config('app.scope', 'tenant', true)`,
-        [tenantId, propertyId, actor ?? ''],
-      );
-      await client.query(`SET LOCAL lock_timeout = '${RECEIVABLES_LOCK_TIMEOUT_MS}ms'`);
-      const result = await fn(this.txOf(client, drizzle(client) as Tx['db'], tenantId, propertyId, actor));
-      await client.query('COMMIT');
-      return result;
-    } catch (e) {
-      await client.query('ROLLBACK').catch(() => undefined);
-      mapSqlError(e);
-    } finally {
-      client.release();
-    }
+    // m13: the RLS context and the transaction come from the platform helper (transaction-local settings, bound values).
+    return withRequestTransaction(
+      this.d.pool,
+      { tenantId, propertyId, userId: actor, snapshot: 'repeatable_read_read_only' },
+      async ({ client, db }) => {
+        try {
+          await client.query(`SET LOCAL lock_timeout = '${RECEIVABLES_LOCK_TIMEOUT_MS}ms'`);
+          return await fn(this.txOf(client, db, tenantId, propertyId, actor));
+        } catch (e) {
+          mapSqlError(e);
+        }
+      },
+    );
   }
 
   private txOf(

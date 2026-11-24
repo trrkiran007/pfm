@@ -413,7 +413,8 @@ function planAdHoc(
       return fromPreview('member', t.id, result, f.heads, f.headValues, descriptions, null, key);
     }
     const unit = units.get(t.id);
-    if (!unit) return plannedWith('unit', t.id, 'exception', 'CHARGE_HEAD_MISSING');
+    // m15: a unit the property does not hold is its own exception code (the request itself answers 404 first, factsOf).
+    if (!unit) return plannedWith('unit', t.id, 'exception', 'UNIT_NOT_FOUND');
     const rule = unitBillingRule(unit, false);
     if (rule === 'blocked') return plannedWith('unit', t.id, 'exception', 'UNIT_BLOCKED');
     if (rule === 'parking') return plannedWith('unit', t.id, 'exception', 'UNIT_NOT_BILLABLE');
@@ -982,17 +983,12 @@ export class InvoiceRunService {
     const e = await enter(this.d, actor, propertyId, 'invoice:delete', meta, { type: 'invoice_run', id: runId });
     if (!e.ok) return e;
     const tenantId = e.value.tenantId;
-    return abortable(() =>
-      this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
-        const run = await tx.runs.get(runId, { forUpdate: true });
-        if (!run)
-          return notFoundLogged(
-            this.d.denials,
-            actor,
-            'invoice:delete',
-            { tenantId, propertyId, entityType: 'invoice_run', entityId: runId },
-            meta,
-          );
+    // m12: a run the property does not hold is a 404 whose denial row is written after the transaction (auditDenialAfter).
+    return auditDenialAfter(this.d, actor, 'invoice:delete', e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          const run = await tx.runs.get(runId, { forUpdate: true });
+          if (!run) return deny({ type: 'invoice_run', id: runId });
         if (!invoiceRunMachine.canTransition(run.state, 'discarded')) return err(invalidRunState(run.state));
         if (run.version !== version) return err(versionConflict());
         const next: InvoiceRunRow = {
@@ -1013,7 +1009,8 @@ export class InvoiceRunService {
           after: { state: 'discarded' },
         });
         return ok(runView(next));
-      }),
+        }),
+      ),
     );
   }
 }
@@ -1076,12 +1073,15 @@ export class InvoiceRunPoster {
       const prefetch = await this.d.uow.snapshot(scope, async (tx) => {
         const run = await tx.runs.get(job.runId);
         if (!run) return null;
-        return { run, batch: await tx.runItems.readyAfter(job.runId, 0, run.batchSize) };
+        // m8: whether an earlier delivery of this event already consumed it (its batches are recorded in the inbox).
+        const seen = await tx.inbox.seen(RUN_POSTER_CONSUMER, job.eventId);
+        return { run, seen, batch: await tx.runItems.readyAfter(job.runId, 0, run.batchSize) };
       });
       if (!prefetch || prefetch.run.propertyId !== job.propertyId) return { status: 'not_found', invoices, skipped };
-      const { run, batch } = prefetch;
+      const { run, batch, seen } = prefetch;
       if (run.state === 'failed') return { status: 'failed', invoices, skipped, code: run.failureCode ?? undefined };
-      if (run.state === 'posted' || run.state === 'discarded') return { status: 'completed', invoices, skipped };
+      if (run.state === 'posted' || run.state === 'discarded')
+        return { status: seen ? 'duplicate' : 'completed', invoices, skipped };
       if (run.state !== 'posting') return { status: 'not_posting', invoices, skipped };
       if (batch.length === 0) {
         await this.finish(scope, job, actor);
@@ -1090,7 +1090,14 @@ export class InvoiceRunPoster {
       const names = await this.namesOf(job.tenantId, job.propertyId, batch);
       try {
         const outcome = await this.d.uow.run(scope, (tx) =>
-          this.postBatch(tx, { candidate: batch, names, timezone: property.timezone, actor, meta, job }),
+          this.postBatch(tx, {
+            candidate: batch,
+            names,
+            timezone: property.timezone,
+            actor,
+            meta,
+            job: { ...job },
+          }),
         );
         if (outcome === 'retry') continue;
         invoices += outcome.invoices;
@@ -1147,12 +1154,14 @@ export class InvoiceRunPoster {
       readonly timezone: string;
       readonly actor: Actor;
       readonly meta: RequestMeta;
-      readonly job: { readonly runId: string; readonly tenantId: string; readonly propertyId: string };
+      readonly job: { readonly runId: string; readonly tenantId: string; readonly propertyId: string; readonly eventId: string };
     },
   ): Promise<'retry' | { readonly invoices: number; readonly skipped: number }> {
     const gate = await enterPostingGate(tx, { timezone: c.timezone, clock: this.d.clock });
     const run = await tx.runs.get(c.job.runId, { forUpdate: true });
     if (!run || run.state !== 'posting') return { invoices: 0, skipped: 0 };
+    // m8: the event is recorded in the inbox by the batch that consumes it, in the same transaction as the batch's effect.
+    await tx.inbox.record(RUN_POSTER_CONSUMER, c.job.eventId, c.job.tenantId);
     const batch = await tx.runItems.readyAfter(c.job.runId, 0, run.batchSize);
     if (batch.length !== c.candidate.length || batch.some((b, i) => b.id !== c.candidate[i]?.id)) return 'retry';
     const locked = await tx.accounts.lockParties(batch.map((i) => ({ kind: i.subjectKind, id: i.subjectId })));
@@ -1264,6 +1273,8 @@ export class InvoiceRunPoster {
     await this.d.uow.run(scope, async (tx) => {
       const run = await tx.runs.get(job.runId, { forUpdate: true });
       if (!run || run.state !== 'posting') return;
+      // m7: the finish is a move of the run machine (posting to posted).
+      if (!invoiceRunMachine.canTransition(run.state, 'posted')) abort(invalidRunState(run.state));
       // The dates are fixed when the post starts (OQ-66); a posting run always has them.
       if (run.issueDate === null || run.dueDate === null) throw new Error('a posting run has its issue and due dates');
       const counts = await tx.runItems.countsOf(job.runId);
@@ -1326,6 +1337,8 @@ export class InvoiceRunPoster {
     await this.d.uow.run(scope, async (tx) => {
       const run = await tx.runs.get(runId, { forUpdate: true });
       if (!run || run.state !== 'posting') return;
+      // m7: the failure is a move of the run machine (posting to failed).
+      if (!invoiceRunMachine.canTransition(run.state, 'failed')) abort(invalidRunState(run.state));
       const next: InvoiceRunRow = {
         ...run,
         state: 'failed',

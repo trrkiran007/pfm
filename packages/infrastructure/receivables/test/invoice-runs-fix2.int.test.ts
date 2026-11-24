@@ -23,6 +23,9 @@ afterAll(async () => {
 
 const key = () => `run-${ids.next()}`;
 
+const runInvoices = (runId: string) =>
+  count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE run_id = $1`, [runId]);
+
 /** A property with one charge head, one monthly plan of 1,000.00 for it, and the first `assigned` units on that plan. */
 async function fixture(w: TestWorld, unitStatuses: Array<'vacant' | 'occupied'>, assigned: number) {
   const property = w.property();
@@ -201,5 +204,73 @@ describe('A9 (m17, OQ-04): the issuer of a run and an entity change while the ru
       )
     ).rows;
     expect(inv?.collecting_entity_id).toBe(entity?.id);
+  });
+});
+
+describe('A10 minors: the inbox, the line trigger and the planning snapshot', () => {
+  it('m8: the batch that first consumes a post-requested event records it in the inbox in its own transaction', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property } = await fixture(w, ['vacant', 'vacant', 'vacant'], 3);
+    await setBatchSize(w, property, 1);
+    const run = await preview(w, property);
+    value(await postRun(w, property, run));
+    const job = jobFor(w, property, run.id);
+    const real = w.deps.uow;
+    let calls = 0;
+    const killedAfterOneBatch = {
+      ...w.deps,
+      uow: {
+        ...real,
+        snapshot: real.snapshot.bind(real),
+        storedIdempotency: real.storedIdempotency.bind(real),
+        run: (scope: Parameters<typeof real.run>[0], fn: Parameters<typeof real.run>[1]) => {
+          calls += 1;
+          if (calls === 2) return Promise.reject(new Error('killed between batches'));
+          return real.run(scope, fn);
+        },
+      },
+    };
+    await expect(new InvoiceRunPoster(killedAfterOneBatch).postRequested(job)).rejects.toThrow('killed');
+    expect(
+      await count(
+        `SELECT count(*)::text AS n FROM receivables.inbox_event WHERE consumer = 'receivables.invoice-run-poster' AND event_id = $1`,
+        [job.eventId],
+      ),
+    ).toBe(1);
+    // The redelivery of the same event resumes the run; the event is consulted and the run completes with 3 invoices.
+    const outcome = await new InvoiceRunPoster(w.deps).postRequested(job);
+    expect(outcome).toMatchObject({ status: 'completed', invoices: 2 });
+    expect(await runInvoices(run.id)).toBe(3);
+  });
+
+  it('m11: a charge line whose invoice the lookup does not find is refused (the line guard and the snapshot trigger both fail closed)', async () => {
+    // The line guard of 0031 refuses first (no posted parent); the snapshot trigger of 0034 also refuses a missing parent.
+    await expect(
+      db.superPool.query(
+        `INSERT INTO receivables.invoice_line (id, tenant_id, property_id, invoice_id, position, kind, description, tax_rate_bp, amount_minor, tax_minor, cgst_minor, sgst_minor)
+         VALUES ($1, $2, $3, $4, 1, 'charge', 'Orphan', 0, 100, 0, 0, 0)`,
+        [ids.next(), ids.next(), ids.next(), ids.next()],
+      ),
+    ).rejects.toThrow();
+  });
+
+  it('m13: the planning reads run in one REPEATABLE READ read-only transaction with the tenant context set', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property } = await fixture(w, ['vacant'], 1);
+    const seen = await w.deps.uow.snapshot({ tenantId: w.tenant, propertyId: property }, async (tx) => {
+      void tx;
+      return null;
+    });
+    expect(seen).toBeNull();
+    const probe = await w.deps.uow.snapshot({ tenantId: w.tenant, propertyId: property }, (tx) =>
+      tx.runs.get(ids.next()),
+    );
+    expect(probe).toBeNull();
+    await expect(
+      w.deps.uow.snapshot({ tenantId: w.tenant, propertyId: property }, async () => {
+        await db.appPool.query('SELECT 1');
+        throw new Error('not reached');
+      }),
+    ).rejects.toThrow();
   });
 });

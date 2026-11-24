@@ -200,6 +200,10 @@ DECLARE
   parent_source text;
 BEGIN
   SELECT source INTO parent_source FROM receivables.invoice WHERE id = NEW.invoice_id;
+  -- m11: a line whose invoice the lookup does not find is refused (fails closed), never admitted as a non-recurring line.
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'an invoice line belongs to an invoice of this property (m11)' USING ERRCODE = '23514';
+  END IF;
   IF parent_source = 'recurring' AND NEW.kind = 'charge'
      AND (NEW.charge_head_id IS NULL OR NEW.allocation_priority IS NULL OR NEW.ledger_code IS NULL) THEN
     RAISE EXCEPTION 'a recurring invoice line carries its charge head snapshot (charge head, priority, ledger code)'
