@@ -31,6 +31,8 @@ export const DEFAULT_MAX_BATCHES = 20;
 
 export interface TenantJobDefinition {
   readonly kind: 'tenant';
+  /** The default: each batch runs inside the tenant's transaction (see TenantIdJobDefinition for the other). */
+  readonly transaction?: 'tenant';
   readonly name: string;
   readonly everyMs: number;
   readonly attempts?: number;
@@ -43,13 +45,14 @@ export interface TenantJobDefinition {
 }
 
 /**
- * I4 slice 6 (M4, CLAUDE.md section 9): a tenant job that opens no transaction of its own. It is handed the tenant id and its
- * use cases open their own transactions with that tenant's RLS context, so it never holds a connection while it waits for
- * another one (a `tenant` job holds its tenant transaction for the whole batch, which starves a pool smaller than the jobs
- * running at once). The fan-out of its parent is the same as for a `tenant` job.
+ * I4 slice 6 (M4, CLAUDE.md section 9): a tenant job with `transaction: 'none'` opens no transaction of its own. It is handed
+ * the tenant id and its use cases open their own transactions with that tenant's RLS context, so it never holds a connection
+ * while it waits for another one (a `tenant` job holds its tenant transaction for the whole batch, which starves a pool
+ * smaller than the jobs running at once). Its parent fans out exactly as for a `tenant` job.
  */
 export interface TenantIdJobDefinition {
-  readonly kind: 'tenant-id';
+  readonly kind: 'tenant';
+  readonly transaction: 'none';
   readonly name: string;
   readonly everyMs: number;
   readonly attempts?: number;
@@ -175,8 +178,8 @@ export async function processScheduledJob(job: ScheduledJobRef, deps: ProcessorD
     return;
   }
   const tenantId = job.tenantId;
-  // M4: a tenant-id job opens no transaction here; its use cases do (one connection at a time).
-  if (def.kind === 'tenant-id') {
+  // M4: a job with no transaction is handed the tenant id; its use cases open their own (one connection at a time).
+  if (def.transaction === 'none') {
     await def.run({ ...ctx, tenantId });
     return;
   }

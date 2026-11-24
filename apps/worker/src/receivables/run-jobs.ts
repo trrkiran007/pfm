@@ -1,4 +1,4 @@
-// The scheduled jobs of invoice runs and of the reconciliation (I4 slice 6, BIL-06, R-01). Each is a TENANT-ID job (M4): the
+// The scheduled jobs of invoice runs and of the reconciliation (I4 slice 6, BIL-06, R-01). Each is a tenant job with no transaction (M4): the
 // scheduler enumerates the tenants from the directory (ps_system, the only cross-tenant read) and hands each child the tenant
 // id. The job opens no transaction of its own; its use cases open one per step with that tenant's RLS context, so a job never
 // holds a connection while it waits for another (CLAUDE.md sections 5 and 9). The slot id makes each slot run once across
@@ -44,7 +44,8 @@ export function receivablesRunJobs(
   });
   return [
     {
-      kind: 'tenant-id',
+      kind: 'tenant',
+      transaction: 'none',
       name: 'receivables.invoice-run-schedule',
       everyMs: cfg.scheduleEveryMs,
       run: async ({ tenantId, slot }) => {
@@ -52,7 +53,8 @@ export function receivablesRunJobs(
       },
     },
     {
-      kind: 'tenant-id',
+      kind: 'tenant',
+      transaction: 'none',
       name: 'receivables.invoice-run-sweep',
       everyMs: cfg.sweepEveryMs,
       run: async ({ tenantId, slot }) => {
@@ -60,7 +62,8 @@ export function receivablesRunJobs(
       },
     },
     {
-      kind: 'tenant-id',
+      kind: 'tenant',
+      transaction: 'none',
       name: 'receivables.reconciliation',
       everyMs: cfg.reconcileEveryMs,
       run: async ({ tenantId, slot }) => {

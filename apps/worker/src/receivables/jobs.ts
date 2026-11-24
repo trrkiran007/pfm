@@ -1,6 +1,6 @@
 // Scheduled jobs of the receivables context run by the worker (I4 slice 1, ADR-0007). Each is a tenant job: the
 // scheduler fans it out per active tenant and the child runs inside that tenant's RLS transaction.
-import { purgeExpiredIdempotencyKeys, type ScheduledJobDefinition } from '@propsquare/platform';
+import { purgeExpiredIdempotencyKeys, type ScheduledJobDefinition, type TenantJobDefinition } from '@propsquare/platform';
 
 export const RECEIVABLES_IDEMPOTENCY_PURGE_JOB = 'receivables.idempotency-purge';
 
@@ -15,7 +15,8 @@ export interface ReceivablesJobsWorkerConfig {
 
 /** The receivables scheduled jobs: the idempotency purge of receivables.idempotency_key. */
 export function receivablesScheduledJobs(cfg: ReceivablesJobsWorkerConfig): ScheduledJobDefinition[] {
-  return [
+  // Typed as the tenant kind: the no-transaction kind (M4) is a different member of the union.
+  const jobs: TenantJobDefinition[] = [
     {
       kind: 'tenant',
       name: RECEIVABLES_IDEMPOTENCY_PURGE_JOB,
@@ -31,4 +32,5 @@ export function receivablesScheduledJobs(cfg: ReceivablesJobsWorkerConfig): Sche
       },
     },
   ];
+  return jobs;
 }

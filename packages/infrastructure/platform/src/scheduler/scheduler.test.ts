@@ -206,14 +206,15 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
   });
 });
 
-describe('M4 (CLAUDE.md section 9): a tenant-id job is handed the tenant id and opens no transaction of its own', () => {
+describe('M4 (CLAUDE.md section 9): a job with no transaction is handed the tenant id and opens none of its own', () => {
   const directory: TenantDirectory = { activeTenantIds: async () => ['t-a', 't-b'] };
 
-  it('M4: Given a tenant-id job with a tenant id, When processed, Then it runs with that tenant and no tenant transaction is opened', async () => {
+  it('M4: Given a job with transaction none and a tenant id, When processed, Then it runs with that tenant and no tenant transaction is opened', async () => {
     const seen: string[] = [];
     let opened = 0;
     const def: ScheduledJobDefinition = {
-      kind: 'tenant-id',
+      kind: 'tenant',
+      transaction: 'none',
       name: 'receivables.m4-probe',
       everyMs: 900_000,
       run: async (ctx) => {
@@ -237,11 +238,12 @@ describe('M4 (CLAUDE.md section 9): a tenant-id job is handed the tenant id and 
     expect(opened).toBe(0);
   });
 
-  it('M4: Given a tenant-id parent payload without a tenant, When processed, Then it fans out per tenant and runs no tenant work', async () => {
+  it('M4: Given a job with transaction none and a parent payload without a tenant, When processed, Then it fans out per tenant and runs no tenant work', async () => {
     const { queue, jobs } = memoryQueue();
     let ran = 0;
     const def: ScheduledJobDefinition = {
-      kind: 'tenant-id',
+      kind: 'tenant',
+      transaction: 'none',
       name: 'receivables.m4-fan',
       everyMs: 900_000,
       run: async () => {
