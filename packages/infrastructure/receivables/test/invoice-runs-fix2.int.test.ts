@@ -163,3 +163,43 @@ describe('A5 (M7, OQ-66): a recurring run is not posted before its period invoic
     expect(value(await postRun(w, property, run)).body.state).toBe('posting');
   });
 });
+
+describe('A9 (m17, OQ-04): the issuer of a run and an entity change while the run is unfinished', () => {
+  it('A9 / OQ-04: a collecting entity change is refused (ENTITY_CHANGE_BLOCKED) while a run is previewed or posting', async () => {
+    const w = makeWorld(db, '2026-12-02T10:00:00');
+    const { property } = await fixture(w, ['vacant'], 1);
+    const run = await preview(w, property);
+    const previewed = await w.create(property, { legalName: 'Second Trust' });
+    expect(previewed, 'a run previewed and not posted blocks the change').toMatchObject({
+      ok: false,
+      error: { code: 'ENTITY_CHANGE_BLOCKED' },
+    });
+    value(await postRun(w, property, run));
+    const posting = await w.create(property, { legalName: 'Second Trust' });
+    expect(posting).toMatchObject({ ok: false, error: { code: 'ENTITY_CHANGE_BLOCKED' } });
+  });
+
+  it('A9: a resume on a later day keeps the run issue date and the issuing entity of that date', async () => {
+    const w = makeWorld(db, '2026-12-02T10:00:00');
+    const { property } = await fixture(w, ['vacant'], 1);
+    const run = await preview(w, property);
+    value(await postRun(w, property, run));
+    w.setTime('2026-12-06T10:00:00');
+    const outcome = await new InvoiceRunPoster(w.deps).postRequested(jobFor(w, property, run.id));
+    expect(outcome).toMatchObject({ status: 'completed', invoices: 1 });
+    const [inv] = (
+      await db.superPool.query<{ issue_date: string; collecting_entity_id: string }>(
+        `SELECT issue_date::text AS issue_date, collecting_entity_id FROM receivables.invoice WHERE run_id = $1`,
+        [run.id],
+      )
+    ).rows;
+    expect(inv?.issue_date).toBe('2026-12-02');
+    const [entity] = (
+      await db.superPool.query<{ id: string }>(
+        `SELECT id FROM receivables.collecting_entity WHERE property_id = $1 ORDER BY effective_from`,
+        [property],
+      )
+    ).rows;
+    expect(inv?.collecting_entity_id).toBe(entity?.id);
+  });
+});

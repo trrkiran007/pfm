@@ -143,7 +143,7 @@ export interface PostingGate {
  */
 export async function enterPostingGate(
   tx: ReceivablesTx,
-  ctx: { readonly timezone: string; readonly clock: Clock },
+  ctx: { readonly timezone: string; readonly clock: Clock; readonly issueOn?: LocalDate },
 ): Promise<PostingGate> {
   const gate = await tx.settings.lockGateForShare();
   if (!gate)
@@ -158,7 +158,8 @@ export async function enterPostingGate(
     effectiveTo: e.effectiveTo,
     cancelled: e.cancelledAt !== null,
   }));
-  const issuer = must(resolveIssuer(windows, today));
+  // A9 (m17): the issuer is the entity in force on the run's issue date (a resume posts with that date), else on today.
+  const issuer = must(resolveIssuer(windows, ctx.issueOn ?? today));
   const entity = entities.find((e) => e.id === issuer.id);
   if (!entity) abort(domainError('INVALID_STATE', 'The issuing collecting entity is missing'));
   return { settings: gate.settings, entity, today };
@@ -181,7 +182,11 @@ export async function postInvoices(
     abort(domainError('INVALID_STATE', 'A posting cannot mix opening and ad-hoc invoices in one batch'));
   const kind: SeriesKind = opening > 0 ? 'opening' : 'invoice';
   // 1-2. The gate and the issuing entity on the issue date (ADR-0015, OQ-67, BR-RWA-01), shared with every writer.
-  const { settings, entity, today: gateToday } = await enterPostingGate(tx, ctx);
+  const { settings, entity, today: gateToday } = await enterPostingGate(tx, {
+    timezone: ctx.timezone,
+    clock: ctx.clock,
+    issueOn: ctx.issueOn,
+  });
   const today = ctx.issueOn ?? gateToday;
   const now = ctx.clock.now();
   // OQ-70: a taxed line needs the issuing entity's tax registration. Untaxed lines still post without one.

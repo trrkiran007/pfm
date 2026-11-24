@@ -476,16 +476,19 @@ export class DrizzleChangeUsageRepository implements ChangeUsageRepository {
   ) {}
 
   /**
-   * ADR-0015 / OQ-67 guard: accounts with balance or advance. Unfinished invoice runs join from slice 5 (the seam is the
-   * `unfinishedRuns` count, zero until the runs table exists).
+   * ADR-0015 / OQ-67 guard: accounts with balance or advance, and the unfinished invoice runs (A9, OQ-04): a run that is
+   * previewed, awaiting approval, posting or failed has not finished, so the collecting entity cannot change under it.
    */
   async usage(): Promise<{ accountsWithBalance: number; accountsWithAdvance: number; unfinishedRuns: number }> {
-    const result = await this.db.execute<{ bal: number; adv: number }>(sql`
-      SELECT count(*) FILTER (WHERE balance_minor > 0)::int AS bal,
-             count(*) FILTER (WHERE advance_balance_minor > 0)::int AS adv
-        FROM receivables.billable_account
-       WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId} AND deleted_at IS NULL`);
-    const row = result.rows[0] ?? { bal: 0, adv: 0 };
-    return { accountsWithBalance: row.bal, accountsWithAdvance: row.adv, unfinishedRuns: 0 };
+    const result = await this.db.execute<{ bal: number; adv: number; runs: number }>(sql`
+      SELECT (SELECT count(*) FILTER (WHERE balance_minor > 0)::int FROM receivables.billable_account
+               WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId} AND deleted_at IS NULL) AS bal,
+             (SELECT count(*) FILTER (WHERE advance_balance_minor > 0)::int FROM receivables.billable_account
+               WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId} AND deleted_at IS NULL) AS adv,
+             (SELECT count(*)::int FROM receivables.invoice_run
+               WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId}
+                 AND state IN ('previewed', 'awaiting_approval', 'posting', 'failed')) AS runs`);
+    const row = result.rows[0] ?? { bal: 0, adv: 0, runs: 0 };
+    return { accountsWithBalance: row.bal, accountsWithAdvance: row.adv, unfinishedRuns: row.runs };
   }
 }
