@@ -9,7 +9,6 @@ import {
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import {
-  err,
   ok,
   type Actor,
   type DomainError,
