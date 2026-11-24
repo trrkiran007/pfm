@@ -444,8 +444,13 @@ describe('NFR-02 bounded reads and batched writes', () => {
     const run = await preview(w, property, { ...w.deps, parties: counted });
     expect(run.counts.ready).toBe(200);
     const total = Object.values(calls).reduce((a, b) => a + b, 0);
-    expect(total).toBeLessThanOrEqual(2);
+    // Four batched reads per run (units, billable members, and from A6 the primary occupants and the parking
+    // allotments, owner ruling O1 2026-11-24), each at most once whatever the unit count.
+    expect(total).toBeLessThanOrEqual(4);
     expect(calls['allUnits']).toBe(1);
+    expect(calls['billableMembers'] ?? 0).toBeLessThanOrEqual(1);
+    expect(calls['primaryOccupants'] ?? 0).toBeLessThanOrEqual(1);
+    expect(calls['parkingAllotments'] ?? 0).toBeLessThanOrEqual(1);
   });
 
   it('CLAUDE.md section 4 (carried): batched account creation issues one statement per party kind, not one per account', async () => {
