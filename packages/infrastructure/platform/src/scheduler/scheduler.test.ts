@@ -266,4 +266,3 @@ describe('M4 (CLAUDE.md section 9): a job with no transaction is handed the tena
     expect([...jobs.values()].map((j) => j.payload.tenantId)).toEqual(['t-a', 't-b']);
   });
 });
-

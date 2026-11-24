@@ -230,9 +230,10 @@ describe('m5 (R-01, BR-MNY-03): a reconciliation finding is append-only for the 
   it('m5: Given findings, When the owner truncates the table, Then the statement-level trigger refuses it and the rows stay', async () => {
     const f = await oneFinding();
     await expect(db.superPool.query(`TRUNCATE receivables.reconciliation_finding`)).rejects.toThrow(/append-only/);
-    const left = await db.superPool.query(`SELECT count(*)::int AS n FROM receivables.reconciliation_finding WHERE id = $1`, [
-      f.id,
-    ]);
+    const left = await db.superPool.query(
+      `SELECT count(*)::int AS n FROM receivables.reconciliation_finding WHERE id = $1`,
+      [f.id],
+    );
     expect(left.rows[0].n).toBe(1);
   });
 
@@ -246,4 +247,3 @@ describe('m5 (R-01, BR-MNY-03): a reconciliation finding is append-only for the 
     ).rejects.toThrow(/reconciliation_finding_not_deleted|check constraint/);
   });
 });
-

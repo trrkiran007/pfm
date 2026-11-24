@@ -13,8 +13,11 @@ import { receivablesRunServices } from '../src/composition/receivables-runs';
 import type { ReceivablesRunJobsConfig } from '../src/receivables/run-jobs';
 
 /** The run jobs over the services the composition root builds from the deps (m7). */
-const runJobs = (cfg: ReceivablesRunJobsConfig, deps: Parameters<typeof receivablesRunServices>[0], alerts: { alert: (n: string, a: Record<string, string | number>) => void }) =>
-  receivablesRunJobs(cfg, receivablesRunServices(deps, alerts));
+const runJobs = (
+  cfg: ReceivablesRunJobsConfig,
+  deps: Parameters<typeof receivablesRunServices>[0],
+  alerts: { alert: (n: string, a: Record<string, string | number>) => void },
+) => receivablesRunJobs(cfg, receivablesRunServices(deps, alerts));
 
 /**
  * I4 slice 6 (BIL-06, R-01): the worker's scheduled jobs and the notifier handler as the worker registers them. Each run job is

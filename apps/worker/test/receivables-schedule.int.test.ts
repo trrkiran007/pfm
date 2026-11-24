@@ -94,7 +94,10 @@ function staffOf(t: Tenant): Actor {
  */
 async function scheduleEntityChange(t: Tenant, oldEntityId: string, from: string): Promise<string> {
   const newEntityId = ids.next();
-  await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = $2 WHERE id = $1`, [oldEntityId, from]);
+  await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = $2 WHERE id = $1`, [
+    oldEntityId,
+    from,
+  ]);
   await db.superPool.query(
     `INSERT INTO receivables.collecting_entity (id, tenant_id, property_id, legal_name, tax_registration, effective_from,
        account_last4, wrapped_dek, bank_sealed)
@@ -124,7 +127,10 @@ const invoicesOf = async (propertyId: string) =>
 /** An alert sink that keeps what it was given (the name and the ids and codes only). */
 function alertSink() {
   const alerts: { name: string; attrs: Record<string, string | number> }[] = [];
-  return { alerts, sink: { alert: (name: string, attrs: Record<string, string | number>) => alerts.push({ name, attrs }) } };
+  return {
+    alerts,
+    sink: { alert: (name: string, attrs: Record<string, string | number>) => alerts.push({ name, attrs }) },
+  };
 }
 
 const DAY = 24 * 3_600_000;
@@ -497,9 +503,7 @@ describe('O1 (OQ-89) refusals: an alert per property, and the retryable slot fai
       (e: unknown) => e,
     );
     expect(err).toBeInstanceOf(InvoiceRunSlotError);
-    expect((err as InvoiceRunSlotError).failures).toEqual([
-      { propertyId: t.property, code: 'ENTITY_CHANGE_PENDING' },
-    ]);
+    expect((err as InvoiceRunSlotError).failures).toEqual([{ propertyId: t.property, code: 'ENTITY_CHANGE_PENDING' }]);
     expect(alerts).toEqual([
       {
         name: RUN_REFUSED_ALERT,
@@ -514,7 +518,9 @@ describe('O1 (OQ-89) refusals: an alert per property, and the retryable slot fai
     const t = newTenant();
     const clock = new FixedClock(KOLKATA_FIRST);
     const { deps, entityId } = await setUp(t, { runMode: 'auto_post' }, clock);
-    await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = '2026-11-30' WHERE id = $1`, [entityId]);
+    await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = '2026-11-30' WHERE id = $1`, [
+      entityId,
+    ]);
     const { alerts, sink } = alertSink();
     await expect(new InvoiceRunScheduler(deps, sink).runTenant(t.id, 'req-o1-f')).resolves.toBeDefined();
     expect(alerts).toEqual([

@@ -860,12 +860,14 @@ export interface ReconciliationReader {
   /** Each invoice's amount paid and the net credit applied to it (BR-BIL-08). */
   invoices(): Promise<{ readonly id: string; readonly amountPaidMinor: bigint; readonly appliedMinor: bigint }[]>;
   /** Each number series with the numbers of its invoices (cancelled ones keep theirs) and its next number. */
-  series(): Promise<{
-    readonly id: string;
-    readonly nextNumber: number;
-    readonly startNumber: number;
-    readonly numbers: number[];
-  }[]>;
+  series(): Promise<
+    {
+      readonly id: string;
+      readonly nextNumber: number;
+      readonly startNumber: number;
+      readonly numbers: number[];
+    }[]
+  >;
   /** Each run with the invoices it created, for the counter check (BIL-05). */
   runs(): Promise<
     {

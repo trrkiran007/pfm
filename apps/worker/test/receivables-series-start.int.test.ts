@@ -144,7 +144,9 @@ describe('M1 (BR-MNY-05, R-01) number series start', () => {
 
   it('M1: Given 52 used and 51 missing from a series starting at 50, When the reconciliation runs, Then one series_gap finding names 51 and one alert is raised', async () => {
     const { tenantId, propertyId, deps, clock } = await setUpSeries(50, 3);
-    await tamper(`UPDATE receivables.invoice SET sequence_no = 53 WHERE property_id = $1 AND sequence_no = 52`, [propertyId]);
+    await tamper(`UPDATE receivables.invoice SET sequence_no = 53 WHERE property_id = $1 AND sequence_no = 52`, [
+      propertyId,
+    ]);
     await tamper(`UPDATE receivables.number_series SET next_number = 54 WHERE property_id = $1`, [propertyId]);
     const alerts: Alert[] = [];
     await reconcile(deps, clock, alerts).checkTenant(tenantId, 'req-m1-gap');
@@ -156,7 +158,9 @@ describe('M1 (BR-MNY-05, R-01) number series start', () => {
 
   it('M1: Given two gaps in one series, When the reconciliation runs, Then two findings are written and exactly one alert is raised for the series', async () => {
     const { tenantId, propertyId, deps, clock } = await setUpSeries(50, 4);
-    await tamper(`UPDATE receivables.invoice SET sequence_no = 55 WHERE property_id = $1 AND sequence_no = 51`, [propertyId]);
+    await tamper(`UPDATE receivables.invoice SET sequence_no = 55 WHERE property_id = $1 AND sequence_no = 51`, [
+      propertyId,
+    ]);
     await tamper(`UPDATE receivables.number_series SET next_number = 56 WHERE property_id = $1`, [propertyId]);
     const alerts: Alert[] = [];
     await reconcile(deps, clock, alerts).checkTenant(tenantId, 'req-m1-two');
@@ -169,7 +173,9 @@ describe('M1 (BR-MNY-05, R-01) number series start', () => {
 
   it('m4 (R-01, NFR-13): Given a finding of the day, When the check repeats the same day, Then the alert is raised again for the day and no second finding is written', async () => {
     const { tenantId, propertyId, deps, clock } = await setUpSeries(50, 3);
-    await tamper(`UPDATE receivables.invoice SET sequence_no = 53 WHERE property_id = $1 AND sequence_no = 52`, [propertyId]);
+    await tamper(`UPDATE receivables.invoice SET sequence_no = 53 WHERE property_id = $1 AND sequence_no = 52`, [
+      propertyId,
+    ]);
     await tamper(`UPDATE receivables.number_series SET next_number = 54 WHERE property_id = $1`, [propertyId]);
     const first: Alert[] = [];
     await reconcile(deps, clock, first).checkTenant(tenantId, 'req-m4-a');

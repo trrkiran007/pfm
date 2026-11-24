@@ -1,4 +1,10 @@
-import { createPool, processScheduledJob, UuidV7Generator, withTenantTransaction, type Pool } from '@propsquare/platform';
+import {
+  createPool,
+  processScheduledJob,
+  UuidV7Generator,
+  withTenantTransaction,
+  type Pool,
+} from '@propsquare/platform';
 import { FixedClock } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { receivablesRunJobs } from '../src/receivables/run-jobs';
@@ -9,8 +15,11 @@ import { receivablesRunServices } from '../src/composition/receivables-runs';
 import type { ReceivablesRunJobsConfig } from '../src/receivables/run-jobs';
 
 /** The run jobs over the services the composition root builds from the deps (m7). */
-const runJobs = (cfg: ReceivablesRunJobsConfig, deps: Parameters<typeof receivablesRunServices>[0], alerts: { alert: (n: string, a: Record<string, string | number>) => void }) =>
-  receivablesRunJobs(cfg, receivablesRunServices(deps, alerts));
+const runJobs = (
+  cfg: ReceivablesRunJobsConfig,
+  deps: Parameters<typeof receivablesRunServices>[0],
+  alerts: { alert: (n: string, a: Record<string, string | number>) => void },
+) => receivablesRunJobs(cfg, receivablesRunServices(deps, alerts));
 
 /**
  * I4 slice 6 (M4, CLAUDE.md section 9): the receivables run jobs are processed on a pool smaller than the number of jobs
@@ -41,7 +50,13 @@ describe('M4 pool pressure: the run jobs complete on a pool below the job concur
         timezone: 'Asia/Kolkata',
         units: t.units.map((u) => flat(u, ids.next(), TYPE)),
       });
-      await seedBilling(db, { tenantId: t.id, propertyId: t.property, invoiceDay: 1, runMode: 'wait_for_approval', units: t.units });
+      await seedBilling(db, {
+        tenantId: t.id,
+        propertyId: t.property,
+        invoiceDay: 1,
+        runMode: 'wait_for_approval',
+        units: t.units,
+      });
     }
     const small: Pool = createPool({ connectionString: db.appUrl, max: 2, applicationName: 'propsquare-worker-m4' });
     try {

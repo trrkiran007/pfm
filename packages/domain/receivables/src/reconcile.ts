@@ -14,11 +14,7 @@ export type SeriesFinding =
  * `missing` is its first number and `through` its last, present only when the run is longer than one number. A number
  * below the start is not part of the series and is not counted.
  */
-export function seriesFindings(
-  sequenceNos: readonly number[],
-  nextNumber: number,
-  startNumber = 1,
-): SeriesFinding[] {
+export function seriesFindings(sequenceNos: readonly number[], nextNumber: number, startNumber = 1): SeriesFinding[] {
   const sorted = [...sequenceNos].sort((a, b) => a - b);
   const findings: SeriesFinding[] = [];
   let previous = startNumber - 1;
