@@ -42,8 +42,6 @@ function makePoster(): InvoiceRunPoster {
     },
     parties: {
       primaryOccupants: (t, p, unitIds, asOf) => s.residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
-      billableMembers: async (t, p) =>
-        (await s.residencyQueries.getBillableMembers(t, p)).map((m) => ({ id: m.id, name: m.name, status: m.status })),
       members: async (t, p, memberIds) =>
         (await s.residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({
           id: m.id,

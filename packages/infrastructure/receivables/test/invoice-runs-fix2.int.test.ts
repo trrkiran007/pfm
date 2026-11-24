@@ -1,6 +1,11 @@
 import { UuidV7Generator } from '@propsquare/platform';
 import type { LocalDate } from '@propsquare/shared-kernel';
-import { InvoiceRunPoster, InvoiceRunService } from '@propsquare/application-receivables';
+import {
+  InvoiceRunPoster,
+  InvoiceRunService,
+  type ReceivablesScope,
+  type ReceivablesTx,
+} from '@propsquare/application-receivables';
 import { InvoiceRunSystemEntry } from '@propsquare/application-receivables/system-entry';
 import { SYSTEM_ACTOR_ID } from '@propsquare/application-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -254,7 +259,7 @@ describe('A10 minors: the inbox, the line trigger and the planning snapshot', ()
         ...real,
         snapshot: real.snapshot.bind(real),
         storedIdempotency: real.storedIdempotency.bind(real),
-        run: (scope: Parameters<typeof real.run>[0], fn: Parameters<typeof real.run>[1]) => {
+        run: <T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T> => {
           calls += 1;
           if (calls === 2) return Promise.reject(new Error('killed between batches'));
           return real.run(scope, fn);

@@ -38,7 +38,6 @@ import {
   DrizzleFeePlanRepository,
 } from './catalogue-repositories';
 import { PgInvoiceRunItemRepository, PgInvoiceRunRepository } from './invoice-run-repositories';
-import { drizzle } from 'drizzle-orm/node-postgres';
 import {
   DrizzleChangeUsageRepository,
   DrizzleEntityRepository,
