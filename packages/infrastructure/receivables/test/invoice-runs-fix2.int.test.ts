@@ -440,3 +440,49 @@ describe('R4 (BR-BIL-05, NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING, OQ-04): th
     expect(post.ok, JSON.stringify(post)).toBe(true);
   });
 });
+
+describe('R5 (ADR-0015, OQ-66): the run row lock serialises two posters of one run', () => {
+  it('R5: a side connection holds the run row; the posters wait (pg_stat_activity shows a lock wait); on release one poster posts and the other finds the run posted', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property } = await fixture(w, ['vacant', 'vacant'], 2);
+    const run = await preview(w, property);
+    value(await postRun(w, property, run));
+    const waiting = async () =>
+      Number(
+        (
+          await db.superPool.query<{ n: string }>(
+            `SELECT count(*)::text AS n FROM pg_stat_activity
+              WHERE datname = current_database() AND wait_event_type = 'Lock' AND query ILIKE '%invoice_run%'`,
+          )
+        ).rows[0]?.n ?? 0,
+      );
+    const side = await db.superPool.connect();
+    try {
+      await side.query('BEGIN');
+      await side.query(`SELECT id FROM receivables.invoice_run WHERE id = $1 FOR UPDATE`, [run.id]);
+      const poster = new InvoiceRunPoster(w.deps);
+      const first = poster.postRequested(jobFor(w, property, run.id));
+      const second = poster.postRequested(jobFor(w, property, run.id));
+      let sawWait = false;
+      for (let i = 0; i < 80 && !sawWait; i++) {
+        sawWait = (await waiting()) >= 2;
+        if (!sawWait) await new Promise((r) => setTimeout(r, 25));
+      }
+      expect(sawWait, 'both posters wait on the run row').toBe(true);
+      await side.query('COMMIT');
+      const results = await Promise.all([first, second]);
+      const invoices = results.map((r) => r.invoices).sort((a, b) => a - b);
+      expect(invoices).toEqual([0, 2]);
+    } finally {
+      side.release();
+    }
+    expect(await runInvoices(run.id)).toBe(2);
+    const [row] = (
+      await db.superPool.query<{ state: string; posted_count: number }>(
+        `SELECT state, posted_count FROM receivables.invoice_run WHERE id = $1`,
+        [run.id],
+      )
+    ).rows;
+    expect(row).toMatchObject({ state: 'posted', posted_count: 2 });
+  });
+});
