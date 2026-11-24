@@ -1,0 +1,168 @@
+import type {
+  BillingParties,
+  FeatureFlags,
+  MemberRef,
+  ModuleReader,
+  PropertyDirectory,
+  ReceivablesDeps,
+  UnitRef,
+} from '@propsquare/application-receivables';
+import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
+import { PgReceivablesUnitOfWork, ReceivablesBankVault } from '@propsquare/infrastructure-receivables';
+import { UuidV7Generator } from '@propsquare/platform';
+import type { Clock } from '@propsquare/shared-kernel';
+import { createHash } from 'node:crypto';
+import type { WorkerDb } from './db';
+
+/**
+ * I4 slice 6 worker tests: the receivables database is real (RLS, the ledger, the runs, the outbox); the published queries
+ * of the other contexts (tenancy, property-registry, residency) are faked at their boundary, as the worker tests fake the
+ * tenancy lookup (support/deps.ts). Every fake answers only for the tenant it was given, so a cross-tenant read is visible.
+ */
+
+export const TEST_RECEIVABLES_KEK = Buffer.alloc(32, 9);
+
+export interface FakeProperty {
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly timezone: string;
+  readonly archived?: boolean;
+  readonly units: readonly UnitRef[];
+  /** unit id to the member who is its primary occupant (A6). */
+  readonly occupants?: Readonly<Record<string, string>>;
+  readonly members?: readonly MemberRef[];
+}
+
+/** The published facts of the fake contexts, for every property the test seeds. */
+export function fakeParties(properties: readonly FakeProperty[]) {
+  const ofTenant = (t: string, p: string) => properties.find((x) => x.tenantId === t && x.propertyId === p);
+  const parties: BillingParties = {
+    allUnits: async (t, p) => [...(ofTenant(t, p)?.units ?? [])],
+    units: async (t, p, ids) => (ofTenant(t, p)?.units ?? []).filter((u) => ids.includes(u.id)),
+    primaryOccupants: async (t, p, unitIds) => {
+      const occ = ofTenant(t, p)?.occupants ?? {};
+      return unitIds.filter((u) => occ[u]).map((u) => ({ unitId: u, memberId: occ[u] as string }));
+    },
+    members: async (t, p, ids) => (ofTenant(t, p)?.members ?? []).filter((m) => ids.includes(m.id)),
+    billableMembers: async (t, p) => (ofTenant(t, p)?.members ?? []).filter((m) => m.status !== 'archived'),
+    templateChargeHeads: async () => [],
+    existingUnitIds: async (t, p, ids) => (ofTenant(t, p)?.units ?? []).map((u) => u.id).filter((u) => ids.includes(u)),
+    structureNodeIds: async (t, p, ids) =>
+      ids.filter((id) => (ofTenant(t, p)?.units ?? []).some((u) => u.ancestry.includes(id))),
+    unitTypeIds: async (t, p, ids) =>
+      ids.filter((id) => (ofTenant(t, p)?.units ?? []).some((u) => u.unitTypeId === id)),
+    parkingAllotments: async () => [],
+  };
+  const directory: PropertyDirectory = {
+    find: async (t, p) => {
+      const f = ofTenant(t, p);
+      return f ? { timezone: f.timezone, archived: f.archived === true } : null;
+    },
+  };
+  const modules: ModuleReader = { isEnabled: async (t, p) => ofTenant(t, p) !== undefined };
+  const flags: FeatureFlags = { isEnabled: async () => false };
+  return { parties, directory, modules, flags };
+}
+
+/** A unit of the fake registry: vacant, a flat of area 1000 hundredths of a square foot, under one tower. */
+export function flat(id: string, tower: string, unitTypeId: string): UnitRef {
+  return {
+    id,
+    status: 'vacant',
+    isParkingSpace: false,
+    unitTypeId,
+    areaX100: 100000n,
+    areaUom: 'sqft',
+    ancestry: [tower],
+  };
+}
+
+/** The receivables deps the scheduler and the poster take, over the migrated database with a simulated clock. */
+export function receivablesDepsFor(db: WorkerDb, clock: Clock, fakes: ReturnType<typeof fakeParties>): ReceivablesDeps {
+  const ids = new UuidV7Generator();
+  const infra = { pool: db.appPool, kek: TEST_RECEIVABLES_KEK, ids, clock };
+  return {
+    digest: (text) => createHash('sha256').update(text).digest('hex'),
+    uow: new PgReceivablesUnitOfWork(infra),
+    denials: new PgAccessDenialLog(db.appPool, { kek: Buffer.alloc(32, 7), ids, clock }),
+    ids,
+    clock,
+    properties: fakes.directory,
+    modules: fakes.modules,
+    bank: new ReceivablesBankVault(TEST_RECEIVABLES_KEK),
+    flags: fakes.flags,
+    parties: fakes.parties,
+    numberLookups: { hit: async () => ({ allowed: true }) },
+  };
+}
+
+export interface SeedProperty {
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly invoiceDay: number;
+  readonly runMode: 'wait_for_approval' | 'auto_post';
+  readonly units: readonly string[];
+  readonly amountMinor?: number;
+  readonly entityFrom?: string;
+}
+
+/**
+ * Seeds (as the owner, bypassing RLS) what a run reads: the property's billing settings, one collecting entity in force,
+ * one charge head and one fixed-amount fee plan, assigned to each unit. Ids are fresh, so seeds never collide.
+ */
+export async function seedBilling(db: WorkerDb, s: SeedProperty): Promise<{ entityId: string; planId: string }> {
+  const ids = new UuidV7Generator();
+  const entityId = ids.next();
+  const headId = ids.next();
+  const planId = ids.next();
+  await db.superPool.query(
+    `INSERT INTO receivables.collecting_entity (id, tenant_id, property_id, legal_name, tax_registration, effective_from,
+       account_last4, wrapped_dek, bank_sealed)
+     VALUES ($1,$2,$3,'Worker Trust',NULL,$4,'1234','\\x00','\\x00')`,
+    [entityId, s.tenantId, s.propertyId, s.entityFrom ?? '2024-04-01'],
+  );
+  await db.superPool.query(
+    `INSERT INTO receivables.property_billing (id, tenant_id, property_id, invoice_day, run_mode)
+     VALUES ($1,$2,$3,$4,$5)`,
+    [ids.next(), s.tenantId, s.propertyId, s.invoiceDay, s.runMode],
+  );
+  await db.superPool.query(
+    `INSERT INTO receivables.charge_head (id, tenant_id, property_id, name, tax_rate_bp, allocation_priority)
+     VALUES ($1,$2,$3,'Maintenance',0,100)`,
+    [headId, s.tenantId, s.propertyId],
+  );
+  await db.superPool.query(`INSERT INTO receivables.fee_plan (id, tenant_id, property_id, name, cycle) VALUES ($1,$2,$3,'Monthly','monthly')`, [
+    planId,
+    s.tenantId,
+    s.propertyId,
+  ]);
+  await db.superPool.query(
+    `INSERT INTO receivables.fee_plan_line (id, tenant_id, property_id, fee_plan_id, sort_order, charge_head_id, kind, amount_minor)
+     VALUES ($1,$2,$3,$4,1,$5,'fixed',$6)`,
+    [ids.next(), s.tenantId, s.propertyId, planId, headId, s.amountMinor ?? 100000],
+  );
+  for (const unit of s.units)
+    await db.superPool.query(
+      `INSERT INTO receivables.fee_plan_assignment (id, tenant_id, property_id, fee_plan_id, target_type, target_id)
+       VALUES ($1,$2,$3,$4,'unit',$5)`,
+      [ids.next(), s.tenantId, s.propertyId, planId, unit],
+    );
+  return { entityId, planId };
+}
+
+/** LEDGER invariant (BR-MNY-04): every account's cached balances equal the recomputation from its ledger rows. */
+export async function expectLedgerMatchesCache(db: WorkerDb, propertyIds: readonly string[]): Promise<void> {
+  const { rows } = await db.superPool.query(
+    `SELECT a.id, a.balance_minor AS balance, a.advance_balance_minor AS advance_balance,
+            coalesce(sum(l.balance_delta), 0) AS dues, coalesce(sum(l.advance_delta), 0) AS advance
+       FROM receivables.billable_account a
+       LEFT JOIN receivables.ledger_entry l ON l.account_id = a.id
+      WHERE a.property_id = ANY($1::uuid[])
+      GROUP BY a.id`,
+    [propertyIds],
+  );
+  for (const r of rows) {
+    if (BigInt(r.balance) !== BigInt(r.dues) || BigInt(r.advance_balance) !== BigInt(r.advance))
+      throw new Error(`BR-MNY-04: account ${r.id} cache differs from its ledger`);
+  }
+}

@@ -1,0 +1,275 @@
+import { InvoiceRunPoster, InvoiceRunService } from '@propsquare/application-receivables';
+import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
+import { UuidV7Generator } from '@propsquare/platform';
+import { FixedClock } from '@propsquare/shared-kernel';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { startWorkerDb, type WorkerDb } from './support/db';
+import {
+  expectLedgerMatchesCache,
+  fakeParties,
+  flat,
+  receivablesDepsFor,
+  seedBilling,
+  type FakeProperty,
+} from './support/receivables';
+
+/**
+ * I4 slice 6 (BIL-06, BR-BIL-01, BR-BIL-03, OQ-66, OQ-63, OQ-81, OQ-88, NFR-08): the scheduler's tenant slot and its
+ * per-property runs, against the real receivables database. The clock is simulated (CLAUDE.md section 13).
+ * Every test names its requirement.
+ */
+let db: WorkerDb;
+const ids = new UuidV7Generator();
+const TYPE = ids.next();
+
+beforeAll(async () => {
+  db = await startWorkerDb();
+}, 240_000);
+afterAll(async () => {
+  await db?.stop();
+});
+
+/** 2026-12-01 00:30 in Asia/Kolkata is 2026-11-30 19:00 UTC: the UTC day is still the 30th. */
+const KOLKATA_FIRST = new Date('2026-11-30T19:00:00Z');
+
+interface Tenant {
+  readonly id: string;
+  readonly property: string;
+  readonly units: string[];
+}
+
+function newTenant(): Tenant {
+  return { id: ids.next(), property: ids.next(), units: [ids.next(), ids.next()] };
+}
+
+/** A property of a tenant with two flats, billing seeded with the invoice day and run mode. */
+async function setUp(
+  t: Tenant,
+  opts: { timezone?: string; invoiceDay?: number; runMode?: 'wait_for_approval' | 'auto_post'; archived?: boolean } = {},
+  clock = new FixedClock(KOLKATA_FIRST),
+) {
+  const property: FakeProperty = {
+    tenantId: t.id,
+    propertyId: t.property,
+    timezone: opts.timezone ?? 'Asia/Kolkata',
+    archived: opts.archived,
+    units: t.units.map((u) => flat(u, ids.next(), TYPE)),
+  };
+  await seedBilling(db, {
+    tenantId: t.id,
+    propertyId: t.property,
+    invoiceDay: opts.invoiceDay ?? 1,
+    runMode: opts.runMode ?? 'wait_for_approval',
+    units: t.units,
+  });
+  const fakes = fakeParties([property]);
+  return { clock, deps: receivablesDepsFor(db, clock, fakes), fakes, property };
+}
+
+const runsOf = async (propertyId: string) =>
+  (
+    await db.superPool.query(
+      `SELECT id, state, period_start::text AS period_start, issue_date::text AS issue_date, version
+         FROM receivables.invoice_run WHERE property_id = $1 ORDER BY created_at, id`,
+      [propertyId],
+    )
+  ).rows as { id: string; state: string; period_start: string; issue_date: string | null; version: number }[];
+
+const outboxOf = async (type: string, propertyId: string) =>
+  (
+    await db.superPool.query(
+      `SELECT id, tenant_id, property_id, aggregate_id, payload FROM receivables.outbox_event
+        WHERE type = $1 AND property_id = $2 ORDER BY occurred_at, id`,
+      [type, propertyId],
+    )
+  ).rows as { id: string; tenant_id: string; property_id: string; aggregate_id: string; payload: Record<string, unknown> }[];
+
+/** Delivers the post requests of a property as the relay and the worker's handler would (the poster is the worker's). */
+async function drainPosts(deps: ReturnType<typeof receivablesDepsFor>, propertyId: string): Promise<void> {
+  const poster = new InvoiceRunPoster({
+    uow: deps.uow,
+    ids: deps.ids,
+    clock: deps.clock,
+    properties: deps.properties,
+    parties: { members: async () => [] },
+  });
+  for (const row of await outboxOf('receivables.invoice-run.post-requested.v1', propertyId)) {
+    await poster.postRequested({
+      tenantId: row.tenant_id,
+      propertyId: row.property_id,
+      runId: row.aggregate_id,
+      eventId: row.id,
+      requestedBy: (row.payload as { requestedBy: string }).requestedBy,
+      requestId: row.id,
+    });
+  }
+}
+
+describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
+  it('BIL-06: Given invoice day 1 in Asia/Kolkata and wait for approval, When the tenant slot runs on the invoice day, Then one run awaits approval and one awaiting-approval event is written', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t);
+    const scheduler = new InvoiceRunScheduler(deps);
+    await scheduler.runTenant(t.id, 'req-bil06-a');
+    const runs = await runsOf(t.property);
+    expect(runs.map((r) => r.state)).toEqual(['awaiting_approval']);
+    expect(runs[0]!.period_start).toBe('2026-12-01');
+    const events = await outboxOf('receivables.invoice-run.awaiting-approval.v1', t.property);
+    expect(events).toHaveLength(1);
+    expect(events[0]!.payload).toEqual({ runId: runs[0]!.id, kind: 'recurring', periodStart: '2026-12-01', periodEnd: '2026-12-31' });
+  });
+
+  it('BIL-06: Given a run awaiting approval, When the slot runs again the same day and a second replica runs it at the same time, Then still one run and one event', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t);
+    const scheduler = new InvoiceRunScheduler(deps);
+    await Promise.all([scheduler.runTenant(t.id, 'req-a'), scheduler.runTenant(t.id, 'req-b')]);
+    await scheduler.runTenant(t.id, 'req-c');
+    expect(await runsOf(t.property)).toHaveLength(1);
+    expect(await outboxOf('receivables.invoice-run.awaiting-approval.v1', t.property)).toHaveLength(1);
+  });
+
+  it('BIL-06: Given one instant on the UTC day before the invoice day, When one property is in Asia/Kolkata and one in America/Los_Angeles, Then only the Kolkata property is due', async () => {
+    const k = newTenant();
+    const la = newTenant();
+    const kolkata = await setUp(k);
+    const laClock = new FixedClock(KOLKATA_FIRST);
+    const laProperty: FakeProperty = {
+      tenantId: la.id,
+      propertyId: la.property,
+      timezone: 'America/Los_Angeles',
+      units: la.units.map((u) => flat(u, ids.next(), TYPE)),
+    };
+    await seedBilling(db, { tenantId: la.id, propertyId: la.property, invoiceDay: 1, runMode: 'wait_for_approval', units: la.units });
+    const both = fakeParties([kolkata.property, laProperty]);
+    const deps = receivablesDepsFor(db, laClock, both);
+    const scheduler = new InvoiceRunScheduler(deps);
+    await scheduler.runTenant(k.id, 'req-k');
+    await scheduler.runTenant(la.id, 'req-la');
+    expect(await runsOf(k.property)).toHaveLength(1);
+    expect(await runsOf(la.property)).toHaveLength(0);
+  });
+
+  it('BIL-06: Given auto-post on the invoice day, When the slot runs, Then the run is posted through the poster with the invoice day as issue date and no approval wait', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t, { runMode: 'auto_post' });
+    await new InvoiceRunScheduler(deps).runTenant(t.id, 'req-auto');
+    expect((await runsOf(t.property)).map((r) => r.state)).toEqual(['posting']);
+    await drainPosts(deps, t.property);
+    const runs = await runsOf(t.property);
+    expect(runs.map((r) => r.state)).toEqual(['posted']);
+    expect(runs[0]!.issue_date).toBe('2026-12-01');
+    const invoices = await db.superPool.query(
+      `SELECT issue_date::text AS d, sequence_no FROM receivables.invoice WHERE property_id = $1 ORDER BY sequence_no`,
+      [t.property],
+    );
+    expect(invoices.rows).toEqual([
+      { d: '2026-12-01', sequence_no: 1 },
+      { d: '2026-12-01', sequence_no: 2 },
+    ]);
+    await expectLedgerMatchesCache(db, [t.property]);
+  });
+
+  it('BIL-06: Given a run already posted for the period, When the slot runs again, Then no run is written (the second fire creates nothing)', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t, { runMode: 'auto_post' });
+    const scheduler = new InvoiceRunScheduler(deps);
+    await scheduler.runTenant(t.id, 'req-1');
+    await drainPosts(deps, t.property);
+    await scheduler.runTenant(t.id, 'req-2');
+    expect(await runsOf(t.property)).toHaveLength(1);
+  });
+
+  it('BIL-06: Given invoice day 28 and February 2027, When the slot runs on 27 February, Then nothing is due, and on 28 February the February run is due', async () => {
+    const t = newTenant();
+    const clock = new FixedClock(new Date('2027-02-27T06:00:00Z'));
+    const { deps } = await setUp(t, { invoiceDay: 28 }, clock);
+    const scheduler = new InvoiceRunScheduler(deps);
+    await scheduler.runTenant(t.id, 'req-27');
+    expect(await runsOf(t.property)).toHaveLength(0);
+    clock.advanceMs(24 * 3_600_000);
+    await scheduler.runTenant(t.id, 'req-28');
+    expect((await runsOf(t.property)).map((r) => r.period_start)).toEqual(['2027-02-01']);
+  });
+
+  it('BIL-06: Given the first of April, When the slot runs for a property whose financial year starts in April, Then the run is the first period of the new financial year', async () => {
+    const t = newTenant();
+    const clock = new FixedClock(new Date('2027-03-31T18:30:00Z')); // 2027-04-01 00:00 in Asia/Kolkata
+    const { deps } = await setUp(t, {}, clock);
+    await new InvoiceRunScheduler(deps).runTenant(t.id, 'req-fy');
+    expect((await runsOf(t.property)).map((r) => r.period_start)).toEqual(['2027-04-01']);
+  });
+
+  it('BIL-06 (@isolation): Given two tenants with due properties, When tenant A runs its slot, Then tenant B is neither read into a run nor written', async () => {
+    const a = newTenant();
+    const b = newTenant();
+    const clock = new FixedClock(KOLKATA_FIRST);
+    const pa = await setUp(a, {}, clock);
+    const pb = await setUp(b, {}, clock);
+    const deps = receivablesDepsFor(db, clock, fakeParties([pa.property, pb.property]));
+    await new InvoiceRunScheduler(deps).runTenant(a.id, 'req-iso');
+    expect(await runsOf(a.property)).toHaveLength(1);
+    expect(await runsOf(b.property)).toHaveLength(0);
+    expect(await outboxOf('receivables.invoice-run.awaiting-approval.v1', b.property)).toHaveLength(0);
+  });
+
+  it('BIL-06 (@isolation): Given tenant A, When its job names a property of tenant B, Then the property is refused and nothing is written', async () => {
+    const a = newTenant();
+    const b = newTenant();
+    const clock = new FixedClock(KOLKATA_FIRST);
+    const pa = await setUp(a, {}, clock);
+    const pb = await setUp(b, {}, clock);
+    const deps = receivablesDepsFor(db, clock, fakeParties([pa.property, pb.property]));
+    const outcome = await new InvoiceRunScheduler(deps).runProperty(a.id, b.property, 'req-x');
+    expect(outcome.outcome).toBe('refused');
+    expect(await runsOf(b.property)).toHaveLength(0);
+  });
+
+  it('BIL-06: Given an archived property, When its slot runs, Then no run is written (ORG-07)', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t, { archived: true });
+    await new InvoiceRunScheduler(deps).runTenant(t.id, 'req-arch');
+    expect(await runsOf(t.property)).toHaveLength(0);
+  });
+
+  it('BIL-05 (R-02 stale posting): Given a run stuck in posting for longer than the interval, When the sweeper runs, Then its post request is re-emitted and the run stays posting', async () => {
+    const t = newTenant();
+    const clock = new FixedClock(KOLKATA_FIRST);
+    const { deps } = await setUp(t, { runMode: 'auto_post' }, clock);
+    await new InvoiceRunScheduler(deps).runTenant(t.id, 'req-stuck');
+    await db.superPool.query(`UPDATE receivables.invoice_run SET updated_at = now() - interval '2 hours' WHERE property_id = $1`, [
+      t.property,
+    ]);
+    const before = (await outboxOf('receivables.invoice-run.post-requested.v1', t.property)).length;
+    const swept = await new InvoiceRunScheduler(deps).sweepStalePosting(t.id, 3_600_000, 'req-sweep');
+    expect(swept).toHaveLength(1);
+    expect((await outboxOf('receivables.invoice-run.post-requested.v1', t.property)).length).toBe(before + 1);
+    expect((await runsOf(t.property)).map((r) => r.state)).toEqual(['posting']);
+  });
+
+  it('BIL-06: Given a run awaiting approval, When a user posts it on the invoice day, Then the existing post path accepts it and the post request is written', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t);
+    await new InvoiceRunScheduler(deps).runTenant(t.id, 'req-appr');
+    const [run] = await runsOf(t.property);
+    const actor = {
+      userId: ids.next(),
+      sessionId: ids.next(),
+      isPlatformAdmin: false,
+      activeTenantId: t.id,
+      activePropertyId: t.property,
+      grants: [{ role: 'TENANT_ADMIN' as const, tenantId: t.id, propertyId: null }],
+    };
+    const result = await new InvoiceRunService(deps).post(
+      actor,
+      t.property,
+      run!.id,
+      run!.version,
+      { key: `approve-${run!.id}`, requestHash: 'approve' },
+      { requestId: 'req-approve', ip: null, userAgent: null },
+    );
+    expect(result.ok).toBe(true);
+    expect((await runsOf(t.property))[0]!.state).toBe('posting');
+    expect(await outboxOf('receivables.invoice-run.post-requested.v1', t.property)).toHaveLength(1);
+  });
+});
