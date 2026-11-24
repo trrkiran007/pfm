@@ -16,9 +16,25 @@ export interface PdfRenderer {
   render(html: string): Promise<RenderedPdf>;
 }
 
+/**
+ * Test-only observation of the production render path (BIL-07): the text the page shows just before it is printed. It is
+ * taken in the same context the PDF is printed from, so a script that did not run leaves no trace in it.
+ */
+export interface RenderObservation {
+  readonly textBeforePdf: string;
+  /** The requests Chromium had tried by then: every one is refused, so `allowed` stays 0. */
+  readonly requests: { readonly allowed: number; readonly blocked: number };
+}
+
+export interface ChromiumPdfRendererOptions {
+  readonly observe?: (observation: RenderObservation) => void;
+}
+
 /** Chromium is launched once per process and shared; each render gets its own context, closed after the PDF is written. */
 export class ChromiumPdfRenderer implements PdfRenderer {
   private browser: Promise<Browser> | null = null;
+
+  constructor(private readonly options: ChromiumPdfRendererOptions = {}) {}
 
   private launch(): Promise<Browser> {
     this.browser ??= chromium.launch({ headless: true });
@@ -41,6 +57,10 @@ export class ChromiumPdfRenderer implements PdfRenderer {
       });
       const page = await context.newPage();
       await page.setContent(html, { waitUntil: 'load' });
+      this.options.observe?.({
+        textBeforePdf: (await page.evaluate('document.body ? document.body.innerText : ""')) as string,
+        requests: { ...requests },
+      });
       const pdf = await page.pdf({ format: 'A4', printBackground: true, preferCSSPageSize: false });
       return { pdf, requests, javaScriptEnabled: false };
     } finally {
