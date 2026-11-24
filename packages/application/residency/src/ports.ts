@@ -124,6 +124,8 @@ export interface MemberFilter {
 export interface MemberRepository {
   get(id: string): Promise<Member | null>;
   getMany(ids: readonly string[]): Promise<Member[]>;
+  /** I4 slice 5 (R2, OQ-64): every member of the property that is billable, i.e. not archived (one query). */
+  billable(): Promise<Member[]>;
   /** Members of the tenant linked to a user (consumer own profile, BR-ACC-02). */
   /** The user's members in the tenant, oldest first by created_at, id (callers rely on this order, m12). */
   byUserInTenant(userId: string): Promise<Member[]>;

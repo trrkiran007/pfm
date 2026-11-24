@@ -331,6 +331,48 @@ function fromPreview(
 }
 
 /**
+ * R2 (BIL-05, OQ-64, pure, given the facts): the items of the billable members of a recurring run. A member is priced by its
+ * own plan (an individual assignment, then the property default for members); a member plan's per-area or per-unit-type
+ * line is LINE_NEEDS_UNIT, a fixed line prices the member (Slice 4 rule). A member with no plan is an exception.
+ */
+function planRecurringMembers(members: readonly MemberRef[], f: PlanningFacts): PlannedItem[] {
+  const subjects: ResolutionSubject[] = members.map((m) => ({ kind: 'member', memberId: m.id }));
+  const resolved = resolvePlans(subjects, f.assignments);
+  return members.map((m) => {
+    const key = subjectKeyOf('member', m.id);
+    const r = resolved.get(key);
+    const plan = r && r.ok ? f.plans.get(r.feePlanId) : undefined;
+    const resolution: RunResolution = plan
+      ? { ok: true, feePlanId: plan.id, feePlanVersion: plan.version }
+      : { ok: false, code: 'NO_FEE_PLAN' };
+    const accountId = f.accountOf.get(key) ?? null;
+    const alreadyInvoiced = plan !== undefined && accountId !== null && f.invoiced.has(accountId);
+    const result = previewAccount({
+      subject: { kind: 'member', memberId: m.id },
+      resolution,
+      planCycle: plan?.cycle ?? f.settings.cycle,
+      propertyCycle: f.settings.cycle,
+      lines: plan ? (f.lines.get(plan.id) ?? []) : [],
+      heads: f.headValues,
+      alreadyInvoiced,
+      roundOffEnabled: f.settings.roundOffEnabled,
+      vacant: false,
+      skipVacantUnits: f.settings.skipVacantUnits,
+    });
+    return fromPreview(
+      'member',
+      m.id,
+      result,
+      f.heads,
+      f.headValues,
+      new Map(),
+      plan ? { id: plan.id, version: plan.version } : null,
+      key,
+    );
+  });
+}
+
+/**
  * BIL-05 / BR-BIL-02 / BR-BIL-04 (pure, given the facts): every item of a recurring run, one per billable unit. A unit is
  * priced by the domain's preview of one account; a blocked unit and a parking space are listed as skipped.
  */
@@ -539,7 +581,7 @@ export class InvoiceRunService {
       const f = await readFacts(tx, { unitIds, memberIds }, input.kind === 'recurring' ? day : null);
       const items =
         input.kind === 'recurring'
-          ? planRecurring(facts.units, f)
+          ? [...planRecurring(facts.units, f), ...planRecurringMembers(facts.members, f)]
           : planAdHoc(input.targets, new Map(facts.units.map((u) => [u.id, u] as const)), input.lines, f);
       const dangling = danglingAssignments(f.assignmentRows, {
         unit: new Set(unitIds),
@@ -557,7 +599,12 @@ export class InvoiceRunService {
         // after the preview is skipped at posting, under the lock (BR-BIL-01, OQ-72), so it does not make the preview stale.
         // Interpretation recorded in the fix report (C7 wording on PREVIEW_STALE); the preview's own skips are unchanged.
         hash: snapshotHashOf(
-          input.kind === 'recurring' ? planRecurring(facts.units, { ...f, invoiced: new Set<string>() }) : items,
+          input.kind === 'recurring'
+            ? [
+                ...planRecurring(facts.units, { ...f, invoiced: new Set<string>() }),
+                ...planRecurringMembers(facts.members, { ...f, invoiced: new Set<string>() }),
+              ]
+            : items,
           f.settings,
           this.d.digest,
         ),
@@ -575,8 +622,12 @@ export class InvoiceRunService {
     | { readonly ok: true; readonly units: UnitRef[]; readonly members: MemberRef[] }
     | { readonly ok: false; readonly kind: 'unit' | 'member'; readonly id: string }
   > {
-    if (input.kind === 'recurring')
-      return { ok: true, units: await this.d.parties.allUnits(tenantId, propertyId), members: [] };
+    if (input.kind === 'recurring') {
+      // R2 (OQ-64): a recurring run bills the units and the billable members (members of the property, never archived).
+      const units = await this.d.parties.allUnits(tenantId, propertyId);
+      const members = await this.d.parties.billableMembers(tenantId, propertyId);
+      return { ok: true, units, members };
+    }
     const unitIds = input.targets.filter((t) => t.kind === 'unit').map((t) => t.id);
     const memberIds = input.targets.filter((t) => t.kind === 'member').map((t) => t.id);
     const units = unitIds.length ? await this.d.parties.units(tenantId, propertyId, unitIds) : [];

@@ -39,6 +39,19 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
       );
     },
 
+    async getBillableMembers(tenantId, propertyId) {
+      return uow.run({ tenantId, propertyId }, async (tx) =>
+        (await tx.members.billable()).map((m): MemberFact => ({
+          id: m.id,
+          name: m.name,
+          mobile: m.mobile,
+          email: m.email,
+          memberNo: m.memberNo,
+          status: m.status,
+        })),
+      );
+    },
+
     async activeUnitIdsForUser(tenantId, userId, asOf, propertyIds) {
       const day = residencyToday(asOf);
       if (propertyIds.length === 0) return [];

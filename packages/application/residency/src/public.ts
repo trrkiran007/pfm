@@ -48,6 +48,11 @@ export interface ResidencyQueries {
   /** Display data for billing parties and lists. Unknown or foreign ids are omitted. */
   getMembers(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberFact[]>;
   /**
+   * I4 slice 5 (R2, OQ-64, additive): every billable member of the property (invited, active and suspended; never archived),
+   * read in one query. Empty when the property holds none. Read-only and may be stale.
+   */
+  getBillableMembers(tenantId: string, propertyId: string): Promise<MemberFact[]>;
+  /**
    * BR-ACC-02 / M7: unit ids where the user's member holds an active occupancy on `asOf`, limited to
    * `propertyIds`: the properties where the user holds a grant that carries member:read (caller-supplied, since
    * grants belong to identity). Empty means none.

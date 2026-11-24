@@ -364,6 +364,9 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           taxCode: h.taxCode,
         })),
       primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      // I4 slice 5 (R2, OQ-64): the billable members of the property for a recurring run (one published query).
+      billableMembers: async (t, p) =>
+        (await residencyQueries.getBillableMembers(t, p)).map((m) => ({ id: m.id, name: m.name, status: m.status })),
       members: async (t, p, memberIds) =>
         (await residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({
           id: m.id,

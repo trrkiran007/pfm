@@ -79,6 +79,7 @@ function world(property: string = ids.next(), tenant: string = ids.next()): Worl
       allUnits: async () => [],
       units: async () => [],
       primaryOccupants: async () => [],
+      billableMembers: async () => [],
       members: async () => [],
       templateChargeHeads: async () => [],
       structureNodeIds: async () => [],

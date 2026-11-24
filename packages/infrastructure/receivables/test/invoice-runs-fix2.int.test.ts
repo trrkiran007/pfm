@@ -512,3 +512,53 @@ describe('R3 (CLAUDE.md section 5): the system entry point plans and posts as th
     expect(other).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
   });
 });
+
+describe('R2 (OQ-64, BIL-03): a recurring run bills the billable members through their plans', () => {
+  it('R2: a member with an individual assignment is billed; a member with no plan is an exception; an archived member is not listed', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property, plan } = await fixture(w, ['vacant'], 1);
+    const billed = ids.next();
+    const unplanned = ids.next();
+    const archived = ids.next();
+    w.parties.memberRows.push(
+      { tenantId: w.tenant, propertyId: property, id: billed, name: 'Synthetic Member One', status: 'active' },
+      { tenantId: w.tenant, propertyId: property, id: unplanned, name: 'Synthetic Member Two', status: 'suspended' },
+      { tenantId: w.tenant, propertyId: property, id: archived, name: 'Synthetic Member Three', status: 'archived' },
+    );
+    await db.superPool.query(
+      `INSERT INTO receivables.fee_plan_assignment (id, tenant_id, property_id, fee_plan_id, target_type, target_id)
+       VALUES ($1,$2,$3,$4,'member',$5)`,
+      [ids.next(), w.tenant, property, plan, billed],
+    );
+    const run = await preview(w, property);
+    expect(run.counts).toMatchObject({ items: 3, ready: 2, exception: 1 });
+    const items = (
+      await db.superPool.query<{ subject_id: string; state: string; code: string | null }>(
+        `SELECT subject_id, state, code FROM receivables.invoice_run_item WHERE run_id = $1 AND subject_kind = 'member'`,
+        [run.id],
+      )
+    ).rows;
+    expect(items.find((i) => i.subject_id === billed)).toMatchObject({ state: 'ready', code: null });
+    expect(items.find((i) => i.subject_id === unplanned)).toMatchObject({ state: 'exception', code: 'NO_FEE_PLAN' });
+    expect(items.find((i) => i.subject_id === archived)).toBeUndefined();
+    value(await postRun(w, property, run));
+    expect(await new InvoiceRunPoster(w.deps).postRequested(jobFor(w, property, run.id))).toMatchObject({
+      status: 'completed',
+      invoices: 2,
+    });
+  });
+
+  it('R2 / OQ-64: the property default for members prices a member with no individual assignment', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property, plan } = await fixture(w, ['vacant'], 1);
+    const member = ids.next();
+    w.parties.memberRows.push({ tenantId: w.tenant, propertyId: property, id: member, name: 'Synthetic Member', status: 'invited' });
+    await db.superPool.query(
+      `INSERT INTO receivables.fee_plan_assignment (id, tenant_id, property_id, fee_plan_id, target_type, target_id)
+       VALUES ($1,$2,$3,$4,'property_members',$3)`,
+      [ids.next(), w.tenant, property, plan],
+    );
+    const run = await preview(w, property);
+    expect(run.counts).toMatchObject({ items: 2, ready: 2, exception: 0 });
+  });
+});

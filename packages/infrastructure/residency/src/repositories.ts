@@ -14,7 +14,7 @@ import type {
   PropertySettingRepository,
 } from '@propsquare/application-residency';
 import type { FamilyInvitation, JoinCode, JoinRequest, Member, Occupancy } from '@propsquare/domain-residency';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -87,6 +87,16 @@ export class DrizzleMemberRepository implements MemberRepository {
       .select()
       .from(s.member)
       .where(and(inArray(s.member.id, [...ids]), this.scope()));
+    return rows.map(toMember);
+  }
+
+  /** I4 slice 5 (R2, OQ-64): the members of the property that are not archived, oldest first (one query). */
+  async billable(): Promise<Member[]> {
+    const rows = await this.db
+      .select()
+      .from(s.member)
+      .where(and(ne(s.member.status, 'archived'), this.scope()))
+      .orderBy(asc(s.member.createdAt), asc(s.member.id));
     return rows.map(toMember);
   }
 

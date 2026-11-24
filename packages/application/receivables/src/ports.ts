@@ -292,6 +292,8 @@ export interface BillingParties {
     asOf: Date,
   ): Promise<{ readonly unitId: string; readonly memberId: string }[]>;
   members(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberRef[]>;
+  /** I4 slice 5 (R2, OQ-64): every billable member of the property (never archived), for a recurring run (one query). */
+  billableMembers(tenantId: string, propertyId: string): Promise<MemberRef[]>;
   /** BIL-01: the template's default charge heads for the property's first billing setup (may be empty). */
   templateChargeHeads(tenantId: string, propertyId: string): Promise<TemplateChargeHead[]>;
   /** BIL-03: the units of the property among the given ids (property-registry's unit-existence query, no facts). */
