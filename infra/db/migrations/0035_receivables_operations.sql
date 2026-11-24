@@ -26,7 +26,7 @@ CREATE TABLE receivables.reconciliation_finding (
   updated_at      timestamptz NOT NULL DEFAULT now(),
   created_by      uuid,
   updated_by      uuid,
-  deleted_at      timestamptz,
+  deleted_at      timestamptz CHECK (deleted_at IS NULL),
   version         integer     NOT NULL DEFAULT 1 CHECK (version >= 1),
   UNIQUE (tenant_id, property_id, check_date, kind, subject_kind, subject_id, expected, actual),
   UNIQUE (tenant_id, property_id, id)
@@ -58,6 +58,11 @@ END
 $$;
 CREATE TRIGGER reconciliation_finding_no_change BEFORE UPDATE OR DELETE ON receivables.reconciliation_finding
   FOR EACH ROW EXECUTE FUNCTION receivables.reconciliation_finding_append_only();
+-- m5: TRUNCATE is refused for every role: the statement trigger refuses it even for the owner, and the grant is revoked from the
+-- runtime role. A finding is never removed in bulk (BR-MNY-03).
+CREATE TRIGGER reconciliation_finding_no_truncate BEFORE TRUNCATE ON receivables.reconciliation_finding
+  FOR EACH STATEMENT EXECUTE FUNCTION receivables.reconciliation_finding_append_only();
+REVOKE TRUNCATE ON receivables.reconciliation_finding FROM ps_app;
 
 -- ---------- Series start (M1, BR-MNY-05, R-01) ----------
 -- The configured start of a number series: the next number it is configured with before its first use (ADM-04), or 1 when it
