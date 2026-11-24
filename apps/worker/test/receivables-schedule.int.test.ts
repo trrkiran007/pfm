@@ -1,7 +1,7 @@
 import { InvoiceRunPoster, InvoiceRunService } from '@propsquare/application-receivables';
 import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { UuidV7Generator } from '@propsquare/platform';
-import { FixedClock } from '@propsquare/shared-kernel';
+import { FixedClock, type Actor } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import {
@@ -117,6 +117,31 @@ async function drainPosts(deps: ReturnType<typeof receivablesDepsFor>, propertyI
 }
 
 describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
+  it('O2 (OQ-90): Given an auto-post property whose period run was previewed by staff, When the slot runs on the invoice day, Then the staff run is not posted and the slot counts it as handled', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t, { runMode: 'auto_post' });
+    const staff: Actor = {
+      userId: ids.next(),
+      sessionId: ids.next(),
+      isPlatformAdmin: false,
+      activeTenantId: t.id,
+      activePropertyId: t.property,
+      grants: [{ role: 'TENANT_ADMIN', tenantId: t.id, propertyId: null }],
+    };
+    const previewed = await new InvoiceRunService(deps).preview(
+      staff,
+      t.property,
+      { kind: 'recurring', period: '2026-12-01' },
+      { key: ids.next(), requestHash: ids.next() },
+      { requestId: 'o2-staff', ip: null, userAgent: null },
+    );
+    expect(previewed.ok, JSON.stringify(previewed)).toBe(true);
+    const outcomes = await new InvoiceRunScheduler(deps).runTenant(t.id, 'req-o2');
+    expect(outcomes.map((o) => o.outcome)).toEqual(['existing']);
+    expect((await runsOf(t.property)).map((r) => r.state)).toEqual(['previewed']);
+    expect(await outboxOf('receivables.invoice-run.post-requested.v1', t.property)).toHaveLength(0);
+  });
+
   it('BIL-06: Given invoice day 1 in Asia/Kolkata and wait for approval, When the tenant slot runs on the invoice day, Then one run awaits approval and one awaiting-approval event is written', async () => {
     const t = newTenant();
     const { deps } = await setUp(t);
