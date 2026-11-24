@@ -104,6 +104,8 @@ export interface SeedProperty {
   readonly units: readonly string[];
   readonly amountMinor?: number;
   readonly entityFrom?: string;
+  /** The invoice prefix of the property's first series (unique per tenant and year); 'INV' by default. */
+  readonly prefix?: string;
 }
 
 /**
@@ -126,8 +128,8 @@ export async function seedBilling(db: WorkerDb, s: SeedProperty): Promise<{ enti
   await db.superPool.query(
     `INSERT INTO receivables.number_series (id, tenant_id, property_id, collecting_entity_id, series, financial_year, prefix,
        next_number)
-     VALUES ($1,$2,$3,$4,'invoice',2026,'INV',1)`,
-    [ids.next(), s.tenantId, s.propertyId, entityId],
+     VALUES ($1,$2,$3,$4,'invoice',2026,$5,1)`,
+    [ids.next(), s.tenantId, s.propertyId, entityId, s.prefix ?? 'INV'],
   );
   await db.superPool.query(
     `INSERT INTO receivables.property_billing (id, tenant_id, property_id, invoice_day, run_mode)

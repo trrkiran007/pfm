@@ -116,6 +116,64 @@ async function drainPosts(deps: ReturnType<typeof receivablesDepsFor>, propertyI
   }
 }
 
+describe('BIL-06 catch-up and isolation of the slot (OQ-89, M3)', () => {
+  it('O1 (OQ-89): Given the invoice day passed while the scheduler did not run, When the slot runs later in the period, Then the run is created and posted with the posting day as issue date, and the next slot creates nothing', async () => {
+    const t = newTenant();
+    const later = new FixedClock(new Date('2026-12-04T19:00:00Z')); // 2026-12-05 00:30 IST
+    const { deps } = await setUp(t, { runMode: 'auto_post' }, later);
+    const scheduler = new InvoiceRunScheduler(deps);
+    const first = await scheduler.runTenant(t.id, 'req-o1-a');
+    expect(first.map((r) => r.outcome)).toEqual(['posting']);
+    await drainPosts(deps, t.property);
+    expect((await runsOf(t.property)).map((r) => [r.period_start, r.state, r.issue_date])).toEqual([
+      ['2026-12-01', 'posted', '2026-12-05'],
+    ]);
+    later.set(new Date('2026-12-05T19:00:00Z'));
+    await scheduler.runTenant(t.id, 'req-o1-b');
+    expect(await runsOf(t.property)).toHaveLength(1);
+  });
+
+  it('M3: Given three properties of one tenant and the first one throws, When the slot runs, Then the other two are processed and the slot fails with ids only', async () => {
+    const t = newTenant();
+    const props = [ids.next(), ids.next(), ids.next()];
+    const fakesList: FakeProperty[] = [];
+    for (const propertyId of props) {
+      const units = [ids.next(), ids.next()];
+      fakesList.push({ tenantId: t.id, propertyId, timezone: 'Asia/Kolkata', units: units.map((u) => flat(u, ids.next(), TYPE)) });
+      await seedBilling(db, {
+        tenantId: t.id,
+        propertyId,
+        invoiceDay: 1,
+        runMode: 'wait_for_approval',
+        units,
+        prefix: `P${fakesList.length}`,
+      });
+    }
+    const clock = new FixedClock(KOLKATA_FIRST);
+    const deps = receivablesDepsFor(db, clock, fakeParties(fakesList));
+    const broken = props[0]!;
+    const isolated = {
+      ...deps,
+      properties: {
+        find: async (tid: string, pid: string) => {
+          if (pid === broken) throw new Error('directory unavailable');
+          return deps.properties.find(tid, pid);
+        },
+      },
+    };
+    const err = await new InvoiceRunScheduler(isolated).runTenant(t.id, 'req-m3').then(
+      () => null,
+      (e: unknown) => e as Error,
+    );
+    expect(err).not.toBeNull();
+    expect(err!.message).toContain(broken);
+    expect(err!.message).not.toContain('directory unavailable');
+    expect(await runsOf(props[1]!)).toHaveLength(1);
+    expect(await runsOf(props[2]!)).toHaveLength(1);
+    expect(await runsOf(broken)).toHaveLength(0);
+  });
+});
+
 describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
   it('O2 (OQ-90): Given an auto-post property whose period run was previewed by staff, When the slot runs on the invoice day, Then the staff run is not posted and the slot counts it as handled', async () => {
     const t = newTenant();
