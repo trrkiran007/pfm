@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { escapeHtml, renderInvoiceHtml, type InvoiceDocumentView } from '@propsquare/infrastructure-receivables';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { ChromiumPdfRenderer, type RenderObservation } from '../documents/pdf-renderer';
+import { ChromiumPdfRenderer, type RenderObservation } from './pdf-renderer';
 
 /** Hostile values of a charge head, a member and a unit: each must reach the PDF as literal text (BIL-07). */
 const HOSTILE_TOKENS = [

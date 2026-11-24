@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PdfRenderer } from '../documents/pdf-renderer';
+import type { PdfRenderer } from './pdf-renderer';
 import { ChromiumInvoicePdfRenderer, invoicePdfDeps } from './invoice-pdf';
 
 /**

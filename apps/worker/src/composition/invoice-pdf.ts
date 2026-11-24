@@ -15,7 +15,7 @@ import type {
   StatementDocumentSnapshot,
   StatementPdfRenderer,
 } from '@propsquare/application-receivables';
-import { ChromiumPdfRenderer, type PdfRenderer } from '../documents/pdf-renderer';
+import { ChromiumPdfRenderer, type PdfRenderer } from './pdf-renderer';
 
 /** The stored snapshot as the template reads it: the same facts, nothing read from the live catalogue (BR-BIL-03). */
 export function invoiceDocumentView(s: InvoiceDocumentSnapshot): InvoiceDocumentView {

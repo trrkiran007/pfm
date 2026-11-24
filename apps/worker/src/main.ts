@@ -27,6 +27,7 @@ import { receivablesRunJobs } from './receivables/run-jobs';
 import { receivablesRunServices } from './composition/receivables-runs';
 import { receivablesWorkerDeps } from './composition/receivables-deps';
 import { deadLetterOnExhausted, eventProcessor } from './event-processor';
+import { stopDocumentWorkers } from './shutdown';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
@@ -235,7 +236,7 @@ async function main(): Promise<void> {
     await stopRelay();
     await scheduler.stop();
     // BIL-07: the headless browser is closed with the workers, so the process does not exit with Chromium running.
-    await Promise.allSettled([worker.close(), publisher.close(), documents.close()]);
+    await stopDocumentWorkers({ worker, publisher, documents });
     await systemPool.end();
     await appPool.end();
     await stopTelemetry();

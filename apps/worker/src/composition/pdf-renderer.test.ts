@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { chromium } from 'playwright';
 import { escapeHtml, renderInvoiceHtml, type InvoiceDocumentView } from '@propsquare/infrastructure-receivables';
-import { ChromiumPdfRenderer } from '../documents/pdf-renderer';
+import { ChromiumPdfRenderer } from './pdf-renderer';
 
 const HOSTILE = `<script>alert("x")</script> <img src=x onerror=alert(1)> </style><b>&amp;</b> 'quote' "dq"`;
 
