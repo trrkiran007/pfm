@@ -14,6 +14,7 @@ import { DEFAULT_SIGNED_LINK_SECONDS, signedLinkSecondsOf } from '@propsquare/do
 import { checkRange, statementInTx, type StatementDto, type StatementLineDto, type StatementRange } from './statements';
 import { statementPdfKey } from './storage-keys';
 import { releaseRenderClaim, takeRenderClaim } from './render-claim';
+import { presignDocumentLink } from './document-links';
 import type { R, ReceivablesDeps, ReceivablesObjectStore, StatementExportRow } from './ports';
 import { STATEMENT_REQUESTED } from './events';
 
@@ -239,8 +240,9 @@ export class StatementExportService {
     if (!found.ok) return found;
     const { row, lifetime } = found.value;
     if (row.state !== 'rendered' || row.pdfKey === null) return ok(dtoOf(row, null, null));
-    const link = await this.storage.objects.presignGet(row.pdfKey, lifetime);
-    return ok(dtoOf(row, link.url, link.expiresAt));
+    const link = await presignDocumentLink(this.storage.objects, row.pdfKey, lifetime);
+    if (!link.ok) return link;
+    return ok(dtoOf(row, link.value.url, link.value.expiresAt));
   }
 
   /**

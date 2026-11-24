@@ -1,13 +1,30 @@
 import { abortable, appError, AppErrorCodes, type RequestMeta } from '@propsquare/application-kernel';
 import { err, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
+import { signedLinkSecondsOf } from '@propsquare/domain-receivables';
 import { DEFAULT_SIGNED_LINK_SECONDS } from '@propsquare/domain-receivables';
+import type { DomainError, Result } from '@propsquare/shared-kernel';
 import type { R, ReceivablesDeps, ReceivablesObjectStore } from './ports';
 
 /** BIL-07 / API-07: a signed link to one stored document, with the instant it stops working. */
 export interface SignedDocumentLink {
   readonly url: string;
   readonly expiresAt: string;
+}
+
+/**
+ * M5 / m11 / API-07: the one signed link of every stored document (invoices and statements). The lifetime is the property's
+ * stored setting and must be a whole number of seconds from 60 to 900; anything else is refused before a link is signed.
+ */
+export async function presignDocumentLink(
+  objects: ReceivablesObjectStore,
+  key: string,
+  lifetimeSeconds: number,
+): Promise<Result<SignedDocumentLink, DomainError>> {
+  const lifetime = signedLinkSecondsOf(lifetimeSeconds);
+  if (!lifetime.ok) return lifetime;
+  const link = await objects.presignGet(key, lifetime.value);
+  return ok({ url: link.url, expiresAt: link.expiresAt });
 }
 
 /**
@@ -42,7 +59,6 @@ export class InvoiceDocumentLinks {
           { reason: 'pdf_not_rendered' },
         ]),
       );
-    const link = await this.objects.presignGet(key.value.key, key.value.lifetime);
-    return ok({ url: link.url, expiresAt: link.expiresAt });
+    return presignDocumentLink(this.objects, key.value.key, key.value.lifetime);
   }
 }

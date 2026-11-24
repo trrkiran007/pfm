@@ -15,7 +15,7 @@ import { toMinor, type AccountDto } from './dto';
 import { consumerExportGate, type StatementExportDto, type StatementExportService } from './statement-exports';
 import { checkRange, statementInTx, type StatementDto, type StatementRange } from './statements';
 import type { InvoiceLineRow, InvoiceRow, R, ReceivablesDeps, ReceivablesObjectStore } from './ports';
-import type { SignedDocumentLink } from './document-links';
+import { presignDocumentLink, type SignedDocumentLink } from './document-links';
 
 /** BR-ACC-02: residency's facts about the signed-in consumer in one property, read in one batched call per request. */
 export interface ConsumerFactsPort {
@@ -224,8 +224,7 @@ export class ConsumerDocumentService {
           { reason: 'pdf_not_rendered' },
         ]),
       );
-    const link = await this.objects.presignGet(key, v.value.lifetime);
-    return ok({ url: link.url, expiresAt: link.expiresAt });
+    return presignDocumentLink(this.objects, key, v.value.lifetime);
   }
 
   /** BIL-13 / BR-ACC-02: the statement of an account the consumer may see, for a period (the same rules as staff). */
