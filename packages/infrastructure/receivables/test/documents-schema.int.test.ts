@@ -3,7 +3,8 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDb, type TestDb } from './support/db';
 
 /** The owner role (ps_migrator owns the receivables objects): its path reaches the triggers, not only the grants. */
-const ownerUrl = () => `postgres://ps_migrator:ps_migrator_local@${db.container.getHost()}:${db.container.getPort()}/propsquare`;
+const ownerUrl = () =>
+  `postgres://ps_migrator:ps_migrator_local@${db.container.getHost()}:${db.container.getPort()}/propsquare`;
 
 /**
  * I4 slice 7 persistence: statement exports (0036), the unit label snapshot (0037) and the invoice PDF key (0038), proved by
@@ -79,8 +80,7 @@ const exportSql = `INSERT INTO receivables.statement_export
   (id, tenant_id, property_id, account_id, period_from, period_to, state, pdf_key, rendered_at, created_at, version)
   VALUES ($1,$2,$3,$4,'2026-04-01','2026-04-30',$5,$6,$7,now(),1)`;
 
-const keyFor = (b: Base, id: string) =>
-  `receivables/${b.tenant}/${b.property}/statements/${id}.pdf`;
+const keyFor = (b: Base, id: string) => `receivables/${b.tenant}/${b.property}/statements/${id}.pdf`;
 
 describe('BIL-13 statement exports are scoped, append-only and key-checked (migration 0036)', () => {
   it('BIL-13: Given an export of tenant A, When tenant B reads the exports, Then none is visible (RLS, fail closed)', async () => {
@@ -99,10 +99,14 @@ describe('BIL-13 statement exports are scoped, append-only and key-checked (migr
     const id = ids.next();
     await db.superPool.query(exportSql, [id, a.tenant, a.property, a.account, 'requested', null, null]);
     const other = ids.next();
-    const seen = await withTenantTransaction(db.appPool, { tenantId: a.tenant, propertyId: other }, async ({ client }) => {
-      const { rows } = await client.query(`SELECT id FROM receivables.statement_export`);
-      return rows.length;
-    });
+    const seen = await withTenantTransaction(
+      db.appPool,
+      { tenantId: a.tenant, propertyId: other },
+      async ({ client }) => {
+        const { rows } = await client.query(`SELECT id FROM receivables.statement_export`);
+        return rows.length;
+      },
+    );
     expect(seen).toBe(0);
   });
 
@@ -155,15 +159,39 @@ describe('BIL-13 statement exports are scoped, append-only and key-checked (migr
     const a = await seedBase();
     const id = ids.next();
     const code = await codeOf(
-      db.superPool.query(exportSql, [id, a.tenant, a.property, a.account, 'rendered', 'receivables/x/INV-2627-000001.pdf', new Date()]),
+      db.superPool.query(exportSql, [
+        id,
+        a.tenant,
+        a.property,
+        a.account,
+        'rendered',
+        'receivables/x/INV-2627-000001.pdf',
+        new Date(),
+      ]),
     );
     expect(code).toBe('23514');
   });
 
   it('BIL-13: a rendered state without a key, or a key without rendered state, is refused', async () => {
     const a = await seedBase();
-    expect(await codeOf(db.superPool.query(exportSql, [ids.next(), a.tenant, a.property, a.account, 'rendered', null, null]))).toBe('23514');
-    expect(await codeOf(db.superPool.query(exportSql, [ids.next(), a.tenant, a.property, a.account, 'requested', keyFor(a, ids.next()), null]))).toBe('23514');
+    expect(
+      await codeOf(
+        db.superPool.query(exportSql, [ids.next(), a.tenant, a.property, a.account, 'rendered', null, null]),
+      ),
+    ).toBe('23514');
+    expect(
+      await codeOf(
+        db.superPool.query(exportSql, [
+          ids.next(),
+          a.tenant,
+          a.property,
+          a.account,
+          'requested',
+          keyFor(a, ids.next()),
+          null,
+        ]),
+      ),
+    ).toBe('23514');
   });
 
   it('BR-ACC-01: an export of another property’s account is refused by the composite key', async () => {
