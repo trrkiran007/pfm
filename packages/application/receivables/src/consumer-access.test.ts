@@ -25,7 +25,8 @@ describe('BR-ACC-02 consumer visibility matrix (OQ-78)', () => {
 
   it('BR-ACC-02: a consumer always sees their own member account, with or without an occupancy', () => {
     expect(canViewAccount(OWN_MEMBER_ACCOUNT, CURRENT_OCCUPANT)).toBe(true);
-    expect(canViewAccount(OWN_MEMBER_ACCOUNT, FORMER_OCCUPANT)).toBe(true);
+    const ashaFormerOccupant: ConsumerFacts = { memberId: 'm-asha', activeUnitIds: new Set() };
+    expect(canViewAccount(OWN_MEMBER_ACCOUNT, ashaFormerOccupant)).toBe(true);
   });
 
   it('BR-ACC-02: a consumer never sees another member’s account', () => {
