@@ -334,3 +334,25 @@ describe('BIL-05 bounded published reads (NFR-02, hollow test strengthened)', ()
     }
   }, 180_000);
 });
+
+describe('A4 (M6) BIL-05 a live assignment over a real structure node is not dangling', () => {
+  it('A4: a structure-node assignment whose node the property holds is not reported dangling by a preview', async () => {
+    const { fx } = await world(1);
+    const [node] = await sql<{ id: string }>(
+      h,
+      `SELECT id::text FROM property_registry.structure_node WHERE property_id = $1 LIMIT 1`,
+      [fx.id],
+    );
+    const headId = await head(fx.id);
+    const planId = await plan(fx.id, headId);
+    const res = await h.post(`/properties/${fx.id}/fee-plan-assignments`, a.admin.accessToken, {
+      feePlanId: planId,
+      targetType: 'structure_node',
+      targetId: node!.id,
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    expect(run.body.dangling ?? [], 'a live node is never dangling (m11, M6)').toEqual([]);
+  });
+});
