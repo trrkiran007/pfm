@@ -45,6 +45,8 @@ export class StubParties implements BillingParties {
     id: string;
     status: UnitRef['status'];
     isParkingSpace?: boolean;
+    /** BIL-07: the unit code the registry publishes (a rename changes it; a posted invoice keeps the one it had). */
+    code?: string;
   }[] = [];
   readonly occupants: { tenantId: string; propertyId: string; unitId: string; memberId: string }[] = [];
   readonly memberRows: {

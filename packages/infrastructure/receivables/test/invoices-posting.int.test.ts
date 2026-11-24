@@ -39,9 +39,14 @@ async function readyProperty(w: TestWorld): Promise<string> {
   return property;
 }
 
-function addUnit(w: TestWorld, property: string, status: 'occupied' | 'vacant' | 'blocked' = 'vacant'): string {
+function addUnit(
+  w: TestWorld,
+  property: string,
+  status: 'occupied' | 'vacant' | 'blocked' = 'vacant',
+  code?: string,
+): string {
   const id = ids.next();
-  w.parties.unitRows.push({ tenantId: w.tenant, propertyId: property, id, status });
+  w.parties.unitRows.push({ tenantId: w.tenant, propertyId: property, id, status, code });
   return id;
 }
 
@@ -1147,5 +1152,28 @@ describe('M4 / ADR-0015 / OQ-02: the series kind comes from the invoice source; 
       await client.query('ROLLBACK');
       client.release();
     }
+  });
+});
+
+describe('BIL-07 / BR-BIL-03 an invoice shows the unit as it was at posting', () => {
+  it('BR-BIL-03: a posted invoice carries the unit code of its posting, and a later rename changes no posted invoice', async () => {
+    const w = makeWorld(db, IST_DAY);
+    const property = await readyProperty(w);
+    const unit = addUnit(w, property, 'occupied', 'A-101');
+    const r = value(await post(w, property, unit));
+    const labelOf = async (id: string) =>
+      (
+        await db.superPool.query<{ unit_label: string | null }>(
+          `SELECT unit_label FROM receivables.invoice WHERE id = $1`,
+          [id],
+        )
+      ).rows[0]?.unit_label;
+    expect(await labelOf(r.body.id)).toBe('A-101');
+
+    // The registry renames the unit after posting: the posted invoice keeps the label it was posted with (BR-BIL-03).
+    const registered = w.parties.unitRows.find((u) => u.id === unit);
+    if (!registered) throw new Error('the synthetic unit is missing');
+    registered.code = 'B-202';
+    expect(await labelOf(r.body.id)).toBe('A-101');
   });
 });
