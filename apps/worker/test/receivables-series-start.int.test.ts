@@ -166,4 +166,17 @@ describe('M1 (BR-MNY-05, R-01) number series start', () => {
     ]);
     expect(alerts.filter((a) => a.name === 'receivables_number_series_gap')).toHaveLength(1);
   });
+
+  it('m4 (R-01, NFR-13): Given a finding of the day, When the check repeats the same day, Then the alert is raised again for the day and no second finding is written', async () => {
+    const { tenantId, propertyId, deps, clock } = await setUpSeries(50, 3);
+    await tamper(`UPDATE receivables.invoice SET sequence_no = 53 WHERE property_id = $1 AND sequence_no = 52`, [propertyId]);
+    await tamper(`UPDATE receivables.number_series SET next_number = 54 WHERE property_id = $1`, [propertyId]);
+    const first: Alert[] = [];
+    await reconcile(deps, clock, first).checkTenant(tenantId, 'req-m4-a');
+    const second: Alert[] = [];
+    await reconcile(deps, clock, second).checkTenant(tenantId, 'req-m4-b');
+    expect(await findingsOf(propertyId)).toHaveLength(1);
+    expect(second.map((a) => a.name)).toEqual(first.map((a) => a.name));
+    expect(second).toHaveLength(1);
+  });
 });
