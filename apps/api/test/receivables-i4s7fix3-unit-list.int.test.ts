@@ -45,11 +45,7 @@ describe('PRP-07 m5 (fix 3): the unit detail lists a bounded, most-recent set of
   });
 
   it('m5: with a stored limit of 2 the detail lists the two most recent invoices and says more exist', async () => {
-    await sql(
-      h,
-      `UPDATE receivables.property_billing SET unit_invoice_list_limit = 2 WHERE property_id = $1`,
-      [P.id],
-    );
+    await sql(h, `UPDATE receivables.property_billing SET unit_invoice_list_limit = 2 WHERE property_id = $1`, [P.id]);
     const detail = await expectStatus(await h.get(`/properties/${P.id}/units/${unitId}`, token), 200);
     expect(detail.invoicesVisible).toBe(true);
     expect(detail.invoicesHasMore).toBe(true);
@@ -57,11 +53,7 @@ describe('PRP-07 m5 (fix 3): the unit detail lists a bounded, most-recent set of
   });
 
   it('m5: when the list fits the limit it says nothing more exists', async () => {
-    await sql(
-      h,
-      `UPDATE receivables.property_billing SET unit_invoice_list_limit = 50 WHERE property_id = $1`,
-      [P.id],
-    );
+    await sql(h, `UPDATE receivables.property_billing SET unit_invoice_list_limit = 50 WHERE property_id = $1`, [P.id]);
     const detail = await expectStatus(await h.get(`/properties/${P.id}/units/${unitId}`, token), 200);
     expect(detail.invoicesHasMore).toBe(false);
     expect(detail.invoices).toHaveLength(3);

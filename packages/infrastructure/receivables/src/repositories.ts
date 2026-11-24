@@ -17,7 +17,10 @@ import {
   type SeriesKind,
   type SeriesPrefix,
 } from '@propsquare/domain-receivables';
-import { DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR } from '@propsquare/application-receivables';
+import {
+  DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
+  DEFAULT_UNIT_INVOICE_LIMIT,
+} from '@propsquare/application-receivables';
 import { checkedCursor } from '@propsquare/platform';
 import type { IdGenerator, LocalDate } from '@propsquare/shared-kernel';
 import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
@@ -66,6 +69,7 @@ const toSettings = (r: typeof s.propertyBilling.$inferSelect): SettingsRecord =>
   configuredAt: r.createdAt,
   signedLinkSeconds: r.signedLinkSeconds,
   statementExportsPerMemberHour: r.statementExportsPerMemberHour,
+  unitInvoiceListLimit: r.unitInvoiceListLimit,
   settings: {
     cycle: r.cycle as BillingSettings['cycle'],
     invoiceDay: r.invoiceDay,
@@ -441,6 +445,7 @@ export class DrizzleSettingsRepository implements SettingsRepository {
         ...defaultsRow(),
         signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
         statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
+        unitInvoiceListLimit: DEFAULT_UNIT_INVOICE_LIMIT,
         version: 1,
         createdBy: this.userId,
         updatedBy: this.userId,

@@ -211,7 +211,13 @@ export interface UnitInvoiceRef {
 
 /** PRP-07: the invoices of units through receivables' published query (ADR-0005), batched by unit ids. */
 export interface InvoiceDirectory {
-  invoicesOfUnits(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitInvoiceRef[]>;
+  invoicesOfUnits(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitInvoicesRef>;
+}
+
+/** m5 (PRP-07): the most recent invoices of the units, and the units whose list is longer than the stored limit. */
+export interface UnitInvoicesRef {
+  readonly invoices: UnitInvoiceRef[];
+  readonly unitsWithMore: readonly string[];
 }
 
 /** Occupant lookups through the residency published queries (ADR-0005). */

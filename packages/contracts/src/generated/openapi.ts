@@ -4222,6 +4222,7 @@ export interface components {
       occupantsVisible: boolean;
       occupants: components['schemas']['UnitOccupant'][];
       invoicesVisible: boolean;
+      invoicesHasMore: boolean;
       invoices: components['schemas']['UnitInvoice'][];
       payments: {
         [key: string]: unknown;

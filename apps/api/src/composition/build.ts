@@ -253,7 +253,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       occupantsOfUnit: async (t, p, u) => residencyQueries.occupantsOfUnit(t, p, u),
     },
     // I4 slice 7 (PRP-07): the unit detail's invoices, read through receivables' published query, batched by unit ids.
-    invoices: { invoicesOfUnits: (t, p, u) => unitInvoiceQuery.invoicesOfUnits(t, p, u) },
+    invoices: {
+      invoicesOfUnits: async (t, p, u) => {
+        const page = await unitInvoiceQuery.pageOfUnits(t, p, u);
+        return { invoices: page.invoices, unitsWithMore: page.unitsWithMore };
+      },
+    },
   });
 
   const residencyUow = new PgResidencyUnitOfWork({ pool, ...auditDeps });

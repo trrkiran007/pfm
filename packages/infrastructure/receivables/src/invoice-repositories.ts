@@ -328,18 +328,31 @@ export class PgInvoiceRepository implements InvoiceRepository {
   ) {}
 
   /** I4 slice 7 (PRP-07): the non-draft invoices of the units, with their unit id, in one statement (no N+1). */
-  async ofUnits(unitIds: readonly string[]): Promise<{ unitId: string; row: InvoiceRow }[]> {
-    const { rows } = await this.client.query<InvoiceDbRow & { unit_ref: string }>(
+  async ofUnits(
+    unitIds: readonly string[],
+    fallbackLimit: number,
+  ): Promise<{ unitId: string; row: InvoiceRow; unitMore: boolean }[]> {
+    // m5 (PRP-07): each unit's most recent invoices (UUID v7 ids order by creation, newest first), up to the property's stored
+    // limit; `unit_more` marks a unit with more invoices than that limit.
+    const { rows } = await this.client.query<InvoiceDbRow & { unit_ref: string; unit_more: boolean }>(
       `WITH units AS (
           SELECT id AS acct, unit_id AS unit_ref FROM receivables.billable_account
-           WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND unit_id = ANY($3::uuid[]))
-       SELECT ${INVOICE_COLUMNS}, u.unit_ref
-         FROM receivables.invoice JOIN units u ON u.acct = account_id
-        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND status <> 'draft'
-        ORDER BY id`,
-      [this.tenantId, this.propertyId, [...unitIds]],
+           WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND unit_id = ANY($3::uuid[])),
+       limit_of AS (
+          SELECT COALESCE((SELECT unit_invoice_list_limit FROM receivables.property_billing
+                            WHERE tenant_id = $1 AND property_id = $2), $4::integer) AS lim),
+       ranked AS (
+          SELECT ${INVOICE_COLUMNS}, u.unit_ref,
+                 row_number() OVER (PARTITION BY u.unit_ref ORDER BY invoice.id DESC) AS rn,
+                 count(*) OVER (PARTITION BY u.unit_ref) AS total
+            FROM receivables.invoice JOIN units u ON u.acct = account_id
+           WHERE invoice.tenant_id = $1 AND invoice.property_id = $2 AND invoice.deleted_at IS NULL
+             AND invoice.status <> 'draft')
+       SELECT ${INVOICE_COLUMNS}, unit_ref, (total > (SELECT lim FROM limit_of)) AS unit_more
+         FROM ranked WHERE rn <= (SELECT lim FROM limit_of) ORDER BY id DESC`,
+      [this.tenantId, this.propertyId, [...unitIds], fallbackLimit],
     );
-    return rows.map((r) => ({ unitId: r.unit_ref, row: toInvoice(r) }));
+    return rows.map((r) => ({ unitId: r.unit_ref, row: toInvoice(r), unitMore: r.unit_more }));
   }
 
   /** I4 slice 7 (BR-ACC-02): the invoices of the consumer's accounts, read in one statement (no N+1). */

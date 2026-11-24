@@ -143,6 +143,8 @@ export interface SettingsRecord {
   readonly signedLinkSeconds: number;
   /** BIL-13 / ADR-0007 (C2): the requests a consumer may make per member per hour for statement exports (1 to 1000). */
   readonly statementExportsPerMemberHour: number;
+  /** m5 (PRP-07): the invoices a unit detail lists, the most recent first (1 to 500); the default is 50. */
+  readonly unitInvoiceListLimit: number;
   /** When the billing was configured (property_billing.created_at, OQ-89): the catch-up applies to periods after it. */
   readonly configuredAt: Date;
 }
@@ -533,7 +535,14 @@ export interface InvoiceRepository {
    */
   visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<InvoiceRow>>;
   /** I4 slice 7 (PRP-07): the non-draft invoices of the accounts of these units, each with its unit id; one statement. */
-  ofUnits(unitIds: readonly string[]): Promise<{ readonly unitId: string; readonly row: InvoiceRow }[]>;
+  /**
+   * m5 (PRP-07): the most recent non-draft invoices of each unit, up to the property's stored list limit (the fallback when
+   * the property has no billing row). `unitMore` is set on the rows of a unit whose list is longer than the limit.
+   */
+  ofUnits(
+    unitIds: readonly string[],
+    fallbackLimit: number,
+  ): Promise<{ readonly unitId: string; readonly row: InvoiceRow; readonly unitMore?: boolean }[]>;
   /** Writes the invoice and its lines in the caller's transaction. */
   insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void>;
   /** BIL-07: the storage key of the rendered PDF, set once (a re-render writes the same key); the row lock is not taken. */

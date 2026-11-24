@@ -160,7 +160,7 @@ export class UnitsController {
   ) {
     parse(UnitParams, { propertyId: id, unitId });
     const d = unwrap(await this.s.registry.getUnitDetail(actor, id, unitId, meta));
-    return unitDetailView(d.unit, d.occupants, d.occupantsVisible, d.invoices, d.invoicesVisible);
+    return unitDetailView(d.unit, d.occupants, d.occupantsVisible, d.invoices, d.invoicesVisible, d.invoicesHasMore);
   }
 
   @Patch(':propertyId/units/:unitId')

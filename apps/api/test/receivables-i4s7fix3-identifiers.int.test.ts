@@ -11,14 +11,10 @@ import { describe, expect, it } from 'vitest';
 const DOCUMENT = JSON.parse(
   readFileSync(join(__dirname, '../../../packages/contracts/openapi/openapi.json'), 'utf8'),
 ) as {
-  paths: Record<
-    string,
-    Record<string, { parameters?: { name: string; in: string }[] } | undefined>
-  >;
+  paths: Record<string, Record<string, { parameters?: { name: string; in: string }[] } | undefined>>;
 };
 
-const meOps = () =>
-  Object.entries(DOCUMENT.paths).filter(([path]) => /\/api\/v1\/me\/(accounts|invoices)/.test(path));
+const meOps = () => Object.entries(DOCUMENT.paths).filter(([path]) => /\/api\/v1\/me\/(accounts|invoices)/.test(path));
 
 describe('ADR-0008 M2 (fix 3): the identifier check covers the consumer /me document routes', () => {
   it('ADR-0008: every /me account and invoice route names its path parameters as ids', () => {
@@ -46,7 +42,7 @@ describe('ADR-0008 M2 (fix 3): the identifier check covers the consumer /me docu
         for (const [method, op] of Object.entries(ops))
           for (const p of op?.parameters ?? [])
             if (p.in === 'query' && (p.name === 'from' || p.name === 'to') && !/\/statement$/.test(path))
-            offenders.push(`${method} ${path} query ${p.name}`);
+              offenders.push(`${method} ${path} query ${p.name}`);
     expect(offenders).toEqual([]);
   });
 });

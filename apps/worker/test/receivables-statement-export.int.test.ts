@@ -129,7 +129,11 @@ async function statementEvent(propertyId: string): Promise<EventEnvelope> {
 describe('BIL-13 statement exports (request under Idempotency-Key, one event, render once, signed link)', () => {
   it('BIL-13: a request writes the export and statement.requested.v1 in one transaction; the same key replays, another payload is refused', async () => {
     const p = await unitAccount();
-    const svc = serviceOf(p, { count: 0 }, new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL));
+    const svc = serviceOf(
+      p,
+      { count: 0 },
+      new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL),
+    );
     const key = ids.next();
     const first = await svc.request(
       p.actor,
@@ -190,7 +194,11 @@ describe('BIL-13 statement exports (request under Idempotency-Key, one event, re
 
   it('BIL-13: a range of 366 days is accepted and one of 367 days is refused with nothing written', async () => {
     const p = await unitAccount();
-    const svc = serviceOf(p, { count: 0 }, new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL));
+    const svc = serviceOf(
+      p,
+      { count: 0 },
+      new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL),
+    );
     const accepted = await svc.request(
       p.actor,
       p.propertyId,
@@ -219,7 +227,11 @@ describe('BIL-13 statement exports (request under Idempotency-Key, one event, re
 
   it('BIL-13: an actor with no grant on the property is refused and nothing is written', async () => {
     const p = await unitAccount();
-    const svc = serviceOf(p, { count: 0 }, new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL));
+    const svc = serviceOf(
+      p,
+      { count: 0 },
+      new ChromiumInvoicePdfRenderer(new ChromiumPdfRenderer(), TEST_WEB_BASE_URL),
+    );
     const stranger: Actor = { ...p.actor, grants: [] };
     const r = await svc.request(
       stranger,

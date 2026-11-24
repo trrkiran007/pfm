@@ -48,11 +48,13 @@ export const unitDetailView = (
   occupantsVisible = true,
   invoices: readonly UnitInvoiceRef[] = [],
   invoicesVisible = false,
+  invoicesHasMore = false,
 ) => ({
   ...unitView(u),
   occupantsVisible,
   occupants: occupants.map(unitOccupantView),
   invoicesVisible,
+  invoicesHasMore,
   invoices: invoices.map(unitInvoiceView),
   payments: [] as Record<string, unknown>[],
   bookings: [] as Record<string, unknown>[],

@@ -3294,6 +3294,9 @@
               "invoicesVisible": {
                 "type": "boolean"
               },
+              "invoicesHasMore": {
+                "type": "boolean"
+              },
               "invoices": {
                 "type": "array",
                 "items": {
@@ -3326,6 +3329,7 @@
               "occupantsVisible",
               "occupants",
               "invoicesVisible",
+              "invoicesHasMore",
               "invoices",
               "payments",
               "bookings",

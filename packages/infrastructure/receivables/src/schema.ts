@@ -54,6 +54,7 @@ export const propertyBilling = receivablesSchema.table('property_billing', {
   financialYearStartMonth: smallint('financial_year_start_month').notNull(),
   signedLinkSeconds: integer('signed_link_seconds').notNull(),
   statementExportsPerMemberHour: integer('statement_exports_per_member_hour').notNull(),
+  unitInvoiceListLimit: integer('unit_invoice_list_limit').notNull(),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),

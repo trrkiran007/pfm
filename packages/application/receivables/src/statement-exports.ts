@@ -8,7 +8,15 @@ import {
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import { err, ok, type Actor, type DomainError, type LocalDate, type Permission, type Result } from '@propsquare/shared-kernel';
+import {
+  err,
+  ok,
+  type Actor,
+  type DomainError,
+  type LocalDate,
+  type Permission,
+  type Result,
+} from '@propsquare/shared-kernel';
 import { canViewAccount, type VisibleAccount, type ConsumerFacts } from './consumer-access';
 import { auditDenialAfter, enter } from './access';
 import { DEFAULT_SIGNED_LINK_SECONDS, signedLinkSecondsOf } from '@propsquare/domain-receivables';
@@ -16,13 +24,7 @@ import { checkRange, statementInTx, type StatementDto, type StatementLineDto, ty
 import { statementPdfKey } from './storage-keys';
 import { releaseRenderClaim, takeRenderClaim } from './render-claim';
 import { presignDocumentLink } from './document-links';
-import type {
-  CollectingEntityRow,
-  R,
-  ReceivablesDeps,
-  ReceivablesObjectStore,
-  StatementExportRow,
-} from './ports';
+import type { CollectingEntityRow, R, ReceivablesDeps, ReceivablesObjectStore, StatementExportRow } from './ports';
 import { STATEMENT_REQUESTED } from './events';
 
 /** The inbox name of the statement renderer (ADR-0006); its own retry budget in the worker. */
@@ -103,7 +105,9 @@ function issuerAt(entities: readonly CollectingEntityRow[], on: LocalDate): Coll
   const live = entities.filter((e) => e.cancelledAt === null);
   const inForce = live.find((e) => e.effectiveFrom <= on && (e.effectiveTo === null || e.effectiveTo > on));
   if (inForce) return inForce;
-  return live.filter((e) => e.effectiveFrom <= on).sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0] ?? null;
+  return (
+    live.filter((e) => e.effectiveFrom <= on).sort((a, b) => (a.effectiveFrom < b.effectiveFrom ? 1 : -1))[0] ?? null
+  );
 }
 
 function dtoOf(row: StatementExportRow, url: string | null, urlExpiresAt: string | null): StatementExportDto {
@@ -337,7 +341,9 @@ export class StatementExportService {
       // m13 (fix 3, BIL-13): the property's name and the unit's code are published reads, taken outside the transaction.
       const { unitId, ...facts } = base;
       const property = await this.d.properties.find(input.tenantId, input.propertyId);
-      const unit = unitId ? ((await this.d.parties.units(input.tenantId, input.propertyId, [unitId]))[0] ?? null) : null;
+      const unit = unitId
+        ? ((await this.d.parties.units(input.tenantId, input.propertyId, [unitId]))[0] ?? null)
+        : null;
       const snapshot: StatementDocumentSnapshot = {
         ...facts,
         propertyName: property?.name ?? null,

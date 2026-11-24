@@ -195,6 +195,8 @@ export const UnitDetailSchema = UnitSchema.extend({
   occupants: z.array(UnitOccupantSchema),
   /** PRP-07: false when the caller may not read invoices (invoice:read) or billing is off; invoices is then empty. */
   invoicesVisible: z.boolean(),
+  /** m5 (PRP-07): true when the unit has more invoices than the list shows (the property's stored limit, most recent first). */
+  invoicesHasMore: z.boolean(),
   invoices: z.array(UnitInvoiceSchema),
   payments: z.array(z.record(z.unknown())),
   bookings: z.array(z.record(z.unknown())),

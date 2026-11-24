@@ -602,6 +602,7 @@ export class PropertyRegistryService {
     occupantsVisible: boolean;
     invoices: UnitInvoiceRef[];
     invoicesVisible: boolean;
+    invoicesHasMore: boolean;
   }> {
     const unit = await this.getUnit(actor, propertyId, unitId, meta);
     if (!unit.ok) return unit;
@@ -610,15 +611,24 @@ export class PropertyRegistryService {
       (await this.d.modules.isEnabled(unit.value.tenantId, propertyId, 'members'));
     const occupants = visible ? await this.d.occupants.occupantsOfUnit(unit.value.tenantId, propertyId, unitId) : [];
     // PRP-07: one published call for this unit, and only for an actor who holds invoice:read unrestricted in the property.
-    const invoicesVisible =
+    let invoicesVisible =
       this.invoicesPermitted(actor, unit.value.tenantId, propertyId) &&
       this.d.invoices !== undefined &&
       (await this.d.modules.isEnabled(unit.value.tenantId, propertyId, 'billing'));
-    const invoices =
-      invoicesVisible && this.d.invoices
-        ? await this.d.invoices.invoicesOfUnits(unit.value.tenantId, propertyId, [unitId])
-        : [];
-    return ok({ unit: unit.value, occupants, occupantsVisible: visible, invoices, invoicesVisible });
+    let invoices: UnitInvoiceRef[] = [];
+    let invoicesHasMore = false;
+    if (invoicesVisible && this.d.invoices) {
+      try {
+        const page = await this.d.invoices.invoicesOfUnits(unit.value.tenantId, propertyId, [unitId]);
+        invoices = [...page.invoices];
+        invoicesHasMore = page.unitsWithMore.includes(unitId);
+      } catch {
+        // m5 (PRP-07): a failed read of receivables degrades the unit detail (invoicesVisible false); it never fails it.
+        invoicesVisible = false;
+        invoices = [];
+      }
+    }
+    return ok({ unit: unit.value, occupants, occupantsVisible: visible, invoices, invoicesVisible, invoicesHasMore });
   }
 
   /** m3 / BR-ACC-01: member:read is held unrestricted by the actor in this tenant and property. */

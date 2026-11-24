@@ -22,6 +22,7 @@ import {
 } from '@propsquare/domain-receivables';
 import type { Clock, IdGenerator, LocalDate, Uuid } from '@propsquare/shared-kernel';
 import { DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR } from './statement-exports';
+import { DEFAULT_UNIT_INVOICE_LIMIT } from './unit-invoices';
 import type {
   CollectingEntityRow,
   EntityRepository,
@@ -588,7 +589,8 @@ export class FakeReceivables {
           propertyId,
           settings: DEFAULT_BILLING_SETTINGS,
           signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
-statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
+          statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
+          unitInvoiceListLimit: DEFAULT_UNIT_INVOICE_LIMIT,
           version: 1,
           configuredAt: new Date(0),
         };
@@ -604,6 +606,7 @@ statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
           settings: next,
           signedLinkSeconds,
           statementExportsPerMemberHour: s.settings[i]!.statementExportsPerMemberHour,
+          unitInvoiceListLimit: s.settings[i]!.unitInvoiceListLimit,
           version: expectedVersion + 1,
           configuredAt: s.settings[i]!.configuredAt,
         };
@@ -871,7 +874,8 @@ statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
         propertyId: PROPERTY,
         settings: DEFAULT_BILLING_SETTINGS,
         signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
-statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
+        statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
+        unitInvoiceListLimit: DEFAULT_UNIT_INVOICE_LIMIT,
         version: 1,
         configuredAt: new Date(0),
       });
