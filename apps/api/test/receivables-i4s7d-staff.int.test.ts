@@ -76,7 +76,12 @@ describe('BIL-07 invoice PDF link for staff (GET /invoices/{id}/pdf)', () => {
 
   it('BIL-07 permission: a consumer without invoice:read in staff routes is refused', async () => {
     const res = await h.get(`/properties/${P.id}/invoices/${invoiceId}/pdf`, consumerToken);
-    expect([403, 404]).toContain(res.status);
+    expect(res.status).toBe(403);
+    expect(res.body.error.code).toBe('FORBIDDEN');
+    // C3 (fix 3, m7 / R3): an unknown invoice id gives the same answer, so the refusal does not reveal existence.
+    const unknown = await h.get(`/properties/${P.id}/invoices/0193a1c2-7b4e-7c1d-9f00-00000000ffff/pdf`, consumerToken);
+    expect(unknown.status).toBe(403);
+    expect(unknown.body.error.code).toBe('FORBIDDEN');
   });
 
   it('BR-ACC-01 isolation: another tenant gets 404 and exactly one denial row', async () => {
