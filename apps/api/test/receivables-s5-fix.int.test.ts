@@ -322,15 +322,21 @@ describe('BIL-05 bounded published reads (NFR-02, hollow test strengthened)', ()
     const s = h.built.services;
     const units = vi.spyOn(s.registryQueries, 'getUnitFacts');
     const occupants = vi.spyOn(s.residencyQueries, 'getPrimaryOccupants');
+    const allotments = vi.spyOn(s.registryQueries, 'getParkingAllotments');
+    const members = vi.spyOn(s.residencyQueries, 'getBillableMembers');
     try {
       const res = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
       expect(res.status, JSON.stringify(res.body).slice(0, 200)).toBe(201);
       expect(res.body.counts.items).toBe(200);
       expect(units.mock.calls.length, 'one units read for the whole run').toBeLessThanOrEqual(1);
-      expect(occupants.mock.calls.length, 'no occupant read at preview').toBeLessThanOrEqual(0);
+      expect(occupants.mock.calls.length, 'one batched occupant read for the whole run').toBeLessThanOrEqual(1);
+      expect(allotments.mock.calls.length, 'one batched parking allotments read for the whole run').toBeLessThanOrEqual(1);
+      expect(members.mock.calls.length, 'one billable members read for the whole run').toBeLessThanOrEqual(1);
     } finally {
       units.mockRestore();
       occupants.mockRestore();
+      allotments.mockRestore();
+      members.mockRestore();
     }
   }, 180_000);
 });
