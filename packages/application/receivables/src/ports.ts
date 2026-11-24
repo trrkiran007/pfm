@@ -464,6 +464,8 @@ export interface InvoiceRow {
   /** BIL-07: the storage key of the rendered PDF (a UUID key), or null until the worker has rendered it (set once). */
   readonly pdfKey?: string | null;
   readonly cancelledAt: Date | null;
+  /** O1 (OQ-93, migration 0041): the property-local date of the cancellation; null while not cancelled. */
+  readonly cancelledOn?: string | null;
   readonly cancelReason: string | null;
   readonly createdAt: Date;
   readonly version: number;

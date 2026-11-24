@@ -222,6 +222,7 @@ interface InvoiceDbRow {
   pdf_key: string | null;
   cancelled_at: Date | null;
   cancel_reason: string | null;
+  cancelled_on: string | null;
   created_at: Date;
   version: number;
 }
@@ -229,7 +230,8 @@ interface InvoiceDbRow {
 const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
   collecting_entity_id, entity_legal_name, entity_tax_registration, source, status,
   issue_date::text AS issue_date, due_date::text AS due_date, subtotal_minor, tax_minor, round_off_minor, total_minor,
-  amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, unit_label, pdf_key, cancelled_at, cancel_reason, created_at, version`;
+  amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, unit_label, pdf_key, cancelled_at, cancel_reason, created_at, version,
+  cancelled_on::text AS cancelled_on`;
 
 const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   id: r.id,
@@ -259,6 +261,7 @@ const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   pdfKey: r.pdf_key,
   cancelledAt: r.cancelled_at,
   cancelReason: r.cancel_reason,
+  cancelledOn: r.cancelled_on,
   createdAt: r.created_at,
   version: r.version,
 });
@@ -566,7 +569,7 @@ export class PgInvoiceRepository implements InvoiceRepository {
   async update(row: InvoiceRow, expectedVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.invoice
-          SET status = $4, cancelled_at = $5, cancel_reason = $6, amount_paid_minor = $7,
+          SET status = $4, cancelled_at = $5, cancel_reason = $6, amount_paid_minor = $7, cancelled_on = $11,
               version = $8, updated_at = now(), updated_by = $9
         WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $10`,
       [
@@ -580,6 +583,7 @@ export class PgInvoiceRepository implements InvoiceRepository {
         row.version,
         this.actorId,
         expectedVersion,
+        row.cancelledOn ?? null,
       ],
     );
     return rowCount === 1;

@@ -23,7 +23,10 @@ export class RenderInProgressError extends Error {
 }
 
 export interface RenderClaimRequest {
-  readonly consumer: string;
+  /** The lease holder: one name per document kind, shared by every consumer that renders it. */
+  readonly claimant: string;
+  /** The inbox name of the consuming handler (ADR-0006). */
+  readonly inboxConsumer: string;
   readonly subjectId: string;
   readonly eventId: string;
   readonly ownerId: string;
@@ -45,13 +48,13 @@ export async function takeRenderClaim(
   before: (tx: ReceivablesTx) => Promise<'not_found' | 'duplicate' | null>,
 ): Promise<RenderClaimStep> {
   return uow.run(scope, async (tx): Promise<RenderClaimStep> => {
-    await tx.inbox.lock(`${req.consumer}:${req.subjectId}`);
-    if (await tx.inbox.seen(req.consumer, req.eventId)) return { done: 'duplicate' };
+    await tx.inbox.lock(`${req.claimant}:${req.subjectId}`);
+    if (await tx.inbox.seen(req.inboxConsumer, req.eventId)) return { done: 'duplicate' };
     const early = await before(tx);
     if (early !== null) return { done: early };
     const now = req.now();
     const taken = await tx.renderClaims.take({
-      consumer: req.consumer,
+      consumer: req.claimant,
       subjectId: req.subjectId,
       ownerId: req.ownerId,
       leaseUntil: new Date(now.getTime() + RENDER_LEASE_MS),

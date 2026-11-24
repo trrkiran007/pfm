@@ -264,7 +264,8 @@ export class StatementExportService {
       this.d.uow,
       scope,
       {
-        consumer: STATEMENT_RENDERER_CONSUMER,
+        claimant: STATEMENT_RENDERER_CONSUMER,
+        inboxConsumer: STATEMENT_RENDERER_CONSUMER,
         subjectId: input.exportId,
         eventId: input.eventId,
         ownerId,

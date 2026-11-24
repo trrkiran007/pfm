@@ -5,15 +5,20 @@ import type { InvoiceLineRow, InvoiceRow, ReceivablesObjectStore, ReceivablesUni
 
 /** The inbox name of the invoice PDF consumer (ADR-0006): one name for this consumer, its own retry budget in the worker. */
 export const INVOICE_PDF_CONSUMER = 'receivables.invoice-pdf-renderer';
+/**
+ * O1 (OQ-93): the inbox name of the consumer of invoice.cancelled.v1, which re-renders the invoice PDF with its CANCELLED
+ * watermark. It shares the render lease of INVOICE_PDF_CONSUMER, so a render of an invoice never overlaps another one.
+ */
+export const INVOICE_CANCEL_RENDERER_CONSUMER = 'receivables.invoice-cancel-renderer';
 
 /**
- * BIL-07: what a PDF of one posted invoice shows, read from the stored invoice only (BR-BIL-03). Names are opened from their
- * sealed form; no contact detail, bank identifier or live unit or member fact is in it (OQ-78).
+ * BIL-07: what a PDF of one invoice shows, read from the stored invoice only (BR-BIL-03). Names are opened from their sealed
+ * form; no contact detail, bank identifier or live unit or member fact is in it (OQ-78). O1: the settlement status is not part
+ * of it; a cancelled invoice carries its cancellation date (property-local) and the template shows the CANCELLED watermark.
  */
 export interface InvoiceDocumentSnapshot {
   readonly invoiceId: string;
   readonly number: string;
-  readonly status: string;
   readonly issueDate: string;
   readonly dueDate: string;
   readonly entityLegalName: string;
@@ -35,6 +40,8 @@ export interface InvoiceDocumentSnapshot {
   readonly roundOffMinor: bigint;
   readonly totalMinor: bigint;
   readonly previousBalanceMinor: bigint;
+  /** O1 (OQ-93): the property-local date the invoice was cancelled, or null while it is not cancelled. */
+  readonly cancelledOn: string | null;
   /** OQ-77: the signed-in deep link by UUID, as a path. */
   readonly deepLink: string;
 }
@@ -44,6 +51,7 @@ export interface InvoicePdfRenderer {
   renderInvoice(snapshot: InvoiceDocumentSnapshot): Promise<Uint8Array>;
 }
 
+/** `in_progress`: another delivery holds the render lease of the invoice; the worker waits and asks again. */
 export type InvoicePdfOutcome = 'rendered' | 'duplicate' | 'not_found' | 'in_progress';
 
 export interface InvoiceDocumentDeps {
@@ -63,7 +71,6 @@ function snapshotOf(
   return {
     invoiceId: row.id,
     number: row.number,
-    status: row.status,
     issueDate: row.issueDate,
     dueDate: row.dueDate,
     entityLegalName: row.entityLegalName,
@@ -85,36 +92,61 @@ function snapshotOf(
     roundOffMinor: row.roundOffMinor,
     totalMinor: row.totalMinor,
     previousBalanceMinor: row.previousBalanceMinor,
+    cancelledOn: row.cancelledOn ?? null,
     deepLink: `/invoices/${row.id}`,
   };
 }
 
 /**
- * BIL-07 / BR-BIL-03: renders the PDF of a posted invoice from its stored snapshot. A re-render writes the same key with the
- * same content. The transaction is the unit of the effect: see renderPosted.
+ * BIL-07 / BR-BIL-03 / O1: renders the PDF of an invoice from its stored state at render time. A re-render writes the same key.
+ * The claim, the render and the record are three steps (F5 rework, CLAUDE.md 9): see renderInvoiceDocument.
  */
 export class InvoiceDocumentService {
   constructor(private readonly d: InvoiceDocumentDeps) {}
 
-  /**
-   * F5 rework (CLAUDE.md 9): the claim, the render and the put run in three steps, and only the two short steps hold a
-   * transaction. Simultaneous deliveries of one event: one takes the claim, the others report 'in_progress' (the worker waits)
-   * and then find the inbox record, so the PDF is rendered once. A failed render releases the claim and rethrows: no inbox
-   * row, no key, and the redelivery renders.
-   */
+  /** BIL-07: the invoice.posted.v1 consumer. */
   async renderPosted(input: {
     readonly tenantId: string;
     readonly propertyId: string;
     readonly invoiceId: string;
     readonly eventId: string;
   }): Promise<InvoicePdfOutcome> {
+    return this.renderInvoiceDocument(INVOICE_PDF_CONSUMER, input);
+  }
+
+  /** O1 (OQ-93): the invoice.cancelled.v1 consumer: the same key, rendered again with the CANCELLED watermark. */
+  async renderCancelled(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly invoiceId: string;
+    readonly eventId: string;
+  }): Promise<InvoicePdfOutcome> {
+    return this.renderInvoiceDocument(INVOICE_CANCEL_RENDERER_CONSUMER, input);
+  }
+
+  /**
+   * F5 rework (CLAUDE.md 9): the claim, the render and the put run in three steps, and only the two short steps hold a
+   * transaction. The claim is shared by both consumers of the invoice, so a render never overlaps another one and the last
+   * object written is the one for the state read last. Simultaneous deliveries of one event: one takes the claim, the others
+   * report 'in_progress' (the worker waits) and then find the inbox record. A failed render releases the claim and rethrows.
+   */
+  private async renderInvoiceDocument(
+    inboxConsumer: string,
+    input: {
+      readonly tenantId: string;
+      readonly propertyId: string;
+      readonly invoiceId: string;
+      readonly eventId: string;
+    },
+  ): Promise<InvoicePdfOutcome> {
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
     const ownerId = this.d.ids.next();
     const step = await takeRenderClaim(
       this.d.uow,
       scope,
       {
-        consumer: INVOICE_PDF_CONSUMER,
+        claimant: INVOICE_PDF_CONSUMER,
+        inboxConsumer,
         subjectId: input.invoiceId,
         eventId: input.eventId,
         ownerId,
@@ -146,9 +178,9 @@ export class InvoiceDocumentService {
       return await this.d.uow.run(scope, async (tx): Promise<InvoicePdfOutcome> => {
         await tx.inbox.lock(`${INVOICE_PDF_CONSUMER}:${input.invoiceId}`);
         await tx.renderClaims.release({ consumer: INVOICE_PDF_CONSUMER, subjectId: input.invoiceId, ownerId });
-        if (await tx.inbox.seen(INVOICE_PDF_CONSUMER, input.eventId)) return 'duplicate';
+        if (await tx.inbox.seen(inboxConsumer, input.eventId)) return 'duplicate';
         await tx.invoices.setPdfKey(input.invoiceId, key);
-        await tx.inbox.record(INVOICE_PDF_CONSUMER, input.eventId, input.tenantId);
+        await tx.inbox.record(inboxConsumer, input.eventId, input.tenantId);
         return 'rendered';
       });
     } catch (e) {

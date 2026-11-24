@@ -38,6 +38,7 @@ import { InvitationCreatedCorrelationHandler } from '../residency/invitation-cre
 import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
 import { InvoicePostedNotificationHandler } from '../receivables/notification-handler';
 import { InvoicePdfHandler } from '../receivables/invoice-pdf.handler';
+import { InvoiceCancelledPdfHandler } from '../receivables/invoice-cancelled-pdf.handler';
 import { StatementRenderHandler } from '../receivables/statement-export.handler';
 import { receivablesWorkerDeps } from './receivables-deps';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
@@ -138,6 +139,19 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   if (deps.invoicePdf) {
     dispatcher.register(
       new InvoicePdfHandler({
+        service: new InvoiceDocumentService({
+          uow: receivablesUow,
+          objects: deps.invoicePdf.objects,
+          renderer: deps.invoicePdf.renderer,
+          clock: deps.clock,
+          ids: deps.ids,
+        }),
+        log: deps.invoicePdf.log,
+      }),
+    );
+    // O1 (OQ-93): a cancelled invoice is re-rendered with its CANCELLED watermark (the same key).
+    dispatcher.register(
+      new InvoiceCancelledPdfHandler({
         service: new InvoiceDocumentService({
           uow: receivablesUow,
           objects: deps.invoicePdf.objects,

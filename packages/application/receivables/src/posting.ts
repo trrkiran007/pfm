@@ -533,6 +533,7 @@ export async function cancelInvoice(
     ...invoice,
     status: target,
     cancelledAt: now,
+    cancelledOn: today,
     cancelReason: input.reason,
     version: invoice.version + 1,
   };

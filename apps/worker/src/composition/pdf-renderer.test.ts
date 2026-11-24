@@ -8,7 +8,7 @@ const HOSTILE = `<script>alert("x")</script> <img src=x onerror=alert(1)> </styl
 const view = (overrides: Partial<InvoiceDocumentView> = {}): InvoiceDocumentView => ({
   invoiceId: '0193a1c2-7b4e-7c1d-9f00-0000000000c1',
   number: 'INV/2627/000001',
-  status: 'posted',
+  cancelledOn: null,
   issueDate: '2026-04-01',
   dueDate: '2026-04-16',
   entityLegalName: 'Green Meadows Developers LLP',

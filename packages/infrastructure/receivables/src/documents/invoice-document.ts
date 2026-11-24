@@ -21,7 +21,8 @@ export interface InvoiceDocumentLine {
 export interface InvoiceDocumentView {
   readonly invoiceId: string;
   readonly number: string;
-  readonly status: string;
+  /** O1 (OQ-93): the cancellation date in the property timezone, or null; a cancelled invoice carries the watermark. */
+  readonly cancelledOn: string | null;
   readonly issueDate: string;
   readonly dueDate: string;
   readonly entityLegalName: string;
@@ -105,7 +106,11 @@ export function renderInvoiceHtml(v: InvoiceDocumentView): string {
 <body>
 <header>
   <h1>Tax invoice</h1>
-  <p>Invoice ${e(v.number)} &middot; Status ${e(v.status)}</p>
+  <p>Invoice ${e(v.number)}</p>${
+    v.cancelledOn === null
+      ? ''
+      : `<div style="position:fixed;top:38%;left:8%;font-size:96px;font-weight:700;color:rgba(190,0,0,0.22);transform:rotate(-30deg)">CANCELLED</div><p>Cancelled on ${e(v.cancelledOn)}</p>`
+  }
   <p>Issue date ${e(v.issueDate)} &middot; Due date ${e(v.dueDate)}</p>
   <p>Issued by ${e(v.entityLegalName)}${v.entityTaxRegistration ? ` &middot; GST ${e(v.entityTaxRegistration)}` : ''}</p>
 </header>
