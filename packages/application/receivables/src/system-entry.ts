@@ -173,11 +173,13 @@ export class InvoiceRunScheduler {
   private async onExisting(
     tenantId: string,
     propertyId: string,
-    run: { readonly id: string; readonly state: string; readonly version: number },
+    run: { readonly id: string; readonly state: string; readonly version: number; readonly createdBy: string | null },
     auto: boolean,
     requestId: string,
   ): Promise<ScheduledRun> {
-    if (auto && (run.state === 'previewed' || run.state === 'awaiting_approval'))
+    // O2 (OQ-90): the scheduler posts only the runs it created itself; a staff preview is left for staff and counts as handled.
+    const own = run.createdBy === SYSTEM_ACTOR_ID;
+    if (auto && own && (run.state === 'previewed' || run.state === 'awaiting_approval'))
       return this.postOf(tenantId, propertyId, run.id, run.version, requestId);
     if (run.state === 'awaiting_approval') return { propertyId, outcome: 'awaiting_approval', runId: run.id };
     return { propertyId, outcome: 'existing', runId: run.id };
