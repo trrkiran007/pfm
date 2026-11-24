@@ -239,12 +239,21 @@ describe('m11 dangling assignments (pure)', () => {
 describe('BIL-05 snapshot content (pure)', () => {
   const item = (over: Partial<RunItemSnapshot> = {}): RunItemSnapshot => ({
     subjectKey: 'unit:u1',
+    occupantMemberId: null,
+    parkingSpaceIds: [],
     feePlanId: 'plan-1',
     feePlanVersion: 1,
     headValues: [{ chargeHeadId: 'head-1', taxRateBp: 1800n, hsnSac: '9963', ledgerCode: 'L1', allocationPriority: 1 }],
     lines: [{ chargeHeadId: 'head-1', kind: 'charge', amountMinor: 100000n, taxRateBp: 1800n, taxMinor: 18000n }],
     totalMinor: 118000n,
     ...over,
+  });
+
+  it('A6: a change of the primary occupant or of a parking allotment alters the snapshot', () => {
+    expect(runSnapshotText([item({ occupantMemberId: 'member-1' })])).not.toBe(
+      runSnapshotText([item({ occupantMemberId: 'member-2' })]),
+    );
+    expect(runSnapshotText([item()])).not.toBe(runSnapshotText([item({ parkingSpaceIds: ['space-1'] })]));
   });
 
   it('BIL-05: the snapshot text does not depend on the order of the items', () => {
