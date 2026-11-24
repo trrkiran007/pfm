@@ -1,4 +1,5 @@
-import type { IdGenerator, Clock, LocalDate } from '@propsquare/shared-kernel';
+import type { Actor, IdGenerator, Clock, LocalDate } from '@propsquare/shared-kernel';
+import { auditBy, SYSTEM_ACTOR_ID, type RequestMeta } from '@propsquare/application-kernel';
 import { localDateInZone } from '@propsquare/shared-kernel';
 import { balanceFinding, recomputeLedger, seriesFindings } from '@propsquare/domain-receivables';
 import type { PropertyDirectory, ReceivablesTx, ReceivablesUnitOfWork, ReconciliationFinding } from './ports';
@@ -38,28 +39,61 @@ export class InvoiceReconciliation {
   constructor(private readonly d: ReconciliationDeps) {}
 
   /** The tenant job: each property of the tenant with billing set up, checked in turn. */
-  async checkTenant(tenantId: string, _requestId: string): Promise<PropertyReconciliation[]> {
+  async checkTenant(tenantId: string, requestId: string): Promise<PropertyReconciliation[]> {
     const out: PropertyReconciliation[] = [];
     for (const propertyId of await this.d.uow.billingPropertyIds(tenantId))
-      out.push({ propertyId, findings: await this.checkProperty(tenantId, propertyId) });
+      out.push({ propertyId, findings: await this.checkProperty(tenantId, propertyId, requestId) });
     return out;
   }
 
-  async checkProperty(tenantId: string, propertyId: string): Promise<number> {
+  /**
+   * One property's check. Each finding written gets one system audit row in the same transaction (ADM-01, CLAUDE.md
+   * section 11: a finding is a write). The alert is raised for every finding of the day, not only for the new inserts, so a
+   * crash after the commit cannot lose it (a repeat check raises it again and writes nothing).
+   */
+  async checkProperty(tenantId: string, propertyId: string, requestId: string): Promise<number> {
     const property = await this.d.properties.find(tenantId, propertyId);
     if (!property) return 0;
     const checkDate: LocalDate = localDateInZone(this.d.clock.now(), property.timezone);
     const found = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) => findingsOf(tx));
-    const inserted: ReconciliationFinding[] = [];
+    const actor = systemActorOf(tenantId, propertyId);
+    const meta: RequestMeta = { requestId, ip: null, userAgent: null };
+    let inserted = 0;
     await this.d.uow.run({ tenantId, propertyId }, async (tx) => {
-      for (const f of found) if (await tx.findings.insert(checkDate, f)) inserted.push(f);
+      for (const f of found) {
+        const id = await tx.findings.insert(checkDate, f);
+        if (id === null) continue;
+        inserted += 1;
+        await tx.audit.record({
+          action: 'receivables.reconciliation-finding.recorded',
+          entityType: 'reconciliation_finding',
+          entityId: id,
+          tenantId,
+          propertyId,
+          ...auditBy(actor, meta),
+          before: null,
+          after: { kind: f.kind, subjectKind: f.subjectKind, subjectId: f.subjectId, expected: f.expected, actual: f.actual },
+        });
+      }
     });
-    for (const f of inserted) {
-      const attrs = { propertyId, kind: f.kind };
+    for (const f of found) {
+      const attrs = { tenantId, propertyId, kind: f.kind, subjectId: f.subjectId };
       this.d.alerts.alert(SERIES_KINDS.has(f.kind) ? NUMBER_SERIES_GAP_ALERT : RECONCILIATION_MISMATCH_ALERT, attrs);
     }
-    return inserted.length;
+    return inserted;
   }
+}
+
+/** The system actor of the nightly check: no person performs it, so its audit rows carry the `system` kind. */
+function systemActorOf(tenantId: string, propertyId: string): Actor {
+  return {
+    userId: SYSTEM_ACTOR_ID,
+    sessionId: SYSTEM_ACTOR_ID,
+    isPlatformAdmin: false,
+    activeTenantId: tenantId,
+    activePropertyId: propertyId,
+    grants: [{ role: 'TENANT_ADMIN', tenantId, propertyId: null }],
+  };
 }
 
 /** The findings of one property's stored facts; pure over what the reader returns. */

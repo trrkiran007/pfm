@@ -99,14 +99,15 @@ export class PgReconciliationFindingRepository implements ReconciliationFindingR
     private readonly propertyId: string,
   ) {}
 
-  async insert(checkDate: LocalDate, finding: ReconciliationFinding): Promise<boolean> {
+  async insert(checkDate: LocalDate, finding: ReconciliationFinding): Promise<string | null> {
+    const id = this.ids.next();
     const { rows } = await this.client.query<{ id: string }>(
       `INSERT INTO receivables.reconciliation_finding
          (id, tenant_id, property_id, check_date, kind, subject_kind, subject_id, expected, actual)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
        ON CONFLICT DO NOTHING RETURNING id`,
       [
-        this.ids.next(),
+        id,
         this.tenantId,
         this.propertyId,
         checkDate,
@@ -117,6 +118,6 @@ export class PgReconciliationFindingRepository implements ReconciliationFindingR
         finding.actual,
       ],
     );
-    return rows.length === 1;
+    return rows.length === 1 ? id : null;
   }
 }

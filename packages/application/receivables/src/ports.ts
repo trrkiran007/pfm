@@ -876,6 +876,6 @@ export interface ReconciliationFinding {
 }
 
 export interface ReconciliationFindingRepository {
-  /** Writes one finding of the property on the check date; false when the same finding of that day exists already. */
-  insert(checkDate: LocalDate, finding: ReconciliationFinding): Promise<boolean>;
+  /** Writes one finding of the property on the check date; returns its id, or null when the same finding of that day exists already. */
+  insert(checkDate: LocalDate, finding: ReconciliationFinding): Promise<string | null>;
 }
