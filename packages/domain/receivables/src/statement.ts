@@ -93,18 +93,22 @@ export function buildStatement(input: {
     after.push({ balance, advance });
   }
 
-  // The opening position is the one after the last row before `from`; the closing one after the last row up to `to`.
-  let opening: StatementBalances = ZERO;
-  let closing: StatementBalances = ZERO;
-  const lines: StatementLine[] = [];
-  rows.forEach((row, i) => {
-    const position = after[i] as StatementBalances;
-    const beforeFrom = compareLocalDate(row.businessDate, from) < 0;
-    const upToTo = compareLocalDate(row.businessDate, to) <= 0;
-    if (beforeFrom) opening = position;
-    if (upToTo) closing = position;
-    if (!beforeFrom && upToTo)
-      lines.push({ ...row, runningBalance: position.balance, runningAdvance: position.advance });
+  // m1 (BIL-13): the opening is the sum of the deltas dated before `from`, whatever their sequence; a back-dated row written
+  // after an in-range row still belongs to the opening. The running balance is the opening plus the in-range deltas in
+  // sequence order; the closing one is the position after the last in-range row (the opening when there is none).
+  const add = (p: StatementBalances, row: StatementEntry): StatementBalances => ({
+    balance: p.balance + row.balanceDelta,
+    advance: p.advance + row.advanceDelta,
   });
+  let opening: StatementBalances = ZERO;
+  for (const row of rows) if (compareLocalDate(row.businessDate, from) < 0) opening = add(opening, row);
+  let position = opening;
+  const lines: StatementLine[] = [];
+  for (const row of rows) {
+    if (compareLocalDate(row.businessDate, from) < 0 || compareLocalDate(row.businessDate, to) > 0) continue;
+    position = add(position, row);
+    lines.push({ ...row, runningBalance: position.balance, runningAdvance: position.advance });
+  }
+  const closing = position;
   return ok({ from, to, opening, lines, closing });
 }
