@@ -1,4 +1,5 @@
-import { InvoiceService, InvoiceDocumentService, invoicePdfKey } from '@propsquare/application-receivables';
+import { InvoiceDocumentService, InvoiceRunPoster, InvoiceService, invoicePdfKey } from '@propsquare/application-receivables';
+import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { INVOICE_POSTED_V1, type EventEnvelope } from '@propsquare/contracts';
 import { UuidV7Generator } from '@propsquare/platform';
 import { FixedClock, type Actor } from '@propsquare/shared-kernel';
@@ -226,6 +227,95 @@ describe('BIL-07 invoice PDF consumer (invoice.posted.v1, stored snapshot only, 
     const stored = (await db.superPool.query<{ pdf_key: string | null }>(`SELECT pdf_key FROM receivables.invoice WHERE id = $1`, [p.invoiceId])).rows[0]!;
     expect(stored.pdf_key).toBeNull();
     await expect(objects.store.read(invoicePdfKey(otherTenant, p.propertyId, p.invoiceId))).rejects.toThrow();
+    await renderer.close();
+  });
+
+  it('BR-BIL-03: a run-posted invoice carries its unit label from the run snapshot; a later rename changes neither it nor its PDF', async () => {
+    const tenantId = ids.next();
+    const propertyId = ids.next();
+    const unit = ids.next();
+    const member = ids.next();
+    const fp: FakeProperty = {
+      tenantId,
+      propertyId,
+      timezone: 'Asia/Kolkata',
+      units: [flat(unit, ids.next(), TYPE, 'A-101')],
+      occupants: { [unit]: member },
+      members: [{ id: member, name: 'Asha Rao', status: 'active' }],
+    };
+    await seedBilling(db, { tenantId, propertyId, invoiceDay: 1, runMode: 'auto_post', units: [unit] });
+    const clock = new FixedClock(KOLKATA_FIRST);
+    const fakes = fakeParties([fp]);
+    const deps = receivablesDepsFor(db, clock, fakes);
+    await new InvoiceRunScheduler(deps).runTenant(tenantId, 'req-run-label');
+    const poster = new InvoiceRunPoster({
+      uow: deps.uow,
+      ids: deps.ids,
+      clock,
+      properties: deps.properties,
+      parties: { members: async (t, p, memberIds) => fakes.parties.members(t, p, memberIds) },
+    });
+    const posts = (
+      await db.superPool.query(
+        `SELECT id, tenant_id, property_id, aggregate_id, payload FROM receivables.outbox_event
+          WHERE type = 'receivables.invoice-run.post-requested.v1' AND property_id = $1`,
+        [propertyId],
+      )
+    ).rows;
+    expect(posts.length).toBeGreaterThan(0);
+    for (const r of posts)
+      await poster.postRequested({
+        tenantId: r.tenant_id,
+        propertyId: r.property_id,
+        runId: r.aggregate_id,
+        eventId: r.id,
+        requestedBy: r.payload.requestedBy,
+        requestId: r.id,
+      });
+    const run = (
+      await db.superPool.query<{ id: string; source: string; unit_label: string | null; number: string }>(
+        `SELECT id, source, unit_label, number FROM receivables.invoice WHERE property_id = $1`,
+        [propertyId],
+      )
+    ).rows[0]!;
+    expect(run.source).toBe('recurring');
+    expect(run.unit_label).toBe('A-101');
+    const renderer = new ChromiumInvoicePdfRenderer();
+    const handler = consumerOf({ count: 0 }, renderer, { deps, clock }, []);
+    const event = (
+      await db.superPool.query(
+        `SELECT id, tenant_id, property_id, aggregate_id, type, payload, occurred_at, traceparent
+           FROM receivables.outbox_event WHERE type = $1 AND property_id = $2`,
+        [INVOICE_POSTED_V1, propertyId],
+      )
+    ).rows[0]!;
+    await handler.handle({
+      id: event.id,
+      type: event.type,
+      occurredAt: new Date(event.occurred_at).toISOString(),
+      tenantId: event.tenant_id,
+      propertyId: event.property_id,
+      aggregateId: event.aggregate_id,
+      payload: event.payload,
+      traceparent: event.traceparent ?? null,
+    });
+    const key = invoicePdfKey(tenantId, propertyId, run.id);
+    const before = await pdfText(await objects.store.read(key));
+    expect(before).toContain('A-101');
+    // The registry renames the unit after posting: the stored run invoice keeps its label and its document keeps its text.
+    const documents = new InvoiceDocumentService({
+      uow: deps.uow,
+      objects: objects.store,
+      renderer: { renderInvoice: (snapshot) => renderer.renderInvoice(snapshot) },
+      clock,
+      ids: deps.ids,
+    });
+    await documents.renderPosted({ tenantId, propertyId, invoiceId: run.id, eventId: ids.next() });
+    const after = await pdfText(await objects.store.read(key));
+    expect(after).toBe(before);
+    expect(after).not.toContain('B-202');
+    const label = (await db.superPool.query<{ unit_label: string }>(`SELECT unit_label FROM receivables.invoice WHERE id = $1`, [run.id])).rows[0]!;
+    expect(label.unit_label).toBe('A-101');
     await renderer.close();
   });
 });
