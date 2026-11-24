@@ -65,9 +65,10 @@ export function fakeParties(properties: readonly FakeProperty[]) {
 }
 
 /** A unit of the fake registry: vacant, a flat of area 1000 hundredths of a square foot, under one tower. */
-export function flat(id: string, tower: string, unitTypeId: string): UnitRef {
+export function flat(id: string, tower: string, unitTypeId: string, code = `U-${id.slice(-6)}`): UnitRef {
   return {
     id,
+    code,
     status: 'vacant',
     isParkingSpace: false,
     unitTypeId,
