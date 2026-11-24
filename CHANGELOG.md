@@ -77,6 +77,15 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Billing cycle settings: cycle, invoice day 1 to 28 (default 1), due offset 0 to 90 days (default 15) (BIL-04, OQ-81).
 - Routes under tag `billing`: `GET|POST /charge-heads`, `GET|PATCH /charge-heads/{id}`, `GET|POST /fee-plans`, `GET|PATCH /fee-plans/{id}` (`include=lines`), `GET|POST /fee-plan-assignments`, `DELETE /fee-plan-assignments/{id}`; keyset paging, `fields` and `include`; version-checked PATCH; 422 PROPERTY_ARCHIVED; every write audited with its line content (API-08, ORG-07, ADM-01). No events and no Idempotency-Key (no money is created).
 
+### Added (I4 slice 5: invoice runs and bulk ad-hoc invoices)
+- Migration 0034: invoice runs and run items, with RLS and no delete; a guard fixes a decided item; item codes limited to the documented list; one unfinished recurring run per property and period; the invoice line keeps its charge head, allocation priority and ledger code (BIL-05, BR-BIL-01, BR-BIL-03).
+- Run preview with a stored, hashed snapshot per account. It reads the published queries in bounded batches, including residency's new `getBillableMembers`, and writes nothing financial. Units skipped by rule are skipped before plan lookup, and an account already invoiced for an overlapping period is skipped (BIL-05, BR-BIL-02, BR-BIL-04, OQ-03, OQ-64, OQ-72).
+- Post (Idempotency-Key): 409 PREVIEW_STALE on a changed snapshot and 422 RUN_NOT_DUE before the invoice date. The worker then posts in batches under the ADR-0015 lock order, applying advance credit oldest lot first. One bad item becomes an exception without stopping the run, and contention is retried. Resume works on failed and posting runs. Re-runs bill only missing or cancelled accounts (BIL-05, BR-BIL-01, BR-BIL-05, NFR-02, OQ-66).
+- Bulk ad-hoc runs of up to 5,000 units or members on the same path; an omitted description is the charge head name (BIL-08).
+- Routes under `/invoice-runs`: create (preview), list, read, items, post, resume and discard.
+- Events: `receivables.invoice-run.post-requested.v1`, `posted.v1`, `failed.v1` and `awaiting-approval.v1` (the last emitted by Slice 6). `invoice.posted.v1` `source` admits `recurring`, unreleased.
+- An unfinished run blocks a collecting-entity change (OQ-04). A worker-only system entry point exists for the Slice 6 scheduler.
+
 ### Changed
 - Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
 

@@ -181,6 +181,18 @@ Records what Slice 3 built; it changes no owner ruling.
 - An import commit is one transaction of at most 1,000 data rows (the OQ-81 batch ceiling); no stored or returned
   amount exceeds 2^53 − 1 paise.
 
+## Addendum D: invoice runs (2026-11-24)
+
+Records what Slice 5 built; it changes no owner ruling.
+
+- Lock order of a run batch: idempotency claim → property posting gate `FOR SHARE` → `invoice_run` row
+  `FOR UPDATE` → `billable_account` rows (ascending id) → invoices → `number_series` last. The run-row lock
+  serialises parallel posters and redelivered jobs; it is proved by a lock-wait test and its mutation.
+- Lock waits (55P03), serialisation failures (40001) and deadlocks (40P01) in a batch roll it back and return the
+  job to the queue; only a deterministic refusal fails the run.
+- `invoice_run` and `invoice_run_item` have no `deleted_at`: a run is never deleted, only discarded. A decided item
+  (posted, skipped, exception) is fixed by a database guard.
+
 ## Related requirements
 
 BR-MNY-03, BR-MNY-04, BR-MNY-05, BR-BIL-01, BR-BIL-03, BR-BIL-05, BR-BIL-08, BR-RWA-01, BR-RWA-02,
