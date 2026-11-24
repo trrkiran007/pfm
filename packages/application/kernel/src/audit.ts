@@ -27,6 +27,12 @@ export interface AuditRecorder {
   record(entry: AuditEntry): Promise<void>;
 }
 
+/**
+ * R3 (I4 slice 5): the actor of the scheduler's planning and posting, which no person performs. Its audit rows carry the
+ * `system` actor kind (audit.audit_log CHECK), never a person's id.
+ */
+export const SYSTEM_ACTOR_ID = '00000000-0000-7000-8000-000000000001';
+
 /** Convenience for use cases acting on behalf of an authenticated actor. */
 export function auditBy(
   actor: Actor | null,
@@ -35,7 +41,12 @@ export function auditBy(
   if (!actor) return { actorUserId: null, actorKind: 'anonymous', meta };
   return {
     actorUserId: actor.userId,
-    actorKind: actor.isPlatformAdmin && actor.activeTenantId === null ? 'platform_admin' : 'user',
+    actorKind:
+      actor.userId === SYSTEM_ACTOR_ID
+        ? 'system'
+        : actor.isPlatformAdmin && actor.activeTenantId === null
+          ? 'platform_admin'
+          : 'user',
     meta,
   };
 }

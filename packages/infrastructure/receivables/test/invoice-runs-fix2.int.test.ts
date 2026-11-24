@@ -1,6 +1,8 @@
 import { UuidV7Generator } from '@propsquare/platform';
 import type { LocalDate } from '@propsquare/shared-kernel';
 import { InvoiceRunPoster, InvoiceRunService } from '@propsquare/application-receivables';
+import { InvoiceRunSystemEntry } from '@propsquare/application-receivables/system-entry';
+import { SYSTEM_ACTOR_ID } from '@propsquare/application-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDb, type TestDb } from './support/db';
 import { BANK, makeWorld, value, type TestWorld } from './support/world';
@@ -484,5 +486,29 @@ describe('R5 (ADR-0015, OQ-66): the run row lock serialises two posters of one r
       )
     ).rows;
     expect(row).toMatchObject({ state: 'posted', posted_count: 2 });
+  });
+});
+
+describe('R3 (CLAUDE.md section 5): the system entry point plans and posts as the system actor, for an explicit tenant and property', () => {
+  it('R3: a scheduled preview and post are audited with the system actor kind; another tenant gets NOT_FOUND', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property } = await fixture(w, ['vacant'], 1);
+    const system = new InvoiceRunSystemEntry(w.deps);
+    const previewed = value(await system.previewRecurring(w.tenant, property, PERIOD, `sys-${ids.next()}`)).body;
+    expect(previewed.state).toBe('previewed');
+    const posted = value(await system.postRun(w.tenant, property, previewed.id, `sys-${ids.next()}`)).body;
+    expect(posted.state).toBe('posting');
+    const rows = await db.superPool.query<{ action: string; actor_kind: string; actor_user_id: string }>(
+      `SELECT action, actor_kind, actor_user_id::text AS actor_user_id FROM audit.audit_log WHERE entity_id = $1 ORDER BY occurred_at`,
+      [previewed.id],
+    );
+    expect(rows.rows.map((r) => r.action)).toEqual(
+      expect.arrayContaining(['receivables.invoice-run.previewed', 'receivables.invoice-run.post-requested']),
+    );
+    for (const r of rows.rows) {
+      expect(r).toMatchObject({ actor_kind: 'system', actor_user_id: SYSTEM_ACTOR_ID });
+    }
+    const other = await system.previewRecurring(ids.next(), property, PERIOD, `sys-${ids.next()}`);
+    expect(other).toMatchObject({ ok: false, error: { code: 'NOT_FOUND' } });
   });
 });

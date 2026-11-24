@@ -12,6 +12,10 @@
     "./public": {
       "types": "./dist/public.d.ts",
       "default": "./dist/public.js"
+    },
+    "./system-entry": {
+      "types": "./dist/system-entry.d.ts",
+      "default": "./dist/system-entry.js"
     }
   },
   "files": [
