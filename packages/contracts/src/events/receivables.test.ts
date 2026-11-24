@@ -6,6 +6,9 @@ import {
   InvoicePostedPayloadSchema,
   InvoiceSettlementChangedPayloadSchema,
   RECEIVABLES_EVENT_SCHEMAS,
+  STATEMENT_EVENT_SCHEMAS,
+  STATEMENT_REQUESTED_V1,
+  StatementRequestedPayloadSchema,
 } from './receivables';
 
 const ID = '0195f3a0-0000-7000-8000-000000000001';
@@ -149,3 +152,25 @@ describe('R4 invoice event payloads (BIL-07, BIL-09, BR-MNY-01, CLAUDE.md sectio
     expect(Object.keys(InvoiceSettlementChangedPayloadSchema.shape).filter((k) => FORBIDDEN_FIELD.test(k))).toEqual([]);
   });
 });
+
+describe('BIL-13 receivables.statement.requested.v1 (ids and dates only, ADR-0006)', () => {
+  it('BIL-13: the statement request event is named by the envelope rule and carries ids and property-local dates only', () => {
+    expect(STATEMENT_REQUESTED_V1).toBe('receivables.statement.requested.v1');
+    expect(EVENT_TYPE_RE.test(STATEMENT_REQUESTED_V1)).toBe(true);
+    expect(Object.keys(STATEMENT_EVENT_SCHEMAS)).toEqual([STATEMENT_REQUESTED_V1]);
+    const payload = {
+      statementExportId: ID,
+      accountId: '0195f3a0-0000-7000-8000-000000000002',
+      periodFrom: '2026-04-01',
+      periodTo: '2026-04-30',
+    };
+    expect(StatementRequestedPayloadSchema.parse(payload)).toEqual(payload);
+    // No name, number, unit code or e-mail rides on the event (CLAUDE.md section 10).
+    expect(StatementRequestedPayloadSchema.safeParse({ ...payload, accountName: 'Asha Rao' }).success).toBe(false);
+    expect(StatementRequestedPayloadSchema.safeParse({ ...payload, periodTo: '30/04/2026' }).success).toBe(false);
+    expect(StatementRequestedPayloadSchema.safeParse({ ...payload, statementExportId: 'INV/2627/000001' }).success).toBe(
+      false,
+    );
+  });
+});
+
