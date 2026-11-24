@@ -2884,7 +2884,7 @@ export interface paths {
     put?: never;
     /**
      * Post a previewed invoice run: 202, the run moves to posting and the worker posts its batches
-     * @description BIL-05 / OQ-66. The planning facts are read again on the posting day; a changed content is 409 PREVIEW_STALE and the run stays previewed. Otherwise the issue date is the property day, the due date follows from the settings, and the run is posting (202). The posting gate applies (NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING). R6 (accepted): the posting uses the stored snapshot, the invoice-date fact (BR-BIL-03, OQ-66), so a change that lands between the re-read and the posting lock is billed from the snapshot. Only a previewed run posts; a failed run posts again through resume (INVALID_STATE otherwise). Version-checked; idempotent (ADR-0007).
+     * @description BIL-05 / OQ-66. The planning facts are read again on the posting day; a changed content is 409 PREVIEW_STALE and the run stays previewed. Otherwise the issue date is the property day, the due date follows from the settings, and the run is posting (202). The posting gate applies (NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING). A recurring run posts on or after the invoice date of its period, on the property local day; before it the answer is 422 RUN_NOT_DUE and nothing is stored (A5, OQ-66). R6 (accepted): the posting uses the stored snapshot, the invoice-date fact (BR-BIL-03, OQ-66), so a change that lands between the re-read and the posting lock is billed from the snapshot. Only a previewed run posts; a failed run posts again through resume (INVALID_STATE otherwise). Version-checked; idempotent (ADR-0007).
      *
      *     Requirements: BIL-05, BR-BIL-01, BR-MNY-06, OQ-66, OQ-67, NFR-02
      */
@@ -23898,7 +23898,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED, NO_COLLECTING_ENTITY. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED, NO_COLLECTING_ENTITY, RUN_NOT_DUE. */
       422: {
         headers: {
           [name: string]: unknown;
