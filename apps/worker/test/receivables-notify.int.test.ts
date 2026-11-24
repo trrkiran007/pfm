@@ -1,8 +1,8 @@
-import { InvoiceRunPoster, ReceivablesNotifier } from '@propsquare/application-receivables';
+import { InvoiceService, InvoiceRunPoster, OpeningService, ReceivablesNotifier } from '@propsquare/application-receivables';
 import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { RECEIVABLES_EVENT_SCHEMAS, RUN_EVENT_SCHEMAS } from '@propsquare/contracts';
 import { FakeNotificationPort, UuidV7Generator } from '@propsquare/platform';
-import { FixedClock } from '@propsquare/shared-kernel';
+import { FixedClock, type Actor } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import { fakeParties, flat, receivablesDepsFor, seedBilling, type FakeProperty } from './support/receivables';
@@ -155,5 +155,80 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
       expect(schema, r.type).toBeDefined();
       expect(() => schema!.parse(r.payload)).not.toThrow();
     }
+  });
+
+  it('O4 (OQ-92): Given an opening import that posts dues to a member, When its invoice.posted events are handled, Then no invoice-issued notice is sent; an ad-hoc invoice to the same member still notifies', async () => {
+    const tenantId = ids.next();
+    const propertyId = ids.next();
+    const unit = ids.next();
+    const member = ids.next();
+    const fp: FakeProperty = {
+      tenantId,
+      propertyId,
+      timezone: 'Asia/Kolkata',
+      units: [flat(unit, ids.next(), TYPE)],
+      occupants: { [unit]: member },
+      members: [{ id: member, name: 'Resident', status: 'active' }],
+    };
+    const seeded = await seedBilling(db, { tenantId, propertyId, invoiceDay: 1, runMode: 'auto_post', units: [] });
+    await db.superPool.query(
+      `INSERT INTO receivables.number_series (id, tenant_id, property_id, collecting_entity_id, series, financial_year, prefix, next_number)
+       VALUES ($1,$2,$3,$4,'opening',2026,'OPN',1)`,
+      [ids.next(), tenantId, propertyId, seeded.entityId],
+    );
+    const clock = new FixedClock(KOLKATA_FIRST);
+    const fakes = fakeParties([fp]);
+    const deps = receivablesDepsFor(db, clock, fakes);
+    const actor: Actor = {
+      userId: ids.next(),
+      sessionId: ids.next(),
+      isPlatformAdmin: false,
+      activeTenantId: tenantId,
+      activePropertyId: propertyId,
+      grants: [{ role: 'TENANT_ADMIN', tenantId, propertyId: null }],
+    };
+    const meta = { requestId: 'o4', ip: null, userAgent: null };
+    const csv = 'kind,unitId,memberId,amountMinor,date\r\ndue,' + unit + ',,5000,2026-04-03\r\n';
+    const imp = await new OpeningService(deps).importFile(
+      actor,
+      propertyId,
+      csv,
+      { dryRun: false },
+      { fileHash: 'b'.repeat(64), idem: { key: ids.next(), requestHash: ids.next() } },
+      meta,
+    );
+    expect(imp.ok, JSON.stringify(imp)).toBe(true);
+    const adHoc = await new InvoiceService(deps).create(
+      actor,
+      propertyId,
+      { target: { unitId: unit }, lines: [{ description: 'Levy', hsnSac: null, taxRateBp: 0, amountMinor: 7000 }] },
+      { key: ids.next(), requestHash: ids.next() },
+      meta,
+    );
+    expect(adHoc.ok, JSON.stringify(adHoc)).toBe(true);
+    const openingRows = (
+      await db.superPool.query(
+        `SELECT e.id, e.tenant_id, e.property_id, e.payload, i.bill_to_member_id
+           FROM receivables.outbox_event e
+           JOIN receivables.invoice i ON i.id = (e.payload->>'invoiceId')::uuid
+          WHERE e.type = 'receivables.invoice.posted.v1' AND e.property_id = $1 AND i.source = 'opening'`,
+        [propertyId],
+      )
+    ).rows as { id: string; tenant_id: string; property_id: string; payload: { invoiceId: string }; bill_to_member_id: string | null }[];
+    expect(openingRows).toHaveLength(1);
+    expect(openingRows[0]!.bill_to_member_id).toBe(member);
+    const port = new FakeNotificationPort(ids);
+    const notifier = new ReceivablesNotifier({ uow: deps.uow, notifications: port });
+    for (const e of await postedEvents(propertyId))
+      await notifier.handleInvoicePosted({
+        eventId: e.id,
+        tenantId: e.tenant_id,
+        propertyId: e.property_id,
+        payload: { invoiceId: e.payload.invoiceId },
+      });
+    const sent = port.deliveries({ tenantId });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.recipientMemberId).toBe(member);
+    expect(sent[0]!.data).toMatchObject({ invoiceId: (adHoc as { value: { body: { id: string } } }).value.body.id });
   });
 });
