@@ -252,6 +252,16 @@ export class PgInvoiceRunRepository implements InvoiceRunRepository {
     return rows[0] ? toRun(rows[0]) : null;
   }
 
+  async nonDiscardedRecurringFor(periodStart: LocalDate): Promise<InvoiceRunRow | null> {
+    const { rows } = await this.client.query<RunDbRow>(
+      `SELECT ${RUN_COLUMNS} FROM receivables.invoice_run
+        WHERE tenant_id = $1 AND property_id = $2 AND kind = 'recurring' AND period_start = $3 AND state <> 'discarded'
+        ORDER BY created_at DESC, id DESC LIMIT 1`,
+      [this.tenantId, this.propertyId, periodStart],
+    );
+    return rows[0] ? toRun(rows[0]) : null;
+  }
+
   async page(request: PageRequest, filter: InvoiceRunFilter): Promise<Page<InvoiceRunRow>> {
     const after = idOfCursor(request.cursor);
     const { rows } = await this.client.query<RunDbRow>(

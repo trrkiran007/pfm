@@ -313,6 +313,9 @@ export class FakeReceivables {
         this.txOpen = wasOpen;
       }
     },
+    // I4 slice 6: the scheduler's tenant reads are proved over PostgreSQL (apps/worker/test); the fake does not model them.
+    billingPropertyIds: async (): Promise<string[]> => unmodelledRuns(),
+    stalePostingRuns: async () => unmodelledRuns(),
     storedIdempotency: async (scope, actorId, key): Promise<StoredIdempotency | null> => {
       const row = this.state.idem.find((r) => r.tenantId === scope.tenantId && r.key === `${actorId}:${key}`);
       if (!row || this.clock.now().getTime() - row.at.getTime() >= RETENTION_MS) return null;

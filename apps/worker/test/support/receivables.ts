@@ -121,14 +121,22 @@ export async function seedBilling(db: WorkerDb, s: SeedProperty): Promise<{ enti
      VALUES ($1,$2,$3,'Worker Trust',NULL,$4,'1234','\\x00','\\x00')`,
     [entityId, s.tenantId, s.propertyId, s.entityFrom ?? '2024-04-01'],
   );
+  // The series of the entity's first financial year, as the entity's creation opens it (OQ-84): a posting carries the prefix
+  // of the latest series forward, so a property with no series could not number its first invoice.
+  await db.superPool.query(
+    `INSERT INTO receivables.number_series (id, tenant_id, property_id, collecting_entity_id, series, financial_year, prefix,
+       next_number)
+     VALUES ($1,$2,$3,$4,'invoice',2026,'INV',1)`,
+    [ids.next(), s.tenantId, s.propertyId, entityId],
+  );
   await db.superPool.query(
     `INSERT INTO receivables.property_billing (id, tenant_id, property_id, invoice_day, run_mode)
      VALUES ($1,$2,$3,$4,$5)`,
     [ids.next(), s.tenantId, s.propertyId, s.invoiceDay, s.runMode],
   );
   await db.superPool.query(
-    `INSERT INTO receivables.charge_head (id, tenant_id, property_id, name, tax_rate_bp, allocation_priority)
-     VALUES ($1,$2,$3,'Maintenance',0,100)`,
+    `INSERT INTO receivables.charge_head (id, tenant_id, property_id, name, tax_rate_bp, ledger_code, allocation_priority)
+     VALUES ($1,$2,$3,'Maintenance',0,'GL-4100',100)`,
     [headId, s.tenantId, s.propertyId],
   );
   await db.superPool.query(`INSERT INTO receivables.fee_plan (id, tenant_id, property_id, name, cycle) VALUES ($1,$2,$3,'Monthly','monthly')`, [

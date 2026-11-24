@@ -49,7 +49,12 @@ import { toMinor, type InvoiceRunDto, type InvoiceRunItemDto } from './dto';
 import { enterPostingGate, postInvoices, type PostingContext, type PostingDraft } from './posting';
 import type { ValidInvoiceLine } from './invoice-input';
 import { billToOf, type BillTarget } from './posting-plan';
-import { INVOICE_RUN_FAILED, INVOICE_RUN_POSTED, INVOICE_RUN_POST_REQUESTED } from './events';
+import {
+  INVOICE_RUN_AWAITING_APPROVAL,
+  INVOICE_RUN_FAILED,
+  INVOICE_RUN_POSTED,
+  INVOICE_RUN_POST_REQUESTED,
+} from './events';
 import type {
   AccountParty,
   BillingParties,
@@ -732,6 +737,8 @@ export class InvoiceRunService {
     input: RunPreviewInput,
     idem: { readonly key: string; readonly requestHash: string },
     meta: RequestMeta,
+    /** I4 slice 6 (BIL-06): the scheduler's wait-for-approval mode creates the run awaiting approval, with its event. */
+    opts: { readonly awaitingApproval?: boolean } = {},
   ): R<IdempotentResponse<InvoiceRunDto>> {
     const e = await enter(this.d, actor, propertyId, 'invoice:create', meta, { type: 'invoice_run' });
     if (!e.ok) return e;
@@ -796,7 +803,7 @@ export class InvoiceRunService {
               tenantId,
               propertyId,
               kind: input.kind,
-              state: 'previewed',
+              state: opts.awaitingApproval === true ? 'awaiting_approval' : 'previewed',
               periodStart: plan.period?.start ?? null,
               periodEnd: plan.period?.end ?? null,
               cycle: input.kind === 'recurring' ? plan.settings.cycle : null,
@@ -839,6 +846,14 @@ export class InvoiceRunService {
               version: 1,
             }));
             await tx.runs.insert(run, items);
+            if (run.state === 'awaiting_approval')
+              await tx.outbox.append({
+                type: INVOICE_RUN_AWAITING_APPROVAL,
+                tenantId,
+                propertyId,
+                aggregateId: id,
+                payload: { runId: id, kind: run.kind, periodStart: run.periodStart, periodEnd: run.periodEnd },
+              });
             await tx.audit.record({
               action: 'receivables.invoice-run.previewed',
               entityType: 'invoice_run',

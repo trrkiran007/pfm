@@ -20,6 +20,7 @@ import {
   type Pool,
   type PoolClient,
   type Tx,
+  withTenantTransaction,
 } from '@propsquare/platform';
 import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
 import { ReceivablesErrorCodes } from '@propsquare/domain-receivables';
@@ -173,6 +174,31 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
   constructor(private readonly d: ReceivablesInfraDeps) {}
 
   /** Read-only lookup of a key's claim before any transaction opens (same key layout as the platform ledger). */
+  /** I4 slice 6 (BIL-06): the properties of the tenant with billing set up (a tenant-scoped read, no property context). */
+  async billingPropertyIds(tenantId: string): Promise<string[]> {
+    return withTenantTransaction(this.d.pool, { tenantId }, async ({ client }) => {
+      const { rows } = await client.query<{ property_id: string }>(
+        `SELECT property_id FROM receivables.property_billing WHERE deleted_at IS NULL ORDER BY property_id`,
+      );
+      return rows.map((r) => r.property_id);
+    });
+  }
+
+  /** I4 slice 6 (BIL-05, R-02): the tenant's runs still posting and not updated since the instant (a tenant-scoped read). */
+  async stalePostingRuns(
+    tenantId: string,
+    updatedBefore: Date,
+  ): Promise<{ readonly id: string; readonly propertyId: string; readonly version: number }[]> {
+    return withTenantTransaction(this.d.pool, { tenantId }, async ({ client }) => {
+      const { rows } = await client.query<{ id: string; property_id: string; version: number }>(
+        `SELECT id, property_id, version FROM receivables.invoice_run
+          WHERE state = 'posting' AND updated_at < $1 ORDER BY updated_at, id LIMIT 200`,
+        [updatedBefore],
+      );
+      return rows.map((r) => ({ id: r.id, propertyId: r.property_id, version: r.version }));
+    });
+  }
+
   storedIdempotency(
     scope: { tenantId: string; propertyId: string },
     actorId: string,

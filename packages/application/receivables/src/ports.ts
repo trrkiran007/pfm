@@ -226,6 +226,16 @@ export interface ReceivablesUnitOfWork {
    * heads, settings, existing invoices) so that they describe one moment. Read-only by use: it writes nothing.
    */
   snapshot<T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>): Promise<T>;
+  /**
+   * I4 slice 6 (BIL-06): the properties of the tenant with billing set up, read in a tenant-scoped transaction (no property
+   * context). The scheduler's slot enumerates them and runs each one in its own transactions.
+   */
+  billingPropertyIds(tenantId: string): Promise<string[]>;
+  /** I4 slice 6 (BIL-05, R-02): the runs of the tenant still posting that were not updated since the instant. */
+  stalePostingRuns(
+    tenantId: string,
+    updatedBefore: Date,
+  ): Promise<{ readonly id: string; readonly propertyId: string; readonly version: number }[]>;
   /** Read-only lookup of a key's stored claim before the transaction opens (ADR-0007). */
   storedIdempotency(
     scope: { tenantId: string; propertyId: string },
@@ -793,6 +803,11 @@ export interface InvoiceRunRepository {
   get(id: string, opts?: { forUpdate?: boolean }): Promise<InvoiceRunRow | null>;
   /** The live (not discarded) recurring run of the property for a period, if any (BR-BIL-01). */
   liveRecurringFor(periodStart: LocalDate): Promise<InvoiceRunRow | null>;
+  /**
+   * I4 slice 6 (BIL-06): the latest recurring run of the period that is not discarded, posted ones included: a fire of the
+   * scheduler on a period that already has a run creates nothing.
+   */
+  nonDiscardedRecurringFor(periodStart: LocalDate): Promise<InvoiceRunRow | null>;
   page(request: PageRequest, filter: InvoiceRunFilter): Promise<Page<InvoiceRunRow>>;
   /** Version-checked update (BIL-05 optimistic concurrency); false when the version moved. */
   update(row: InvoiceRunRow, expectedVersion: number): Promise<boolean>;
