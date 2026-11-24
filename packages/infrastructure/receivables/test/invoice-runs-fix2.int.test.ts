@@ -3,7 +3,7 @@ import type { LocalDate } from '@propsquare/shared-kernel';
 import { InvoiceRunPoster, InvoiceRunService } from '@propsquare/application-receivables';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDb, type TestDb } from './support/db';
-import { makeWorld, value, type TestWorld } from './support/world';
+import { BANK, makeWorld, value, type TestWorld } from './support/world';
 
 /**
  * I4 slice 5 fix pass 2 through the services and the real PostgreSQL (A3, A5, A6, A9, R4, R5). Every test names its rule.
@@ -22,6 +22,29 @@ afterAll(async () => {
 });
 
 const key = () => `run-${ids.next()}`;
+
+/** A change of the property's collecting entity, requested through the service (OQ-67). */
+async function requestChange(w: TestWorld, property: string, legalName: string) {
+  const first = (
+    await db.superPool.query<{ id: string; version: number }>(
+      `SELECT id, version FROM receivables.collecting_entity WHERE property_id = $1 AND cancelled_at IS NULL AND effective_to IS NULL ORDER BY effective_from LIMIT 1`,
+      [property],
+    )
+  ).rows[0]!;
+  return w.svc.entities.create(
+    w.admin,
+    property,
+    {
+      legalName,
+      taxRegistration: '36SYNTH0002Q1Z5',
+      bank: BANK,
+      idempotency: { key: `change-${ids.next()}`, requestHash: 'change' },
+      replacesEntityId: first.id,
+      replacesVersion: first.version,
+    } as Parameters<typeof w.svc.entities.create>[2],
+    w.meta,
+  );
+}
 
 const runInvoices = (runId: string) =>
   count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE run_id = $1`, [runId]);
@@ -172,13 +195,13 @@ describe('A9 (m17, OQ-04): the issuer of a run and an entity change while the ru
     const w = makeWorld(db, '2026-12-02T10:00:00');
     const { property } = await fixture(w, ['vacant'], 1);
     const run = await preview(w, property);
-    const previewed = await w.create(property, { legalName: 'Second Trust' });
+    const previewed = await requestChange(w, property, 'Second Trust');
     expect(previewed, 'a run previewed and not posted blocks the change').toMatchObject({
       ok: false,
       error: { code: 'ENTITY_CHANGE_BLOCKED' },
     });
     value(await postRun(w, property, run));
-    const posting = await w.create(property, { legalName: 'Second Trust' });
+    const posting = await requestChange(w, property, 'Second Trust');
     expect(posting).toMatchObject({ ok: false, error: { code: 'ENTITY_CHANGE_BLOCKED' } });
   });
 
@@ -272,5 +295,148 @@ describe('A10 minors: the inbox, the line trigger and the planning snapshot', ()
         throw new Error('not reached');
       }),
     ).rejects.toThrow();
+  });
+});
+
+describe('R4 (BR-BIL-05, NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING, OQ-04): the rules of a run post', () => {
+  it('BR-BIL-05: a run post applies the advance credit oldest lot first, and the account keeps the rest (ledger consistent)', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property, units } = await fixture(w, ['vacant'], 1);
+    const run = await preview(w, property);
+    const account = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id, balance_minor, advance_balance_minor)
+       VALUES ($1,$2,$3,$4,0,150000)`,
+      [account, w.tenant, property, units[0]],
+    );
+    const older = ids.next();
+    const newer = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.advance_credit (id, tenant_id, property_id, account_id, credit_on, original_minor, origin, ref_type, ref_id)
+       VALUES ($1,$2,$3,$4,'2026-11-01',100000,'payment_overpayment','payment',$5),
+              ($6,$2,$3,$4,'2026-10-01',50000,'payment_overpayment','payment',$7)`,
+      [newer, w.tenant, property, account, ids.next(), older, ids.next()],
+    );
+    value(await postRun(w, property, run));
+    expect(await new InvoiceRunPoster(w.deps).postRequested(jobFor(w, property, run.id))).toMatchObject({
+      status: 'completed',
+      invoices: 1,
+    });
+    const applied = await db.superPool.query<{ lot_id: string; amount_minor: string }>(
+      `SELECT lot_id, amount_minor::text FROM receivables.credit_application WHERE account_id = $1 ORDER BY created_at, id`,
+      [account],
+    );
+    expect(applied.rows.map((r) => [r.lot_id, Number(r.amount_minor)])).toEqual([
+      [older, 50000],
+      [newer, 68000],
+    ]);
+    const [acc] = (
+      await db.superPool.query<{ balance_minor: string; advance_balance_minor: string }>(
+        `SELECT balance_minor::text, advance_balance_minor::text FROM receivables.billable_account WHERE id = $1`,
+        [account],
+      )
+    ).rows;
+    expect(acc).toEqual({ balance_minor: '0', advance_balance_minor: '32000' });
+  });
+
+  it('NO_COLLECTING_ENTITY: a post with no entity in force on the day is 422 at the request and nothing is stored', async () => {
+    const w = makeWorld(db, '2026-11-20T10:00:00');
+    const { property } = await fixture(w, ['vacant'], 1);
+    w.setTime(POST_IST);
+    const run = await preview(w, property);
+    await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = '2026-12-02' WHERE property_id = $1`, [
+      property,
+    ]);
+    const res = await postRun(w, property, run);
+    expect(res).toMatchObject({ ok: false, error: { code: 'NO_COLLECTING_ENTITY' } });
+    expect(await count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [property])).toBe(0);
+  });
+
+  it('NO_COLLECTING_ENTITY inside the batch: the run is failed with the code and its items stay ready', async () => {
+    const w = makeWorld(db, '2026-11-20T10:00:00');
+    const { property } = await fixture(w, ['vacant', 'vacant'], 2);
+    w.setTime(POST_IST);
+    const run = await preview(w, property);
+    value(await postRun(w, property, run));
+    await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = '2026-12-02' WHERE property_id = $1`, [
+      property,
+    ]);
+    const outcome = await new InvoiceRunPoster(w.deps).postRequested(jobFor(w, property, run.id));
+    expect(outcome).toMatchObject({ status: 'failed', code: 'NO_COLLECTING_ENTITY' });
+    const [row] = (
+      await db.superPool.query<{ state: string; failure_code: string; ready_count: number }>(
+        `SELECT state, failure_code, ready_count FROM receivables.invoice_run WHERE id = $1`,
+        [run.id],
+      )
+    ).rows;
+    expect(row).toMatchObject({ state: 'failed', failure_code: 'NO_COLLECTING_ENTITY', ready_count: 2 });
+  });
+
+  it('ENTITY_CHANGE_PENDING at the request: a change scheduled for tomorrow refuses the post with 409 and stores nothing', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property } = await fixture(w, ['vacant'], 1);
+    const scheduled = await requestChange(w, property, 'Next Trust');
+    expect(scheduled.ok, JSON.stringify(scheduled)).toBe(true);
+    const run = await preview(w, property);
+    expect(await postRun(w, property, run)).toMatchObject({ ok: false, error: { code: 'ENTITY_CHANGE_PENDING' } });
+  });
+
+  it('ENTITY_CHANGE_PENDING inside the batch: the job is retried (not failed); the batch posts after the change date', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property } = await fixture(w, ['vacant'], 1);
+    const run = await preview(w, property);
+    value(await postRun(w, property, run));
+    // A change taking effect on 5 December exists after the post (set up as the superuser: OQ-04 refuses it through the API).
+    await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = '2026-12-05' WHERE property_id = $1`, [
+      property,
+    ]);
+    await db.superPool.query(
+      `INSERT INTO receivables.collecting_entity (id, tenant_id, property_id, legal_name, tax_registration, effective_from, effective_to, account_last4, wrapped_dek, bank_sealed)
+       SELECT $1, tenant_id, property_id, 'Next Trust', tax_registration, '2026-12-05', NULL, account_last4, wrapped_dek, bank_sealed
+         FROM receivables.collecting_entity WHERE property_id = $2 AND effective_to = '2026-12-05'`,
+      [ids.next(), property],
+    );
+    const job = jobFor(w, property, run.id);
+    await expect(new InvoiceRunPoster(w.deps).postRequested(job)).rejects.toMatchObject({
+      error: { code: 'ENTITY_CHANGE_PENDING' },
+    });
+    const [pending] = (
+      await db.superPool.query<{ state: string; ready_count: number }>(
+        `SELECT state, ready_count FROM receivables.invoice_run WHERE id = $1`,
+        [run.id],
+      )
+    ).rows;
+    expect(pending).toMatchObject({ state: 'posting', ready_count: 1 });
+    w.setTime('2026-12-05T10:00:00');
+    expect(await new InvoiceRunPoster(w.deps).postRequested({ ...job, eventId: ids.next() })).toMatchObject({
+      status: 'completed',
+      invoices: 1,
+    });
+    // The invoice keeps the issue date of the run (2 December) and the entity in force on that day (the first one).
+    const [inv] = (
+      await db.superPool.query<{ issue_date: string; collecting_entity_id: string }>(
+        `SELECT issue_date::text AS issue_date, collecting_entity_id FROM receivables.invoice WHERE run_id = $1`,
+        [run.id],
+      )
+    ).rows;
+    const [first] = (
+      await db.superPool.query<{ id: string }>(
+        `SELECT id FROM receivables.collecting_entity WHERE property_id = $1 AND effective_from < '2026-12-05'`,
+        [property],
+      )
+    ).rows;
+    expect(inv).toMatchObject({ issue_date: '2026-12-02', collecting_entity_id: first?.id });
+  });
+
+  it('OQ-04: an entity change requested while a run is unfinished is ENTITY_CHANGE_BLOCKED, whichever of the two wins the race', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property } = await fixture(w, ['vacant'], 1);
+    const run = await preview(w, property);
+    const [change, post] = await Promise.all([
+      requestChange(w, property, 'Racing Trust'),
+      postRun(w, property, run),
+    ]);
+    expect(change).toMatchObject({ ok: false, error: { code: 'ENTITY_CHANGE_BLOCKED' } });
+    expect(post.ok, JSON.stringify(post)).toBe(true);
   });
 });

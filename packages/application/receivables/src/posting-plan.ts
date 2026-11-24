@@ -26,9 +26,15 @@ export interface EntityWindow {
  * OQ-67 / BR-RWA-01: the entity that issues on `today` (the property-local posting day). A scheduled change that has not
  * yet taken effect makes posting refuse until it does (ENTITY_CHANGE_PENDING); no entity in force is NO_COLLECTING_ENTITY.
  */
-export function resolveIssuer(entities: readonly EntityWindow[], today: LocalDate): Result<EntityWindow, DomainError> {
+export function resolveIssuer(
+  entities: readonly EntityWindow[],
+  onDay: LocalDate,
+  postingDay: LocalDate = onDay,
+): Result<EntityWindow, DomainError> {
   const live = entities.filter((e) => !e.cancelled);
-  if (live.some((e) => compareLocalDate(e.effectiveFrom, today) > 0))
+  // A9: the issuer is the entity in force on the day the document is issued (a run's issue date); a change that takes effect
+  // after the posting day refuses posting until it takes effect (OQ-67), whatever the issue date.
+  if (live.some((e) => compareLocalDate(e.effectiveFrom, postingDay) > 0))
     return err(
       domainError(
         ReceivablesErrorCodes.ENTITY_CHANGE_PENDING,
@@ -37,8 +43,8 @@ export function resolveIssuer(entities: readonly EntityWindow[], today: LocalDat
     );
   const inForce = live.find(
     (e) =>
-      compareLocalDate(e.effectiveFrom, today) <= 0 &&
-      (e.effectiveTo === null || compareLocalDate(e.effectiveTo, today) > 0),
+      compareLocalDate(e.effectiveFrom, onDay) <= 0 &&
+      (e.effectiveTo === null || compareLocalDate(e.effectiveTo, onDay) > 0),
   );
   if (!inForce)
     return err(

@@ -1105,8 +1105,9 @@ export class InvoiceRunPoster {
       } catch (e) {
         if (!(e instanceof UseCaseAbort)) throw e;
         // A2 (M2): contention is transient. The batch rolled back, nothing is decided, and the job is rethrown so the queue
-        // redelivers it (CLAUDE.md section 9). Only a deterministic refusal fails the run.
-        if (isContention(e.error)) throw e;
+        // redelivers it (CLAUDE.md section 9). Only a deterministic refusal fails the run. R4: a collecting entity change
+        // that takes effect after today is pending until its date (OQ-67), so the batch waits for it the same way.
+        if (isContention(e.error) || e.error.code === ReceivablesErrorCodes.ENTITY_CHANGE_PENDING) throw e;
         await this.fail(scope, job.runId, e.error.code);
         return { status: 'failed', invoices, skipped, code: e.error.code };
       }

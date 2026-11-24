@@ -159,7 +159,7 @@ export async function enterPostingGate(
     cancelled: e.cancelledAt !== null,
   }));
   // A9 (m17): the issuer is the entity in force on the run's issue date (a resume posts with that date), else on today.
-  const issuer = must(resolveIssuer(windows, ctx.issueOn ?? today));
+  const issuer = must(resolveIssuer(windows, ctx.issueOn ?? today, today));
   const entity = entities.find((e) => e.id === issuer.id);
   if (!entity) abort(domainError('INVALID_STATE', 'The issuing collecting entity is missing'));
   return { settings: gate.settings, entity, today };
