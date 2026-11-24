@@ -8,6 +8,7 @@ import {
   SchedulerTicker,
   slotStartOf,
   type ScheduledJobDefinition,
+  type TenantJobDefinition,
   type ScheduleQueue,
   type ScheduledJobPayload,
   type TenantDirectory,
@@ -73,7 +74,7 @@ describe('ADR-0006 scheduler: slots and ticks on an injected clock', () => {
 
 describe('ADR-0006 cross-tenant scheduler jobs only enumerate and fan out', () => {
   const directory: TenantDirectory = { activeTenantIds: async () => ['t-a', 't-b'] };
-  const reminders: ScheduledJobDefinition = {
+  const reminders: TenantJobDefinition = {
     kind: 'tenant',
     name: 'communications.reminder-dispatch',
     everyMs: 900_000,
@@ -99,7 +100,7 @@ describe('ADR-0006 cross-tenant scheduler jobs only enumerate and fan out', () =
 
   it('ADR-0006: Given a tenant job payload with a tenant id, When processed, Then the child runs in that tenant context only', async () => {
     const seen: string[] = [];
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: reminders.name,
       everyMs: 900_000,
@@ -120,7 +121,7 @@ describe('ADR-0006 cross-tenant scheduler jobs only enumerate and fan out', () =
 
   it('ADR-0006: Given a parent payload without a tenant, When processed, Then it only fans out and runs no tenant work', async () => {
     let ran = false;
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: reminders.name,
       everyMs: 900_000,
@@ -155,7 +156,7 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
   it('m17: Given a backlog of three full batches, When processed, Then the job opens one transaction per batch and stops when a batch is not full', async () => {
     const { queue } = memoryQueue();
     let batch = 0;
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: 'bookings.backlog-test',
       everyMs: 60_000,
@@ -174,7 +175,7 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
 
   it('m17: Given a backlog that never ends, When processed, Then the safety cap bounds the transactions of one slot', async () => {
     const { queue } = memoryQueue();
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: 'bookings.capped-test',
       everyMs: 60_000,
@@ -191,7 +192,7 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
 
   it('m17: Given no more work after the first batch, Then a single transaction runs', async () => {
     const { queue } = memoryQueue();
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: 'bookings.single-test',
       everyMs: 60_000,

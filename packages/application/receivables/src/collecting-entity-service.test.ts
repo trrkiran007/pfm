@@ -105,6 +105,7 @@ describe('RWA-01 create the first collecting entity', () => {
       taxRegistration: null,
       prefix: 'INV',
       nextNumber: 1,
+      startNumber: 1,
       firstUsedAt: null,
       retiredAt: null,
       version: 1,

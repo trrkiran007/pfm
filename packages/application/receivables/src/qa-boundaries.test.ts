@@ -57,6 +57,7 @@ describe('ADM-04 the financial year label of a series', () => {
     taxRegistration: null,
     prefix: 'INV',
     nextNumber: 1,
+    startNumber: 1,
     firstUsedAt: null,
     retiredAt: null,
     version: 1,
