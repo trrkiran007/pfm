@@ -131,3 +131,35 @@ describe('A3 (M3): a deterministic per-item refusal does not fail the run', () =
     expect(await count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE run_id = $1`, [run.id])).toBe(249);
   });
 });
+
+describe('A5 (M7, OQ-66): a recurring run is not posted before its period invoice date', () => {
+  it('A5: a recurring post before the invoice date (property-local) is RUN_NOT_DUE and nothing is posted; the same run posts on the invoice date', async () => {
+    const w = makeWorld(db, '2026-11-23T10:00:00');
+    const { property } = await fixture(w, ['vacant'], 1);
+    const run = await preview(w, property);
+    const early = await postRun(w, property, run);
+    expect(early).toMatchObject({ ok: false, error: { code: 'RUN_NOT_DUE' } });
+    expect(await count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [property])).toBe(0);
+    const [row] = (
+      await db.superPool.query<{ state: string }>(`SELECT state FROM receivables.invoice_run WHERE id = $1`, [run.id])
+    ).rows;
+    expect(row?.state).toBe('previewed');
+    // The invoice date of 1 December (the default invoice day) is the first day the run may post.
+    w.setTime('2026-12-01T10:00:00');
+    expect(value(await postRun(w, property, run)).body.state).toBe('posting');
+  });
+
+  it('A5: an ad-hoc run has no invoice date floor and posts on any day', async () => {
+    const w = makeWorld(db, '2026-11-23T10:00:00');
+    const { property, head, units } = await fixture(w, ['vacant'], 0);
+    const res = await new InvoiceRunService(w.deps).preview(
+      w.admin,
+      property,
+      { kind: 'ad_hoc', targets: [{ kind: 'unit', id: units[0]! }], lines: [{ chargeHeadId: head, amountMinor: 50000n, description: 'Event' }] },
+      { key: key(), requestHash: 'adhoc' },
+      w.meta,
+    );
+    const run = value(res).body;
+    expect(value(await postRun(w, property, run)).body.state).toBe('posting');
+  });
+});

@@ -14,7 +14,8 @@ import { makeWorld, value, type TestWorld } from './support/world';
  */
 let db: TestDb;
 const ids = new UuidV7Generator();
-const IST = '2026-11-23T10:00:00';
+// A5 (OQ-66): a recurring run posts on or after its period's invoice date; the period of PERIOD is invoiced on 1 December.
+const IST = '2026-12-02T10:00:00';
 const PERIOD = '2026-12-01' as LocalDate;
 
 beforeAll(async () => {
@@ -381,6 +382,8 @@ describe('@concurrency pool pressure and lock order (NFR-02, ADR-0015)', () => {
         ).rows[0]?.d ?? 0,
       );
     const before = await deadlocks();
+    // A5: the January period is invoiced on 1 January; the clock is on or after it for both posts.
+    w.setTime('2027-01-02T10:00:00');
     value(await postRun(w, property, first));
     value(await postRun(w, property, second));
     const poster = new InvoiceRunPoster(w.deps);

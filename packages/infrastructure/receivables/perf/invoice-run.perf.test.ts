@@ -30,7 +30,7 @@ describe('NFR-02 perf: a 5,000-unit recurring run (skeleton, timings printed)', 
   it(
     'NFR-02: preview, post and the poster for every unit, then the resume variant',
     async () => {
-      const w = makeWorld(db, '2026-11-23T10:00:00');
+      const w = makeWorld(db, '2026-12-02T10:00:00');
       const property = w.property();
       await w.create(property);
       const head = ids.next();
@@ -105,7 +105,7 @@ describe('NFR-02 perf: a 5,000-unit recurring run (skeleton, timings printed)', 
   it(
     'NFR-02 resume variant: the poster stops after 10 batches and a second delivery completes the run with no duplicate',
     async () => {
-      const w = makeWorld(db, '2026-11-23T10:00:00');
+      const w = makeWorld(db, '2026-12-02T10:00:00');
       const property = w.property();
       await w.create(property);
       const head = ids.next();

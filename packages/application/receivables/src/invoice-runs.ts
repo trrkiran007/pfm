@@ -910,6 +910,17 @@ export class InvoiceRunService {
             if (!invoiceRunMachine.canTransition(run.state, 'posting')) abort(invalidRunState(run.state));
             if (mode === 'resume' && run.state !== 'failed') abort(invalidRunState(run.state));
             if (run.version !== version) abort(versionConflict());
+            // A5 (M7, OQ-66): a recurring run posts on or after its period's invoice date, on the property's local day.
+            if (mode === 'post' && run.kind === 'recurring' && run.periodStart !== null) {
+              const invoiceDate = billingPeriodContaining(run.periodStart, gate.settings).issueDate;
+              if (gate.today < invoiceDate)
+                abort(
+                  domainError(
+                    ReceivablesErrorCodes.RUN_NOT_DUE,
+                    'The period is not yet due: a recurring run posts on or after its invoice date (OQ-66)',
+                  ),
+                );
+            }
             // OQ-66: the issue date is the posting day and never changes after the first post; the due date follows it.
             const issueDate = run.issueDate ?? gate.today;
             const dueDate = run.dueDate ?? dueDateFor(issueDate, gate.settings.dueOffsetDays);

@@ -27,6 +27,8 @@ export const ReceivablesErrorCodes = {
   RUN_EXISTS: 'RUN_EXISTS',
   /** I4 slice 5 (OQ-66): the inputs changed after the preview; the run must be previewed again. */
   PREVIEW_STALE: 'PREVIEW_STALE',
+  /** I4 slice 5 (A5, M7, OQ-66): a recurring run cannot post before its period's invoice date (property-local). */
+  RUN_NOT_DUE: 'RUN_NOT_DUE',
   /** I4 slice 5 (BR-BIL-01): the account is already invoiced for this plan and period (an item skip, never a request error). */
   ALREADY_INVOICED: 'ALREADY_INVOICED',
 } as const;
