@@ -814,6 +814,12 @@ export interface InvoiceRunRepository {
    * scheduler on a period that already has a run creates nothing.
    */
   nonDiscardedRecurringFor(periodStart: LocalDate): Promise<InvoiceRunRow | null>;
+  /**
+   * I4 slice 6 (m2, BR-BIL-01): how many recurring runs of the period were discarded (by staff or by the scheduler's own
+   * replan). The scheduler keys its next plan of the period by this count, so a stored answer of a discarded run is never
+   * replayed in place of a new plan.
+   */
+  discardedRecurringCountFor(periodStart: LocalDate): Promise<number>;
   page(request: PageRequest, filter: InvoiceRunFilter): Promise<Page<InvoiceRunRow>>;
   /** Version-checked update (BIL-05 optimistic concurrency); false when the version moved. */
   update(row: InvoiceRunRow, expectedVersion: number): Promise<boolean>;

@@ -186,11 +186,18 @@ export class InvoiceRunScheduler {
       tx.runs.nonDiscardedRecurringFor(period.start),
     );
     if (existing) return this.onExisting(tenantId, propertyId, existing, auto, requestId);
+    // m2: the key of this plan carries the discards of the period, so a discarded run's stored answer is never replayed.
+    const discards = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) =>
+      tx.runs.discardedRecurringCountFor(period.start),
+    );
     const previewed = await this.runs.preview(
       systemActorOf(tenantId, propertyId),
       propertyId,
       { kind: 'recurring', period: period.start },
-      { key: `system-preview:${propertyId}:${period.start}`, requestHash: `system-preview:${period.start}` },
+      {
+        key: `system-preview:${propertyId}:${period.start}:${discards}`,
+        requestHash: `system-preview:${period.start}:${discards}`,
+      },
       metaOf(requestId),
       { awaitingApproval: !auto },
     );
