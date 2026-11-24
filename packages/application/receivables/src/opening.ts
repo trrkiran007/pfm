@@ -45,6 +45,8 @@ interface Checked {
   readonly line: number;
   readonly valid?: ValidOpeningRow;
   readonly billTo: { readonly memberId: string; readonly name: string } | null;
+  /** BIL-07 / BR-BIL-03: the unit code at this posting (a unit's due only); null for a member. */
+  readonly unitLabel?: string | null;
   readonly fault?: { readonly field: string; readonly code: string };
 }
 
@@ -107,7 +109,7 @@ export class OpeningService {
         const occupant = v.kind === 'due' ? memberById.get(occupantOf.get(unit.id) ?? '') : undefined;
         const billTo =
           occupant && occupant.status !== 'archived' ? { memberId: occupant.id, name: occupant.name } : null;
-        return { row, line, valid: v, billTo };
+        return { row, line, valid: v, billTo, unitLabel: unit.code };
       }
       const member = memberById.get(v.party.id);
       if (!member || member.status === 'archived')
@@ -260,6 +262,7 @@ export class OpeningService {
           party: l.valid.party,
           lines: [{ description: OPENING_NOTE, hsnSac: null, taxRateBp: 0n, amountMinor: l.valid.amountMinor }],
           billTo: l.checked.billTo,
+          unitLabel: l.checked.unitLabel ?? null,
           source: 'opening',
           dueDate: l.valid.date,
         }));
