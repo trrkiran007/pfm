@@ -24,3 +24,4 @@ export * from './invoice-documents';
 export * from './statement-exports';
 export * from './document-links';
 export * from './consumer-documents';
+export * from './unit-invoices';

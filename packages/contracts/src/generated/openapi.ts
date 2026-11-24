@@ -4197,12 +4197,32 @@ export interface components {
       startDate: string;
       endDate: string | null;
     };
+    UnitInvoice: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitId: string;
+      number: string | null;
+      status: string;
+      /** Format: date */
+      issueDate: string;
+      /** Format: date */
+      dueDate: string;
+      totalMinor: number;
+      amountPaidMinor: number;
+      isOverdue: boolean;
+    };
     UnitDetail: components['schemas']['Unit'] & {
       occupantsVisible: boolean;
       occupants: components['schemas']['UnitOccupant'][];
-      invoices: {
-        [key: string]: unknown;
-      }[];
+      invoicesVisible: boolean;
+      invoices: components['schemas']['UnitInvoice'][];
       payments: {
         [key: string]: unknown;
       }[];

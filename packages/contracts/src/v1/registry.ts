@@ -174,11 +174,28 @@ export const UnitOccupantSchema = z
   })
   .openapi('UnitOccupant');
 
+/** PRP-07: one invoice of the unit; the number is display data only (ADR-0008), never a lookup key. */
+export const UnitInvoiceSchema = z
+  .object({
+    id: UuidV7Schema,
+    unitId: UuidV7Schema,
+    number: z.string().nullable(),
+    status: z.string(),
+    issueDate: z.string().openapi({ format: 'date' }),
+    dueDate: z.string().openapi({ format: 'date' }),
+    totalMinor: z.number().int(),
+    amountPaidMinor: z.number().int(),
+    isOverdue: z.boolean(),
+  })
+  .openapi('UnitInvoice');
+
 export const UnitDetailSchema = UnitSchema.extend({
   /** M3/PRP-07: false when the caller may not read residency (member:read); occupants is then empty. */
   occupantsVisible: z.boolean(),
   occupants: z.array(UnitOccupantSchema),
-  invoices: z.array(z.record(z.unknown())),
+  /** PRP-07: false when the caller may not read invoices (invoice:read) or billing is off; invoices is then empty. */
+  invoicesVisible: z.boolean(),
+  invoices: z.array(UnitInvoiceSchema),
   payments: z.array(z.record(z.unknown())),
   bookings: z.array(z.record(z.unknown())),
   communications: z.array(z.record(z.unknown())),

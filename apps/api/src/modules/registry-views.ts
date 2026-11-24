@@ -4,6 +4,7 @@ import {
   type DrawRunRecord,
   type NodeView,
   type OccupantRef,
+  type UnitInvoiceRef,
   type ParkingSpaceRecord,
   type StructureLevel,
   type Unit,
@@ -28,11 +29,31 @@ export const unitView = (u: Unit) => ({
 });
 
 /** PRP-07: occupants (residency) and the dues, payment, booking and communication logs (I4-I7). */
-export const unitDetailView = (u: Unit, occupants: readonly OccupantRef[] = [], occupantsVisible = true) => ({
+/** PRP-07: one invoice of the unit in the unit detail (the number is display data only, ADR-0008). */
+export const unitInvoiceView = (i: UnitInvoiceRef) => ({
+  id: i.id,
+  unitId: i.unitId,
+  number: i.number,
+  status: i.status,
+  issueDate: i.issueDate,
+  dueDate: i.dueDate,
+  totalMinor: i.totalMinor,
+  amountPaidMinor: i.amountPaidMinor,
+  isOverdue: i.isOverdue,
+});
+
+export const unitDetailView = (
+  u: Unit,
+  occupants: readonly OccupantRef[] = [],
+  occupantsVisible = true,
+  invoices: readonly UnitInvoiceRef[] = [],
+  invoicesVisible = false,
+) => ({
   ...unitView(u),
   occupantsVisible,
   occupants: occupants.map(unitOccupantView),
-  invoices: [] as Record<string, unknown>[],
+  invoicesVisible,
+  invoices: invoices.map(unitInvoiceView),
   payments: [] as Record<string, unknown>[],
   bookings: [] as Record<string, unknown>[],
   communications: [] as Record<string, unknown>[],

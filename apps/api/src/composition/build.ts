@@ -70,6 +70,7 @@ import {
   InvoiceRunService,
   InvoiceDocumentLinks,
   ConsumerDocumentService,
+  UnitInvoiceQuery,
   StatementExportService,
   StatementService,
   DEFAULT_SIGNED_LINK_SECONDS,
@@ -251,6 +252,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       unitIdsByOccupantName: (t, p, q) => residencyQueries.unitIdsByOccupantName(t, p, q),
       occupantsOfUnit: async (t, p, u) => residencyQueries.occupantsOfUnit(t, p, u),
     },
+    // I4 slice 7 (PRP-07): the unit detail's invoices, read through receivables' published query, batched by unit ids.
+    invoices: { invoicesOfUnits: (t, p, u) => unitInvoiceQuery.invoicesOfUnits(t, p, u) },
   });
 
   const residencyUow = new PgResidencyUnitOfWork({ pool, ...auditDeps });
@@ -405,6 +408,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     objects: receivablesObjects,
     linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
   });
+  const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),

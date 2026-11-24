@@ -496,6 +496,8 @@ export interface InvoiceRepository {
    * never a deleted one). Keyset by id, one query, read-only.
    */
   visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<InvoiceRow>>;
+  /** I4 slice 7 (PRP-07): the non-draft invoices of the accounts of these units, each with its unit id; one statement. */
+  ofUnits(unitIds: readonly string[]): Promise<{ readonly unitId: string; readonly row: InvoiceRow }[]>;
   /** Writes the invoice and its lines in the caller's transaction. */
   insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void>;
   /** BIL-07: the storage key of the rendered PDF, set once (a re-render writes the same key); the row lock is not taken. */

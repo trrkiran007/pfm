@@ -3220,6 +3220,60 @@
           "endDate"
         ]
       },
+      "UnitInvoice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "unitId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "issueDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "dueDate": {
+            "type": "string",
+            "format": "date"
+          },
+          "totalMinor": {
+            "type": "integer"
+          },
+          "amountPaidMinor": {
+            "type": "integer"
+          },
+          "isOverdue": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "unitId",
+          "number",
+          "status",
+          "issueDate",
+          "dueDate",
+          "totalMinor",
+          "amountPaidMinor",
+          "isOverdue"
+        ]
+      },
       "UnitDetail": {
         "allOf": [
           {
@@ -3237,11 +3291,13 @@
                   "$ref": "#/components/schemas/UnitOccupant"
                 }
               },
+              "invoicesVisible": {
+                "type": "boolean"
+              },
               "invoices": {
                 "type": "array",
                 "items": {
-                  "type": "object",
-                  "additionalProperties": {}
+                  "$ref": "#/components/schemas/UnitInvoice"
                 }
               },
               "payments": {
@@ -3269,6 +3325,7 @@
             "required": [
               "occupantsVisible",
               "occupants",
+              "invoicesVisible",
               "invoices",
               "payments",
               "bookings",

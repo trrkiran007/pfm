@@ -29,7 +29,7 @@ export interface PropertyDirectory {
 
 /** ORG-04 module state from the tenancy context; checked after authorisation so attempts stay audited 404s. */
 export interface ModuleReader {
-  isEnabled(tenantId: string, propertyId: string, module: 'structure' | 'parking' | 'members'): Promise<boolean>;
+  isEnabled(tenantId: string, propertyId: string, module: 'structure' | 'parking' | 'members' | 'billing'): Promise<boolean>;
 }
 
 export interface NodeFilter {
@@ -192,6 +192,24 @@ export interface OccupantRef {
   readonly endDate: string | null;
 }
 
+/** PRP-07: one invoice of a unit as the unit detail shows it. The number is display data only (ADR-0008). */
+export interface UnitInvoiceRef {
+  readonly id: string;
+  readonly unitId: string;
+  readonly number: string | null;
+  readonly status: string;
+  readonly issueDate: string;
+  readonly dueDate: string;
+  readonly totalMinor: number;
+  readonly amountPaidMinor: number;
+  readonly isOverdue: boolean;
+}
+
+/** PRP-07: the invoices of units through receivables' published query (ADR-0005), batched by unit ids. */
+export interface InvoiceDirectory {
+  invoicesOfUnits(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitInvoiceRef[]>;
+}
+
 /** Occupant lookups through the residency published queries (ADR-0005). */
 export interface OccupantDirectory {
   unitIdsByOccupantName(tenantId: string, propertyId: string, query: string): Promise<string[]>;
@@ -214,6 +232,8 @@ export interface RegistryDeps {
   readonly modules: ModuleReader;
   readonly seeds: SeedSource;
   readonly occupants: OccupantDirectory;
+  /** PRP-07: the unit detail's invoices (optional: a composition without billing shows none). */
+  readonly invoices?: InvoiceDirectory;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;

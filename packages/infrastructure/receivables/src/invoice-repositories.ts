@@ -324,6 +324,21 @@ export class PgInvoiceRepository implements InvoiceRepository {
     private readonly actorId: string | null,
   ) {}
 
+  /** I4 slice 7 (PRP-07): the non-draft invoices of the units, with their unit id, in one statement (no N+1). */
+  async ofUnits(unitIds: readonly string[]): Promise<{ unitId: string; row: InvoiceRow }[]> {
+    const { rows } = await this.client.query<InvoiceDbRow & { unit_ref: string }>(
+      `WITH units AS (
+          SELECT id AS acct, unit_id AS unit_ref FROM receivables.billable_account
+           WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND unit_id = ANY($3::uuid[]))
+       SELECT ${INVOICE_COLUMNS}, u.unit_ref
+         FROM receivables.invoice JOIN units u ON u.acct = account_id
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND status <> 'draft'
+        ORDER BY id`,
+      [this.tenantId, this.propertyId, [...unitIds]],
+    );
+    return rows.map((r) => ({ unitId: r.unit_ref, row: toInvoice(r) }));
+  }
+
   /** I4 slice 7 (BR-ACC-02): the invoices of the consumer's accounts, read in one statement (no N+1). */
   async visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<InvoiceRow>> {
     const after = idOfCursor(request.cursor);
