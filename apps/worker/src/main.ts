@@ -1,5 +1,5 @@
 // Composition root for the worker process: outbox relay + domain-event consumers (ADR-0006).
-import { DOMAIN_EVENTS_QUEUE, EventEnvelopeSchema, type EventEnvelope } from '@propsquare/contracts';
+import { DOMAIN_EVENTS_QUEUE, type EventEnvelope } from '@propsquare/contracts';
 import {
   BullMqEventPublisher,
   createLogger,
@@ -25,7 +25,7 @@ import { receivablesScheduledJobs } from './receivables/jobs';
 import { receivablesRunJobs } from './receivables/run-jobs';
 import { receivablesRunServices } from './composition/receivables-runs';
 import { receivablesWorkerDeps } from './composition/receivables-deps';
-import { notificationAttempts } from './bookings/notification-attempts';
+import { deadLetterOnExhausted, eventProcessor } from './event-processor';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
@@ -100,8 +100,10 @@ async function main(): Promise<void> {
   });
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
-  // m4 / BR-COM-04: the bookings notifier's events are retried 3 times, then dead-lettered.
-  const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, { attemptsFor: notificationAttempts });
+  // m4 / BR-COM-04 / slice 7 prep: the job of an event gets the largest retry budget of its consumers; each consumer keeps its own.
+  const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, {
+    attemptsFor: (type) => dispatcher.attemptsFor(type),
+  });
 
   const stopRelay = startOutboxRelay({
     systemPool,
@@ -115,19 +117,29 @@ async function main(): Promise<void> {
     },
   });
 
-  const worker = new Worker<EventEnvelope>(
-    DOMAIN_EVENTS_QUEUE,
-    async (job) => {
-      const event = EventEnvelopeSchema.parse(job.data) as EventEnvelope;
-      const outcome = await dispatcher.dispatch(event);
-      const ctx = { eventId: event.id, type: event.type, tenantId: event.tenantId, propertyId: event.propertyId };
-      if (outcome.unrouted) logger.debug(ctx, 'event has no consumers');
-      else logger.info({ ...ctx, consumers: outcome.handled }, 'event handled');
-    },
-    { connection, concurrency: 8 },
-  );
   const alerts = new LoggingAlertSink(logger);
   const ids = new UuidV7Generator();
+  const recordExhausted = deadLetterOnExhausted({ systemPool, queue: DOMAIN_EVENTS_QUEUE, ids, alerts });
+  // Each consumer keeps its own retry budget; an exhausted consumer is dead-lettered alone (BR-COM-04, ADR-0006).
+  const worker = new Worker<EventEnvelope>(
+    DOMAIN_EVENTS_QUEUE,
+    eventProcessor({
+      dispatcher,
+      onExhausted: async (exhausted) => {
+        logger.error(
+          {
+            eventId: exhausted.event.id,
+            type: exhausted.event.type,
+            consumer: exhausted.consumer,
+            attempts: exhausted.attempts,
+          },
+          'consumer exhausted its retries',
+        );
+        await recordExhausted(exhausted);
+      },
+    }),
+    { connection, concurrency: 8 },
+  );
   // ADR-0006 scheduled jobs: ticks on the system clock; the job ids make each slot run once across replicas.
   const scheduler = startWorkerScheduler({
     connection,

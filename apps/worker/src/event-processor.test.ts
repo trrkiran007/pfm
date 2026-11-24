@@ -1,7 +1,7 @@
 import { INVOICE_POSTED_V1, type EventEnvelope } from '@propsquare/contracts';
 import { describe, expect, it } from 'vitest';
-import { EventDispatcher, type EventHandler } from './dispatcher';
-import { eventProcessor, type ExhaustedDelivery } from './event-processor';
+import { EventDispatcher, type EventHandler, type ExhaustedDelivery } from './dispatcher';
+import { eventProcessor } from './event-processor';
 
 /**
  * Slice 7 prep (ADR-0006, BR-COM-04): the retry budget is kept per consumer, not per event type. Two consumers of one event

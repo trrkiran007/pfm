@@ -1,6 +1,7 @@
 import { RECEIVABLES_NOTIFIER_CONSUMER, type ReceivablesNotifier } from '@propsquare/application-receivables';
 import { INVOICE_POSTED_V1, InvoicePostedPayloadSchema, type EventEnvelope } from '@propsquare/contracts';
 import type { EventHandler } from '../dispatcher';
+import { NOTIFICATION_ATTEMPTS } from '../bookings/notification-attempts';
 
 /**
  * BIL-06 / OQ-12: the receivables notifier consumes invoice.posted.v1. The payload is parsed with its contract schema before the
@@ -9,6 +10,8 @@ import type { EventHandler } from '../dispatcher';
 export class InvoicePostedNotificationHandler implements EventHandler {
   readonly consumer = RECEIVABLES_NOTIFIER_CONSUMER;
   readonly eventType = INVOICE_POSTED_V1;
+  /** BR-COM-04: the notifier's own budget (3 retries, then failed with a dead letter). */
+  readonly attempts = NOTIFICATION_ATTEMPTS;
 
   constructor(private readonly notifier: Pick<ReceivablesNotifier, 'handleInvoicePosted'>) {}
 
