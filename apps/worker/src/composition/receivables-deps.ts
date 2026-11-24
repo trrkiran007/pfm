@@ -2,7 +2,7 @@
 // property-registry and residency are bound here to their adapters (CLAUDE.md section 4: the composition root is the only place
 // that binds ports). The worker never reads a bank detail, so the vault refuses; a run never needs one (ADR-0015).
 import { createPropertyRegistryQueries } from '@propsquare/application-property-registry';
-import type { ReceivablesDeps } from '@propsquare/application-receivables';
+import { areaHundredths, type ReceivablesDeps } from '@propsquare/application-receivables';
 import { createResidencyQueries } from '@propsquare/application-residency';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
 import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
@@ -19,13 +19,6 @@ export interface ReceivablesWorkerDeps {
   readonly kek: Buffer;
   readonly ids: IdGenerator;
   readonly clock: Clock;
-}
-
-/** An area in hundredths of its unit (property-registry publishes a two-place decimal; BIL-02). */
-function areaHundredths(area: string | null): bigint | null {
-  if (area === null) return null;
-  const [whole = '0', fraction = ''] = area.split('.');
-  return BigInt(whole) * 100n + BigInt((fraction + '00').slice(0, 2));
 }
 
 export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps {

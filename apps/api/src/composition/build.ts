@@ -57,6 +57,7 @@ import {
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 import {
+  areaHundredths,
   AccountService,
   CreditService,
   LotService,
@@ -104,13 +105,6 @@ export interface Built {
   readonly pool: Pool;
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
-}
-
-/** BR-BIL-02 / BIL-02: a unit's area as integer hundredths (property-registry publishes it as a two-place decimal). */
-function areaHundredths(area: string | null): bigint | null {
-  if (area === null) return null;
-  const [whole = '0', fraction = ''] = area.split('.');
-  return BigInt(whole) * 100n + BigInt((fraction + '00').slice(0, 2));
 }
 
 const isLocal = (env: Env) => env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
