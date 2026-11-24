@@ -232,7 +232,7 @@ describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
     expect(await runsOf(t.property)).toHaveLength(0);
   });
 
-  it('BIL-05 (R-02 stale posting): Given a run stuck in posting for longer than the interval, When the sweeper runs, Then its post request is re-emitted and the run stays posting', async () => {
+  it('BIL-05 (stale posting sweep): Given a run stuck in posting for longer than the interval, When the sweeper runs, Then its post request is re-emitted and the run stays posting', async () => {
     const t = newTenant();
     const clock = new FixedClock(KOLKATA_FIRST);
     const { deps } = await setUp(t, { runMode: 'auto_post' }, clock);
