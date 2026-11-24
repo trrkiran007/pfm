@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { cancelInvoice, makeProperty, newKey, sql, type PropertyFixture } from './support/receivables-s2';
 import { todayIst } from './support/receivables-invariants';
+import { allItems, generateFlats, generateSpaces, unitType } from './support/registry';
 import { buildWorld, type TenantWorld, type World } from './support/world';
 
 /**
@@ -360,5 +361,167 @@ describe('A4 (M6) BIL-05 a live assignment over a real structure node is not dan
     const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
     expect(run.status, JSON.stringify(run.body)).toBe(201);
     expect(run.body.dangling ?? [], 'a live node is never dangling (m11, M6)').toEqual([]);
+  });
+});
+
+// ---------- A6: the primary occupant and the parking allotments are read at the preview and stored ----------
+
+/** A synthetic member of the property (residency.member, active): the occupant or a bill-to candidate. */
+async function memberOf(p: string, name: string): Promise<string> {
+  const id = h.ids.next();
+  await sql(
+    h,
+    `INSERT INTO residency.member (id, tenant_id, property_id, name, email, status) VALUES ($1,$2,$3,$4,$5,'active')`,
+    [id, a.tenantId, p, name, `${id}@example.test`],
+  );
+  return id;
+}
+/** The primary occupancy of a flat, from 1 January 2026 (the residency route). */
+async function occupy(p: string, unitId: string, memberId: string): Promise<void> {
+  const res = await h.post(`/properties/${p}/units/${unitId}/occupancies`, a.admin.accessToken, {
+    memberId,
+    type: 'owner',
+    startDate: '2026-01-01',
+    isPrimary: true,
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+}
+/** A change of the primary contact effective today (the old occupant ends today). */
+async function changePrimary(p: string, unitId: string, memberId: string): Promise<void> {
+  const res = await h.post(`/properties/${p}/units/${unitId}/primary-contact`, a.admin.accessToken, {
+    memberId,
+    effectiveDate: todayIst(h),
+    occupancyType: 'owner',
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(200);
+}
+/**
+ * One unallotted parking space in the tower of the property's flats (BR-PRK-03: a space serves its own tower). The
+ * basement level is generated under that tower first (the registry's level rule).
+ */
+async function spaceOf(p: string): Promise<string> {
+  const suffix = h.ids.next().slice(-4);
+  const tower = (await allItems(h, `/properties/${p}/structure-nodes`, a.admin.accessToken)).find(
+    (n) => n.name === 'Tower Q',
+  );
+  expect(tower, 'the flats tower').toBeDefined();
+  const flatType = await unitType(h, p, a.admin.accessToken, `Basement flat ${suffix}`, 'flat');
+  const parkType = await unitType(h, p, a.admin.accessToken, `Parking ${suffix}`, 'parking');
+  await generateFlats(h, p, a.admin.accessToken, tower!.id as string, flatType.id, 'B1..1', 1);
+  await generateSpaces(h, p, a.admin.accessToken, {
+    towerNodeIds: [tower!.id],
+    levels: 'B1..B1',
+    unitTypeId: parkType.id,
+    pattern: 'P{tower}-{floor}{nn}',
+    positionsPerLevel: 1,
+  });
+  const spaces = await allItems(h, `/properties/${p}/parking/spaces`, a.admin.accessToken);
+  expect(spaces.length, 'one parking space').toBeGreaterThanOrEqual(1);
+  return spaces[0]!.unitId as string;
+}
+async function allot(p: string, spaceId: string, flatId: string): Promise<void> {
+  const res = await h.post(`/properties/${p}/parking/allotments`, a.admin.accessToken, {
+    spaceUnitId: spaceId,
+    unitId: flatId,
+    reason: 'A6 test',
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+}
+/** Who each invoice of the run bills: the flat of its account and the member the invoice names. */
+async function billedTo(runId: string): Promise<{ unit: string; member: string | null }[]> {
+  return sql<{ unit: string; member: string | null }>(
+    h,
+    `SELECT ba.unit_id::text AS unit, i.bill_to_member_id::text AS member
+       FROM receivables.invoice i JOIN receivables.billable_account ba ON ba.id = i.account_id
+      WHERE i.run_id = $1 ORDER BY ba.unit_id`,
+    [runId],
+  );
+}
+
+describe('A6 (M9, CLAUDE.md section 5) BIL-05 the occupant and the parking allotments are read at the preview and billed from the snapshot', () => {
+  it('A6: the preview stores the primary occupant (a member id) and the allotted parking space on the flat item', async () => {
+    const { fx } = await world(1);
+    const unit = fx.units['F-001']!;
+    const occupant = await memberOf(fx.id, 'A6 Occupant');
+    await occupy(fx.id, unit, occupant);
+    const space = await spaceOf(fx.id);
+    await allot(fx.id, space, unit);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    const rows = await sql<{ occupant: string | null; spaces: string[] }>(
+      h,
+      `SELECT snapshot->>'occupantMemberId' AS occupant, snapshot->'parkingSpaceIds' AS spaces
+         FROM receivables.invoice_run_item WHERE run_id = $1 AND subject_id = $2`,
+      [run.body.id, unit],
+    );
+    expect(rows).toEqual([{ occupant, spaces: [space] }]);
+  });
+
+  it('A6: a primary occupant changed after the preview is PREVIEW_STALE; the run stays previewed (OQ-66)', async () => {
+    const { fx } = await world(1);
+    const unit = fx.units['F-001']!;
+    // Both members exist before the preview: a member created later would be a new billable item, not an occupant change.
+    const first = await memberOf(fx.id, 'A6 First');
+    const second = await memberOf(fx.id, 'A6 Second');
+    await occupy(fx.id, unit, first);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    await changePrimary(fx.id, unit, second);
+    const out = await post(fx.id, run.body);
+    expect(out.status, JSON.stringify(out.body)).toBe(409);
+    expect(out.body.error.code).toBe('PREVIEW_STALE');
+    expect((await readRun(fx.id, run.body.id)).state).toBe('previewed');
+  });
+
+  it('A6: a parking allotment made after the preview is PREVIEW_STALE; the run stays previewed', async () => {
+    const { fx } = await world(1);
+    const unit = fx.units['F-001']!;
+    const space = await spaceOf(fx.id);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    await allot(fx.id, space, unit);
+    const out = await post(fx.id, run.body);
+    expect(out.status, JSON.stringify(out.body)).toBe(409);
+    expect(out.body.error.code).toBe('PREVIEW_STALE');
+    expect((await readRun(fx.id, run.body.id)).state).toBe('previewed');
+  });
+
+  it('A6: the batch bills the occupant stored at the preview, not one made the primary after the post request', async () => {
+    const { fx } = await world(1);
+    const unit = fx.units['F-001']!;
+    const stored = await memberOf(fx.id, 'A6 Stored');
+    const later = await memberOf(fx.id, 'A6 Later');
+    await occupy(fx.id, unit, stored);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect((await post(fx.id, run.body)).status).toBe(202);
+    await changePrimary(fx.id, unit, later);
+    const out = await deliver(makePoster(), await jobOf(run.body.id));
+    expect(out).toMatchObject({ status: 'completed', invoices: 1 });
+    expect(await billedTo(run.body.id)).toEqual([{ unit, member: stored }]);
+  });
+
+  it('A6: a resume after an occupant change bills the occupant stored at the preview (resume reads no parties)', async () => {
+    const { fx } = await world(1);
+    const unit = fx.units['F-001']!;
+    const stored = await memberOf(fx.id, 'A6 Resume Stored');
+    const later = await memberOf(fx.id, 'A6 Resume Later');
+    await occupy(fx.id, unit, stored);
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect((await post(fx.id, run.body)).status).toBe(202);
+    // A failed run is reached by a poster refusal; the test sets the stored state directly (superuser, no RLS), as m2 does.
+    await sql(h, `UPDATE receivables.invoice_run SET state = 'failed', failure_code = 'TEST_FAILURE' WHERE id = $1`, [
+      run.body.id,
+    ]);
+    await changePrimary(fx.id, unit, later);
+    const current = await readRun(fx.id, run.body.id);
+    const res = await h.req('post', `${runsPath(fx.id)}/${run.body.id}/resume`, {
+      token: a.admin.accessToken,
+      body: { version: current.version },
+      headers: { 'Idempotency-Key': newKey(h) },
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(202);
+    const out = await deliver(makePoster(), await jobOf(run.body.id));
+    expect(out).toMatchObject({ status: 'completed', invoices: 1 });
+    expect(await billedTo(run.body.id)).toEqual([{ unit, member: stored }]);
   });
 });
