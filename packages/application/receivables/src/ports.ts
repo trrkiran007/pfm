@@ -372,7 +372,18 @@ export interface AccountRow {
   readonly version: number;
 }
 
+/** I4 slice 7 (BR-ACC-02, OQ-78): what a consumer may see of the accounts of one property, from residency's facts. */
+export interface VisibleAccountFacts {
+  readonly unitIds: readonly string[];
+  readonly memberId: string | null;
+}
+
 export interface AccountRepository {
+  /**
+   * I4 slice 7 (BR-ACC-02): the accounts a consumer may see: the unit accounts of `unitIds` and the member account of
+   * `memberId`, nothing else. Keyset by id, one query. Read-only.
+   */
+  visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<AccountRow>>;
   /**
    * Locks the accounts of the parties FOR UPDATE in ascending id, creating the missing ones first (ADR-0015, OQ-64).
    * A party with no account gets one with zero balances; a concurrent creation converges on one row.
@@ -480,6 +491,11 @@ export interface NumberLookupCounter {
 }
 
 export interface InvoiceRepository {
+  /**
+   * I4 slice 7 (BR-ACC-02, OQ-78): the posted and settled invoices of the accounts a consumer may see (never a draft,
+   * never a deleted one). Keyset by id, one query, read-only.
+   */
+  visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<InvoiceRow>>;
   /** Writes the invoice and its lines in the caller's transaction. */
   insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void>;
   /** BIL-07: the storage key of the rendered PDF, set once (a re-render writes the same key); the row lock is not taken. */

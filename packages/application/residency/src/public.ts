@@ -89,6 +89,17 @@ export interface ResidencyQueries {
    * Callers pass a property where the user already holds the permission (M7).
    */
   memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+  /**
+   * I4 slice 7 part 4 (BR-ACC-02, OQ-78, additive): the consumer's facts in one property in one read: the member the
+   * user is there (the same choice as memberIdForUser) and the units where that property's members hold an active
+   * occupancy on `asOf` (a former occupancy is not one). Batched: one call answers a whole /me request.
+   */
+  consumerFactsForUser(input: {
+    tenantId: string;
+    propertyId: string;
+    userId: string;
+    asOf: Date;
+  }): Promise<{ readonly memberId: string | null; readonly activeUnitIds: readonly string[] }>;
 }
 
 /** Published commands (ADR-0005): idempotent, own transaction, failure reported to the caller. */

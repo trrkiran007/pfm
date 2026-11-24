@@ -7,7 +7,8 @@ import {
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import { err, ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { err, ok, type Actor, type DomainError, type Permission, type Result } from '@propsquare/shared-kernel';
+import { canViewAccount, type VisibleAccount, type ConsumerFacts } from './consumer-access';
 import { auditDenialAfter, enter } from './access';
 import { checkRange, statementInTx, type StatementDto, type StatementLineDto, type StatementRange } from './statements';
 import { signedLinkExpiry } from './consumer-access';
@@ -47,6 +48,27 @@ export interface StatementPdfRenderer {
 }
 
 export type StatementRenderOutcome = 'rendered' | 'duplicate' | 'not_found';
+
+/**
+ * Who may request or read an export (BR-ACC-01 / BR-ACC-02). Staff pass `invoice:read` and admit every account of the
+ * property; a consumer passes `member:read` and admits only the accounts of their own facts (canViewAccount).
+ */
+export interface ExportGate {
+  readonly permission: Permission;
+  /** `own` for a consumer: the grant covers only their units and memberships (the admit check decides the rest). */
+  readonly scope: 'unrestricted' | 'own';
+  admit(account: VisibleAccount): boolean;
+}
+
+/** The staff gate: the caller's permission on the property, every account of it. */
+export const STAFF_EXPORT_GATE: ExportGate = { permission: 'invoice:read', scope: 'unrestricted', admit: () => true };
+
+/** The consumer gate: the consumer's own facts decide which accounts are theirs (BR-ACC-02). */
+export const consumerExportGate = (facts: ConsumerFacts): ExportGate => ({
+  permission: 'invoice:read',
+  scope: 'own',
+  admit: (account) => canViewAccount(account, facts),
+});
 
 export interface StatementExportStorage {
   readonly objects: ReceivablesObjectStore;
@@ -90,8 +112,17 @@ export class StatementExportService {
     range: StatementRange,
     idem: { readonly key: string; readonly requestHash: string },
     meta: RequestMeta,
+    gate: ExportGate = STAFF_EXPORT_GATE,
   ): R<IdempotentResponse<StatementExportDto>> {
-    const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'billable_account', id: accountId });
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      gate.permission,
+      meta,
+      { type: 'billable_account', id: accountId },
+      gate.scope,
+    );
     if (!e.ok) return e;
     const dates = checkRange(range);
     if (!dates.ok) return dates;
@@ -107,11 +138,11 @@ export class StatementExportService {
         );
       return ok({ status: stored.statusCode, body: stored.response as StatementExportDto, replayed: true });
     }
-    return auditDenialAfter(this.d, actor, 'invoice:read', e.value, propertyId, meta, (deny) =>
+    return auditDenialAfter(this.d, actor, gate.permission, e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const account = await tx.accounts.get(accountId);
-          if (!account) return deny({ type: 'billable_account', id: accountId });
+          if (!account || !gate.admit(account)) return deny({ type: 'billable_account', id: accountId });
           const written = await idempotentWrite(
             tx.idempotency,
             {
@@ -174,13 +205,22 @@ export class StatementExportService {
     accountId: string,
     exportId: string,
     meta: RequestMeta,
+    gate: ExportGate = STAFF_EXPORT_GATE,
   ): R<StatementExportDto> {
-    const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'billable_account', id: accountId });
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      gate.permission,
+      meta,
+      { type: 'billable_account', id: accountId },
+      gate.scope,
+    );
     if (!e.ok) return e;
     const found: Result<StatementExportRow, DomainError> = await auditDenialAfter(
       this.d,
       actor,
-      'invoice:read',
+      gate.permission,
       e.value,
       propertyId,
       meta,
@@ -189,6 +229,8 @@ export class StatementExportService {
           this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
             const row = await tx.statementExports.get(exportId);
             if (!row || row.accountId !== accountId) return deny({ type: 'statement_export', id: exportId });
+            const account = await tx.accounts.get(accountId);
+            if (!account || !gate.admit(account)) return deny({ type: 'billable_account', id: accountId });
             return ok(row);
           }),
         ),

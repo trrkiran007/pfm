@@ -3,6 +3,7 @@ import type {
   AccountParty,
   AccountRepository,
   AccountRow,
+  VisibleAccountFacts,
   BillToOpenItem,
   BillToSeal,
   InvoiceFilter,
@@ -154,6 +155,19 @@ export class PgAccountRepository implements AccountRepository {
       [this.tenantId, this.propertyId, [...ids].sort()],
     );
     return rows.map(toAccount);
+  }
+
+  async visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<AccountRow>> {
+    const after = idOfCursor(request.cursor);
+    const { rows } = await this.client.query<AccountDbRow>(
+      `SELECT ${ACCOUNT_COLUMNS} FROM receivables.billable_account
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL
+          AND (unit_id = ANY($4::uuid[]) OR ($5::uuid IS NOT NULL AND member_id = $5::uuid))
+          AND ($3::uuid IS NULL OR id > $3::uuid)
+        ORDER BY id LIMIT $6`,
+      [this.tenantId, this.propertyId, after, [...facts.unitIds], facts.memberId, request.limit + 1],
+    );
+    return pageOf(rows, request.limit, toAccount);
   }
 
   async page(request: PageRequest): Promise<Page<AccountRow>> {
@@ -309,6 +323,23 @@ export class PgInvoiceRepository implements InvoiceRepository {
     private readonly propertyId: string,
     private readonly actorId: string | null,
   ) {}
+
+  /** I4 slice 7 (BR-ACC-02): the invoices of the consumer's accounts, read in one statement (no N+1). */
+  async visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<InvoiceRow>> {
+    const after = idOfCursor(request.cursor);
+    const { rows } = await this.client.query<InvoiceDbRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND status <> 'draft'
+          AND account_id IN (
+            SELECT id FROM receivables.billable_account
+             WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL
+               AND (unit_id = ANY($4::uuid[]) OR ($5::uuid IS NOT NULL AND member_id = $5::uuid)))
+          AND ($3::uuid IS NULL OR id > $3::uuid)
+        ORDER BY id LIMIT $6`,
+      [this.tenantId, this.propertyId, after, [...facts.unitIds], facts.memberId, request.limit + 1],
+    );
+    return pageOf(rows, request.limit, toInvoice);
+  }
 
   /**
    * BIL-07 / BR-MNY-03 / ADR-0015 (M3): the invoice is written as a draft, its lines follow in one statement (the database

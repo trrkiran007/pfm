@@ -69,6 +69,7 @@ import {
   NumberSeriesService,
   InvoiceRunService,
   InvoiceDocumentLinks,
+  ConsumerDocumentService,
   StatementExportService,
   StatementService,
   DEFAULT_SIGNED_LINK_SECONDS,
@@ -400,6 +401,10 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           secretAccessKey: env.S3_SECRET_ACCESS_KEY,
         })
       : new FakeReceivablesObjectStore(clock));
+  const statementExports = new StatementExportService(receivablesDeps, {
+    objects: receivablesObjects,
+    linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
+  });
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
@@ -414,10 +419,14 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     /** I4 slice 7 (BIL-07, BIL-13, API-07): the signed links of the rendered PDFs, the statements and their exports. */
     documents: new InvoiceDocumentLinks(receivablesDeps, receivablesObjects),
     statements: new StatementService(receivablesDeps),
-    statementExports: new StatementExportService(receivablesDeps, {
-      objects: receivablesObjects,
-      linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
-    }),
+    statementExports,
+    /** BR-ACC-02 / OQ-78: the consumer's reads over /me; residency's facts are read in one batched query per request. */
+    consumer: new ConsumerDocumentService(receivablesDeps, {
+      consumerFacts: async (i) => {
+        const f = await residencyQueries.consumerFactsForUser(i);
+        return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
+      },
+    }, receivablesObjects, statementExports),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };

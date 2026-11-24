@@ -23,3 +23,4 @@ export * from './storage-keys';
 export * from './invoice-documents';
 export * from './statement-exports';
 export * from './document-links';
+export * from './consumer-documents';

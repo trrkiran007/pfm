@@ -1,6 +1,6 @@
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
-import { ReadParamsSchema } from './shared';
+import { ListParamsSchema, ReadParamsSchema } from './shared';
 import { AccountItemParams } from './receivables-invoices';
 
 /**
@@ -76,3 +76,19 @@ export const StatementExportView = z
     urlExpiresAt: z.string().datetime().nullable(),
   })
   .openapi('StatementExport');
+
+/**
+ * BR-ACC-02 / OQ-78: the consumer reads name the property by query (the active one when omitted). Strict: no other key is
+ * accepted, so the staff `number` filter does not exist under /me (ADR-0008).
+ */
+const PropertyQuery = z.object({ propertyId: UuidV7Schema.optional() });
+
+export const ConsumerListQuery = ListParamsSchema.extend(PropertyQuery.shape).strict().openapi('ConsumerListQuery');
+export const ConsumerReadQuery = ReadParamsSchema.extend(PropertyQuery.shape).strict().openapi('ConsumerReadQuery');
+export const ConsumerStatementQuery = StatementQuery.extend(PropertyQuery.shape).strict().openapi('ConsumerStatementQuery');
+export const ConsumerPropertyQuery = PropertyQuery.strict().openapi('ConsumerPropertyQuery');
+
+/** BR-ACC-02: the consumer's paths name ids only (the property is a query), so the staff path params do not apply. */
+export const ConsumerAccountParams = z.object({ accountId: UuidV7Schema });
+export const ConsumerInvoiceParams = z.object({ invoiceId: UuidV7Schema });
+export const ConsumerExportParams = z.object({ accountId: UuidV7Schema, exportId: UuidV7Schema });

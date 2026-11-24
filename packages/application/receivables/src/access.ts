@@ -32,13 +32,16 @@ export async function enter(
   permission: Permission,
   meta: RequestMeta,
   entity: { readonly type: string; readonly id?: string | null },
+  scope: 'unrestricted' | 'own' = 'unrestricted',
 ): R<Entered> {
   const tid = activeTenant(actor);
   if (!tid.ok) return tid;
   const target = { tenantId: tid.value, propertyId, entityType: entity.type, entityId: entity.id ?? null };
   const g = await guard(d.denials, actor, permission, target, meta);
   if (!g.ok) return g;
-  if (!g.value.unrestricted) {
+  // BR-ACC-02: a consumer's grant is 'own' (only their units and memberships); the use case decides which records those are.
+  const admitted = g.value.unrestricted || (scope === 'own' && g.value.qualifiers.has('own'));
+  if (!admitted) {
     return err(domainError('FORBIDDEN', 'You do not have permission for this action', [{ permission }]));
   }
   const property = await d.properties.find(tid.value, propertyId);

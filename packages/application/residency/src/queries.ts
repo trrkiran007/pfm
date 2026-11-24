@@ -109,6 +109,22 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
       });
     },
 
+    async consumerFactsForUser({ tenantId, propertyId, userId, asOf }) {
+      const day = residencyToday(asOf);
+      return uow.run({ tenantId, propertyId: null, userId, tenantWide: true }, async (tx) => {
+        const live = (await tx.members.byUserInTenant(userId))
+          .filter((m) => m.propertyId === propertyId && m.status !== 'archived')
+          .sort((x, y) => Number(y.status === 'active') - Number(x.status === 'active'));
+        const memberId = live[0]?.id ?? null;
+        if (live.length === 0) return { memberId, activeUnitIds: [] };
+        const rows = await tx.occupancies.activeForMembers(
+          live.map((m) => m.id),
+          day,
+        );
+        return { memberId, activeUnitIds: [...new Set(rows.map((r) => r.occupancy.unitId))] };
+      });
+    },
+
     async memberIdForUser({ tenantId, propertyId, userId }) {
       return uow.run({ tenantId, propertyId: null, userId, tenantWide: true }, async (tx) => {
         // m12: an active member first, then the oldest by created_at, id. The port returns members in that order, and
