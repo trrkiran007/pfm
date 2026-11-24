@@ -258,16 +258,51 @@ export class InvoiceRunScheduler {
       readonly state: string;
       readonly version: number;
       readonly createdBy: string | null;
+      readonly periodStart: string | null;
     },
     auto: boolean,
     requestId: string,
   ): Promise<ScheduledRun> {
     const own = run.createdBy === SYSTEM_ACTOR_ID;
-    if (auto && own && (run.state === 'previewed' || run.state === 'awaiting_approval'))
-      return this.postOf(tenantId, propertyId, run.id, run.version, requestId);
+    if (auto && own && (run.state === 'previewed' || run.state === 'awaiting_approval')) {
+      const posted = await this.postOf(tenantId, propertyId, run.id, run.version, requestId);
+      // M2 (OQ-66): the planning changed since the scheduler's own preview: the scheduler discards its own stale run and
+      // plans the period again (one attempt, with its own key), so the slot does not stop at a refusal of its own making.
+      if (posted.outcome === 'refused' && posted.code === 'PREVIEW_STALE')
+        return this.replanStale(tenantId, propertyId, run.id, run.version, run.periodStart, requestId);
+      return posted;
+    }
     if (run.state === 'awaiting_approval')
       return { propertyId, outcome: 'awaiting_approval', runId: run.id, code: null };
     return { propertyId, outcome: 'existing', runId: run.id, code: null };
+  }
+
+  /** M2: discards the scheduler's own stale run, previews its period again with an attempt key and posts that run. */
+  private async replanStale(
+    tenantId: string,
+    propertyId: string,
+    staleRunId: string,
+    staleVersion: number,
+    periodStart: string | null,
+    requestId: string,
+  ): Promise<ScheduledRun> {
+    if (periodStart === null) return refused(propertyId, 'PREVIEW_STALE');
+    const actor = systemActorOf(tenantId, propertyId);
+    const discarded = await this.runs.discard(actor, propertyId, staleRunId, staleVersion, metaOf(requestId));
+    if (!discarded.ok) return refused(propertyId, discarded.error.code);
+    const again = await this.runs.preview(
+      actor,
+      propertyId,
+      { kind: 'recurring', period: periodStart as LocalDate },
+      {
+        key: `system-preview:${propertyId}:${periodStart}:attempt-2`,
+        requestHash: `system-preview:${periodStart}:attempt-2`,
+      },
+      metaOf(requestId),
+      { awaitingApproval: false },
+    );
+    if (!again.ok) return refused(propertyId, again.error.code);
+    return this.postOf(tenantId, propertyId, again.value.body.id, again.value.body.version, requestId);
   }
 
   private async postOf(
