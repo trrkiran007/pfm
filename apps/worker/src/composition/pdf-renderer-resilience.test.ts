@@ -11,6 +11,7 @@ import { stopDocumentWorkers } from '../shutdown';
 const HTML = renderInvoiceHtml({
   invoiceId: '0193a1c2-7b4e-7c1d-9f00-0000000000c2',
   number: 'INV/2627/000002',
+  cancelled: false,
   cancelledOn: null,
   issueDate: '2026-04-01',
   dueDate: '2026-04-16',

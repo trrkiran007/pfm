@@ -22,6 +22,7 @@ export function invoiceDocumentView(s: InvoiceDocumentSnapshot): InvoiceDocument
   return {
     invoiceId: s.invoiceId,
     number: s.number,
+    cancelled: s.cancelled,
     cancelledOn: s.cancelledOn,
     issueDate: s.issueDate,
     dueDate: s.dueDate,

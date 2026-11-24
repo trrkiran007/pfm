@@ -21,7 +21,9 @@ export interface InvoiceDocumentLine {
 export interface InvoiceDocumentView {
   readonly invoiceId: string;
   readonly number: string;
-  /** O1 (OQ-93): the cancellation date in the property timezone, or null; a cancelled invoice carries the watermark. */
+  /** C1 (fix 3): true when the invoice is cancelled (cancelled_at set); the CANCELLED mark follows it. */
+  readonly cancelled?: boolean;
+  /** O1 (OQ-93): the cancellation date in the property timezone, or null; shown when stored. */
   readonly cancelledOn: string | null;
   readonly issueDate: string;
   readonly dueDate: string;
@@ -80,6 +82,8 @@ const STYLE = `
 /** The HTML document of one invoice snapshot. The bill-to block never shows an email, a mobile or a bank identifier. */
 export function renderInvoiceHtml(v: InvoiceDocumentView): string {
   const e = escapeHtml;
+  // C1 (fix 3): the mark follows cancelled_at (the flag); a stored cancellation date alone also marks the invoice.
+  const isCancelled = v.cancelled === true || v.cancelledOn !== null;
   const charges = v.lines.filter((l) => l.kind === 'charge');
   const cgst = charges.reduce((sum, l) => sum + l.cgstMinor, 0n);
   const sgst = charges.reduce((sum, l) => sum + l.sgstMinor, 0n);
@@ -107,10 +111,10 @@ export function renderInvoiceHtml(v: InvoiceDocumentView): string {
 <header>
   <h1>Tax invoice</h1>
   <p>Invoice ${e(v.number)}</p>${
-    v.cancelledOn === null
-      ? ''
-      : `<div style="position:fixed;top:38%;left:8%;font-size:96px;font-weight:700;color:rgba(190,0,0,0.22);transform:rotate(-30deg)">CANCELLED</div><p>Cancelled on ${e(v.cancelledOn)}</p>`
-  }
+    isCancelled
+      ? `<div style="position:fixed;top:38%;left:8%;font-size:96px;font-weight:700;color:rgba(190,0,0,0.22);transform:rotate(-30deg)">CANCELLED</div>`
+      : ''
+  }${v.cancelledOn === null ? '' : `<p>Cancelled on ${e(v.cancelledOn)}</p>`}
   <p>Issue date ${e(v.issueDate)} &middot; Due date ${e(v.dueDate)}</p>
   <p>Issued by ${e(v.entityLegalName)}${v.entityTaxRegistration ? ` &middot; GST ${e(v.entityTaxRegistration)}` : ''}</p>
 </header>

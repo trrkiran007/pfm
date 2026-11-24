@@ -40,7 +40,9 @@ export interface InvoiceDocumentSnapshot {
   readonly roundOffMinor: bigint;
   readonly totalMinor: bigint;
   readonly previousBalanceMinor: bigint;
-  /** O1 (OQ-93): the property-local date the invoice was cancelled, or null while it is not cancelled. */
+  /** C1 (fix 3): true once the invoice is cancelled (cancelled_at set); the CANCELLED mark follows it. */
+  readonly cancelled: boolean;
+  /** O1 (OQ-93): the property-local date the invoice was cancelled, or null while it is not cancelled or the date is unknown. */
   readonly cancelledOn: string | null;
   /** OQ-77: the signed-in deep link by UUID, as a path. */
   readonly deepLink: string;
@@ -92,6 +94,7 @@ function snapshotOf(
     roundOffMinor: row.roundOffMinor,
     totalMinor: row.totalMinor,
     previousBalanceMinor: row.previousBalanceMinor,
+    cancelled: row.cancelledAt !== null,
     cancelledOn: row.cancelledOn ?? null,
     deepLink: `/invoices/${row.id}`,
   };

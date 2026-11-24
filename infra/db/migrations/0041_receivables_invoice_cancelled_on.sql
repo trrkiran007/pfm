@@ -64,5 +64,6 @@ UPDATE receivables.invoice i SET cancelled_on = l.business_date
  WHERE i.status = 'cancelled' AND i.cancelled_on IS NULL
    AND l.ref_id = i.id AND l.entry_type = 'invoice_cancelled';
 
-ALTER TABLE receivables.invoice ADD CONSTRAINT invoice_cancelled_on_fields
-  CHECK ((cancelled_at IS NULL) = (cancelled_on IS NULL));
+-- No CHECK ties cancelled_on to cancelled_at (C1, fix 3): cancelled_on stays nullable. The cancellation use case always sets
+-- it from the property-local date of the cancellation; a row cancelled outside that path keeps the CANCELLED mark (from
+-- cancelled_at) with no date shown.
