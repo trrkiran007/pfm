@@ -288,6 +288,28 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       accounts: new PgAccountRepository(client, this.d.ids, tenantId, propertyId, actor),
       invoices: new PgInvoiceRepository(client, tenantId, propertyId, actor),
       statementExports: new PgStatementExportRepository(client, tenantId, propertyId, actor),
+      renderClaims: {
+        take: async ({ consumer, subjectId, ownerId, leaseUntil, now }) => {
+          // The claim is taken when it is free or its lease has lapsed by the injected clock (never the database clock).
+          const { rows } = await client.query(
+            `INSERT INTO receivables.render_claim (id, tenant_id, property_id, consumer, subject_id, owner_id, lease_expires_at)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (tenant_id, property_id, consumer, subject_id)
+             DO UPDATE SET owner_id = EXCLUDED.owner_id, lease_expires_at = EXCLUDED.lease_expires_at
+               WHERE receivables.render_claim.lease_expires_at <= $8
+             RETURNING id`,
+            [this.d.ids.next(), tenantId, propertyId, consumer, subjectId, ownerId, leaseUntil, now],
+          );
+          return rows.length === 1;
+        },
+        release: async ({ consumer, subjectId, ownerId }) => {
+          await client.query(
+            `DELETE FROM receivables.render_claim
+              WHERE tenant_id = $1 AND property_id = $2 AND consumer = $3 AND subject_id = $4 AND owner_id = $5`,
+            [tenantId, propertyId, consumer, subjectId, ownerId],
+          );
+        },
+      },
       ledger: new PgLedgerRepository(client, this.d.ids, tenantId, propertyId, actor),
       numbering: new PgNumbering(client, tenantId, propertyId),
       billTo: new SubjectBillToSeal(client, this.d.kek, tenantId),

@@ -1,6 +1,7 @@
 import { STATEMENT_RENDERER_CONSUMER, type StatementExportService } from '@propsquare/application-receivables';
 import { STATEMENT_REQUESTED_V1, StatementRequestedPayloadSchema, type EventEnvelope } from '@propsquare/contracts';
 import type { EventHandler } from '../dispatcher';
+import { untilNotInProgress } from './render-wait';
 import { DEFAULT_EVENT_ATTEMPTS } from '../bookings/notification-attempts';
 
 export { STATEMENT_RENDERER_CONSUMER };
@@ -27,12 +28,17 @@ export class StatementRenderHandler implements EventHandler {
     if (!parsed.success) throw new Error(`malformed ${STATEMENT_REQUESTED_V1} payload for event ${event.id}`);
     if (event.propertyId === null) throw new Error('a statement event must name its property');
     const started = performance.now();
-    const outcome = await this.deps.service.renderRequested({
-      tenantId: event.tenantId,
-      propertyId: event.propertyId,
-      exportId: parsed.data.statementExportId,
-      eventId: event.id,
-    });
+    const outcome = await untilNotInProgress(
+      parsed.data.statementExportId,
+      () =>
+        this.deps.service.renderRequested({
+          tenantId: event.tenantId,
+          propertyId: event.propertyId as string,
+          exportId: parsed.data.statementExportId,
+          eventId: event.id,
+        }),
+      'in_progress',
+    );
     this.deps.log({
       msg: 'statement pdf',
       tenantId: event.tenantId,

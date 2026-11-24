@@ -209,6 +209,8 @@ export interface ReceivablesTx {
   readonly findings: ReconciliationFindingRepository;
   /** I4 slice 7 (BIL-13): the statement exports of an account (never deleted; rendered once). */
   readonly statementExports: StatementExportRepository;
+  /** I4 slice 7 fix 2 (F5 rework): the render leases of the document consumers (migration 0040). */
+  readonly renderClaims: RenderClaimRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
   readonly inbox: {
     seen(consumer: string, eventId: string): Promise<boolean>;
@@ -222,6 +224,22 @@ export interface ReceivablesTx {
   };
   /** I4 slice 5: runs `fn` inside a savepoint; a failure rolls back to it and rethrows (a single item's refusal, BIL-05). */
   savepoint<T>(fn: () => Promise<T>): Promise<T>;
+}
+
+/**
+ * I4 slice 7 fix 2 (F5 rework, CLAUDE.md 9): the lease that lets one delivery render a document while no transaction is open.
+ * `take` is true when this owner now holds the claim (none, or the holder's lease has lapsed by `now`); it is false while a live
+ * lease is held by another owner. `release` gives back only the claim this owner holds.
+ */
+export interface RenderClaimRepository {
+  take(input: {
+    readonly consumer: string;
+    readonly subjectId: string;
+    readonly ownerId: string;
+    readonly leaseUntil: Date;
+    readonly now: Date;
+  }): Promise<boolean>;
+  release(input: { readonly consumer: string; readonly subjectId: string; readonly ownerId: string }): Promise<void>;
 }
 
 /** I4 slice 7 (BIL-13): one statement export as stored (migration 0036). */

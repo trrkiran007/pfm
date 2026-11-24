@@ -1,5 +1,6 @@
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { invoicePdfKey } from './storage-keys';
+import { releaseRenderClaim, takeRenderClaim } from './render-claim';
 import type { InvoiceLineRow, InvoiceRow, ReceivablesObjectStore, ReceivablesUnitOfWork } from './ports';
 
 /** The inbox name of the invoice PDF consumer (ADR-0006): one name for this consumer, its own retry budget in the worker. */
@@ -43,7 +44,7 @@ export interface InvoicePdfRenderer {
   renderInvoice(snapshot: InvoiceDocumentSnapshot): Promise<Uint8Array>;
 }
 
-export type InvoicePdfOutcome = 'rendered' | 'duplicate' | 'not_found';
+export type InvoicePdfOutcome = 'rendered' | 'duplicate' | 'not_found' | 'in_progress';
 
 export interface InvoiceDocumentDeps {
   readonly uow: ReceivablesUnitOfWork;
@@ -96,9 +97,10 @@ export class InvoiceDocumentService {
   constructor(private readonly d: InvoiceDocumentDeps) {}
 
   /**
-   * One transaction holds the subject lock, the inbox check, the render, the object put, the key and the inbox record (F5).
-   * Simultaneous deliveries of one event wait for the lock and then find the record, so the PDF is rendered once. A render
-   * that throws rolls the transaction back: no inbox row is left, and the redelivery renders.
+   * F5 rework (CLAUDE.md 9): the claim, the render and the put run in three steps, and only the two short steps hold a
+   * transaction. Simultaneous deliveries of one event: one takes the claim, the others report 'in_progress' (the worker waits)
+   * and then find the inbox record, so the PDF is rendered once. A failed render releases the claim and rethrows: no inbox
+   * row, no key, and the redelivery renders.
    */
   async renderPosted(input: {
     readonly tenantId: string;
@@ -107,22 +109,53 @@ export class InvoiceDocumentService {
     readonly eventId: string;
   }): Promise<InvoicePdfOutcome> {
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
-    return this.d.uow.run(scope, async (tx): Promise<InvoicePdfOutcome> => {
-      await tx.inbox.lock(`${INVOICE_PDF_CONSUMER}:${input.invoiceId}`);
-      if (await tx.inbox.seen(INVOICE_PDF_CONSUMER, input.eventId)) return 'duplicate';
-      const row = await tx.invoices.get(input.invoiceId);
-      if (!row) return 'not_found';
-      const lines = (await tx.invoices.linesOf([row.id])).get(row.id) ?? [];
-      const billToName =
-        row.billToMemberId && row.billToSealed
-          ? await tx.billTo.open(row.billToMemberId, row.billToSealed, row.id)
-          : null;
-      const pdf = await this.d.renderer.renderInvoice(snapshotOf(row, lines, billToName));
-      const key = invoicePdfKey(input.tenantId, input.propertyId, input.invoiceId);
+    const ownerId = this.d.ids.next();
+    const step = await takeRenderClaim(
+      this.d.uow,
+      scope,
+      {
+        consumer: INVOICE_PDF_CONSUMER,
+        subjectId: input.invoiceId,
+        eventId: input.eventId,
+        ownerId,
+        now: () => this.d.clock.now(),
+      },
+      async (tx) => ((await tx.invoices.get(input.invoiceId)) ? null : 'not_found'),
+    );
+    if ('done' in step) return step.done;
+    if ('busy' in step) return 'in_progress';
+    const key = invoicePdfKey(input.tenantId, input.propertyId, input.invoiceId);
+    try {
+      const snapshot = await this.d.uow.snapshot(scope, async (tx) => {
+        const row = await tx.invoices.get(input.invoiceId);
+        if (!row) return null;
+        const lines = (await tx.invoices.linesOf([row.id])).get(row.id) ?? [];
+        const billToName =
+          row.billToMemberId && row.billToSealed
+            ? await tx.billTo.open(row.billToMemberId, row.billToSealed, row.id)
+            : null;
+        return snapshotOf(row, lines, billToName);
+      });
+      if (snapshot === null) {
+        await releaseRenderClaim(this.d.uow, scope, INVOICE_PDF_CONSUMER, input.invoiceId, ownerId);
+        return 'not_found';
+      }
+      // No transaction is open while the PDF is rendered and stored (F5 rework, M4 lesson).
+      const pdf = await this.d.renderer.renderInvoice(snapshot);
       await this.d.objects.putObject(key, pdf, 'application/pdf');
-      await tx.invoices.setPdfKey(input.invoiceId, key);
-      await tx.inbox.record(INVOICE_PDF_CONSUMER, input.eventId, input.tenantId);
-      return 'rendered';
-    });
+      return await this.d.uow.run(scope, async (tx): Promise<InvoicePdfOutcome> => {
+        await tx.inbox.lock(`${INVOICE_PDF_CONSUMER}:${input.invoiceId}`);
+        await tx.renderClaims.release({ consumer: INVOICE_PDF_CONSUMER, subjectId: input.invoiceId, ownerId });
+        if (await tx.inbox.seen(INVOICE_PDF_CONSUMER, input.eventId)) return 'duplicate';
+        await tx.invoices.setPdfKey(input.invoiceId, key);
+        await tx.inbox.record(INVOICE_PDF_CONSUMER, input.eventId, input.tenantId);
+        return 'rendered';
+      });
+    } catch (e) {
+      await releaseRenderClaim(this.d.uow, scope, INVOICE_PDF_CONSUMER, input.invoiceId, ownerId).catch(
+        () => undefined,
+      );
+      throw e;
+    }
   }
 }

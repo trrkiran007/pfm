@@ -21,6 +21,7 @@ export * from './consumer-access';
 export * from './statements';
 export * from './storage-keys';
 export * from './invoice-documents';
+export * from './render-claim';
 export * from './statement-exports';
 export * from './document-links';
 export * from './consumer-documents';

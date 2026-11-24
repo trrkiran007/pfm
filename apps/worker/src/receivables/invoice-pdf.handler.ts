@@ -1,6 +1,7 @@
 import { INVOICE_PDF_CONSUMER, type InvoiceDocumentService } from '@propsquare/application-receivables';
 import { INVOICE_POSTED_V1, InvoicePostedPayloadSchema, type EventEnvelope } from '@propsquare/contracts';
 import type { EventHandler } from '../dispatcher';
+import { untilNotInProgress } from './render-wait';
 import { DEFAULT_EVENT_ATTEMPTS } from '../bookings/notification-attempts';
 
 export { INVOICE_PDF_CONSUMER };
@@ -27,12 +28,17 @@ export class InvoicePdfHandler implements EventHandler {
     if (!parsed.success) throw new Error(`malformed ${INVOICE_POSTED_V1} payload for event ${event.id}`);
     if (event.propertyId === null) throw new Error('an invoice event must name its property');
     const started = performance.now();
-    const outcome = await this.deps.service.renderPosted({
-      tenantId: event.tenantId,
-      propertyId: event.propertyId,
-      invoiceId: parsed.data.invoiceId,
-      eventId: event.id,
-    });
+    const outcome = await untilNotInProgress(
+      parsed.data.invoiceId,
+      () =>
+        this.deps.service.renderPosted({
+          tenantId: event.tenantId,
+          propertyId: event.propertyId as string,
+          invoiceId: parsed.data.invoiceId,
+          eventId: event.id,
+        }),
+      'in_progress',
+    );
     this.deps.log({
       msg: 'invoice pdf',
       tenantId: event.tenantId,

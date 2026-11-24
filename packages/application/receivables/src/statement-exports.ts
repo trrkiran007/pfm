@@ -13,6 +13,7 @@ import { auditDenialAfter, enter } from './access';
 import { DEFAULT_SIGNED_LINK_SECONDS, signedLinkSecondsOf } from '@propsquare/domain-receivables';
 import { checkRange, statementInTx, type StatementDto, type StatementLineDto, type StatementRange } from './statements';
 import { statementPdfKey } from './storage-keys';
+import { releaseRenderClaim, takeRenderClaim } from './render-claim';
 import type { R, ReceivablesDeps, ReceivablesObjectStore, StatementExportRow } from './ports';
 import { STATEMENT_REQUESTED } from './events';
 
@@ -46,7 +47,7 @@ export interface StatementPdfRenderer {
   renderStatement(snapshot: StatementDocumentSnapshot): Promise<Uint8Array>;
 }
 
-export type StatementRenderOutcome = 'rendered' | 'duplicate' | 'not_found';
+export type StatementRenderOutcome = 'rendered' | 'duplicate' | 'not_found' | 'in_progress';
 
 /**
  * Who may request or read an export (BR-ACC-01 / BR-ACC-02). Staff pass `invoice:read` and admit every account of the
@@ -255,30 +256,62 @@ export class StatementExportService {
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
     const renderer = this.storage.renderer;
     if (!renderer) throw new Error('no statement renderer is bound in this composition (BIL-13)');
-    // F5 / m3: one transaction holds the subject lock, the inbox check, the render, the put, the rendered mark and the
-    // inbox record. Simultaneous deliveries wait for the lock and find the record; a failed render leaves no record.
-    return this.d.uow.run(scope, async (tx): Promise<StatementRenderOutcome> => {
-      await tx.inbox.lock(`${STATEMENT_RENDERER_CONSUMER}:${input.exportId}`);
-      if (await tx.inbox.seen(STATEMENT_RENDERER_CONSUMER, input.eventId)) return 'duplicate';
-      const row = await tx.statementExports.get(input.exportId);
-      if (!row) return 'not_found';
-      if (row.state === 'rendered') return 'duplicate';
-      const built = await statementInTx(tx, row.accountId, { from: row.periodFrom, to: row.periodTo });
-      if (!built.ok) throw new Error(`the statement of export ${row.id} could not be built: ${built.error.code}`);
-      const snapshot: StatementDocumentSnapshot = {
-        exportId: row.id,
-        from: built.value.from,
-        to: built.value.to,
-        opening: built.value.opening,
-        lines: built.value.lines,
-        closing: built.value.closing,
-      };
+    // F5 rework (CLAUDE.md 9): claim, render and store with no transaction open, then record in a short transaction.
+    const ownerId = this.d.ids.next();
+    const claim = await takeRenderClaim(
+      this.d.uow,
+      scope,
+      {
+        consumer: STATEMENT_RENDERER_CONSUMER,
+        subjectId: input.exportId,
+        eventId: input.eventId,
+        ownerId,
+        now: () => this.d.clock.now(),
+      },
+      async (tx) => {
+        const row = await tx.statementExports.get(input.exportId);
+        if (!row) return 'not_found';
+        return row.state === 'rendered' ? 'duplicate' : null;
+      },
+    );
+    if ('done' in claim) return claim.done;
+    if ('busy' in claim) return 'in_progress';
+    try {
+      const snapshot = await this.d.uow.snapshot(scope, async (tx): Promise<StatementDocumentSnapshot | null> => {
+        const row = await tx.statementExports.get(input.exportId);
+        if (!row) return null;
+        const built = await statementInTx(tx, row.accountId, { from: row.periodFrom, to: row.periodTo });
+        if (!built.ok) throw new Error(`the statement of export ${row.id} could not be built: ${built.error.code}`);
+        return {
+          exportId: row.id,
+          from: built.value.from,
+          to: built.value.to,
+          opening: built.value.opening,
+          lines: built.value.lines,
+          closing: built.value.closing,
+        };
+      });
+      if (snapshot === null) {
+        await releaseRenderClaim(this.d.uow, scope, STATEMENT_RENDERER_CONSUMER, input.exportId, ownerId);
+        return 'not_found';
+      }
+      // No transaction is open while the statement is rendered and stored (F5 rework, M4 lesson).
       const pdf = await renderer.renderStatement(snapshot);
       const key = statementPdfKey(input.tenantId, input.propertyId, input.exportId);
       await this.storage.objects.putObject(key, pdf, 'application/pdf');
-      await tx.statementExports.markRendered(input.exportId, key, this.d.clock.now());
-      await tx.inbox.record(STATEMENT_RENDERER_CONSUMER, input.eventId, input.tenantId);
-      return 'rendered';
-    });
+      return await this.d.uow.run(scope, async (tx): Promise<StatementRenderOutcome> => {
+        await tx.inbox.lock(`${STATEMENT_RENDERER_CONSUMER}:${input.exportId}`);
+        await tx.renderClaims.release({ consumer: STATEMENT_RENDERER_CONSUMER, subjectId: input.exportId, ownerId });
+        if (await tx.inbox.seen(STATEMENT_RENDERER_CONSUMER, input.eventId)) return 'duplicate';
+        await tx.statementExports.markRendered(input.exportId, key, this.d.clock.now());
+        await tx.inbox.record(STATEMENT_RENDERER_CONSUMER, input.eventId, input.tenantId);
+        return 'rendered';
+      });
+    } catch (e) {
+      await releaseRenderClaim(this.d.uow, scope, STATEMENT_RENDERER_CONSUMER, input.exportId, ownerId).catch(
+        () => undefined,
+      );
+      throw e;
+    }
   }
 }
