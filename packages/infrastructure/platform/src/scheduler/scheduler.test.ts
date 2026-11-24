@@ -205,3 +205,63 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
     expect(tx.opened).toEqual(['t-b']);
   });
 });
+
+describe('M4 (CLAUDE.md section 9): a tenant-id job is handed the tenant id and opens no transaction of its own', () => {
+  const directory: TenantDirectory = { activeTenantIds: async () => ['t-a', 't-b'] };
+
+  it('M4: Given a tenant-id job with a tenant id, When processed, Then it runs with that tenant and no tenant transaction is opened', async () => {
+    const seen: string[] = [];
+    let opened = 0;
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant-id',
+      name: 'receivables.m4-probe',
+      everyMs: 900_000,
+      run: async (ctx) => {
+        seen.push(ctx.tenantId);
+      },
+    };
+    await processScheduledJob(
+      { name: def.name, slot: T0.toISOString(), tenantId: 't-m4' },
+      {
+        definitions: [def],
+        clock: new FixedClock(T0),
+        queue: memoryQueue().queue,
+        directory,
+        withTenant: async (tenantId, fn) => {
+          opened += 1;
+          return fn({ tenantId } as unknown as Tx);
+        },
+      },
+    );
+    expect(seen).toEqual(['t-m4']);
+    expect(opened).toBe(0);
+  });
+
+  it('M4: Given a tenant-id parent payload without a tenant, When processed, Then it fans out per tenant and runs no tenant work', async () => {
+    const { queue, jobs } = memoryQueue();
+    let ran = 0;
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant-id',
+      name: 'receivables.m4-fan',
+      everyMs: 900_000,
+      run: async () => {
+        ran += 1;
+      },
+    };
+    await processScheduledJob(
+      { name: def.name, slot: T0.toISOString() },
+      {
+        definitions: [def],
+        clock: new FixedClock(T0),
+        queue,
+        directory,
+        withTenant: async () => {
+          throw new Error('no transaction is opened by a tenant-id job');
+        },
+      },
+    );
+    expect(ran).toBe(0);
+    expect([...jobs.values()].map((j) => j.payload.tenantId)).toEqual(['t-a', 't-b']);
+  });
+});
+

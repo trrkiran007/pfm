@@ -10,6 +10,8 @@ const PASSWORDS = { ps_app: 'ps_app_local', ps_migrator: 'ps_migrator_local', ps
 
 export interface WorkerDb {
   readonly appPool: Pool;
+  /** The connection string of ps_app (the runtime role), so a test can open a pool of its own size. */
+  readonly appUrl: string;
   /** ps_system (BYPASSRLS, ADR-0004): only the grants the migrations give it. */
   readonly systemPool: Pool;
   /** Superuser: bypasses RLS, used to seed rows and to read back what the worker stored. */
@@ -34,6 +36,7 @@ export async function startWorkerDb(): Promise<WorkerDb> {
     return p;
   };
   return {
+    appUrl: url('ps_app'),
     appPool: open(url('ps_app')),
     systemPool: open(url('ps_system')),
     superPool: open(container.getConnectionUri()),
