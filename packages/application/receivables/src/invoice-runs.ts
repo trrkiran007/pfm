@@ -19,6 +19,7 @@ import {
   DEFAULT_BILLING_SETTINGS,
   dueDateFor,
   invoiceRunMachine,
+  runItemMachine,
   previewAccount,
   ReceivablesErrorCodes,
   resolvePlans,
@@ -48,7 +49,7 @@ import { toMinor, type InvoiceRunDto, type InvoiceRunItemDto } from './dto';
 import { enterPostingGate, postInvoices, type PostingContext, type PostingDraft } from './posting';
 import type { ValidInvoiceLine } from './invoice-input';
 import { billToOf, type BillTarget } from './posting-plan';
-import { INVOICE_RUN_COMPLETED, INVOICE_RUN_POST_REQUESTED } from './events';
+import { INVOICE_RUN_FAILED, INVOICE_RUN_POSTED, INVOICE_RUN_POST_REQUESTED } from './events';
 import type {
   AccountParty,
   BillingParties,
@@ -1191,15 +1192,27 @@ export class InvoiceRunPoster {
               code: null,
               total: r.total,
             }
-          : {
-              id: r.item.id,
-              state: 'skipped',
-              accountId: r.accountId,
-              invoiceId: null,
-              code: r.skipCode ?? 'ALREADY_INVOICED',
-              total: zero,
-            },
+          : r.exceptionCode
+            ? {
+                id: r.item.id,
+                state: 'exception',
+                accountId: r.accountId,
+                invoiceId: null,
+                code: r.exceptionCode,
+                total: zero,
+              }
+            : {
+                id: r.item.id,
+                state: 'skipped',
+                accountId: r.accountId,
+                invoiceId: null,
+                code: r.skipCode ?? 'ALREADY_INVOICED',
+                total: zero,
+              },
       );
+    // m7: every decision is a move of the item machine from ready (the database fixes it as well, 0034).
+    for (const d of decisions)
+      if (!runItemMachine.canTransition('ready', d.state)) abort(domainError('INVALID_STATE', 'An item cannot move so'));
     await tx.runItems.decide(
       decisions.map((d) => ({
         id: d.id,
@@ -1240,6 +1253,8 @@ export class InvoiceRunPoster {
     await this.d.uow.run(scope, async (tx) => {
       const run = await tx.runs.get(job.runId, { forUpdate: true });
       if (!run || run.state !== 'posting') return;
+      // The dates are fixed when the post starts (OQ-66); a posting run always has them.
+      if (run.issueDate === null || run.dueDate === null) throw new Error('a posting run has its issue and due dates');
       const counts = await tx.runItems.countsOf(job.runId);
       const next: InvoiceRunRow = {
         ...run,
@@ -1254,18 +1269,23 @@ export class InvoiceRunPoster {
       };
       if (!(await tx.runs.update(next, run.version))) throw new UseCaseAbort(versionConflict());
       await tx.inbox.record(RUN_POSTER_CONSUMER, job.eventId, scope.tenantId);
+      // D3 / m14: the posted event names the run's kind, period, issue and due dates, counts and total (ids and paise only).
       await tx.outbox.append({
-        type: INVOICE_RUN_COMPLETED,
+        type: INVOICE_RUN_POSTED,
         tenantId: scope.tenantId,
         propertyId: scope.propertyId,
         aggregateId: run.id,
         payload: {
           runId: run.id,
+          kind: run.kind,
+          periodStart: run.periodStart,
+          periodEnd: run.periodEnd,
+          issueDate: run.issueDate,
+          dueDate: run.dueDate,
           postedCount: String(counts.posted),
           skippedCount: String(counts.skipped),
           exceptionCount: String(counts.exception),
           totalMinor: next.postedTotalMinor.toString(),
-          issueDate: run.issueDate ?? '',
         },
       });
       await tx.audit.record({
@@ -1286,7 +1306,7 @@ export class InvoiceRunPoster {
     });
   }
 
-  /** A run that cannot post is failed with its code; its unposted items stay ready for a resume (BIL-05). */
+  /** A run that cannot post is failed with its code; its unposted items stay ready for a resume (BIL-05, D3). */
   private async fail(
     scope: { readonly tenantId: string; readonly propertyId: string },
     runId: string,
@@ -1295,10 +1315,22 @@ export class InvoiceRunPoster {
     await this.d.uow.run(scope, async (tx) => {
       const run = await tx.runs.get(runId, { forUpdate: true });
       if (!run || run.state !== 'posting') return;
-      await tx.runs.update(
-        { ...run, state: 'failed', failureCode: code, version: run.version + 1, updatedAt: this.d.clock.now() },
-        run.version,
-      );
+      const next: InvoiceRunRow = {
+        ...run,
+        state: 'failed',
+        failureCode: code,
+        version: run.version + 1,
+        updatedAt: this.d.clock.now(),
+      };
+      // A version that moved means another writer decided the run: the failure is not recorded twice.
+      if (!(await tx.runs.update(next, run.version))) return;
+      await tx.outbox.append({
+        type: INVOICE_RUN_FAILED,
+        tenantId: scope.tenantId,
+        propertyId: scope.propertyId,
+        aggregateId: run.id,
+        payload: { runId: run.id, kind: run.kind, failureCode: code },
+      });
     });
   }
 }
@@ -1307,7 +1339,7 @@ export class InvoiceRunPoster {
 
 interface Decision {
   readonly id: string;
-  readonly state: 'posted' | 'skipped';
+  readonly state: 'posted' | 'skipped' | 'exception';
   readonly accountId: string | null;
   readonly invoiceId: string | null;
   readonly code: string | null;
@@ -1364,23 +1396,41 @@ function draftOf(
 }
 
 /**
- * The batch through the posting engine (BR-BIL-01). The batch posts as one call inside a savepoint; a recurring duplicate
- * that the unique index or the exclusion refuses (ALREADY_INVOICED) rolls that savepoint back, and the batch then posts item
- * by item, so only that item is skipped. No other refusal is skipped: it fails the batch.
+ * A3: the refusals of the posting engine that belong to one item (its data, its account or its unit), not to the run. Such a
+ * refusal marks the item an exception with its code and the run goes on; any other refusal fails the run (BIL-05).
+ */
+const ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set<string>([
+  ReceivablesErrorCodes.AMOUNT_OUT_OF_RANGE,
+  ReceivablesErrorCodes.TAX_REGISTRATION_REQUIRED,
+  ReceivablesErrorCodes.UNIT_BLOCKED,
+  ReceivablesErrorCodes.UNIT_NOT_BILLABLE,
+  'LEDGER_CODE_MISSING',
+  'CHARGE_HEAD_MISSING',
+  'UNIT_NOT_FOUND',
+]);
+const isItemRefusal = (e: unknown): e is UseCaseAbort => e instanceof UseCaseAbort && ITEM_REFUSAL_CODES.has(e.error.code);
+
+interface PostedDraft {
+  readonly item: InvoiceRunItemRow;
+  readonly accountId: string;
+  readonly invoiceId: string | null;
+  readonly total: bigint;
+  /** ALREADY_INVOICED: the item is skipped (BR-BIL-01). */
+  readonly skipCode?: string;
+  /** A3: the item's own refusal, recorded as its exception code. */
+  readonly exceptionCode?: string;
+}
+
+/**
+ * The batch through the posting engine (BR-BIL-01, A3). The batch posts as one call inside a savepoint. When the batch is
+ * refused for one item (a recurring duplicate, A3's item refusals), it is posted item by item: a duplicate is skipped, an
+ * item refusal is that item's exception, and the other items post. Any other refusal (contention included) fails the batch.
  */
 async function postDrafts(
   tx: ReceivablesTx,
   ctx: PostingContext,
   drafts: readonly { readonly item: InvoiceRunItemRow; readonly draft: PostingDraft; readonly accountId: string }[],
-): Promise<
-  {
-    readonly item: InvoiceRunItemRow;
-    readonly accountId: string;
-    readonly invoiceId: string | null;
-    readonly total: bigint;
-    readonly skipCode?: string;
-  }[]
-> {
+): Promise<PostedDraft[]> {
   if (drafts.length === 0) return [];
   try {
     const posted = await tx.savepoint(() =>
@@ -1397,15 +1447,9 @@ async function postDrafts(
       total: posted[i]?.invoice.totalMinor ?? zero,
     }));
   } catch (e) {
-    if (!isAlreadyInvoiced(e)) throw e;
+    if (!isAlreadyInvoiced(e) && !isItemRefusal(e)) throw e;
   }
-  const out: {
-    readonly item: InvoiceRunItemRow;
-    readonly accountId: string;
-    readonly invoiceId: string | null;
-    readonly total: bigint;
-    readonly skipCode?: string;
-  }[] = [];
+  const out: PostedDraft[] = [];
   for (const d of drafts) {
     try {
       const [one] = await tx.savepoint(() => postInvoices(tx, ctx, [d.draft]));
@@ -1416,8 +1460,19 @@ async function postDrafts(
         total: one?.invoice.totalMinor ?? zero,
       });
     } catch (e) {
-      if (!isAlreadyInvoiced(e)) throw e;
-      out.push({ item: d.item, accountId: d.accountId, invoiceId: null, total: zero, skipCode: 'ALREADY_INVOICED' });
+      if (isAlreadyInvoiced(e)) {
+        out.push({ item: d.item, accountId: d.accountId, invoiceId: null, total: zero, skipCode: 'ALREADY_INVOICED' });
+      } else if (isItemRefusal(e)) {
+        out.push({
+          item: d.item,
+          accountId: d.accountId,
+          invoiceId: null,
+          total: zero,
+          exceptionCode: e.error.code,
+        });
+      } else {
+        throw e;
+      }
     }
   }
   return out;

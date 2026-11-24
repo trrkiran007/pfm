@@ -35,7 +35,8 @@ export const RUN_ITEM_STATES = ['ready', 'posted', 'skipped', 'exception'] as co
 export type RunItemState = (typeof RUN_ITEM_STATES)[number];
 
 export const runItemMachine = defineStateMachine<RunItemState>('invoice_run_item', {
-  ready: ['posted', 'skipped'],
+  // A3: the poster marks a ready item an exception when one item is refused deterministically (the run continues).
+  ready: ['posted', 'skipped', 'exception'],
   posted: [],
   skipped: [],
   exception: [],

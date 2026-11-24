@@ -83,18 +83,42 @@ export const RunPostRequestedPayloadSchema = z.object({
   dueDate: LocalDate,
 });
 
-/** I4 slice 5 (BIL-05): the run is posted; counts and paise as digit strings, for the notifier of Slice 6. */
-export const RunCompletedPayloadSchema = z.object({
+/** I4 slice 5 (BIL-05, D3): the run is posted. Counts and paise as digit strings; the dates are the issue and due dates. */
+export const RunPostedPayloadSchema = z.object({
   runId: UuidSchema,
+  kind: z.enum(['recurring', 'ad_hoc']),
+  periodStart: LocalDate.nullable(),
+  periodEnd: LocalDate.nullable(),
+  issueDate: LocalDate,
+  dueDate: LocalDate,
   postedCount: z.string().regex(/^\d+$/),
   skippedCount: z.string().regex(/^\d+$/),
   exceptionCount: z.string().regex(/^\d+$/),
   totalMinor: z.string().regex(/^\d+$/),
-  issueDate: z.string(),
 });
+export type RunPostedPayload = z.infer<typeof RunPostedPayloadSchema>;
+
+/** I4 slice 5 (BIL-05, D3): the run failed; the stable code of the refusal (ids and codes only). */
+export const RunFailedPayloadSchema = z.object({
+  runId: UuidSchema,
+  kind: z.enum(['recurring', 'ad_hoc']),
+  failureCode: z.string().min(1).max(64),
+});
+export type RunFailedPayload = z.infer<typeof RunFailedPayloadSchema>;
+
+/** I4 slice 5 (D3): a run awaits approval (Slice 6 emits it; the schema is registered now). */
+export const RunAwaitingApprovalPayloadSchema = z.object({
+  runId: UuidSchema,
+  kind: z.enum(['recurring', 'ad_hoc']),
+  periodStart: LocalDate.nullable(),
+  periodEnd: LocalDate.nullable(),
+});
+export type RunAwaitingApprovalPayload = z.infer<typeof RunAwaitingApprovalPayloadSchema>;
 
 export const RUN_POST_REQUESTED_V1 = 'receivables.invoice-run.post-requested.v1';
-export const RUN_COMPLETED_V1 = 'receivables.invoice-run.completed.v1';
+export const RUN_AWAITING_APPROVAL_V1 = 'receivables.invoice-run.awaiting-approval.v1';
+export const RUN_POSTED_V1 = 'receivables.invoice-run.posted.v1';
+export const RUN_FAILED_V1 = 'receivables.invoice-run.failed.v1';
 
 export const INVOICE_POSTED_V1 = 'receivables.invoice.posted.v1';
 export const INVOICE_CANCELLED_V1 = 'receivables.invoice.cancelled.v1';
@@ -110,5 +134,7 @@ export const RECEIVABLES_EVENT_SCHEMAS = {
 /** I4 slice 5 (BIL-05): the run events, registered apart from the committed receivables list (ADR-0006). */
 export const RUN_EVENT_SCHEMAS = {
   [RUN_POST_REQUESTED_V1]: RunPostRequestedPayloadSchema,
-  [RUN_COMPLETED_V1]: RunCompletedPayloadSchema,
+  [RUN_AWAITING_APPROVAL_V1]: RunAwaitingApprovalPayloadSchema,
+  [RUN_POSTED_V1]: RunPostedPayloadSchema,
+  [RUN_FAILED_V1]: RunFailedPayloadSchema,
 } as const;

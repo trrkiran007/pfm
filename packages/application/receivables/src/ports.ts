@@ -791,11 +791,14 @@ export interface InvoiceRunItemRepository {
   firstOf(runId: string, limit: number): Promise<InvoiceRunItemRow[]>;
   /** The next ready items after a position, in order: the batch the poster takes under the run lock. */
   readyAfter(runId: string, afterPosition: number, limit: number): Promise<InvoiceRunItemRow[]>;
-  /** Records the decision of items (ready to posted or skipped); the account and invoice are set with it. */
+  /**
+   * Records the decision of items (ready to posted, skipped or exception, A3); the account and invoice are set with it.
+   * A decided item is fixed by the database (0034); the caller has checked each move against the item machine (m7).
+   */
   decide(
     items: readonly {
       readonly id: string;
-      readonly state: 'posted' | 'skipped';
+      readonly state: 'posted' | 'skipped' | 'exception';
       readonly accountId: string | null;
       readonly invoiceId: string | null;
       readonly code: string | null;

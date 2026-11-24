@@ -17,8 +17,12 @@ export const INVOICE_CANCELLED = 'receivables.invoice.cancelled.v1';
 /** M3 (OQ-62): a settlement moved without a cancel or a post (a credit reversal); I5 reuses it for payments. */
 /** I4 slice 5 (BIL-05): the run is accepted for posting; the worker posts its batches (internal, ADR-0006). */
 export const INVOICE_RUN_POST_REQUESTED = 'receivables.invoice-run.post-requested.v1';
-/** I4 slice 5 (BIL-05): the run is posted; ids, counts and paise as digit strings, for the notifier of Slice 6. */
-export const INVOICE_RUN_COMPLETED = 'receivables.invoice-run.completed.v1';
+/** I4 slice 5 (BIL-05, D3): the run is posted (I4.md "Events"); ids, dates, counts and paise as digit strings. */
+export const INVOICE_RUN_POSTED = 'receivables.invoice-run.posted.v1';
+/** I4 slice 5 (D3, m14): the run failed with a stable code; its unposted items stay ready for a resume. */
+export const INVOICE_RUN_FAILED = 'receivables.invoice-run.failed.v1';
+/** I4 slice 5 (D3): a run awaits approval; Slice 6's scheduler emits it (the name and schema are fixed now). */
+export const INVOICE_RUN_AWAITING_APPROVAL = 'receivables.invoice-run.awaiting-approval.v1';
 
 export const INVOICE_SETTLEMENT_CHANGED = 'receivables.invoice.settlement-changed.v1';
 

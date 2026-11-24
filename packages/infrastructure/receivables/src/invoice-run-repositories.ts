@@ -340,7 +340,7 @@ export class PgInvoiceRunItemRepository implements InvoiceRunItemRepository {
   async decide(
     items: readonly {
       readonly id: string;
-      readonly state: 'posted' | 'skipped';
+      readonly state: 'posted' | 'skipped' | 'exception';
       readonly accountId: string | null;
       readonly invoiceId: string | null;
       readonly code: string | null;
