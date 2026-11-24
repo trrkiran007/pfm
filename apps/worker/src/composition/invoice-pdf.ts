@@ -1,7 +1,20 @@
 // The worker's binding of the invoice PDF port to the HTML template and the headless renderer (ADR-0003, OQ-79). The composition
 // root may import infrastructure (CLAUDE.md section 4); the consumer itself sees only the application port.
-import { renderInvoiceHtml, S3ReceivablesObjectStore, type ReceivablesS3Config, type InvoiceDocumentView } from '@propsquare/infrastructure-receivables';
-import type { InvoiceDocumentSnapshot, InvoicePdfRenderer, ReceivablesObjectStore } from '@propsquare/application-receivables';
+import {
+  renderInvoiceHtml,
+  renderStatementHtml,
+  S3ReceivablesObjectStore,
+  type InvoiceDocumentView,
+  type ReceivablesS3Config,
+  type StatementDocumentView,
+} from '@propsquare/infrastructure-receivables';
+import type {
+  InvoiceDocumentSnapshot,
+  InvoicePdfRenderer,
+  ReceivablesObjectStore,
+  StatementDocumentSnapshot,
+  StatementPdfRenderer,
+} from '@propsquare/application-receivables';
 import { ChromiumPdfRenderer, type PdfRenderer } from '../documents/pdf-renderer';
 
 /** The stored snapshot as the template reads it: the same facts, nothing read from the live catalogue (BR-BIL-03). */
@@ -26,11 +39,28 @@ export function invoiceDocumentView(s: InvoiceDocumentSnapshot): InvoiceDocument
   };
 }
 
-export class ChromiumInvoicePdfRenderer implements InvoicePdfRenderer {
+/** The statement as the template reads it: the ledger's own lines and balances, nothing else. */
+export function statementDocumentView(s: StatementDocumentSnapshot): StatementDocumentView {
+  return {
+    exportId: s.exportId,
+    from: s.from,
+    to: s.to,
+    opening: { ...s.opening },
+    lines: s.lines.map((l) => ({ ...l })),
+    closing: { ...s.closing },
+  };
+}
+
+/** The receivables documents (invoices and statements) rendered by headless Chromium (ADR-0003, OQ-79). */
+export class ChromiumInvoicePdfRenderer implements InvoicePdfRenderer, StatementPdfRenderer {
   constructor(private readonly pdf: PdfRenderer = new ChromiumPdfRenderer()) {}
 
   async renderInvoice(snapshot: InvoiceDocumentSnapshot): Promise<Uint8Array> {
     return (await this.pdf.render(renderInvoiceHtml(invoiceDocumentView(snapshot)))).pdf;
+  }
+
+  async renderStatement(snapshot: StatementDocumentSnapshot): Promise<Uint8Array> {
+    return (await this.pdf.render(renderStatementHtml(statementDocumentView(snapshot)))).pdf;
   }
 
   async close(): Promise<void> {
@@ -42,6 +72,10 @@ export class ChromiumInvoicePdfRenderer implements InvoicePdfRenderer {
 export function invoicePdfDeps(
   s3: ReceivablesS3Config,
   log: (line: Record<string, unknown>) => void,
-): { readonly renderer: InvoicePdfRenderer; readonly objects: ReceivablesObjectStore; readonly log: (line: Record<string, unknown>) => void } {
+): {
+  readonly renderer: InvoicePdfRenderer & StatementPdfRenderer;
+  readonly objects: ReceivablesObjectStore;
+  readonly log: (line: Record<string, unknown>) => void;
+} {
   return { renderer: new ChromiumInvoicePdfRenderer(), objects: new S3ReceivablesObjectStore(s3), log };
 }

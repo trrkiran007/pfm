@@ -15,7 +15,16 @@ import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructu
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
-import { InvoiceDocumentService, InvoiceRunPoster, ReceivablesNotifier, type InvoicePdfRenderer, type ReceivablesObjectStore } from '@propsquare/application-receivables';
+import {
+  DEFAULT_SIGNED_LINK_SECONDS,
+  InvoiceDocumentService,
+  InvoiceRunPoster,
+  ReceivablesNotifier,
+  StatementExportService,
+  type InvoicePdfRenderer,
+  type ReceivablesObjectStore,
+  type StatementPdfRenderer,
+} from '@propsquare/application-receivables';
 import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
@@ -29,6 +38,8 @@ import { InvitationCreatedCorrelationHandler } from '../residency/invitation-cre
 import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
 import { InvoicePostedNotificationHandler } from '../receivables/notification-handler';
 import { InvoicePdfHandler } from '../receivables/invoice-pdf.handler';
+import { StatementRenderHandler } from '../receivables/statement-export.handler';
+import { receivablesWorkerDeps } from './receivables-deps';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
 export interface WorkerDeps {
@@ -57,7 +68,7 @@ export interface WorkerDeps {
    * a composition without them does not register the consumer.
    */
   readonly invoicePdf?: {
-    readonly renderer: InvoicePdfRenderer;
+    readonly renderer: InvoicePdfRenderer & StatementPdfRenderer;
     readonly objects: ReceivablesObjectStore;
     readonly log: (line: Record<string, unknown>) => void;
   };
@@ -135,6 +146,16 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
         log: deps.invoicePdf.log,
       }),
     );
+    // BIL-13: the statement renderer reads its ledger through the receivables deps of this composition (the same ports).
+    const statements = new StatementExportService(
+      receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+      {
+        objects: deps.invoicePdf.objects,
+        renderer: deps.invoicePdf.renderer,
+        linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
+      },
+    );
+    dispatcher.register(new StatementRenderHandler({ service: statements, log: deps.invoicePdf.log }));
   }
   dispatcher.register(
     new InvoicePostedNotificationHandler(
