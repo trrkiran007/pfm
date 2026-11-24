@@ -179,6 +179,7 @@ interface PlanningFacts {
   /** A6: the primary occupant (member id) of each unit, and the allotted parking spaces of each unit, read before the transaction. */
   readonly occupantOf: ReadonlyMap<string, string>;
   readonly allotmentsOf: ReadonlyMap<string, readonly string[]>;
+  readonly labelOf: ReadonlyMap<string, string>;
   readonly settings: BillingSettings;
   readonly period: { readonly start: LocalDate; readonly end: LocalDate } | null;
   readonly heads: ReadonlyMap<string, ChargeHeadRow>;
@@ -237,6 +238,7 @@ function payloadOf(
   return {
     occupantMemberId: facts.occupantMemberId,
     parkingSpaceIds: [...facts.parkingSpaceIds],
+    unitLabel: facts.unitLabel,
     lines: result.lines.map((l) => ({
       chargeHeadId: l.chargeHeadId,
       // C6: an omitted description (the field is optional) is the charge head's name, never an empty line.
@@ -351,11 +353,14 @@ interface SubjectFacts {
   readonly occupantMemberId: string | null;
   /** The parking spaces allotted to the unit (space unit ids). */
   readonly parkingSpaceIds: readonly string[];
+  /** BIL-07 / BR-BIL-03: the unit code at the read (null for a member). */
+  readonly unitLabel: string | null;
 }
-const NO_SUBJECT_FACTS: SubjectFacts = { occupantMemberId: null, parkingSpaceIds: [] };
+const NO_SUBJECT_FACTS: SubjectFacts = { occupantMemberId: null, parkingSpaceIds: [], unitLabel: null };
 const subjectFactsOf = (f: PlanningFacts, unitId: string): SubjectFacts => ({
   occupantMemberId: f.occupantOf.get(unitId) ?? null,
   parkingSpaceIds: f.allotmentsOf.get(unitId) ?? [],
+  unitLabel: f.labelOf.get(unitId) ?? null,
 });
 
 /**
@@ -566,7 +571,7 @@ async function readFacts(
   tx: ReceivablesTx,
   subjects: { readonly unitIds: readonly string[]; readonly memberIds: readonly string[] },
   day: LocalDate | null,
-): Promise<Omit<PlanningFacts, 'occupantOf' | 'allotmentsOf'>> {
+): Promise<Omit<PlanningFacts, 'occupantOf' | 'allotmentsOf' | 'labelOf'>> {
   // The stored settings, or the BRD defaults (CLAUDE.md section 1.12) when the property has never saved any.
   const settings = (await tx.settings.get())?.settings ?? DEFAULT_BILLING_SETTINGS;
   const period = day === null ? null : billingPeriodContaining(day, settings);
@@ -625,6 +630,8 @@ interface PlanFacts {
   readonly members: readonly MemberRef[];
   readonly occupantOf: ReadonlyMap<string, string>;
   readonly allotmentsOf: ReadonlyMap<string, readonly string[]>;
+  /** BIL-07 / BR-BIL-03: the unit code of each unit at this read (copied onto the item payload, never hashed). */
+  readonly labelOf: ReadonlyMap<string, string>;
 }
 
 export class InvoiceRunService {
@@ -642,7 +649,12 @@ export class InvoiceRunService {
     const memberIds = facts.members.map((m) => m.id);
     return this.d.uow.snapshot({ tenantId, propertyId }, async (tx) => {
       const read = await readFacts(tx, { unitIds, memberIds }, input.kind === 'recurring' ? day : null);
-      const f: PlanningFacts = { ...read, occupantOf: facts.occupantOf, allotmentsOf: facts.allotmentsOf };
+      const f: PlanningFacts = {
+        ...read,
+        occupantOf: facts.occupantOf,
+        allotmentsOf: facts.allotmentsOf,
+        labelOf: facts.labelOf,
+      };
       // OQ-88: the occupants of the units this run bills, judged on billable content (no prior invoice), so the decision
       // is the same at the preview and at the post and is the one the hash covers.
       const billable: PlanningFacts = { ...f, invoiced: new Set<string>() };
@@ -727,7 +739,8 @@ export class InvoiceRunService {
       for (const a of await this.d.parties.parkingAllotments(tenantId, propertyId, unitIds, asOf))
         allotmentsOf.set(a.flatUnitId, [...(allotmentsOf.get(a.flatUnitId) ?? []), a.spaceUnitId]);
     }
-    return { units, members, occupantOf, allotmentsOf };
+    const labelOf = new Map(units.map((u) => [u.id, u.code] as const));
+    return { units, members, occupantOf, allotmentsOf, labelOf };
   }
 
   /** BIL-05 / BIL-08: a preview. Writes the run and its items only; no invoice, number, ledger row or account. */
@@ -1588,6 +1601,7 @@ function draftOf(
     party: { kind: item.subjectKind, id: item.subjectId },
     lines,
     billTo,
+    unitLabel: item.subjectKind === 'unit' ? (payload.unitLabel ?? null) : null,
     source: run.kind === 'recurring' ? 'recurring' : 'ad_hoc',
     dueDate: run.dueDate ?? undefined,
     ...(recurring ? { recurring } : {}),

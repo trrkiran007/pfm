@@ -273,6 +273,8 @@ export type R<T> = Promise<Result<T, DomainError>>;
 /** BIL-08 / OQ-64: the unit facts a posting reads before its transaction opens (never a second connection inside one). */
 export interface UnitRef {
   readonly id: string;
+  /** BIL-07 / BR-BIL-03: the unit code as property-registry publishes it; a posting copies it onto the invoice. */
+  readonly code: string;
   readonly status: 'occupied' | 'vacant' | 'blocked';
   /** BR-PRK-08: a parking space is never invoiced on its own (published by property-registry). */
   readonly isParkingSpace: boolean;
@@ -395,6 +397,8 @@ export interface InvoiceRow {
   readonly billToMemberId: string | null;
   /** Base64 of the sealed name (ADR-0014 pattern); null for a vacant unit. Never in clear in any row or response. */
   readonly billToSealed: string | null;
+  /** BIL-07 / BR-BIL-03: the unit code at posting (null for a member account and for an invoice posted before 0037). */
+  readonly unitLabel?: string | null;
   readonly cancelledAt: Date | null;
   readonly cancelReason: string | null;
   readonly createdAt: Date;
@@ -771,6 +775,8 @@ export interface RunItemPayload {
   readonly occupantMemberId: string | null;
   /** A6: the parking spaces allotted at the preview (space unit ids), part of the hash. */
   readonly parkingSpaceIds: readonly string[];
+  /** BIL-07 / BR-BIL-03: the unit code at the preview, copied onto the invoice at post. Not part of the content hash. */
+  readonly unitLabel?: string | null;
   readonly lines: readonly {
     readonly chargeHeadId: string;
     readonly description: string;

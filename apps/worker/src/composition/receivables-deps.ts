@@ -52,6 +52,7 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
       allUnits: async (t, p) =>
         (await registryQueries.getUnitFacts(t, p, null)).map((u) => ({
           id: u.id,
+          code: u.code,
           status: u.status,
           isParkingSpace: u.isParkingSpace,
           unitTypeId: u.unitTypeId,
@@ -62,6 +63,7 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
       units: async (t, p, unitIds) =>
         (await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => ({
           id: u.id,
+          code: u.code,
           status: u.status,
           isParkingSpace: u.isParkingSpace,
           unitTypeId: u.unitTypeId,

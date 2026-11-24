@@ -60,8 +60,9 @@ export class StubParties implements BillingParties {
   async allUnits(tenantId: string, propertyId: string): Promise<UnitRef[]> {
     return this.unitRows
       .filter((u) => u.tenantId === tenantId && u.propertyId === propertyId)
-      .map(({ id, status, isParkingSpace }) => ({
+      .map(({ id, code, status, isParkingSpace }) => ({
         id,
+        code: code ?? id,
         status,
         isParkingSpace: isParkingSpace ?? false,
         unitTypeId: UNIT_TYPE,
@@ -73,8 +74,9 @@ export class StubParties implements BillingParties {
   async units(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]> {
     return this.unitRows
       .filter((u) => u.tenantId === tenantId && u.propertyId === propertyId && unitIds.includes(u.id))
-      .map(({ id, status, isParkingSpace }) => ({
+      .map(({ id, code, status, isParkingSpace }) => ({
         id,
+        code: code ?? id,
         status,
         isParkingSpace: isParkingSpace ?? false,
         unitTypeId: '0195f3a0-0000-7000-8000-0000000000e1',

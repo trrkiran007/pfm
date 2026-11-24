@@ -797,6 +797,7 @@ export class FakeReceivables {
 
   seedUnit(opts: Partial<UnitRef> & { readonly id: string }): UnitRef {
     const unit: UnitRef = {
+      code: opts.id,
       status: 'occupied',
       isParkingSpace: false,
       unitTypeId: opts.unitTypeId ?? this.ids.next(),

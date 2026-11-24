@@ -65,6 +65,8 @@ export interface PostingDraft {
   readonly lines: readonly ValidInvoiceLine[];
   /** OQ-64 / OQ-78: the bill-to person, read before the transaction; null for a vacant unit. */
   readonly billTo: { readonly memberId: string; readonly name: string } | null;
+  /** BIL-07 / BR-BIL-03: the unit code at this posting; null for a member account. */
+  readonly unitLabel?: string | null;
   /** OQ-02: an opening due (no credit, no round-off, numbered on the opening series). Ad-hoc when absent. */
   readonly source?: 'ad_hoc' | 'opening' | 'recurring';
   /** OQ-02: the original due date of an opening due; an ad-hoc invoice takes the property's offset. */
@@ -318,6 +320,7 @@ export async function postInvoices(
       previousBalanceMinor: p.account.balanceMinor,
       billToMemberId: billTo?.memberId ?? null,
       billToSealed: sealed,
+      unitLabel: p.draft.unitLabel ?? null,
       cancelledAt: null,
       cancelReason: null,
       createdAt: now,

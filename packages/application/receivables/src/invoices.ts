@@ -135,7 +135,7 @@ export class InvoiceService {
     target: InvoiceTarget,
     meta: RequestMeta,
     permission: 'invoice:create',
-  ): R<{ party: AccountParty; billTo: { memberId: string; name: string } | null }> {
+  ): R<{ party: AccountParty; billTo: { memberId: string; name: string } | null; unitLabel: string | null }> {
     const now = this.d.clock.now();
     if (target.kind === 'unit') {
       const [unit] = await this.d.parties.units(e.tenantId, propertyId, [target.id]);
@@ -161,7 +161,7 @@ export class InvoiceService {
         { kind: 'unit', occupantMemberId: occupant?.memberId ?? null } satisfies BillTarget,
         names,
       );
-      return ok({ party: { kind: 'unit', id: target.id }, billTo });
+      return ok({ party: { kind: 'unit', id: target.id }, billTo, unitLabel: unit.code });
     }
     const [member] = await this.d.parties.members(e.tenantId, propertyId, [target.id]);
     if (!member || member.status === 'archived')
@@ -173,7 +173,7 @@ export class InvoiceService {
         meta,
       );
     const billTo = billToOf({ kind: 'member', memberId: target.id }, new Map([[member.id, member.name]]));
-    return ok({ party: { kind: 'member', id: target.id }, billTo });
+    return ok({ party: { kind: 'member', id: target.id }, billTo, unitLabel: null });
   }
 
   /** OQ-64: display names of the given members; archived members are never billed. */
@@ -243,7 +243,12 @@ export class InvoiceService {
     }
     const party = await this.partyOf(e.value, actor, propertyId, checked.value.target, meta, 'invoice:create');
     if (!party.ok) return party;
-    const draft: PostingDraft = { party: party.value.party, lines: checked.value.lines, billTo: party.value.billTo };
+    const draft: PostingDraft = {
+      party: party.value.party,
+      lines: checked.value.lines,
+      billTo: party.value.billTo,
+      unitLabel: party.value.unitLabel,
+    };
     const ctx = ctxOf(this.d, e.value, propertyId, actor, meta);
     return abortable(() =>
       this.d.uow.run(scope, async (tx) => {
