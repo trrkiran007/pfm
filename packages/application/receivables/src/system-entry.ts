@@ -187,9 +187,13 @@ export class InvoiceRunScheduler {
     const today = localDateInZone(this.d.clock.now(), property.timezone);
     const record = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) => tx.settings.get());
     if (!record) return { propertyId, outcome: 'not_due', runId: null, code: null };
-    // BIL-06: due on the invoice day only (the catch-up of OQ-89 is blocked, see the fix report).
+    // O1 (OQ-89): a period is due from its invoice day to the end of the period, until a run of it exists, when its invoice day
+    // passed after the billing was configured. Billing configured after the period's invoice day starts at the next period; its
+    // current-period arrears come through the opening-dues import (BIL-11).
     const period = billingPeriodContaining(today, record.settings);
-    if (period.issueDate !== today) return { propertyId, outcome: 'not_due', runId: null, code: null };
+    if (today < period.issueDate) return { propertyId, outcome: 'not_due', runId: null, code: null };
+    if (localDateInZone(record.configuredAt, property.timezone) > period.issueDate)
+      return { propertyId, outcome: 'not_due', runId: null, code: null };
     const auto = record.settings.runMode === 'auto_post';
     const existing = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) =>
       tx.runs.nonDiscardedRecurringFor(period.start),

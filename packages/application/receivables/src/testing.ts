@@ -579,7 +579,7 @@ export class FakeReceivables {
         const current = s.settings.find((r) => r.propertyId === propertyId);
         if (current) return current;
         mark();
-        const created = { propertyId, settings: DEFAULT_BILLING_SETTINGS, version: 1 };
+        const created = { propertyId, settings: DEFAULT_BILLING_SETTINGS, version: 1, configuredAt: new Date(0) };
         s.settings.push(created);
         return created;
       },
@@ -587,7 +587,12 @@ export class FakeReceivables {
         const i = s.settings.findIndex((r) => r.propertyId === propertyId);
         if (i < 0 || s.settings[i]?.version !== expectedVersion) return false;
         mark();
-        s.settings[i] = { propertyId, settings: next, version: expectedVersion + 1 };
+        s.settings[i] = {
+          propertyId,
+          settings: next,
+          version: expectedVersion + 1,
+          configuredAt: s.settings[i]!.configuredAt,
+        };
         return true;
       },
     };
@@ -844,7 +849,12 @@ export class FakeReceivables {
     };
     this.state.entities.push(row);
     if (this.state.settings.length === 0)
-      this.state.settings.push({ propertyId: PROPERTY, settings: DEFAULT_BILLING_SETTINGS, version: 1 });
+      this.state.settings.push({
+        propertyId: PROPERTY,
+        settings: DEFAULT_BILLING_SETTINGS,
+        version: 1,
+        configuredAt: new Date(0),
+      });
     const startYear = initialSeriesYear({
       effectiveFrom: from,
       today: TODAY,

@@ -135,6 +135,8 @@ export interface SettingsRecord {
   readonly propertyId: string;
   readonly settings: BillingSettings;
   readonly version: number;
+  /** When the billing was configured (property_billing.created_at, OQ-89): the catch-up applies to periods after it. */
+  readonly configuredAt: Date;
 }
 
 export interface SettingsRepository {

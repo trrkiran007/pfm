@@ -61,6 +61,7 @@ const toSeries = (r: typeof s.numberSeries.$inferSelect): NumberSeriesRow => ({
 const toSettings = (r: typeof s.propertyBilling.$inferSelect): SettingsRecord => ({
   propertyId: r.propertyId,
   version: r.version,
+  configuredAt: r.createdAt,
   settings: {
     cycle: r.cycle as BillingSettings['cycle'],
     invoiceDay: r.invoiceDay,
