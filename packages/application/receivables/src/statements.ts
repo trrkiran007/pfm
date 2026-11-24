@@ -17,7 +17,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
 import { toMinor } from './dto';
-import type { R, ReceivablesDeps } from './ports';
+import type { R, ReceivablesDeps, ReceivablesTx } from './ports';
 
 /** BIL-13: the statement range as the caller sends it: two property-local dates, both ends inclusive. */
 export interface StatementRange {
@@ -49,7 +49,7 @@ export interface StatementDto {
 }
 
 /** The range is checked here so the caller gets a 400; the domain's own bound is the backstop (BIL-13). */
-function checkRange(range: StatementRange): Result<{ from: LocalDate; to: LocalDate }, DomainError> {
+export function checkRange(range: StatementRange): Result<{ from: LocalDate; to: LocalDate }, DomainError> {
   if (!isLocalDate(range.from) || !isLocalDate(range.to))
     return err(appError(AppErrorCodes.VALIDATION_FAILED, 'from and to are dates as YYYY-MM-DD'));
   const from = parseLocalDate(range.from);
@@ -67,7 +67,7 @@ function checkRange(range: StatementRange): Result<{ from: LocalDate; to: LocalD
 
 const money = (v: bigint) => toMinor(v);
 
-function toDto(accountId: string, statement: Statement): StatementDto {
+export function toDto(accountId: string, statement: Statement): StatementDto {
   return {
     accountId,
     from: statement.from,
@@ -87,6 +87,32 @@ function toDto(accountId: string, statement: Statement): StatementDto {
     })),
     closing: { balanceMinor: money(statement.closing.balance), advanceMinor: money(statement.closing.advance) },
   };
+}
+
+/**
+ * BIL-13 / BR-MNY-04: the statement of one account, rebuilt from its ledger in the caller's transaction. A ledger row that
+ * disagrees with its recomputed balance refuses the statement (INVALID_STATE).
+ */
+export async function statementInTx(
+  tx: ReceivablesTx,
+  accountId: string,
+  dates: { readonly from: LocalDate; readonly to: LocalDate },
+): Promise<Result<StatementDto, DomainError>> {
+  const rows = await tx.ledger.list(accountId);
+  const entries: StatementEntry[] = rows.map((r) => ({
+    seq: r.seq,
+    businessDate: r.businessDate,
+    entryType: r.entryType,
+    balanceDelta: r.balanceDelta,
+    advanceDelta: r.advanceDelta,
+    balanceAfter: r.balanceAfter,
+    advanceAfter: r.advanceAfter,
+    refType: r.refType,
+    refId: r.refId,
+  }));
+  const built = buildStatement({ from: dates.from, to: dates.to, entries });
+  if (!built.ok) return err(appError(AppErrorCodes.INVALID_STATE, built.error.message));
+  return ok(toDto(accountId, built.value));
 }
 
 /** BIL-13: the statement of one billable account between two property-local dates, read in one transaction. */
@@ -109,22 +135,7 @@ export class StatementService {
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const account = await tx.accounts.get(accountId);
           if (!account) return deny({ type: 'billable_account', id: accountId });
-          const rows = await tx.ledger.list(accountId);
-          const entries: StatementEntry[] = rows.map((r) => ({
-            seq: r.seq,
-            businessDate: r.businessDate,
-            entryType: r.entryType,
-            balanceDelta: r.balanceDelta,
-            advanceDelta: r.advanceDelta,
-            balanceAfter: r.balanceAfter,
-            advanceAfter: r.advanceAfter,
-            refType: r.refType,
-            refId: r.refId,
-          }));
-          const built = buildStatement({ from: dates.value.from, to: dates.value.to, entries });
-          // BR-MNY-04: a ledger row that disagrees with its recomputed balance refuses the statement (INVALID_STATE).
-          if (!built.ok) return err(appError(AppErrorCodes.INVALID_STATE, built.error.message));
-          return ok(toDto(accountId, built.value));
+          return statementInTx(tx, accountId, dates.value);
         }),
       ),
     );

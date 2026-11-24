@@ -612,6 +612,8 @@ export class FakeReceivables {
       // I4 slice 6 (R-01): the reconciliation is proved over PostgreSQL (apps/worker/test).
       reconciliation: unmodelledRuns() as ReceivablesTx['reconciliation'],
       findings: unmodelledRuns() as ReceivablesTx['findings'],
+      // I4 slice 7 (BIL-13): the statement exports are proved over PostgreSQL (apps/worker/test).
+      statementExports: unmodelledRuns() as ReceivablesTx['statementExports'],
       inbox: { seen: async () => false, record: async () => undefined },
       savepoint: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
       idempotency: {

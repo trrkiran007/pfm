@@ -1,0 +1,244 @@
+import {
+  abortable,
+  appError,
+  AppErrorCodes,
+  auditBy,
+  idempotentWrite,
+  type IdempotentResponse,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
+import { err, ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { auditDenialAfter, enter } from './access';
+import { checkRange, statementInTx, type StatementDto, type StatementLineDto, type StatementRange } from './statements';
+import { signedLinkExpiry } from './consumer-access';
+import { statementPdfKey } from './storage-keys';
+import type { R, ReceivablesDeps, ReceivablesObjectStore, StatementExportRow } from './ports';
+import { STATEMENT_REQUESTED } from './events';
+
+/** The inbox name of the statement renderer (ADR-0006); its own retry budget in the worker. */
+export const STATEMENT_RENDERER_CONSUMER = 'receivables.statement-renderer';
+/** API-07: a signed statement link lasts this long unless the stored setting says otherwise (60 to 900 seconds). */
+export const DEFAULT_SIGNED_LINK_SECONDS = 300;
+
+/** BIL-13 API view of one export: its state, and a signed link once it is rendered. Ids and dates only, never a number. */
+export interface StatementExportDto {
+  readonly id: string;
+  readonly accountId: string;
+  readonly from: string;
+  readonly to: string;
+  readonly state: 'requested' | 'rendered';
+  readonly url: string | null;
+  readonly urlExpiresAt: string | null;
+}
+
+/** What a statement PDF shows: the statement the ledger gives for the period, nothing read from elsewhere. */
+export interface StatementDocumentSnapshot {
+  readonly exportId: string;
+  readonly from: string;
+  readonly to: string;
+  readonly opening: StatementDto['opening'];
+  readonly lines: readonly StatementLineDto[];
+  readonly closing: StatementDto['closing'];
+}
+
+/** The port the worker binds to the statement template and the headless renderer (ADR-0003, OQ-79). */
+export interface StatementPdfRenderer {
+  renderStatement(snapshot: StatementDocumentSnapshot): Promise<Uint8Array>;
+}
+
+export type StatementRenderOutcome = 'rendered' | 'duplicate' | 'not_found';
+
+export interface StatementExportStorage {
+  readonly objects: ReceivablesObjectStore;
+  readonly renderer: StatementPdfRenderer;
+  /** API-07: the lifetime of a signed link, validated against the 60 to 900 second bounds at construction. */
+  readonly linkSeconds: number;
+}
+
+function dtoOf(row: StatementExportRow, url: string | null, urlExpiresAt: string | null): StatementExportDto {
+  return {
+    id: row.id,
+    accountId: row.accountId,
+    from: row.periodFrom,
+    to: row.periodTo,
+    state: row.state,
+    url,
+    urlExpiresAt,
+  };
+}
+
+/**
+ * BIL-13 / BR-ACC-01 / ADR-0006: statement exports. A request writes the export row and `statement.requested.v1` in one
+ * transaction (with an Idempotency-Key: the same key and payload replay the first result, another payload is refused). The
+ * consumer renders the statement from the ledger once, to its UUID key, and marks the export rendered; a rendered export is
+ * final. Reads are by id under the caller's permission, and a missing or other-account export is not found.
+ */
+export class StatementExportService {
+  constructor(
+    private readonly d: ReceivablesDeps,
+    private readonly storage: StatementExportStorage,
+  ) {
+    if (!signedLinkExpiry(new Date(0), storage.linkSeconds).ok)
+      throw new Error('the statement link lifetime is outside its bounds (API-07)');
+  }
+
+  async request(
+    actor: Actor,
+    propertyId: string,
+    accountId: string,
+    range: StatementRange,
+    idem: { readonly key: string; readonly requestHash: string },
+    meta: RequestMeta,
+  ): R<IdempotentResponse<StatementExportDto>> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'billable_account', id: accountId });
+    if (!e.ok) return e;
+    const dates = checkRange(range);
+    if (!dates.ok) return dates;
+    const tenantId = e.value.tenantId;
+    const stored = await this.d.uow.storedIdempotency({ tenantId, propertyId }, actor.userId, idem.key);
+    if (stored && stored.statusCode !== null) {
+      if (stored.requestHash !== idem.requestHash)
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
+      return ok({ status: stored.statusCode, body: stored.response as StatementExportDto, replayed: true });
+    }
+    return auditDenialAfter(this.d, actor, 'invoice:read', e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          const account = await tx.accounts.get(accountId);
+          if (!account) return deny({ type: 'billable_account', id: accountId });
+          const written = await idempotentWrite(
+            tx.idempotency,
+            {
+              key: idem.key,
+              tenantId,
+              actorId: actor.userId,
+              requestHash: idem.requestHash,
+              now: this.d.clock.now(),
+            },
+            async () => {
+              const id = this.d.ids.next();
+              const row: StatementExportRow = {
+                id,
+                tenantId,
+                propertyId,
+                accountId,
+                periodFrom: dates.value.from,
+                periodTo: dates.value.to,
+                state: 'requested',
+                pdfKey: null,
+                renderedAt: null,
+                createdAt: this.d.clock.now(),
+                version: 1,
+              };
+              await tx.statementExports.insert(row);
+              await tx.outbox.append({
+                type: STATEMENT_REQUESTED,
+                tenantId,
+                propertyId,
+                aggregateId: id,
+                payload: {
+                  statementExportId: id,
+                  accountId,
+                  periodFrom: row.periodFrom,
+                  periodTo: row.periodTo,
+                },
+              });
+              await tx.audit.record({
+                action: 'receivables.statement-export.requested',
+                entityType: 'statement_export',
+                entityId: id,
+                tenantId,
+                propertyId,
+                ...auditBy(actor, meta),
+                after: { accountId, periodFrom: row.periodFrom, periodTo: row.periodTo },
+              });
+              return { status: 201, body: dtoOf(row, null, null) };
+            },
+          );
+          return ok({ status: written.status, body: written.body, replayed: written.replayed });
+        }),
+      ),
+    );
+  }
+
+  /** BIL-13: one export of the account, with a signed link once it is rendered (API-07). */
+  async get(
+    actor: Actor,
+    propertyId: string,
+    accountId: string,
+    exportId: string,
+    meta: RequestMeta,
+  ): R<StatementExportDto> {
+    const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'billable_account', id: accountId });
+    if (!e.ok) return e;
+    const found: Result<StatementExportRow, DomainError> = await auditDenialAfter(
+      this.d,
+      actor,
+      'invoice:read',
+      e.value,
+      propertyId,
+      meta,
+      (deny) =>
+        abortable(() =>
+          this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+            const row = await tx.statementExports.get(exportId);
+            if (!row || row.accountId !== accountId) return deny({ type: 'statement_export', id: exportId });
+            return ok(row);
+          }),
+        ),
+    );
+    if (!found.ok) return found;
+    const row = found.value;
+    if (row.state !== 'rendered' || row.pdfKey === null) return ok(dtoOf(row, null, null));
+    const link = await this.storage.objects.presignGet(row.pdfKey, this.storage.linkSeconds);
+    return ok(dtoOf(row, link.url, link.expiresAt));
+  }
+
+  /**
+   * BIL-13: the consumer of statement.requested.v1 (actor-less). Renders the export from its ledger, stores it under its UUID
+   * key and marks it rendered. A delivered event that is already in the inbox, or an export already rendered, renders nothing.
+   */
+  async renderRequested(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly exportId: string;
+    readonly eventId: string;
+  }): Promise<StatementRenderOutcome> {
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    const loaded = await this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(STATEMENT_RENDERER_CONSUMER, input.eventId)) return { kind: 'duplicate' as const };
+      const row = await tx.statementExports.get(input.exportId);
+      if (!row) return { kind: 'not_found' as const };
+      if (row.state === 'rendered') return { kind: 'duplicate' as const };
+      const built = await statementInTx(tx, row.accountId, { from: row.periodFrom, to: row.periodTo });
+      if (!built.ok) throw new Error(`the statement of export ${row.id} could not be built: ${built.error.code}`);
+      return {
+        kind: 'found' as const,
+        snapshot: {
+          exportId: row.id,
+          from: built.value.from,
+          to: built.value.to,
+          opening: built.value.opening,
+          lines: built.value.lines,
+          closing: built.value.closing,
+        } satisfies StatementDocumentSnapshot,
+      };
+    });
+    if (loaded.kind !== 'found') return loaded.kind;
+    const pdf = await this.storage.renderer.renderStatement(loaded.snapshot);
+    const key = statementPdfKey(input.tenantId, input.propertyId, input.exportId);
+    await this.storage.objects.putObject(key, pdf, 'application/pdf');
+    await this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(STATEMENT_RENDERER_CONSUMER, input.eventId)) return;
+      await tx.statementExports.markRendered(input.exportId, key, this.d.clock.now());
+      await tx.inbox.record(STATEMENT_RENDERER_CONSUMER, input.eventId, input.tenantId);
+    });
+    return 'rendered';
+  }
+}
+

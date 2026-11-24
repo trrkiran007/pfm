@@ -205,6 +205,8 @@ export interface ReceivablesTx {
   readonly reconciliation: ReconciliationReader;
   /** I4 slice 6 (R-01): the findings of the reconciliation (append-only; a repeated finding of the day is written once). */
   readonly findings: ReconciliationFindingRepository;
+  /** I4 slice 7 (BIL-13): the statement exports of an account (never deleted; rendered once). */
+  readonly statementExports: StatementExportRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
   readonly inbox: {
     seen(consumer: string, eventId: string): Promise<boolean>;
@@ -212,6 +214,29 @@ export interface ReceivablesTx {
   };
   /** I4 slice 5: runs `fn` inside a savepoint; a failure rolls back to it and rethrows (a single item's refusal, BIL-05). */
   savepoint<T>(fn: () => Promise<T>): Promise<T>;
+}
+
+/** I4 slice 7 (BIL-13): one statement export as stored (migration 0036). */
+export interface StatementExportRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly accountId: string;
+  readonly periodFrom: LocalDate;
+  readonly periodTo: LocalDate;
+  readonly state: 'requested' | 'rendered';
+  readonly pdfKey: string | null;
+  readonly renderedAt: Date | null;
+  readonly createdAt: Date;
+  readonly version: number;
+}
+
+export interface StatementExportRepository {
+  insert(row: StatementExportRow): Promise<void>;
+  /** One export of the property, or null. */
+  get(id: string): Promise<StatementExportRow | null>;
+  /** Marks a requested export rendered with its key; false when it is not requested any more (a rendered export is final). */
+  markRendered(id: string, key: string, renderedAt: Date): Promise<boolean>;
 }
 
 /** Scope of one unit of work: the tenant and property (RLS, ADR-0004) and the acting user, when there is one. */
