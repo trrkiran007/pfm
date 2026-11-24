@@ -112,9 +112,11 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
     async consumerFactsForUser({ tenantId, propertyId, userId, asOf }) {
       const day = residencyToday(asOf);
       return uow.run({ tenantId, propertyId: null, userId, tenantWide: true }, async (tx) => {
-        const live = (await tx.members.byUserInTenant(userId))
-          .filter((m) => m.propertyId === propertyId && m.status !== 'archived')
-          .sort((x, y) => Number(y.status === 'active') - Number(x.status === 'active'));
+        // I4 slice 7 fix (OQ-94): only an active member is a consumer of the documents. An invited or suspended member
+        // has no member account and no unit facts here, so every /me document read is a 404 as for a former occupant.
+        const live = (await tx.members.byUserInTenant(userId)).filter(
+          (m) => m.propertyId === propertyId && m.status === 'active',
+        );
         const memberId = live[0]?.id ?? null;
         if (live.length === 0) return { memberId, activeUnitIds: [] };
         const rows = await tx.occupancies.activeForMembers(
