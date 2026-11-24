@@ -23,6 +23,8 @@
     "test:perf": "vitest run --config vitest.perf.config.mjs"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.830.0",
+    "@aws-sdk/s3-request-presigner": "^3.830.0",
     "@propsquare/application-receivables": "workspace:*",
     "@propsquare/application-kernel": "workspace:*",
     "@propsquare/domain-receivables": "workspace:*",

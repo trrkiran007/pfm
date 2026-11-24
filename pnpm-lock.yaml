@@ -862,6 +862,12 @@ importers:
 
   packages/infrastructure/receivables:
     dependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.830.0
+        version: 3.1173.0
+      '@aws-sdk/s3-request-presigner':
+        specifier: ^3.830.0
+        version: 3.1173.0
       '@propsquare/application-kernel':
         specifier: workspace:*
         version: link:../../application/kernel

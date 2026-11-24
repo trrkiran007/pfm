@@ -19,3 +19,4 @@ export * from './notifier';
 export * from './unit-area';
 export * from './consumer-access';
 export * from './statements';
+export * from './storage-keys';

@@ -902,3 +902,13 @@ export interface ReconciliationFindingRepository {
   /** Writes one finding of the property on the check date; returns its id, or null when the same finding of that day exists already. */
   insert(checkDate: LocalDate, finding: ReconciliationFinding): Promise<string | null>;
 }
+
+/**
+ * BIL-07 / BIL-13 / API-07: the object store of the rendered documents. Keys are built by `storage-keys.ts` (UUIDs only). A
+ * put under a key that already holds the same bytes is harmless, which is what a re-render relies on.
+ */
+export interface ReceivablesObjectStore {
+  putObject(key: string, body: Uint8Array, contentType: 'application/pdf'): Promise<void>;
+  /** A short-lived GET link to the object; the store refuses it after `lifetimeSeconds` (API-07). */
+  presignGet(key: string, lifetimeSeconds: number): Promise<{ readonly url: string; readonly expiresAt: string }>;
+}
