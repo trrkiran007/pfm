@@ -39,6 +39,7 @@ import {
   DrizzleFeePlanRepository,
 } from './catalogue-repositories';
 import { PgInvoiceRunItemRepository, PgInvoiceRunRepository } from './invoice-run-repositories';
+import { PgStatementExportRepository } from './statement-export-repository';
 import { PgReconciliationFindingRepository, PgReconciliationReader } from './reconciliation-repositories';
 import {
   DrizzleChangeUsageRepository,
@@ -286,6 +287,7 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       outbox: new SchemaOutbox(client, RECEIVABLES_SCHEMA, this.d),
       accounts: new PgAccountRepository(client, this.d.ids, tenantId, propertyId, actor),
       invoices: new PgInvoiceRepository(client, tenantId, propertyId, actor),
+      statementExports: new PgStatementExportRepository(client, tenantId, propertyId, actor),
       ledger: new PgLedgerRepository(client, this.d.ids, tenantId, propertyId, actor),
       numbering: new PgNumbering(client, tenantId, propertyId),
       billTo: new SubjectBillToSeal(client, this.d.kek, tenantId),

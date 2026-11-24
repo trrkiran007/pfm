@@ -8,3 +8,5 @@ export * from './request-fingerprint';
 export * from './invoice-repositories';
 export * from './documents/invoice-document';
 export * from './object-store';
+export * from './statement-export-repository';
+export * from './documents/statement-document';
