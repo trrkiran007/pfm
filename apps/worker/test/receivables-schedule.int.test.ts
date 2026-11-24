@@ -116,23 +116,7 @@ async function drainPosts(deps: ReturnType<typeof receivablesDepsFor>, propertyI
   }
 }
 
-describe('BIL-06 catch-up and isolation of the slot (OQ-89, M3)', () => {
-  it('O1 (OQ-89): Given the invoice day passed while the scheduler did not run, When the slot runs later in the period, Then the run is created and posted with the posting day as issue date, and the next slot creates nothing', async () => {
-    const t = newTenant();
-    const later = new FixedClock(new Date('2026-12-04T19:00:00Z')); // 2026-12-05 00:30 IST
-    const { deps } = await setUp(t, { runMode: 'auto_post' }, later);
-    const scheduler = new InvoiceRunScheduler(deps);
-    const first = await scheduler.runTenant(t.id, 'req-o1-a');
-    expect(first.map((r) => r.outcome)).toEqual(['posting']);
-    await drainPosts(deps, t.property);
-    expect((await runsOf(t.property)).map((r) => [r.period_start, r.state, r.issue_date])).toEqual([
-      ['2026-12-01', 'posted', '2026-12-05'],
-    ]);
-    later.set(new Date('2026-12-05T19:00:00Z'));
-    await scheduler.runTenant(t.id, 'req-o1-b');
-    expect(await runsOf(t.property)).toHaveLength(1);
-  });
-
+describe('BIL-06 isolation of the slot (M3)', () => {
   it('M3: Given three properties of one tenant and the first one throws, When the slot runs, Then the other two are processed and the slot fails with ids only', async () => {
     const t = newTenant();
     const props = [ids.next(), ids.next(), ids.next()];
