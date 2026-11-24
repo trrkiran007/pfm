@@ -23,7 +23,12 @@ describe('m9 (fix 3, BIL-13, BR-BIL-06): closed value sets of the consumer docum
   });
 
   it('m9: ConsumerInvoice.status is the settlement states a consumer can see (drafts are never listed)', () => {
-    expect(schemas.ConsumerInvoice!.properties!.status!.enum).toEqual(['posted', 'partially_paid', 'paid', 'cancelled']);
+    expect(schemas.ConsumerInvoice!.properties!.status!.enum).toEqual([
+      'posted',
+      'partially_paid',
+      'paid',
+      'cancelled',
+    ]);
   });
 
   it('m9: the consumer PDF link documents the propertyId query it parses', () => {
