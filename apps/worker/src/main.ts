@@ -18,6 +18,7 @@ import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import { Worker } from 'bullmq';
 import { buildDispatcher } from './composition/build';
+import { invoicePdfDeps } from './composition/invoice-pdf';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
 import { bookingsScheduledJobs } from './composition/bookings-jobs';
@@ -97,6 +98,17 @@ async function main(): Promise<void> {
     invitationSender,
     // OQ-12: the notification port is bound to the fake adapter until the I7 channels exist.
     notifications: new FakeNotificationPort(),
+    // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
+    invoicePdf: invoicePdfDeps(
+      {
+        endpoint: env.S3_ENDPOINT,
+        region: env.S3_REGION,
+        bucket: env.S3_BUCKET,
+        accessKeyId: env.S3_ACCESS_KEY_ID,
+        secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+      },
+      (line) => logger.info(line),
+    ),
   });
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);

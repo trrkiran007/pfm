@@ -1,7 +1,7 @@
 // The worker's binding of the invoice PDF port to the HTML template and the headless renderer (ADR-0003, OQ-79). The composition
 // root may import infrastructure (CLAUDE.md section 4); the consumer itself sees only the application port.
-import { renderInvoiceHtml, type InvoiceDocumentView } from '@propsquare/infrastructure-receivables';
-import type { InvoiceDocumentSnapshot, InvoicePdfRenderer } from '@propsquare/application-receivables';
+import { renderInvoiceHtml, S3ReceivablesObjectStore, type ReceivablesS3Config, type InvoiceDocumentView } from '@propsquare/infrastructure-receivables';
+import type { InvoiceDocumentSnapshot, InvoicePdfRenderer, ReceivablesObjectStore } from '@propsquare/application-receivables';
 import { ChromiumPdfRenderer, type PdfRenderer } from '../documents/pdf-renderer';
 
 /** The stored snapshot as the template reads it: the same facts, nothing read from the live catalogue (BR-BIL-03). */
@@ -36,4 +36,12 @@ export class ChromiumInvoicePdfRenderer implements InvoicePdfRenderer {
   async close(): Promise<void> {
     if (this.pdf instanceof ChromiumPdfRenderer) await this.pdf.close();
   }
+}
+
+/** The worker's document deps: the headless renderer and the object store of the S3 settings (ADR-0009, API-07). */
+export function invoicePdfDeps(
+  s3: ReceivablesS3Config,
+  log: (line: Record<string, unknown>) => void,
+): { readonly renderer: InvoicePdfRenderer; readonly objects: ReceivablesObjectStore; readonly log: (line: Record<string, unknown>) => void } {
+  return { renderer: new ChromiumInvoicePdfRenderer(), objects: new S3ReceivablesObjectStore(s3), log };
 }

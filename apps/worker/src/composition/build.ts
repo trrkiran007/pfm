@@ -15,7 +15,7 @@ import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructu
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
-import { InvoiceRunPoster, ReceivablesNotifier } from '@propsquare/application-receivables';
+import { InvoiceDocumentService, InvoiceRunPoster, ReceivablesNotifier, type InvoicePdfRenderer, type ReceivablesObjectStore } from '@propsquare/application-receivables';
 import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
@@ -28,6 +28,7 @@ import { MemberInvitationRequestHandler } from '../identity/member-invitation-re
 import { InvitationCreatedCorrelationHandler } from '../residency/invitation-created.handler';
 import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
 import { InvoicePostedNotificationHandler } from '../receivables/notification-handler';
+import { InvoicePdfHandler } from '../receivables/invoice-pdf.handler';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
 export interface WorkerDeps {
@@ -51,6 +52,15 @@ export interface WorkerDeps {
    * that notifies sends through it, never through a channel SDK.
    */
   readonly notifications: NotificationPort;
+  /**
+   * BIL-07: the invoice PDF consumer's deps (the renderer and the object store). Production always passes them (main.ts);
+   * a composition without them does not register the consumer.
+   */
+  readonly invoicePdf?: {
+    readonly renderer: InvoicePdfRenderer;
+    readonly objects: ReceivablesObjectStore;
+    readonly log: (line: Record<string, unknown>) => void;
+  };
 }
 
 /** Every event consumer of the worker, registered once. */
@@ -112,6 +122,20 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   for (const handler of bookingNotificationHandlers(bookingNotifier)) dispatcher.register(handler);
   dispatcher.register(new InvoiceRunPostHandler(runPoster));
   // BIL-06 / OQ-12: the resident is told an invoice is issued (the bill-to member only, once per event).
+  if (deps.invoicePdf) {
+    dispatcher.register(
+      new InvoicePdfHandler({
+        service: new InvoiceDocumentService({
+          uow: receivablesUow,
+          objects: deps.invoicePdf.objects,
+          renderer: deps.invoicePdf.renderer,
+          clock: deps.clock,
+          ids: deps.ids,
+        }),
+        log: deps.invoicePdf.log,
+      }),
+    );
+  }
   dispatcher.register(
     new InvoicePostedNotificationHandler(
       new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications }),
