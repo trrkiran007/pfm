@@ -649,7 +649,7 @@ describe('BIL-09 / BR-MNY-03 direct SQL as the runtime role cannot rewrite poste
 
 describe('ADR-0008 numbers are display data, never identifiers', () => {
   it('ADR-0008: no invoice or account operation takes a document number in its path, query or body', () => {
-    const allowedQuery = new Set(['limit', 'cursor', 'fields', 'include', 'accountId', 'status']);
+    const allowedQuery = new Set(['limit', 'cursor', 'fields', 'include', 'accountId', 'status', 'from', 'to']);
     for (const [path, ops] of Object.entries(DOCUMENT.paths)) {
       if (!/\/(invoices|accounts)/.test(path) || path.includes('/me/')) continue;
       for (const [method, op] of Object.entries(ops)) {
