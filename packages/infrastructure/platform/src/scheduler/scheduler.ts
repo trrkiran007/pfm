@@ -42,7 +42,21 @@ export interface TenantJobDefinition {
   readonly maxBatches?: number;
 }
 
-export type ScheduledJobDefinition = SystemJobDefinition | TenantJobDefinition;
+/**
+ * I4 slice 6 (M4, CLAUDE.md section 9): a tenant job that opens no transaction of its own. It is handed the tenant id and its
+ * use cases open their own transactions with that tenant's RLS context, so it never holds a connection while it waits for
+ * another one (a `tenant` job holds its tenant transaction for the whole batch, which starves a pool smaller than the jobs
+ * running at once). The fan-out of its parent is the same as for a `tenant` job.
+ */
+export interface TenantIdJobDefinition {
+  readonly kind: 'tenant-id';
+  readonly name: string;
+  readonly everyMs: number;
+  readonly attempts?: number;
+  readonly run: (ctx: ScheduleContext & { readonly tenantId: string }) => Promise<void>;
+}
+
+export type ScheduledJobDefinition = SystemJobDefinition | TenantJobDefinition | TenantIdJobDefinition;
 
 /** Queue payload. The job name is the definition name. `tenantId` is set only on tenant children. */
 export interface ScheduledJobPayload {
@@ -118,7 +132,7 @@ export class SchedulerTicker {
 
 /** Fan-out of one tenant job: enumerate active tenants, enqueue one child per tenant with its own job id. */
 export async function fanOutToTenants(
-  def: TenantJobDefinition,
+  def: { readonly name: string; readonly attempts?: number },
   input: { readonly slot: Date },
   deps: { readonly directory: TenantDirectory; readonly queue: ScheduleQueue },
 ): Promise<string[]> {
@@ -161,6 +175,11 @@ export async function processScheduledJob(job: ScheduledJobRef, deps: ProcessorD
     return;
   }
   const tenantId = job.tenantId;
+  // M4: a tenant-id job opens no transaction here; its use cases do (one connection at a time).
+  if (def.kind === 'tenant-id') {
+    await def.run({ ...ctx, tenantId });
+    return;
+  }
   const cap = def.maxBatches ?? DEFAULT_MAX_BATCHES;
   // m17: one transaction per batch, so a long backlog never holds one transaction open for the whole slot.
   for (let batches = 1; ; batches++) {
