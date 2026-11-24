@@ -36,7 +36,12 @@ export class StatementsController {
 
   /** BIL-13: the statement of one account between two property-local dates (366 days at most, inclusive). */
   @Get(':propertyId/accounts/:accountId/statement')
-  async statement(@CurrentActor() actor: Actor, @Param() params: unknown, @Query() query: unknown, @Meta() meta: RequestMeta) {
+  async statement(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(AccountItemParams, params);
     const q = parse(StatementQuery, query);
     const statement = unwrap(
@@ -73,7 +78,12 @@ export class StatementsController {
 
   /** BIL-13 / API-07: one export of the account; its signed link is set once it is rendered. */
   @Get(':propertyId/accounts/:accountId/statement-exports/:exportId')
-  async getExport(@CurrentActor() actor: Actor, @Param() params: unknown, @Query() query: unknown, @Meta() meta: RequestMeta) {
+  async getExport(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(StatementExportItemParams, params);
     const q = parse(ReadParamsSchema, query);
     const exported = unwrap(

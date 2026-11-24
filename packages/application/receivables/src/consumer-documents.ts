@@ -11,7 +11,12 @@ import { err, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
 import { canViewAccount, type ConsumerFacts } from './consumer-access';
 import { toMinor, type AccountDto } from './dto';
-import { DEFAULT_SIGNED_LINK_SECONDS, consumerExportGate, type StatementExportDto, type StatementExportService } from './statement-exports';
+import {
+  DEFAULT_SIGNED_LINK_SECONDS,
+  consumerExportGate,
+  type StatementExportDto,
+  type StatementExportService,
+} from './statement-exports';
 import { checkRange, statementInTx, type StatementDto, type StatementRange } from './statements';
 import type { InvoiceLineRow, InvoiceRow, R, ReceivablesDeps, ReceivablesObjectStore } from './ports';
 import type { SignedDocumentLink } from './document-links';
@@ -112,7 +117,12 @@ export class ConsumerDocumentService {
   ) {}
 
   /** BR-ACC-02: the consumer's entry to a property: the grant must be 'own' there (never an unscoped one). */
-  private enterOwn(actor: Actor, propertyId: string, meta: RequestMeta, entity: { readonly type: string; readonly id?: string | null }) {
+  private enterOwn(
+    actor: Actor,
+    propertyId: string,
+    meta: RequestMeta,
+    entity: { readonly type: string; readonly id?: string | null },
+  ) {
     return enter(this.d, actor, propertyId, 'invoice:read', meta, entity, 'own');
   }
 
@@ -150,7 +160,12 @@ export class ConsumerDocumentService {
   }
 
   /** BR-ACC-02 / OQ-78: the invoices of the accounts the consumer may see (no drafts), keyset by id, in one query. */
-  async listInvoices(actor: Actor, propertyId: string, page: PageRequest, meta: RequestMeta): R<Page<ConsumerInvoiceDto>> {
+  async listInvoices(
+    actor: Actor,
+    propertyId: string,
+    page: PageRequest,
+    meta: RequestMeta,
+  ): R<Page<ConsumerInvoiceDto>> {
     const e = await this.enterOwn(actor, propertyId, meta, { type: 'invoice' });
     if (!e.ok) return e;
     const facts = await this.factsFor(actor, e.value.tenantId, propertyId);
@@ -188,7 +203,13 @@ export class ConsumerDocumentService {
   }
 
   /** BR-ACC-02 / OQ-78: one invoice the consumer may see; `include=lines` embeds its lines. */
-  async getInvoice(actor: Actor, propertyId: string, invoiceId: string, withLines: boolean, meta: RequestMeta): R<ConsumerInvoiceDto> {
+  async getInvoice(
+    actor: Actor,
+    propertyId: string,
+    invoiceId: string,
+    withLines: boolean,
+    meta: RequestMeta,
+  ): R<ConsumerInvoiceDto> {
     const v = await this.visibleInvoice(actor, propertyId, invoiceId, meta, withLines);
     if (!v.ok) return v;
     return ok(invoiceView(v.value.row, v.value.lines));
@@ -210,7 +231,13 @@ export class ConsumerDocumentService {
   }
 
   /** BIL-13 / BR-ACC-02: the statement of an account the consumer may see, for a period (the same rules as staff). */
-  async statement(actor: Actor, propertyId: string, accountId: string, range: StatementRange, meta: RequestMeta): R<StatementDto> {
+  async statement(
+    actor: Actor,
+    propertyId: string,
+    accountId: string,
+    range: StatementRange,
+    meta: RequestMeta,
+  ): R<StatementDto> {
     const e = await this.enterOwn(actor, propertyId, meta, { type: 'billable_account', id: accountId });
     if (!e.ok) return e;
     const dates = checkRange(range);
@@ -243,11 +270,16 @@ export class ConsumerDocumentService {
   }
 
   /** BIL-13 / API-07: one export of an account the consumer may see. */
-  async getExport(actor: Actor, propertyId: string, accountId: string, exportId: string, meta: RequestMeta): R<StatementExportDto> {
+  async getExport(
+    actor: Actor,
+    propertyId: string,
+    accountId: string,
+    exportId: string,
+    meta: RequestMeta,
+  ): R<StatementExportDto> {
     const e = await this.enterOwn(actor, propertyId, meta, { type: 'billable_account', id: accountId });
     if (!e.ok) return e;
     const facts = await this.factsFor(actor, e.value.tenantId, propertyId);
     return this.exports.get(actor, propertyId, accountId, exportId, meta, consumerExportGate(facts));
   }
 }
-

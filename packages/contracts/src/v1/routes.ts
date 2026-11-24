@@ -2106,7 +2106,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RDD.examples.getInvoicePdfLink,
     summary: 'A signed link to the rendered PDF of one invoice',
     description:
-      'BIL-07 / API-07 / ADR-0008. Staff with invoice:read. The link is short-lived and names the invoice by its UUID; it is never a number. While the worker has not rendered the PDF the answer is 409 INVALID_STATE with the detail reason pdf_not_rendered; retry after the invoice is posted and rendered. Another tenant\'s or property\'s invoice is 404 and is logged once.',
+      "BIL-07 / API-07 / ADR-0008. Staff with invoice:read. The link is short-lived and names the invoice by its UUID; it is never a number. While the worker has not rendered the PDF the answer is 409 INVALID_STATE with the detail reason pdf_not_rendered; retry after the invoice is posted and rendered. Another tenant's or property's invoice is 404 and is logged once.",
     requirements: ['BIL-07', 'API-07', 'ADR-0008'],
     params: RI.InvoiceItemParams,
     response: RDX.SignedLinkView,
@@ -2214,7 +2214,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: RDD.meCodes.getMyInvoice,
     examples: RDD.meExamples.getMyInvoice,
     summary: 'One invoice the consumer may see; include=lines embeds its lines',
-    description: 'BR-ACC-02 / OQ-78. Another consumer’s invoice, or a unit the consumer no longer occupies, is 404 and is logged once.',
+    description:
+      'BR-ACC-02 / OQ-78. Another consumer’s invoice, or a unit the consumer no longer occupies, is 404 and is logged once.',
     requirements: ['BR-ACC-02', 'OQ-78', 'API-08'],
     params: RDX.ConsumerInvoiceParams,
     query: RDX.ConsumerReadQuery,

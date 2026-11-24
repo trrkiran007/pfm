@@ -425,12 +425,17 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     statements: new StatementService(receivablesDeps),
     statementExports,
     /** BR-ACC-02 / OQ-78: the consumer's reads over /me; residency's facts are read in one batched query per request. */
-    consumer: new ConsumerDocumentService(receivablesDeps, {
-      consumerFacts: async (i) => {
-        const f = await residencyQueries.consumerFactsForUser(i);
-        return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
+    consumer: new ConsumerDocumentService(
+      receivablesDeps,
+      {
+        consumerFacts: async (i) => {
+          const f = await residencyQueries.consumerFactsForUser(i);
+          return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
+        },
       },
-    }, receivablesObjects, statementExports),
+      receivablesObjects,
+      statementExports,
+    ),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };

@@ -108,9 +108,9 @@ describe('BIL-13 statement for staff (GET /accounts/{id}/statement)', () => {
   });
 
   it('BIL-13 validation: a missing or reversed range is 400', async () => {
-    expect((await h.get(`/properties/${P.id}/accounts/${accountId}/statement`, token, { from: '2026-04-01' })).status).toBe(
-      400,
-    );
+    expect(
+      (await h.get(`/properties/${P.id}/accounts/${accountId}/statement`, token, { from: '2026-04-01' })).status,
+    ).toBe(400);
     expect(
       (
         await h.get(`/properties/${P.id}/accounts/${accountId}/statement`, token, {
@@ -204,7 +204,10 @@ describe('BIL-13 statement exports for staff (POST and GET statement-exports)', 
   it('BR-ACC-01 isolation: another tenant gets 404 for an export and one denial row', async () => {
     // The denial is logged against the account named in the path (the enter check), once.
     const before = Number((await denialRows(h, accountId))[0]!.n);
-    const res = await h.get(`/properties/${P.id}/accounts/${accountId}/statement-exports/${exportId}`, otherTenantToken);
+    const res = await h.get(
+      `/properties/${P.id}/accounts/${accountId}/statement-exports/${exportId}`,
+      otherTenantToken,
+    );
     expect(res.status).toBe(404);
     expect(Number((await denialRows(h, accountId))[0]!.n) - before).toBe(1);
     expect(await sql(h, 'SELECT 1 AS one FROM receivables.statement_export WHERE id = $1', [exportId])).toHaveLength(1);

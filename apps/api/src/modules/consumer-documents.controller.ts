@@ -63,7 +63,12 @@ export class ConsumerDocumentsController {
 
   /** BR-ACC-02: one account the consumer may see; any other is 404. */
   @Get('accounts/:accountId')
-  async account(@CurrentActor() actor: Actor, @Param() params: unknown, @Query() query: unknown, @Meta() meta: RequestMeta) {
+  async account(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(ConsumerAccountParams, params);
     const q = parse(ConsumerReadQuery, query);
     const account = unwrap(
@@ -90,7 +95,12 @@ export class ConsumerDocumentsController {
 
   /** BR-ACC-02 / OQ-78: one invoice the consumer may see; `include=lines` embeds its lines. */
   @Get('invoices/:invoiceId')
-  async invoice(@CurrentActor() actor: Actor, @Param() params: unknown, @Query() query: unknown, @Meta() meta: RequestMeta) {
+  async invoice(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(ConsumerInvoiceParams, params);
     const q = parse(ConsumerReadQuery, query);
     const invoice = unwrap(
@@ -107,7 +117,12 @@ export class ConsumerDocumentsController {
 
   /** BIL-07 / API-07: a signed link to the invoice's PDF; 409 INVALID_STATE while it is not rendered. */
   @Get('invoices/:invoiceId/pdf')
-  async invoicePdf(@CurrentActor() actor: Actor, @Param() params: unknown, @Query() query: unknown, @Meta() meta: RequestMeta) {
+  async invoicePdf(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(ConsumerInvoiceParams, params);
     const q = parse(ConsumerReadQuery, query);
     return unwrap(await this.s.receivables.consumer.invoicePdf(actor, this.propertyOf(actor, q), p.invoiceId, meta));
@@ -115,7 +130,12 @@ export class ConsumerDocumentsController {
 
   /** BIL-13 / BR-ACC-02: the statement of an account the consumer may see, between two dates (366 days at most). */
   @Get('accounts/:accountId/statement')
-  async statement(@CurrentActor() actor: Actor, @Param() params: unknown, @Query() query: unknown, @Meta() meta: RequestMeta) {
+  async statement(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(ConsumerAccountParams, params);
     const q = parse(ConsumerStatementQuery, query);
     const statement = unwrap(
@@ -160,7 +180,12 @@ export class ConsumerDocumentsController {
 
   /** BIL-13 / API-07: one export of a consumer's account, with its signed link once rendered. */
   @Get('accounts/:accountId/statement-exports/:exportId')
-  async getExport(@CurrentActor() actor: Actor, @Param() params: unknown, @Query() query: unknown, @Meta() meta: RequestMeta) {
+  async getExport(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
     const p = parse(ConsumerExportParams, params);
     const q = parse(ConsumerReadQuery, query);
     const exported = unwrap(

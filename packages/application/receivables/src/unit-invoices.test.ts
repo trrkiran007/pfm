@@ -29,7 +29,10 @@ function fakeDeps(now: Date) {
   const scopes: unknown[] = [];
   const stored = [
     { unitId: U1, row: row('0196f3a0-0000-7aaa-8bbb-0000000000i1', {}) },
-    { unitId: U2, row: row('0196f3a0-0000-7aaa-8bbb-0000000000i2', { status: 'partially_paid', dueDate: '2026-11-30' }) },
+    {
+      unitId: U2,
+      row: row('0196f3a0-0000-7aaa-8bbb-0000000000i2', { status: 'partially_paid', dueDate: '2026-11-30' }),
+    },
     { unitId: U1, row: row('0196f3a0-0000-7aaa-8bbb-0000000000i3', { status: 'paid', dueDate: '2026-10-01' }) },
   ];
   const deps = {

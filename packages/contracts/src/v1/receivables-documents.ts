@@ -85,7 +85,9 @@ const PropertyQuery = z.object({ propertyId: UuidV7Schema.optional() });
 
 export const ConsumerListQuery = ListParamsSchema.extend(PropertyQuery.shape).strict().openapi('ConsumerListQuery');
 export const ConsumerReadQuery = ReadParamsSchema.extend(PropertyQuery.shape).strict().openapi('ConsumerReadQuery');
-export const ConsumerStatementQuery = StatementQuery.extend(PropertyQuery.shape).strict().openapi('ConsumerStatementQuery');
+export const ConsumerStatementQuery = StatementQuery.extend(PropertyQuery.shape)
+  .strict()
+  .openapi('ConsumerStatementQuery');
 export const ConsumerPropertyQuery = PropertyQuery.strict().openapi('ConsumerPropertyQuery');
 
 /** BR-ACC-02: the consumer's paths name ids only (the property is a query), so the staff path params do not apply. */
@@ -99,7 +101,9 @@ export const ConsumerInvoiceView = z
     id: UuidV7Schema,
     propertyId: UuidV7Schema,
     accountId: UuidV7Schema,
-    number: z.string().openapi({ description: 'Display only (ADR-0008); never a lookup key.', example: 'INV/2026-27/000012' }),
+    number: z
+      .string()
+      .openapi({ description: 'Display only (ADR-0008); never a lookup key.', example: 'INV/2026-27/000012' }),
     status: z.string(),
     issueDate: LocalDateSchema,
     dueDate: LocalDateSchema,

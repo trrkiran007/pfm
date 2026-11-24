@@ -29,7 +29,11 @@ export interface PropertyDirectory {
 
 /** ORG-04 module state from the tenancy context; checked after authorisation so attempts stay audited 404s. */
 export interface ModuleReader {
-  isEnabled(tenantId: string, propertyId: string, module: 'structure' | 'parking' | 'members' | 'billing'): Promise<boolean>;
+  isEnabled(
+    tenantId: string,
+    propertyId: string,
+    module: 'structure' | 'parking' | 'members' | 'billing',
+  ): Promise<boolean>;
 }
 
 export interface NodeFilter {
