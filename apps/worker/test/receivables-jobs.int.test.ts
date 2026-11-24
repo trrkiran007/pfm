@@ -17,8 +17,9 @@ const runJobs = (cfg: ReceivablesRunJobsConfig, deps: Parameters<typeof receivab
   receivablesRunJobs(cfg, receivablesRunServices(deps, alerts));
 
 /**
- * I4 slice 6 (BIL-06, R-01): the worker's scheduled jobs and the notifier handler as the worker registers them. Each tenant
- * job runs for the tenant it is given and no other (the job's tenant comes from the directory, never from the payload).
+ * I4 slice 6 (BIL-06, R-01): the worker's scheduled jobs and the notifier handler as the worker registers them. Each run job is
+ * a tenant job with no transaction of its own (M4), handed the tenant it is given and no other: the tenant comes from the
+ * directory, never from the payload, and the job's use cases open their own transactions with that tenant's RLS context.
  */
 let db: WorkerDb;
 const ids = new UuidV7Generator();
