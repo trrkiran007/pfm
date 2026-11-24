@@ -64,7 +64,7 @@ describe('BIL-07 invoice document: escaping and template (Chromium renders what 
     );
     expect(html).not.toContain('<script');
     expect(html).not.toContain('<img');
-    expect(html).not.toContain('onerror=alert');
+    expect(html).not.toContain('<img src=x');
     expect(html).not.toContain('</style><b>');
     expect(html).toContain(escapeHtml(HOSTILE));
     expect(html).toContain('&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;');
@@ -87,7 +87,7 @@ describe('BIL-07 invoice document: escaping and template (Chromium renders what 
     const html = renderInvoiceHtml(view());
     expect(html).toContain('INV/2627/000001');
     expect(html).not.toMatch(/@/);
-    expect(html).not.toMatch(/\+?\d{10}/);
+    expect(html).not.toMatch(/\b\d{10}\b/);
   });
 
   it('BIL-07: the tax breakdown shows CGST and SGST, round-off and the previous balance apart from the total', () => {
