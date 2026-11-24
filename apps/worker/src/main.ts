@@ -90,7 +90,9 @@ async function main(): Promise<void> {
       RECONCILE_EVERY_MS,
     ) < env.SCHEDULER_TICK_MS
   )
-    throw new Error('the scheduled job intervals (bookings, receivables runs, reconciliation) must not be shorter than SCHEDULER_TICK_MS');
+    throw new Error(
+      'the scheduled job intervals (bookings, receivables runs, reconciliation) must not be shorter than SCHEDULER_TICK_MS',
+    );
   const dispatcher = buildDispatcher({
     pool: appPool,
     kek,

@@ -123,9 +123,10 @@ describe('BIL-06 isolation of the slot (M3)', () => {
     const scheduler = new InvoiceRunScheduler(deps);
     await scheduler.runTenant(t.id, 'req-m2-a');
     const [first] = await runsOf(t.property);
-    await db.superPool.query(`UPDATE receivables.fee_plan_line SET amount_minor = amount_minor + 100 WHERE property_id = $1`, [
-      t.property,
-    ]);
+    await db.superPool.query(
+      `UPDATE receivables.fee_plan_line SET amount_minor = amount_minor + 100 WHERE property_id = $1`,
+      [t.property],
+    );
     await db.superPool.query(`UPDATE receivables.property_billing SET run_mode = 'auto_post' WHERE property_id = $1`, [
       t.property,
     ]);
@@ -144,7 +145,12 @@ describe('BIL-06 isolation of the slot (M3)', () => {
     const fakesList: FakeProperty[] = [];
     for (const propertyId of props) {
       const units = [ids.next(), ids.next()];
-      fakesList.push({ tenantId: t.id, propertyId, timezone: 'Asia/Kolkata', units: units.map((u) => flat(u, ids.next(), TYPE)) });
+      fakesList.push({
+        tenantId: t.id,
+        propertyId,
+        timezone: 'Asia/Kolkata',
+        units: units.map((u) => flat(u, ids.next(), TYPE)),
+      });
       await seedBilling(db, {
         tenantId: t.id,
         propertyId,

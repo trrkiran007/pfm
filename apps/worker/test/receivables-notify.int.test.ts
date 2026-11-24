@@ -1,4 +1,9 @@
-import { InvoiceService, InvoiceRunPoster, OpeningService, ReceivablesNotifier } from '@propsquare/application-receivables';
+import {
+  InvoiceService,
+  InvoiceRunPoster,
+  OpeningService,
+  ReceivablesNotifier,
+} from '@propsquare/application-receivables';
 import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { RECEIVABLES_EVENT_SCHEMAS, RUN_EVENT_SCHEMAS } from '@propsquare/contracts';
 import { FakeNotificationPort, UuidV7Generator } from '@propsquare/platform';
@@ -214,7 +219,13 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
           WHERE e.type = 'receivables.invoice.posted.v1' AND e.property_id = $1 AND i.source = 'opening'`,
         [propertyId],
       )
-    ).rows as { id: string; tenant_id: string; property_id: string; payload: { invoiceId: string }; bill_to_member_id: string | null }[];
+    ).rows as {
+      id: string;
+      tenant_id: string;
+      property_id: string;
+      payload: { invoiceId: string };
+      bill_to_member_id: string | null;
+    }[];
     expect(openingRows).toHaveLength(1);
     expect(openingRows[0]!.bill_to_member_id).toBe(member);
     const port = new FakeNotificationPort(ids);

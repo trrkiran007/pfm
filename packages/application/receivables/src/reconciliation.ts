@@ -85,7 +85,13 @@ export class InvoiceReconciliation {
           propertyId,
           ...auditBy(actor, meta),
           before: null,
-          after: { kind: f.kind, subjectKind: f.subjectKind, subjectId: f.subjectId, expected: f.expected, actual: f.actual },
+          after: {
+            kind: f.kind,
+            subjectKind: f.subjectKind,
+            subjectId: f.subjectId,
+            expected: f.expected,
+            actual: f.actual,
+          },
         });
       }
     });

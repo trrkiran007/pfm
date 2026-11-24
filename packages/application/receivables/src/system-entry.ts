@@ -80,13 +80,7 @@ export class InvoiceRunSystemEntry {
 
 /** What the scheduler did for one property of one slot (BIL-06). Stable words and codes; ids only. */
 export type ScheduledOutcome =
-  | 'not_due'
-  | 'existing'
-  | 'awaiting_approval'
-  | 'posting'
-  | 'archived'
-  | 'refused'
-  | 'failed';
+  'not_due' | 'existing' | 'awaiting_approval' | 'posting' | 'archived' | 'refused' | 'failed';
 
 export interface ScheduledRun {
   readonly propertyId: string;
@@ -240,7 +234,8 @@ export class InvoiceRunScheduler {
         failures.push({ propertyId: run.propertyId, code: 'UNEXPECTED' });
       }
     }
-    for (const f of failures) this.alerts?.alert(RUN_REFUSED_ALERT, { tenantId, propertyId: f.propertyId, code: f.code });
+    for (const f of failures)
+      this.alerts?.alert(RUN_REFUSED_ALERT, { tenantId, propertyId: f.propertyId, code: f.code });
     const retry = failures.filter((f) => f.code === 'UNEXPECTED' || RETRYABLE_RUN_REFUSALS.has(f.code));
     if (retry.length > 0) throw new InvoiceRunSlotError(tenantId, retry);
     return swept;
