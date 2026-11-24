@@ -89,6 +89,17 @@ async function main(): Promise<void> {
     throw new Error(
       'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
     );
+  // BIL-07: the document deps (Chromium and the object store of the S3 settings); the shutdown below closes the browser.
+  const documents = invoicePdfDeps(
+    {
+      endpoint: env.S3_ENDPOINT,
+      region: env.S3_REGION,
+      bucket: env.S3_BUCKET,
+      accessKeyId: env.S3_ACCESS_KEY_ID,
+      secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    },
+    (line) => logger.info(line),
+  );
   const dispatcher = buildDispatcher({
     pool: appPool,
     kek,
@@ -99,16 +110,7 @@ async function main(): Promise<void> {
     // OQ-12: the notification port is bound to the fake adapter until the I7 channels exist.
     notifications: new FakeNotificationPort(),
     // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
-    invoicePdf: invoicePdfDeps(
-      {
-        endpoint: env.S3_ENDPOINT,
-        region: env.S3_REGION,
-        bucket: env.S3_BUCKET,
-        accessKeyId: env.S3_ACCESS_KEY_ID,
-        secretAccessKey: env.S3_SECRET_ACCESS_KEY,
-      },
-      (line) => logger.info(line),
-    ),
+    invoicePdf: documents,
   });
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
@@ -231,7 +233,8 @@ async function main(): Promise<void> {
     clearInterval(partitionTimer);
     await stopRelay();
     await scheduler.stop();
-    await Promise.allSettled([worker.close(), publisher.close()]);
+    // BIL-07: the headless browser is closed with the workers, so the process does not exit with Chromium running.
+    await Promise.allSettled([worker.close(), publisher.close(), documents.close()]);
     await systemPool.end();
     await appPool.end();
     await stopTelemetry();

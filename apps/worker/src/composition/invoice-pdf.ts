@@ -63,19 +63,26 @@ export class ChromiumInvoicePdfRenderer implements InvoicePdfRenderer, Statement
     return (await this.pdf.render(renderStatementHtml(statementDocumentView(snapshot)))).pdf;
   }
 
+  /** BIL-07: a worker shutdown closes the headless browser (the renderer closes its own browser, once or more). */
   async close(): Promise<void> {
-    if (this.pdf instanceof ChromiumPdfRenderer) await this.pdf.close();
+    await this.pdf.close?.();
   }
 }
 
-/** The worker's document deps: the headless renderer and the object store of the S3 settings (ADR-0009, API-07). */
+/**
+ * The worker's document deps: the headless renderer and the object store of the S3 settings (ADR-0009, API-07). `close` is
+ * the shutdown hook: it closes the Chromium browser the renderer launched (BIL-07). `pdf` is for tests; production passes none.
+ */
 export function invoicePdfDeps(
   s3: ReceivablesS3Config,
   log: (line: Record<string, unknown>) => void,
+  pdf?: PdfRenderer,
 ): {
   readonly renderer: InvoicePdfRenderer & StatementPdfRenderer;
   readonly objects: ReceivablesObjectStore;
   readonly log: (line: Record<string, unknown>) => void;
+  readonly close: () => Promise<void>;
 } {
-  return { renderer: new ChromiumInvoicePdfRenderer(), objects: new S3ReceivablesObjectStore(s3), log };
+  const renderer = new ChromiumInvoicePdfRenderer(pdf);
+  return { renderer, objects: new S3ReceivablesObjectStore(s3), log, close: () => renderer.close() };
 }

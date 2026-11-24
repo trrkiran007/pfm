@@ -71,6 +71,8 @@ export interface WorkerDeps {
     readonly renderer: InvoicePdfRenderer & StatementPdfRenderer;
     readonly objects: ReceivablesObjectStore;
     readonly log: (line: Record<string, unknown>) => void;
+    /** BIL-07: the shutdown hook of the renderer's headless browser (main awaits it on SIGTERM and SIGINT). */
+    readonly close?: () => Promise<void>;
   };
 }
 

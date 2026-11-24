@@ -14,6 +14,8 @@ export interface RenderedPdf {
 
 export interface PdfRenderer {
   render(html: string): Promise<RenderedPdf>;
+  /** Closes the browser this renderer runs; a renderer with nothing to close has no close (BIL-07 shutdown). */
+  close?(): Promise<void>;
 }
 
 /**
