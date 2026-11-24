@@ -19,6 +19,7 @@ import { AmenitiesController } from './modules/amenities.controller';
 import { BookingsController } from './modules/bookings.controller';
 import { ReceivablesController } from './modules/receivables.controller';
 import { InvoicesController } from './modules/invoices.controller';
+import { StatementsController } from './modules/statements.controller';
 import { ReceivablesCatalogueController } from './modules/receivables-catalogue.controller';
 import { ReceivablesRunsController } from './modules/receivables-runs.controller';
 import { AdvanceLotController, CreditController, OpeningController } from './modules/receivables-credit.controller';
@@ -61,6 +62,7 @@ export class AppModule {
         HealthController,
         ReceivablesController,
         InvoicesController,
+        StatementsController,
         ReceivablesCatalogueController,
         ReceivablesRunsController,
         CreditController,

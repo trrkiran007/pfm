@@ -138,6 +138,13 @@ export class InvoicesController {
     return r.body;
   }
 
+  /** BIL-07 / API-07: a signed link to the invoice's rendered PDF; 409 INVALID_STATE while it is not rendered yet. */
+  @Get(':propertyId/invoices/:invoiceId/pdf')
+  async pdf(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
+    const p = parse(InvoiceItemParams, params);
+    return unwrap(await this.s.receivables.documents.invoicePdf(actor, p.propertyId, p.invoiceId, meta));
+  }
+
   /** BR-MNY-04: the billable accounts of the property, a cursor page. */
   @Get(':propertyId/accounts')
   async listAccounts(

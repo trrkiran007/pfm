@@ -50,7 +50,8 @@ export type StatementRenderOutcome = 'rendered' | 'duplicate' | 'not_found';
 
 export interface StatementExportStorage {
   readonly objects: ReceivablesObjectStore;
-  readonly renderer: StatementPdfRenderer;
+  /** Bound by the worker only: the API requests and reads exports, it never renders them. */
+  readonly renderer?: StatementPdfRenderer;
   /** API-07: the lifetime of a signed link, validated against the 60 to 900 second bounds at construction. */
   readonly linkSeconds: number;
 }
@@ -230,6 +231,7 @@ export class StatementExportService {
       };
     });
     if (loaded.kind !== 'found') return loaded.kind;
+    if (!this.storage.renderer) throw new Error('no statement renderer is bound in this composition (BIL-13)');
     const pdf = await this.storage.renderer.renderStatement(loaded.snapshot);
     const key = statementPdfKey(input.tenantId, input.propertyId, input.exportId);
     await this.storage.objects.putObject(key, pdf, 'application/pdf');

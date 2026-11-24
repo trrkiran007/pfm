@@ -24,6 +24,8 @@ import * as CC from './receivables-catalogue';
 import * as CD from './receivables-catalogue-docs';
 import * as RR from './receivables-runs';
 import * as RRD from './receivables-runs-docs';
+import * as RDX from './receivables-documents';
+import * as RDD from './receivables-documents-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -2094,6 +2096,67 @@ export const V1_ROUTES: readonly RouteDef[] = [
     query: ReadParamsSchema,
     response: RI.AccountView,
     errors: [403, 404],
+  }),
+  INV({
+    method: 'get',
+    path: '/properties/{propertyId}/invoices/{invoiceId}/pdf',
+    operationId: 'getInvoicePdfLink',
+    codes: RDD.codes.getInvoicePdfLink,
+    examples: RDD.examples.getInvoicePdfLink,
+    summary: 'A signed link to the rendered PDF of one invoice',
+    description:
+      'BIL-07 / API-07 / ADR-0008. Staff with invoice:read. The link is short-lived and names the invoice by its UUID; it is never a number. While the worker has not rendered the PDF the answer is 409 INVALID_STATE with the detail reason pdf_not_rendered; retry after the invoice is posted and rendered. Another tenant\'s or property\'s invoice is 404 and is logged once.',
+    requirements: ['BIL-07', 'API-07', 'ADR-0008'],
+    params: RI.InvoiceItemParams,
+    response: RDX.SignedLinkView,
+    errors: [400, 403, 404, 409, 429],
+  }),
+  INV({
+    method: 'get',
+    path: '/properties/{propertyId}/accounts/{accountId}/statement',
+    operationId: 'getStatement',
+    codes: RDD.codes.getStatement,
+    examples: RDD.examples.getStatement,
+    summary: 'The statement of one billable account between two dates',
+    description:
+      'BIL-13 / BR-MNY-04 / BR-MNY-06. Staff with invoice:read. Both dates are property-local and inclusive; the range is at most 366 days (400 VALIDATION_FAILED beyond it). Opening and closing balances come from the ledger, and every line carries its running balance.',
+    requirements: ['BIL-13', 'BR-MNY-04', 'BR-MNY-06'],
+    params: RI.AccountItemParams,
+    query: RDX.StatementQuery,
+    response: RDX.StatementView,
+    errors: [400, 403, 404],
+  }),
+  INV({
+    method: 'post',
+    path: '/properties/{propertyId}/accounts/{accountId}/statement-exports',
+    operationId: 'requestStatementExport',
+    codes: RDD.codes.requestStatementExport,
+    examples: RDD.examples.requestStatementExport,
+    summary: 'Request a rendered PDF of an account statement',
+    description:
+      'BIL-13 / ADR-0006 / ADR-0007. Staff with invoice:read. Writes the export and statement.requested.v1 in one transaction; the worker renders it once. Idempotency-Key is required: the same key with the same range replays the first export; the same key with another range is 422 IDEMPOTENCY_KEY_REUSED.',
+    requirements: ['BIL-13', 'ADR-0006', 'ADR-0007'],
+    params: RI.AccountItemParams,
+    body: RDX.StatementRangeBody,
+    response: RDX.StatementExportView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  INV({
+    method: 'get',
+    path: '/properties/{propertyId}/accounts/{accountId}/statement-exports/{exportId}',
+    operationId: 'getStatementExport',
+    codes: RDD.codes.getStatementExport,
+    examples: RDD.examples.getStatementExport,
+    summary: 'One statement export, with a signed link once it is rendered',
+    description:
+      'BIL-13 / API-07. Staff with invoice:read. State is requested until the PDF is stored; then url and urlExpiresAt are set. An export of another account is 404.',
+    requirements: ['BIL-13', 'API-07'],
+    params: RDX.StatementExportItemParams,
+    query: ReadParamsSchema,
+    response: RDX.StatementExportView,
+    errors: [400, 403, 404],
   }),
   RCV({
     method: 'get',

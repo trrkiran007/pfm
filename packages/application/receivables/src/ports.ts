@@ -424,6 +424,8 @@ export interface InvoiceRow {
   readonly billToSealed: string | null;
   /** BIL-07 / BR-BIL-03: the unit code at posting (null for a member account and for an invoice posted before 0037). */
   readonly unitLabel?: string | null;
+  /** BIL-07: the storage key of the rendered PDF (a UUID key), or null until the worker has rendered it (set once). */
+  readonly pdfKey?: string | null;
   readonly cancelledAt: Date | null;
   readonly cancelReason: string | null;
   readonly createdAt: Date;

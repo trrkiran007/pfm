@@ -202,10 +202,11 @@ describe('BIL-13 statement exports for staff (POST and GET statement-exports)', 
   });
 
   it('BR-ACC-01 isolation: another tenant gets 404 for an export and one denial row', async () => {
-    const before = Number((await denialRows(h, exportId))[0]!.n);
+    // The denial is logged against the account named in the path (the enter check), once.
+    const before = Number((await denialRows(h, accountId))[0]!.n);
     const res = await h.get(`/properties/${P.id}/accounts/${accountId}/statement-exports/${exportId}`, otherTenantToken);
     expect(res.status).toBe(404);
-    expect(Number((await denialRows(h, exportId))[0]!.n) - before).toBe(1);
+    expect(Number((await denialRows(h, accountId))[0]!.n) - before).toBe(1);
     expect(await sql(h, 'SELECT 1 AS one FROM receivables.statement_export WHERE id = $1', [exportId])).toHaveLength(1);
   });
 });

@@ -68,13 +68,20 @@ import {
   InvoiceService,
   NumberSeriesService,
   InvoiceRunService,
+  InvoiceDocumentLinks,
+  StatementExportService,
+  StatementService,
+  DEFAULT_SIGNED_LINK_SECONDS,
   type ReceivablesDeps,
+  type ReceivablesObjectStore,
 } from '@propsquare/application-receivables';
 import {
   deriveFingerprintKey,
   keyedRequestFingerprint,
   PgReceivablesUnitOfWork,
   ReceivablesBankVault,
+  FakeReceivablesObjectStore,
+  S3ReceivablesObjectStore,
   parseReceivablesKek,
 } from '@propsquare/infrastructure-receivables';
 import type { AppServices } from './tokens';
@@ -93,6 +100,8 @@ export interface BuildOptions {
   readonly otpSender?: OtpSender;
   readonly invitationSender?: InvitationSender;
   readonly uploads?: UploadSigner & AmenityPhotoStorage;
+  /** I4 slice 7 (BIL-07, BIL-13): the object store of rendered documents; tests inject it, production binds S3 (API-07). */
+  readonly receivablesObjects?: ReceivablesObjectStore;
   readonly pool?: Pool;
   /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
   readonly rateLimiter?: RateLimiter;
@@ -379,6 +388,18 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   };
   // OQ-85: the request hash of a receivables write is keyed under a subkey of the receivables key, never a bare SHA-256.
   const receivablesFingerprintKey = deriveFingerprintKey(receivablesKek);
+  // I4 slice 7 (API-07): the documents live in the object store of the S3 settings; a local composition without an endpoint keeps them in memory.
+  const receivablesObjects: ReceivablesObjectStore =
+    opts.receivablesObjects ??
+    (env.S3_ENDPOINT || !isLocal(env)
+      ? new S3ReceivablesObjectStore({
+          endpoint: env.S3_ENDPOINT,
+          region: env.S3_REGION,
+          bucket: env.S3_BUCKET,
+          accessKeyId: env.S3_ACCESS_KEY_ID,
+          secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+        })
+      : new FakeReceivablesObjectStore(clock));
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
@@ -390,6 +411,13 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     catalogue: new ReceivablesCatalogueService(receivablesDeps),
     lots: new LotService(receivablesDeps),
     runs: new InvoiceRunService(receivablesDeps),
+    /** I4 slice 7 (BIL-07, BIL-13, API-07): the signed links of the rendered PDFs, the statements and their exports. */
+    documents: new InvoiceDocumentLinks(receivablesDeps, receivablesObjects),
+    statements: new StatementService(receivablesDeps),
+    statementExports: new StatementExportService(receivablesDeps, {
+      objects: receivablesObjects,
+      linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
+    }),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };

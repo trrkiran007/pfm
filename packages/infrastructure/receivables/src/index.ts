@@ -10,3 +10,4 @@ export * from './documents/invoice-document';
 export * from './object-store';
 export * from './statement-export-repository';
 export * from './documents/statement-document';
+export * from './fake-object-store';

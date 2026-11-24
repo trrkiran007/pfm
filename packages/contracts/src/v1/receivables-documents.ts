@@ -1,0 +1,78 @@
+import { UuidV7Schema } from '../common';
+import { z } from '../zod';
+import { ReadParamsSchema } from './shared';
+import { AccountItemParams } from './receivables-invoices';
+
+/**
+ * Receivables contract, I4 slice 7 part 4: the documents of an invoice and an account (BIL-07 PDF link, BIL-13 statement
+ * and statement exports, API-07 signed links). Numbers are display data only (ADR-0008): no path, lookup key or query
+ * filter carries one; a storage key is never shown. Dates are property-local YYYY-MM-DD (BR-MNY-06); amounts are paise.
+ */
+const LocalDateSchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date YYYY-MM-DD')
+  .openapi({ format: 'date', example: '2026-04-01' });
+
+/** Path of one export of one account: both ids are UUID v7 (ADR-0008). */
+export const StatementExportItemParams = AccountItemParams.extend({ exportId: UuidV7Schema });
+
+/** BIL-13: the statement range, both ends inclusive; `fields`/`include` as on every read (API-08). */
+export const StatementQuery = ReadParamsSchema.extend({ from: LocalDateSchema, to: LocalDateSchema }).openapi(
+  'StatementQuery',
+);
+
+/** BIL-13: the body of an export request; the same range rules as the statement. */
+export const StatementRangeBody = z
+  .object({ from: LocalDateSchema, to: LocalDateSchema })
+  .strict()
+  .openapi('StatementRangeRequest');
+
+/** API-07: a signed link and the instant it stops working. Only the link is returned, never a storage key. */
+export const SignedLinkView = z
+  .object({
+    url: z.string().openapi({ example: 'https://objects.example.test/receivables/...?X-Expires=...' }),
+    expiresAt: z.string().datetime().openapi({ example: '2026-11-24T09:05:00.000Z' }),
+  })
+  .openapi('SignedLink');
+
+const MoneyView = z.object({ balanceMinor: z.number().int(), advanceMinor: z.number().int() });
+
+const StatementLineView = z
+  .object({
+    seq: z.number().int(),
+    businessDate: LocalDateSchema,
+    entryType: z.string(),
+    refType: z.string(),
+    refId: UuidV7Schema,
+    balanceDeltaMinor: z.number().int(),
+    advanceDeltaMinor: z.number().int(),
+    runningBalanceMinor: z.number().int(),
+    runningAdvanceMinor: z.number().int(),
+  })
+  .openapi('StatementLine');
+
+/** BIL-13: the statement of one account for a period: opening, ledger lines with running balances, closing (BR-MNY-04). */
+export const StatementView = z
+  .object({
+    accountId: UuidV7Schema,
+    from: LocalDateSchema,
+    to: LocalDateSchema,
+    currency: z.literal('INR'),
+    opening: MoneyView,
+    lines: z.array(StatementLineView),
+    closing: MoneyView,
+  })
+  .openapi('Statement');
+
+/** BIL-13: one statement export. `url` and `urlExpiresAt` are set exactly when `state` is rendered. */
+export const StatementExportView = z
+  .object({
+    id: UuidV7Schema,
+    accountId: UuidV7Schema,
+    from: LocalDateSchema,
+    to: LocalDateSchema,
+    state: z.enum(['requested', 'rendered']),
+    url: z.string().nullable(),
+    urlExpiresAt: z.string().datetime().nullable(),
+  })
+  .openapi('StatementExport');

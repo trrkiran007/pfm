@@ -205,6 +205,7 @@ interface InvoiceDbRow {
   bill_to_member_id: string | null;
   bill_to_sealed: Buffer | null;
   unit_label: string | null;
+  pdf_key: string | null;
   cancelled_at: Date | null;
   cancel_reason: string | null;
   created_at: Date;
@@ -214,7 +215,7 @@ interface InvoiceDbRow {
 const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
   collecting_entity_id, entity_legal_name, entity_tax_registration, source, status,
   issue_date::text AS issue_date, due_date::text AS due_date, subtotal_minor, tax_minor, round_off_minor, total_minor,
-  amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, unit_label, cancelled_at, cancel_reason, created_at, version`;
+  amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, unit_label, pdf_key, cancelled_at, cancel_reason, created_at, version`;
 
 const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   id: r.id,
@@ -241,6 +242,7 @@ const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   billToMemberId: r.bill_to_member_id,
   billToSealed: r.bill_to_sealed ? r.bill_to_sealed.toString('base64') : null,
   unitLabel: r.unit_label,
+  pdfKey: r.pdf_key,
   cancelledAt: r.cancelled_at,
   cancelReason: r.cancel_reason,
   createdAt: r.created_at,
