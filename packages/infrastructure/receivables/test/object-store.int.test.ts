@@ -15,6 +15,16 @@ const PROPERTY = '0193a1c2-7b4e-7c1d-9f00-00000000b002';
 const INVOICE = '0193a1c2-7b4e-7c1d-9f00-00000000b003';
 const PDF = Buffer.from('%PDF-1.4\n% invoice bytes\n%%EOF\n', 'latin1');
 
+const S3_IDENTITY = JSON.stringify({
+  identities: [
+    {
+      name: 'receivables-test',
+      credentials: [{ accessKey: 'AKIATESTONLY', secretKey: 'test-only-secret' }],
+      actions: ['Admin', 'Read', 'Write', 'List', 'Tagging'],
+    },
+  ],
+});
+
 let container: StartedTestContainer;
 let store: S3ReceivablesObjectStore;
 
@@ -37,8 +47,11 @@ async function createBucket(endpoint: string): Promise<void> {
 }
 
 beforeAll(async () => {
+  // A test-only identity, as the Compose stack configures one: without an identity SeaweedFS does not check presigned
+  // signatures or their expiry (observed: an expired link answered 200), so the expiry test needs the identity.
   container = await new GenericContainer('chrislusf/seaweedfs:latest')
-    .withCommand(['server', '-dir=/data', '-s3', '-s3.port=8333'])
+    .withCommand(['server', '-dir=/data', '-s3', '-s3.port=8333', '-s3.config=/etc/seaweedfs/s3.json'])
+    .withCopyContentToContainer([{ content: S3_IDENTITY, target: '/etc/seaweedfs/s3.json' }])
     .withExposedPorts(8333)
     .withWaitStrategy(Wait.forListeningPorts())
     .withStartupTimeout(180_000)
