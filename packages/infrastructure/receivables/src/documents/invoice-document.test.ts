@@ -7,7 +7,7 @@ function view(overrides: Partial<InvoiceDocumentView> = {}): InvoiceDocumentView
   return {
     invoiceId: '0193a1c2-7b4e-7c1d-9f00-0000000000c1',
     number: 'INV/2627/000001',
-    status: 'posted',
+    cancelledOn: null,
     issueDate: '2026-04-01',
     dueDate: '2026-04-16',
     entityLegalName: 'Green Meadows Developers LLP',
@@ -37,6 +37,16 @@ function view(overrides: Partial<InvoiceDocumentView> = {}): InvoiceDocumentView
 }
 
 describe('BIL-07 invoice document: escaping and template (Chromium renders what this builds)', () => {
+  it('O1 (OQ-93): the template prints no settlement status; a cancelled invoice carries the CANCELLED watermark and its date', () => {
+    const posted = renderInvoiceHtml(view());
+    expect(posted).not.toMatch(/Status/);
+    expect(posted).not.toContain('CANCELLED');
+    const cancelled = renderInvoiceHtml(view({ cancelledOn: '2026-12-01' }));
+    expect(cancelled).toContain('CANCELLED');
+    expect(cancelled).toContain('2026-12-01');
+    expect(cancelled).not.toMatch(/Status/);
+  });
+
   it('BIL-07: escapeHtml escapes the five markup characters, once, in one function', () => {
     expect(escapeHtml(`<>&"'`)).toBe('&lt;&gt;&amp;&quot;&#39;');
     expect(escapeHtml('&amp;')).toBe('&amp;amp;');
