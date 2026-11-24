@@ -167,7 +167,9 @@ describe('A5 (M7, OQ-66): a recurring run is not posted before its period invoic
     const run = await preview(w, property);
     const early = await postRun(w, property, run);
     expect(early).toMatchObject({ ok: false, error: { code: 'RUN_NOT_DUE' } });
-    expect(await count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [property])).toBe(0);
+    expect(await count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [property])).toBe(
+      0,
+    );
     const [row] = (
       await db.superPool.query<{ state: string }>(`SELECT state FROM receivables.invoice_run WHERE id = $1`, [run.id])
     ).rows;
@@ -183,7 +185,11 @@ describe('A5 (M7, OQ-66): a recurring run is not posted before its period invoic
     const res = await new InvoiceRunService(w.deps).preview(
       w.admin,
       property,
-      { kind: 'ad_hoc', targets: [{ kind: 'unit', id: units[0]! }], lines: [{ chargeHeadId: head, amountMinor: 50000n, description: 'Event' }] },
+      {
+        kind: 'ad_hoc',
+        targets: [{ kind: 'unit', id: units[0]! }],
+        lines: [{ chargeHeadId: head, amountMinor: 50000n, description: 'Event' }],
+      },
       { key: key(), requestHash: 'adhoc' },
       w.meta,
     );
@@ -346,12 +352,15 @@ describe('R4 (BR-BIL-05, NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING, OQ-04): th
     const { property } = await fixture(w, ['vacant'], 1);
     w.setTime(POST_IST);
     const run = await preview(w, property);
-    await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = '2026-12-02' WHERE property_id = $1`, [
-      property,
-    ]);
+    await db.superPool.query(
+      `UPDATE receivables.collecting_entity SET effective_to = '2026-12-02' WHERE property_id = $1`,
+      [property],
+    );
     const res = await postRun(w, property, run);
     expect(res).toMatchObject({ ok: false, error: { code: 'NO_COLLECTING_ENTITY' } });
-    expect(await count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [property])).toBe(0);
+    expect(await count(`SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [property])).toBe(
+      0,
+    );
   });
 
   it('NO_COLLECTING_ENTITY inside the batch: the run is failed with the code and its items stay ready', async () => {
@@ -360,9 +369,10 @@ describe('R4 (BR-BIL-05, NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING, OQ-04): th
     w.setTime(POST_IST);
     const run = await preview(w, property);
     value(await postRun(w, property, run));
-    await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = '2026-12-02' WHERE property_id = $1`, [
-      property,
-    ]);
+    await db.superPool.query(
+      `UPDATE receivables.collecting_entity SET effective_to = '2026-12-02' WHERE property_id = $1`,
+      [property],
+    );
     const outcome = await new InvoiceRunPoster(w.deps).postRequested(jobFor(w, property, run.id));
     expect(outcome).toMatchObject({ status: 'failed', code: 'NO_COLLECTING_ENTITY' });
     const [row] = (
@@ -389,9 +399,10 @@ describe('R4 (BR-BIL-05, NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING, OQ-04): th
     const run = await preview(w, property);
     value(await postRun(w, property, run));
     // A change taking effect on 5 December exists after the post (set up as the superuser: OQ-04 refuses it through the API).
-    await db.superPool.query(`UPDATE receivables.collecting_entity SET effective_to = '2026-12-05' WHERE property_id = $1`, [
-      property,
-    ]);
+    await db.superPool.query(
+      `UPDATE receivables.collecting_entity SET effective_to = '2026-12-05' WHERE property_id = $1`,
+      [property],
+    );
     await db.superPool.query(
       `INSERT INTO receivables.collecting_entity (id, tenant_id, property_id, legal_name, tax_registration, effective_from, effective_to, account_last4, wrapped_dek, bank_sealed)
        SELECT $1, tenant_id, property_id, 'Next Trust', tax_registration, '2026-12-05', NULL, account_last4, wrapped_dek, bank_sealed
@@ -434,10 +445,7 @@ describe('R4 (BR-BIL-05, NO_COLLECTING_ENTITY, ENTITY_CHANGE_PENDING, OQ-04): th
     const w = makeWorld(db, POST_IST);
     const { property } = await fixture(w, ['vacant'], 1);
     const run = await preview(w, property);
-    const [change, post] = await Promise.all([
-      requestChange(w, property, 'Racing Trust'),
-      postRun(w, property, run),
-    ]);
+    const [change, post] = await Promise.all([requestChange(w, property, 'Racing Trust'), postRun(w, property, run)]);
     expect(change).toMatchObject({ ok: false, error: { code: 'ENTITY_CHANGE_BLOCKED' } });
     expect(post.ok, JSON.stringify(post)).toBe(true);
   });
@@ -552,7 +560,13 @@ describe('R2 (OQ-64, BIL-03): a recurring run bills the billable members through
     const w = makeWorld(db, POST_IST);
     const { property, plan } = await fixture(w, ['vacant'], 1);
     const member = ids.next();
-    w.parties.memberRows.push({ tenantId: w.tenant, propertyId: property, id: member, name: 'Synthetic Member', status: 'invited' });
+    w.parties.memberRows.push({
+      tenantId: w.tenant,
+      propertyId: property,
+      id: member,
+      name: 'Synthetic Member',
+      status: 'invited',
+    });
     await db.superPool.query(
       `INSERT INTO receivables.fee_plan_assignment (id, tenant_id, property_id, fee_plan_id, target_type, target_id)
        VALUES ($1,$2,$3,$4,'property_members',$3)`,

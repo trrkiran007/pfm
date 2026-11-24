@@ -182,7 +182,11 @@ export async function postInvoices(
     abort(domainError('INVALID_STATE', 'A posting cannot mix opening and ad-hoc invoices in one batch'));
   const kind: SeriesKind = opening > 0 ? 'opening' : 'invoice';
   // 1-2. The gate and the issuing entity on the issue date (ADR-0015, OQ-67, BR-RWA-01), shared with every writer.
-  const { settings, entity, today: gateToday } = await enterPostingGate(tx, {
+  const {
+    settings,
+    entity,
+    today: gateToday,
+  } = await enterPostingGate(tx, {
     timezone: ctx.timezone,
     clock: ctx.clock,
     issueOn: ctx.issueOn,

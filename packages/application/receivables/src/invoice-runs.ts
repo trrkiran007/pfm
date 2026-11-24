@@ -1040,26 +1040,26 @@ export class InvoiceRunService {
         this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const run = await tx.runs.get(runId, { forUpdate: true });
           if (!run) return deny({ type: 'invoice_run', id: runId });
-        if (!invoiceRunMachine.canTransition(run.state, 'discarded')) return err(invalidRunState(run.state));
-        if (run.version !== version) return err(versionConflict());
-        const next: InvoiceRunRow = {
-          ...run,
-          state: 'discarded',
-          version: run.version + 1,
-          updatedAt: this.d.clock.now(),
-        };
-        if (!(await tx.runs.update(next, run.version))) return err(versionConflict());
-        await tx.audit.record({
-          action: 'receivables.invoice-run.discarded',
-          entityType: 'invoice_run',
-          entityId: run.id,
-          tenantId,
-          propertyId,
-          ...auditBy(actor, meta),
-          before: { state: run.state },
-          after: { state: 'discarded' },
-        });
-        return ok(runView(next));
+          if (!invoiceRunMachine.canTransition(run.state, 'discarded')) return err(invalidRunState(run.state));
+          if (run.version !== version) return err(versionConflict());
+          const next: InvoiceRunRow = {
+            ...run,
+            state: 'discarded',
+            version: run.version + 1,
+            updatedAt: this.d.clock.now(),
+          };
+          if (!(await tx.runs.update(next, run.version))) return err(versionConflict());
+          await tx.audit.record({
+            action: 'receivables.invoice-run.discarded',
+            entityType: 'invoice_run',
+            entityId: run.id,
+            tenantId,
+            propertyId,
+            ...auditBy(actor, meta),
+            before: { state: run.state },
+            after: { state: 'discarded' },
+          });
+          return ok(runView(next));
         }),
       ),
     );
@@ -1206,7 +1206,12 @@ export class InvoiceRunPoster {
       readonly timezone: string;
       readonly actor: Actor;
       readonly meta: RequestMeta;
-      readonly job: { readonly runId: string; readonly tenantId: string; readonly propertyId: string; readonly eventId: string };
+      readonly job: {
+        readonly runId: string;
+        readonly tenantId: string;
+        readonly propertyId: string;
+        readonly eventId: string;
+      };
     },
   ): Promise<'retry' | { readonly invoices: number; readonly skipped: number }> {
     const gate = await enterPostingGate(tx, { timezone: c.timezone, clock: this.d.clock });
@@ -1284,7 +1289,8 @@ export class InvoiceRunPoster {
       );
     // m7: every decision is a move of the item machine from ready (the database fixes it as well, 0034).
     for (const d of decisions)
-      if (!runItemMachine.canTransition('ready', d.state)) abort(domainError('INVALID_STATE', 'An item cannot move so'));
+      if (!runItemMachine.canTransition('ready', d.state))
+        abort(domainError('INVALID_STATE', 'An item cannot move so'));
     await tx.runItems.decide(
       decisions.map((d) => ({
         id: d.id,
@@ -1484,7 +1490,8 @@ const ITEM_REFUSAL_CODES: ReadonlySet<string> = new Set<string>([
   'CHARGE_HEAD_MISSING',
   'UNIT_NOT_FOUND',
 ]);
-const isItemRefusal = (e: unknown): e is UseCaseAbort => e instanceof UseCaseAbort && ITEM_REFUSAL_CODES.has(e.error.code);
+const isItemRefusal = (e: unknown): e is UseCaseAbort =>
+  e instanceof UseCaseAbort && ITEM_REFUSAL_CODES.has(e.error.code);
 
 interface PostedDraft {
   readonly item: InvoiceRunItemRow;
