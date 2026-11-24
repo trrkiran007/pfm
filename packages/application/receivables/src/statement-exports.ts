@@ -253,35 +253,32 @@ export class StatementExportService {
     readonly eventId: string;
   }): Promise<StatementRenderOutcome> {
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
-    const loaded = await this.d.uow.run(scope, async (tx) => {
-      if (await tx.inbox.seen(STATEMENT_RENDERER_CONSUMER, input.eventId)) return { kind: 'duplicate' as const };
+    const renderer = this.storage.renderer;
+    if (!renderer) throw new Error('no statement renderer is bound in this composition (BIL-13)');
+    // F5 / m3: one transaction holds the subject lock, the inbox check, the render, the put, the rendered mark and the
+    // inbox record. Simultaneous deliveries wait for the lock and find the record; a failed render leaves no record.
+    return this.d.uow.run(scope, async (tx): Promise<StatementRenderOutcome> => {
+      await tx.inbox.lock(`${STATEMENT_RENDERER_CONSUMER}:${input.exportId}`);
+      if (await tx.inbox.seen(STATEMENT_RENDERER_CONSUMER, input.eventId)) return 'duplicate';
       const row = await tx.statementExports.get(input.exportId);
-      if (!row) return { kind: 'not_found' as const };
-      if (row.state === 'rendered') return { kind: 'duplicate' as const };
+      if (!row) return 'not_found';
+      if (row.state === 'rendered') return 'duplicate';
       const built = await statementInTx(tx, row.accountId, { from: row.periodFrom, to: row.periodTo });
       if (!built.ok) throw new Error(`the statement of export ${row.id} could not be built: ${built.error.code}`);
-      return {
-        kind: 'found' as const,
-        snapshot: {
-          exportId: row.id,
-          from: built.value.from,
-          to: built.value.to,
-          opening: built.value.opening,
-          lines: built.value.lines,
-          closing: built.value.closing,
-        } satisfies StatementDocumentSnapshot,
+      const snapshot: StatementDocumentSnapshot = {
+        exportId: row.id,
+        from: built.value.from,
+        to: built.value.to,
+        opening: built.value.opening,
+        lines: built.value.lines,
+        closing: built.value.closing,
       };
-    });
-    if (loaded.kind !== 'found') return loaded.kind;
-    if (!this.storage.renderer) throw new Error('no statement renderer is bound in this composition (BIL-13)');
-    const pdf = await this.storage.renderer.renderStatement(loaded.snapshot);
-    const key = statementPdfKey(input.tenantId, input.propertyId, input.exportId);
-    await this.storage.objects.putObject(key, pdf, 'application/pdf');
-    await this.d.uow.run(scope, async (tx) => {
-      if (await tx.inbox.seen(STATEMENT_RENDERER_CONSUMER, input.eventId)) return;
+      const pdf = await renderer.renderStatement(snapshot);
+      const key = statementPdfKey(input.tenantId, input.propertyId, input.exportId);
+      await this.storage.objects.putObject(key, pdf, 'application/pdf');
       await tx.statementExports.markRendered(input.exportId, key, this.d.clock.now());
       await tx.inbox.record(STATEMENT_RENDERER_CONSUMER, input.eventId, input.tenantId);
+      return 'rendered';
     });
-    return 'rendered';
   }
 }

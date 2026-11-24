@@ -315,6 +315,9 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
             [consumer, eventId, tid],
           );
         },
+        lock: async (subject) => {
+          await client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [subject]);
+        },
       },
       savepoint: async (fn) => {
         savepoints += 1;

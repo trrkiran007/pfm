@@ -211,6 +211,12 @@ export interface ReceivablesTx {
   readonly inbox: {
     seen(consumer: string, eventId: string): Promise<boolean>;
     record(consumer: string, eventId: string, tenantId: string): Promise<void>;
+    /**
+     * I4 slice 7 (ADR-0006, F5 / m3): a transaction-scoped lock on a subject (one invoice or export). A consumer takes it
+     * before it checks the inbox and holds it through its effect and its inbox record, so simultaneous deliveries of one
+     * event run one after the other and only the first renders. A failed effect rolls the lock and the record back together.
+     */
+    lock(subject: string): Promise<void>;
   };
   /** I4 slice 5: runs `fn` inside a savepoint; a failure rolls back to it and rethrows (a single item's refusal, BIL-05). */
   savepoint<T>(fn: () => Promise<T>): Promise<T>;

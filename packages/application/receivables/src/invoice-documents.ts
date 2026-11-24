@@ -89,13 +89,17 @@ function snapshotOf(
 }
 
 /**
- * BIL-07 / BR-BIL-03: renders the PDF of a posted invoice. The stored invoice is read in one transaction (the inbox is checked
- * there too), the document is rendered and put under its UUID key with no transaction open, then the key is set on the invoice
- * and the event is recorded in the inbox in a second transaction. A re-render writes the same key with the same content.
+ * BIL-07 / BR-BIL-03: renders the PDF of a posted invoice from its stored snapshot. A re-render writes the same key with the
+ * same content. The transaction is the unit of the effect: see renderPosted.
  */
 export class InvoiceDocumentService {
   constructor(private readonly d: InvoiceDocumentDeps) {}
 
+  /**
+   * One transaction holds the subject lock, the inbox check, the render, the object put, the key and the inbox record (F5).
+   * Simultaneous deliveries of one event wait for the lock and then find the record, so the PDF is rendered once. A render
+   * that throws rolls the transaction back: no inbox row is left, and the redelivery renders.
+   */
   async renderPosted(input: {
     readonly tenantId: string;
     readonly propertyId: string;
@@ -103,26 +107,22 @@ export class InvoiceDocumentService {
     readonly eventId: string;
   }): Promise<InvoicePdfOutcome> {
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
-    const loaded = await this.d.uow.run(scope, async (tx) => {
-      if (await tx.inbox.seen(INVOICE_PDF_CONSUMER, input.eventId)) return { kind: 'duplicate' as const };
+    return this.d.uow.run(scope, async (tx): Promise<InvoicePdfOutcome> => {
+      await tx.inbox.lock(`${INVOICE_PDF_CONSUMER}:${input.invoiceId}`);
+      if (await tx.inbox.seen(INVOICE_PDF_CONSUMER, input.eventId)) return 'duplicate';
       const row = await tx.invoices.get(input.invoiceId);
-      if (!row) return { kind: 'not_found' as const };
+      if (!row) return 'not_found';
       const lines = (await tx.invoices.linesOf([row.id])).get(row.id) ?? [];
       const billToName =
         row.billToMemberId && row.billToSealed
           ? await tx.billTo.open(row.billToMemberId, row.billToSealed, row.id)
           : null;
-      return { kind: 'found' as const, snapshot: snapshotOf(row, lines, billToName) };
-    });
-    if (loaded.kind !== 'found') return loaded.kind;
-    const pdf = await this.d.renderer.renderInvoice(loaded.snapshot);
-    const key = invoicePdfKey(input.tenantId, input.propertyId, input.invoiceId);
-    await this.d.objects.putObject(key, pdf, 'application/pdf');
-    await this.d.uow.run(scope, async (tx) => {
-      if (await tx.inbox.seen(INVOICE_PDF_CONSUMER, input.eventId)) return;
+      const pdf = await this.d.renderer.renderInvoice(snapshotOf(row, lines, billToName));
+      const key = invoicePdfKey(input.tenantId, input.propertyId, input.invoiceId);
+      await this.d.objects.putObject(key, pdf, 'application/pdf');
       await tx.invoices.setPdfKey(input.invoiceId, key);
       await tx.inbox.record(INVOICE_PDF_CONSUMER, input.eventId, input.tenantId);
+      return 'rendered';
     });
-    return 'rendered';
   }
 }
