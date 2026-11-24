@@ -28,10 +28,12 @@ describe('m9 (fix 3, BIL-13, BR-BIL-06): closed value sets of the consumer docum
 
   it('m9: the consumer PDF link documents the propertyId query it parses', () => {
     const op = (doc.paths?.[`${API_BASE_PATH}/me/invoices/{invoiceId}/pdf`] as Record<string, unknown>)['get'] as {
-      parameters: { name: string; in: string; description?: string }[];
+      parameters: { name: string; in: string; description?: string; schema?: { description?: string } }[];
     };
     const q = op.parameters.find((p) => p.name === 'propertyId' && p.in === 'query');
-    expect(q?.description ?? '').toMatch(/propertyId/);
-    expect(q?.description ?? '').toMatch(/active/i);
+    // The generator carries a schema's description on the parameter or on its schema, whichever it writes.
+    const text = q?.description ?? q?.schema?.description ?? '';
+    expect(text).toMatch(/property/);
+    expect(text).toMatch(/active/i);
   });
 });

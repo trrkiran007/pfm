@@ -5841,7 +5841,14 @@ export interface components {
        * @example 2026-04-01
        */
       businessDate: string;
-      entryType: string;
+      /** @enum {string} */
+      entryType:
+        | 'opening_due'
+        | 'opening_advance'
+        | 'invoice_posted'
+        | 'invoice_cancelled'
+        | 'credit_applied'
+        | 'credit_reversed';
       refType: string;
       /**
        * Format: uuid
@@ -5945,7 +5952,8 @@ export interface components {
        * @example INV/2026-27/000012
        */
       number: string;
-      status: string;
+      /** @enum {string} */
+      status: 'posted' | 'partially_paid' | 'paid' | 'cancelled';
       /**
        * Format: date
        * @example 2026-04-01

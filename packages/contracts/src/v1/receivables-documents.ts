@@ -41,7 +41,15 @@ const StatementLineView = z
   .object({
     seq: z.number().int(),
     businessDate: LocalDateSchema,
-    entryType: z.string(),
+    /** m9 (fix 3): the ledger's closed entry types (BR-MNY-04); a new type is a new contract version. */
+    entryType: z.enum([
+      'opening_due',
+      'opening_advance',
+      'invoice_posted',
+      'invoice_cancelled',
+      'credit_applied',
+      'credit_reversed',
+    ]),
     refType: z.string(),
     refId: UuidV7Schema,
     balanceDeltaMinor: z.number().int(),
@@ -81,7 +89,11 @@ export const StatementExportView = z
  * BR-ACC-02 / OQ-78: the consumer reads name the property by query (the active one when omitted). Strict: no other key is
  * accepted, so the staff `number` filter does not exist under /me (ADR-0008).
  */
-const PropertyQuery = z.object({ propertyId: UuidV7Schema.optional() });
+const PropertyQuery = z.object({
+  propertyId: UuidV7Schema.optional().openapi({
+    description: 'The property to read in. Omitted, the caller’s active property is used (IAM-06).',
+  }),
+});
 
 export const ConsumerListQuery = ListParamsSchema.extend(PropertyQuery.shape).strict().openapi('ConsumerListQuery');
 export const ConsumerReadQuery = ReadParamsSchema.extend(PropertyQuery.shape).strict().openapi('ConsumerReadQuery');
@@ -104,7 +116,8 @@ export const ConsumerInvoiceView = z
     number: z
       .string()
       .openapi({ description: 'Display only (ADR-0008); never a lookup key.', example: 'INV/2026-27/000012' }),
-    status: z.string(),
+    /** m9 (fix 3): a consumer never sees a draft; the settlement states of a posted invoice (BIL-09). */
+    status: z.enum(['posted', 'partially_paid', 'paid', 'cancelled']),
     issueDate: LocalDateSchema,
     dueDate: LocalDateSchema,
     unitLabel: z.string().nullable(),
