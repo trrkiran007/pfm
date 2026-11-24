@@ -115,6 +115,7 @@ async function seriesFor(
     taxRegistration: entity.taxRegistration,
     prefix: latest.prefix,
     nextNumber: 1,
+    startNumber: 1,
     firstUsedAt: null,
     retiredAt: null,
     version: 1,

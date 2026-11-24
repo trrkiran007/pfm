@@ -95,9 +95,17 @@ export class InvoiceReconciliation {
         });
       }
     });
+    // M1: one alert per number series per check, however many findings it has; a ledger or run finding alerts on its own.
+    const seriesAlerted = new Set<string>();
     for (const f of found) {
       const attrs = { tenantId, propertyId, kind: f.kind, subjectId: f.subjectId };
-      this.d.alerts.alert(SERIES_KINDS.has(f.kind) ? NUMBER_SERIES_GAP_ALERT : RECONCILIATION_MISMATCH_ALERT, attrs);
+      if (SERIES_KINDS.has(f.kind)) {
+        if (seriesAlerted.has(f.subjectId)) continue;
+        seriesAlerted.add(f.subjectId);
+        this.d.alerts.alert(NUMBER_SERIES_GAP_ALERT, attrs);
+        continue;
+      }
+      this.d.alerts.alert(RECONCILIATION_MISMATCH_ALERT, attrs);
     }
     return inserted;
   }
@@ -174,7 +182,7 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
       });
 
   for (const series of await reader.series())
-    for (const f of seriesFindings(series.numbers, series.nextNumber)) {
+    for (const f of seriesFindings(series.numbers, series.nextNumber, series.startNumber)) {
       const { expected, actual } = describeSeries(f);
       out.push({ kind: f.kind, subjectKind: 'number_series', subjectId: series.id, expected, actual });
     }
@@ -204,7 +212,7 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
 function describeSeries(f: ReturnType<typeof seriesFindings>[number]): { expected: string; actual: string } {
   switch (f.kind) {
     case 'series_gap':
-      return { expected: String(f.missing), actual: 'absent' };
+      return { expected: f.through === undefined ? String(f.missing) : `${f.missing}-${f.through}`, actual: 'absent' };
     case 'series_duplicate':
       return { expected: 'unique', actual: String(f.sequenceNo) };
     case 'series_next_number':

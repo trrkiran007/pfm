@@ -533,6 +533,7 @@ export class CollectingEntityService {
       taxRegistration: input.taxRegistration,
       prefix: prefixes[kind],
       nextNumber: 1,
+      startNumber: 1,
       firstUsedAt: null,
       retiredAt: null,
       version: 1,

@@ -149,6 +149,7 @@ export class NumberSeriesService {
                   taxRegistration: entity.taxRegistration,
                   prefix,
                   nextNumber: 1,
+                  startNumber: 1,
                   firstUsedAt: null,
                   retiredAt: null,
                   version: 1,
@@ -236,6 +237,8 @@ export class NumberSeriesService {
             ...row,
             prefix: changed.prefix,
             nextNumber: changed.nextNumber,
+            // M1: before the first use the configured next number is the series' start (the gaps are counted from it).
+            startNumber: row.firstUsedAt === null ? changed.nextNumber : row.startNumber,
             version: row.version + 1,
           };
           if (!(await tx.series.update(next, expectedVersion))) abort(versionConflict());

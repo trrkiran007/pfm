@@ -70,6 +70,7 @@ export const numberSeries = receivablesSchema.table('number_series', {
   taxRegistration: text('tax_registration'),
   prefix: text('prefix').notNull(),
   nextNumber: integer('next_number').notNull(),
+  startNumber: integer('start_number').notNull().default(1),
   firstUsedAt: ts('first_used_at'),
   retiredAt: ts('retired_at'),
   createdAt: ts('created_at').notNull().defaultNow(),

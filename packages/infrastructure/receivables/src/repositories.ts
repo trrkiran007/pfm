@@ -52,6 +52,7 @@ const toSeries = (r: typeof s.numberSeries.$inferSelect): NumberSeriesRow => ({
   taxRegistration: r.taxRegistration,
   prefix: r.prefix,
   nextNumber: r.nextNumber,
+  startNumber: r.startNumber,
   firstUsedAt: r.firstUsedAt,
   retiredAt: r.retiredAt,
   version: r.version,
@@ -257,9 +258,9 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
   async insertIfAbsent(row: NumberSeriesRow): Promise<void> {
     await this.db.execute(sql`
       INSERT INTO receivables.number_series (id, tenant_id, property_id, collecting_entity_id, series, financial_year,
-        tax_registration, prefix, next_number, version, created_by, updated_by)
+        tax_registration, prefix, next_number, start_number, version, created_by, updated_by)
       VALUES (${row.id}, ${row.tenantId}, ${row.propertyId}, ${row.collectingEntityId}, ${row.series},
-        ${row.financialYear}, ${row.taxRegistration}, ${row.prefix}, ${row.nextNumber}, ${row.version},
+        ${row.financialYear}, ${row.taxRegistration}, ${row.prefix}, ${row.nextNumber}, ${row.startNumber}, ${row.version},
         ${this.userId}, ${this.userId})
       ON CONFLICT ON CONSTRAINT number_series_one_per_year DO NOTHING`);
   }
@@ -277,6 +278,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
         taxRegistration: r.taxRegistration,
         prefix: r.prefix,
         nextNumber: r.nextNumber,
+        startNumber: r.startNumber,
         version: r.version,
         createdBy: this.userId,
         updatedBy: this.userId,
@@ -290,6 +292,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
       .set({
         prefix: row.prefix,
         nextNumber: row.nextNumber,
+        startNumber: row.startNumber,
         financialYear: row.financialYear,
         version: row.version,
         updatedAt: sql`now()`,

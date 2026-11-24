@@ -57,6 +57,15 @@ describe('ADM-04 / OQ-69 change a series before its first use', () => {
     expect(r.ok && r.value.nextNumber).toBe(50);
   });
 
+  it('M1 (BR-MNY-05): the next number set before the first use is the configured start of the series (the gaps are counted from it)', async () => {
+    const { fake, svc } = setup();
+    fake.seedEntity({ from: '2026-04-01' as LocalDate });
+    const id = fake.state.series[0]?.id ?? '';
+    const r = await svc.update(ADMIN, PROPERTY, id, { nextNumber: 50 }, 1, META);
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(fake.state.series[0]?.startNumber).toBe(50);
+  });
+
   it('OQ-69: a prefix of five characters, or one with a slash, is VALIDATION_FAILED', async () => {
     const { fake, svc } = setup();
     fake.seedEntity({ from: '2026-04-01' as LocalDate });

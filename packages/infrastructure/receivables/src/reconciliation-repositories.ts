@@ -52,16 +52,26 @@ export class PgReconciliationReader implements ReconciliationReader {
   }
 
   async series() {
-    const { rows } = await this.client.query<{ id: string; next_number: number; numbers: number[] | null }>(
-      `SELECT s.id, s.next_number,
+    const { rows } = await this.client.query<{
+      id: string;
+      next_number: number;
+      start_number: number;
+      numbers: number[] | null;
+    }>(
+      `SELECT s.id, s.next_number, s.start_number,
               array_agg(i.sequence_no ORDER BY i.sequence_no) FILTER (WHERE i.sequence_no IS NOT NULL) AS numbers
          FROM receivables.number_series s
          LEFT JOIN receivables.invoice i ON i.number_series_id = s.id AND i.tenant_id = s.tenant_id AND i.property_id = s.property_id
         WHERE s.tenant_id = $1 AND s.property_id = $2
-        GROUP BY s.id, s.next_number ORDER BY s.id`,
+        GROUP BY s.id, s.next_number, s.start_number ORDER BY s.id`,
       [this.tenantId, this.propertyId],
     );
-    return rows.map((r) => ({ id: r.id, nextNumber: r.next_number, numbers: (r.numbers ?? []).map(Number) }));
+    return rows.map((r) => ({
+      id: r.id,
+      nextNumber: r.next_number,
+      startNumber: r.start_number,
+      numbers: (r.numbers ?? []).map(Number),
+    }));
   }
 
   async runs() {

@@ -524,8 +524,8 @@ export class FakeReceivables {
         const i = s.series.findIndex((r) => r.id === row.id && here(r) && r.retiredAt === null);
         const current = s.series[i];
         if (!current || current.version !== expectedVersion) return false;
-        const { prefix, nextNumber, financialYear, version } = row;
-        const next = { ...current, prefix, nextNumber, financialYear, version };
+        const { prefix, nextNumber, startNumber, financialYear, version } = row;
+        const next = { ...current, prefix, nextNumber, startNumber, financialYear, version };
         assertSeriesUnique(s.series, next);
         mark();
         s.series[i] = next;
@@ -861,6 +861,7 @@ export class FakeReceivables {
         taxRegistration: row.taxRegistration,
         prefix: kind === 'invoice' ? 'INV' : 'OPN',
         nextNumber: 1,
+        startNumber: 1,
         firstUsedAt: opts.used ? NOW : null,
         retiredAt: null,
         version: 1,

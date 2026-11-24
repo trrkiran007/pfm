@@ -58,3 +58,11 @@ END
 $$;
 CREATE TRIGGER reconciliation_finding_no_change BEFORE UPDATE OR DELETE ON receivables.reconciliation_finding
   FOR EACH ROW EXECUTE FUNCTION receivables.reconciliation_finding_append_only();
+
+-- ---------- Series start (M1, BR-MNY-05, R-01) ----------
+-- The configured start of a number series: the next number it is configured with before its first use (ADM-04), or 1 when it
+-- is opened. Backfilled from next_number while a series is unused, else 1. The reconciliation counts gaps from it, so a
+-- series that starts at 50 is not a gap of 1 to 49 (I4 slice 6). The append-only guard of number_series is unchanged.
+ALTER TABLE receivables.number_series ADD COLUMN start_number integer NOT NULL DEFAULT 1
+  CHECK (start_number BETWEEN 1 AND 1000000);
+UPDATE receivables.number_series SET start_number = CASE WHEN first_used_at IS NULL THEN next_number ELSE 1 END;

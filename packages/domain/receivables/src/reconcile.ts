@@ -3,26 +3,38 @@
  * section 7: a mismatch alerts and is never auto-corrected).
  */
 export type SeriesFinding =
-  | { readonly kind: 'series_gap'; readonly missing: number }
+  | { readonly kind: 'series_gap'; readonly missing: number; readonly through?: number }
   | { readonly kind: 'series_duplicate'; readonly sequenceNo: number }
   | { readonly kind: 'series_next_number'; readonly expected: number; readonly actual: number };
 
 /**
  * The sequence numbers of a series (the numbers of its issued documents, cancelled ones included) against its next number.
- * Numbers start at 1; the next number must be the last number plus one (BR-MNY-05).
+ * The series starts at `startNumber` (M1: its configured start, 1 when opened); the next number must be the highest number
+ * issued plus one, or the start when nothing is issued (BR-MNY-05). A gap is one finding for each run of missing numbers:
+ * `missing` is its first number and `through` its last, present only when the run is longer than one number. A number
+ * below the start is not part of the series and is not counted.
  */
-export function seriesFindings(sequenceNos: readonly number[], nextNumber: number): SeriesFinding[] {
+export function seriesFindings(
+  sequenceNos: readonly number[],
+  nextNumber: number,
+  startNumber = 1,
+): SeriesFinding[] {
   const sorted = [...sequenceNos].sort((a, b) => a - b);
   const findings: SeriesFinding[] = [];
-  let previous = 0;
+  let previous = startNumber - 1;
   for (const n of sorted) {
+    if (n < startNumber) continue;
     if (n === previous) {
       // Each duplicated value is reported once, however many times it repeats.
       if (findings.every((f) => f.kind !== 'series_duplicate' || f.sequenceNo !== n))
         findings.push({ kind: 'series_duplicate', sequenceNo: n });
       continue;
     }
-    for (let missing = previous + 1; missing < n; missing++) findings.push({ kind: 'series_gap', missing });
+    if (n > previous + 1) {
+      const missing = previous + 1;
+      const through = n - 1;
+      findings.push(through > missing ? { kind: 'series_gap', missing, through } : { kind: 'series_gap', missing });
+    }
     previous = n;
   }
   const expected = previous + 1;
