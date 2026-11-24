@@ -225,6 +225,10 @@ export function danglingAssignments(
 /** The content of one account as the snapshot hashes it (never line ids, OQ-66, M5). */
 export interface RunItemSnapshot {
   readonly subjectKey: string;
+  /** A6: the primary occupant of the unit at the preview (a member id, never a name); null for a member or a vacant unit. */
+  readonly occupantMemberId: string | null;
+  /** A6: the parking spaces allotted to the unit at the preview (space unit ids). */
+  readonly parkingSpaceIds: readonly string[];
   readonly feePlanId: string;
   readonly feePlanVersion: number;
   readonly headValues: readonly HeadValues[];
@@ -247,6 +251,8 @@ export function runSnapshotText(items: readonly RunItemSnapshot[]): string {
   return JSON.stringify(
     ordered.map((i) => ({
       subjectKey: i.subjectKey,
+      occupantMemberId: i.occupantMemberId,
+      parkingSpaceIds: [...i.parkingSpaceIds].sort(),
       feePlanId: i.feePlanId,
       feePlanVersion: i.feePlanVersion,
       headValues: [...i.headValues]

@@ -171,6 +171,9 @@ interface PlannedItem {
 
 /** The planning facts of one moment, read in one REPEATABLE READ transaction (m1). */
 interface PlanningFacts {
+  /** A6: the primary occupant (member id) of each unit, and the allotted parking spaces of each unit, read before the transaction. */
+  readonly occupantOf: ReadonlyMap<string, string>;
+  readonly allotmentsOf: ReadonlyMap<string, readonly string[]>;
   readonly settings: BillingSettings;
   readonly period: { readonly start: LocalDate; readonly end: LocalDate } | null;
   readonly heads: ReadonlyMap<string, ChargeHeadRow>;
@@ -223,9 +226,12 @@ function payloadOf(
   result: PreviewAccountResult,
   heads: ReadonlyMap<string, ChargeHeadRow>,
   descriptions: ReadonlyMap<string, string>,
+  facts: SubjectFacts,
 ): RunItemPayload {
   const used = [...new Set(result.lines.map((l) => l.chargeHeadId))];
   return {
+    occupantMemberId: facts.occupantMemberId,
+    parkingSpaceIds: [...facts.parkingSpaceIds],
     lines: result.lines.map((l) => ({
       chargeHeadId: l.chargeHeadId,
       // C6: an omitted description (the field is optional) is the charge head's name, never an empty line.
@@ -265,9 +271,12 @@ function contentOf(
   feePlanVersion: number,
   result: PreviewAccountResult,
   headValues: ReadonlyMap<string, HeadValues>,
+  facts: SubjectFacts,
 ): RunItemSnapshot {
   return {
     subjectKey,
+    occupantMemberId: facts.occupantMemberId,
+    parkingSpaceIds: [...facts.parkingSpaceIds],
     feePlanId,
     feePlanVersion,
     headValues: [...new Set(result.lines.map((l) => l.chargeHeadId))].flatMap((id) => {
@@ -315,6 +324,7 @@ function fromPreview(
   descriptions: ReadonlyMap<string, string>,
   feePlan: { readonly id: string; readonly version: number } | null,
   key: string,
+  facts: SubjectFacts,
 ): PlannedItem {
   if (result.state !== 'ready')
     return plannedWith(kind, id, result.state, result.code, { warnings: [...result.warnings] });
@@ -324,11 +334,24 @@ function fromPreview(
     warnings: [...result.warnings],
     feePlanId: feePlan?.id ?? null,
     feePlanVersion: feePlan?.version ?? null,
-    payload: payloadOf(result, heads, descriptions),
+    payload: payloadOf(result, heads, descriptions, facts),
     totalMinor: result.totalMinor,
-    content: contentOf(key, planId, planVersion, result, headValues),
+    content: contentOf(key, planId, planVersion, result, headValues, facts),
   });
 }
+
+/** A6 (CLAUDE.md section 5): what the preview reads about a subject beyond its plan: the occupant and the parking spaces. */
+interface SubjectFacts {
+  /** The primary occupant of the unit (a member id); null for a member, a vacant unit or none read. */
+  readonly occupantMemberId: string | null;
+  /** The parking spaces allotted to the unit (space unit ids). */
+  readonly parkingSpaceIds: readonly string[];
+}
+const NO_SUBJECT_FACTS: SubjectFacts = { occupantMemberId: null, parkingSpaceIds: [] };
+const subjectFactsOf = (f: PlanningFacts, unitId: string): SubjectFacts => ({
+  occupantMemberId: f.occupantOf.get(unitId) ?? null,
+  parkingSpaceIds: f.allotmentsOf.get(unitId) ?? [],
+});
 
 /**
  * R2 (BIL-05, OQ-64, pure, given the facts): the items of the billable members of a recurring run. A member is priced by its
@@ -368,6 +391,7 @@ function planRecurringMembers(members: readonly MemberRef[], f: PlanningFacts): 
       new Map(),
       plan ? { id: plan.id, version: plan.version } : null,
       key,
+      NO_SUBJECT_FACTS,
     );
   });
 }
@@ -417,6 +441,7 @@ function planRecurring(units: readonly UnitRef[], f: PlanningFacts): PlannedItem
       new Map(),
       plan ? { id: plan.id, version: plan.version } : null,
       key,
+      subjectFactsOf(f, u.id),
     );
   });
 }
@@ -452,7 +477,7 @@ function planAdHoc(
         vacant: false,
         skipVacantUnits: false,
       });
-      return fromPreview('member', t.id, result, f.heads, f.headValues, descriptions, null, key);
+      return fromPreview('member', t.id, result, f.heads, f.headValues, descriptions, null, key, NO_SUBJECT_FACTS);
     }
     const unit = units.get(t.id);
     // m15: a unit the property does not hold is its own exception code (the request itself answers 404 first, factsOf).
@@ -472,7 +497,7 @@ function planAdHoc(
       vacant: unit.status === 'vacant',
       skipVacantUnits: false,
     });
-    return fromPreview('unit', t.id, result, f.heads, f.headValues, descriptions, null, key);
+    return fromPreview('unit', t.id, result, f.heads, f.headValues, descriptions, null, key, subjectFactsOf(f, t.id));
   });
 }
 
@@ -511,7 +536,7 @@ async function readFacts(
   tx: ReceivablesTx,
   subjects: { readonly unitIds: readonly string[]; readonly memberIds: readonly string[] },
   day: LocalDate | null,
-): Promise<PlanningFacts> {
+): Promise<Omit<PlanningFacts, 'occupantOf' | 'allotmentsOf'>> {
   // The stored settings, or the BRD defaults (CLAUDE.md section 1.12) when the property has never saved any.
   const settings = (await tx.settings.get())?.settings ?? DEFAULT_BILLING_SETTINGS;
   const period = day === null ? null : billingPeriodContaining(day, settings);
@@ -564,6 +589,14 @@ async function readFacts(
   };
 }
 
+/** The subjects a plan reads: the units and members, and for each unit its occupant and parking spaces (A6), read before the transaction. */
+interface PlanFacts {
+  readonly units: readonly UnitRef[];
+  readonly members: readonly MemberRef[];
+  readonly occupantOf: ReadonlyMap<string, string>;
+  readonly allotmentsOf: ReadonlyMap<string, readonly string[]>;
+}
+
 export class InvoiceRunService {
   constructor(private readonly d: ReceivablesDeps) {}
 
@@ -573,12 +606,13 @@ export class InvoiceRunService {
     propertyId: string,
     input: RunPreviewInput,
     day: LocalDate | null,
-    facts: { readonly units: readonly UnitRef[]; readonly members: readonly MemberRef[] },
+    facts: PlanFacts,
   ): Promise<Planning> {
     const unitIds = facts.units.map((u) => u.id);
     const memberIds = facts.members.map((m) => m.id);
     return this.d.uow.snapshot({ tenantId, propertyId }, async (tx) => {
-      const f = await readFacts(tx, { unitIds, memberIds }, input.kind === 'recurring' ? day : null);
+      const read = await readFacts(tx, { unitIds, memberIds }, input.kind === 'recurring' ? day : null);
+      const f: PlanningFacts = { ...read, occupantOf: facts.occupantOf, allotmentsOf: facts.allotmentsOf };
       const items =
         input.kind === 'recurring'
           ? [...planRecurring(facts.units, f), ...planRecurringMembers(facts.members, f)]
@@ -619,14 +653,13 @@ export class InvoiceRunService {
     propertyId: string,
     input: RunPreviewInput,
   ): Promise<
-    | { readonly ok: true; readonly units: UnitRef[]; readonly members: MemberRef[] }
-    | { readonly ok: false; readonly kind: 'unit' | 'member'; readonly id: string }
+    ({ readonly ok: true } & PlanFacts) | { readonly ok: false; readonly kind: 'unit' | 'member'; readonly id: string }
   > {
     if (input.kind === 'recurring') {
       // R2 (OQ-64): a recurring run bills the units and the billable members (members of the property, never archived).
       const units = await this.d.parties.allUnits(tenantId, propertyId);
       const members = await this.d.parties.billableMembers(tenantId, propertyId);
-      return { ok: true, units, members };
+      return { ok: true, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
     }
     const unitIds = input.targets.filter((t) => t.kind === 'unit').map((t) => t.id);
     const memberIds = input.targets.filter((t) => t.kind === 'member').map((t) => t.id);
@@ -638,7 +671,31 @@ export class InvoiceRunService {
     if (lackUnit !== undefined) return { ok: false, kind: 'unit', id: lackUnit };
     const lackMember = memberIds.find((id) => !haveMember.has(id));
     if (lackMember !== undefined) return { ok: false, kind: 'member', id: lackMember };
-    return { ok: true, units, members };
+    return { ok: true, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
+  }
+
+  /**
+   * A6 (CLAUDE.md section 5): the primary occupant of each unit and its allotted parking spaces, each read once for the whole
+   * run (one batched read of each), before any transaction. The preview stores them; the post re-reads them (PREVIEW_STALE
+   * on a change); the batch bills the occupant stored with the item, never a live read.
+   */
+  private async withSubjects(
+    tenantId: string,
+    propertyId: string,
+    units: readonly UnitRef[],
+    members: readonly MemberRef[],
+  ): Promise<PlanFacts> {
+    const occupantOf = new Map<string, string>();
+    const allotmentsOf = new Map<string, string[]>();
+    const unitIds = units.map((u) => u.id);
+    if (unitIds.length > 0) {
+      const asOf = this.d.clock.now();
+      for (const o of await this.d.parties.primaryOccupants(tenantId, propertyId, unitIds, asOf))
+        occupantOf.set(o.unitId, o.memberId);
+      for (const a of await this.d.parties.parkingAllotments(tenantId, propertyId, unitIds, asOf))
+        allotmentsOf.set(a.flatUnitId, [...(allotmentsOf.get(a.flatUnitId) ?? []), a.spaceUnitId]);
+    }
+    return { units, members, occupantOf, allotmentsOf };
   }
 
   /** BIL-05 / BIL-08: a preview. Writes the run and its items only; no invoice, number, ledger row or account. */
@@ -1085,7 +1142,7 @@ export interface PostOutcome {
  * never reads a unit or a plan through the parties; it posts the stored content.
  */
 export type RunPosterDeps = Pick<ReceivablesDeps, 'uow' | 'ids' | 'clock' | 'properties'> & {
-  readonly parties: Pick<BillingParties, 'primaryOccupants' | 'members'>;
+  readonly parties: Pick<BillingParties, 'members'>;
 };
 
 /** The worker's processor: posts the ready items of a run in batches of its stored size, one transaction each. */
@@ -1165,17 +1222,20 @@ export class InvoiceRunPoster {
     }
   }
 
-  /** The bill-to names of a batch, read before its transaction (OQ-64, OQ-78); archived members are never billed. */
+  /**
+   * The bill-to names of a batch, read before its transaction (OQ-64, OQ-78); archived members are never billed. A6: the
+   * occupant of a unit is the one stored with its item at the preview (no live occupant read); only names are read here.
+   */
   private async namesOf(
     tenantId: string,
     propertyId: string,
     batch: readonly InvoiceRunItemRow[],
   ): Promise<{ readonly occupantOf: ReadonlyMap<string, string | null>; readonly names: ReadonlyMap<string, string> }> {
-    const unitIds = [...new Set(batch.filter((i) => i.subjectKind === 'unit').map((i) => i.subjectId))];
-    const occupantOf = new Map<string, string | null>(unitIds.map((id) => [id, null] as const));
-    if (unitIds.length > 0)
-      for (const o of await this.d.parties.primaryOccupants(tenantId, propertyId, unitIds, this.d.clock.now()))
-        occupantOf.set(o.unitId, o.memberId);
+    const occupantOf = new Map<string, string | null>(
+      batch.flatMap((i) =>
+        i.subjectKind === 'unit' ? [[i.subjectId, i.snapshot?.occupantMemberId ?? null] as const] : [],
+      ),
+    );
     const memberIds = [
       ...new Set([
         ...batch.filter((i) => i.subjectKind === 'member').map((i) => i.subjectId),
@@ -1435,6 +1495,8 @@ function draftOf(
   names: { readonly occupantOf: ReadonlyMap<string, string | null>; readonly names: ReadonlyMap<string, string> },
 ): PostingDraft {
   const payload: RunItemPayload = item.snapshot ?? {
+    occupantMemberId: null,
+    parkingSpaceIds: [],
     lines: [],
     headValues: [],
     roundOffMinor: '0',

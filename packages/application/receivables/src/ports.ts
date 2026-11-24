@@ -302,6 +302,13 @@ export interface BillingParties {
   structureNodeIds(tenantId: string, propertyId: string, nodeIds: readonly string[]): Promise<string[]>;
   /** BIL-03: the unit types of the property among the given ids (property-registry). */
   unitTypeIds(tenantId: string, propertyId: string, typeIds: readonly string[]): Promise<string[]>;
+  /** I4 slice 5 (A6): the parking spaces allotted, as of the instant, to the given flats (one batched read). */
+  parkingAllotments(
+    tenantId: string,
+    propertyId: string,
+    flatUnitIds: readonly string[],
+    asOf: Date,
+  ): Promise<{ readonly flatUnitId: string; readonly spaceUnitId: string }[]>;
 }
 
 /** The two parties an account can belong to (BIL-03, OQ-64). */
@@ -742,6 +749,10 @@ export interface InvoiceRunItemRow {
 
 /** The content of a ready item: its lines with their head values and totals (never a name, never a line id). */
 export interface RunItemPayload {
+  /** A6: the primary occupant at the preview (a member id only); the poster bills this stored occupant, never a live read. */
+  readonly occupantMemberId: string | null;
+  /** A6: the parking spaces allotted at the preview (space unit ids), part of the hash. */
+  readonly parkingSpaceIds: readonly string[];
   readonly lines: readonly {
     readonly chargeHeadId: string;
     readonly description: string;

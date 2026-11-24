@@ -100,6 +100,13 @@ export class StubParties implements BillingParties {
       .filter((o) => o.tenantId === tenantId && o.propertyId === propertyId && unitIds.includes(o.unitId))
       .map((o) => ({ unitId: o.unitId, memberId: o.memberId }));
   }
+  /** I4 slice 5 (A6): the parking spaces allotted to the given flats. */
+  readonly allotments: { tenantId: string; propertyId: string; flatUnitId: string; spaceUnitId: string }[] = [];
+  async parkingAllotments(tenantId: string, propertyId: string, flatUnitIds: readonly string[]) {
+    return this.allotments
+      .filter((a) => a.tenantId === tenantId && a.propertyId === propertyId && flatUnitIds.includes(a.flatUnitId))
+      .map((a) => ({ flatUnitId: a.flatUnitId, spaceUnitId: a.spaceUnitId }));
+  }
   /** I4 slice 5 (R2, OQ-64): the property's members that are not archived. */
   async billableMembers(tenantId: string, propertyId: string): Promise<MemberRef[]> {
     return this.memberRows

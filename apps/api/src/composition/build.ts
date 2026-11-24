@@ -364,6 +364,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           taxCode: h.taxCode,
         })),
       primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      // I4 slice 5 (A6): the parking spaces allotted to the flats, as of the instant (property-registry, one query).
+      parkingAllotments: async (t, p, unitIds, asOf) =>
+        (await registryQueries.getParkingAllotments(t, p, asOf, [...unitIds])).map((a) => ({
+          flatUnitId: a.unitId,
+          spaceUnitId: a.spaceUnitId,
+        })),
       // I4 slice 5 (R2, OQ-64): the billable members of the property for a recurring run (one published query).
       billableMembers: async (t, p) =>
         (await residencyQueries.getBillableMembers(t, p)).map((m) => ({ id: m.id, name: m.name, status: m.status })),

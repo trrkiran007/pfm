@@ -42,7 +42,7 @@ function makePoster(): InvoiceRunPoster {
       },
     },
     parties: {
-      primaryOccupants: (t, p, unitIds, asOf) => s.residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      // A6: the poster bills the occupant stored at the preview; it reads only the names of the members.
       members: async (t, p, memberIds) =>
         (await s.residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({
           id: m.id,
@@ -331,7 +331,9 @@ describe('BIL-05 bounded published reads (NFR-02, hollow test strengthened)', ()
       expect(res.body.counts.items).toBe(200);
       expect(units.mock.calls.length, 'one units read for the whole run').toBeLessThanOrEqual(1);
       expect(occupants.mock.calls.length, 'one batched occupant read for the whole run').toBeLessThanOrEqual(1);
-      expect(allotments.mock.calls.length, 'one batched parking allotments read for the whole run').toBeLessThanOrEqual(1);
+      expect(allotments.mock.calls.length, 'one batched parking allotments read for the whole run').toBeLessThanOrEqual(
+        1,
+      );
       expect(members.mock.calls.length, 'one billable members read for the whole run').toBeLessThanOrEqual(1);
     } finally {
       units.mockRestore();

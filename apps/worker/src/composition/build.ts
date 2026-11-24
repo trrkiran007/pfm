@@ -98,7 +98,7 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
       },
     },
     parties: {
-      primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      // A6: the poster bills the occupant stored at the preview with its item; it reads only the names of the members.
       members: async (t, p, memberIds) =>
         (await residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({
           id: m.id,

@@ -722,6 +722,7 @@ export class FakeReceivables {
         unitTypeIds: async (_tenantId, _propertyId, typeIds) =>
           this.facts.unitTypes.filter((id) => typeIds.includes(id)),
         primaryOccupants: unsupportedInFake('parties.primaryOccupants'),
+        parkingAllotments: unsupportedInFake('parties.parkingAllotments'),
         billableMembers: unsupportedInFake('parties.billableMembers'),
       },
     };
