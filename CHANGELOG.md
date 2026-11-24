@@ -86,6 +86,12 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Events: `receivables.invoice-run.post-requested.v1`, `posted.v1`, `failed.v1` and `awaiting-approval.v1` (the last emitted by Slice 6). `invoice.posted.v1` `source` admits `recurring`, unreleased.
 - An unfinished run blocks a collecting-entity change (OQ-04). A worker-only system entry point exists for the Slice 6 scheduler.
 
+### Added (I4 slice 6: schedule, notifier, reconciliation)
+- Scheduler: one recurring run per property and period on its invoice day in the property timezone, wait for approval (default) or auto-post per property, with catch-up within the period for properties configured before the invoice day; idempotent across re-fires, redelivery and two replicas (BIL-06, OQ-67, OQ-89, OQ-90).
+- Stale-posting sweeper; per-property isolation and a refusal alert per property; retryable refusals retried by the queue; intervals as worker settings (BIL-06, NFR-13).
+- Notifier on the fake notification port: "invoice issued" to the bill-to member, nothing for a vacant unit or opening dues; inbox-deduped, 3 retries then failed with a dead-letter record; retry attempts per consumer (BR-COM-04, OQ-12, OQ-91, OQ-92).
+- Migration 0035: append-only reconciliation findings with RLS, and `number_series.start_number`. Nightly reconciliation of balances, advance, amount paid, number series and run counters writes audited findings and alerts, and never corrects (R-01, BR-MNY-04, BR-MNY-05, ADM-01, NFR-13).
+
 ### Changed
 - Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
 
