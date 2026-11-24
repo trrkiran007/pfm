@@ -42,7 +42,7 @@ async function visibleText(html: string): Promise<string> {
   try {
     const page = await browser.newPage({ javaScriptEnabled: true });
     await page.setContent(html, { waitUntil: 'load' });
-    return await page.evaluate(() => document.body.innerText);
+    return (await page.evaluate('document.body.innerText')) as string;
   } finally {
     await browser.close();
   }
