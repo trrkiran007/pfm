@@ -164,7 +164,8 @@ describe('BIL-13 / BR-MNY-04 a statement is the ledger of an account between two
     value(await post(w, property, unit));
     const accountId = await accountOf(property, unit);
     value(await statementOf(w, property, accountId, '2026-01-01', '2026-12-31'));
-    const out = await statementOf(w, property, accountId, '2026-01-01', '2027-01-01');
+    // 1 January 2026 to 1 January 2027 both ends inclusive is 366 days; one more day is refused.
+    const out = await statementOf(w, property, accountId, '2026-01-01', '2027-01-02');
     expect(out.ok).toBe(false);
     if (!out.ok) expect(out.error.code).toBe('VALIDATION_FAILED');
   });
