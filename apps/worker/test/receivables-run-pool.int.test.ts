@@ -5,6 +5,13 @@ import { receivablesRunJobs } from '../src/receivables/run-jobs';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import { fakeParties, flat, receivablesDepsFor, seedBilling, type FakeProperty } from './support/receivables';
 
+import { receivablesRunServices } from '../src/composition/receivables-runs';
+import type { ReceivablesRunJobsConfig } from '../src/receivables/run-jobs';
+
+/** The run jobs over the services the composition root builds from the deps (m7). */
+const runJobs = (cfg: ReceivablesRunJobsConfig, deps: Parameters<typeof receivablesRunServices>[0], alerts: { alert: (n: string, a: Record<string, string | number>) => void }) =>
+  receivablesRunJobs(cfg, receivablesRunServices(deps, alerts));
+
 /**
  * I4 slice 6 (M4, CLAUDE.md section 9): the receivables run jobs are processed on a pool smaller than the number of jobs
  * running at once. A tenant job that holds its tenant transaction while its use cases take a second connection would
@@ -39,7 +46,7 @@ describe('M4 pool pressure: the run jobs complete on a pool below the job concur
     const small: Pool = createPool({ connectionString: db.appUrl, max: 2, applicationName: 'propsquare-worker-m4' });
     try {
       const deps = receivablesDepsFor({ ...db, appPool: small } as WorkerDb, clock, fakeParties(properties));
-      const jobs = receivablesRunJobs(
+      const jobs = runJobs(
         { scheduleEveryMs: 86_400_000, sweepEveryMs: 3_600_000, staleAfterMs: 3_600_000, reconcileEveryMs: 86_400_000 },
         deps,
         { alert: () => undefined },

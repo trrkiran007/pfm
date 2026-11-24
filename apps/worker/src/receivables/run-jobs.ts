@@ -1,14 +1,9 @@
-// The scheduled jobs of invoice runs and of the reconciliation (I4 slice 6, BIL-06, R-01). Each is a tenant job with no transaction (M4): the
-// scheduler enumerates the tenants from the directory (ps_system, the only cross-tenant read) and hands each child the tenant
-// id. The job opens no transaction of its own; its use cases open one per step with that tenant's RLS context, so a job never
-// holds a connection while it waits for another (CLAUDE.md sections 5 and 9). The slot id makes each slot run once across
-// replicas.
-import type { ReceivablesDeps } from '@propsquare/application-receivables';
-import {
-  InvoiceReconciliation,
-  InvoiceRunScheduler,
-  type ReconciliationAlertSink,
-} from '@propsquare/application-receivables/system-entry';
+// The scheduled jobs of invoice runs and of the reconciliation (I4 slice 6, BIL-06, R-01). Each is a tenant job with no
+// transaction (M4): the scheduler enumerates the tenants from the directory (ps_system, the only cross-tenant read) and hands
+// each child the tenant id. The job opens no transaction of its own; its use cases open one per step with that tenant's RLS
+// context, so a job never holds a connection while it waits for another (CLAUDE.md sections 5 and 9). The slot id makes each
+// slot run once across replicas. The services are built in the composition root (m7), the only place that binds the actor-less
+// system entry point of the receivables context; this file names their methods, not their classes.
 import type { TenantIdJobDefinition } from '@propsquare/platform';
 
 export const RECEIVABLES_RUN_JOB_NAMES = [
@@ -28,20 +23,23 @@ export interface ReceivablesRunJobsConfig {
   readonly reconcileEveryMs: number;
 }
 
-/** The tenant jobs of the receivables run scheduler and of the reconciliation, bound to the given deps. */
+/** The services the run jobs call, each per tenant (the composition root builds them over the receivables deps). */
+export interface ReceivablesRunServices {
+  readonly scheduler: {
+    runTenant(tenantId: string, requestId: string): Promise<unknown>;
+    sweepStalePosting(tenantId: string, staleAfterMs: number, requestId: string): Promise<unknown>;
+  };
+  readonly reconciliation: {
+    checkTenant(tenantId: string, requestId: string): Promise<unknown>;
+  };
+}
+
+/** The tenant jobs of the receivables run scheduler and of the reconciliation, over the given services. */
 export function receivablesRunJobs(
   cfg: ReceivablesRunJobsConfig,
-  deps: ReceivablesDeps,
-  alerts: ReconciliationAlertSink,
+  services: ReceivablesRunServices,
 ): TenantIdJobDefinition[] {
-  const scheduler = new InvoiceRunScheduler(deps, alerts);
-  const reconciliation = new InvoiceReconciliation({
-    uow: deps.uow,
-    ids: deps.ids,
-    clock: deps.clock,
-    properties: deps.properties,
-    alerts,
-  });
+  const { scheduler, reconciliation } = services;
   return [
     {
       kind: 'tenant',

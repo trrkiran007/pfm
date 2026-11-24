@@ -9,6 +9,13 @@ import { fakeParties, flat, receivablesDepsFor, seedBilling, type FakeProperty }
 import { FakeNotificationPort } from '@propsquare/platform';
 import { ReceivablesNotifier } from '@propsquare/application-receivables';
 
+import { receivablesRunServices } from '../src/composition/receivables-runs';
+import type { ReceivablesRunJobsConfig } from '../src/receivables/run-jobs';
+
+/** The run jobs over the services the composition root builds from the deps (m7). */
+const runJobs = (cfg: ReceivablesRunJobsConfig, deps: Parameters<typeof receivablesRunServices>[0], alerts: { alert: (n: string, a: Record<string, string | number>) => void }) =>
+  receivablesRunJobs(cfg, receivablesRunServices(deps, alerts));
+
 /**
  * I4 slice 6 (BIL-06, R-01): the worker's scheduled jobs and the notifier handler as the worker registers them. Each tenant
  * job runs for the tenant it is given and no other (the job's tenant comes from the directory, never from the payload).
@@ -27,7 +34,7 @@ afterAll(async () => {
 
 describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
   it('BIL-06: Given the run jobs, When they are registered, Then each is a tenant job with its stable name and a positive interval', () => {
-    const jobs = receivablesRunJobs(
+    const jobs = runJobs(
       { scheduleEveryMs: 3_600_000, sweepEveryMs: 900_000, staleAfterMs: 1_800_000, reconcileEveryMs: 86_400_000 },
       receivablesDepsFor(db, new FixedClock(KOLKATA_FIRST), fakeParties([])),
       { alert: () => undefined },
@@ -53,7 +60,7 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
     await seedBilling(db, { tenantId: a, propertyId: pa, invoiceDay: 1, runMode: 'wait_for_approval', units: ua });
     await seedBilling(db, { tenantId: b, propertyId: pb, invoiceDay: 1, runMode: 'wait_for_approval', units: ub });
     const deps = receivablesDepsFor(db, new FixedClock(KOLKATA_FIRST), fakeParties(props));
-    const [schedule] = receivablesRunJobs(
+    const [schedule] = runJobs(
       { scheduleEveryMs: 3_600_000, sweepEveryMs: 900_000, staleAfterMs: 1_800_000, reconcileEveryMs: 86_400_000 },
       deps,
       { alert: () => undefined },
@@ -77,7 +84,7 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
     ];
     await seedBilling(db, { tenantId: t, propertyId: p, invoiceDay: 1, runMode: 'wait_for_approval', units: u });
     const deps = receivablesDepsFor(db, new FixedClock(KOLKATA_FIRST), fakeParties(props));
-    const jobs = receivablesRunJobs(
+    const jobs = runJobs(
       { scheduleEveryMs: 3_600_000, sweepEveryMs: 900_000, staleAfterMs: 1_800_000, reconcileEveryMs: 86_400_000 },
       deps,
       { alert: () => undefined },

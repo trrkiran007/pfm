@@ -161,11 +161,11 @@ module.exports = {
       to: { path: '^packages/(domain|application|infrastructure)/' },
     },
     {
-      name: 'api-never-reaches-receivables-system-entry',
+      name: 'receivables-system-entry-allowlist',
       comment:
-        'I4 S5 R3 (CLAUDE.md sections 4 and 5): the actor-less system entry point of invoice runs is for the worker composition root only; the HTTP API cannot plan or post a run as the system actor.',
+        'I4 S6 m7 (CLAUDE.md sections 4 and 5, R3 widened to an allowlist): the actor-less system entry point of the receivables context is imported by the worker composition root and the worker tests only. Presentation code, the HTTP API and every other app may not import it, so the run jobs take built services and never the classes.',
       severity: 'error',
-      from: { path: '^apps/api/' },
+      from: { path: '^apps/', pathNot: '^apps/worker/(src/composition/|test/)' },
       to: { path: 'receivables/(src|dist)/system-entry\\.(ts|js|d\\.ts)$' },
     },
   ],

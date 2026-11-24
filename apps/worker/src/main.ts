@@ -23,6 +23,7 @@ import { startWorkerScheduler } from './scheduler/composition';
 import { bookingsScheduledJobs } from './composition/bookings-jobs';
 import { receivablesScheduledJobs } from './receivables/jobs';
 import { receivablesRunJobs } from './receivables/run-jobs';
+import { receivablesRunServices } from './composition/receivables-runs';
 import { receivablesWorkerDeps } from './composition/receivables-deps';
 import { notificationAttempts } from './bookings/notification-attempts';
 
@@ -152,8 +153,7 @@ async function main(): Promise<void> {
           staleAfterMs: env.RUN_STALE_AFTER_MS,
           reconcileEveryMs: env.RECONCILE_INTERVAL_MS,
         },
-        receivablesWorkerDeps({ pool: appPool, kek, ids, clock: new SystemClock() }),
-        alerts,
+        receivablesRunServices(receivablesWorkerDeps({ pool: appPool, kek, ids, clock: new SystemClock() }), alerts),
       ),
       // ADR-0007: the receivables idempotency keys are purged with the same retention and interval as the bookings keys.
       ...receivablesScheduledJobs({
