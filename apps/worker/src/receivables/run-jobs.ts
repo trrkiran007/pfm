@@ -33,7 +33,7 @@ export function receivablesRunJobs(
   deps: ReceivablesDeps,
   alerts: ReconciliationAlertSink,
 ): TenantJobDefinition[] {
-  const scheduler = new InvoiceRunScheduler(deps);
+  const scheduler = new InvoiceRunScheduler(deps, alerts);
   const reconciliation = new InvoiceReconciliation({
     uow: deps.uow,
     ids: deps.ids,

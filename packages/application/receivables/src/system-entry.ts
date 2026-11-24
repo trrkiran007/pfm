@@ -1,6 +1,6 @@
 import { appError, AppErrorCodes, SYSTEM_ACTOR_ID, type RequestMeta } from '@propsquare/application-kernel';
 import { localDateInZone, type Actor, type DomainError, type LocalDate, type Result } from '@propsquare/shared-kernel';
-import { ReceivablesErrorCodes, scheduledRecurringPeriod } from '@propsquare/domain-receivables';
+import { billingPeriodContaining, ReceivablesErrorCodes } from '@propsquare/domain-receivables';
 import type { IdempotentResponse } from '@propsquare/application-kernel';
 import { InvoiceRunService, type IdemKey } from './invoice-runs';
 
@@ -78,47 +78,115 @@ export class InvoiceRunSystemEntry {
   }
 }
 
-/** What the scheduler did for one property of one slot (BIL-06). Stable words; ids only. */
-export type ScheduledOutcome = 'not_due' | 'existing' | 'awaiting_approval' | 'posting' | 'archived' | 'refused';
+/** What the scheduler did for one property of one slot (BIL-06). Stable words and codes; ids only. */
+export type ScheduledOutcome =
+  | 'not_due'
+  | 'existing'
+  | 'awaiting_approval'
+  | 'posting'
+  | 'archived'
+  | 'refused'
+  | 'failed';
 
 export interface ScheduledRun {
   readonly propertyId: string;
   readonly outcome: ScheduledOutcome;
   readonly runId: string | null;
+  /** The stable code of a refusal or a failure (OQ-89); null otherwise. */
+  readonly code: string | null;
+}
+
+/** The refusals a later slot can resolve by itself (OQ-89, O1): the slot fails so the queue retries it. */
+export const RETRYABLE_RUN_REFUSALS: ReadonlySet<string> = new Set([
+  'PREVIEW_STALE',
+  'VERSION_CONFLICT',
+  ReceivablesErrorCodes.RUN_NOT_DUE,
+  ReceivablesErrorCodes.ENTITY_CHANGE_PENDING,
+]);
+
+/** The alert name of a refused or failed property of the slot (NFR-13, ids and codes only). */
+export const RUN_REFUSED_ALERT = 'receivables_invoice_run_refused';
+
+/**
+ * O1 / M3 (OQ-89): the slot of one tenant failed for some properties. Carries the property ids and the stable codes only,
+ * never a message of the failure. Thrown after every property was processed, so one property never stops the others.
+ */
+export class InvoiceRunSlotError extends Error {
+  constructor(
+    readonly tenantId: string,
+    readonly failures: readonly { readonly propertyId: string; readonly code: string }[],
+  ) {
+    super(
+      `invoice-run slot of tenant ${tenantId} did not complete for ${failures.length} propert${failures.length === 1 ? 'y' : 'ies'}: ` +
+        failures.map((f) => `${f.propertyId}:${f.code}`).join(', '),
+    );
+    this.name = 'InvoiceRunSlotError';
+  }
+}
+
+/** The alert sink of the scheduler (NFR-13): the name and the ids and codes only. */
+export interface SchedulerAlertSink {
+  alert(name: string, attrs: Record<string, string | number>): void;
 }
 
 /**
- * I4 slice 6 (BIL-06, CLAUDE.md section 5): the scheduler of recurring runs. The tenant slot enumerates the tenant's
- * properties with billing set up and runs each one: a property whose invoice day is today in its own timezone gets one
- * recurring run of the period (idempotent: a fire, a redelivery or a second replica creates nothing more), which awaits
- * approval (wait_for_approval) or posts through the poster (auto_post). Every call names its tenant and property and runs
- * under the system grant; a property of another tenant is refused (404 in the use case) and writes nothing.
+ * I4 slice 6 (BIL-06, CLAUDE.md section 5, OQ-90): the scheduler of recurring runs. The tenant slot enumerates the tenant's
+ * properties with billing set up and runs each one in isolation: a property whose invoice day is today in its own timezone
+ * gets one recurring run of the period (idempotent: a fire, a redelivery or a second replica creates nothing more). It awaits approval (wait_for_approval) or posts (auto_post),
+ * and auto-post posts only a run the scheduler created itself (O2). Every refusal is an outcome with its stable code, an
+ * alert per property, and a retryable one fails the slot after all properties were processed. Every call names its tenant
+ * and property and runs under the system grant.
  */
 export class InvoiceRunScheduler {
   private readonly runs: InvoiceRunService;
 
-  constructor(private readonly d: ReceivablesDeps) {
+  constructor(
+    private readonly d: ReceivablesDeps,
+    private readonly alerts?: SchedulerAlertSink,
+  ) {
     this.runs = new InvoiceRunService(d);
   }
 
-  /** The tenant slot: one run per property due today; the tenant's other properties are untouched. */
+  /**
+   * The tenant slot: every property runs; a property that throws is recorded and the others still run. Refusals raise an alert
+   * per property; the slot throws InvoiceRunSlotError at the end when a property failed or was refused for a retryable code.
+   */
   async runTenant(tenantId: string, requestId: string): Promise<ScheduledRun[]> {
     const propertyIds = await this.d.uow.billingPropertyIds(tenantId);
     const out: ScheduledRun[] = [];
-    for (const propertyId of propertyIds) out.push(await this.runProperty(tenantId, propertyId, requestId));
+    for (const propertyId of propertyIds) {
+      let run: ScheduledRun;
+      try {
+        run = await this.runProperty(tenantId, propertyId, requestId);
+      } catch {
+        run = { propertyId, outcome: 'failed', runId: null, code: 'UNEXPECTED' };
+      }
+      out.push(run);
+      if (run.outcome === 'refused' || run.outcome === 'failed')
+        this.alerts?.alert(RUN_REFUSED_ALERT, { tenantId, propertyId, code: run.code ?? 'UNEXPECTED' });
+    }
+    const retry = out.filter(
+      (r) => r.outcome === 'failed' || (r.outcome === 'refused' && RETRYABLE_RUN_REFUSALS.has(r.code ?? '')),
+    );
+    if (retry.length > 0)
+      throw new InvoiceRunSlotError(
+        tenantId,
+        retry.map((r) => ({ propertyId: r.propertyId, code: r.code ?? 'UNEXPECTED' })),
+      );
     return out;
   }
 
   /** The unit of the slot for one property: the due check on the property's local day, then preview and post or wait. */
   async runProperty(tenantId: string, propertyId: string, requestId: string): Promise<ScheduledRun> {
     const property = await this.d.properties.find(tenantId, propertyId);
-    if (!property) return { propertyId, outcome: 'refused', runId: null };
-    if (property.archived) return { propertyId, outcome: 'archived', runId: null };
+    if (!property) return refused(propertyId, 'NOT_FOUND');
+    if (property.archived) return { propertyId, outcome: 'archived', runId: null, code: null };
     const today = localDateInZone(this.d.clock.now(), property.timezone);
     const record = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) => tx.settings.get());
-    if (!record) return { propertyId, outcome: 'not_due', runId: null };
-    const period = scheduledRecurringPeriod(today, record.settings);
-    if (!period) return { propertyId, outcome: 'not_due', runId: null };
+    if (!record) return { propertyId, outcome: 'not_due', runId: null, code: null };
+    // BIL-06: due on the invoice day only (the catch-up of OQ-89 is blocked, see the fix report).
+    const period = billingPeriodContaining(today, record.settings);
+    if (period.issueDate !== today) return { propertyId, outcome: 'not_due', runId: null, code: null };
     const auto = record.settings.runMode === 'auto_post';
     const existing = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) =>
       tx.runs.nonDiscardedRecurringFor(period.start),
@@ -140,12 +208,12 @@ export class InvoiceRunScheduler {
         );
         return won
           ? this.onExisting(tenantId, propertyId, won, auto, requestId)
-          : { propertyId, outcome: 'existing', runId: null };
+          : { propertyId, outcome: 'existing', runId: null, code: null };
       }
-      return { propertyId, outcome: 'refused', runId: null };
+      return refused(propertyId, previewed.error.code);
     }
     const run = previewed.value.body;
-    if (!auto) return { propertyId, outcome: 'awaiting_approval', runId: run.id };
+    if (!auto) return { propertyId, outcome: 'awaiting_approval', runId: run.id, code: null };
     return this.postOf(tenantId, propertyId, run.id, run.version, requestId);
   }
 
@@ -154,35 +222,52 @@ export class InvoiceRunScheduler {
     const now = this.d.clock.now();
     const swept: string[] = [];
     const stale = await this.d.uow.stalePostingRuns(tenantId, new Date(now.getTime() - staleAfterMs));
+    const failures: { propertyId: string; code: string }[] = [];
     for (const run of stale) {
-      const res = await this.runs.resume(
-        systemActorOf(tenantId, run.propertyId),
-        run.propertyId,
-        run.id,
-        run.version,
-        // A sweep is a new request each time: a duplicate post request is harmless (BIL-05), a missed one is not.
-        { key: `system-sweep:${run.id}:${now.getTime()}`, requestHash: `system-sweep:${run.id}` },
-        metaOf(requestId),
-      );
-      if (res.ok) swept.push(run.id);
+      try {
+        const res = await this.runs.resume(
+          systemActorOf(tenantId, run.propertyId),
+          run.propertyId,
+          run.id,
+          run.version,
+          // A sweep is a new request each time: a duplicate post request is harmless (BIL-05), a missed one is not.
+          { key: `system-sweep:${run.id}:${now.getTime()}`, requestHash: `system-sweep:${run.id}` },
+          metaOf(requestId),
+        );
+        if (res.ok) swept.push(run.id);
+        else failures.push({ propertyId: run.propertyId, code: res.error.code });
+      } catch {
+        failures.push({ propertyId: run.propertyId, code: 'UNEXPECTED' });
+      }
     }
+    for (const f of failures) this.alerts?.alert(RUN_REFUSED_ALERT, { tenantId, propertyId: f.propertyId, code: f.code });
+    const retry = failures.filter((f) => f.code === 'UNEXPECTED' || RETRYABLE_RUN_REFUSALS.has(f.code));
+    if (retry.length > 0) throw new InvoiceRunSlotError(tenantId, retry);
     return swept;
   }
 
-  /** An unfinished or posted run of the period answers the slot; only an un-posted auto run is posted now (a resume). */
+  /**
+   * An unfinished or posted run of the period answers the slot. Only a run the scheduler created (O2, OQ-90) is posted by
+   * the auto mode; a run staff previewed or left awaiting is theirs and counts as handled.
+   */
   private async onExisting(
     tenantId: string,
     propertyId: string,
-    run: { readonly id: string; readonly state: string; readonly version: number; readonly createdBy: string | null },
+    run: {
+      readonly id: string;
+      readonly state: string;
+      readonly version: number;
+      readonly createdBy: string | null;
+    },
     auto: boolean,
     requestId: string,
   ): Promise<ScheduledRun> {
-    // O2 (OQ-90): the scheduler posts only the runs it created itself; a staff preview is left for staff and counts as handled.
     const own = run.createdBy === SYSTEM_ACTOR_ID;
     if (auto && own && (run.state === 'previewed' || run.state === 'awaiting_approval'))
       return this.postOf(tenantId, propertyId, run.id, run.version, requestId);
-    if (run.state === 'awaiting_approval') return { propertyId, outcome: 'awaiting_approval', runId: run.id };
-    return { propertyId, outcome: 'existing', runId: run.id };
+    if (run.state === 'awaiting_approval')
+      return { propertyId, outcome: 'awaiting_approval', runId: run.id, code: null };
+    return { propertyId, outcome: 'existing', runId: run.id, code: null };
   }
 
   private async postOf(
@@ -200,8 +285,14 @@ export class InvoiceRunScheduler {
       { key: `system-post:${runId}:${version}`, requestHash: `system-post:${runId}` },
       metaOf(requestId),
     );
-    return posted.ok ? { propertyId, outcome: 'posting', runId } : { propertyId, outcome: 'refused', runId };
+    return posted.ok
+      ? { propertyId, outcome: 'posting', runId, code: null }
+      : { propertyId, outcome: 'refused', runId, code: posted.error.code };
   }
+}
+
+function refused(propertyId: string, code: string): ScheduledRun {
+  return { propertyId, outcome: 'refused', runId: null, code };
 }
 
 /** The system actor of the scheduler, scoped to one tenant and property (the use cases still check the property). */

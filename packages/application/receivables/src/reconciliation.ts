@@ -38,11 +38,24 @@ const SERIES_KINDS = new Set(['series_gap', 'series_duplicate', 'series_next_num
 export class InvoiceReconciliation {
   constructor(private readonly d: ReconciliationDeps) {}
 
-  /** The tenant job: each property of the tenant with billing set up, checked in turn. */
+  /**
+   * The tenant job: each property of the tenant with billing set up, checked in turn (M3). A property that fails does not stop
+   * the others; the job throws one aggregate error at the end, with the property ids only.
+   */
   async checkTenant(tenantId: string, requestId: string): Promise<PropertyReconciliation[]> {
     const out: PropertyReconciliation[] = [];
-    for (const propertyId of await this.d.uow.billingPropertyIds(tenantId))
-      out.push({ propertyId, findings: await this.checkProperty(tenantId, propertyId, requestId) });
+    const failed: string[] = [];
+    for (const propertyId of await this.d.uow.billingPropertyIds(tenantId)) {
+      try {
+        out.push({ propertyId, findings: await this.checkProperty(tenantId, propertyId, requestId) });
+      } catch {
+        failed.push(propertyId);
+      }
+    }
+    if (failed.length > 0)
+      throw new Error(
+        `reconciliation of tenant ${tenantId} did not complete for ${failed.length} propert${failed.length === 1 ? 'y' : 'ies'}: ${failed.join(', ')}`,
+      );
     return out;
   }
 
