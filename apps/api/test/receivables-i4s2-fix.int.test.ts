@@ -323,12 +323,18 @@ describe('N2 / API-08: the invoice list honours its filters, its sort and includ
     expect(r.body.items.length).toBe(3);
   });
 
-  it('N2: source=ad_hoc lists the ad-hoc invoices; any other source is 400', async () => {
+  it('N2: source=ad_hoc lists the ad-hoc invoices; an unknown source is 400', async () => {
     const ok = await h.get(`/properties/${P.id}/invoices?source=ad_hoc`, admin);
     expect(ok.status).toBe(200);
     expect(ok.body.items.length).toBe(3);
-    const bad = await h.get(`/properties/${P.id}/invoices?source=recurring`, admin);
-    expect(bad.status).toBe(400);
+    // R1 (D4): recurring and opening are filter values since slice 5; each lists only its own source (possibly none).
+    for (const source of ['recurring', 'opening']) {
+      const r = await h.get(`/properties/${P.id}/invoices?source=${source}`, admin);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      expect(r.body.items.every((x: { source: string }) => x.source === source)).toBe(true);
+    }
+    const bogus = await h.get(`/properties/${P.id}/invoices?source=bogus`, admin);
+    expect(bogus.status).toBe(400);
   });
 
   it('N2: issuedFrom and issuedTo bound the issue date on the property day; a malformed date is 400', async () => {

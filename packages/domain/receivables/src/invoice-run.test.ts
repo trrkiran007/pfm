@@ -71,6 +71,8 @@ describe('BIL-05 invoice run state machine: each illegal transition is INVALID_S
 const ITEM_LEGAL: [RunItemState, RunItemState][] = [
   ['ready', 'posted'],
   ['ready', 'skipped'],
+  // A3 (D1): the poster marks a ready item an exception when one item is refused deterministically; the run continues.
+  ['ready', 'exception'],
 ];
 const ITEM_ILLEGAL = RUN_ITEM_STATES.flatMap((f) => RUN_ITEM_STATES.map((t) => [f, t] as const)).filter(
   ([f, t]) => !ITEM_LEGAL.some(([lf, lt]) => lf === f && lt === t),
