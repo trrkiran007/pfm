@@ -541,7 +541,8 @@ export class InvoiceRunService {
           : planAdHoc(input.targets, new Map(facts.units.map((u) => [u.id, u] as const)), input.lines, f);
       const dangling = danglingAssignments(f.assignmentRows, {
         unit: new Set(unitIds),
-        structure_node: new Set(),
+        // A4 (M6): the structure nodes of every unit's ancestry, already read with the units (no extra read).
+        structure_node: new Set(facts.units.flatMap((u) => [...u.ancestry])),
         unit_type: new Set(facts.units.map((u) => u.unitTypeId)),
         member: new Set(memberIds),
         property_members: new Set([propertyId]),
