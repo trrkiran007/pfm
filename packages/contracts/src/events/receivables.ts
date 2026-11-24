@@ -138,3 +138,21 @@ export const RUN_EVENT_SCHEMAS = {
   [RUN_POSTED_V1]: RunPostedPayloadSchema,
   [RUN_FAILED_V1]: RunFailedPayloadSchema,
 } as const;
+
+/** I4 slice 7 (BIL-13): a statement export was requested; the worker renders it (ADR-0006). Ids and dates only. */
+export const STATEMENT_REQUESTED_V1 = 'receivables.statement.requested.v1';
+
+export const StatementRequestedPayloadSchema = z
+  .object({
+    statementExportId: UuidSchema,
+    accountId: UuidSchema,
+    periodFrom: LocalDate,
+    periodTo: LocalDate,
+  })
+  .strict();
+export type StatementRequestedPayload = z.infer<typeof StatementRequestedPayloadSchema>;
+
+/** The statement events, registered apart from the committed receivables list (as the run events are). */
+export const STATEMENT_EVENT_SCHEMAS = {
+  [STATEMENT_REQUESTED_V1]: StatementRequestedPayloadSchema,
+} as const;
