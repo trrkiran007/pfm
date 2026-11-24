@@ -77,6 +77,7 @@ async function setUp(o: Opts = {}) {
     invoiceDay: o.invoiceDay ?? 1,
     runMode: o.runMode ?? 'wait_for_approval',
     units: o.planned === false ? [] : units,
+    setUpAt: o.at,
   });
   if (o.cycle)
     await db.superPool.query(`UPDATE receivables.property_billing SET cycle = $2 WHERE property_id = $1`, [

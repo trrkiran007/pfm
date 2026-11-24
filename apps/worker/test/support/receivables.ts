@@ -106,6 +106,8 @@ export interface SeedProperty {
   readonly entityFrom?: string;
   /** The invoice prefix of the property's first series (unique per tenant and year); 'INV' by default. */
   readonly prefix?: string;
+  /** When the billing was configured (property_billing.created_at, O1); a fixture without it is configured long before. */
+  readonly setUpAt?: Date;
 }
 
 /**
@@ -132,9 +134,9 @@ export async function seedBilling(db: WorkerDb, s: SeedProperty): Promise<{ enti
     [ids.next(), s.tenantId, s.propertyId, entityId, s.prefix ?? 'INV'],
   );
   await db.superPool.query(
-    `INSERT INTO receivables.property_billing (id, tenant_id, property_id, invoice_day, run_mode)
-     VALUES ($1,$2,$3,$4,$5)`,
-    [ids.next(), s.tenantId, s.propertyId, s.invoiceDay, s.runMode],
+    `INSERT INTO receivables.property_billing (id, tenant_id, property_id, invoice_day, run_mode, created_at)
+     VALUES ($1,$2,$3,$4,$5,$6)`,
+    [ids.next(), s.tenantId, s.propertyId, s.invoiceDay, s.runMode, s.setUpAt ?? new Date('2000-01-01T00:00:00Z')],
   );
   await db.superPool.query(
     `INSERT INTO receivables.charge_head (id, tenant_id, property_id, name, tax_rate_bp, ledger_code, allocation_priority)
