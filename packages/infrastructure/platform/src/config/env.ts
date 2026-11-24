@@ -91,6 +91,14 @@ export const EnvSchema = z.object({
   BOOKINGS_JOB_BATCH_SIZE: z.coerce.number().int().min(1).max(1_000).default(100),
   /** m2: how often each replica's scheduler purges expired bookings idempotency keys, per tenant. */
   IDEMPOTENCY_PURGE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(3_600_000),
+  /** BIL-06: how often the invoice-run scheduler checks for due properties (a property is due from its invoice day). */
+  RUN_SCHEDULE_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(3_600_000),
+  /** BIL-05: how often runs stuck in posting are asked again (the stale-posting sweep). */
+  RUN_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(900_000),
+  /** BIL-05: a run still posting after this long without an update is stuck and is swept. */
+  RUN_STALE_AFTER_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(1_800_000),
+  /** R-01: how often the nightly reconciliation runs (it never corrects a value; it records findings). */
+  RECONCILE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(604_800_000).default(86_400_000),
 });
 export type Env = z.infer<typeof EnvSchema>;
 

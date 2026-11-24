@@ -26,12 +26,6 @@ import { receivablesRunJobs } from './receivables/run-jobs';
 import { receivablesWorkerDeps } from './composition/receivables-deps';
 import { notificationAttempts } from './bookings/notification-attempts';
 
-/** BIL-06 / BIL-05 / R-01 intervals: operational, not business rules; a run is due once a day on its invoice day. */
-const RUN_SCHEDULE_EVERY_MS = 3_600_000;
-const RUN_SWEEP_EVERY_MS = 900_000;
-const RUN_STALE_AFTER_MS = 1_800_000;
-const RECONCILE_EVERY_MS = 86_400_000;
-
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
 /** M6: the invitation token pepper, shared with the API (AUTH_OTP_PEPPER); the dev default is local only. */
@@ -85,13 +79,13 @@ async function main(): Promise<void> {
       env.BOOKINGS_REMINDER_INTERVAL_MS,
       env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
       env.IDEMPOTENCY_PURGE_INTERVAL_MS,
-      RUN_SCHEDULE_EVERY_MS,
-      RUN_SWEEP_EVERY_MS,
-      RECONCILE_EVERY_MS,
+      env.RUN_SCHEDULE_INTERVAL_MS,
+      env.RUN_SWEEP_INTERVAL_MS,
+      env.RECONCILE_INTERVAL_MS,
     ) < env.SCHEDULER_TICK_MS
   )
     throw new Error(
-      'the scheduled job intervals (bookings, receivables runs, reconciliation) must not be shorter than SCHEDULER_TICK_MS',
+      'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
     );
   const dispatcher = buildDispatcher({
     pool: appPool,
@@ -153,10 +147,10 @@ async function main(): Promise<void> {
       // BIL-06 / R-01: the run scheduler, the stale-posting sweep and the nightly reconciliation (tenant jobs, run per tenant).
       ...receivablesRunJobs(
         {
-          scheduleEveryMs: RUN_SCHEDULE_EVERY_MS,
-          sweepEveryMs: RUN_SWEEP_EVERY_MS,
-          staleAfterMs: RUN_STALE_AFTER_MS,
-          reconcileEveryMs: RECONCILE_EVERY_MS,
+          scheduleEveryMs: env.RUN_SCHEDULE_INTERVAL_MS,
+          sweepEveryMs: env.RUN_SWEEP_INTERVAL_MS,
+          staleAfterMs: env.RUN_STALE_AFTER_MS,
+          reconcileEveryMs: env.RECONCILE_INTERVAL_MS,
         },
         receivablesWorkerDeps({ pool: appPool, kek, ids, clock: new SystemClock() }),
         alerts,
