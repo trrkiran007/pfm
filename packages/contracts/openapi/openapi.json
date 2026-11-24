@@ -31230,7 +31230,7 @@
                   "$ref": "#/components/schemas/SignedLink"
                 },
                 "example": {
-                  "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
+                  "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
                   "expiresAt": "2026-11-24T09:05:00.000Z"
                 }
               }
@@ -31596,6 +31596,17 @@
             "required": false,
             "name": "x-client-version",
             "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -31846,7 +31857,7 @@
                   "from": "2026-04-01",
                   "to": "2026-04-30",
                   "state": "rendered",
-                  "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
+                  "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
                   "urlExpiresAt": "2026-11-24T09:05:00.000Z"
                 }
               }
@@ -32071,6 +32082,24 @@
                 "example": {
                   "error": {
                     "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
                     "message": "The request was refused; see the stable code.",
                     "details": [],
                     "requestId": "req-example-0001"
@@ -32431,6 +32460,24 @@
               }
             }
           },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
           "426": {
             "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
             "content": {
@@ -32688,7 +32735,7 @@
                   "$ref": "#/components/schemas/SignedLink"
                 },
                 "example": {
-                  "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
+                  "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
                   "expiresAt": "2026-11-24T09:05:00.000Z"
                 }
               }
@@ -33054,6 +33101,17 @@
             "required": false,
             "name": "x-client-version",
             "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
           }
         ],
         "requestBody": {
@@ -33304,7 +33362,7 @@
                   "from": "2026-04-01",
                   "to": "2026-04-30",
                   "state": "rendered",
-                  "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
+                  "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
                   "urlExpiresAt": "2026-11-24T09:05:00.000Z"
                 }
               }

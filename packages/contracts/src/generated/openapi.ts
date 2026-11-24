@@ -21916,7 +21916,7 @@ export interface operations {
         content: {
           /**
            * @example {
-           *       "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
+           *       "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
            *       "expiresAt": "2026-11-24T09:05:00.000Z"
            *     }
            */
@@ -22175,8 +22175,9 @@ export interface operations {
   requestStatementExport: {
     parameters: {
       query?: never;
-      header?: {
+      header: {
         'x-client-version'?: string;
+        'idempotency-key': string;
       };
       path: {
         propertyId: string;
@@ -22371,7 +22372,7 @@ export interface operations {
            *       "from": "2026-04-01",
            *       "to": "2026-04-30",
            *       "state": "rendered",
-           *       "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
+           *       "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
            *       "urlExpiresAt": "2026-11-24T09:05:00.000Z"
            *     }
            */
@@ -22539,6 +22540,25 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
@@ -22793,6 +22813,25 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
       /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
       426: {
         headers: {
@@ -22968,7 +23007,7 @@ export interface operations {
         content: {
           /**
            * @example {
-           *       "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
+           *       "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
            *       "expiresAt": "2026-11-24T09:05:00.000Z"
            *     }
            */
@@ -23229,8 +23268,9 @@ export interface operations {
       query?: {
         propertyId?: string;
       };
-      header?: {
+      header: {
         'x-client-version'?: string;
+        'idempotency-key': string;
       };
       path: {
         accountId: string;
@@ -23424,7 +23464,7 @@ export interface operations {
            *       "from": "2026-04-01",
            *       "to": "2026-04-30",
            *       "state": "rendered",
-           *       "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
+           *       "url": "https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z",
            *       "urlExpiresAt": "2026-11-24T09:05:00.000Z"
            *     }
            */

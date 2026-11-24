@@ -2144,6 +2144,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RDX.StatementExportView,
     status: 201,
     errors: [400, 403, 404, 409, 422],
+    idempotent: true,
   }),
   INV({
     method: 'get',
@@ -2174,7 +2175,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     requirements: ['BR-ACC-02', 'OQ-78', 'API-08'],
     query: RDX.ConsumerListQuery,
     response: RDX.ConsumerAccountList,
-    errors: [400, 403],
+    errors: [400, 403, 404],
   }),
   INV({
     method: 'get',
@@ -2204,7 +2205,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     requirements: ['BR-ACC-02', 'OQ-78', 'API-08'],
     query: RDX.ConsumerListQuery,
     response: RDX.ConsumerInvoiceList,
-    errors: [400, 403],
+    errors: [400, 403, 404],
   }),
   INV({
     method: 'get',
@@ -2269,6 +2270,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RDX.StatementExportView,
     status: 201,
     errors: [400, 403, 404, 409, 422],
+    idempotent: true,
   }),
   INV({
     method: 'get',

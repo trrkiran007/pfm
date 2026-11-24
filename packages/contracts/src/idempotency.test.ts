@@ -53,6 +53,11 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/invoices/{invoiceId}/cancel',
       'POST /properties/{propertyId}/credit-applications/{applicationId}/reverse',
       'POST /properties/{propertyId}/advance-lots/{lotId}/reverse',
+      // I4 slice 7 (ADR-0007, BIL-13): a statement export writes a row and a render request, so a repeated request must
+      // return the first export. The staff route and the consumer route are marked (route order: between the lot reversal
+      // and the invoice runs, where the route table declares them).
+      'POST /properties/{propertyId}/accounts/{accountId}/statement-exports',
+      'POST /me/accounts/{accountId}/statement-exports',
       // I4 slice 5 (ADR-0007, BIL-05): a preview, a post and a resume are keyed writes; a discard is not (appended).
       'POST /properties/{propertyId}/invoice-runs',
       'POST /properties/{propertyId}/invoice-runs/{runId}/post',

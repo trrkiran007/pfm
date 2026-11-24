@@ -6,7 +6,7 @@ const ACCOUNT = '0196f3a0-3333-7aaa-8bbb-000000000003';
 const INVOICE = '0196f4f0-7777-7aaa-8bbb-000000000007';
 const EXPORT = '0196f5a0-9999-7aaa-8bbb-000000000009';
 const LINK = {
-  url: 'https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z',
+  url: 'https://objects.example.test/receivables/0196f3a0-1111-7aaa-8bbb-000000000001/0196f3a0-2222-7aaa-8bbb-000000000002/invoices/0196f4f0-7777-7aaa-8bbb-000000000007.pdf?X-Expires=2026-11-24T09:05:00.000Z',
   expiresAt: '2026-11-24T09:05:00.000Z',
 };
 
@@ -71,9 +71,19 @@ const exportView = {
 
 /** The consumer's documents over /me (BR-ACC-02): the same codes as staff, with the consumer's 404 for what is not theirs. */
 export const meCodes = {
-  listMyAccounts: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 429: ['RATE_LIMITED'] },
+  listMyAccounts: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    429: ['RATE_LIMITED'],
+  },
   getMyAccount: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
-  listMyInvoices: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 429: ['RATE_LIMITED'] },
+  listMyInvoices: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    429: ['RATE_LIMITED'],
+  },
   getMyInvoice: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getMyInvoicePdfLink: codes.getInvoicePdfLink,
   getMyStatement: codes.getStatement,
