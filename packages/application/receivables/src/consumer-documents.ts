@@ -1,4 +1,5 @@
 import {
+  activeTenant,
   abortable,
   appError,
   AppErrorCodes,
@@ -260,9 +261,10 @@ export class ConsumerDocumentService {
     idem: { readonly key: string; readonly requestHash: string },
     meta: RequestMeta,
   ): R<IdempotentResponse<StatementExportDto>> {
-    const e = await this.enterOwn(actor, propertyId, meta, { type: 'billable_account', id: accountId });
-    if (!e.ok) return e;
-    const facts = await this.factsFor(actor, e.value.tenantId, propertyId);
+    // m6 (fix 3): `enter` runs once per request, inside the export service; only the facts are read here.
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const facts = await this.factsFor(actor, tid.value, propertyId);
     return this.exports.request(actor, propertyId, accountId, range, idem, meta, consumerExportGate(facts));
   }
 
@@ -274,9 +276,10 @@ export class ConsumerDocumentService {
     exportId: string,
     meta: RequestMeta,
   ): R<StatementExportDto> {
-    const e = await this.enterOwn(actor, propertyId, meta, { type: 'billable_account', id: accountId });
-    if (!e.ok) return e;
-    const facts = await this.factsFor(actor, e.value.tenantId, propertyId);
+    // m6 (fix 3): `enter` runs once per request, inside the export service; only the facts are read here.
+    const tid = activeTenant(actor);
+    if (!tid.ok) return tid;
+    const facts = await this.factsFor(actor, tid.value, propertyId);
     return this.exports.get(actor, propertyId, accountId, exportId, meta, consumerExportGate(facts));
   }
 }

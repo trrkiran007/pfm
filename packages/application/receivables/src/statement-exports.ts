@@ -1,4 +1,5 @@
 import {
+  abort,
   abortable,
   appError,
   AppErrorCodes,
@@ -137,36 +138,13 @@ export class StatementExportService {
     const dates = checkRange(range);
     if (!dates.ok) return dates;
     const tenantId = e.value.tenantId;
-    const stored = await this.d.uow.storedIdempotency({ tenantId, propertyId }, actor.userId, idem.key);
-    if (stored && stored.statusCode !== null) {
-      if (stored.requestHash !== idem.requestHash)
-        return err(
-          appError(
-            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
-            'This Idempotency-Key was already used for a different request',
-          ),
-        );
-      return ok({ status: stored.statusCode, body: stored.response as StatementExportDto, replayed: true });
-    }
     return auditDenialAfter(this.d, actor, gate.permission, e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          // m6 (fix 3, BR-ACC-02): the admit check comes before the idempotent replay, so a stored answer is never given to
+          // a caller who may no longer see the account. A refused caller's key is not used up (nothing is claimed).
           const account = await tx.accounts.get(accountId);
           if (!account || !gate.admit(account)) return deny({ type: 'billable_account', id: accountId });
-          // C2 (fix 3): a consumer's requests are limited per member per hour (the stored setting); staff are not limited.
-          // A replayed key never reaches here, so it is not charged.
-          if (gate.scope === 'own') {
-            const settings = await tx.settings.get();
-            const limit = settings?.statementExportsPerMemberHour ?? DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR;
-            const since = new Date(this.d.clock.now().getTime() - STATEMENT_EXPORT_WINDOW_MS);
-            const made = await tx.statementExports.countRequestedSince(actor.userId, since);
-            if (made >= limit)
-              return err(
-                appError(AppErrorCodes.RATE_LIMITED, 'Too many statement exports this hour; try again later', [
-                  { window: '1h', limit },
-                ]),
-              );
-          }
           const written = await idempotentWrite(
             tx.idempotency,
             {
@@ -177,6 +155,20 @@ export class StatementExportService {
               now: this.d.clock.now(),
             },
             async () => {
+              // C2 (fix 3, BIL-13, ADR-0007): a consumer's requests are limited per member per hour by the stored setting.
+              // Runs only for a new key, so a replay is never charged; staff are not limited. A refusal rolls the claim back.
+              if (gate.scope === 'own') {
+                const settings = await tx.settings.get();
+                const limit = settings?.statementExportsPerMemberHour ?? DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR;
+                const since = new Date(this.d.clock.now().getTime() - STATEMENT_EXPORT_WINDOW_MS);
+                const made = await tx.statementExports.countRequestedSince(actor.userId, since);
+                if (made >= limit)
+                  abort(
+                    appError(AppErrorCodes.RATE_LIMITED, 'Too many statement exports this hour; try again later', [
+                      { window: '1h', limit },
+                    ]),
+                  );
+              }
               const id = this.d.ids.next();
               const row: StatementExportRow = {
                 id,
