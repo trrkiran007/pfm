@@ -1,0 +1,39 @@
+// The worker's binding of the invoice PDF port to the HTML template and the headless renderer (ADR-0003, OQ-79). The composition
+// root may import infrastructure (CLAUDE.md section 4); the consumer itself sees only the application port.
+import { renderInvoiceHtml, type InvoiceDocumentView } from '@propsquare/infrastructure-receivables';
+import type { InvoiceDocumentSnapshot, InvoicePdfRenderer } from '@propsquare/application-receivables';
+import { ChromiumPdfRenderer, type PdfRenderer } from '../documents/pdf-renderer';
+
+/** The stored snapshot as the template reads it: the same facts, nothing read from the live catalogue (BR-BIL-03). */
+export function invoiceDocumentView(s: InvoiceDocumentSnapshot): InvoiceDocumentView {
+  return {
+    invoiceId: s.invoiceId,
+    number: s.number,
+    status: s.status,
+    issueDate: s.issueDate,
+    dueDate: s.dueDate,
+    entityLegalName: s.entityLegalName,
+    entityTaxRegistration: s.entityTaxRegistration,
+    billToName: s.billToName,
+    unitLabel: s.unitLabel,
+    lines: s.lines.map((l) => ({ ...l })),
+    subtotalMinor: s.subtotalMinor,
+    taxMinor: s.taxMinor,
+    roundOffMinor: s.roundOffMinor,
+    totalMinor: s.totalMinor,
+    previousBalanceMinor: s.previousBalanceMinor,
+    deepLink: s.deepLink,
+  };
+}
+
+export class ChromiumInvoicePdfRenderer implements InvoicePdfRenderer {
+  constructor(private readonly pdf: PdfRenderer = new ChromiumPdfRenderer()) {}
+
+  async renderInvoice(snapshot: InvoiceDocumentSnapshot): Promise<Uint8Array> {
+    return (await this.pdf.render(renderInvoiceHtml(invoiceDocumentView(snapshot)))).pdf;
+  }
+
+  async close(): Promise<void> {
+    if (this.pdf instanceof ChromiumPdfRenderer) await this.pdf.close();
+  }
+}

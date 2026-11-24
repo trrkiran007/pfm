@@ -455,6 +455,8 @@ export interface NumberLookupCounter {
 export interface InvoiceRepository {
   /** Writes the invoice and its lines in the caller's transaction. */
   insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void>;
+  /** BIL-07: the storage key of the rendered PDF, set once (a re-render writes the same key); the row lock is not taken. */
+  setPdfKey(invoiceId: string, key: string): Promise<void>;
   /**
    * I4 slice 5 (BR-BIL-01, OQ-03, OQ-72): the non-cancelled recurring invoices of these accounts whose period overlaps
    * the given one (any plan: an account is invoiced once for an overlapping period, whatever its plan), as account and plan.

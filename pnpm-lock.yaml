@@ -254,6 +254,9 @@ importers:
         specifier: 1.64.1
         version: 1.64.1
     devDependencies:
+      '@aws-sdk/client-s3':
+        specifier: ^3.830.0
+        version: 3.1173.0
       '@propsquare/config':
         specifier: workspace:*
         version: link:../../packages/config
@@ -262,6 +265,9 @@ importers:
         version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       '@testcontainers/redis':
         specifier: ^11.14.0
+        version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
+      testcontainers:
+        specifier: ^11.0.0
         version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)
       tsx:
         specifier: ^4.20.0

@@ -405,6 +405,16 @@ export class PgInvoiceRepository implements InvoiceRepository {
     if (rowCount !== 1) throw new Error('the draft invoice could not be posted');
   }
 
+  /** BIL-07: the key is set once; a row that already holds the key is left as it is (the trigger of 0038 allows only this). */
+  async setPdfKey(invoiceId: string, key: string): Promise<void> {
+    const { rowCount } = await this.client.query(
+      `UPDATE receivables.invoice SET pdf_key = $4
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND deleted_at IS NULL AND (pdf_key IS NULL OR pdf_key = $4)`,
+      [invoiceId, this.tenantId, this.propertyId, key],
+    );
+    if (rowCount !== 1) throw new Error('the invoice PDF key could not be set (missing, or a different key is stored)');
+  }
+
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<InvoiceRow | null> {
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
