@@ -30,6 +30,18 @@ describe('BIL-13 statement document (the export PDF, escaped, no external refere
     expect(html).toContain('5.00');
   });
 
+  it('m13 (fix 3, BIL-13): the statement names its issuer, its property and its account, escaped as text', () => {
+    const html = renderStatementHtml({
+      ...view,
+      issuerName: 'Green <Meadows> LLP',
+      propertyName: 'Green Meadows & Co',
+      accountLabel: 'Unit A-101',
+    });
+    expect(html).toContain('Green &lt;Meadows&gt; LLP');
+    expect(html).toContain('Green Meadows &amp; Co');
+    expect(html).toContain('Unit A-101');
+  });
+
   it('BIL-13 / BIL-07: a statement holds no script, link, image, font, import or url() reference', () => {
     const html = renderStatementHtml(view);
     expect(html).not.toMatch(/<script|<link|<img|<iframe|src=|href=|url\(|@import/i);
