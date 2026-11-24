@@ -354,16 +354,41 @@ const subjectFactsOf = (f: PlanningFacts, unitId: string): SubjectFacts => ({
 });
 
 /**
+ * OQ-88 (pure): the primary occupants of the units this run bills, that is the units whose item is ready on billable content.
+ * A unit that is skipped or an exception bills nobody, so its occupant stays billable under the property default.
+ */
+function billedOccupantsOf(
+  units: readonly UnitRef[],
+  unitItems: readonly PlannedItem[],
+  occupantOf: ReadonlyMap<string, string>,
+): ReadonlySet<string> {
+  const out = new Set<string>();
+  units.forEach((u, i) => {
+    const occupant = occupantOf.get(u.id);
+    if (occupant !== undefined && unitItems[i]?.state === 'ready') out.add(occupant);
+  });
+  return out;
+}
+
+/**
  * R2 (BIL-05, OQ-64, pure, given the facts): the items of the billable members of a recurring run. A member is priced by its
  * own plan (an individual assignment, then the property default for members); a member plan's per-area or per-unit-type
  * line is LINE_NEEDS_UNIT, a fixed line prices the member (Slice 4 rule). A member with no plan is an exception.
  */
-function planRecurringMembers(members: readonly MemberRef[], f: PlanningFacts): PlannedItem[] {
+function planRecurringMembers(
+  members: readonly MemberRef[],
+  f: PlanningFacts,
+  billedOccupants: ReadonlySet<string>,
+): PlannedItem[] {
   const subjects: ResolutionSubject[] = members.map((m) => ({ kind: 'member', memberId: m.id }));
   const resolved = resolvePlans(subjects, f.assignments);
   return members.map((m) => {
     const key = subjectKeyOf('member', m.id);
     const r = resolved.get(key);
+    // OQ-88 (owner ruling): the property default does not bill a member who is the primary occupant of a unit billed in this
+    // run, since that unit's account bills the occupant; an individual member assignment always bills the member.
+    if (r !== undefined && r.ok && r.source === 'property_default' && billedOccupants.has(m.id))
+      return plannedWith('member', m.id, 'skipped', 'MEMBER_IS_OCCUPANT');
     const plan = r && r.ok ? f.plans.get(r.feePlanId) : undefined;
     const resolution: RunResolution = plan
       ? { ok: true, feePlanId: plan.id, feePlanVersion: plan.version }
@@ -613,9 +638,14 @@ export class InvoiceRunService {
     return this.d.uow.snapshot({ tenantId, propertyId }, async (tx) => {
       const read = await readFacts(tx, { unitIds, memberIds }, input.kind === 'recurring' ? day : null);
       const f: PlanningFacts = { ...read, occupantOf: facts.occupantOf, allotmentsOf: facts.allotmentsOf };
+      // OQ-88: the occupants of the units this run bills, judged on billable content (no prior invoice), so the decision
+      // is the same at the preview and at the post and is the one the hash covers.
+      const billable: PlanningFacts = { ...f, invoiced: new Set<string>() };
+      const billableUnits = input.kind === 'recurring' ? planRecurring(facts.units, billable) : [];
+      const billedOccupants = billedOccupantsOf(facts.units, billableUnits, f.occupantOf);
       const items =
         input.kind === 'recurring'
-          ? [...planRecurring(facts.units, f), ...planRecurringMembers(facts.members, f)]
+          ? [...planRecurring(facts.units, f), ...planRecurringMembers(facts.members, f, billedOccupants)]
           : planAdHoc(input.targets, new Map(facts.units.map((u) => [u.id, u] as const)), input.lines, f);
       const dangling = danglingAssignments(f.assignmentRows, {
         unit: new Set(unitIds),
@@ -634,10 +664,7 @@ export class InvoiceRunService {
         // Interpretation recorded in the fix report (C7 wording on PREVIEW_STALE); the preview's own skips are unchanged.
         hash: snapshotHashOf(
           input.kind === 'recurring'
-            ? [
-                ...planRecurring(facts.units, { ...f, invoiced: new Set<string>() }),
-                ...planRecurringMembers(facts.members, { ...f, invoiced: new Set<string>() }),
-              ]
+            ? [...billableUnits, ...planRecurringMembers(facts.members, billable, billedOccupants)]
             : items,
           f.settings,
           this.d.digest,

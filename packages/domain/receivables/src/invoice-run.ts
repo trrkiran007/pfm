@@ -60,7 +60,15 @@ export const RUN_EXCEPTION_CODES = [
   'AMOUNT_OUT_OF_RANGE',
 ] as const;
 export type RunExceptionCode = (typeof RUN_EXCEPTION_CODES)[number];
-export const RUN_SKIP_CODES = ['ALREADY_INVOICED', 'VACANT_SKIPPED', 'UNIT_BLOCKED', 'UNIT_NOT_BILLABLE'] as const;
+// OQ-88: a member under the property default who is the primary occupant of a unit billed in the same run is skipped, since
+// that unit's account bills the occupant (an individual member assignment is never skipped for this).
+export const RUN_SKIP_CODES = [
+  'ALREADY_INVOICED',
+  'VACANT_SKIPPED',
+  'UNIT_BLOCKED',
+  'UNIT_NOT_BILLABLE',
+  'MEMBER_IS_OCCUPANT',
+] as const;
 export type RunSkipCode = (typeof RUN_SKIP_CODES)[number];
 export const RUN_WARNING_CODES = ['VACANT_UNIT', 'LINE_AMOUNT_ZERO'] as const;
 

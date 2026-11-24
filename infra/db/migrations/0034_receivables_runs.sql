@@ -133,7 +133,7 @@ CREATE TABLE receivables.invoice_run_item (
     'NO_FEE_PLAN', 'PLAN_CYCLE_MISMATCH', 'NO_APPLICABLE_LINE', 'LINE_NEEDS_UNIT', 'NO_AREA',
     'UNIT_OF_MEASURE_MISMATCH', 'CHARGE_HEAD_MISSING', 'LEDGER_CODE_MISSING', 'ZERO_TOTAL', 'AMOUNT_OUT_OF_RANGE',
     'TAX_REGISTRATION_REQUIRED', 'UNIT_NOT_FOUND', 'UNIT_BLOCKED', 'UNIT_NOT_BILLABLE',
-    'ALREADY_INVOICED', 'VACANT_SKIPPED'))
+    'ALREADY_INVOICED', 'VACANT_SKIPPED', 'MEMBER_IS_OCCUPANT'))
 );
 CREATE UNIQUE INDEX invoice_run_item_position ON receivables.invoice_run_item (run_id, position);
 CREATE UNIQUE INDEX invoice_run_item_subject ON receivables.invoice_run_item (run_id, subject_kind, subject_id);
