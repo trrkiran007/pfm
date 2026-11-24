@@ -1,5 +1,10 @@
 import { abortable, appError, AppErrorCodes, type RequestMeta } from '@propsquare/application-kernel';
-import { buildStatement, MAX_STATEMENT_DAYS, type Statement, type StatementEntry } from '@propsquare/domain-receivables';
+import {
+  buildStatement,
+  MAX_STATEMENT_DAYS,
+  type Statement,
+  type StatementEntry,
+} from '@propsquare/domain-receivables';
 import {
   err,
   isLocalDate,
@@ -88,7 +93,13 @@ function toDto(accountId: string, statement: Statement): StatementDto {
 export class StatementService {
   constructor(private readonly d: ReceivablesDeps) {}
 
-  async get(actor: Actor, propertyId: string, accountId: string, range: StatementRange, meta: RequestMeta): R<StatementDto> {
+  async get(
+    actor: Actor,
+    propertyId: string,
+    accountId: string,
+    range: StatementRange,
+    meta: RequestMeta,
+  ): R<StatementDto> {
     const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'billable_account', id: accountId });
     if (!e.ok) return e;
     const dates = checkRange(range);
