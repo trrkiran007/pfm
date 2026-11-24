@@ -19,3 +19,4 @@ export * from './area';
 export * from './invoice-run';
 export * from './schedule';
 export * from './reconcile';
+export * from './statement';
