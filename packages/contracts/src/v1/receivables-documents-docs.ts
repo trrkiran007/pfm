@@ -69,6 +69,62 @@ const exportView = {
   urlExpiresAt: LINK.expiresAt,
 };
 
+/** The consumer's documents over /me (BR-ACC-02): the same codes as staff, with the consumer's 404 for what is not theirs. */
+export const meCodes = {
+  listMyAccounts: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 429: ['RATE_LIMITED'] },
+  getMyAccount: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  listMyInvoices: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 429: ['RATE_LIMITED'] },
+  getMyInvoice: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getMyInvoicePdfLink: codes.getInvoicePdfLink,
+  getMyStatement: codes.getStatement,
+  requestMyStatementExport: codes.requestStatementExport,
+  getMyStatementExport: codes.getStatementExport,
+} as const;
+
+const meAccount = {
+  id: ACCOUNT,
+  propertyId: '0196f3a0-1111-7aaa-8bbb-000000000001',
+  unitId: null,
+  memberId: null,
+  balanceMinor: 118000,
+  advanceBalanceMinor: 0,
+  currency: 'INR' as const,
+  version: 1,
+};
+
+const meInvoice = {
+  id: INVOICE,
+  propertyId: '0196f3a0-1111-7aaa-8bbb-000000000001',
+  accountId: ACCOUNT,
+  number: 'INV/2026-27/000012',
+  status: 'posted',
+  issueDate: '2026-04-05',
+  dueDate: '2026-04-20',
+  unitLabel: 'C-1',
+  subtotalMinor: 100000,
+  taxMinor: 18000,
+  roundOffMinor: 0,
+  totalMinor: 118000,
+  previousBalanceMinor: 0,
+  amountPaidMinor: 0,
+  currency: 'INR' as const,
+};
+
+/** Examples of the consumer's operations (BR-ACC-02): the consumer's own account and invoice. */
+export const meExamples = {
+  listMyAccounts: { response: { items: [meAccount], pageInfo: { nextCursor: null, hasNextPage: false } } },
+  getMyAccount: { response: meAccount },
+  listMyInvoices: { response: { items: [meInvoice], pageInfo: { nextCursor: null, hasNextPage: false } } },
+  getMyInvoice: { response: meInvoice },
+  getMyInvoicePdfLink: { response: LINK },
+  getMyStatement: { response: statementView },
+  requestMyStatementExport: {
+    request: { from: '2026-04-01', to: '2026-04-30' },
+    response: { ...exportView, state: 'requested' as const, url: null, urlExpiresAt: null },
+  },
+  getMyStatementExport: { response: exportView },
+} as const;
+
 export const examples = {
   getInvoicePdfLink: { response: LINK },
   getStatement: { response: statementView },

@@ -1,7 +1,7 @@
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
-import { ListParamsSchema, ReadParamsSchema } from './shared';
-import { AccountItemParams } from './receivables-invoices';
+import { ListParamsSchema, paginated, ReadParamsSchema } from './shared';
+import { AccountItemParams, AccountView } from './receivables-invoices';
 
 /**
  * Receivables contract, I4 slice 7 part 4: the documents of an invoice and an account (BIL-07 PDF link, BIL-13 statement
@@ -92,3 +92,42 @@ export const ConsumerPropertyQuery = PropertyQuery.strict().openapi('ConsumerPro
 export const ConsumerAccountParams = z.object({ accountId: UuidV7Schema });
 export const ConsumerInvoiceParams = z.object({ invoiceId: UuidV7Schema });
 export const ConsumerExportParams = z.object({ accountId: UuidV7Schema, exportId: UuidV7Schema });
+
+/** OQ-78: an invoice as the consumer sees it: display number, dates, amounts and state; no bill-to contact, no bank. */
+export const ConsumerInvoiceView = z
+  .object({
+    id: UuidV7Schema,
+    propertyId: UuidV7Schema,
+    accountId: UuidV7Schema,
+    number: z.string().openapi({ description: 'Display only (ADR-0008); never a lookup key.', example: 'INV/2026-27/000012' }),
+    status: z.string(),
+    issueDate: LocalDateSchema,
+    dueDate: LocalDateSchema,
+    unitLabel: z.string().nullable(),
+    subtotalMinor: z.number().int(),
+    taxMinor: z.number().int(),
+    roundOffMinor: z.number().int(),
+    totalMinor: z.number().int(),
+    previousBalanceMinor: z.number().int(),
+    amountPaidMinor: z.number().int(),
+    currency: z.literal('INR'),
+    lines: z
+      .array(
+        z.object({
+          position: z.number().int(),
+          kind: z.string(),
+          description: z.string(),
+          hsnSac: z.string().nullable(),
+          amountMinor: z.number().int(),
+          taxMinor: z.number().int(),
+        }),
+      )
+      .optional()
+      .openapi({ description: 'Present with include=lines.' }),
+  })
+  .openapi('ConsumerInvoice');
+
+export const ConsumerInvoiceList = paginated('ConsumerInvoiceList', ConsumerInvoiceView);
+
+/** BR-ACC-02: an account page for the consumer; the same account shape as staff (AccountView). */
+export const ConsumerAccountList = paginated('ConsumerAccountList', AccountView);
