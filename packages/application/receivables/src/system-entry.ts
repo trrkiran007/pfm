@@ -3,6 +3,7 @@ import { localDateInZone, type Actor, type DomainError, type LocalDate, type Res
 import { billingPeriodContaining, ReceivablesErrorCodes } from '@propsquare/domain-receivables';
 import type { IdempotentResponse } from '@propsquare/application-kernel';
 import { InvoiceRunService, type IdemKey } from './invoice-runs';
+import type { RunPreviewInput } from './invoice-runs';
 
 /** I4 slice 6 (R-01): the nightly reconciliation is actor-less too, so it is reached through this subpath only. */
 export { InvoiceReconciliation, type PropertyReconciliation, type ReconciliationAlertSink } from './reconciliation';
@@ -23,17 +24,6 @@ export class InvoiceRunSystemEntry {
     this.runs = new InvoiceRunService(d);
   }
 
-  private systemActor(tenantId: string, propertyId: string): Actor {
-    return {
-      userId: SYSTEM_ACTOR_ID,
-      sessionId: SYSTEM_ACTOR_ID,
-      isPlatformAdmin: false,
-      activeTenantId: tenantId,
-      activePropertyId: propertyId,
-      grants: [{ role: 'TENANT_ADMIN', tenantId, propertyId: null }],
-    };
-  }
-
   private meta(requestId: string): RequestMeta {
     return { requestId, ip: null, userAgent: null };
   }
@@ -50,7 +40,7 @@ export class InvoiceRunSystemEntry {
   ): Promise<Result<IdempotentResponse<InvoiceRunDto>, DomainError>> {
     const idem: IdemKey = { key: `system-preview:${propertyId}:${period}`, requestHash: `system-preview:${period}` };
     return this.runs.preview(
-      this.systemActor(tenantId, propertyId),
+      systemActorOf(tenantId, propertyId),
       propertyId,
       { kind: 'recurring', period },
       idem,
@@ -68,13 +58,30 @@ export class InvoiceRunSystemEntry {
     const run = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) => tx.runs.get(runId));
     if (!run) return { ok: false, error: appError(AppErrorCodes.NOT_FOUND, 'Not found') };
     return this.runs.post(
-      this.systemActor(tenantId, propertyId),
+      systemActorOf(tenantId, propertyId),
       propertyId,
       runId,
       run.version,
       { key: `system-post:${runId}:${run.version}`, requestHash: `system-post:${runId}` },
       this.meta(requestId),
     );
+  }
+}
+
+/**
+ * m8 (BIL-06): the scheduler's planning of a recurring run, awaiting approval or previewed. The option lives here and not on
+ * the public InvoiceRunService.preview, so no API or other caller can plan a run awaiting approval.
+ */
+class SchedulerRunPlanner extends InvoiceRunService {
+  plan(
+    actor: Actor,
+    propertyId: string,
+    input: RunPreviewInput,
+    idem: { readonly key: string; readonly requestHash: string },
+    meta: RequestMeta,
+    awaitingApproval: boolean,
+  ): ReturnType<InvoiceRunService['preview']> {
+    return this.planRun(actor, propertyId, input, idem, meta, { awaitingApproval });
   }
 }
 
@@ -133,12 +140,14 @@ export interface SchedulerAlertSink {
  */
 export class InvoiceRunScheduler {
   private readonly runs: InvoiceRunService;
+  private readonly planner: SchedulerRunPlanner;
 
   constructor(
     private readonly d: ReceivablesDeps,
     private readonly alerts?: SchedulerAlertSink,
   ) {
     this.runs = new InvoiceRunService(d);
+    this.planner = new SchedulerRunPlanner(d);
   }
 
   /**
@@ -190,7 +199,7 @@ export class InvoiceRunScheduler {
     const discards = await this.d.uow.snapshot({ tenantId, propertyId }, (tx) =>
       tx.runs.discardedRecurringCountFor(period.start),
     );
-    const previewed = await this.runs.preview(
+    const previewed = await this.planner.plan(
       systemActorOf(tenantId, propertyId),
       propertyId,
       { kind: 'recurring', period: period.start },
@@ -199,7 +208,7 @@ export class InvoiceRunScheduler {
         requestHash: `system-preview:${period.start}:${discards}`,
       },
       metaOf(requestId),
-      { awaitingApproval: !auto },
+      !auto,
     );
     if (!previewed.ok) {
       // Another replica planned the period first: the slot answers that run (BR-BIL-01, RUN_EXISTS is success-equivalent).
@@ -292,7 +301,7 @@ export class InvoiceRunScheduler {
     const actor = systemActorOf(tenantId, propertyId);
     const discarded = await this.runs.discard(actor, propertyId, staleRunId, staleVersion, metaOf(requestId));
     if (!discarded.ok) return refused(propertyId, discarded.error.code);
-    const again = await this.runs.preview(
+    const again = await this.planner.plan(
       actor,
       propertyId,
       { kind: 'recurring', period: periodStart as LocalDate },
@@ -301,7 +310,7 @@ export class InvoiceRunScheduler {
         requestHash: `system-preview:${periodStart}:attempt-2`,
       },
       metaOf(requestId),
-      { awaitingApproval: false },
+      false,
     );
     if (!again.ok) return refused(propertyId, again.error.code);
     return this.postOf(tenantId, propertyId, again.value.body.id, again.value.body.version, requestId);

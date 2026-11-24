@@ -737,8 +737,22 @@ export class InvoiceRunService {
     input: RunPreviewInput,
     idem: { readonly key: string; readonly requestHash: string },
     meta: RequestMeta,
-    /** I4 slice 6 (BIL-06): the scheduler's wait-for-approval mode creates the run awaiting approval, with its event. */
-    opts: { readonly awaitingApproval?: boolean } = {},
+  ): R<IdempotentResponse<InvoiceRunDto>> {
+    return this.planRun(actor, propertyId, input, idem, meta, {});
+  }
+
+  /**
+   * I4 slice 6 (BIL-06, m8): the planning of a run. The scheduler's wait-for-approval mode plans a recurring run awaiting
+   * approval, with its event, through a subclass that is not exported from the package index (system-entry.ts); the option is
+   * not on the public preview above.
+   */
+  protected async planRun(
+    actor: Actor,
+    propertyId: string,
+    input: RunPreviewInput,
+    idem: { readonly key: string; readonly requestHash: string },
+    meta: RequestMeta,
+    opts: { readonly awaitingApproval?: boolean },
   ): R<IdempotentResponse<InvoiceRunDto>> {
     const e = await enter(this.d, actor, propertyId, 'invoice:create', meta, { type: 'invoice_run' });
     if (!e.ok) return e;
