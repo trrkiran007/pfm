@@ -56,9 +56,9 @@ beforeAll(async () => {
   // An invoice on C-1 posted before anyone lives there: an occupant who moves in later still sees it.
   earlierInvoiceId = (await expectStatus(await postInvoice(h, token, P.id, unitBody(P.units['C-1']!, [LINE])), 201))
     .id as string;
-  unitAccountId = (await accountOf(h, P.id, P.units['C-1']!)).id;
+  unitAccountId = (await accountOf(h, P.id, P.units['C-1']!))!.id;
   await expectStatus(await postInvoice(h, token, P.id, unitBody(P.units['C-2']!, [LINE])), 201);
-  otherUnitAccountId = (await accountOf(h, P.id, P.units['C-2']!)).id;
+  otherUnitAccountId = (await accountOf(h, P.id, P.units['C-2']!))!.id;
 
   const header = 'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary';
   current = await consumerFor(

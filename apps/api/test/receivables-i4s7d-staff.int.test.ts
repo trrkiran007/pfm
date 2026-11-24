@@ -36,7 +36,7 @@ beforeAll(async () => {
   P = await makeProperty(h, token, 'Staff Docs', { unitCodes: ['D-1', 'D-2'] });
   const posted = await expectStatus(await postInvoice(h, token, P.id, unitBody(P.units['D-1']!, [LINE])), 201);
   invoiceId = posted.id as string;
-  accountId = (await accountOf(h, P.id, P.units['D-1']!)).id;
+  accountId = (await accountOf(h, P.id, P.units['D-1']!))!.id;
   // A second posted invoice that the worker has not rendered: its PDF link is 409 until it is (BIL-07).
   const second = await expectStatus(await postInvoice(h, token, P.id, unitBody(P.units['D-2']!, [LINE])), 201);
   unpostedInvoiceId = second.id as string;
