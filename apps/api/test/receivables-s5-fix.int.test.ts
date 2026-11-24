@@ -527,3 +527,94 @@ describe('A6 (M9, CLAUDE.md section 5) BIL-05 the occupant and the parking allot
     expect(await billedTo(run.body.id)).toEqual([{ unit, member: stored }]);
   });
 });
+
+// ---------- O2 (OQ-88, OQ-64): the property default for members does not bill an occupant of a unit billed in the run ----------
+
+/** A fee plan assignment of any target (the unit, member or property default), created by the owner's admin. */
+async function assignTo(p: string, feePlanId: string, targetType: string, targetId: string): Promise<void> {
+  const res = await h.post(`/properties/${p}/fee-plan-assignments`, a.admin.accessToken, {
+    feePlanId,
+    targetType,
+    targetId,
+  });
+  expect(res.status, JSON.stringify(res.body)).toBe(201);
+}
+/** The items of a run: the subject, its state and its code. */
+async function itemsOf(runId: string): Promise<{ subject_id: string; state: string; code: string | null }[]> {
+  return sql<{ subject_id: string; state: string; code: string | null }>(
+    h,
+    `SELECT subject_id::text AS subject_id, state, code FROM receivables.invoice_run_item WHERE run_id = $1`,
+    [runId],
+  );
+}
+
+describe('O2 (OQ-88, OQ-64) BIL-05 the property default for members does not bill an occupant of a unit billed in the run', () => {
+  it('O2: an occupant under the property default is skipped (MEMBER_IS_OCCUPANT); a non-occupant is billed; an occupant with an individual assignment is billed', async () => {
+    const { fx } = await world(2);
+    const [u1, u2] = [fx.units['F-001']!, fx.units['F-002']!];
+    const headId = await head(fx.id);
+    const dflt = await plan(fx.id, headId);
+    const own = await plan(fx.id, headId);
+    const occupant = await memberOf(fx.id, 'O2 Occupant');
+    const stranger = await memberOf(fx.id, 'O2 Stranger');
+    const individual = await memberOf(fx.id, 'O2 Individual');
+    await occupy(fx.id, u1, occupant);
+    await occupy(fx.id, u2, individual);
+    await assignTo(fx.id, dflt, 'property_members', fx.id);
+    await assignTo(fx.id, own, 'member', individual);
+
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    const items = await itemsOf(run.body.id);
+    const stateOf = (subject: string) => items.find((i) => i.subject_id === subject);
+    expect(stateOf(occupant), 'an occupant under the default is not billed twice').toMatchObject({
+      state: 'skipped',
+      code: 'MEMBER_IS_OCCUPANT',
+    });
+    expect(stateOf(stranger)).toMatchObject({ state: 'ready', code: null });
+    expect(stateOf(individual), 'an individual assignment always bills the member').toMatchObject({
+      state: 'ready',
+      code: null,
+    });
+    expect(run.body.counts).toMatchObject({ ready: 4, skipped: 1, exception: 0 });
+
+    // The flat's item stores the occupant that decided the skip (A6); the post bills the flat to that occupant.
+    const flatItem = await sql<{ occupant: string | null }>(
+      h,
+      `SELECT snapshot->>'occupantMemberId' AS occupant FROM receivables.invoice_run_item WHERE run_id = $1 AND subject_id = $2`,
+      [run.body.id, u1],
+    );
+    expect(flatItem).toEqual([{ occupant: occupant }]);
+
+    expect((await post(fx.id, run.body)).status).toBe(202);
+    const out = await deliver(makePoster(), await jobOf(run.body.id));
+    expect(out).toMatchObject({ status: 'completed', invoices: 4 });
+    const onOccupantAccount = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.invoice i JOIN receivables.billable_account ba ON ba.id = i.account_id
+        WHERE i.run_id = $1 AND ba.member_id = $2`,
+      [run.body.id, occupant],
+    );
+    expect(onOccupantAccount[0]!.n, 'no invoice on the occupant member account').toBe('0');
+    expect((await billedTo(run.body.id)).find((r) => r.unit === u1)?.member).toBe(occupant);
+  });
+
+  it('O2: an occupant under the property default is billed when the occupant unit is not billed in the run', async () => {
+    const { fx } = await world(1, 1);
+    const unbilled = fx.units['F-002']!;
+    const headId = await head(fx.id);
+    const dflt = await plan(fx.id, headId);
+    const occupant = await memberOf(fx.id, 'O2 Unbilled Occupant');
+    await occupy(fx.id, unbilled, occupant);
+    await assignTo(fx.id, dflt, 'property_members', fx.id);
+
+    const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    expect((await itemsOf(run.body.id)).find((i) => i.subject_id === occupant)).toMatchObject({
+      state: 'ready',
+      code: null,
+    });
+    expect((await post(fx.id, run.body)).status).toBe(202);
+    expect(await deliver(makePoster(), await jobOf(run.body.id))).toMatchObject({ status: 'completed', invoices: 2 });
+  });
+});
