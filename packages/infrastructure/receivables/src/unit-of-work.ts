@@ -39,6 +39,7 @@ import {
   DrizzleFeePlanRepository,
 } from './catalogue-repositories';
 import { PgInvoiceRunItemRepository, PgInvoiceRunRepository } from './invoice-run-repositories';
+import { PgReconciliationFindingRepository, PgReconciliationReader } from './reconciliation-repositories';
 import {
   DrizzleChangeUsageRepository,
   DrizzleEntityRepository,
@@ -294,6 +295,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       assignments: new DrizzleAssignmentRepository(db, tenantId, propertyId, actor),
       runs: new PgInvoiceRunRepository(client, tenantId, propertyId, actor),
       runItems: new PgInvoiceRunItemRepository(client, tenantId, propertyId, actor),
+      reconciliation: new PgReconciliationReader(client, tenantId, propertyId),
+      findings: new PgReconciliationFindingRepository(client, this.d.ids, tenantId, propertyId),
       inbox: {
         seen: async (consumer, eventId) => {
           const { rows } = await client.query(

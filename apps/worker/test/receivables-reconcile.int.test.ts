@@ -1,6 +1,5 @@
 import { InvoiceRunPoster } from '@propsquare/application-receivables';
-import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
-import { InvoiceReconciliation } from '@propsquare/application-receivables/system-entry';
+import { InvoiceReconciliation, InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { UuidV7Generator } from '@propsquare/platform';
 import { FixedClock } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -158,7 +157,8 @@ describe('R-01 nightly reconciliation (NFR-13, BR-MNY-04, BR-MNY-05)', () => {
 
   it('R-01: Given the same mismatch checked again the same day, When the reconciliation runs twice, Then the finding is written once', async () => {
     const t = await postedTenant();
-    await tamper(`UPDATE receivables.billable_account SET advance_balance_minor = advance_balance_minor + 3 WHERE property_id = $1`, [t.propertyId]);
+    await tamper(`UPDATE receivables.billable_account SET advance_balance_minor = advance_balance_minor + 3 WHERE property_id = $1 AND id = (
+      SELECT id FROM receivables.billable_account WHERE property_id = $1 ORDER BY id LIMIT 1)`, [t.propertyId]);
     const clock = new FixedClock(KOLKATA_FIRST);
     const alerts: Alert[] = [];
     await reconciler(t.deps, alerts, clock).checkTenant(t.tenantId, 'req-d1');

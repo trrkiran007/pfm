@@ -197,6 +197,10 @@ export interface ReceivablesTx {
   /** I4 slice 5 (BIL-05): the runs and their items of the property. */
   readonly runs: InvoiceRunRepository;
   readonly runItems: InvoiceRunItemRepository;
+  /** I4 slice 6 (R-01): the facts the nightly reconciliation reads, all of one property. */
+  readonly reconciliation: ReconciliationReader;
+  /** I4 slice 6 (R-01): the findings of the reconciliation (append-only; a repeated finding of the day is written once). */
+  readonly findings: ReconciliationFindingRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
   readonly inbox: {
     seen(consumer: string, eventId: string): Promise<boolean>;
@@ -836,4 +840,42 @@ export interface InvoiceRunItemRepository {
   countsOf(runId: string): Promise<Record<RunItemStateName, number>>;
   /** A1: the sum of the posted items' totals of a run, in paise (one query). */
   postedTotalOf(runId: string): Promise<bigint>;
+}
+
+/** I4 slice 6 (R-01): the stored facts a reconciliation compares; read in one transaction, never written. */
+export interface ReconciliationReader {
+  accounts(): Promise<{ readonly id: string; readonly balanceMinor: bigint; readonly advanceBalanceMinor: bigint }[]>;
+  /** Every ledger row of the property, in account and sequence order. */
+  ledgerRows(): Promise<
+    { readonly accountId: string; readonly seq: number; readonly balanceDelta: bigint; readonly advanceDelta: bigint }[]
+  >;
+  /** Each invoice's amount paid and the net credit applied to it (BR-BIL-08). */
+  invoices(): Promise<{ readonly id: string; readonly amountPaidMinor: bigint; readonly appliedMinor: bigint }[]>;
+  /** Each number series with the numbers of its invoices (cancelled ones keep theirs) and its next number. */
+  series(): Promise<{ readonly id: string; readonly nextNumber: number; readonly numbers: number[] }[]>;
+  /** Each run with the invoices it created, for the counter check (BIL-05). */
+  runs(): Promise<
+    {
+      readonly id: string;
+      readonly state: string;
+      readonly postedCount: number;
+      readonly postedTotalMinor: bigint;
+      readonly invoiceCount: number;
+      readonly invoiceTotalMinor: bigint;
+    }[]
+  >;
+}
+
+/** I4 slice 6 (R-01): one finding of a check. `kind` and `subjectKind` are the stable words of the migration 0035 lists. */
+export interface ReconciliationFinding {
+  readonly kind: string;
+  readonly subjectKind: 'billable_account' | 'invoice' | 'number_series' | 'invoice_run';
+  readonly subjectId: string;
+  readonly expected: string;
+  readonly actual: string;
+}
+
+export interface ReconciliationFindingRepository {
+  /** Writes one finding of the property on the check date; false when the same finding of that day exists already. */
+  insert(checkDate: LocalDate, finding: ReconciliationFinding): Promise<boolean>;
 }

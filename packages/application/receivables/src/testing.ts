@@ -604,6 +604,9 @@ export class FakeReceivables {
       // I4 slice 5: the invoice runs are proved over HTTP and in the infrastructure tests; the fake does not model them.
       runs: unmodelledRuns(),
       runItems: unmodelledRuns() as unknown as ReceivablesTx['runItems'],
+      // I4 slice 6 (R-01): the reconciliation is proved over PostgreSQL (apps/worker/test).
+      reconciliation: unmodelledRuns() as ReceivablesTx['reconciliation'],
+      findings: unmodelledRuns() as ReceivablesTx['findings'],
       inbox: { seen: async () => false, record: async () => undefined },
       savepoint: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
       idempotency: {

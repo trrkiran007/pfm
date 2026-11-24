@@ -3,6 +3,9 @@ import { localDateInZone, type Actor, type DomainError, type LocalDate, type Res
 import { ReceivablesErrorCodes, scheduledRecurringPeriod } from '@propsquare/domain-receivables';
 import type { IdempotentResponse } from '@propsquare/application-kernel';
 import { InvoiceRunService, type IdemKey } from './invoice-runs';
+
+/** I4 slice 6 (R-01): the nightly reconciliation is actor-less too, so it is reached through this subpath only. */
+export { InvoiceReconciliation, type PropertyReconciliation, type ReconciliationAlertSink } from './reconciliation';
 import type { InvoiceRunDto } from './dto';
 import type { ReceivablesDeps } from './ports';
 
