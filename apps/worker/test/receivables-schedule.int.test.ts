@@ -449,6 +449,25 @@ describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
   });
 });
 
+describe('m2 (BR-BIL-01, OQ-66): a discarded run is never answered again in place of a new plan', () => {
+  it('m2: Given the scheduler planned the invoice day and staff discarded that run, When the slot runs again the same day, Then a new run is planned and the discarded run stays discarded', async () => {
+    const t = newTenant();
+    const { deps } = await setUp(t, {}, new FixedClock(KOLKATA_FIRST));
+    const scheduler = new InvoiceRunScheduler(deps);
+    await scheduler.runTenant(t.id, 'req-m2-a');
+    const [first] = await runsOf(t.property);
+    const discarded = await new InvoiceRunService(deps).discard(staffOf(t), t.property, first!.id, first!.version, {
+      requestId: 'm2-discard',
+      ip: null,
+      userAgent: null,
+    });
+    expect(discarded.ok, JSON.stringify(discarded)).toBe(true);
+    const outcomes = await scheduler.runTenant(t.id, 'req-m2-b');
+    expect(outcomes.map((o) => o.outcome)).toEqual(['awaiting_approval']);
+    expect((await runsOf(t.property)).map((r) => r.state)).toEqual(['discarded', 'awaiting_approval']);
+  });
+});
+
 describe('O1 (OQ-89) refusals: an alert per property, and the retryable slot failure', () => {
   it('O1 (OQ-89): Given two properties of one tenant and the first refused for a retryable code, When the slot runs, Then one alert names that property and code, the slot fails after the second property ran', async () => {
     const t = newTenant();
