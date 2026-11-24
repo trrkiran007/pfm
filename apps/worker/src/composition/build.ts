@@ -15,7 +15,7 @@ import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructu
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
-import { InvoiceRunPoster } from '@propsquare/application-receivables';
+import { InvoiceRunPoster, ReceivablesNotifier } from '@propsquare/application-receivables';
 import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
@@ -27,6 +27,7 @@ import { JoinApprovalGrantHandler } from '../identity/join-approval-grant.handle
 import { MemberInvitationRequestHandler } from '../identity/member-invitation-request.handler';
 import { InvitationCreatedCorrelationHandler } from '../residency/invitation-created.handler';
 import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
+import { InvoicePostedNotificationHandler } from '../receivables/notification-handler';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
 export interface WorkerDeps {
@@ -110,6 +111,10 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   // BKG-10: member notifications for the bookings events (ADR-0006 inbox; channels bind in I7).
   for (const handler of bookingNotificationHandlers(bookingNotifier)) dispatcher.register(handler);
   dispatcher.register(new InvoiceRunPostHandler(runPoster));
+  // BIL-06 / OQ-12: the resident is told an invoice is issued (the bill-to member only, once per event).
+  dispatcher.register(
+    new InvoicePostedNotificationHandler(new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications })),
+  );
   return dispatcher;
 }
 

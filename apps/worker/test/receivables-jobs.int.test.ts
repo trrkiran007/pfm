@@ -1,4 +1,3 @@
-import { InvoiceRunPoster } from '@propsquare/application-receivables';
 import { FixedClock } from '@propsquare/shared-kernel';
 import { UuidV7Generator } from '@propsquare/platform';
 import { INVOICE_POSTED_V1, type EventEnvelope } from '@propsquare/contracts';
@@ -108,4 +107,3 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
     expect(port.deliveries({ tenantId })).toHaveLength(0);
   });
 });
-void InvoiceRunPoster;

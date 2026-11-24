@@ -205,6 +205,9 @@ importers:
       '@propsquare/application-kernel':
         specifier: workspace:*
         version: link:../../packages/application/kernel
+      '@propsquare/application-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/application/property-registry
       '@propsquare/application-receivables':
         specifier: workspace:*
         version: link:../../packages/application/receivables
@@ -226,6 +229,9 @@ importers:
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity
+      '@propsquare/infrastructure-property-registry':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/property-registry
       '@propsquare/infrastructure-receivables':
         specifier: workspace:*
         version: link:../../packages/infrastructure/receivables
