@@ -75,6 +75,15 @@ export class PgStatementExportRepository implements StatementExportRepository {
     return rows[0] ? toRow(rows[0]) : null;
   }
 
+  async countRequestedSince(actorId: string, since: Date): Promise<number> {
+    const { rows } = await this.client.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.statement_export
+        WHERE tenant_id = $1 AND property_id = $2 AND created_by = $3 AND created_at > $4 AND deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, actorId, since],
+    );
+    return Number(rows[0]?.n ?? '0');
+  }
+
   async markRendered(id: string, key: string, renderedAt: Date): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.statement_export

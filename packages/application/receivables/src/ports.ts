@@ -137,6 +137,8 @@ export interface SettingsRecord {
   readonly version: number;
   /** API-07 / R1: the lifetime of the property's signed document links, in whole seconds (60 to 900). */
   readonly signedLinkSeconds: number;
+  /** BIL-13 / ADR-0007 (C2): the requests a consumer may make per member per hour for statement exports (1 to 1000). */
+  readonly statementExportsPerMemberHour: number;
   /** When the billing was configured (property_billing.created_at, OQ-89): the catch-up applies to periods after it. */
   readonly configuredAt: Date;
 }
@@ -261,6 +263,8 @@ export interface StatementExportRepository {
   insert(row: StatementExportRow): Promise<void>;
   /** One export of the property, or null. */
   get(id: string): Promise<StatementExportRow | null>;
+  /** C2: the exports the actor created in the property since `since` (a consumer's per-member limit, BIL-13). */
+  countRequestedSince(actorId: string, since: Date): Promise<number>;
   /** Marks a requested export rendered with its key; false when it is not requested any more (a rendered export is final). */
   markRendered(id: string, key: string, renderedAt: Date): Promise<boolean>;
 }

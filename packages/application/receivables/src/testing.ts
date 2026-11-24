@@ -21,6 +21,7 @@ import {
   initialSeriesYear,
 } from '@propsquare/domain-receivables';
 import type { Clock, IdGenerator, LocalDate, Uuid } from '@propsquare/shared-kernel';
+import { DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR } from './statement-exports';
 import type {
   CollectingEntityRow,
   EntityRepository,
@@ -587,6 +588,7 @@ export class FakeReceivables {
           propertyId,
           settings: DEFAULT_BILLING_SETTINGS,
           signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
+statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
           version: 1,
           configuredAt: new Date(0),
         };
@@ -601,6 +603,7 @@ export class FakeReceivables {
           propertyId,
           settings: next,
           signedLinkSeconds,
+          statementExportsPerMemberHour: s.settings[i]!.statementExportsPerMemberHour,
           version: expectedVersion + 1,
           configuredAt: s.settings[i]!.configuredAt,
         };
@@ -868,6 +871,7 @@ export class FakeReceivables {
         propertyId: PROPERTY,
         settings: DEFAULT_BILLING_SETTINGS,
         signedLinkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
+statementExportsPerMemberHour: DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR,
         version: 1,
         configuredAt: new Date(0),
       });

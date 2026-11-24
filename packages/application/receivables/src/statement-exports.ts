@@ -21,6 +21,10 @@ import { STATEMENT_REQUESTED } from './events';
 /** The inbox name of the statement renderer (ADR-0006); its own retry budget in the worker. */
 export const STATEMENT_RENDERER_CONSUMER = 'receivables.statement-renderer';
 export { DEFAULT_SIGNED_LINK_SECONDS };
+/** C2 (fix 3, BIL-13, ADR-0007): the default requests per member per hour for statement exports (the stored setting wins). */
+export const DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR = 20;
+/** C2: the window of the per-member limit, in milliseconds. */
+export const STATEMENT_EXPORT_WINDOW_MS = 60 * 60 * 1000;
 
 /** BIL-13 API view of one export: its state, and a signed link once it is rendered. Ids and dates only, never a number. */
 export interface StatementExportDto {
@@ -149,6 +153,20 @@ export class StatementExportService {
         this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const account = await tx.accounts.get(accountId);
           if (!account || !gate.admit(account)) return deny({ type: 'billable_account', id: accountId });
+          // C2 (fix 3): a consumer's requests are limited per member per hour (the stored setting); staff are not limited.
+          // A replayed key never reaches here, so it is not charged.
+          if (gate.scope === 'own') {
+            const settings = await tx.settings.get();
+            const limit = settings?.statementExportsPerMemberHour ?? DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR;
+            const since = new Date(this.d.clock.now().getTime() - STATEMENT_EXPORT_WINDOW_MS);
+            const made = await tx.statementExports.countRequestedSince(actor.userId, since);
+            if (made >= limit)
+              return err(
+                appError(AppErrorCodes.RATE_LIMITED, 'Too many statement exports this hour; try again later', [
+                  { window: '1h', limit },
+                ]),
+              );
+          }
           const written = await idempotentWrite(
             tx.idempotency,
             {
