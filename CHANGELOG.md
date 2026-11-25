@@ -100,6 +100,19 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Unit detail lists its recent invoices through a published receivables query, bounded and degrading safely (PRP-07).
 - Migrations 0036 to 0043 (receivables).
 
+### Added (I4 slice 8: web, seed, E2E-02)
+- Staff billing screens under `/app/billing`: setup (entities, series, settings), charge heads, fee plans and assignments, invoice runs (preview, exceptions, post, progress, resume, discard), invoices (list with number search, detail, ad-hoc, bulk, cancel, PDF), opening balances, accounts and statements (RWA-01, ADM-04, BIL-01 to 13, API-04, API-07, ADR-0008).
+- Consumer billing screens under `/app/my-billing`: dues, invoices, invoice PDF and statement with export (BR-ACC-02, OQ-78, OQ-94, BIL-07, BIL-13).
+- Ad-hoc invoice lines may name a charge head; the server takes the tax rate, HSN and ledger code from the head in the posting transaction (BIL-08, BR-MNY-02; additive OpenAPI change).
+- Demo seed for billing: Green Meadows 200 flats with occupants and a fixed plus per-area plan, Meadows Club 150 members and a membership plan, fake tax and bank identifiers, idempotent (E2E-02).
+- E2E-02 journeys through the API and in Chromium, an axe accessibility and keyboard gate on every billing route at 360 px and 1280 px, and the NFR-02 performance harness (`pnpm test:e2e`, `pnpm test:perf`).
+
+### Fixed (I4 slice 8)
+- A member with neither an individual member plan nor a property members default is not a recurring-run subject: no item and no exception (OQ-95, BIL-05).
+- Billing writes keep their Idempotency-Key across retryable answers (no answer, 5xx, 409 `IDEMPOTENCY_IN_PROGRESS`, 429), so a retry never posts a second invoice (BIL-08, BIL-09).
+- Booking, cancellation and blackout screens keep their Idempotency-Key on the same retryable answers; they had treated every status below 500 as final (BKG-01, BKG-05, AMN-03).
+- Billing pickers read every page instead of stopping at 200 rows; a busy posting run is no longer shown as stalled; amounts use the response currency; `TAX_REGISTRATION_REQUIRED` and `UNIT_BLOCKED` have messages (BIL-05, BIL-08).
+
 ### Fixed (I4 slice 7)
 - Residency's "today" is the property-local date, not the UTC day, so occupancy changes take effect on the right local day in every timezone (BR-MNY-06).
 
