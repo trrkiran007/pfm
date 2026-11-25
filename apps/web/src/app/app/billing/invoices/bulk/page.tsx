@@ -36,7 +36,7 @@ function BulkInvoices({ ctx }: { ctx: BillingCtx }) {
   const [lines, setLines] = useState<BulkLineRow[]>([BLANK_LINE]);
   const [formError, setFormError] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
-  const [attempt, setAttempt] = useState<Attempt>(() => createAttempt());
+  const [attempt] = useState<Attempt>(() => createAttempt());
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
