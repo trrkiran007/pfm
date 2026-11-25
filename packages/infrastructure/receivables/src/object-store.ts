@@ -1,6 +1,7 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { ReceivablesObjectStore } from '@propsquare/application-receivables';
+import { createS3Client } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 
 export interface ReceivablesS3Config {
@@ -32,12 +33,12 @@ export class S3ReceivablesObjectStore implements ReceivablesObjectStore {
 
   constructor(private readonly cfg: ReceivablesS3Config) {
     this.clock = cfg.clock ?? { now: () => new Date() };
-    this.s3 = new S3Client({
+    // I5 slice 0 fix F1: the client comes from the shared factory (validated endpoint, region and credential pair).
+    this.s3 = createS3Client({
+      endpoint: cfg.endpoint,
       region: cfg.region,
-      ...(cfg.endpoint ? { endpoint: cfg.endpoint, forcePathStyle: true } : {}),
-      ...(cfg.accessKeyId && cfg.secretAccessKey
-        ? { credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey } }
-        : {}),
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
     });
   }
 

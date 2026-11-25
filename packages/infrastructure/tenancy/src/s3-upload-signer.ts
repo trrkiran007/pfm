@@ -1,7 +1,8 @@
-import { GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, HeadObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import type { UploadSigner } from '@propsquare/application-tenancy';
+import { createS3Client } from '@propsquare/platform';
 
 export interface S3Config {
   readonly endpoint?: string | undefined;
@@ -19,12 +20,12 @@ export class S3UploadSigner implements UploadSigner {
   private readonly s3: S3Client;
 
   constructor(private readonly cfg: S3Config) {
-    this.s3 = new S3Client({
+    // I5 slice 0 fix F1: the client comes from the shared factory (validated endpoint, region and credential pair).
+    this.s3 = createS3Client({
+      endpoint: cfg.endpoint,
       region: cfg.region,
-      ...(cfg.endpoint ? { endpoint: cfg.endpoint, forcePathStyle: true } : {}),
-      ...(cfg.accessKeyId && cfg.secretAccessKey
-        ? { credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey } }
-        : {}),
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
     });
   }
 

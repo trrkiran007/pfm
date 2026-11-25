@@ -14,7 +14,12 @@ describe('F1 shared S3 client factory', () => {
   it('F1: with an endpoint the client is path-style against that endpoint (the local object store)', async () => {
     const client = createS3Client({ ...base, endpoint: 'http://localhost:9000' });
     expect(client.config.forcePathStyle).toBe(true);
-    expect((await client.config.endpoint()).url.href).toBe('http://localhost:9000/');
+    const endpoint = await client.config.endpoint();
+    expect({ hostname: endpoint.hostname, port: endpoint.port, protocol: endpoint.protocol }).toEqual({
+      hostname: 'localhost',
+      port: 9000,
+      protocol: 'http:',
+    });
     expect(await client.config.region()).toBe('ap-south-1');
   });
 
@@ -56,7 +61,8 @@ describe('F1 guard: no S3 client is constructed outside the factory', () => {
         const path = join(dir, name);
         if (statSync(path).isDirectory()) walk(path);
         else if (/\.(ts|tsx|mts|cts|js|mjs)$/.test(name) && !/\.test\.|\/test\//.test(path)) {
-          if (/new\s+S3Client\s*\(/.test(readFileSync(path, 'utf8'))) hits.push(relative(repo, path).split(sep).join('/'));
+          if (/new\s+S3Client\s*\(/.test(readFileSync(path, 'utf8')))
+            hits.push(relative(repo, path).split(sep).join('/'));
         }
       }
     };
