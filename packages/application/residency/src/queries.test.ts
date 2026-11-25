@@ -34,7 +34,11 @@ function uowWith(members: Member[]): ResidencyUnitOfWork {
 }
 
 const memberIdFor = (members: Member[]) =>
-  createResidencyQueries(uowWith(members), new FixedClock(new Date('2026-11-22T10:00:00Z')), zonesOf('Asia/Kolkata')).memberIdForUser({
+  createResidencyQueries(
+    uowWith(members),
+    new FixedClock(new Date('2026-11-22T10:00:00Z')),
+    zonesOf('Asia/Kolkata'),
+  ).memberIdForUser({
     tenantId: TENANT,
     propertyId: PROPERTY,
     userId: USER,
