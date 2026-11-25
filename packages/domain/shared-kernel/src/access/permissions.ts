@@ -26,6 +26,7 @@ export const Resources = [
   'report',
   'audit',
   'billing_setup',
+  'payment_settings',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
@@ -179,6 +180,15 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     TENANT_ADMIN: 'CRUD',
     PROPERTY_MANAGER: 'R',
     ACCOUNTANT: 'RU',
+    FRONT_DESK: '',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  },  // I5 slice 1 (OQ-110, proposed): payment settings (PAY-02, BR-PAY-06/07) are changed by tenant admin and property manager;
+  // the accountant reads them. Not a BRD matrix row; owner to ratify.
+  payment_settings: {
+    TENANT_ADMIN: 'RU',
+    PROPERTY_MANAGER: 'RU',
+    ACCOUNTANT: 'R',
     FRONT_DESK: '',
     AUDITOR: 'R',
     CONSUMER: '',
