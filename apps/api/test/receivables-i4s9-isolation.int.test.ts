@@ -164,3 +164,36 @@ describe("R4 @isolation the parking terms are the tenant's and the property's, n
     expect(item[0]?.total).toBe('59000');
   });
 });
+
+describe('M3 @isolation the residency move-in read answers only for its own tenant and property', () => {
+  it('M3 @isolation: the overlap read returns an occupancy for its own tenant and property, and nothing for another tenant or another property', async () => {
+    const day = todayIst(h);
+    const from = `${day.slice(0, 8)}01`;
+    const to = `${day.slice(0, 8)}28`;
+    const own = await makeProperty(h, a.admin.accessToken, `S9 m3 ${h.ids.next().slice(-6)}`, { unitCodes: ['N-001'] });
+    const elsewhere = await makeProperty(h, a.admin.accessToken, `S9 m3b ${h.ids.next().slice(-6)}`, {
+      unitCodes: ['N-001'],
+    });
+    const member = h.ids.next();
+    await sql(
+      h,
+      `INSERT INTO residency.member (id, tenant_id, property_id, name, email, status) VALUES ($1,$2,$3,$4,$5,'active')`,
+      [member, a.tenantId, own.id, 'S9 m3 member', `${member}@example.test`],
+    );
+    const occ = await h.post(`/properties/${own.id}/units/${own.units['N-001']!}/occupancies`, a.admin.accessToken, {
+      memberId: member,
+      type: 'owner',
+      startDate: from,
+      isPrimary: true,
+    });
+    expect(occ.status, JSON.stringify(occ.body)).toBe(201);
+
+    const q = h.built.services.residencyQueries;
+    const mine = await q.getOccupanciesOverlapping(a.tenantId, own.id, from, to);
+    expect(mine).toEqual([
+      expect.objectContaining({ unitId: own.units['N-001'], memberId: member, isPrimary: true, startDate: from }),
+    ]);
+    expect(await q.getOccupanciesOverlapping(b.tenantId, own.id, from, to)).toEqual([]);
+    expect(await q.getOccupanciesOverlapping(a.tenantId, elsewhere.id, from, to)).toEqual([]);
+  });
+});
