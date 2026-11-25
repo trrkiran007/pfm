@@ -44,7 +44,10 @@ const invalid = (field: string, message: string): DomainError =>
 const isWhole = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 /** The order in which open lines are settled: due date, invoice number, invoice id, priority, line id. */
-function settlementOrder(a: { invoice: OpenInvoice; line: OpenLine }, b: { invoice: OpenInvoice; line: OpenLine }): number {
+function settlementOrder(
+  a: { invoice: OpenInvoice; line: OpenLine },
+  b: { invoice: OpenInvoice; line: OpenLine },
+): number {
   return (
     cmp(a.invoice.dueDate, b.invoice.dueDate) ||
     cmp(a.invoice.invoiceNumber, b.invoice.invoiceNumber) ||
@@ -76,9 +79,7 @@ export function allocate(amountMinor: number, invoices: readonly OpenInvoice[]):
   if (!isWhole(amountMinor)) return err(invalid('amount', 'must be a whole number of paise'));
   const bad = checkInvoices(invoices);
   if (bad) return err(bad);
-  const ranked = invoices
-    .flatMap((invoice) => invoice.lines.map((line) => ({ invoice, line })))
-    .sort(settlementOrder);
+  const ranked = invoices.flatMap((invoice) => invoice.lines.map((line) => ({ invoice, line }))).sort(settlementOrder);
   let left = BigInt(amountMinor);
   const allocations: Allocation[] = [];
   for (const { invoice, line } of ranked) {

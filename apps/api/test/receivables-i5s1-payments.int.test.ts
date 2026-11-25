@@ -1,6 +1,6 @@
 import { startLoggedHarness, type LoggedHarness } from './support/logged-harness';
 import { expectDocumented } from './support/receivables-qa-s3';
-import { makeProperty, newKey, sql } from './support/receivables-s2';
+import { newKey, sql } from './support/receivables-s2';
 import { buildWorld, type TenantWorld, type World } from './support/world';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -58,7 +58,10 @@ describe('PAY-02 / BR-PAY-06 / BR-PAY-07 / OQ-103 payment settings', () => {
   });
 
   it('BR-PAY-07: the tenant administrator changes the front-desk limit at version 1 and the new version is read back', async () => {
-    const res = await h.patch(settingsPath(a.p1), a.admin.accessToken, { version: 1, frontDeskCashLimitMinor: 1500000 });
+    const res = await h.patch(settingsPath(a.p1), a.admin.accessToken, {
+      version: 1,
+      frontDeskCashLimitMinor: 1500000,
+    });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ frontDeskCashLimitMinor: 1500000, version: 2 });
     expectDocumented('updatePaymentSettings', res, 'updatePaymentSettings');
@@ -67,7 +70,11 @@ describe('PAY-02 / BR-PAY-06 / BR-PAY-07 / OQ-103 payment settings', () => {
   });
 
   it('PAY-02: the property manager may change the payment settings', async () => {
-    const res = await h.patch(settingsPath(a.p1), a.pm.accessToken, { version: 2, partialPaymentsEnabled: true, partialMinimumMinor: 50000 });
+    const res = await h.patch(settingsPath(a.p1), a.pm.accessToken, {
+      version: 2,
+      partialPaymentsEnabled: true,
+      partialMinimumMinor: 50000,
+    });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ partialPaymentsEnabled: true, partialMinimumMinor: 50000, version: 3 });
   });
@@ -145,7 +152,16 @@ describe('PAY-08 / BR-PAY-09 / OQ-97 gateway credential (write-only)', () => {
     if (list.body.items.length === 0) {
       const created = await h.req('post', `/properties/${a.p1}/collecting-entities`, {
         token: a.admin.accessToken,
-        body: { legalName: 'Gateway Trust', taxRegistration: '29GATEW1234F1Z5', bank: { accountHolderName: 'Gateway Trust', accountNumber: '777788889999', ifsc: 'TEST0GATE01', bankName: 'Synthetic Test Bank' } },
+        body: {
+          legalName: 'Gateway Trust',
+          taxRegistration: '29GATEW1234F1Z5',
+          bank: {
+            accountHolderName: 'Gateway Trust',
+            accountNumber: '777788889999',
+            ifsc: 'TEST0GATE01',
+            bankName: 'Synthetic Test Bank',
+          },
+        },
         headers: { 'Idempotency-Key': newKey(h) },
       });
       expect(created.status, JSON.stringify(created.body)).toBe(201);
@@ -172,7 +188,12 @@ describe('PAY-08 / BR-PAY-09 / OQ-97 gateway credential (write-only)', () => {
 
   it('PAY-08: a replacement keeps one live credential; the old row is replaced and names its successor', async () => {
     const first = await h.get(gatewayPath(propertyId(), entity), a.admin.accessToken);
-    const second = await putCredential(propertyId(), entity, a.admin.accessToken, creds({ keyId: 'rzp_test_EXAMPLE0002' }));
+    const second = await putCredential(
+      propertyId(),
+      entity,
+      a.admin.accessToken,
+      creds({ keyId: 'rzp_test_EXAMPLE0002' }),
+    );
     expect(second.status).toBe(200);
     expect(second.body.keyIdMasked).toBe('XXXXXXXXXXXXXXXX0002');
     const live = await sql<{ n: string }>(
@@ -202,11 +223,29 @@ describe('PAY-08 / BR-PAY-09 / OQ-97 gateway credential (write-only)', () => {
     expect(none.status).toBe(400);
     expect(none.body.error.code).toBe('IDEMPOTENCY_KEY_REQUIRED');
     const key = newKey(h);
-    const first = await putCredential(propertyId(), entity, a.admin.accessToken, creds({ keyId: 'rzp_test_IDEM00001' }), key);
-    const replay = await putCredential(propertyId(), entity, a.admin.accessToken, creds({ keyId: 'rzp_test_IDEM00001' }), key);
+    const first = await putCredential(
+      propertyId(),
+      entity,
+      a.admin.accessToken,
+      creds({ keyId: 'rzp_test_IDEM00001' }),
+      key,
+    );
+    const replay = await putCredential(
+      propertyId(),
+      entity,
+      a.admin.accessToken,
+      creds({ keyId: 'rzp_test_IDEM00001' }),
+      key,
+    );
     expect(replay.status).toBe(200);
     expect(replay.body).toEqual(first.body);
-    const reused = await putCredential(propertyId(), entity, a.admin.accessToken, creds({ keyId: 'rzp_test_IDEM00002' }), key);
+    const reused = await putCredential(
+      propertyId(),
+      entity,
+      a.admin.accessToken,
+      creds({ keyId: 'rzp_test_IDEM00002' }),
+      key,
+    );
     expect(reused.status).toBe(422);
     expect(reused.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
@@ -214,7 +253,12 @@ describe('PAY-08 / BR-PAY-09 / OQ-97 gateway credential (write-only)', () => {
   it('PAY-08: an invalid key id or a secret with a space is a validation error that echoes no secret', async () => {
     const badId = await putCredential(propertyId(), entity, a.admin.accessToken, creds({ keyId: 'rzp test' }));
     expect(badId.status).toBe(400);
-    const badSecret = await putCredential(propertyId(), entity, a.admin.accessToken, creds({ keySecret: 'has a space 1234' }));
+    const badSecret = await putCredential(
+      propertyId(),
+      entity,
+      a.admin.accessToken,
+      creds({ keySecret: 'has a space 1234' }),
+    );
     expect(badSecret.status).toBe(400);
     expect(JSON.stringify(badSecret.body)).not.toContain('has a space');
     expectDocumented('putGatewayCredential', badSecret, 'validation');

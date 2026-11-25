@@ -37,8 +37,7 @@ export const MAX_BACKDATE_LIMIT_DAYS = 365;
 const invalid = (field: string, message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);
 
-const isWhole = (v: unknown, min: number): v is number =>
-  typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
+const isWhole = (v: unknown, min: number): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= min;
 
 /**
  * Merges a patch into the current settings and validates every field of the result. A key whose value is undefined is not

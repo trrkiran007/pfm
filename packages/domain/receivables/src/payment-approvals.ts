@@ -1,4 +1,13 @@
-import { daysBetween, domainError, err, ok, type DomainError, type LocalDate, type Result, type TenantRole } from '@propsquare/shared-kernel';
+import {
+  daysBetween,
+  domainError,
+  err,
+  ok,
+  type DomainError,
+  type LocalDate,
+  type Result,
+  type TenantRole,
+} from '@propsquare/shared-kernel';
 
 /**
  * Offline payment rules (PAY-04, BR-PAY-06, BR-PAY-07, OQ-05, OQ-07, OQ-105, OQ-106). Pure: the date, today and the settings

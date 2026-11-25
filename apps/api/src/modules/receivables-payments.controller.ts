@@ -5,14 +5,12 @@ import {
   GatewayCredentialItemParams,
   PatchPaymentSettingsBody,
   PutGatewayCredentialBody,
-  ReadParamsSchema,
   ReceivablesParams,
 } from '@propsquare/contracts';
 import type { Actor } from '@propsquare/shared-kernel';
 import { CurrentActor, Meta } from '../http/decorators';
 import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
 import { parse, unwrap } from '../http/result';
-import { parseList, shape } from '../http/shape';
 import { SERVICES, type AppServices } from '../composition/tokens';
 
 /**
@@ -31,11 +29,7 @@ export class ReceivablesPaymentsController {
 
   /** PAY-02 / BR-PAY-07: the payment settings of the property (defaults until changed). */
   @Get(':propertyId/payment-settings')
-  async getPaymentSettings(
-    @CurrentActor() actor: Actor,
-    @Param() params: unknown,
-    @Meta() meta: RequestMeta,
-  ) {
+  async getPaymentSettings(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
     const p = parse(ReceivablesParams, params);
     return unwrap(await this.s.receivables.payments.get(actor, p.propertyId, meta));
   }
@@ -55,11 +49,7 @@ export class ReceivablesPaymentsController {
 
   /** PAY-08: the masked credential of the collecting entity (configured false when none is stored). */
   @Get(':propertyId/collecting-entities/:entityId/gateway-credential')
-  async getGatewayCredential(
-    @CurrentActor() actor: Actor,
-    @Param() params: unknown,
-    @Meta() meta: RequestMeta,
-  ) {
+  async getGatewayCredential(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
     const p = parse(GatewayCredentialItemParams, params);
     return unwrap(await this.s.receivables.gateway.get(actor, p.propertyId, p.entityId, meta));
   }

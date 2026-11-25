@@ -10,7 +10,7 @@ import {
 } from '@propsquare/application-kernel';
 import { domainError, err, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, invalidState, requireTenantAdmin, versionConflict } from './access';
-import type { GatewayCredentialRow, R, ReceivablesDeps } from './ports';
+import type { R, ReceivablesDeps } from './ports';
 
 export interface PutGatewayCredentialInput {
   readonly keyId: string;
@@ -83,7 +83,10 @@ export class GatewayCredentialService {
 
   /** The masked view of the live credential of the entity (configured false when none). Writes nothing. */
   async get(actor: Actor, propertyId: string, entityId: string, meta: RequestMeta): R<GatewayCredentialView> {
-    const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, { type: 'gateway_credential', id: entityId });
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, {
+      type: 'gateway_credential',
+      id: entityId,
+    });
     if (!e.ok) return e;
     return auditDenialAfter(this.d, actor, 'billing_setup:read', e.value, propertyId, meta, (deny) =>
       abortable(() =>
@@ -107,7 +110,10 @@ export class GatewayCredentialService {
     input: PutGatewayCredentialInput,
     meta: RequestMeta,
   ): R<IdempotentResponse<GatewayCredentialView>> {
-    const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'gateway_credential', id: entityId });
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, {
+      type: 'gateway_credential',
+      id: entityId,
+    });
     if (!e.ok) return e;
     const admin = requireTenantAdmin(e.value, 'billing_setup:update');
     if (!admin.ok) return admin;
@@ -118,10 +124,19 @@ export class GatewayCredentialService {
     if (typeof input.webhookSecret !== 'string' || !SECRET.test(input.webhookSecret))
       return err(invalid('webhookSecret', 'must be 8 to 256 printable characters without spaces'));
 
-    const stored = await this.d.uow.storedIdempotency({ tenantId: e.value.tenantId, propertyId }, actor.userId, input.idempotency.key);
+    const stored = await this.d.uow.storedIdempotency(
+      { tenantId: e.value.tenantId, propertyId },
+      actor.userId,
+      input.idempotency.key,
+    );
     if (stored && stored.statusCode !== null) {
       if (stored.requestHash !== input.idempotency.requestHash)
-        return err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
       return ok({ status: stored.statusCode, body: stored.response as GatewayCredentialView, replayed: true });
     }
 
@@ -134,10 +149,19 @@ export class GatewayCredentialService {
           return ok(
             await idempotentWrite(
               tx.idempotency,
-              { key: input.idempotency.key, tenantId: e.value.tenantId, actorId: actor.userId, requestHash: input.idempotency.requestHash, now: this.d.clock.now() },
+              {
+                key: input.idempotency.key,
+                tenantId: e.value.tenantId,
+                actorId: actor.userId,
+                requestHash: input.idempotency.requestHash,
+                now: this.d.clock.now(),
+              },
               async () => {
                 const id = this.d.ids.next();
-                const sealed = await this.d.gatewaySecrets.seal({ keySecret: input.keySecret, webhookSecret: input.webhookSecret }, id);
+                const sealed = await this.d.gatewaySecrets.seal(
+                  { keySecret: input.keySecret, webhookSecret: input.webhookSecret },
+                  id,
+                );
                 const previous = await tx.gatewayCredentials.liveFor(entityId, { forUpdate: true });
                 if (previous && !(await tx.gatewayCredentials.markReplaced(previous.id, id, previous.version)))
                   abort(versionConflict());
@@ -159,7 +183,12 @@ export class GatewayCredentialService {
                   tenantId: e.value.tenantId,
                   propertyId,
                   before: previous ? { credentialId: previous.id, keyIdMasked: maskKeyId(previous.keyId) } : null,
-                  after: { credentialId: id, collectingEntityId: entityId, keyIdMasked: maskKeyId(keyId), replaced: previous !== null },
+                  after: {
+                    credentialId: id,
+                    collectingEntityId: entityId,
+                    keyIdMasked: maskKeyId(keyId),
+                    replaced: previous !== null,
+                  },
                 });
                 return { status: 200, body: viewOf(entityId, { id, keyId, updatedAt: this.d.clock.now() }) };
               },

@@ -204,7 +204,9 @@ export const PatchPaymentSettingsBody = PaymentSettingsFields.partial()
   .extend({ version: VersionSchema })
   .openapi('PatchPaymentSettings');
 
-export const PaymentSettingsView = PaymentSettingsFields.extend({ version: z.number().int() }).openapi('PaymentSettings');
+export const PaymentSettingsView = PaymentSettingsFields.extend({ version: z.number().int() }).openapi(
+  'PaymentSettings',
+);
 
 /**
  * PAY-08 / BR-PAY-09 (I5 slice 1, additive): the gateway credential of a collecting entity is write-only. The body carries the

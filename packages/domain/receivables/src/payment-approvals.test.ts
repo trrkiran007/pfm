@@ -66,8 +66,9 @@ describe('BR-PAY-07 front-desk cash limit (OQ-105)', () => {
   });
 
   it('BR-PAY-07: a per-property limit below the default is honoured (the limit is data, not a constant)', () => {
-    expect(approvalsOf(plan({ mode: 'cash', recorderRole: 'FRONT_DESK', amountMinor: 500, frontDeskCashLimitMinor: 499 })))
-      .toEqual(['cash_limit']);
+    expect(
+      approvalsOf(plan({ mode: 'cash', recorderRole: 'FRONT_DESK', amountMinor: 500, frontDeskCashLimitMinor: 499 })),
+    ).toEqual(['cash_limit']);
   });
 });
 
@@ -87,7 +88,9 @@ describe('BR-PAY-06 back-dating (OQ-106)', () => {
   });
 
   it('BR-PAY-06: the back-dating limit is data: 7 days when configured', () => {
-    expect(approvalsOf(plan({ paymentDate: parseLocalDate('2026-12-02'), backdateLimitDays: 7 }))).toEqual(['backdate']);
+    expect(approvalsOf(plan({ paymentDate: parseLocalDate('2026-12-02'), backdateLimitDays: 7 }))).toEqual([
+      'backdate',
+    ]);
     expect(approvalsOf(plan({ paymentDate: parseLocalDate('2026-12-03'), backdateLimitDays: 7 }))).toEqual([]);
   });
 
@@ -100,7 +103,12 @@ describe('BR-PAY-06 back-dating (OQ-106)', () => {
 
 describe('OQ-07 both approvals', () => {
   it('OQ-07: front-desk cash above the limit and dated 40 days back needs both approvals', () => {
-    const r = plan({ mode: 'cash', recorderRole: 'FRONT_DESK', amountMinor: LIMIT + 1, paymentDate: parseLocalDate('2026-11-01') });
+    const r = plan({
+      mode: 'cash',
+      recorderRole: 'FRONT_DESK',
+      amountMinor: LIMIT + 1,
+      paymentDate: parseLocalDate('2026-11-01'),
+    });
     expect(approvalsOf(r).sort()).toEqual(['backdate', 'cash_limit']);
   });
 });
@@ -120,22 +128,31 @@ describe('BR-PAY-05 cheques (PAY-04, PAY-05)', () => {
 });
 
 describe('BR-PAY-06 / BR-PAY-07 amounts', () => {
-  it.each([0, -1, 1.5, Number.NaN, 2 ** 53])('BR-MNY-01: an amount of %s is refused (integer paise, positive, safe)', (amount) => {
-    const r = plan({ amountMinor: amount });
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.code).toBe('VALIDATION_FAILED');
-  });
+  it.each([0, -1, 1.5, Number.NaN, 2 ** 53])(
+    'BR-MNY-01: an amount of %s is refused (integer paise, positive, safe)',
+    (amount) => {
+      const r = plan({ amountMinor: amount });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error.code).toBe('VALIDATION_FAILED');
+    },
+  );
 });
 
 describe('OQ-07 / OQ-106 approval decisions', () => {
   const RECORDER = 'user-recorder';
-  const decider = (role: 'ACCOUNTANT' | 'PROPERTY_MANAGER' | 'TENANT_ADMIN' | 'FRONT_DESK', userId = 'user-approver') => ({
+  const decider = (
+    role: 'ACCOUNTANT' | 'PROPERTY_MANAGER' | 'TENANT_ADMIN' | 'FRONT_DESK',
+    userId = 'user-approver',
+  ) => ({
     role,
     userId,
   });
 
   it('OQ-105: a cash-limit approval is an accountant decision', () => {
-    expect(canDecideApproval('cash_limit', decider('ACCOUNTANT'), { recordedBy: RECORDER })).toEqual({ ok: true, value: true });
+    expect(canDecideApproval('cash_limit', decider('ACCOUNTANT'), { recordedBy: RECORDER })).toEqual({
+      ok: true,
+      value: true,
+    });
     const r = canDecideApproval('cash_limit', decider('PROPERTY_MANAGER'), { recordedBy: RECORDER });
     expect(r.ok).toBe(false);
   });
@@ -155,7 +172,9 @@ describe('OQ-07 / OQ-106 approval decisions', () => {
   it('PAY-07: a reversal is approved by a property manager or tenant admin, never by its requester', () => {
     expect(canDecideApproval('reversal', decider('PROPERTY_MANAGER'), { recordedBy: 'user-requester' }).ok).toBe(true);
     expect(canDecideApproval('reversal', decider('ACCOUNTANT'), { recordedBy: 'user-requester' }).ok).toBe(false);
-    expect(canDecideApproval('reversal', decider('PROPERTY_MANAGER', 'user-requester'), { recordedBy: 'user-requester' }).ok).toBe(false);
+    expect(
+      canDecideApproval('reversal', decider('PROPERTY_MANAGER', 'user-requester'), { recordedBy: 'user-requester' }).ok,
+    ).toBe(false);
   });
 
   it('OQ-07: a payment needing both approvals is released only once each is granted', () => {

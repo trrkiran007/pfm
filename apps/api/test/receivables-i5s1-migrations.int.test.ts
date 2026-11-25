@@ -25,7 +25,11 @@ beforeAll(async () => {
     .withCopyFilesToContainer([{ source: ROLES_SQL, target: '/docker-entrypoint-initdb.d/01-roles.sql' }])
     .start();
   url = `postgres://ps_migrator:${PASSWORDS.ps_migrator}@${container.getHost()}:${container.getPort()}/propsquare`;
-  pool = createPool({ connectionString: container.getConnectionUri(), max: 2, applicationName: 'propsquare-migration-test' });
+  pool = createPool({
+    connectionString: container.getConnectionUri(),
+    max: 2,
+    applicationName: 'propsquare-migration-test',
+  });
   pool.on('error', () => undefined);
 }, 300_000);
 afterAll(async () => {
@@ -36,7 +40,9 @@ afterAll(async () => {
 describe('I5 slice 1 migrations 0045 and 0046 apply forward', () => {
   it('PAY-02: 0001 to 0044 apply, then the stream applies exactly 0045 and 0046', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'ps-migrations-to-0044-'));
-    for (const name of readdirSync(MIGRATIONS_DIR).filter((n) => n.endsWith('.sql') && !NEW.some((p) => n.startsWith(p)))) {
+    for (const name of readdirSync(MIGRATIONS_DIR).filter(
+      (n) => n.endsWith('.sql') && !NEW.some((p) => n.startsWith(p)),
+    )) {
       copyFileSync(join(MIGRATIONS_DIR, name), join(dir, name));
     }
     const first = await runMigrations({ connectionString: url, dir });

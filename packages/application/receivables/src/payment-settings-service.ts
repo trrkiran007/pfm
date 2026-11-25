@@ -7,11 +7,7 @@ import {
   must,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import {
-  mergePaymentSettings,
-  DEFAULT_PAYMENT_SETTINGS,
-  type PaymentSettings,
-} from '@propsquare/domain-receivables';
+import { mergePaymentSettings, DEFAULT_PAYMENT_SETTINGS, type PaymentSettings } from '@propsquare/domain-receivables';
 import { domainError, err, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict } from './access';
 import type { R, ReceivablesDeps } from './ports';
@@ -53,8 +49,7 @@ export class PaymentSettingsService {
     const e = await enter(this.d, actor, propertyId, 'payment_settings:update', meta, { type: 'payment_settings' });
     if (!e.ok) return e;
     // A PATCH that names no setting is refused before anything is written (no version bump, no audit row).
-    if (Object.values(patch).every((v) => v === undefined))
-      return err(invalid('body', 'nothing to change'));
+    if (Object.values(patch).every((v) => v === undefined)) return err(invalid('body', 'nothing to change'));
     return auditDenialAfter(this.d, actor, 'payment_settings:update', e.value, propertyId, meta, () =>
       abortable(() =>
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
@@ -65,7 +60,12 @@ export class PaymentSettingsService {
           const next = must(mergePaymentSettings(current, patch));
           if (next.bounceChargeHeadId !== null && next.bounceChargeHeadId !== current.bounceChargeHeadId) {
             const head = await tx.chargeHeads.get(next.bounceChargeHeadId);
-            if (!head) abort(appError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field: 'bounceChargeHeadId', message: 'is not a charge head of this property' }]));
+            if (!head)
+              abort(
+                appError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+                  { field: 'bounceChargeHeadId', message: 'is not a charge head of this property' },
+                ]),
+              );
           }
           if (!(await tx.paymentSettings.save(next, expectedVersion))) abort(versionConflict());
           await tx.audit.record({

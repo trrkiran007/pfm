@@ -29,7 +29,10 @@ describe('settings defaults (CLAUDE.md 1.12, BR-PAY-06, BR-PAY-07, OQ-05, OQ-103
 
 describe('settings merge: a named setting changes, an unnamed one stays (BR-PAY-02, OQ-08)', () => {
   it('PAY-02: a patch changes only the named settings', () => {
-    const r = mergePaymentSettings(DEFAULT_PAYMENT_SETTINGS, { partialPaymentsEnabled: true, partialMinimumMinor: 50_000 });
+    const r = mergePaymentSettings(DEFAULT_PAYMENT_SETTINGS, {
+      partialPaymentsEnabled: true,
+      partialMinimumMinor: 50_000,
+    });
     expect(r).toEqual({
       ok: true,
       value: { ...DEFAULT_PAYMENT_SETTINGS, partialPaymentsEnabled: true, partialMinimumMinor: 50_000 },
@@ -81,7 +84,10 @@ describe('settings validation and limits', () => {
   it('OQ-103: a bounce charge needs both a charge head and an amount, or neither', () => {
     expect(mergePaymentSettings(DEFAULT_PAYMENT_SETTINGS, { bounceChargeHeadId: 'head-1' }).ok).toBe(false);
     expect(mergePaymentSettings(DEFAULT_PAYMENT_SETTINGS, { bounceChargeMinor: 50_000 }).ok).toBe(false);
-    const both = mergePaymentSettings(DEFAULT_PAYMENT_SETTINGS, { bounceChargeHeadId: 'head-1', bounceChargeMinor: 50_000 });
+    const both = mergePaymentSettings(DEFAULT_PAYMENT_SETTINGS, {
+      bounceChargeHeadId: 'head-1',
+      bounceChargeMinor: 50_000,
+    });
     expect(both.ok && both.value.bounceChargeMinor).toBe(50_000);
     refused({ bounceChargeHeadId: 'head-1', bounceChargeMinor: 0 }, 'bounceChargeMinor');
   });

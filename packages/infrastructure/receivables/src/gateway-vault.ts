@@ -32,12 +32,18 @@ export class ReceivablesGatewayVault implements GatewaySecretVault {
       kekVersion: this.version,
       wrappedDek: new Uint8Array(wrappedDek),
       keySecretSealed: new Uint8Array(seal(dek, Buffer.from(secrets.keySecret, 'utf8'), keyLabel(credentialId))),
-      webhookSecretSealed: new Uint8Array(seal(dek, Buffer.from(secrets.webhookSecret, 'utf8'), webhookLabel(credentialId))),
+      webhookSecretSealed: new Uint8Array(
+        seal(dek, Buffer.from(secrets.webhookSecret, 'utf8'), webhookLabel(credentialId)),
+      ),
     };
   }
 
   async open(sealed: SealedGatewaySecrets, credentialId: string): Promise<GatewaySecrets> {
-    const dek = open(this.keyOf(sealed.kekVersion), Buffer.from(sealed.wrappedDek), wrapLabel(sealed.kekVersion, credentialId));
+    const dek = open(
+      this.keyOf(sealed.kekVersion),
+      Buffer.from(sealed.wrappedDek),
+      wrapLabel(sealed.kekVersion, credentialId),
+    );
     return {
       keySecret: open(dek, Buffer.from(sealed.keySecretSealed), keyLabel(credentialId)).toString('utf8'),
       webhookSecret: open(dek, Buffer.from(sealed.webhookSecretSealed), webhookLabel(credentialId)).toString('utf8'),

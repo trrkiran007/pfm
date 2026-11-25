@@ -76,7 +76,13 @@ describe('BR-PAY-04 oldest due date first, then charge-head priority within an i
       { lineId: 'Z', priority: 1, openMinor: 100 },
       { lineId: 'A', priority: 1, openMinor: 100 },
     ]);
-    expect(pairs(allocate(150, [x]))).toEqual({ allocations: [['A', 100], ['Z', 50]], advance: 0 });
+    expect(pairs(allocate(150, [x]))).toEqual({
+      allocations: [
+        ['A', 100],
+        ['Z', 50],
+      ],
+      advance: 0,
+    });
   });
 
   it('PAY-06: a line with nothing open is skipped; a zero payment allocates nothing', () => {
@@ -148,7 +154,10 @@ describe('PAY-06 manual allocation validation', () => {
       ],
     ],
   ] as const)('PAY-06: manual allocation refuses %s', (_label, requested) => {
-    const r = manual(100_000, requested.map((x) => ({ ...x })));
+    const r = manual(
+      100_000,
+      requested.map((x) => ({ ...x })),
+    );
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.code).toBe('VALIDATION_FAILED');
   });

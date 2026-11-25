@@ -185,7 +185,11 @@ export const examples = {
     response: { ...paymentSettings, frontDeskCashLimitMinor: 1500000, version: 2 },
   },
   putGatewayCredential: {
-    request: { keyId: 'rzp_test_EXAMPLE0001', keySecret: 'SYNTHETIC-KEY-SECRET', webhookSecret: 'SYNTHETIC-WEBHOOK-SECRET' },
+    request: {
+      keyId: 'rzp_test_EXAMPLE0001',
+      keySecret: 'SYNTHETIC-KEY-SECRET',
+      webhookSecret: 'SYNTHETIC-WEBHOOK-SECRET',
+    },
     response: gatewayCredential,
   },
   getGatewayCredential: { response: gatewayCredential },

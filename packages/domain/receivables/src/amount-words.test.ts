@@ -19,8 +19,14 @@ const TABLE: [number, string][] = [
   [120_000_000, 'Rupees Twelve Lakh only'],
   [1_000_000_000, 'Rupees One Crore only'],
   [100_000_000_000, 'Rupees One Hundred Crore only'],
-  [1_234_567_890, 'Rupees One Crore Twenty Three Lakh Forty Five Thousand Six Hundred Seventy Eight and Ninety paise only'],
-  [1_234_567_890_00, 'Rupees One Hundred Twenty Three Crore Forty Five Lakh Sixty Seven Thousand Eight Hundred Ninety only'],
+  [
+    1_234_567_890,
+    'Rupees One Crore Twenty Three Lakh Forty Five Thousand Six Hundred Seventy Eight and Ninety paise only',
+  ],
+  [
+    1_234_567_890_00,
+    'Rupees One Hundred Twenty Three Crore Forty Five Lakh Sixty Seven Thousand Eight Hundred Ninety only',
+  ],
   [
     9_007_199_254_740_991,
     'Rupees Ninety Lakh Seven Thousand One Hundred Ninety Nine Crore Twenty Five Lakh Forty Seven Thousand Four Hundred Nine and Ninety One paise only',

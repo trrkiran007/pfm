@@ -1950,7 +1950,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: RD.codes.getGatewayCredential,
     examples: RD.examples.getGatewayCredential,
     summary: 'Read the masked gateway credential of a collecting entity',
-    description: 'PAY-08. Never returns a secret: the provider, the masked key id, whether one is configured and the webhook path.',
+    description:
+      'PAY-08. Never returns a secret: the provider, the masked key id, whether one is configured and the webhook path.',
     requirements: ['PAY-08', 'BR-PAY-09'],
     params: RC.GatewayCredentialItemParams,
     response: RC.GatewayCredentialView,

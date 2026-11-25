@@ -5,8 +5,26 @@ import { domainError, err, ok, type DomainError, type Result } from '@propsquare
  * English, "Rupees … and … paise only". Pure. Input is integer paise from 0 to 2^53-1 (BR-MNY-01).
  */
 const ONES = [
-  'Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen',
-  'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen',
+  'Zero',
+  'One',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
+  'Ten',
+  'Eleven',
+  'Twelve',
+  'Thirteen',
+  'Fourteen',
+  'Fifteen',
+  'Sixteen',
+  'Seventeen',
+  'Eighteen',
+  'Nineteen',
 ];
 const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 
@@ -47,7 +65,11 @@ function rupeesWords(n: number): string {
 /** RCT-03 / OQ-104: "Rupees … and … paise only"; "Rupees … only" when there are no paise. */
 export function amountInWords(paise: number): Result<string, DomainError> {
   if (typeof paise !== 'number' || !Number.isSafeInteger(paise) || paise < 0)
-    return err(domainError('VALIDATION_FAILED', 'Validation failed', [{ field: 'amount', message: 'must be a whole number of paise' }]));
+    return err(
+      domainError('VALIDATION_FAILED', 'Validation failed', [
+        { field: 'amount', message: 'must be a whole number of paise' },
+      ]),
+    );
   const rupees = Math.floor(paise / 100);
   const remainder = paise % 100;
   const head = `Rupees ${rupeesWords(rupees)}`;

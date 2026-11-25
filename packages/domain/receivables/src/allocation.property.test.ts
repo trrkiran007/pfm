@@ -110,7 +110,8 @@ describe('BR-PAY-04 / PAY-06 allocation, property-based against an independent o
     for (let n = 0; n < 50; n++) {
       const { payment, invoices } = scenario(rnd);
       expect(Number.isSafeInteger(payment)).toBe(true);
-      for (const x of invoices) expect(new Date(`${x.dueDate}T00:00:00Z`).toISOString().slice(0, 10)).toBe(x.dueDate as LocalDate);
+      for (const x of invoices)
+        expect(new Date(`${x.dueDate}T00:00:00Z`).toISOString().slice(0, 10)).toBe(x.dueDate as LocalDate);
     }
   });
 });

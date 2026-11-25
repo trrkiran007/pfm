@@ -183,7 +183,7 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     FRONT_DESK: '',
     AUDITOR: 'R',
     CONSUMER: '',
-  },  // I5 slice 1 (OQ-110, proposed): payment settings (PAY-02, BR-PAY-06/07) are changed by tenant admin and property manager;
+  }, // I5 slice 1 (OQ-110, proposed): payment settings (PAY-02, BR-PAY-06/07) are changed by tenant admin and property manager;
   // the accountant reads them. Not a BRD matrix row; owner to ratify.
   payment_settings: {
     TENANT_ADMIN: 'RU',
