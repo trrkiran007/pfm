@@ -31,6 +31,7 @@ import {
   runItemStateKey,
   runWarningKey,
 } from '../../../../../lib/billing/reasons';
+import { answerOrNull } from '../../../../../lib/billing/no-answer';
 import { errorMessageKey } from '../../../../../lib/errors';
 import { createAttempt, type Attempt } from '../../../../../lib/idempotency';
 import { t } from '../../../../../lib/i18n';
@@ -136,10 +137,13 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
     const path = { propertyId, runId };
     let result: { error?: unknown; response: Response } | null;
     if (kind === 'discard') {
-      result = await api.POST('/api/v1/properties/{propertyId}/invoice-runs/{runId}/discard', {
-        params: { path },
-        body: { version },
-      });
+      // m-a: a network failure is no answer; the busy flag still clears and the error shows.
+      result = await answerOrNull(() =>
+        api.POST('/api/v1/properties/{propertyId}/invoice-runs/{runId}/discard', {
+          params: { path },
+          body: { version },
+        }),
+      );
     } else {
       result = await keyed(
         attempt,
