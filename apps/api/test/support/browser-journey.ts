@@ -25,8 +25,8 @@ const REPO_ROOT = resolve(__dirname, '../../../..');
 export const WEB_DIR = join(REPO_ROOT, 'apps', 'web');
 const WEB_MESSAGES = join(WEB_DIR, 'src', 'messages', 'en.json');
 
-/** The production build folder, relative to apps/web (ignored by git; see .gitignore). */
-const WEB_DIST_DIR = '.next-e2e';
+/** The production build folder, relative to apps/web: inside .next, which git and the lint, format and arch tools already skip. */
+const WEB_DIST_DIR = '.next/e2e';
 
 export const WIDTHS = [
   { label: '360x800', width: 360, height: 800 },
@@ -69,7 +69,11 @@ export interface BrowserContext {
   waitForEvent(event: 'page'): Promise<BrowserPage>;
 }
 interface BrowserInstance {
-  newContext(options: { viewport: { width: number; height: number }; baseURL: string; locale: string }): Promise<BrowserContext>;
+  newContext(options: {
+    viewport: { width: number; height: number };
+    baseURL: string;
+    locale: string;
+  }): Promise<BrowserContext>;
   close(): Promise<void>;
 }
 interface AxeViolation {
@@ -100,7 +104,8 @@ export interface Journey {
   readonly webOrigin: string;
   readonly staff: Credentials;
   readonly resident: Resident;
-  readonly msg: Record<string, string>;
+  /** The web app's message for a key (throws on an unknown key). */
+  m(key: string): string;
   runId: string;
   invoiceId: string;
   /** The staff access token (tenant scope) the harness uses for reads; never printed. */
@@ -197,7 +202,12 @@ function runBuild(apiOrigin: string, distDir: string): void {
   }
 }
 
-async function startWeb(opts: { apiOrigin: string; distDir: string; port: number; origin: string }): Promise<ChildProcess> {
+async function startWeb(opts: {
+  apiOrigin: string;
+  distDir: string;
+  port: number;
+  origin: string;
+}): Promise<ChildProcess> {
   const next = join(WEB_DIR, 'node_modules', 'next', 'dist', 'bin', 'next');
   const child = spawn(process.execPath, [next, 'start', '-p', String(opts.port), '-H', '127.0.0.1'], {
     cwd: WEB_DIR,
@@ -311,7 +321,10 @@ export async function startJourney(opts: {
     propertyIds: [seed.greenId],
   });
   if (invited.status !== 201) throw new Error(`staff invite failed: ${invited.status} ${JSON.stringify(invited.body)}`);
-  const staffAccepted = await acceptInviteRaw(h, staffEmail, { password: staffPassword, displayName: 'Browser Accountant' });
+  const staffAccepted = await acceptInviteRaw(h, staffEmail, {
+    password: staffPassword,
+    displayName: 'Browser Accountant',
+  });
   if (staffAccepted.status !== 200) throw new Error(`staff accept failed: ${staffAccepted.status}`);
 
   // The resident: a member imported without a flat and invited through the outbox (MEM-05, M6), who accepts and is then
@@ -328,7 +341,8 @@ export async function startJourney(opts: {
       headers: { 'content-type': 'text/csv' },
     })
     .send(csv);
-  if (imported.status !== 200) throw new Error(`resident import failed: ${imported.status} ${JSON.stringify(imported.body)}`);
+  if (imported.status !== 200)
+    throw new Error(`resident import failed: ${imported.status} ${JSON.stringify(imported.body)}`);
   await drainMemberInvitations(h);
   const residentAccepted = await acceptInviteRaw(h, residentEmail, {
     password: residentPassword,
@@ -337,21 +351,25 @@ export async function startJourney(opts: {
   if (residentAccepted.status !== 200) throw new Error(`resident accept failed: ${residentAccepted.status}`);
 
   const members = await h.get(`/properties/${seed.greenId}/members`, adminToken, { q: 'Browser Resident', limit: 10 });
-  const memberId = (members.body.items as Array<{ id: string; name: string }>).find((m) => m.name === 'Browser Resident')?.id;
+  const memberId = (members.body.items as Array<{ id: string; name: string }>).find(
+    (m) => m.name === 'Browser Resident',
+  )?.id;
   if (!memberId) throw new Error('resident member not found');
   const units = await h.get(`/properties/${seed.greenId}/units`, adminToken, { limit: 200 });
-  const unit = (units.body.items as Array<{ id: string; code: string }>).find((u) => u.code === 'B-101') ??
+  const unit =
+    (units.body.items as Array<{ id: string; code: string }>).find((u) => u.code === 'B-101') ??
     (units.body.items as Array<{ id: string; code: string }>).find((u) => u.code !== 'A-101');
   if (!unit) throw new Error('no flat for the resident');
   const made = await h.post(`/properties/${seed.greenId}/units/${unit.id}/primary-contact`, adminToken, {
     memberId,
     effectiveDate: today(),
   });
-  if (made.status !== 200 && made.status !== 201) throw new Error(`primary contact failed: ${made.status} ${JSON.stringify(made.body)}`);
+  if (made.status !== 200 && made.status !== 201)
+    throw new Error(`primary contact failed: ${made.status} ${JSON.stringify(made.body)}`);
   const occupancies = await h.get(`/properties/${seed.greenId}/units/${unit.id}/occupancies`, adminToken);
-  const primary = (occupancies.body.items as Array<{ memberId: string; isPrimary: boolean; endDate: string | null }>).some(
-    (o) => o.memberId === memberId && o.isPrimary && o.endDate === null,
-  );
+  const primary = (
+    occupancies.body.items as Array<{ memberId: string; isPrimary: boolean; endDate: string | null }>
+  ).some((o) => o.memberId === memberId && o.isPrimary && o.endDate === null);
 
   // The web app, built for this API origin and started on its port (the production build, in a folder of its own).
   // Relative to apps/web (Next joins an absolute distDir onto the project root): one fixed folder, rebuilt each run.
@@ -359,7 +377,12 @@ export async function startJourney(opts: {
   buildWeb(apiOrigin, distDir);
   const web = await startWeb({ apiOrigin, distDir, port: opts.webPort, origin: opts.webOrigin });
 
-  const msg = JSON.parse(readFileSync(WEB_MESSAGES, 'utf8')) as Record<string, string>;
+  const raw = JSON.parse(readFileSync(WEB_MESSAGES, 'utf8')) as Record<string, string>;
+  const m = (key: string): string => {
+    const value = raw[key];
+    if (value === undefined) throw new Error(`no message for ${key}`);
+    return value;
+  };
   const fmt = (template: string, values: Record<string, string | number>) =>
     template.replace(/\{(\w+)\}/g, (_, k: string) => String(values[k] ?? `{${k}}`));
   const inr = (minor: string | bigint) => {
@@ -382,8 +405,15 @@ export async function startJourney(opts: {
   const journey: Journey = {
     webOrigin: opts.webOrigin,
     staff: { email: staffEmail, password: staffPassword },
-    resident: { email: residentEmail, password: residentPassword, memberId, unitId: unit.id, unitCode: unit.code, primary },
-    msg,
+    resident: {
+      email: residentEmail,
+      password: residentPassword,
+      memberId,
+      unitId: unit.id,
+      unitCode: unit.code,
+      primary,
+    },
+    m,
     runId: '',
     invoiceId: '',
     adminToken,
@@ -418,13 +448,13 @@ export async function startJourney(opts: {
       });
       const page = await context.newPage();
       await page.goto(`${opts.webOrigin}/sign-in`);
-      await page.getByLabel(msg['signIn.email']).fill(who.email);
-      await page.getByLabel(msg['signIn.password']).fill(who.password);
-      await page.getByRole('button', { name: msg['signIn.submit'], exact: true }).click();
+      await page.getByLabel(m('signIn.email')).fill(who.email);
+      await page.getByLabel(m('signIn.password')).fill(who.password);
+      await page.getByRole('button', { name: m('signIn.submit'), exact: true }).click();
       await page.waitForURL(/\/app\/properties/);
       const option = `tenant|${seed.tenantId}|${seed.greenId}`;
       await page.waitForSelector(`option[value="${option}"]`, { state: 'attached', timeout: 30_000 });
-      await page.getByLabel(msg['nav.switch']).selectOption({ value: option });
+      await page.getByLabel(m('nav.switch')).selectOption({ value: option });
       await waitIdle(page);
       return { context, page };
     },
@@ -441,12 +471,18 @@ export async function startJourney(opts: {
     },
 
     async residentInvoice() {
-      const login = await h.post('/auth/login', null, { email: residentEmail, password: residentPassword, device: DEVICE });
-      const token = (await h.post('/auth/context', login.body.accessToken as string, {
-        tenantId: seed.tenantId,
-        propertyId: seed.greenId,
-        scope: 'tenant',
-      })).body.accessToken as string;
+      const login = await h.post('/auth/login', null, {
+        email: residentEmail,
+        password: residentPassword,
+        device: DEVICE,
+      });
+      const token = (
+        await h.post('/auth/context', login.body.accessToken as string, {
+          tenantId: seed.tenantId,
+          propertyId: seed.greenId,
+          scope: 'tenant',
+        })
+      ).body.accessToken as string;
       const list = await h.get('/me/invoices', token, { propertyId: seed.greenId, limit: 50 });
       const items = list.body.items as Array<{ id: string; number: string; totalMinor: string }>;
       if (items.length !== 1) throw new Error(`expected one invoice for the resident, found ${items.length}`);
@@ -454,12 +490,18 @@ export async function startJourney(opts: {
     },
 
     async residentAccountId() {
-      const login = await h.post('/auth/login', null, { email: residentEmail, password: residentPassword, device: DEVICE });
-      const token = (await h.post('/auth/context', login.body.accessToken as string, {
-        tenantId: seed.tenantId,
-        propertyId: seed.greenId,
-        scope: 'tenant',
-      })).body.accessToken as string;
+      const login = await h.post('/auth/login', null, {
+        email: residentEmail,
+        password: residentPassword,
+        device: DEVICE,
+      });
+      const token = (
+        await h.post('/auth/context', login.body.accessToken as string, {
+          tenantId: seed.tenantId,
+          propertyId: seed.greenId,
+          scope: 'tenant',
+        })
+      ).body.accessToken as string;
       const accounts = await h.get('/me/accounts', token, { propertyId: seed.greenId });
       const id = (accounts.body.items as Array<{ id: string }>)[0]?.id;
       if (!id) throw new Error('no account for the resident');
@@ -502,7 +544,9 @@ export async function startJourney(opts: {
         const result = await new AxeBuilder({ page }).analyze();
         // The per-route row of the report: route, width, violation count and impacts (no page content).
         const impacts = result.violations.map((v) => `${v.impact ?? 'unknown'}:${v.id}`);
-        console.log(`axe-route ${width.label} ${route} violations=${result.violations.length} ${JSON.stringify(impacts)}`);
+        console.log(
+          `axe-route ${width.label} ${route} violations=${result.violations.length} ${JSON.stringify(impacts)}`,
+        );
         for (const v of result.violations) {
           const row = { route, width: width.label, id: v.id, impact: v.impact ?? 'unknown', nodes: v.nodes.length };
           summary.push(row);
@@ -527,7 +571,12 @@ export async function startJourney(opts: {
       const max = labels.length * 2 + 20;
       for (let i = 0; i < max; i++) {
         await page.keyboard.press('Tab');
-        const focused = await page.evaluate<{ k: string | null; outline: boolean; shadow: boolean; style: string } | null>(FOCUSED);
+        const focused = await page.evaluate<{
+          k: string | null;
+          outline: boolean;
+          shadow: boolean;
+          style: string;
+        } | null>(FOCUSED);
         if (focused === null) {
           if (reached.size > 0) break;
           continue;

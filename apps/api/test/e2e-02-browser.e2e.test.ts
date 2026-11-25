@@ -29,7 +29,12 @@ let j: Journey;
 beforeAll(async () => {
   const ports = await pickPorts();
   // The web client sends its own version (0.1.0); the minimum is the configured default (env.example: 0.0.0).
-  h = await startHarness({ listen: true, port: ports.apiPort, corsOrigins: [ports.webOrigin], minClientVersion: '0.0.0' });
+  h = await startHarness({
+    listen: true,
+    port: ports.apiPort,
+    corsOrigins: [ports.webOrigin],
+    minClientVersion: '0.0.0',
+  });
   seed = await seedDemo({
     services: h.built.services,
     pool: h.built.pool,
@@ -58,20 +63,20 @@ describe('E2E-02 browser staff: Green Meadows monthly run', () => {
   it('E2E-02 browser staff: signs in on the web sign-in screen, previews 200 items and 0 exceptions, posts, sees the run reach posted', async () => {
     const { page } = await j.signIn(j.staff);
     await page.goto(`${j.webOrigin}/app/billing/runs`);
-    await page.getByLabel(j.msg['billing.runs.period']).fill(j.todayIst());
-    await page.getByRole('button', { name: j.msg['billing.runs.preview'], exact: true }).click();
+    await page.getByLabel(j.m('billing.runs.period')).fill(j.todayIst());
+    await page.getByRole('button', { name: j.m('billing.runs.preview'), exact: true }).click();
     await page.waitForURL(/\/app\/billing\/runs\/[0-9a-f-]{36}$/);
     j.runId = page.url().split('/').pop() ?? '';
     await page.goto(`${j.webOrigin}/app/billing/runs`);
     await j.waitIdle(page);
     expect(await j.bodyText(page)).toContain(
-      j.fmt(j.msg['billing.runs.counts'], { ready: 200, posted: 0, exception: 0, skipped: 0 }),
+      j.fmt(j.m('billing.runs.counts'), { ready: 200, posted: 0, exception: 0, skipped: 0 }),
     );
 
     await page.goto(`${j.webOrigin}/app/billing/runs/${j.runId}`);
     await j.waitIdle(page);
-    await page.getByRole('button', { name: j.msg['billing.runs.post'], exact: true }).click();
-    const posted = j.fmt(j.msg['billing.runs.posted'], { n: 200 });
+    await page.getByRole('button', { name: j.m('billing.runs.post'), exact: true }).click();
+    const posted = j.fmt(j.m('billing.runs.posted'), { n: 200 });
     await j.driveWorkerUntil(page, async () => (await j.bodyText(page)).includes(posted));
     expect(await j.bodyText(page)).toContain(posted);
     await page.close();
@@ -87,7 +92,7 @@ describe('E2E-02 browser staff: Green Meadows monthly run', () => {
     expect(await j.bodyText(page)).toContain(resident.number);
     const [pdf] = await Promise.all([
       context.waitForEvent('page'),
-      page.getByRole('button', { name: j.msg['billing.invoice.pdf'], exact: true }).click(),
+      page.getByRole('button', { name: j.m('billing.invoice.pdf'), exact: true }).click(),
     ]);
     // The signed link the page opened: the browser requested a link under the invoice's UUID key, never its number.
     const link = /^https:\/\/(downloads|objects)\.invalid\/.*invoices\/[0-9a-f-]{36}\.pdf/;
@@ -107,8 +112,14 @@ describe('E2E-02 browser resident: my invoices and statement', () => {
     await page.goto(`${j.webOrigin}/app/my-billing/invoices`);
     await j.waitIdle(page);
     const listed = await j.bodyText(page);
-    expect(listed.includes(j.inr(resident.totalMinor)), `amount ${j.inr(resident.totalMinor)} on the list: ${listed}`).toBe(true);
-    await page.getByRole('link', { name: j.msg['billing.consumer.view'], exact: true }).first().click();
+    expect(
+      listed.includes(j.inr(resident.totalMinor)),
+      `amount ${j.inr(resident.totalMinor)} on the list: ${listed}`,
+    ).toBe(true);
+    await page
+      .getByRole('link', { name: j.m('billing.consumer.view'), exact: true })
+      .first()
+      .click();
     await page.waitForURL(new RegExp(`/app/my-billing/invoices/${resident.id}$`));
     await j.waitIdle(page);
     // The invoice loads after the route changes; the amount is the server's total (Money), and it must stay on the screen.
@@ -116,15 +127,18 @@ describe('E2E-02 browser resident: my invoices and statement', () => {
     // The statement is opened from the dues screen (My dues), which lists the resident's accounts.
     await page.goto(`${j.webOrigin}/app/my-billing`);
     await j.waitIdle(page);
-    await page.getByRole('link', { name: j.msg['billing.consumer.statementLink'], exact: true }).first().click();
+    await page
+      .getByRole('link', { name: j.m('billing.consumer.statementLink'), exact: true })
+      .first()
+      .click();
     await page.waitForURL(/\/app\/my-billing\/accounts\/[0-9a-f-]{36}$/);
     await j.waitIdle(page);
     // The heading arrives after the account loads; the statement for the default range (this month to today) is shown
     // when the resident presses Show.
-    await j.waitForText(page, j.msg['billing.consumer.statementTitle']);
-    await page.getByRole('button', { name: j.msg['billing.statement.show'], exact: true }).click();
-    await j.waitForText(page, j.msg['billing.statement.title']);
-    await j.waitForText(page, j.msg['billing.statement.entryType.invoice_posted']);
+    await j.waitForText(page, j.m('billing.consumer.statementTitle'));
+    await page.getByRole('button', { name: j.m('billing.statement.show'), exact: true }).click();
+    await j.waitForText(page, j.m('billing.statement.title'));
+    await j.waitForText(page, j.m('billing.statement.entryType.invoice_posted'));
     await page.close();
   }, 300_000);
 });
@@ -157,7 +171,9 @@ describe('E2E-02 browser keyboard: visible focus on the run preview, invoice det
     ];
     for (const screen of screens) {
       const audit = await j.tabAudit(screen.page, screen.url);
-      console.log(`keyboard ${screen.name}: controls=${audit.total} unreached=${audit.unreached.length} noFocus=${audit.noFocus.length}`);
+      console.log(
+        `keyboard ${screen.name}: controls=${audit.total} unreached=${audit.unreached.length} noFocus=${audit.noFocus.length}`,
+      );
       expect(audit.unreached, `${screen.name}: not reached by Tab`).toEqual([]);
       expect(audit.noFocus, `${screen.name}: no visible focus indicator`).toEqual([]);
       expect(audit.total, `${screen.name}: interactive controls found`).toBeGreaterThan(0);
