@@ -12,6 +12,9 @@ export const RENDER_QUEUE = 'receivables-render';
 
 export const RENDER_KINDS = ['invoice_posted', 'invoice_cancelled', 'statement'] as const;
 
+/** A W3C trace context `traceparent` (version 00): the trace id and parent span id of the outbox event (CLAUDE.md section 10). */
+export const W3C_TRACEPARENT = /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
+
 export const RenderRequestSchema = z
   .object({
     kind: z.enum(RENDER_KINDS),
@@ -21,6 +24,8 @@ export const RenderRequestSchema = z
     subjectId: UuidSchema,
     /** The outbox event that asked for the render; the job id and the inbox key of the render. */
     eventId: UuidSchema,
+    /** I5 slice 0 fix F7 (additive): the event's W3C traceparent, so the render continues its trace. Optional. */
+    traceparent: z.string().regex(W3C_TRACEPARENT).optional(),
   })
   .strict();
 export type RenderRequest = z.infer<typeof RenderRequestSchema>;
@@ -30,6 +35,14 @@ export type RenderRequest = z.infer<typeof RenderRequestSchema>;
  * ids of its payload; the payload is validated by the event's own schema on the consumer side.
  */
 export function renderRequestFor(event: EventEnvelope): RenderRequest | null {
+  const request = requestOf(event);
+  if (request === null) return null;
+  // F7: a traceparent that is not a W3C value is dropped, never allowed to fail the render.
+  const traceparent = event.traceparent;
+  return traceparent !== null && W3C_TRACEPARENT.test(traceparent) ? { ...request, traceparent } : request;
+}
+
+function requestOf(event: EventEnvelope): RenderRequest | null {
   if (event.propertyId === null) return null;
   const base = { tenantId: event.tenantId, propertyId: event.propertyId, eventId: event.id };
   const payload = event.payload;

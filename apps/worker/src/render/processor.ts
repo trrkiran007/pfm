@@ -54,6 +54,8 @@ export function renderProcessor(deps: RenderProcessorDeps): (job: RenderJobLike,
       propertyId: request.propertyId,
       ...(request.kind === 'statement' ? { statementExportId: request.subjectId } : { invoiceId: request.subjectId }),
       eventId: request.eventId,
+      // I5 slice 0 fix F7: the trace id only (the 32-hex trace of the traceparent), never the traceparent string.
+      ...(request.traceparent ? { traceId: request.traceparent.slice(3, 35) } : {}),
       outcome,
       renderMs: Math.round(performance.now() - started),
     });
