@@ -30,9 +30,12 @@ CREATE TABLE receivables.gateway_credential (
   CONSTRAINT gateway_credential_entity_fk
     FOREIGN KEY (tenant_id, property_id, collecting_entity_id)
     REFERENCES receivables.collecting_entity (tenant_id, property_id, id),
+  -- Deferred: a replacement marks the old row (naming the new id) and inserts the new row in one transaction, and the
+  -- live-only unique index allows the new row only after the old one has left the live state.
   CONSTRAINT gateway_credential_replaced_by_fk
     FOREIGN KEY (tenant_id, property_id, replaced_by)
-    REFERENCES receivables.gateway_credential (tenant_id, property_id, id),
+    REFERENCES receivables.gateway_credential (tenant_id, property_id, id)
+    DEFERRABLE INITIALLY DEFERRED,
   -- One live merchant account per collecting entity (PAY-08).
   CONSTRAINT gateway_credential_replaced_shape CHECK ((status = 'replaced') = (replaced_by IS NOT NULL))
 );
