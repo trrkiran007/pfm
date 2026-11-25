@@ -32,7 +32,14 @@ export async function readAllPages<T>(
   const cursors = new Set<string>();
   let cursor: string | undefined;
   for (;;) {
-    const { data, error } = await fetchPage(cursor);
+    // m-e: a fetch that throws (no answer) is the same failure as an answer without data, never an unhandled rejection.
+    let answer: PageResult<T>;
+    try {
+      answer = await fetchPage(cursor);
+    } catch {
+      return { ok: false, error: { error: { code: 'NETWORK' } } };
+    }
+    const { data, error } = answer;
     if (!data) return { ok: false, error: error ?? { error: { code: 'NETWORK' } } };
     items.push(...data.items);
     if (!data.pageInfo.hasNextPage) return { ok: true, items };
