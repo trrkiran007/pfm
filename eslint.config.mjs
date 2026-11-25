@@ -42,6 +42,8 @@ export default tseslint.config(
     ignores: [
       '**/dist/**',
       '**/.next/**',
+      '**/.next-e2e/**',
+      'apps/web/var/**',
       '**/coverage/**',
       '**/node_modules/**',
       '**/src/generated/**',

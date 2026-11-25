@@ -171,7 +171,7 @@ module.exports = {
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(/dist/|/\\.next/|/coverage/|/src/generated/|next-env\\.d\\.ts)' },
+    exclude: { path: '(/dist/|/\\.next/|/\\.next-e2e/|/apps/web/var/|/coverage/|/src/generated/|next-env\\.d\\.ts)' },
     tsPreCompilationDeps: true,
     combinedDependencies: true,
     preserveSymlinks: false,
