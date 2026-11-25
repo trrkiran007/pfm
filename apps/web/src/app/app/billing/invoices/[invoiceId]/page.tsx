@@ -65,11 +65,13 @@ function InvoiceDetail({ ctx }: { ctx: BillingCtx }) {
     setBusy(true);
     setError(null);
     setNotice(null);
-    const sent = await keyed(attempt, (key) =>
-      api.POST('/api/v1/properties/{propertyId}/invoices/{invoiceId}/cancel', {
-        params: { path: { propertyId, invoiceId }, header: { 'idempotency-key': key } },
-        body: { reason: reason.trim(), version: invoice.version },
-      }),
+    const sent = await keyed(
+      attempt,
+      (key) =>
+        api.POST('/api/v1/properties/{propertyId}/invoices/{invoiceId}/cancel', {
+          params: { path: { propertyId, invoiceId }, header: { 'idempotency-key': key } },
+          body: { reason: reason.trim(), version: invoice.version },
+        }),
       { reason: reason.trim(), version: invoice.version },
     );
     setBusy(false);
@@ -142,10 +144,10 @@ function InvoiceDetail({ ctx }: { ctx: BillingCtx }) {
                     <td className="py-1">{line.description}</td>
                     <td className="py-1">{line.hsnSac ?? t('billing.none')}</td>
                     <td className="py-1 text-right">
-                      <Money minor={line.amountMinor} />
+                      <Money minor={line.amountMinor} currency={invoice.currency} />
                     </td>
                     <td className="py-1 text-right">
-                      <Money minor={line.taxMinor} />
+                      <Money minor={line.taxMinor} currency={invoice.currency} />
                     </td>
                   </tr>
                 ))}
@@ -155,27 +157,27 @@ function InvoiceDetail({ ctx }: { ctx: BillingCtx }) {
           <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
             <dt>{t('billing.invoice.subtotal')}</dt>
             <dd>
-              <Money minor={invoice.subtotalMinor} />
+              <Money minor={invoice.subtotalMinor} currency={invoice.currency} />
             </dd>
             <dt>{t('billing.invoice.tax')}</dt>
             <dd>
-              <Money minor={invoice.taxMinor} />
+              <Money minor={invoice.taxMinor} currency={invoice.currency} />
             </dd>
             <dt>{t('billing.invoice.roundOff')}</dt>
             <dd>
-              <Money minor={invoice.roundOffMinor} />
+              <Money minor={invoice.roundOffMinor} currency={invoice.currency} />
             </dd>
             <dt className="font-medium">{t('billing.invoice.total')}</dt>
             <dd className="font-medium">
-              <Money minor={invoice.totalMinor} />
+              <Money minor={invoice.totalMinor} currency={invoice.currency} />
             </dd>
             <dt>{t('billing.invoice.previousBalance')}</dt>
             <dd>
-              <Money minor={invoice.previousBalanceMinor} />
+              <Money minor={invoice.previousBalanceMinor} currency={invoice.currency} />
             </dd>
             <dt>{t('billing.invoice.amountPaid')}</dt>
             <dd>
-              <Money minor={invoice.amountPaidMinor} />
+              <Money minor={invoice.amountPaidMinor} currency={invoice.currency} />
             </dd>
           </dl>
           <div className="flex flex-wrap gap-2">

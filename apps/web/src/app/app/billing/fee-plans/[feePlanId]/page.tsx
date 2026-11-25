@@ -99,10 +99,10 @@ function Detail({ ctx }: { ctx: BillingCtx }) {
                 {t(`billing.plan.kind.${line.kind}`)} · {headName(line.chargeHeadId)} ·{' '}
                 {line.kind === 'per_area' && line.ratePerUnitMinor !== null ? (
                   <>
-                    <Money minor={line.ratePerUnitMinor} /> / {line.rateUom}
+                    <Money minor={line.ratePerUnitMinor} currency={line.currency} /> / {line.rateUom}
                   </>
                 ) : (
-                  line.amountMinor !== null && <Money minor={line.amountMinor} />
+                  line.amountMinor !== null && <Money minor={line.amountMinor} currency={line.currency} />
                 )}
               </li>
             ))}

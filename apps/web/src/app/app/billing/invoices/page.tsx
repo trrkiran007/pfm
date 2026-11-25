@@ -173,7 +173,7 @@ function Invoices({ ctx }: { ctx: BillingCtx }) {
                 </div>
                 <p className="mt-1">
                   {t('billing.invoice.issued')}: {inv.issueDate} · {t('billing.invoice.due')}: {inv.dueDate} ·{' '}
-                  <Money minor={inv.totalMinor} />
+                  <Money minor={inv.totalMinor} currency={inv.currency} />
                 </p>
               </li>
             ))}

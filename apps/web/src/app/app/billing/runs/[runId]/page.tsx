@@ -210,8 +210,8 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
             {t('billing.runs.exceptions', { n: counts.exception })} · {t('billing.runs.skipped', { n: counts.skipped })}
           </p>
           <p>
-            {t('billing.runs.total')}: <Money minor={run.totalMinor} /> · {t('billing.runs.postedTotal')}:{' '}
-            <Money minor={run.postedTotalMinor} />
+            {t('billing.runs.total')}: <Money minor={run.totalMinor} currency={run.currency} /> ·{' '}
+            {t('billing.runs.postedTotal')}: <Money minor={run.postedTotalMinor} currency={run.currency} />
           </p>
           {run.dangling && run.dangling.length > 0 && (
             <Notice kind="info">{t('billing.runs.dangling', { n: run.dangling.length })}</Notice>
@@ -282,7 +282,7 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
                     #{item.position} · {t(`billing.runs.subject.${item.subjectKind}`)} ·{' '}
                     <StatusText label={t(`billing.runs.itemState.${item.state}`)} />
                   </span>
-                  <Money minor={item.totalMinor} />
+                  <Money minor={item.totalMinor} currency={run.currency} />
                 </div>
                 {item.code && <p className="mt-1">{t(runItemReasonKey(item.code))}</p>}
                 {item.warnings.map((w) => (

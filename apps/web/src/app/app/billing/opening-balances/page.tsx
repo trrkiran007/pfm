@@ -20,6 +20,7 @@ interface ImportSummary {
 type RowResult = { row: number; line: number; status: string; kind?: string; field?: string; code?: string };
 
 const OPENING_HEADER = 'kind,unitId,memberId,amountMinor,date';
+// m10: a display hint only (the server enforces the file limit and answers OPENING_FILE_TOO_LARGE).
 const MAX_ROWS = 1000;
 
 /** BIL-11, BIL-12: opening dues and advances. A dry run checks every row and loads nothing; the commit loads the valid rows. */
@@ -62,11 +63,13 @@ function Opening({ ctx }: { ctx: BillingCtx }) {
       setDryRun({ text: body, summary: data as ImportSummary });
       return loadRows(data.id);
     }
-    const sent = await keyed(attempt, (key) =>
-      api.POST('/api/v1/properties/{propertyId}/opening-balances/import', {
-        params: { path: { ...path }, query: { dryRun: 'false' }, header: { 'idempotency-key': key } },
-        body,
-      }),
+    const sent = await keyed(
+      attempt,
+      (key) =>
+        api.POST('/api/v1/properties/{propertyId}/opening-balances/import', {
+          params: { path: { ...path }, query: { dryRun: 'false' }, header: { 'idempotency-key': key } },
+          body,
+        }),
       body,
     );
     setBusy(false);

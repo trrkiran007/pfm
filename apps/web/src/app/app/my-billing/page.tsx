@@ -80,10 +80,10 @@ function MyDues({ ctx }: { ctx: BillingCtx }) {
                 </div>
                 <p className="mt-2 flex flex-wrap gap-x-6 gap-y-1">
                   <span>
-                    {t('billing.account.balance')}: <Money minor={a.balanceMinor} />
+                    {t('billing.account.balance')}: <Money minor={a.balanceMinor} currency={a.currency} />
                   </span>
                   <span>
-                    {t('billing.account.advance')}: <Money minor={a.advanceBalanceMinor} />
+                    {t('billing.account.advance')}: <Money minor={a.advanceBalanceMinor} currency={a.currency} />
                   </span>
                 </p>
               </li>

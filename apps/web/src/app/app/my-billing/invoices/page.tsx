@@ -80,7 +80,7 @@ function MyInvoices({ ctx }: { ctx: BillingCtx }) {
                 </p>
                 <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
                   <span>
-                    {t('billing.invoice.total')}: <Money minor={inv.totalMinor} />
+                    {t('billing.invoice.total')}: <Money minor={inv.totalMinor} currency={inv.currency} />
                   </span>
                   <Link className="underline" href={`/app/my-billing/invoices/${inv.id}`}>
                     {t('billing.consumer.view')}

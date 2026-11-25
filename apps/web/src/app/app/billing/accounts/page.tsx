@@ -62,8 +62,8 @@ function Accounts({ ctx }: { ctx: BillingCtx }) {
                     {labels.ofAccount(a)}
                   </Link>
                   <span>
-                    {t('billing.account.balance')}: <Money minor={a.balanceMinor} /> · {t('billing.account.advance')}:{' '}
-                    <Money minor={a.advanceBalanceMinor} />
+                    {t('billing.account.balance')}: <Money minor={a.balanceMinor} currency={a.currency} /> ·{' '}
+                    {t('billing.account.advance')}: <Money minor={a.advanceBalanceMinor} currency={a.currency} />
                   </span>
                 </div>
               </li>

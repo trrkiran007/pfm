@@ -72,11 +72,13 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
     if (!query) return setFormError(t('billing.statement.rangeInvalid'));
     setBusy(true);
     setFormError(null);
-    const sent = await keyed(attempt, (key) =>
-      api.POST('/api/v1/properties/{propertyId}/accounts/{accountId}/statement-exports', {
-        params: { path: { propertyId, accountId }, header: { 'idempotency-key': key } },
-        body: query,
-      }),
+    const sent = await keyed(
+      attempt,
+      (key) =>
+        api.POST('/api/v1/properties/{propertyId}/accounts/{accountId}/statement-exports', {
+          params: { path: { propertyId, accountId }, header: { 'idempotency-key': key } },
+          body: query,
+        }),
       query,
     );
     setBusy(false);
@@ -119,8 +121,8 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
         </Link>
       </p>
       <p className="text-sm">
-        {t('billing.account.balance')}: <Money minor={account.balanceMinor} /> · {t('billing.account.advance')}:{' '}
-        <Money minor={account.advanceBalanceMinor} />
+        {t('billing.account.balance')}: <Money minor={account.balanceMinor} currency={account.currency} /> ·{' '}
+        {t('billing.account.advance')}: <Money minor={account.advanceBalanceMinor} currency={account.currency} />
       </p>
       {formError && <Notice kind="error">{formError}</Notice>}
       {error !== null && <ErrorNotice error={error} onReload={() => void show()} />}
@@ -172,8 +174,10 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
         <Card title={t('billing.statement.title')}>
           <div className="flex flex-col gap-3 text-sm">
             <p>
-              {t('billing.statement.opening')}: <Money minor={statement.opening.balanceMinor} /> ·{' '}
-              {t('billing.statement.openingAdvance')}: <Money minor={statement.opening.advanceMinor} />
+              {t('billing.statement.opening')}:{' '}
+              <Money minor={statement.opening.balanceMinor} currency={statement.currency} /> ·{' '}
+              {t('billing.statement.openingAdvance')}:{' '}
+              <Money minor={statement.opening.advanceMinor} currency={statement.currency} />
             </p>
             {statement.lines.length === 0 ? (
               <p>{t('billing.statement.noLines')}</p>
@@ -202,10 +206,10 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
                         <td className="py-1">{line.businessDate}</td>
                         <td className="py-1">{t(`billing.statement.entryType.${line.entryType}`)}</td>
                         <td className="py-1 text-right">
-                          <Money minor={line.balanceDeltaMinor} />
+                          <Money minor={line.balanceDeltaMinor} currency={statement.currency} />
                         </td>
                         <td className="py-1 text-right">
-                          <Money minor={line.runningBalanceMinor} />
+                          <Money minor={line.runningBalanceMinor} currency={statement.currency} />
                         </td>
                       </tr>
                     ))}
@@ -214,8 +218,10 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
               </div>
             )}
             <p>
-              {t('billing.statement.closing')}: <Money minor={statement.closing.balanceMinor} /> ·{' '}
-              {t('billing.statement.closingAdvance')}: <Money minor={statement.closing.advanceMinor} />
+              {t('billing.statement.closing')}:{' '}
+              <Money minor={statement.closing.balanceMinor} currency={statement.currency} /> ·{' '}
+              {t('billing.statement.closingAdvance')}:{' '}
+              <Money minor={statement.closing.advanceMinor} currency={statement.currency} />
             </p>
           </div>
         </Card>

@@ -39,9 +39,12 @@ export function BillingGate({
   return <>{children({ propertyId: prop.propertyId, timezone: prop.timezone, roles })}</>;
 }
 
-/** Integer paise from the API as a display amount (formatting only). */
-export function Money({ minor }: { minor: number | string }) {
-  return <span className="tabular-nums">{formatMinor(String(minor), 'INR')}</span>;
+/**
+ * Integer paise from the API as a display amount (formatting only). m10: the currency is the one the response carries
+ * (`currency` on the invoice, account, statement, run or fee plan line), never a constant in the client.
+ */
+export function Money({ minor, currency }: { minor: number | string; currency: string }) {
+  return <span className="tabular-nums">{formatMinor(String(minor), currency)}</span>;
 }
 
 /** Status as text (never colour alone). */
