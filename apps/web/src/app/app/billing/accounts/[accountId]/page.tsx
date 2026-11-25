@@ -10,7 +10,7 @@ import { api } from '../../../../../lib/api';
 import { canOperateRuns, canReadInvoices } from '../../../../../lib/billing/access';
 import { defaultStatementRange } from '../../../../../lib/billing/forms';
 import { statementQuery } from '../../../../../lib/billing/query';
-import { exportPollDue, exportPollStep } from '../../../../../lib/billing/progress';
+import { exportPollDue, exportPollRetry, exportPollStep } from '../../../../../lib/billing/progress';
 import { useAccountLabels } from '../../../../../lib/billing/labels';
 import { createAttempt, type Attempt } from '../../../../../lib/idempotency';
 import { t } from '../../../../../lib/i18n';
@@ -90,9 +90,18 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
     setExportAttempts(0);
   }
 
+  const [pollRound, setPollRound] = useState(0);
+  const pollFailures = useRef(0);
   useEffect(() => {
     // m-g: past the attempt limit nothing more is scheduled; the screen already says the export is still rendering.
     if (!exported || !exportPollDue(exported.state, attempts.current)) return;
+    // m2: a poll with no data or a rejected one is retried within the bound, then the screen shows its error.
+    const onFailure = () => {
+      const step = exportPollRetry(pollFailures.current);
+      pollFailures.current = step.failures;
+      if (step.retry) setPollRound((n) => n + 1);
+      else setFormError(t('billing.statement.pollFailed'));
+    };
     const timer = setTimeout(() => {
       attempts.current += 1;
       setExportAttempts(attempts.current);
@@ -100,15 +109,19 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
         .GET('/api/v1/properties/{propertyId}/accounts/{accountId}/statement-exports/{exportId}', {
           params: { path: { propertyId, accountId, exportId: exported.id } },
         })
-        .then(({ data }) => {
-          if (!data) return;
-          setExported(data);
-          const step = exportPollStep(data.state, attempts.current);
-          if (!step.poll && data.state !== 'rendered') setFormError(t('billing.statement.stillRendering'));
-        });
+        .then(
+          ({ data }) => {
+            if (!data) return onFailure();
+            pollFailures.current = 0;
+            setExported(data);
+            const step = exportPollStep(data.state, attempts.current);
+            if (!step.poll && data.state !== 'rendered') setFormError(t('billing.statement.stillRendering'));
+          },
+          () => onFailure(),
+        );
     }, EXPORT_INTERVAL_MS);
     return () => clearTimeout(timer);
-  }, [exported, exportAttempts, propertyId, accountId]);
+  }, [exported, exportAttempts, propertyId, accountId, pollRound]);
 
   if (!account) {
     return error !== null ? <ErrorNotice error={error} /> : <p aria-busy="true">{t('common.loading')}</p>;

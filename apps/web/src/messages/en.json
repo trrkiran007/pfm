@@ -491,6 +491,7 @@
   "billing.settings.roundOffEnabled": "Round the total to the rupee",
   "billing.settings.parkingIncluded": "Parking is included in the fee plan",
   "billing.settings.proRataEnabled": "Pro-rata for move-ins (feature flag)",
+  "billing.statement.pollFailed": "The statement could not be checked. Try again later.",
   "billing.parking.title": "Parking charge",
   "billing.parking.help": "When parking is billed separately, each allotted space is one line at this charge head and rate per billing cycle.",
   "billing.parking.head": "Parking charge head",

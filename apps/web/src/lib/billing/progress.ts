@@ -103,3 +103,12 @@ export function exportPollStep(state: string, attempts: number, limit: number = 
   if (state === 'rendered') return { poll: false };
   return { poll: attempts < limit };
 }
+
+/**
+ * m2: a statement export poll that got no data, or was rejected, is retried while the failures so far are under the bound
+ * (the same bound as a run poll); then the screen shows its error and stops, never silently.
+ */
+export function exportPollRetry(failures: number): { retry: boolean; failures: number } {
+  const step = pollAfterFailure(failures);
+  return { retry: step.poll, failures: step.failures };
+}
