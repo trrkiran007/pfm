@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   EXPORT_POLL_LIMIT,
   exportPollDue,
+  exportPollRetry,
   pollAfterFailure,
   exportPollStep,
   pollStep,
@@ -122,5 +123,19 @@ describe('m-g the export poll stops at the limit', () => {
 
   it('m-g: a rendered export is never polled', () => {
     expect(exportPollDue('rendered', 0)).toBe(false);
+  });
+});
+
+/** m2: an export poll that gets no data, or a rejected one, is retried within the bound and then the screen shows its error. */
+describe('m2 a failed export poll is retried, then reported', () => {
+  it('m2: a failed export poll retries until the bound, then stops with the error', () => {
+    let failures = 0;
+    const retries: boolean[] = [];
+    for (let i = 0; i < 5; i++) {
+      const step = exportPollRetry(failures);
+      failures = step.failures;
+      retries.push(step.retry);
+    }
+    expect(retries).toEqual([true, true, true, false, false]);
   });
 });
