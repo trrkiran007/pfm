@@ -113,8 +113,8 @@ describe('E2E-02 browser resident: my invoices and statement', () => {
     await j.waitIdle(page);
     const listed = await j.bodyText(page);
     expect(
-      listed.includes(j.inr(resident.totalMinor)),
-      `amount ${j.inr(resident.totalMinor)} on the list: ${listed}`,
+      listed.includes(j.money(resident.totalMinor, resident.currency)),
+      `amount ${j.money(resident.totalMinor, resident.currency)} on the list: ${listed}`,
     ).toBe(true);
     await page
       .getByRole('link', { name: j.m('billing.consumer.view'), exact: true })
@@ -123,7 +123,7 @@ describe('E2E-02 browser resident: my invoices and statement', () => {
     await page.waitForURL(new RegExp(`/app/my-billing/invoices/${resident.id}$`));
     await j.waitIdle(page);
     // The invoice loads after the route changes; the amount is the server's total (Money), and it must stay on the screen.
-    await j.waitForText(page, j.inr(resident.totalMinor));
+    await j.waitForText(page, j.money(resident.totalMinor, resident.currency));
     // The statement is opened from the dues screen (My dues), which lists the resident's accounts.
     await page.goto(`${j.webOrigin}/app/my-billing`);
     await j.waitIdle(page);

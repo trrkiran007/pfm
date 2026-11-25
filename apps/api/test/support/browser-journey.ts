@@ -113,7 +113,8 @@ export interface Journey {
   readonly adminToken: string;
   todayIst(): string;
   fmt(template: string, values: Record<string, string | number>): string;
-  inr(minor: string | bigint): string;
+  /** m10: the amount as the page shows it, in the currency the API returned with it (never a constant). */
+  money(minor: string | bigint, currency: string): string;
   signIn(who: Credentials): Promise<{ context: BrowserContext; page: BrowserPage }>;
   waitIdle(page: BrowserPage): Promise<void>;
   waitForText(page: BrowserPage, text: string): Promise<void>;
@@ -121,7 +122,7 @@ export interface Journey {
   readonly signedLinks: string[];
   bodyText(page: BrowserPage): Promise<string>;
   driveWorkerUntil(page: BrowserPage, done: () => Promise<boolean>): Promise<void>;
-  residentInvoice(): Promise<{ id: string; number: string; totalMinor: string }>;
+  residentInvoice(): Promise<{ id: string; number: string; totalMinor: string; currency: string }>;
   residentAccountId(): Promise<string>;
   feePlanId(): Promise<string>;
   renderPdf(invoiceId: string): Promise<void>;
@@ -386,9 +387,13 @@ export async function startJourney(opts: {
   };
   const fmt = (template: string, values: Record<string, string | number>) =>
     template.replace(/\{(\w+)\}/g, (_, k: string) => String(values[k] ?? `{${k}}`));
-  const inr = (minor: string | bigint) => {
+  /** m10: formatted in the currency the response carries; the paise are exact (no float division beyond 2^53). */
+  const money = (minor: string | bigint, currency: string) => {
     const v = BigInt(minor);
-    return `₹${new Intl.NumberFormat('en-IN').format(v / 100n)}.${(v % 100n).toString().padStart(2, '0')}`;
+    const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency, minimumFractionDigits: 2 }).format(
+      Number(v / 100n),
+    );
+    return rupees.replace(/\.00$/, `.${(v % 100n).toString().padStart(2, '0')}`);
   };
 
   const { chromium, AxeBuilder } = loadBrowserLibs();
@@ -420,7 +425,7 @@ export async function startJourney(opts: {
     adminToken,
     todayIst: today,
     fmt,
-    inr,
+    money,
     waitIdle,
     bodyText,
     signedLinks,
@@ -485,7 +490,7 @@ export async function startJourney(opts: {
         })
       ).body.accessToken as string;
       const list = await h.get('/me/invoices', token, { propertyId: seed.greenId, limit: 50 });
-      const items = list.body.items as Array<{ id: string; number: string; totalMinor: string }>;
+      const items = list.body.items as Array<{ id: string; number: string; totalMinor: string; currency: string }>;
       if (items.length !== 1) throw new Error(`expected one invoice for the resident, found ${items.length}`);
       return items[0]!;
     },

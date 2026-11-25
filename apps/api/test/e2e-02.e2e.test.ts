@@ -46,6 +46,17 @@ const IST = new Intl.DateTimeFormat('en-CA', {
 });
 const todayIst = () => IST.format(new Date());
 
+/**
+ * m9: the financial year is derived from the run's period, not written into the test. April to March, named by its starting
+ * year (BR-MNY-06). An invoice number is INV/<two digits of the start year and of the next year>/<six digits>, so 2026-27
+ * is INV/2627/... (ADR-0008: numbers are display only; the test checks their shape and their year part).
+ */
+const fyStartOf = (isoDate: string): number => {
+  const year = Number(isoDate.slice(0, 4));
+  return Number(isoDate.slice(5, 7)) >= 4 ? year : year - 1;
+};
+const fyCodeOf = (startYear: number): string => `${String(startYear).slice(-2)}${String(startYear + 1).slice(-2)}`;
+
 let serial = 0;
 const key = () => `e2e-02-${h.ids.next()}-${++serial}`;
 
@@ -181,7 +192,21 @@ describe('E2E-02 monthly maintenance cycle: Green Meadows', () => {
       .map((i) => Number(i.number.slice(-6)))
       .sort((a, b) => a - b);
     expect(sequences).toEqual(Array.from({ length: 200 }, (_, i) => i + 1));
-    expect((invoices as Array<{ number: string }>).every((i) => /^INV\/2627\/\d{6}$/.test(i.number))).toBe(true);
+    // m9: the year part of every number is the period's financial year, as the server reports it on the invoice.
+    const fy = fyStartOf(todayIst());
+    for (const i of invoices as Array<{ number: string; financialYear: number | null }>) {
+      const match = /^INV\/(\d{4})\/\d{6}$/.exec(i.number);
+      expect(match, `number ${i.number}`).not.toBeNull();
+      expect(match![1], `year part of ${i.number}`).toBe(fyCodeOf(fy));
+      expect(i.financialYear, `financial year of ${i.number}`).toBe(fy);
+    }
+    // m9: the posted invoices add up to the run's own totals (read from the server, never recomputed here).
+    const billed = (invoices as Array<{ totalMinor: number | string }>).reduce(
+      (sum, i) => sum + BigInt(i.totalMinor),
+      0n,
+    );
+    expect(billed).toBe(BigInt(run.postedTotalMinor));
+    expect(billed).toBe(BigInt(run.totalMinor));
     await expectLedgerAndNumbering(h, [seed.greenId], 'E2E-02 Green Meadows');
   });
 
@@ -219,6 +244,8 @@ describe('E2E-02 membership run: Meadows Club', () => {
     expect(run.counts).toMatchObject({ items: 150, ready: 150 });
     const posted = await postRun(seed.clubId, run);
     expect(posted.counts).toMatchObject({ posted: 150 });
+    // m9: the run's posted total is the membership amount for each of the 150 members.
+    expect(BigInt(posted.postedTotalMinor)).toBe(membershipTotal() * 150n);
     const items = await everyPage(
       (cursor) =>
         client.GET('/api/v1/properties/{propertyId}/invoice-runs/{runId}/items', {
