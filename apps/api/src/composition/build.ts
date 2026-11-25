@@ -42,6 +42,7 @@ import {
   createResidencyQueries,
   RegistrationService,
   ResidencyService,
+  type PropertyDirectory,
   type ResidencyDeps,
 } from '@propsquare/application-residency';
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
@@ -262,19 +263,25 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   });
 
   const residencyUow = new PgResidencyUnitOfWork({ pool, ...auditDeps });
-  const residencyQueries = createResidencyQueries(residencyUow, clock);
+  // D2 (BR-MNY-06): residency's "today" is the property-local date; the zones come from tenancy's published query.
+  const residencyProperties: PropertyDirectory = {
+    find: async (t, p) => {
+      const brief = (await tenancyQueries.getProperties(t, [p]))[0];
+      return brief ? { hasUnits: brief.hasUnits, timezone: brief.timezone } : null;
+    },
+    timezones: async (t, ids) =>
+      ids.length === 0
+        ? new Map()
+        : new Map((await tenancyQueries.getProperties(t, ids)).map((b) => [b.id, b.timezone] as const)),
+  };
+  const residencyQueries = createResidencyQueries(residencyUow, clock, residencyProperties);
   const residencyDeps: ResidencyDeps = {
     uow: residencyUow,
     denials,
     ids,
     clock,
     limits: { memberLimit: async (t) => (await tenancyQueries.getPlanLimits(t))?.members ?? null },
-    properties: {
-      find: async (t, p) => {
-        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
-        return brief ? { hasUnits: brief.hasUnits } : null;
-      },
-    },
+    properties: residencyProperties,
     modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
     units: {
       unitIdsByCodes: (t, p, codes) => registryQueries.unitIdsByCodes(t, p, codes),

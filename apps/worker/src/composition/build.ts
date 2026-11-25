@@ -80,7 +80,16 @@ export interface WorkerDeps {
 /** Every event consumer of the worker, registered once. */
 export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   const residencyUow = new PgResidencyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
-  const residencyQueries = createResidencyQueries(residencyUow, deps.clock);
+  // D2 (BR-MNY-06): residency's "today" is the property-local date; the zones come from tenancy's published query.
+  const residencyZones = createTenancyQueries(
+    new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+  );
+  const residencyQueries = createResidencyQueries(residencyUow, deps.clock, {
+    timezones: async (t, ids) =>
+      ids.length === 0
+        ? new Map()
+        : new Map((await residencyZones.getProperties(t, ids)).map((b) => [b.id, b.timezone] as const)),
+  });
   const linker = new InvitationLinker({ uow: residencyUow });
   const correlator = new MemberInvitationCorrelator({ uow: residencyUow });
   const identityUow = new PgIdentityUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });

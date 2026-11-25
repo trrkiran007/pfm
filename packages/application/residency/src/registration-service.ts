@@ -44,7 +44,7 @@ import {
   type Result,
 } from '@propsquare/shared-kernel';
 import { consumerAccess, readIn, staffAccess, writeIn } from './context';
-import { residencyToday } from './dates';
+import { memberIdsByLocalDay, residencyToday } from './dates';
 import {
   memberCreatedEffects,
   memberInvitationRequestedEffects,
@@ -54,7 +54,14 @@ import {
 } from './effects';
 import { conflict, featureDisabled, invalid, notFound, planLimit, rateLimited, versionConflict } from './errors';
 import { ResidencyEvents } from './events';
-import type { FamilyInvitationFilter, JoinRequestFilter, ResidencyDeps, ResidencyTx, R } from './ports';
+import type {
+  FamilyInvitationFilter,
+  JoinRequestFilter,
+  OccupancyWithMember,
+  ResidencyDeps,
+  ResidencyTx,
+  R,
+} from './ports';
 
 /** IAM-04: at most five join requests per user per property per hour (NFR-07 style fixed window). */
 export const JOIN_REQUESTS_PER_HOUR = 5;
@@ -278,7 +285,7 @@ export class RegistrationService {
     const prop = await this.d.properties.find(tenantId, propertyId);
     if (!prop)
       return this.notFoundAudited(actor, 'member:create', tenantId, propertyId, 'join_request', requestId, meta);
-    const startDate = input.startDate ?? residencyToday(this.d.clock.now());
+    const startDate = input.startDate ?? residencyToday(this.d.clock.now(), prop.timezone);
     if (!isIsoDate(startDate)) return err(invalid('startDate', 'must be a calendar date in YYYY-MM-DD form'));
 
     const request = await readIn(this.d, tenantId, propertyId, actor, (tx) => tx.joinRequests.get(requestId));
@@ -413,25 +420,26 @@ export class RegistrationService {
     const tenantId = t.value;
     if (await this.flagOff(tenantId)) return err(featureDisabled());
 
-    const scope = await this.d.uow.run(
-      { tenantId, propertyId: null, userId: actor.userId, tenantWide: true },
-      async (tx) => {
-        const members = (await tx.members.byUserInTenant(actor.userId)).filter((m) => m.status !== 'archived');
-        if (members.length === 0) return null;
-        const rows = await tx.occupancies.activeForMembers(
-          members.map((m) => m.id),
-          residencyToday(this.d.clock.now()),
-        );
-        const onUnit = rows.filter((r) => r.occupancy.unitId === unitId);
-        const primary = onUnit.find((r) => r.occupancy.isPrimary);
-        const own = primary ?? onUnit[0];
-        if (!own) return null;
-        const member = members.find((m) => m.id === own.occupancy.memberId);
-        return member
-          ? { memberId: member.id, propertyId: own.occupancy.propertyId, isPrimary: primary !== undefined }
-          : null;
-      },
+    const scopeTx = { tenantId, propertyId: null, userId: actor.userId, tenantWide: true };
+    const members = (await this.d.uow.run(scopeTx, (tx) => tx.members.byUserInTenant(actor.userId))).filter(
+      (m) => m.status !== 'archived',
     );
+    // D2 (BR-MNY-06): each member is judged on the property-local date of its own property.
+    const zones = await this.d.properties.timezones(tenantId, [...new Set(members.map((m) => m.propertyId))]);
+    const scope = await this.d.uow.run(scopeTx, async (tx) => {
+      if (members.length === 0) return null;
+      const rows: OccupancyWithMember[] = [];
+      for (const [day, ids] of memberIdsByLocalDay(members, zones, this.d.clock.now()))
+        rows.push(...(await tx.occupancies.activeForMembers(ids, day)));
+      const onUnit = rows.filter((r) => r.occupancy.unitId === unitId);
+      const primary = onUnit.find((r) => r.occupancy.isPrimary);
+      const own = primary ?? onUnit[0];
+      if (!own) return null;
+      const member = members.find((m) => m.id === own.occupancy.memberId);
+      return member
+        ? { memberId: member.id, propertyId: own.occupancy.propertyId, isPrimary: primary !== undefined }
+        : null;
+    });
     if (!scope) {
       return notFoundLogged(
         this.d.denials,
@@ -771,7 +779,12 @@ export class RegistrationService {
     const occupancy = await this.addOccupancy(
       tx,
       { tenantId: f.tenantId, propertyId: f.propertyId, unitId: f.unitId },
-      { memberId: member.value.id, type: 'family', startDate: residencyToday(this.d.clock.now()), isPrimary: false },
+      {
+        memberId: member.value.id,
+        type: 'family',
+        startDate: residencyToday(this.d.clock.now(), prop.timezone),
+        isPrimary: false,
+      },
       by,
     );
     if (!occupancy.ok) return occupancy;

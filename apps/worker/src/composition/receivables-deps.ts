@@ -27,7 +27,13 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
   const registryQueries = createPropertyRegistryQueries(
     new PgPropertyRegistryUnitOfWork({ pool: d.pool, ...auditDeps }),
   );
-  const residencyQueries = createResidencyQueries(new PgResidencyUnitOfWork({ pool: d.pool, ...auditDeps }), d.clock);
+  // D2 (BR-MNY-06): residency's "today" is the property-local date; the zones come from tenancy's published query.
+  const residencyQueries = createResidencyQueries(new PgResidencyUnitOfWork({ pool: d.pool, ...auditDeps }), d.clock, {
+    timezones: async (t, ids) =>
+      ids.length === 0
+        ? new Map()
+        : new Map((await tenancyQueries.getProperties(t, ids)).map((b) => [b.id, b.timezone] as const)),
+  });
   return {
     digest: (text) => createHash('sha256').update(text).digest('hex'),
     uow: new PgReceivablesUnitOfWork({ pool: d.pool, ...auditDeps }),

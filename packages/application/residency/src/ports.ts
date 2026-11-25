@@ -27,9 +27,14 @@ export interface MemberLimitReader {
   memberLimit(tenantId: string): Promise<number | null>;
 }
 
-/** Property facts from tenancy: existence and whether the template has units (MEM-04). */
+/**
+ * Property facts from tenancy: existence, whether the template has units (MEM-04) and the timezone that defines the
+ * property's "today" (BR-MNY-06, I4 slice 7 fix 4 D2). Read before any transaction is opened.
+ */
 export interface PropertyDirectory {
-  find(tenantId: string, propertyId: string): Promise<{ readonly hasUnits: boolean } | null>;
+  find(tenantId: string, propertyId: string): Promise<{ readonly hasUnits: boolean; readonly timezone: string } | null>;
+  /** The IANA zone of each property, batched in one read; unknown ids are omitted. */
+  timezones(tenantId: string, propertyIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }
 
 /** ORG-04 module state from tenancy; checked after authorisation so attempts stay audited 404s. */
