@@ -17,6 +17,17 @@ export interface PollStep {
 /** Consecutive polls with no change after which a posting run stops being polled (the screen then offers a refresh). */
 export const UNCHANGED_POLLS_LIMIT = 3;
 
+/**
+ * m8: a posting run is polled every two seconds and is reported as stalled only after this many polls with no change
+ * (sixty seconds). The screen keeps polling a busy run that the server is still answering for, up to this bound.
+ */
+export const STALL_AFTER_UNCHANGED_POLLS = 30;
+
+/** m8: a run is stalled only while it is posting and has not moved for the whole bound. */
+export function runStalled(state: string, unchanged: number, limit: number = STALL_AFTER_UNCHANGED_POLLS): boolean {
+  return state === 'posting' && unchanged >= limit;
+}
+
 function same(a: RunSnapshot, b: RunSnapshot): boolean {
   return (
     a.state === b.state &&

@@ -10,6 +10,7 @@ import { canOperateRuns } from '../../../../../lib/billing/access';
 import { buildBulkAdHocBody, type BulkLineRow, type BulkTargetKind } from '../../../../../lib/billing/bulk';
 import { createAttempt, type Attempt } from '../../../../../lib/idempotency';
 import { t } from '../../../../../lib/i18n';
+import { readAllPages } from '../../../../../lib/paging';
 
 const BLANK_LINE: BulkLineRow = { chargeHeadId: '', amount: '', description: '' };
 const LIST_LIMIT = 200;
@@ -31,7 +32,6 @@ function BulkInvoices({ ctx }: { ctx: BillingCtx }) {
   const [units, setUnits] = useState<Option[] | null>(null);
   const [members, setMembers] = useState<Option[] | null>(null);
   const [heads, setHeads] = useState<Option[] | null>(null);
-  const [limited, setLimited] = useState(false);
   const [picked, setPicked] = useState<string[]>([]);
   const [lines, setLines] = useState<BulkLineRow[]>([BLANK_LINE]);
   const [formError, setFormError] = useState<string | null>(null);
@@ -40,30 +40,31 @@ function BulkInvoices({ ctx }: { ctx: BillingCtx }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void api
-      .GET('/api/v1/properties/{propertyId}/units', { params: { path: { propertyId }, query: { limit: LIST_LIMIT } } })
-      .then(({ data, error: err }) => {
-        if (data) {
-          setUnits(data.items.map((u) => ({ id: u.id, label: u.code })));
-          setLimited(data.pageInfo.hasNextPage);
-        } else setError(err);
-      });
-    void api
-      .GET('/api/v1/properties/{propertyId}/members', {
-        params: { path: { propertyId }, query: { limit: LIST_LIMIT } },
-      })
-      .then(({ data, error: err }) => {
-        if (data) setMembers(data.items.map((m) => ({ id: m.id, label: m.name })));
-        else setError(err);
-      });
-    void api
-      .GET('/api/v1/properties/{propertyId}/charge-heads', {
-        params: { path: { propertyId }, query: { limit: LIST_LIMIT } },
-      })
-      .then(({ data, error: err }) => {
-        if (data) setHeads(data.items.map((h) => ({ id: h.id, label: h.name })));
-        else setError(err);
-      });
+    // m7: every page is read; a failed page is an error, never a short list.
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/units', {
+        params: { path: { propertyId }, query: { limit: LIST_LIMIT, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) => {
+      if (r.ok) setUnits(r.items.map((u) => ({ id: u.id, label: u.code })));
+      else setError(r.error);
+    });
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/members', {
+        params: { path: { propertyId }, query: { limit: LIST_LIMIT, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) => {
+      if (r.ok) setMembers(r.items.map((m) => ({ id: m.id, label: m.name })));
+      else setError(r.error);
+    });
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/charge-heads', {
+        params: { path: { propertyId }, query: { limit: LIST_LIMIT, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) => {
+      if (r.ok) setHeads(r.items.map((h) => ({ id: h.id, label: h.name })));
+      else setError(r.error);
+    });
   }, [propertyId]);
 
   const options = (kind === 'unit' ? units : members) ?? [];
@@ -121,7 +122,6 @@ function BulkInvoices({ ctx }: { ctx: BillingCtx }) {
               <option value="unit">{t('billing.invoice.targetUnit')}</option>
               <option value="member">{t('billing.invoice.targetMember')}</option>
             </Select>
-            {kind === 'unit' && limited && <Notice kind="info">{t('billing.bulk.limitNotice')}</Notice>}
             {!units || !members ? (
               <p aria-busy="true" className="text-sm">
                 {t('common.loading')}

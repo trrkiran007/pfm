@@ -7,6 +7,7 @@ import { Button, Card, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { canManageCatalogue, canReadBilling } from '../../../../lib/billing/access';
 import { t } from '../../../../lib/i18n';
+import { readAllPages } from '../../../../lib/paging';
 
 type Assignment = ResponseOf<'/api/v1/properties/{propertyId}/fee-plan-assignments', 'get'>['items'][number];
 type Target = 'unit' | 'structure_node' | 'unit_type' | 'member' | 'property_members';
@@ -45,32 +46,41 @@ function Assignments({ ctx }: { ctx: BillingCtx }) {
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
-    const { data, error: err } = await api.GET('/api/v1/properties/{propertyId}/fee-plan-assignments', {
-      params: {
-        path: { propertyId },
-        query: {
-          limit: 200,
-          ...(filter.targetType ? { targetType: filter.targetType } : {}),
-          ...(filter.feePlanId ? { feePlanId: filter.feePlanId } : {}),
+    // m7: the list reads every page (the server caps a page at 200).
+    const r = await readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/fee-plan-assignments', {
+        params: {
+          path: { propertyId },
+          query: {
+            limit: 200,
+            ...(cursor ? { cursor } : {}),
+            ...(filter.targetType ? { targetType: filter.targetType } : {}),
+            ...(filter.feePlanId ? { feePlanId: filter.feePlanId } : {}),
+          },
         },
-      },
-    });
-    if (data) {
-      setItems(data.items);
+      }),
+    );
+    if (r.ok) {
+      setItems(r.items);
       setError(null);
-    } else setError(err);
+    } else setError(r.error);
   }, [propertyId, filter]);
   useEffect(() => void load(), [load]);
 
   useEffect(() => {
-    void api
-      .GET('/api/v1/properties/{propertyId}/fee-plans', { params: { path: { propertyId }, query: { limit: 200 } } })
-      .then(({ data }) => data && setPlans(data.items.map((p) => ({ id: p.id, label: p.name }))));
-    void api
-      .GET('/api/v1/properties/{propertyId}/units', { params: { path: { propertyId }, query: { limit: 200 } } })
-      .then(
-        ({ data }) => data && setOptions((o) => ({ ...o, unit: data.items.map((u) => ({ id: u.id, label: u.code })) })),
-      );
+    // m7: every page is read; a failed page shows its error and never a short list.
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/fee-plans', {
+        params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) => (r.ok ? setPlans(r.items.map((p) => ({ id: p.id, label: p.name }))) : setError(r.error)));
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/units', {
+        params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) =>
+      r.ok ? setOptions((o) => ({ ...o, unit: r.items.map((u) => ({ id: u.id, label: u.code })) })) : setError(r.error),
+    );
     void api
       .GET('/api/v1/properties/{propertyId}/structure-nodes', { params: { path: { propertyId } } })
       .then(
@@ -83,12 +93,13 @@ function Assignments({ ctx }: { ctx: BillingCtx }) {
         ({ data }) =>
           data && setOptions((o) => ({ ...o, unit_type: data.items.map((u) => ({ id: u.id, label: u.name })) })),
       );
-    void api
-      .GET('/api/v1/properties/{propertyId}/members', { params: { path: { propertyId }, query: { limit: 200 } } })
-      .then(
-        ({ data }) =>
-          data && setOptions((o) => ({ ...o, member: data.items.map((m) => ({ id: m.id, label: m.name })) })),
-      );
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/members', {
+        params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) =>
+      r.ok ? setOptions((o) => ({ ...o, member: r.items.map((m) => ({ id: m.id, label: m.name })) })) : setError(r.error),
+    );
   }, [propertyId]);
 
   const labelOf = (a: Assignment) => {

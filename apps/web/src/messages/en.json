@@ -730,7 +730,6 @@
   "billing.bulk.selected": "{n} selected",
   "billing.bulk.selectAll": "Select all listed",
   "billing.bulk.clear": "Clear selection",
-  "billing.bulk.limitNotice": "Only the first 200 are listed. Units or members beyond them cannot be chosen here yet.",
   "billing.bulk.lines": "Lines",
   "billing.bulk.chargeHead": "Charge head",
   "billing.bulk.chargeHeadsEmpty": "There are no charge heads yet. Create one first.",

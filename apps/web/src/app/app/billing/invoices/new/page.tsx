@@ -10,6 +10,7 @@ import { canOperateRuns } from '../../../../../lib/billing/access';
 import { buildInvoiceLines, type InvoiceLineRow } from '../../../../../lib/billing/forms';
 import { createAttempt, type Attempt } from '../../../../../lib/idempotency';
 import { t } from '../../../../../lib/i18n';
+import { readAllPages } from '../../../../../lib/paging';
 
 const BLANK_LINE: InvoiceLineRow = { description: '', hsnSac: '', taxPercent: '0', amount: '' };
 
@@ -32,12 +33,22 @@ function NewInvoice({ ctx }: { ctx: BillingCtx }) {
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void api
-      .GET('/api/v1/properties/{propertyId}/units', { params: { path: { propertyId }, query: { limit: 200 } } })
-      .then(({ data }) => data && setUnits(data.items.map((u) => ({ id: u.id, label: u.code }))));
-    void api
-      .GET('/api/v1/properties/{propertyId}/members', { params: { path: { propertyId }, query: { limit: 200 } } })
-      .then(({ data }) => data && setMembers(data.items.map((m) => ({ id: m.id, label: m.name }))));
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/units', {
+        params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) => {
+      if (r.ok) setUnits(r.items.map((u) => ({ id: u.id, label: u.code })));
+      else setError(r.error);
+    });
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/members', {
+        params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) => {
+      if (r.ok) setMembers(r.items.map((m) => ({ id: m.id, label: m.name })));
+      else setError(r.error);
+    });
   }, [propertyId]);
 
   async function submit(e: FormEvent) {

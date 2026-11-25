@@ -16,7 +16,13 @@ import {
 import { Button, Card, Notice, Select } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { canOperateRuns, canReadInvoices } from '../../../../../lib/billing/access';
-import { pollStep, progressCounts, type RunSnapshot } from '../../../../../lib/billing/progress';
+import {
+  pollStep,
+  progressCounts,
+  runStalled,
+  STALL_AFTER_UNCHANGED_POLLS,
+  type RunSnapshot,
+} from '../../../../../lib/billing/progress';
 import {
   RUN_EXCEPTION_CODES,
   RUN_SKIP_CODES,
@@ -108,10 +114,10 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
         .then(({ data }) => {
           if (!data) return;
           const next = snapshotOf(data);
-          const step = pollStep(polling.current.prev, next, polling.current.unchanged);
+          const step = pollStep(polling.current.prev, next, polling.current.unchanged, STALL_AFTER_UNCHANGED_POLLS);
           polling.current = { prev: next, unchanged: step.unchanged };
           setRun(data);
-          setStalled(!step.poll && data.state === 'posting');
+          setStalled(runStalled(data.state, step.unchanged));
           if (data.state !== 'posting') void loadItems();
         });
     }, POLL_MS);
