@@ -5,6 +5,14 @@ import type { ParkingAllotmentFact, PropertyRegistryQueries, UnitFact } from './
 /** Implementation of the published queries: each call runs in its own property-scoped transaction. */
 export function createPropertyRegistryQueries(uow: RegistryUnitOfWork): PropertyRegistryQueries {
   return {
+    async getUnitTypes(tenantId, propertyId, typeIds) {
+      if (typeIds.length === 0) return [];
+      return uow.run({ tenantId, propertyId }, async (tx) => {
+        const wanted = new Set(typeIds);
+        return (await tx.unitTypes.list()).filter((t) => wanted.has(t.id)).map((t) => ({ id: t.id, name: t.name }));
+      });
+    },
+
     async getUnitFacts(tenantId, propertyId, unitIds) {
       return uow.run({ tenantId, propertyId }, async (tx) => {
         const units =
@@ -13,6 +21,7 @@ export function createPropertyRegistryQueries(uow: RegistryUnitOfWork): Property
             : await tx.units.getMany(unitIds);
         const types = new Map((await tx.unitTypes.list()).map((t) => [t.id, t.name]));
         const nodes = new Map((await tx.structure.allNodes()).map((n) => [n.id, n]));
+        const parkingSpaces = new Set(await tx.parking.spaceUnitIds());
         const facts: UnitFact[] = units.map((u) => {
           const node = u.structureNodeId ? nodes.get(u.structureNodeId) : undefined;
           return {
@@ -26,6 +35,7 @@ export function createPropertyRegistryQueries(uow: RegistryUnitOfWork): Property
             structureNodeId: u.structureNodeId,
             ancestry: node ? pathIds(node.path) : [],
             parentUnitId: u.parentUnitId,
+            isParkingSpace: parkingSpaces.has(u.id),
           };
         });
         return facts;

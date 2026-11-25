@@ -1,0 +1,158 @@
+import { z } from '../zod';
+import { UuidSchema } from '../common';
+
+/**
+ * Payload schemas of the receivables context's outbox events (ADR-0006, CLAUDE.md sections 9 and 10). Identifiers, dates
+ * and states only: no names, bank details, tax registrations or document numbers (ADR-0008, ADR-0014). Changes are
+ * additive; a breaking change is a new `v<n>`.
+ */
+
+const LocalDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a calendar date YYYY-MM-DD')
+  .refine((v) => {
+    const [y, m, d] = v.split('-').map(Number) as [number, number, number];
+    const t = new Date(Date.UTC(y, m - 1, d));
+    return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+  }, 'must be a real calendar date');
+
+/** collecting-entity.changed.v1: created, scheduled (a change for the next local day), updated or cancelled (OQ-67). */
+export const CollectingEntityChangedPayloadSchema = z.object({
+  collectingEntityId: UuidSchema,
+  change: z.enum(['created', 'scheduled', 'updated', 'cancelled']),
+  effectiveFrom: LocalDate,
+  effectiveTo: LocalDate.nullable(),
+});
+export type CollectingEntityChangedPayload = z.infer<typeof CollectingEntityChangedPayloadSchema>;
+
+export const COLLECTING_ENTITY_CHANGED_V1 = 'receivables.collecting-entity.changed.v1';
+
+/** Money in an event is a digit string of paise, the bookings convention; a round-off line may be negative (BR-MNY-02). */
+const Paise = z.string().regex(/^\d+$/, 'must be a non-negative integer in paise');
+const SignedPaise = z.string().regex(/^-?\d+$/, 'must be an integer in paise');
+
+/** invoice.posted.v1 (BIL-07, BIL-08): ids, dates, paise and the state. No number, name or tax identifier (ADR-0008). */
+export const InvoicePostedPayloadSchema = z.object({
+  invoiceId: UuidSchema,
+  accountId: UuidSchema,
+  collectingEntityId: UuidSchema,
+  issueDate: LocalDate,
+  dueDate: LocalDate,
+  subtotalMinor: Paise,
+  taxMinor: Paise,
+  roundOffMinor: SignedPaise,
+  totalMinor: Paise,
+  state: z.literal('posted'),
+  // M3 (additive on v1): the source of the invoice, and the credit the posting applied and the amount still due.
+  source: z.enum(['ad_hoc', 'recurring', 'opening']).optional(),
+  creditAppliedMinor: Paise.optional(),
+  amountDueMinor: Paise.optional(),
+});
+export type InvoicePostedPayload = z.infer<typeof InvoicePostedPayloadSchema>;
+
+/** invoice.cancelled.v1 (BIL-10): the total that was reversed and the state. The reason is free text and never travels. */
+export const InvoiceCancelledPayloadSchema = z.object({
+  invoiceId: UuidSchema,
+  accountId: UuidSchema,
+  totalMinor: Paise,
+  state: z.literal('cancelled'),
+});
+export type InvoiceCancelledPayload = z.infer<typeof InvoiceCancelledPayloadSchema>;
+
+/**
+ * invoice.settlement-changed.v1 (M3, OQ-62, ADR-0011 addendum B): an invoice's settlement moved without being cancelled or
+ * posted. I4 emits it for a credit reversal; I5 reuses it for payments. Ids, paise and the new state only.
+ */
+export const InvoiceSettlementChangedPayloadSchema = z.object({
+  invoiceId: UuidSchema,
+  accountId: UuidSchema,
+  state: z.enum(['posted', 'partially_paid', 'paid']),
+  cause: z.literal('credit_reversal'),
+  amountPaidMinor: Paise,
+  amountDueMinor: Paise,
+});
+export type InvoiceSettlementChangedPayload = z.infer<typeof InvoiceSettlementChangedPayloadSchema>;
+
+export const INVOICE_SETTLEMENT_CHANGED_V1 = 'receivables.invoice.settlement-changed.v1';
+
+/** I4 slice 5 (BIL-05): the run is accepted for posting (internal to the worker; ids, dates only). */
+export const RunPostRequestedPayloadSchema = z.object({
+  runId: UuidSchema,
+  requestedBy: UuidSchema,
+  issueDate: LocalDate,
+  dueDate: LocalDate,
+});
+
+/** I4 slice 5 (BIL-05, D3): the run is posted. Counts and paise as digit strings; the dates are the issue and due dates. */
+export const RunPostedPayloadSchema = z.object({
+  runId: UuidSchema,
+  kind: z.enum(['recurring', 'ad_hoc']),
+  periodStart: LocalDate.nullable(),
+  periodEnd: LocalDate.nullable(),
+  issueDate: LocalDate,
+  dueDate: LocalDate,
+  postedCount: z.string().regex(/^\d+$/),
+  skippedCount: z.string().regex(/^\d+$/),
+  exceptionCount: z.string().regex(/^\d+$/),
+  totalMinor: z.string().regex(/^\d+$/),
+});
+export type RunPostedPayload = z.infer<typeof RunPostedPayloadSchema>;
+
+/** I4 slice 5 (BIL-05, D3): the run failed; the stable code of the refusal (ids and codes only). */
+export const RunFailedPayloadSchema = z.object({
+  runId: UuidSchema,
+  kind: z.enum(['recurring', 'ad_hoc']),
+  failureCode: z.string().min(1).max(64),
+});
+export type RunFailedPayload = z.infer<typeof RunFailedPayloadSchema>;
+
+/** I4 slice 5 (D3): a run awaits approval (Slice 6 emits it; the schema is registered now). */
+export const RunAwaitingApprovalPayloadSchema = z.object({
+  runId: UuidSchema,
+  kind: z.enum(['recurring', 'ad_hoc']),
+  periodStart: LocalDate.nullable(),
+  periodEnd: LocalDate.nullable(),
+});
+export type RunAwaitingApprovalPayload = z.infer<typeof RunAwaitingApprovalPayloadSchema>;
+
+export const RUN_POST_REQUESTED_V1 = 'receivables.invoice-run.post-requested.v1';
+export const RUN_AWAITING_APPROVAL_V1 = 'receivables.invoice-run.awaiting-approval.v1';
+export const RUN_POSTED_V1 = 'receivables.invoice-run.posted.v1';
+export const RUN_FAILED_V1 = 'receivables.invoice-run.failed.v1';
+
+export const INVOICE_POSTED_V1 = 'receivables.invoice.posted.v1';
+export const INVOICE_CANCELLED_V1 = 'receivables.invoice.cancelled.v1';
+
+/** Every receivables event type with its payload schema; the worker parses each payload before a consumer acts on it. */
+export const RECEIVABLES_EVENT_SCHEMAS = {
+  [COLLECTING_ENTITY_CHANGED_V1]: CollectingEntityChangedPayloadSchema,
+  [INVOICE_POSTED_V1]: InvoicePostedPayloadSchema,
+  [INVOICE_CANCELLED_V1]: InvoiceCancelledPayloadSchema,
+  [INVOICE_SETTLEMENT_CHANGED_V1]: InvoiceSettlementChangedPayloadSchema,
+} as const;
+
+/** I4 slice 5 (BIL-05): the run events, registered apart from the committed receivables list (ADR-0006). */
+export const RUN_EVENT_SCHEMAS = {
+  [RUN_POST_REQUESTED_V1]: RunPostRequestedPayloadSchema,
+  [RUN_AWAITING_APPROVAL_V1]: RunAwaitingApprovalPayloadSchema,
+  [RUN_POSTED_V1]: RunPostedPayloadSchema,
+  [RUN_FAILED_V1]: RunFailedPayloadSchema,
+} as const;
+
+/** I4 slice 7 (BIL-13): a statement export was requested; the worker renders it (ADR-0006). Ids and dates only. */
+export const STATEMENT_REQUESTED_V1 = 'receivables.statement.requested.v1';
+
+export const StatementRequestedPayloadSchema = z
+  .object({
+    statementExportId: UuidSchema,
+    accountId: UuidSchema,
+    periodFrom: LocalDate,
+    periodTo: LocalDate,
+  })
+  .strict();
+export type StatementRequestedPayload = z.infer<typeof StatementRequestedPayloadSchema>;
+
+/** The statement events, registered apart from the committed receivables list (as the run events are). */
+export const STATEMENT_EVENT_SCHEMAS = {
+  [STATEMENT_REQUESTED_V1]: StatementRequestedPayloadSchema,
+} as const;

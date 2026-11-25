@@ -42,6 +42,8 @@ export default tseslint.config(
     ignores: [
       '**/dist/**',
       '**/.next/**',
+      '**/.next-e2e/**',
+      'apps/web/var/**',
       '**/coverage/**',
       '**/node_modules/**',
       '**/src/generated/**',
@@ -134,6 +136,24 @@ export default tseslint.config(
       'no-restricted-imports': [
         'error',
         { patterns: [{ group: ['@nestjs/*'], message: 'NestJS is confined to apps/api and apps/worker.' }] },
+      ],
+    },
+  },
+  // Presentation: domain only through the application package (OQ-61).
+  {
+    files: ['apps/api/src/**/*.ts', 'apps/worker/src/**/*.ts'],
+    ignores: ['apps/*/src/main.ts', 'apps/*/src/composition/**'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['@propsquare/domain-*'],
+              message: 'Presentation imports through @propsquare/application-<ctx>, never the domain (CLAUDE.md §4).',
+            },
+          ],
+        },
       ],
     },
   },

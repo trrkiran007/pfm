@@ -1,3 +1,4 @@
+import { checkedCursor } from '@propsquare/platform';
 import type { PoolClient } from '@propsquare/platform';
 import { decryptValue, PLATFORM_SCOPE } from './pii-crypto';
 import { readDataKey } from './subject-keys';
@@ -63,8 +64,8 @@ interface Row {
 
 const encodeCursor = (r: Row) => Buffer.from(`${r.occurred_at.toISOString()}|${r.id}`).toString('base64url');
 function decodeCursor(c: string): { at: string; id: string } | null {
-  const [at, id] = Buffer.from(c, 'base64url').toString('utf8').split('|');
-  return at && id && !Number.isNaN(Date.parse(at)) && /^[0-9a-f-]{36}$/.test(id) ? { at, id } : null;
+  const parts = checkedCursor(Buffer.from(c, 'base64url').toString('utf8').split('|'), ['instant', 'uuid']);
+  return parts ? { at: parts[0] as string, id: parts[1] as string } : null;
 }
 
 /**

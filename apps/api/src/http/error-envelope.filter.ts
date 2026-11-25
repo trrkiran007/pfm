@@ -12,9 +12,19 @@ const STATUS_TO_CODE: Record<number, string> = {
   409: PlatformErrorCodes.INVALID_STATE,
   422: PlatformErrorCodes.BUSINESS_RULE_VIOLATION,
   426: PlatformErrorCodes.CLIENT_UPDATE_REQUIRED,
+  413: PlatformErrorCodes.PAYLOAD_TOO_LARGE,
   429: PlatformErrorCodes.RATE_LIMITED,
   503: PlatformErrorCodes.NOT_READY,
 };
+
+/** A body-parser refusal (express `raw-body`/`body-parser` error): a client error the parser has already classified. */
+function isBodyParserError(error: unknown): error is { status: number; type: string } {
+  if (typeof error !== 'object' || error === null) return false;
+  const e = error as { status?: unknown; statusCode?: unknown; type?: unknown; expose?: unknown };
+  return (
+    typeof e.type === 'string' && e.expose === true && typeof e.status === 'number' && e.status >= 400 && e.status < 500
+  );
+}
 
 /**
  * Every error leaves the API as the section 11 envelope. Unknown errors become 500 INTERNAL with a
@@ -46,6 +56,17 @@ export class ErrorEnvelopeFilter implements ExceptionFilter {
         STATUS_TO_CODE[status] ?? (status >= 500 ? PlatformErrorCodes.INTERNAL : PlatformErrorCodes.VALIDATION_FAILED);
       // Nest's own messages for 4xx (e.g. "Cannot GET /x") are safe; 5xx stays generic.
       message = status < 500 ? exception.message : 'Internal error';
+    } else if (isBodyParserError(exception)) {
+      // T1: express body-parser refuses a request before any route runs. Too large is 413, malformed or
+      // otherwise refused input is 4xx. The parser's own text (it can quote the body) is never returned.
+      status = exception.status;
+      if (status === HttpStatus.PAYLOAD_TOO_LARGE) {
+        code = PlatformErrorCodes.PAYLOAD_TOO_LARGE;
+        message = 'Request body is too large';
+      } else {
+        code = STATUS_TO_CODE[status] ?? PlatformErrorCodes.VALIDATION_FAILED;
+        message = 'Request body could not be read';
+      }
     } else {
       this.onUnexpected(exception, requestId);
     }

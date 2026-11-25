@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 // Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
 import { AuditService } from '@propsquare/application-audit';
 import {
@@ -34,18 +35,20 @@ import {
   type RateLimiter,
 } from '@propsquare/platform';
 import type { NotificationPort } from '@propsquare/application-kernel';
-import type { Clock } from '@propsquare/shared-kernel';
+import type { Clock, LocalDate } from '@propsquare/shared-kernel';
 import { createPublicKey, randomBytes, randomInt } from 'node:crypto';
 import { createPropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
 import {
   createResidencyQueries,
   RegistrationService,
   ResidencyService,
+  type PropertyDirectory,
   type ResidencyDeps,
 } from '@propsquare/application-residency';
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import {
+  BlackoutImpactService,
   BookingLifecycleService,
   BookingService,
   CatalogueService,
@@ -54,12 +57,44 @@ import {
   type BookingsDeps,
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
+import {
+  areaHundredths,
+  AccountService,
+  CreditService,
+  LotService,
+  CatalogueService as ReceivablesCatalogueService,
+  OpeningService,
+  BillingSettingsService,
+  ParkingBillingService,
+  CollectingEntityService,
+  InvoiceService,
+  NumberSeriesService,
+  InvoiceRunService,
+  InvoiceDocumentLinks,
+  ConsumerDocumentService,
+  UnitInvoiceQuery,
+  StatementExportService,
+  StatementService,
+  DEFAULT_SIGNED_LINK_SECONDS,
+  type ReceivablesDeps,
+  type ReceivablesObjectStore,
+} from '@propsquare/application-receivables';
+import {
+  deriveFingerprintKey,
+  keyedRequestFingerprint,
+  PgReceivablesUnitOfWork,
+  ReceivablesBankVault,
+  FakeReceivablesObjectStore,
+  S3ReceivablesObjectStore,
+  parseReceivablesKek,
+} from '@propsquare/infrastructure-receivables';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
 const DEV_KEK = Buffer.alloc(32, 7).toString('base64');
 const DEV_MFA_KEY = Buffer.alloc(32, 9).toString('base64');
 const DEV_PEPPER = 'dev-only-pepper-not-a-secret';
+const DEV_RECEIVABLES_KEK = Buffer.alloc(32, 11).toString('base64');
 
 export interface BuildOptions {
   readonly env: Env;
@@ -69,6 +104,8 @@ export interface BuildOptions {
   readonly otpSender?: OtpSender;
   readonly invitationSender?: InvitationSender;
   readonly uploads?: UploadSigner & AmenityPhotoStorage;
+  /** I4 slice 7 (BIL-07, BIL-13): the object store of rendered documents; tests inject it, production binds S3 (API-07). */
+  readonly receivablesObjects?: ReceivablesObjectStore;
   readonly pool?: Pool;
   /** Shared fixed-window limiter (Redis in production). Residency's join-miss limit uses it (m4). */
   readonly rateLimiter?: RateLimiter;
@@ -217,22 +254,35 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       unitIdsByOccupantName: (t, p, q) => residencyQueries.unitIdsByOccupantName(t, p, q),
       occupantsOfUnit: async (t, p, u) => residencyQueries.occupantsOfUnit(t, p, u),
     },
+    // I4 slice 7 (PRP-07): the unit detail's invoices, read through receivables' published query, batched by unit ids.
+    invoices: {
+      invoicesOfUnits: async (t, p, u) => {
+        const page = await unitInvoiceQuery.pageOfUnits(t, p, u);
+        return { invoices: page.invoices, unitsWithMore: page.unitsWithMore };
+      },
+    },
   });
 
   const residencyUow = new PgResidencyUnitOfWork({ pool, ...auditDeps });
-  const residencyQueries = createResidencyQueries(residencyUow, clock);
+  // D2 (BR-MNY-06): residency's "today" is the property-local date; the zones come from tenancy's published query.
+  const residencyProperties: PropertyDirectory = {
+    find: async (t, p) => {
+      const brief = (await tenancyQueries.getProperties(t, [p]))[0];
+      return brief ? { hasUnits: brief.hasUnits, timezone: brief.timezone } : null;
+    },
+    timezones: async (t, ids) =>
+      ids.length === 0
+        ? new Map()
+        : new Map((await tenancyQueries.getProperties(t, ids)).map((b) => [b.id, b.timezone] as const)),
+  };
+  const residencyQueries = createResidencyQueries(residencyUow, clock, residencyProperties);
   const residencyDeps: ResidencyDeps = {
     uow: residencyUow,
     denials,
     ids,
     clock,
     limits: { memberLimit: async (t) => (await tenancyQueries.getPlanLimits(t))?.members ?? null },
-    properties: {
-      find: async (t, p) => {
-        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
-        return brief ? { hasUnits: brief.hasUnits } : null;
-      },
-    },
+    properties: residencyProperties,
     modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
     units: {
       unitIdsByCodes: (t, p, codes) => registryQueries.unitIdsByCodes(t, p, codes),
@@ -275,6 +325,146 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const slots = new SlotService(bookingsDeps);
   const bookings = new BookingService(bookingsDeps);
   const lifecycle = new BookingLifecycleService(bookingsDeps);
+  const blackoutImpact = new BlackoutImpactService(bookingsDeps);
+
+  // I4 slice 1 (RWA-01): bank details are sealed with the receivables key; a development fallback only outside production.
+  const receivablesKek = parseReceivablesKek(secret(env, 'RECEIVABLES_KEK', env.RECEIVABLES_KEK, DEV_RECEIVABLES_KEK));
+  const receivablesDeps: ReceivablesDeps = {
+    // The audit side-car is under AUDIT_KEK, as in every context: the receivables key only seals bank details (PI-16).
+    uow: new PgReceivablesUnitOfWork({ pool, ...auditDeps }),
+    denials,
+    ids,
+    clock,
+    properties: {
+      find: async (t, p) => {
+        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
+        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived', name: brief.name } : null;
+      },
+    },
+    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    numberLookups: opts.rateLimiter ?? new InMemoryRateLimiter(),
+    // I4 slice 5 (OQ-66): the SHA-256 of a run's planning content, bound here (the application has no crypto API).
+    digest: (text) => createHash('sha256').update(text).digest('hex'),
+    bank: new ReceivablesBankVault(receivablesKek),
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    // I4 slice 2 (OQ-64): the unit facts, primary occupants and member names a posting reads before its transaction.
+    parties: {
+      // I4 slice 5 (BIL-05): every unit of the property with its facts, for a recurring run (one published query).
+      allUnits: async (t, p) =>
+        (await registryQueries.getUnitFacts(t, p, null)).map((u) => ({
+          id: u.id,
+          code: u.code,
+          status: u.status,
+          isParkingSpace: u.isParkingSpace,
+          unitTypeId: u.unitTypeId,
+          areaX100: areaHundredths(u.area),
+          areaUom: u.areaUom,
+          ancestry: u.ancestry,
+        })),
+      units: async (t, p, unitIds) =>
+        (await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => ({
+          id: u.id,
+          code: u.code,
+          status: u.status,
+          isParkingSpace: u.isParkingSpace,
+          unitTypeId: u.unitTypeId,
+          areaX100: areaHundredths(u.area),
+          areaUom: u.areaUom,
+          ancestry: u.ancestry,
+        })),
+      // I4 slice 4 (BIL-03): the structure nodes and unit types of the property that an assignment may name.
+      // m2: the unit-existence query of property-registry (no facts are read to answer a target check).
+      existingUnitIds: (t, p, unitIds) => registryQueries.unitsExist(t, p, [...unitIds]),
+      structureNodeIds: async (t, p, nodeIds) =>
+        Object.keys(await registryQueries.getStructureAncestry(t, p, [...nodeIds])),
+      unitTypeIds: async (t, p, typeIds) => (await registryQueries.getUnitTypes(t, p, [...typeIds])).map((u) => u.id),
+      // I4 slice 4 (BIL-01): the template's default charge heads, copied at the first billing setup.
+      templateChargeHeads: async (t, p) =>
+        ((await tenancyQueries.getBillingProfile(t, p))?.defaultChargeHeads ?? []).map((h) => ({
+          name: h.name,
+          taxRateBp: h.taxRateBp,
+          taxCode: h.taxCode,
+        })),
+      primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      // I4 slice 9 (BIL-14): the occupancies that start inside a window, for the move-ins of a pro-rated run (one published query).
+      occupanciesOverlapping: async (t, p, from, to) =>
+        (await residencyQueries.getOccupanciesOverlapping(t, p, from, to)).map((o) => ({
+          unitId: o.unitId,
+          memberId: o.memberId,
+          isPrimary: o.isPrimary,
+          startDate: o.startDate as LocalDate,
+          endDate: o.endDate as LocalDate | null,
+        })),
+      // I4 slice 5 (A6): the parking spaces allotted to the flats, as of the instant (property-registry, one query).
+      parkingAllotments: async (t, p, unitIds, asOf) =>
+        (await registryQueries.getParkingAllotments(t, p, asOf, [...unitIds])).map((a) => ({
+          flatUnitId: a.unitId,
+          spaceUnitId: a.spaceUnitId,
+          // R5: the space's display label (its code) names its parking line.
+          spaceCode: a.spaceCode,
+        })),
+      // I4 slice 5 (R2, OQ-64): the billable members of the property for a recurring run (one published query).
+      billableMembers: async (t, p) =>
+        (await residencyQueries.getBillableMembers(t, p)).map((m) => ({ id: m.id, name: m.name, status: m.status })),
+      members: async (t, p, memberIds) =>
+        (await residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({
+          id: m.id,
+          name: m.name,
+          status: m.status,
+        })),
+    },
+  };
+  // OQ-85: the request hash of a receivables write is keyed under a subkey of the receivables key, never a bare SHA-256.
+  const receivablesFingerprintKey = deriveFingerprintKey(receivablesKek);
+  // I4 slice 7 (API-07): the documents live in the object store of the S3 settings; a local composition without an endpoint keeps them in memory.
+  const receivablesObjects: ReceivablesObjectStore =
+    opts.receivablesObjects ??
+    (env.S3_ENDPOINT || !isLocal(env)
+      ? new S3ReceivablesObjectStore({
+          endpoint: env.S3_ENDPOINT,
+          region: env.S3_REGION,
+          bucket: env.S3_BUCKET,
+          accessKeyId: env.S3_ACCESS_KEY_ID,
+          secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+          clock,
+        })
+      : new FakeReceivablesObjectStore(clock));
+  const statementExports = new StatementExportService(receivablesDeps, {
+    objects: receivablesObjects,
+    linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
+  });
+  const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
+  const receivables = {
+    entities: new CollectingEntityService(receivablesDeps),
+    settings: new BillingSettingsService(receivablesDeps),
+    parking: new ParkingBillingService(receivablesDeps),
+    series: new NumberSeriesService(receivablesDeps),
+    invoices: new InvoiceService(receivablesDeps),
+    accounts: new AccountService(receivablesDeps),
+    credits: new CreditService(receivablesDeps),
+    openings: new OpeningService(receivablesDeps),
+    catalogue: new ReceivablesCatalogueService(receivablesDeps),
+    lots: new LotService(receivablesDeps),
+    runs: new InvoiceRunService(receivablesDeps),
+    /** I4 slice 7 (BIL-07, BIL-13, API-07): the signed links of the rendered PDFs, the statements and their exports. */
+    documents: new InvoiceDocumentLinks(receivablesDeps, receivablesObjects),
+    statements: new StatementService(receivablesDeps),
+    statementExports,
+    /** BR-ACC-02 / OQ-78: the consumer's reads over /me; residency's facts are read in one batched query per request. */
+    consumer: new ConsumerDocumentService(
+      receivablesDeps,
+      {
+        consumerFacts: async (i) => {
+          const f = await residencyQueries.consumerFactsForUser(i);
+          return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
+        },
+      },
+      receivablesObjects,
+      statementExports,
+    ),
+    requestHash: (input: { method: string; route: string; body: unknown }) =>
+      keyedRequestFingerprint(receivablesFingerprintKey, input),
+  };
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
@@ -293,9 +483,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       residencyQueries,
       registration,
       catalogue,
+      blackoutImpact,
       slots,
       bookings,
       lifecycle,
+      receivables,
       notifications,
     },
     pool,

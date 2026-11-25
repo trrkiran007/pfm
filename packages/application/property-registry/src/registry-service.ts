@@ -75,7 +75,7 @@ import {
   type Result,
 } from '@propsquare/shared-kernel';
 import { PropertyRegistryEvents } from './events';
-import type { DrawRunRecord, OccupantRef, ParkingSpaceRecord, RegistryDeps, RegistryTx } from './ports';
+import type { DrawRunRecord, OccupantRef, ParkingSpaceRecord, RegistryDeps, RegistryTx, UnitInvoiceRef } from './ports';
 
 type R<T> = Promise<Result<T, DomainError>>;
 
@@ -596,19 +596,50 @@ export class PropertyRegistryService {
     propertyId: string,
     unitId: string,
     meta: RequestMeta,
-  ): R<{ unit: Unit; occupants: OccupantRef[]; occupantsVisible: boolean }> {
+  ): R<{
+    unit: Unit;
+    occupants: OccupantRef[];
+    occupantsVisible: boolean;
+    invoices: UnitInvoiceRef[];
+    invoicesVisible: boolean;
+    invoicesHasMore: boolean;
+  }> {
     const unit = await this.getUnit(actor, propertyId, unitId, meta);
     if (!unit.ok) return unit;
     const visible =
       this.occupantsPermitted(actor, unit.value.tenantId, propertyId) &&
       (await this.d.modules.isEnabled(unit.value.tenantId, propertyId, 'members'));
     const occupants = visible ? await this.d.occupants.occupantsOfUnit(unit.value.tenantId, propertyId, unitId) : [];
-    return ok({ unit: unit.value, occupants, occupantsVisible: visible });
+    // PRP-07: one published call for this unit, and only for an actor who holds invoice:read unrestricted in the property.
+    let invoicesVisible =
+      this.invoicesPermitted(actor, unit.value.tenantId, propertyId) &&
+      this.d.invoices !== undefined &&
+      (await this.d.modules.isEnabled(unit.value.tenantId, propertyId, 'billing'));
+    let invoices: UnitInvoiceRef[] = [];
+    let invoicesHasMore = false;
+    if (invoicesVisible && this.d.invoices) {
+      try {
+        const page = await this.d.invoices.invoicesOfUnits(unit.value.tenantId, propertyId, [unitId]);
+        invoices = [...page.invoices];
+        invoicesHasMore = page.unitsWithMore.includes(unitId);
+      } catch {
+        // m5 (PRP-07): a failed read of receivables degrades the unit detail (invoicesVisible false); it never fails it.
+        invoicesVisible = false;
+        invoices = [];
+      }
+    }
+    return ok({ unit: unit.value, occupants, occupantsVisible: visible, invoices, invoicesVisible, invoicesHasMore });
   }
 
   /** m3 / BR-ACC-01: member:read is held unrestricted by the actor in this tenant and property. */
   private occupantsPermitted(actor: Actor, tenantId: string, propertyId: string): boolean {
     const decision = authorize(actor, 'member:read', { tenantId, propertyId });
+    return decision.ok && decision.value.unrestricted;
+  }
+
+  /** PRP-07 / BR-ACC-01: invoice:read is held unrestricted by the actor in this tenant and property. */
+  private invoicesPermitted(actor: Actor, tenantId: string, propertyId: string): boolean {
+    const decision = authorize(actor, 'invoice:read', { tenantId, propertyId });
     return decision.ok && decision.value.unrestricted;
   }
 

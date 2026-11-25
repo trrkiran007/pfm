@@ -146,6 +146,15 @@ export interface BookingRepository {
   voidReminders(bookingId: string, at: Date): Promise<void>;
   /** Keyset-paginated list (starts, then id). */
   list(filter: BookingListFilter, page: PageRequest): Promise<Page<Booking>>;
+  /**
+   * OQ-53: bookings of the amenity that still block their slot at `now` (held and not lapsed, pending approval,
+   * confirmed, checked in) whose own period overlaps [from, to), half-open, buffers excluded (OQ-49). Keyset-paginated
+   * by start then id. Reads only.
+   */
+  affectedByBlackout(
+    input: { amenityId: string; from: Date; to: Date; now: Date },
+    page: PageRequest,
+  ): Promise<Page<Booking>>;
   /** BKG-04 step 2: expires held bookings of the amenity whose hold has lapsed at `now`. Returns them as expired, so
    * the caller records their audit and event (m5). */
   expireStaleHolds(amenityId: string, now: Date): Promise<Booking[]>;

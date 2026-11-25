@@ -27,9 +27,14 @@ export interface MemberLimitReader {
   memberLimit(tenantId: string): Promise<number | null>;
 }
 
-/** Property facts from tenancy: existence and whether the template has units (MEM-04). */
+/**
+ * Property facts from tenancy: existence, whether the template has units (MEM-04) and the timezone that defines the
+ * property's "today" (BR-MNY-06, I4 slice 7 fix 4 D2). Read before any transaction is opened.
+ */
 export interface PropertyDirectory {
-  find(tenantId: string, propertyId: string): Promise<{ readonly hasUnits: boolean } | null>;
+  find(tenantId: string, propertyId: string): Promise<{ readonly hasUnits: boolean; readonly timezone: string } | null>;
+  /** The IANA zone of each property, batched in one read; unknown ids are omitted. */
+  timezones(tenantId: string, propertyIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }
 
 /** ORG-04 module state from tenancy; checked after authorisation so attempts stay audited 404s. */
@@ -124,6 +129,8 @@ export interface MemberFilter {
 export interface MemberRepository {
   get(id: string): Promise<Member | null>;
   getMany(ids: readonly string[]): Promise<Member[]>;
+  /** I4 slice 5 (R2, OQ-64): every member of the property that is billable, i.e. not archived (one query). */
+  billable(): Promise<Member[]>;
   /** Members of the tenant linked to a user (consumer own profile, BR-ACC-02). */
   /** The user's members in the tenant, oldest first by created_at, id (callers rely on this order, m12). */
   byUserInTenant(userId: string): Promise<Member[]>;
@@ -158,6 +165,8 @@ export interface OccupancyRepository {
   forUnit(unitId: string): Promise<Occupancy[]>;
   /** Occupancies of several units (listing and primary lookups). */
   forUnits(unitIds: readonly string[]): Promise<Occupancy[]>;
+  /** I4 slice 9 (BIL-14): the occupancies overlapping two property-local dates (both inclusive), one query. */
+  overlapping(from: string, to: string): Promise<Occupancy[]>;
   /** Active occupancies on a date for a member set, with the member's name. */
   activeForMembers(memberIds: readonly string[], asOf: string): Promise<OccupancyWithMember[]>;
   /** Unit ids where an active occupant's name matches the query (PRP-06). */

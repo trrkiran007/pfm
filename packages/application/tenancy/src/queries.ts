@@ -41,6 +41,17 @@ export function createTenancyQueries(uow: TenancyUnitOfWork): TenancyQueries {
         async (tx) => (await tx.properties.get(propertyId))?.modules[module] === true,
       );
     },
+    async getBillingProfile(tenantId, propertyId) {
+      return uow.run({ tenantId, propertyId }, async (tx) => {
+        const property = await tx.properties.get(propertyId);
+        if (!property) return null;
+        const template = (await tx.catalog.templates()).find((t) => t.code === property.type);
+        return {
+          timezone: property.timezone,
+          defaultChargeHeads: template?.settings.defaultChargeHeads ?? [],
+        };
+      });
+    },
     async getFlags(tenantId) {
       return uow.run({ tenantId }, async (tx) =>
         resolveFlags(await tx.flags.platformDefaults(), await tx.flags.tenantOverrides(tenantId)),

@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
+import { parkingFixture } from './support/registry';
 import { auditRows, buildWorld, createProperty, provisionTenant, type World } from './support/world';
 
 /** I2 property registry (PRP-01..14, PRK-01..08, PRK-10) through the API, with E2E-01 and E2E-10 shapes. */
@@ -827,5 +828,29 @@ describe('PRK-10 feature flag prk.bulk_generation and the published registry que
     expect(await q.countUnits(tenantId)).toBeGreaterThanOrEqual(2);
     const unknown = h.ids.next();
     expect(await q.unitsExist(tenantId, pid, [flat.id, unknown])).toEqual([flat.id]);
+  });
+});
+
+describe('R3 / BR-PRK-08: the published unit facts say which units are parking spaces (additive isParkingSpace)', () => {
+  it('R3: a parking space is isParkingSpace true, a flat false; another tenant sees none of the property units', async () => {
+    const pid = await createProperty(h, tok(), `R3 Facts ${h.ids.next().slice(-6)}`);
+    const fx = await parkingFixture(h, tok(), pid, [{ name: 'R3', floors: 'B1..1', positions: 1, spaces: 2 }]);
+    const spaceId = Object.values(fx.spaces)[0]!;
+    const flatId = Object.values(fx.flats)[0]!;
+    const q = h.built.services.registryQueries;
+    const facts = await q.getUnitFacts(w.alpha.tenantId, pid, [spaceId, flatId]);
+    const space = facts.find((f) => f.id === spaceId);
+    const flat = facts.find((f) => f.id === flatId);
+    expect(space?.isParkingSpace, 'a parking space is never invoiced on its own (BR-PRK-08)').toBe(true);
+    expect(flat?.isParkingSpace).toBe(false);
+    const every = await q.getUnitFacts(w.alpha.tenantId, pid, null);
+    expect(
+      every
+        .filter((f) => f.isParkingSpace)
+        .map((f) => f.id)
+        .sort(),
+    ).toEqual(Object.values(fx.spaces).sort());
+    // Isolation: another tenant reads none of this property's units, parking or not.
+    expect(await q.getUnitFacts(w.beta.tenantId, pid, [spaceId, flatId])).toEqual([]);
   });
 });

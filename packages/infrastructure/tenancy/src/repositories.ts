@@ -1,3 +1,4 @@
+import { checkedCursor, type CursorKind } from '@propsquare/platform';
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
   CatalogRepository,
@@ -28,10 +29,9 @@ import * as s from './schema';
 type Db = NodePgDatabase;
 
 const encodeCursor = (parts: string[]) => Buffer.from(parts.join('\u0000')).toString('base64url');
-const decodeCursor = (c: string | undefined, n: number): string[] | null => {
+const decodeCursor = (c: string | undefined, kinds: readonly CursorKind[]): string[] | null => {
   if (!c) return null;
-  const parts = Buffer.from(c, 'base64url').toString('utf8').split('\u0000');
-  return parts.length === n ? parts : null;
+  return checkedCursor(Buffer.from(c, 'base64url').toString('utf8').split('\u0000'), kinds);
 };
 const clampLimit = (n: number) => Math.min(Math.max(Math.trunc(n) || 50, 1), 200);
 
@@ -88,7 +88,7 @@ export class DrizzleTenantRepository implements TenantRepository {
 
   async list(page: PageRequest): Promise<Page<TenantSummary>> {
     const limit = clampLimit(page.limit);
-    const c = decodeCursor(page.cursor, 2);
+    const c = decodeCursor(page.cursor, ['text', 'uuid']);
     const where = c
       ? or(
           gt(s.tenant.legalName, c[0] as string),
@@ -179,7 +179,7 @@ export class DrizzlePropertyRepository implements PropertyRepository {
   async list(filter: PropertyFilter, page: PageRequest): Promise<Page<Property>> {
     if (filter.ids !== null && filter.ids.length === 0) return { items: [], nextCursor: null };
     const limit = clampLimit(page.limit);
-    const c = decodeCursor(page.cursor, 2);
+    const c = decodeCursor(page.cursor, ['text', 'uuid']);
     const conds: SQL[] = [isNull(s.property.deletedAt)];
     if (filter.ids !== null) conds.push(inArray(s.property.id, [...filter.ids]));
     if (filter.status) conds.push(eq(s.property.status, filter.status));

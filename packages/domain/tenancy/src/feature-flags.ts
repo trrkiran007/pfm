@@ -10,6 +10,8 @@ export const FeatureFlagKeys = [
   'mem.family_invites',
   'amn.structure_link',
   'bkg.attendance',
+  'bil.pro_rata',
+  'prk.billing',
 ] as const;
 export type FeatureFlagKey = (typeof FeatureFlagKeys)[number];
 
@@ -25,6 +27,8 @@ export const DEFAULT_FLAGS: Readonly<Record<FeatureFlagKey, boolean>> = {
   'mem.family_invites': true,
   'amn.structure_link': true,
   'bkg.attendance': true,
+  'bil.pro_rata': true,
+  'prk.billing': true,
 };
 
 export type FlagState = Readonly<Record<FeatureFlagKey, boolean>>;

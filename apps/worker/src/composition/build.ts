@@ -15,6 +15,17 @@ import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructu
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
+import {
+  DEFAULT_SIGNED_LINK_SECONDS,
+  InvoiceDocumentService,
+  InvoiceRunPoster,
+  ReceivablesNotifier,
+  StatementExportService,
+  type InvoicePdfRenderer,
+  type ReceivablesObjectStore,
+  type StatementPdfRenderer,
+} from '@propsquare/application-receivables';
+import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
@@ -24,6 +35,12 @@ import { EventDispatcher } from '../dispatcher';
 import { JoinApprovalGrantHandler } from '../identity/join-approval-grant.handler';
 import { MemberInvitationRequestHandler } from '../identity/member-invitation-request.handler';
 import { InvitationCreatedCorrelationHandler } from '../residency/invitation-created.handler';
+import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
+import { InvoicePostedNotificationHandler } from '../receivables/notification-handler';
+import { InvoicePdfHandler } from '../receivables/invoice-pdf.handler';
+import { InvoiceCancelledPdfHandler } from '../receivables/invoice-cancelled-pdf.handler';
+import { StatementRenderHandler } from '../receivables/statement-export.handler';
+import { receivablesWorkerDeps } from './receivables-deps';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
 export interface WorkerDeps {
@@ -47,12 +64,32 @@ export interface WorkerDeps {
    * that notifies sends through it, never through a channel SDK.
    */
   readonly notifications: NotificationPort;
+  /**
+   * BIL-07: the invoice PDF consumer's deps (the renderer and the object store). Production always passes them (main.ts);
+   * a composition without them does not register the consumer.
+   */
+  readonly invoicePdf?: {
+    readonly renderer: InvoicePdfRenderer & StatementPdfRenderer;
+    readonly objects: ReceivablesObjectStore;
+    readonly log: (line: Record<string, unknown>) => void;
+    /** BIL-07: the shutdown hook of the renderer's headless browser (main awaits it on SIGTERM and SIGINT). */
+    readonly close?: () => Promise<void>;
+  };
 }
 
 /** Every event consumer of the worker, registered once. */
 export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   const residencyUow = new PgResidencyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
-  const residencyQueries = createResidencyQueries(residencyUow, deps.clock);
+  // D2 (BR-MNY-06): residency's "today" is the property-local date; the zones come from tenancy's published query.
+  const residencyZones = createTenancyQueries(
+    new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+  );
+  const residencyQueries = createResidencyQueries(residencyUow, deps.clock, {
+    timezones: async (t, ids) =>
+      ids.length === 0
+        ? new Map()
+        : new Map((await residencyZones.getProperties(t, ids)).map((b) => [b.id, b.timezone] as const)),
+  });
   const linker = new InvitationLinker({ uow: residencyUow });
   const correlator = new MemberInvitationCorrelator({ uow: residencyUow });
   const identityUow = new PgIdentityUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
@@ -74,8 +111,82 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     .register(new JoinApprovalGrantHandler(grant))
     .register(new MemberInvitationRequestHandler(invitations))
     .register(new InvitationCreatedCorrelationHandler(correlator));
+  // I4 slice 5 (BIL-05): the run poster posts a run's ready batches; its units are read through no published query.
+  const receivablesUow = new PgReceivablesUnitOfWork({
+    pool: deps.pool,
+    kek: deps.kek,
+    ids: deps.ids,
+    clock: deps.clock,
+  });
+  const receivablesTenancy = createTenancyQueries(
+    new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+  );
+  const runPoster = new InvoiceRunPoster({
+    uow: receivablesUow,
+    ids: deps.ids,
+    clock: deps.clock,
+    properties: {
+      find: async (t, p) => {
+        const brief = (await receivablesTenancy.getProperties(t, [p]))[0];
+        return brief ? { timezone: brief.timezone, archived: brief.status === 'archived', name: brief.name } : null;
+      },
+    },
+    parties: {
+      // A6: the poster bills the occupant stored at the preview with its item; it reads only the names of the members.
+      members: async (t, p, memberIds) =>
+        (await residencyQueries.getMembers(t, p, [...memberIds])).map((m) => ({
+          id: m.id,
+          name: m.name,
+          status: m.status,
+        })),
+    },
+  });
   // BKG-10: member notifications for the bookings events (ADR-0006 inbox; channels bind in I7).
   for (const handler of bookingNotificationHandlers(bookingNotifier)) dispatcher.register(handler);
+  dispatcher.register(new InvoiceRunPostHandler(runPoster));
+  // BIL-06 / OQ-12: the resident is told an invoice is issued (the bill-to member only, once per event).
+  if (deps.invoicePdf) {
+    dispatcher.register(
+      new InvoicePdfHandler({
+        service: new InvoiceDocumentService({
+          uow: receivablesUow,
+          objects: deps.invoicePdf.objects,
+          renderer: deps.invoicePdf.renderer,
+          clock: deps.clock,
+          ids: deps.ids,
+        }),
+        log: deps.invoicePdf.log,
+      }),
+    );
+    // O1 (OQ-93): a cancelled invoice is re-rendered with its CANCELLED watermark (the same key).
+    dispatcher.register(
+      new InvoiceCancelledPdfHandler({
+        service: new InvoiceDocumentService({
+          uow: receivablesUow,
+          objects: deps.invoicePdf.objects,
+          renderer: deps.invoicePdf.renderer,
+          clock: deps.clock,
+          ids: deps.ids,
+        }),
+        log: deps.invoicePdf.log,
+      }),
+    );
+    // BIL-13: the statement renderer reads its ledger through the receivables deps of this composition (the same ports).
+    const statements = new StatementExportService(
+      receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+      {
+        objects: deps.invoicePdf.objects,
+        renderer: deps.invoicePdf.renderer,
+        linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
+      },
+    );
+    dispatcher.register(new StatementRenderHandler({ service: statements, log: deps.invoicePdf.log }));
+  }
+  dispatcher.register(
+    new InvoicePostedNotificationHandler(
+      new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications }),
+    ),
+  );
   return dispatcher;
 }
 

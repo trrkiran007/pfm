@@ -1,5 +1,5 @@
 // Composition root for the worker process: outbox relay + domain-event consumers (ADR-0006).
-import { DOMAIN_EVENTS_QUEUE, EventEnvelopeSchema, type EventEnvelope } from '@propsquare/contracts';
+import { DOMAIN_EVENTS_QUEUE, type EventEnvelope } from '@propsquare/contracts';
 import {
   BullMqEventPublisher,
   createLogger,
@@ -18,10 +18,16 @@ import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import { Worker } from 'bullmq';
 import { buildDispatcher } from './composition/build';
+import { invoicePdfDeps } from './composition/invoice-pdf';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
 import { bookingsScheduledJobs } from './composition/bookings-jobs';
-import { notificationAttempts } from './bookings/notification-attempts';
+import { receivablesScheduledJobs } from './receivables/jobs';
+import { receivablesRunJobs } from './receivables/run-jobs';
+import { receivablesRunServices } from './composition/receivables-runs';
+import { receivablesWorkerDeps } from './composition/receivables-deps';
+import { deadLetterOnExhausted, eventProcessor } from './event-processor';
+import { stopDocumentWorkers } from './shutdown';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
 const DEV_KEK = Buffer.alloc(32, 7);
@@ -76,9 +82,27 @@ async function main(): Promise<void> {
       env.BOOKINGS_REMINDER_INTERVAL_MS,
       env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
       env.IDEMPOTENCY_PURGE_INTERVAL_MS,
+      env.RUN_SCHEDULE_INTERVAL_MS,
+      env.RUN_SWEEP_INTERVAL_MS,
+      env.RECONCILE_INTERVAL_MS,
     ) < env.SCHEDULER_TICK_MS
   )
-    throw new Error('BOOKINGS_*_INTERVAL_MS must not be shorter than SCHEDULER_TICK_MS');
+    throw new Error(
+      'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
+    );
+  // BIL-07: the document deps (Chromium and the object store of the S3 settings); the shutdown below closes the browser.
+  const documents = invoicePdfDeps(
+    {
+      endpoint: env.S3_ENDPOINT,
+      region: env.S3_REGION,
+      bucket: env.S3_BUCKET,
+      accessKeyId: env.S3_ACCESS_KEY_ID,
+      secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+      clock: new SystemClock(),
+    },
+    (line) => logger.info(line),
+    env.WEB_BASE_URL,
+  );
   const dispatcher = buildDispatcher({
     pool: appPool,
     kek,
@@ -88,11 +112,15 @@ async function main(): Promise<void> {
     invitationSender,
     // OQ-12: the notification port is bound to the fake adapter until the I7 channels exist.
     notifications: new FakeNotificationPort(),
+    // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
+    invoicePdf: documents,
   });
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
-  // m4 / BR-COM-04: the bookings notifier's events are retried 3 times, then dead-lettered.
-  const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, { attemptsFor: notificationAttempts });
+  // m4 / BR-COM-04 / slice 7 prep: the job of an event gets the largest retry budget of its consumers; each consumer keeps its own.
+  const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, {
+    attemptsFor: (type) => dispatcher.attemptsFor(type),
+  });
 
   const stopRelay = startOutboxRelay({
     systemPool,
@@ -106,19 +134,29 @@ async function main(): Promise<void> {
     },
   });
 
-  const worker = new Worker<EventEnvelope>(
-    DOMAIN_EVENTS_QUEUE,
-    async (job) => {
-      const event = EventEnvelopeSchema.parse(job.data) as EventEnvelope;
-      const outcome = await dispatcher.dispatch(event);
-      const ctx = { eventId: event.id, type: event.type, tenantId: event.tenantId, propertyId: event.propertyId };
-      if (outcome.unrouted) logger.debug(ctx, 'event has no consumers');
-      else logger.info({ ...ctx, consumers: outcome.handled }, 'event handled');
-    },
-    { connection, concurrency: 8 },
-  );
   const alerts = new LoggingAlertSink(logger);
   const ids = new UuidV7Generator();
+  const recordExhausted = deadLetterOnExhausted({ systemPool, queue: DOMAIN_EVENTS_QUEUE, ids, alerts });
+  // Each consumer keeps its own retry budget; an exhausted consumer is dead-lettered alone (BR-COM-04, ADR-0006).
+  const worker = new Worker<EventEnvelope>(
+    DOMAIN_EVENTS_QUEUE,
+    eventProcessor({
+      dispatcher,
+      onExhausted: async (exhausted) => {
+        logger.error(
+          {
+            eventId: exhausted.event.id,
+            type: exhausted.event.type,
+            consumer: exhausted.consumer,
+            attempts: exhausted.attempts,
+          },
+          'consumer exhausted its retries',
+        );
+        await recordExhausted(exhausted);
+      },
+    }),
+    { connection, concurrency: 8 },
+  );
   // ADR-0006 scheduled jobs: ticks on the system clock; the job ids make each slot run once across replicas.
   const scheduler = startWorkerScheduler({
     connection,
@@ -127,14 +165,32 @@ async function main(): Promise<void> {
     clock: new SystemClock(),
     ids,
     alerts,
-    definitions: bookingsScheduledJobs({
-      kek,
-      reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
-      holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
-      batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
-      idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
-      idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
-    }),
+    definitions: [
+      ...bookingsScheduledJobs({
+        kek,
+        reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
+        holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
+        batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+        idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
+        idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
+      }),
+      // BIL-06 / R-01: the run scheduler, the stale-posting sweep and the nightly reconciliation (tenant jobs, run per tenant).
+      ...receivablesRunJobs(
+        {
+          scheduleEveryMs: env.RUN_SCHEDULE_INTERVAL_MS,
+          sweepEveryMs: env.RUN_SWEEP_INTERVAL_MS,
+          staleAfterMs: env.RUN_STALE_AFTER_MS,
+          reconcileEveryMs: env.RECONCILE_INTERVAL_MS,
+        },
+        receivablesRunServices(receivablesWorkerDeps({ pool: appPool, kek, ids, clock: new SystemClock() }), alerts),
+      ),
+      // ADR-0007: the receivables idempotency keys are purged with the same retention and interval as the bookings keys.
+      ...receivablesScheduledJobs({
+        batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+        idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
+        idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
+      }),
+    ],
     tickMs: env.SCHEDULER_TICK_MS,
     onTickError: (error) =>
       alerts.alert('scheduler_tick_failed', { error: error instanceof Error ? error.message : String(error) }),
@@ -180,7 +236,8 @@ async function main(): Promise<void> {
     clearInterval(partitionTimer);
     await stopRelay();
     await scheduler.stop();
-    await Promise.allSettled([worker.close(), publisher.close()]);
+    // BIL-07: the headless browser is closed with the workers, so the process does not exit with Chromium running.
+    await stopDocumentWorkers({ worker, publisher, documents });
     await systemPool.end();
     await appPool.end();
     await stopTelemetry();

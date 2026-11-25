@@ -38,6 +38,21 @@ export const AppErrorCodes = {
   TERMS_CHANGED: 'TERMS_CHANGED',
   TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
   NOT_ELIGIBLE: 'NOT_ELIGIBLE',
+  // Receivables (I4, RWA-01, OQ-67, OQ-68, BR-MNY-05): documented in the receivables contract.
+  ENTITY_CHANGE_BLOCKED: 'ENTITY_CHANGE_BLOCKED',
+  ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',
+  NUMBER_SERIES_IN_USE: 'NUMBER_SERIES_IN_USE',
+  NUMBER_SERIES_EXHAUSTED: 'NUMBER_SERIES_EXHAUSTED',
+  NO_COLLECTING_ENTITY: 'NO_COLLECTING_ENTITY',
+  AMOUNT_OUT_OF_RANGE: 'AMOUNT_OUT_OF_RANGE',
+  UNIT_BLOCKED: 'UNIT_BLOCKED',
+  UNIT_NOT_BILLABLE: 'UNIT_NOT_BILLABLE',
+  OPENING_FILE_TOO_LARGE: 'OPENING_FILE_TOO_LARGE',
+  // I4 slice 5 (BIL-05): one live recurring run per period, and a preview whose inputs changed.
+  RUN_EXISTS: 'RUN_EXISTS',
+  PREVIEW_STALE: 'PREVIEW_STALE',
+  ALREADY_INVOICED: 'ALREADY_INVOICED',
+  RUN_NOT_DUE: 'RUN_NOT_DUE',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -46,6 +61,17 @@ export const appError = (
   message: string,
   details?: ReadonlyArray<Record<string, unknown>>,
 ): DomainError => domainError(code, message, details);
+
+/**
+ * A2 (M2, CLAUDE.md section 9): the detail of a storage contention abort (a lock wait past lock_timeout, a serialization
+ * failure or a deadlock). The transaction rolled back and nothing is decided: the caller may retry the whole job. It is a
+ * 409 CONFLICT on the API, as before; only the job runner reads this marker.
+ */
+export const CONTENTION_DETAIL = { reason: 'contention' } as const;
+
+/** True for an abort that is storage contention (retryable), never for a deterministic refusal. */
+export const isContention = (error: DomainError): boolean =>
+  (error.details ?? []).some((d) => d.reason === CONTENTION_DETAIL.reason);
 
 /** HTTP status for each code; anything unlisted is a 422 business-rule violation. */
 export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
@@ -80,5 +106,13 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   TERMS_CHANGED: 409,
   TERMS_NOT_ACCEPTED: 400,
   NOT_ELIGIBLE: 403,
+  // Receivables (I4): an entity change blocked or pending, a series locked after first use, are conflicts.
+  ENTITY_CHANGE_BLOCKED: 409,
+  ENTITY_CHANGE_PENDING: 409,
+  NUMBER_SERIES_IN_USE: 409,
+  // I4 slice 5 (BIL-05): a second live recurring run of a period and a stale preview are conflicts.
+  RUN_EXISTS: 409,
+  PREVIEW_STALE: 409,
+  // A5 (M7): a run posted before its invoice date is a business rule violation (422, the default).
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

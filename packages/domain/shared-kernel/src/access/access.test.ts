@@ -66,6 +66,9 @@ const BRD_MATRIX: Record<string, [string, string, string, string, string, string
   announcement: ['CRUD', 'CRUD', 'CR', 'CR', 'R', 'R'],
   report: ['R', 'R', 'R', 'R bookings_only', 'R', ''],
   audit: ['R', 'R', 'R finance_events_only', '', 'R', ''],
+  // OQ-73 (I4): collecting entity writes are tenant admin only (the use case checks the role); series and billing
+  // settings are tenant admin and accountant; property manager and auditor read.
+  billing_setup: ['CRUD', 'R', 'RU', '', 'R', ''],
 };
 const COLUMNS: TenantRole[] = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'];
 const ACTIONS: Action[] = ['create', 'read', 'update', 'delete', 'approve', 'request'];

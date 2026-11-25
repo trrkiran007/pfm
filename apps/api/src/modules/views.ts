@@ -1,5 +1,4 @@
-import type { Plan, Property, PropertyTemplate, Tenant } from '@propsquare/domain-tenancy';
-import type { UploadSigner } from '@propsquare/application-tenancy';
+import type { Plan, Property, PropertyTemplate, Tenant, UploadSigner } from '@propsquare/application-tenancy';
 
 /** Response mappers: domain → contract DTOs (never return domain objects directly, CLAUDE.md §4). */
 export const planView = (p: Plan) => ({

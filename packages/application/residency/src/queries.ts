@@ -1,6 +1,6 @@
 import { isActiveOn } from '@propsquare/domain-residency';
 import type { Clock } from '@propsquare/shared-kernel';
-import type { ResidencyUnitOfWork } from './ports';
+import type { PropertyDirectory, ResidencyUnitOfWork } from './ports';
 import type {
   BookingEligibilityFact,
   MemberFact,
@@ -8,21 +8,44 @@ import type {
   ResidencyQueries,
   UnitOccupantFact,
 } from './public';
-import { residencyToday } from './dates';
+import { memberIdsByLocalDay, residencyToday } from './dates';
 import { hasContact } from './effects';
 
-/** Implementation of the published queries: each call runs in its own transaction (ADR-0005). */
-export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): ResidencyQueries {
+/**
+ * Implementation of the published queries: each call runs in its own transaction (ADR-0005). "Today" is the property's
+ * local date (BR-MNY-06, D2): the zone is read through `properties` before the transaction opens.
+ */
+export function createResidencyQueries(
+  uow: ResidencyUnitOfWork,
+  clock: Clock,
+  properties: Pick<PropertyDirectory, 'timezones'>,
+): ResidencyQueries {
+  const zoneOf = async (tenantId: string, propertyId: string): Promise<string | null> =>
+    (await properties.timezones(tenantId, [propertyId])).get(propertyId) ?? null;
   return {
     async getPrimaryOccupants(tenantId, propertyId, unitIds, asOf) {
       if (unitIds.length === 0) return [];
-      const day = residencyToday(asOf);
+      const zone = await zoneOf(tenantId, propertyId);
+      if (!zone) return [];
+      const day = residencyToday(asOf, zone);
       return uow.run({ tenantId, propertyId }, async (tx) => {
         const occupancies = await tx.occupancies.forUnits(unitIds);
         return occupancies
           .filter((o) => o.isPrimary && isActiveOn(o, day))
           .map((o): PrimaryOccupantFact => ({ unitId: o.unitId, memberId: o.memberId }));
       });
+    },
+
+    async getOccupanciesOverlapping(tenantId, propertyId, from, to) {
+      return uow.run({ tenantId, propertyId }, async (tx) =>
+        (await tx.occupancies.overlapping(from, to)).map((o) => ({
+          unitId: o.unitId,
+          memberId: o.memberId,
+          isPrimary: o.isPrimary,
+          startDate: o.startDate,
+          endDate: o.endDate,
+        })),
+      );
     },
 
     async getMembers(tenantId, propertyId, memberIds) {
@@ -39,18 +62,30 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
       );
     },
 
+    async getBillableMembers(tenantId, propertyId) {
+      return uow.run({ tenantId, propertyId }, async (tx) =>
+        (await tx.members.billable()).map((m): MemberFact => ({
+          id: m.id,
+          name: m.name,
+          mobile: m.mobile,
+          email: m.email,
+          memberNo: m.memberNo,
+          status: m.status,
+        })),
+      );
+    },
+
     async activeUnitIdsForUser(tenantId, userId, asOf, propertyIds) {
-      const day = residencyToday(asOf);
       if (propertyIds.length === 0) return [];
+      const zones = await properties.timezones(tenantId, propertyIds);
       return uow.run({ tenantId, propertyId: null, userId, tenantWide: true }, async (tx) => {
         const members = (await tx.members.byUserInTenant(userId)).filter(
           (m) => m.status !== 'archived' && propertyIds.includes(m.propertyId),
         );
         if (members.length === 0) return [];
-        const rows = await tx.occupancies.activeForMembers(
-          members.map((m) => m.id),
-          day,
-        );
+        const rows = [];
+        for (const [day, ids] of memberIdsByLocalDay(members, zones, asOf))
+          rows.push(...(await tx.occupancies.activeForMembers(ids, day)));
         return [...new Set(rows.map((r) => r.occupancy.unitId))];
       });
     },
@@ -58,8 +93,10 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
     async unitIdsByOccupantName(tenantId, propertyId, query) {
       const q = query.trim();
       if (q === '') return [];
+      const zone = await zoneOf(tenantId, propertyId);
+      if (!zone) return [];
       return uow.run({ tenantId, propertyId }, (tx) =>
-        tx.occupancies.unitIdsByOccupantName(q, residencyToday(clock.now())),
+        tx.occupancies.unitIdsByOccupantName(q, residencyToday(clock.now(), zone)),
       );
     },
 
@@ -93,6 +130,26 @@ export function createResidencyQueries(uow: ResidencyUnitOfWork, clock: Clock): 
           if (active) occupancy = { type: active.type, isPrimary: active.isPrimary };
         }
         return { memberId, memberStatus: m.status, occupancy };
+      });
+    },
+
+    async consumerFactsForUser({ tenantId, propertyId, userId, asOf }) {
+      const zone = await zoneOf(tenantId, propertyId);
+      if (!zone) return { memberId: null, activeUnitIds: [] };
+      const day = residencyToday(asOf, zone);
+      return uow.run({ tenantId, propertyId: null, userId, tenantWide: true }, async (tx) => {
+        // I4 slice 7 fix (OQ-94): only an active member is a consumer of the documents. An invited or suspended member
+        // has no member account and no unit facts here, so every /me document read is a 404 as for a former occupant.
+        const live = (await tx.members.byUserInTenant(userId)).filter(
+          (m) => m.propertyId === propertyId && m.status === 'active',
+        );
+        const memberId = live[0]?.id ?? null;
+        if (live.length === 0) return { memberId, activeUnitIds: [] };
+        const rows = await tx.occupancies.activeForMembers(
+          live.map((m) => m.id),
+          day,
+        );
+        return { memberId, activeUnitIds: [...new Set(rows.map((r) => r.occupancy.unitId))] };
       });
     },
 

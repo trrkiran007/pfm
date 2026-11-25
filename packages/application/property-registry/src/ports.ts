@@ -29,7 +29,11 @@ export interface PropertyDirectory {
 
 /** ORG-04 module state from the tenancy context; checked after authorisation so attempts stay audited 404s. */
 export interface ModuleReader {
-  isEnabled(tenantId: string, propertyId: string, module: 'structure' | 'parking' | 'members'): Promise<boolean>;
+  isEnabled(
+    tenantId: string,
+    propertyId: string,
+    module: 'structure' | 'parking' | 'members' | 'billing',
+  ): Promise<boolean>;
 }
 
 export interface NodeFilter {
@@ -105,6 +109,8 @@ export interface ParkingRepository {
   /** Spaces of the property with their codes, for the draw and listings. */
   spaces(filter: { status?: string; servingTowerId?: string }, page: PageRequest): Promise<Page<ParkingSpaceRecord>>;
   allSpaces(): Promise<ParkingSpaceRecord[]>;
+  /** BR-PRK-08: the unit ids of the property's parking spaces, in one statement (the unit facts read it). */
+  spaceUnitIds(): Promise<string[]>;
   insertSpace(r: ParkingSpaceRecord): Promise<void>;
   updateSpace(space: ParkingSpace, expectedVersion: number): Promise<boolean>;
   setServingTowers(spaceUnitId: string, towerIds: readonly string[]): Promise<void>;
@@ -190,6 +196,30 @@ export interface OccupantRef {
   readonly endDate: string | null;
 }
 
+/** PRP-07: one invoice of a unit as the unit detail shows it. The number is display data only (ADR-0008). */
+export interface UnitInvoiceRef {
+  readonly id: string;
+  readonly unitId: string;
+  readonly number: string | null;
+  readonly status: string;
+  readonly issueDate: string;
+  readonly dueDate: string;
+  readonly totalMinor: number;
+  readonly amountPaidMinor: number;
+  readonly isOverdue: boolean;
+}
+
+/** PRP-07: the invoices of units through receivables' published query (ADR-0005), batched by unit ids. */
+export interface InvoiceDirectory {
+  invoicesOfUnits(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitInvoicesRef>;
+}
+
+/** m5 (PRP-07): the most recent invoices of the units, and the units whose list is longer than the stored limit. */
+export interface UnitInvoicesRef {
+  readonly invoices: UnitInvoiceRef[];
+  readonly unitsWithMore: readonly string[];
+}
+
 /** Occupant lookups through the residency published queries (ADR-0005). */
 export interface OccupantDirectory {
   unitIdsByOccupantName(tenantId: string, propertyId: string, query: string): Promise<string[]>;
@@ -212,6 +242,8 @@ export interface RegistryDeps {
   readonly modules: ModuleReader;
   readonly seeds: SeedSource;
   readonly occupants: OccupantDirectory;
+  /** PRP-07: the unit detail's invoices (optional: a composition without billing shows none). */
+  readonly invoices?: InvoiceDirectory;
 }
 
 export type R<T> = Promise<Result<T, DomainError>>;

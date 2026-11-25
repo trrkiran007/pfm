@@ -21,10 +21,11 @@ async function inTransaction<T>(
   pool: Pool,
   setup: (client: PoolClient) => Promise<void>,
   fn: (tx: Tx) => Promise<T>,
+  begin: 'BEGIN' | 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' = 'BEGIN',
 ): Promise<T> {
   const client = await pool.connect();
   try {
-    await client.query('BEGIN');
+    await client.query(begin);
     await setup(client);
     const result = await fn({ client, db: drizzle(client) });
     await client.query('COMMIT');
@@ -58,6 +59,11 @@ export interface RequestDbContext {
   readonly propertyId?: string | null;
   readonly userId?: string | null;
   readonly scope?: 'tenant' | 'platform';
+  /**
+   * I4 slice 5 (m13): a read-only snapshot at REPEATABLE READ, so the planning reads of one moment see one state. Set by the
+   * caller; the RLS context is set the same way as for every other transaction.
+   */
+  readonly snapshot?: 'repeatable_read_read_only';
 }
 
 export function withRequestTransaction<T>(pool: Pool, ctx: RequestDbContext, fn: (tx: Tx) => Promise<T>): Promise<T> {
@@ -80,6 +86,7 @@ export function withRequestTransaction<T>(pool: Pool, ctx: RequestDbContext, fn:
       );
     },
     fn,
+    ctx.snapshot === 'repeatable_read_read_only' ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN',
   );
 }
 

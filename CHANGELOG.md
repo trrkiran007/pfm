@@ -2,6 +2,143 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## v0.1.0-i4 — I4 Billing & Maintenance Fee Runs (2026-11-25)
+
+### Added (I4 slice 1: receivables foundation)
+- Receivables context (`receivables` schema, ADR-0002, ADR-0015): packages `domain|application|infrastructure/receivables`, path aliases, module guard `billing`. Migrations 0028 (flags `bil.pro_rata` and `prk.billing`, P1 defaults on), 0029 (collecting entity, property billing settings and posting gate, outbox, inbox, idempotency) and 0030 (billable accounts, append-only ledger, number series, advance credit lots and credit applications), each with RLS, property scope, composite same-property keys and no delete on financial rows.
+- Collecting entity (RWA-01): the first entity may be back-dated; a change takes effect the next property-local day, is refused while a balance, an advance or an unfinished run exists (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING), and can be cancelled before its date. Bank details are envelope-encrypted with the receivables key (`RECEIVABLES_KEK`) and returned masked; they never reach events, and reach audit only as protected, masked fields (ADR-0014). Tenant administrator only for entity writes (OQ-67, OQ-04, OQ-73, OQ-71).
+- Billing settings with the BRD defaults as stored data, and number series keyed by property, entity, kind and financial year, with prefix and next number locked after first use (BIL-04, ADM-04, OQ-01, OQ-63, OQ-68, OQ-69). Gapless allocation primitive: row lock, no database sequence (BR-MNY-05).
+- Matrix resource `billing_setup` (OQ-73): entity writes tenant admin; series and settings tenant admin and accountant; read for property manager and auditor.
+- Routes: `GET|POST /properties/{propertyId}/collecting-entities`, `GET|PATCH .../collecting-entities/{entityId}`, `POST .../cancel-change`, `GET|PATCH /billing-settings`, `GET /number-series`, `PATCH /number-series/{seriesId}`; events `receivables.collecting-entity.changed.v1` (ids and dates only). Idempotency-Key on the entity POST (ADR-0007).
+- Tests: domain rules, PostgreSQL constraints, grants and RLS, gapless allocation and lock proofs under concurrency, HTTP suites, and extended tenant-isolation and DB-role suites (NFR-08, ADR-0004, ADR-0008).
+
+### Fixed (I4 slice 1 review: RWA-01, ADM-04, OQ-66, OQ-82 to OQ-86, BR-MNY-05, NFR-08, API-08)
+- Series year (OQ-66, BR-MNY-05, M1): the initial series of a first entity are for the financial year of the later of its start date and today; the start date may move to another year. Start-month change re-keys unused series in the same transaction under the posting gate (M3; persisted since the second review fixes below).
+- Entity PATCH is refused with ENTITY_CHANGE_BLOCKED while any balance, advance or unfinished run exists, under the gate (OQ-04, OQ-67, M4).
+- Distinct invoice and opening prefixes per registration and year, in the use case and in the unique index, which no longer keys on the series kind (OQ-69, M5). Migration 0030 is amended in place; 0001 to 0027 are untouched.
+- Default prefixes: the first free of INV, INV2 to INV9, IN10 to IN99 (OPN pattern for openings); a default that a racing property takes is re-chosen, never a 500; a typed prefix is never retried (OQ-83).
+- Opening the current or next financial year: `POST /properties/{propertyId}/number-series` (tenant administrator and accountant, Idempotency-Key) (OQ-84, ADM-04).
+- A change names the entity it replaces with `replacesEntityId` and `replacesVersion`; a create while an entity exists is 409 CONFLICT, a stale version is 409 VERSION_CONFLICT (OQ-86, RWA-01).
+- Bank details: a stored idempotent response keeps the bank fields sealed and a replay opens them to the masked view (OQ-85, ADR-0014). A decrypted value of the wrong shape is refused without echoing it. Staging and production refuse to start without `RECEIVABLES_KEK` (RWA-01, NFR-06).
+- Number format and setup defaults cite OQ-82 and OQ-81; financial-year labels follow the start month (OQ-82); a year before 2000 and a NUL character in text are 400 VALIDATION_FAILED, never 500 (RWA-01).
+- Reads and lists accept `fields`, `include`, `limit` and `cursor`; lists answer `pageInfo`; a bad limit is 400 and an invalid cursor returns the first page (API-08, CLAUDE.md section 8).
+- Common columns: created_by and updated_by carry the acting user on entity, series and settings writes (ADM-01, CLAUDE.md section 6).
+- Sample bank data is synthetic everywhere (`Synthetic Test Bank`, `TEST0000001`).
+
+### Fixed (I4 slice 1 second review: RWA-01, ADM-04, BIL-14, PRK-09, OQ-66 to OQ-69, OQ-82 to OQ-86, BR-MNY-05, BR-MNY-06, NFR-08, API-08)
+- Start month (ADM-04, OQ-68, M3): the re-keyed financial year is persisted; several open years keep their order; a
+  prefix clash is 409 and rolls the whole settings change back; series rows are locked and each move is audited.
+- Prefixes (OQ-83, OQ-84, OQ-69): a prefix also counts as taken when an entity live in the year will carry it forward.
+  One rule, under a per-registration lock, serves defaults, typed prefixes, series PATCH, a registration change and the
+  re-key. Only a default is ever re-chosen. No free default is 409 CONFLICT on `prefix` (OQ-82).
+- Opening a year (OQ-84, OQ-68, BR-MNY-06): only the current or next property-local year, when absent (409 if it
+  exists) and the entity is live in it; the prefix is the latest one; the idempotency claim precedes the gate (ADR-0007).
+- Lists (API-08): database keyset pages with the platform cursor check; only the returned page is decrypted.
+- Versions (OQ-86, ADR-0007): scheduling or cancelling a change bumps the predecessor; retiring a series and copying a
+  registration bump the series.
+- Bank details (RWA-01, OQ-85, ADR-0014): create and edit audit the masked before and after as protected fields under
+  `AUDIT_KEK` (they were wired to the receivables key); `kek_version` is written and honoured; database errors are
+  redacted to SQLSTATE and constraint.
+- P1 settings (BIL-14, PRK-09, Q-12): with `bil.pro_rata` or `prk.billing` off, a change of that setting is 404
+  FEATURE_DISABLED and other settings still change.
+- Schema (migrations 0029 and 0030 amended in place, 0001 to 0027 untouched): `ledger_entry.business_date`
+  (BR-MNY-06), common columns on the ledger tables, credit applications bound to the lot's account (ADR-0015, OQ-62),
+  `collecting_entity.kek_version`, and an explicit `ps_readonly` revoke per table (ADR-0004).
+- Entity edits (RWA-01, ADM-01): a start on or after the entity's end and text with a lone surrogate are 400, never
+  500; predecessor period changes and created or retired series are audited.
+- The fakes of the application tests match their PostgreSQL adapters, and the documented error codes match the answers
+  (API-03).
+
+### Added (I4 slice 2: ledger, posting engine, ad-hoc invoices, cancellation)
+- Pure domain for line tax half-up from basis points, the CGST/SGST or IGST split, the rupee round-off line, invoice totals, the invoice machine with computed `isOverdue`, and the ledger recomputation (BR-MNY-01, BR-MNY-02, BR-MNY-04, BR-MNY-06, BR-BIL-06, ADR-0011, OQ-70, OQ-72).
+- Migration 0031: invoices and lines; number null exactly while draft; totals checked; nothing changes after posting except settlement, cancellation and the PDF key; append-only lines; one recurring invoice per account, plan and period and no overlapping recurring periods; RLS and no delete (BIL-07, BIL-09, BR-MNY-03, BR-BIL-01, OQ-03, OQ-72).
+- Posting engine under the ADR-0015 addendum B lock order, gapless numbers taken in the posting transaction, the issuing entity and bill-to snapshotted on the invoice (BR-MNY-05, BR-RWA-01, OQ-64, OQ-67, OQ-78).
+- Routes under tag `invoicing`: `POST /properties/{propertyId}/invoices` (ad-hoc, Idempotency-Key), `GET /invoices` (exact `number` filter, rate limited, OQ-14; sort by issue or due date; filters by source, dates and `isOverdue`; `include=lines`), `GET /invoices/{id}`, `POST /invoices/{id}/cancel` (reason, Idempotency-Key), `GET /accounts`, `GET /accounts/{id}` (BIL-07, BIL-08, BIL-10, API-08, ADR-0008).
+- Events `receivables.invoice.posted.v1` and `receivables.invoice.cancelled.v1`: ids, dates and paise as digit strings, no number, name, reason or tax identifier.
+- Refusals before any number is taken: 422 AMOUNT_OUT_OF_RANGE above 2^53-1 paise (BR-MNY-01), TAX_REGISTRATION_REQUIRED for a taxed line without a tax registration (OQ-70), UNIT_BLOCKED (BR-BIL-04) and UNIT_NOT_BILLABLE for a parking space (BR-PRK-08); 409 INVALID_STATE for an illegal transition.
+- The cancellation reason is free text: audit keeps its length only, and a replay reads it from the cancelled invoice (ADR-0014).
+- Property-registry unit facts carry `isParkingSpace` (additive, one batched lookup).
+
+### Added (I4 slice 3: opening balances and advance credit)
+- Migration 0032: opening imports (append-only), advance lot reversals, opening invoices untaxed by CHECK, opening dues may fall due before issue (BIL-11, OQ-02, BR-MNY-03).
+- `POST /properties/{propertyId}/opening-balances/import` (text/csv, 2 MB; dry run or commit; at most 1,000 data rows on commit, 422 OPENING_FILE_TOO_LARGE; Idempotency-Key required on commit) and `GET .../opening-balances/imports/{id}` (`include=rows`; rows carry `rowNumber` and the file `line`). Opening dues are numbered on the separate `opening` series; one active opening set per account, 409 OPENING_SET_ACTIVE; whole-file 422 AMOUNT_OUT_OF_RANGE on overflow; CREDIT_DATE_IN_FUTURE, UNIT_NOT_BILLABLE and MEMBER_NOT_BILLABLE row faults; dry run and commit give the same verdicts (BIL-11, OQ-74).
+- Advance credit applied at posting, oldest lot first (credit date, then id), never beyond the invoice total and never to opening dues (BIL-12, BR-BIL-05, OQ-71).
+- `POST .../credit-applications/{id}/reverse` (OQ-62) and `POST .../advance-lots/{lotId}/reverse` (an unused opening advance, OQ-74): reason required, `invoice:delete`, Idempotency-Key, audited by length; an invoice with an allocation cannot be cancelled until it is reversed (BR-BIL-08, INVOICE_HAS_ALLOCATIONS).
+- One shared posting gate runs before any money or advance write, the dry run included (422 NO_COLLECTING_ENTITY, 409 ENTITY_CHANGE_PENDING) (ADR-0015 addendum C, OQ-67).
+- Events (additive on v1): `invoice.posted.v1` gains optional `source`, `creditAppliedMinor`, `amountDueMinor`; new `receivables.invoice.settlement-changed.v1`.
+- Platform: the request id is assigned before body parsing, so 413 and malformed-body errors carry it (CLAUDE.md section 8).
+
+### Added (I4 slice 4: charge heads, fee plans, assignments, billing cycle)
+- Migration 0033: charge heads, fee plans, plan lines and assignments; RLS, same-property keys, one live assignment per target, one live line per plan, head and unit type, amounts above zero, no delete (BIL-01 to BIL-03, OQ-64, OQ-65).
+- Charge heads with tax rate in basis points, HSN/SAC of 2 to 8 digits (the invoice-line rule), ledger code and allocation priority; the template's heads are copied on the first billing-settings write, invalid template entries skipped and counted in that audit row (BIL-01). New tenancy published query `getBillingProfile`.
+- Fee plans with fixed, per-area (paise per area unit, integer hundredths, matching unit of measure) and per-unit-type lines; a per-unit-type line applies only to its type; amounts carry `currency` (BIL-02, BR-MNY-01).
+- Assignments to a unit, structure node, unit type, member or the property default for members; unknown nodes and unit types are 404, unknown units and members 400; the assignment table is the only authority (BIL-03, OQ-64, OQ-65). New property-registry published query `getUnitTypes` (batched).
+- Pure plan resolution (individual, nearest ancestor node, unit type, members' property default; no plan is an exception), line amounts, tax and round-off, billing periods anchored on the financial-year start and billed in advance, and the pro-rata function (BR-BIL-02, BR-BIL-07, BR-MNY-02, BIL-04, OQ-63, OQ-81).
+- Billing cycle settings: cycle, invoice day 1 to 28 (default 1), due offset 0 to 90 days (default 15) (BIL-04, OQ-81).
+- Routes under tag `billing`: `GET|POST /charge-heads`, `GET|PATCH /charge-heads/{id}`, `GET|POST /fee-plans`, `GET|PATCH /fee-plans/{id}` (`include=lines`), `GET|POST /fee-plan-assignments`, `DELETE /fee-plan-assignments/{id}`; keyset paging, `fields` and `include`; version-checked PATCH; 422 PROPERTY_ARCHIVED; every write audited with its line content (API-08, ORG-07, ADM-01). No events and no Idempotency-Key (no money is created).
+
+### Added (I4 slice 5: invoice runs and bulk ad-hoc invoices)
+- Migration 0034: invoice runs and run items, with RLS and no delete; a guard fixes a decided item; item codes limited to the documented list; one unfinished recurring run per property and period; the invoice line keeps its charge head, allocation priority and ledger code (BIL-05, BR-BIL-01, BR-BIL-03).
+- Run preview with a stored, hashed snapshot per account. It reads the published queries in bounded batches, including residency's new `getBillableMembers`, and writes nothing financial. Units skipped by rule are skipped before plan lookup, and an account already invoiced for an overlapping period is skipped (BIL-05, BR-BIL-02, BR-BIL-04, OQ-03, OQ-64, OQ-72).
+- Post (Idempotency-Key): 409 PREVIEW_STALE on a changed snapshot and 422 RUN_NOT_DUE before the invoice date. The worker then posts in batches under the ADR-0015 lock order, applying advance credit oldest lot first. One bad item becomes an exception without stopping the run, and contention is retried. Resume works on failed and posting runs. Re-runs bill only missing or cancelled accounts (BIL-05, BR-BIL-01, BR-BIL-05, NFR-02, OQ-66).
+- Bulk ad-hoc runs of up to 5,000 units or members on the same path; an omitted description is the charge head name (BIL-08).
+- Routes under `/invoice-runs`: create (preview), list, read, items, post, resume and discard.
+- Events: `receivables.invoice-run.post-requested.v1`, `posted.v1`, `failed.v1` and `awaiting-approval.v1` (the last emitted by Slice 6). `invoice.posted.v1` `source` admits `recurring`, unreleased.
+- An unfinished run blocks a collecting-entity change (OQ-04). A worker-only system entry point exists for the Slice 6 scheduler.
+
+### Added (I4 slice 6: schedule, notifier, reconciliation)
+- Scheduler: one recurring run per property and period on its invoice day in the property timezone, wait for approval (default) or auto-post per property, with catch-up within the period for properties configured before the invoice day; idempotent across re-fires, redelivery and two replicas (BIL-06, OQ-67, OQ-89, OQ-90).
+- Stale-posting sweeper; per-property isolation and a refusal alert per property; retryable refusals retried by the queue; intervals as worker settings (BIL-06, NFR-13).
+- Notifier on the fake notification port: "invoice issued" to the bill-to member, nothing for a vacant unit or opening dues; inbox-deduped, 3 retries then failed with a dead-letter record; retry attempts per consumer (BR-COM-04, OQ-12, OQ-91, OQ-92).
+- Migration 0035: append-only reconciliation findings with RLS, and `number_series.start_number`. Nightly reconciliation of balances, advance, amount paid, number series and run counters writes audited findings and alerts, and never corrects (R-01, BR-MNY-04, BR-MNY-05, ADM-01, NFR-13).
+
+### Added (I4 slice 7: PDFs, statements, /me, PRP-07)
+- Invoice PDFs rendered by the worker in headless Chromium with JavaScript and network off, every value escaped, from the stored snapshot only (unit label included); a cancelled invoice is re-rendered with a CANCELLED mark (BIL-07, BIL-10, BR-BIL-03, OQ-79, OQ-93).
+- Account statements: `GET /accounts/{id}/statement` (366-day maximum) and PDF statement exports with an Idempotency-Key, naming issuer, property and account (BIL-13, ADR-0007).
+- Signed download links with a stored per-property lifetime (`signedLinkSeconds`, default 300 s, 60 to 900) through the billing-settings API; UUID-only object keys (API-07, ADR-0008).
+- Consumer reads under `/me` (accounts, invoices, invoice PDFs, statements and exports) for active members and current occupants only, with a per-member hourly export limit (BR-ACC-02, OQ-78, OQ-94).
+- Unit detail lists its recent invoices through a published receivables query, bounded and degrading safely (PRP-07).
+- Migrations 0036 to 0043 (receivables).
+
+### Added (I4 slice 9: P1 behind flags)
+- Pro-rata of move-ins in recurring runs behind `bil.pro_rata` and the property setting (default off): only a subject with no occupancy covering the period start is pro-rated, for its occupied days (BIL-14, OQ-75, OQ-96, BR-MNY-02, BR-BIL-01).
+- Parking billed separately behind `prk.billing`: one line per allotted space at the property's parking charge head and rate, set through `/properties/{propertyId}/parking-billing`; a flat is never billed without its parking line, and the run shows `PARKING_FLAG_OFF` or `PARKING_NOT_CONFIGURED` instead (PRK-09, OQ-76, OQ-81). Migration 0044 (receivables).
+- With both flags off or both settings at their defaults, runs produce exactly what they did before.
+
+### Fixed (I4 slice 9)
+- Billing and booking screens show an error, instead of hanging or failing silently, when a request gets no answer (run discard, run and export polls, pickers, assignments, parking terms); booking cancel and blackout keys follow the edited payload, one per booking; billing keys are tied to their path; ad-hoc charge heads are read in one query (BIL-05, BIL-08, BIL-13, BKG-05, AMN-03).
+
+### Added (I4 slice 8: web, seed, E2E-02)
+- Staff billing screens under `/app/billing`: setup (entities, series, settings), charge heads, fee plans and assignments, invoice runs (preview, exceptions, post, progress, resume, discard), invoices (list with number search, detail, ad-hoc, bulk, cancel, PDF), opening balances, accounts and statements (RWA-01, ADM-04, BIL-01 to 13, API-04, API-07, ADR-0008).
+- Consumer billing screens under `/app/my-billing`: dues, invoices, invoice PDF and statement with export (BR-ACC-02, OQ-78, OQ-94, BIL-07, BIL-13).
+- Ad-hoc invoice lines may name a charge head; the server takes the tax rate, HSN and ledger code from the head in the posting transaction (BIL-08, BR-MNY-02; additive OpenAPI change).
+- Demo seed for billing: Green Meadows 200 flats with occupants and a fixed plus per-area plan, Meadows Club 150 members and a membership plan, fake tax and bank identifiers, idempotent (E2E-02).
+- E2E-02 journeys through the API and in Chromium, an axe accessibility and keyboard gate on every billing route at 360 px and 1280 px, and the NFR-02 performance harness (`pnpm test:e2e`, `pnpm test:perf`).
+
+### Fixed (I4 slice 8)
+- A member with neither an individual member plan nor a property members default is not a recurring-run subject: no item and no exception (OQ-95, BIL-05).
+- Billing writes keep their Idempotency-Key across retryable answers (no answer, 5xx, 409 `IDEMPOTENCY_IN_PROGRESS`, 429), so a retry never posts a second invoice (BIL-08, BIL-09).
+- Booking, cancellation and blackout screens keep their Idempotency-Key on the same retryable answers; they had treated every status below 500 as final (BKG-01, BKG-05, AMN-03).
+- Billing pickers read every page instead of stopping at 200 rows; a busy posting run is no longer shown as stalled; amounts use the response currency; `TAX_REGISTRATION_REQUIRED` and `UNIT_BLOCKED` have messages (BIL-05, BIL-08).
+
+### Fixed (I4 slice 7)
+- Residency's "today" is the property-local date, not the UTC day, so occupancy changes take effect on the right local day in every timezone (BR-MNY-06).
+
+### Changed
+- Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
+
+### Added
+- CI compatibility gate: the oasdiff check runs on pushes to main as well as on pull requests, against the previous release tag, and fails closed (OQ-80, API-03).
+- Staff list of the bookings a blackout affects: `GET /api/v1/properties/{propertyId}/amenities/{amenityId}/blackouts/{blackoutId}/affected-bookings`, staff with `booking:read` only, cursor paged, read only (nothing is cancelled and no event is written). It returns slot-blocking bookings (held and not lapsed, pending approval, confirmed, checked in) whose own time overlaps the blackout, buffers excluded (OQ-53, OQ-49, AMN-03, BKG-09). Other tenants, properties and amenities get an audited 404 (NFR-08).
+- Amenity page: each non-closure blackout opens its affected-bookings list (day, time in the property timezone, status, link to the booking), with loading, empty and error states and a load-more control; a blackout just added opens its list (OQ-53, AMN-03).
+
+### Slice 0 review fixes
+- API-08 (m6): a forged cursor no longer answers 500. It did on 14 of 15 paged endpoints since I1; it now returns the
+  first page, like an undecodable cursor.
+- OQ-80 (M1): CI compares a push from its pre-push tip, runs on main are never cancelled, hardened container.
+- OQ-61 (M2): a test fails when a code package has no dependency-cruiser alias; unused domain dependencies removed.
+- OQ-53: affected statuses derive from the shared set (m4), `fields`/`include` accepted (m5), clearer screen errors (m8).
+
 ## v0.1.0-i3 — I3 Amenities & Free Bookings (2026-11-22)
 
 ### Added

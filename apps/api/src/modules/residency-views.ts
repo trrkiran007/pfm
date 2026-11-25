@@ -1,4 +1,4 @@
-import type { Member, Occupancy } from '@propsquare/domain-residency';
+import type { Member, Occupancy } from '@propsquare/application-residency';
 
 /** API views of residency: camelCase, no domain objects leave the module (CLAUDE.md section 4). */
 

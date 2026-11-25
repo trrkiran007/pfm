@@ -15,7 +15,7 @@ const priv = async (table: string, p: string) =>
   ) === 1;
 
 describe('H-1 ps_system is narrowed to the outbox (relay and schedulers only)', () => {
-  const outboxes = ['tenancy.outbox_event', 'identity.outbox_event'];
+  const outboxes = ['tenancy.outbox_event', 'identity.outbox_event', 'receivables.outbox_event'];
   const business = [
     'tenancy.property',
     'tenancy.property_module',
@@ -37,6 +37,15 @@ describe('H-1 ps_system is narrowed to the outbox (relay and schedulers only)', 
     'identity.idempotency_key',
     'audit.audit_log',
     'audit.audit_pii',
+    'receivables.collecting_entity',
+    'receivables.property_billing',
+    'receivables.billable_account',
+    'receivables.ledger_entry',
+    'receivables.number_series',
+    'receivables.advance_credit',
+    'receivables.credit_application',
+    'receivables.inbox_event',
+    'receivables.idempotency_key',
   ];
 
   it('H-1: ps_system has exactly SELECT and UPDATE on every outbox_event table (no INSERT, no DELETE)', async () => {

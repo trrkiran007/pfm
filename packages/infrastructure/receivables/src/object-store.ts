@@ -1,0 +1,62 @@
+import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import type { ReceivablesObjectStore } from '@propsquare/application-receivables';
+import type { Clock } from '@propsquare/shared-kernel';
+
+export interface ReceivablesS3Config {
+  /** Omitted for AWS; set for the Compose object store and Akamai Object Storage (ADR-0009). */
+  readonly endpoint?: string | undefined;
+  readonly region: string;
+  readonly bucket: string;
+  readonly accessKeyId?: string | undefined;
+  readonly secretAccessKey?: string | undefined;
+  /** M5: the instant a link is signed at (the injected clock). The system clock when omitted (local tools only). */
+  readonly clock?: Clock | undefined;
+}
+
+/** API-07: the adapter's hard ceiling on a link lifetime; the stored setting is bounded tighter (60 to 900) in the application. */
+export const MAX_ADAPTER_LINK_SECONDS = 900;
+
+/**
+ * BIL-07 / BIL-13 / API-07: the receivables documents in the S3 API, with the same client set-up as the tenancy signer
+ * (path-style against a local endpoint, explicit credentials when given). Keys come from `storage-keys.ts` and name UUIDs only.
+ */
+export class S3ReceivablesObjectStore implements ReceivablesObjectStore {
+  private readonly s3: S3Client;
+  private readonly clock: Clock;
+
+  constructor(private readonly cfg: ReceivablesS3Config) {
+    this.clock = cfg.clock ?? { now: () => new Date() };
+    this.s3 = new S3Client({
+      region: cfg.region,
+      ...(cfg.endpoint ? { endpoint: cfg.endpoint, forcePathStyle: true } : {}),
+      ...(cfg.accessKeyId && cfg.secretAccessKey
+        ? { credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey } }
+        : {}),
+    });
+  }
+
+  async putObject(key: string, body: Buffer, contentType: 'application/pdf'): Promise<void> {
+    await this.s3.send(
+      new PutObjectCommand({ Bucket: this.cfg.bucket, Key: key, Body: body, ContentType: contentType }),
+    );
+  }
+
+  async presignGet(key: string, lifetimeSeconds: number): Promise<{ url: string; expiresAt: string }> {
+    if (!Number.isInteger(lifetimeSeconds) || lifetimeSeconds < 1 || lifetimeSeconds > MAX_ADAPTER_LINK_SECONDS)
+      throw new Error(`a document link lasts 1 to ${MAX_ADAPTER_LINK_SECONDS} whole seconds (API-07)`);
+    const signingDate = this.clock.now();
+    const url = await getSignedUrl(this.s3, new GetObjectCommand({ Bucket: this.cfg.bucket, Key: key }), {
+      expiresIn: lifetimeSeconds,
+      signingDate,
+    });
+    return { url, expiresAt: new Date(signingDate.getTime() + lifetimeSeconds * 1000).toISOString() };
+  }
+
+  /** The stored bytes of one object (tests and re-render checks; no request path reads a document back). */
+  async read(key: string): Promise<Buffer> {
+    const res = await this.s3.send(new GetObjectCommand({ Bucket: this.cfg.bucket, Key: key }));
+    if (!res.Body) throw new Error('object has no body');
+    return Buffer.from(await res.Body.transformToByteArray());
+  }
+}

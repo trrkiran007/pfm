@@ -7,7 +7,7 @@ import { Placeholder } from '../../../../components/booking-ui';
 import { QuoteSummary, type Quote } from '../../../../components/quote-summary';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
-import { createAttempt } from '../../../../lib/idempotency';
+import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
 import { dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
@@ -157,7 +157,7 @@ export default function NewBookingPage() {
           acceptedTermsHash: quote.termsHash,
         },
       });
-      attempt.settle(res.response.status < 500 ? 'final' : 'retryable');
+      settleAnswer(attempt, res);
       if (res.data) {
         setBooked(res.data);
         setBookedCount((n) => n + 1);

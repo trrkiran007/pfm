@@ -4,6 +4,8 @@ node_modules/
 dist/
 build/
 .next/
+.next-e2e/
+apps/web/var/
 out/
 coverage/
 .turbo/

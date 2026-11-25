@@ -1,6 +1,7 @@
 import { BOOKING_NOTIFIER_CONSUMER, BookingNotifier } from '@propsquare/application-bookings';
 import { BOOKINGS_EVENT_SCHEMAS, type EventEnvelope } from '@propsquare/contracts';
 import type { EventHandler } from '../dispatcher';
+import { NOTIFICATION_ATTEMPTS } from './notification-attempts';
 
 /**
  * One registration per bookings event type the notifier subscribes to. The payload is parsed with the contract schema
@@ -8,6 +9,8 @@ import type { EventHandler } from '../dispatcher';
  */
 export class BookingNotificationHandler implements EventHandler {
   readonly consumer = BOOKING_NOTIFIER_CONSUMER;
+  /** BR-COM-04: the notifier's own budget (3 retries), kept on its consumer, not on the event type. */
+  readonly attempts = NOTIFICATION_ATTEMPTS;
 
   constructor(
     readonly eventType: string,

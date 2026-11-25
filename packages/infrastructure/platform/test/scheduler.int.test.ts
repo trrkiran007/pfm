@@ -3,7 +3,12 @@ import { FixedClock } from '@propsquare/shared-kernel';
 import { UuidV7Generator } from '../src/ids';
 import { LoggingAlertSink } from '../src/alerts';
 import { BullMqScheduleQueue, startScheduledJobWorker } from '../src/scheduler/bullmq-scheduler';
-import { processScheduledJob, SchedulerTicker, type ScheduledJobDefinition } from '../src/scheduler/scheduler';
+import {
+  processScheduledJob,
+  SchedulerTicker,
+  type ScheduledJobDefinition,
+  type TenantJobDefinition,
+} from '../src/scheduler/scheduler';
 import { redisConnectionFromUrl, withTenantTransaction, type Pool } from '../src';
 import {
   createFixtureContext,
@@ -155,7 +160,7 @@ describe('ADR-0006 @isolation a tenant child runs only inside its own tenant', (
       { id: uuidN(0x1002), tenantId: TENANT_A, propertyId: PROPERTY_A1, name: 'a-2' },
       { id: uuidN(0x2001), tenantId: TENANT_B, propertyId: PROPERTY_A1, name: 'b-1' },
     ]);
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: 'test.tenant.isolation',
       everyMs: EVERY,

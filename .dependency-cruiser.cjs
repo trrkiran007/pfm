@@ -68,6 +68,14 @@ module.exports = {
       to: { path: '^packages/infrastructure/' },
     },
     {
+      name: 'presentation-no-domain',
+      comment:
+        'Presentation reaches domain types and helpers through the application package (CLAUDE.md §4, OQ-61). Type-only imports count. apps/*/scripts and apps/*/test are not presentation: the seed and the tests may use domain packages.',
+      severity: 'error',
+      from: { path: '^apps/(api|worker)/src/', pathNot: '^apps/(api|worker)/src/(main\\.ts|composition/)' },
+      to: { path: '^packages/domain/(?!shared-kernel/)' },
+    },
+    {
       name: 'infrastructure-only-own-application',
       comment: 'A context adapter implements its own application ports (plus kernel/audit ports).',
       severity: 'error',
@@ -152,10 +160,18 @@ module.exports = {
       from: { path: '^apps/(web|mobile|desktop)/' },
       to: { path: '^packages/(domain|application|infrastructure)/' },
     },
+    {
+      name: 'receivables-system-entry-allowlist',
+      comment:
+        'I4 S6 m7 (CLAUDE.md sections 4 and 5, R3 widened to an allowlist): the actor-less system entry point of the receivables context is imported by the worker composition root and the worker tests only. Presentation code, the HTTP API and every other app may not import it, so the run jobs take built services and never the classes.',
+      severity: 'error',
+      from: { path: '^apps/', pathNot: '^apps/worker/(src/composition/|test/)' },
+      to: { path: 'receivables/(src|dist)/system-entry\\.(ts|js|d\\.ts)$' },
+    },
   ],
   options: {
     doNotFollow: { path: 'node_modules' },
-    exclude: { path: '(/dist/|/\\.next/|/coverage/|/src/generated/|next-env\\.d\\.ts)' },
+    exclude: { path: '(/dist/|/\\.next/|/\\.next-e2e/|/apps/web/var/|/coverage/|/src/generated/|next-env\\.d\\.ts)' },
     tsPreCompilationDeps: true,
     combinedDependencies: true,
     preserveSymlinks: false,

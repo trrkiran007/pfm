@@ -1,3 +1,4 @@
+import { checkedCursor, type CursorKind } from '@propsquare/platform';
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
   FamilyInvitationFilter,
@@ -13,17 +14,16 @@ import type {
   PropertySettingRepository,
 } from '@propsquare/application-residency';
 import type { FamilyInvitation, JoinCode, JoinRequest, Member, Occupancy } from '@propsquare/domain-residency';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
 type Db = NodePgDatabase;
 
 const encodeCursor = (parts: string[]) => Buffer.from(parts.join('\u0000')).toString('base64url');
-const decodeCursor = (c: string | undefined, n: number): string[] | null => {
+const decodeCursor = (c: string | undefined, kinds: readonly CursorKind[]): string[] | null => {
   if (!c) return null;
-  const parts = Buffer.from(c, 'base64url').toString('utf8').split('\u0000');
-  return parts.length === n ? parts : null;
+  return checkedCursor(Buffer.from(c, 'base64url').toString('utf8').split('\u0000'), kinds);
 };
 const clampLimit = (n: number) => Math.min(Math.max(Math.trunc(n) || 50, 1), 200);
 /** Case-insensitive substring match; the needle is a bound parameter, never interpolated. */
@@ -90,6 +90,16 @@ export class DrizzleMemberRepository implements MemberRepository {
     return rows.map(toMember);
   }
 
+  /** I4 slice 5 (R2, OQ-64): the members of the property that are not archived, oldest first (one query). */
+  async billable(): Promise<Member[]> {
+    const rows = await this.db
+      .select()
+      .from(s.member)
+      .where(and(ne(s.member.status, 'archived'), this.scope()))
+      .orderBy(asc(s.member.createdAt), asc(s.member.id));
+    return rows.map(toMember);
+  }
+
   async byUserInTenant(userId: string): Promise<Member[]> {
     const rows = await this.db
       .select()
@@ -106,7 +116,7 @@ export class DrizzleMemberRepository implements MemberRepository {
 
   async list(filter: MemberFilter, page: PageRequest): Promise<Page<Member>> {
     const limit = clampLimit(page.limit);
-    const c = decodeCursor(page.cursor, 2);
+    const c = decodeCursor(page.cursor, ['text', 'uuid']);
     const conds: SQL[] = [];
     const scope = this.scope();
     if (scope) conds.push(scope);
@@ -263,6 +273,25 @@ export class DrizzleOccupancyRepository implements OccupancyRepository {
       .select()
       .from(s.occupancy)
       .where(and(eq(s.occupancy.unitId, unitId), this.scope()))
+      .orderBy(asc(s.occupancy.startDate), asc(s.occupancy.id));
+    return rows.map(toOccupancy);
+  }
+
+  /**
+   * I4 slice 9 (BIL-14): the occupancies overlapping [from, to] (start on or before `to`; end open or after `from`), in one
+   * query. The scope is this tenant and property.
+   */
+  async overlapping(from: string, to: string): Promise<Occupancy[]> {
+    const rows = await this.db
+      .select()
+      .from(s.occupancy)
+      .where(
+        and(
+          lte(s.occupancy.startDate, to),
+          or(isNull(s.occupancy.endDate), gt(s.occupancy.endDate, from)),
+          this.scope(),
+        ),
+      )
       .orderBy(asc(s.occupancy.startDate), asc(s.occupancy.id));
     return rows.map(toOccupancy);
   }
@@ -494,7 +523,7 @@ export class DrizzleJoinRequestRepository implements JoinRequestRepository {
 
   async list(filter: JoinRequestFilter, page: PageRequest): Promise<Page<JoinRequest>> {
     const limit = clampLimit(page.limit);
-    const c = decodeCursor(page.cursor, 1);
+    const c = decodeCursor(page.cursor, ['uuid']);
     const conds: SQL[] = [];
     const scope = this.scope();
     if (scope) conds.push(scope);
@@ -585,7 +614,7 @@ export class DrizzleFamilyInvitationRepository implements FamilyInvitationReposi
 
   async list(filter: FamilyInvitationFilter, page: PageRequest): Promise<Page<FamilyInvitation>> {
     const limit = clampLimit(page.limit);
-    const c = decodeCursor(page.cursor, 1);
+    const c = decodeCursor(page.cursor, ['uuid']);
     const conds: SQL[] = [];
     const scope = this.scope();
     if (scope) conds.push(scope);

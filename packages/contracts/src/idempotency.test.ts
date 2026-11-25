@@ -34,10 +34,34 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
     // I3 slice 3 marks POST /properties/{propertyId}/bookings. Slice 4 marks the cancellation (it records a refund)
     // and the maintenance closure (it creates a blackout and cancels bookings). Every other route stays unmarked.
     const marked = V1_ROUTES.filter((route) => idempotencyHeaderOf(route) !== undefined);
+    // I4 slice 1 (approved plan, RWA-01): creating a collecting entity schedules a change of the account that receives
+    // money, so a repeated request must not schedule a second change. OQ-84 (ADR-0015 addendum A) also marks opening a
+    // financial year's number series, so a repeated request returns the series it opened. These are the two I4 additions.
+    // I4 slice 2 (ADR-0007, BIL-08, BIL-10): posting an invoice creates money and cancelling one reverses a balance, so a
+    // repeated request must not post or cancel twice. These are the two slice-2 additions, appended in route order.
+    // I4 slice 3 (ADR-0007, OQ-62): reversing a credit application moves money back to a lot, so a repeated request must
+    // not reverse twice. The opening import is not marked: its dry run needs no key, and a commit checks the key itself.
+    // I4 slice 3 fix (M2, OQ-74, OQ-62): reversing an opening advance lot moves money back to the account, so it is marked too
+    // (the list gains the lot reversal, appended in route order; nothing else in this list changed).
     expect(marked.map((r) => `${r.method.toUpperCase()} ${r.path}`)).toEqual([
       'POST /properties/{propertyId}/bookings',
       'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
       'POST /properties/{propertyId}/amenities/{amenityId}/closures',
+      'POST /properties/{propertyId}/collecting-entities',
+      'POST /properties/{propertyId}/number-series',
+      'POST /properties/{propertyId}/invoices',
+      'POST /properties/{propertyId}/invoices/{invoiceId}/cancel',
+      'POST /properties/{propertyId}/credit-applications/{applicationId}/reverse',
+      'POST /properties/{propertyId}/advance-lots/{lotId}/reverse',
+      // I4 slice 7 (ADR-0007, BIL-13): a statement export writes a row and a render request, so a repeated request must
+      // return the first export. The staff route and the consumer route are marked (route order: between the lot reversal
+      // and the invoice runs, where the route table declares them).
+      'POST /properties/{propertyId}/accounts/{accountId}/statement-exports',
+      'POST /me/accounts/{accountId}/statement-exports',
+      // I4 slice 5 (ADR-0007, BIL-05): a preview, a post and a resume are keyed writes; a discard is not (appended).
+      'POST /properties/{propertyId}/invoice-runs',
+      'POST /properties/{propertyId}/invoice-runs/{runId}/post',
+      'POST /properties/{propertyId}/invoice-runs/{runId}/resume',
     ]);
   });
 });

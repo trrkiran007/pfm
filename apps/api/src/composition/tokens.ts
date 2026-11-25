@@ -1,4 +1,5 @@
 import type {
+  BlackoutImpactService,
   BookingLifecycleService,
   BookingService,
   CatalogueService,
@@ -11,6 +12,23 @@ import type { IdentityQueries } from '@propsquare/application-identity/public';
 import type { PropertyRegistryQueries, PropertyRegistryService } from '@propsquare/application-property-registry';
 import type { RegistrationService, ResidencyQueries, ResidencyService } from '@propsquare/application-residency';
 import type { TenancyQueries, TenancyService, UploadSigner } from '@propsquare/application-tenancy';
+import type {
+  AccountService,
+  CreditService,
+  LotService,
+  InvoiceRunService,
+  OpeningService,
+  BillingSettingsService,
+  ParkingBillingService,
+  CollectingEntityService,
+  InvoiceService,
+  NumberSeriesService,
+  CatalogueService as ReceivablesCatalogueService,
+  InvoiceDocumentLinks,
+  StatementExportService,
+  StatementService,
+  ConsumerDocumentService,
+} from '@propsquare/application-receivables';
 
 // DI tokens. NestJS code always uses @Inject(TOKEN): no reliance on emitted decorator metadata,
 // so tsx and Vitest (esbuild) run the app unchanged (docs/iterations/I0.md).
@@ -46,9 +64,38 @@ export interface AppServices {
   readonly residencyQueries: ResidencyQueries;
   readonly registration: RegistrationService;
   readonly catalogue: CatalogueService;
+  /** OQ-53: bookings a blackout affects, staff list (read only). */
+  readonly blackoutImpact: BlackoutImpactService;
   readonly slots: SlotService;
   readonly bookings: BookingService;
   readonly lifecycle: BookingLifecycleService;
+  /** I4 slice 1: collecting entity (RWA-01), billing settings (BIL-04) and number series (ADM-04). */
+  readonly receivables: {
+    readonly entities: CollectingEntityService;
+    readonly settings: BillingSettingsService;
+    /** I4 slice 9 (PRK-09): the parking charge terms of a property (flag prk.billing). */
+    readonly parking: ParkingBillingService;
+    readonly series: NumberSeriesService;
+    /** I4 slice 2: ad-hoc invoices, cancellation (BIL-08, BIL-10) and the billable accounts (BR-MNY-04). */
+    readonly invoices: InvoiceService;
+    readonly accounts: AccountService;
+    /** I4 slice 3: the reversal of a credit application (OQ-62) and the opening-balance import (BIL-11). */
+    readonly credits: CreditService;
+    readonly lots: LotService;
+    readonly runs: InvoiceRunService;
+    readonly openings: OpeningService;
+    /** I4 slice 7 (BIL-07, API-07): signed links to rendered invoice PDFs. */
+    readonly documents: InvoiceDocumentLinks;
+    /** I4 slice 7 (BIL-13): the statement of an account and its exports. */
+    readonly statements: StatementService;
+    readonly statementExports: StatementExportService;
+    /** BR-ACC-02: the consumer's reads of accounts, invoices, PDFs, statements and exports over /me. */
+    readonly consumer: ConsumerDocumentService;
+    /** I4 slice 4: charge heads (BIL-01), fee plans (BIL-02), assignments (BIL-03) and plan resolution (BR-BIL-02). */
+    readonly catalogue: ReceivablesCatalogueService;
+    /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
+    readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
+  };
   /** OQ-12 notification port; bound to the fake adapter until the I7 channels exist. */
   readonly notifications: NotificationPort;
 }

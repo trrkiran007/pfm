@@ -103,7 +103,7 @@ by Claude Code.
 | 3 | property-registry | `property_registry` | structure_node, unit_type, unit, parking_space, parking_serving_tag, parking_entitlement, parking_allotment_run, parking_allotment |
 | 4 | residency | `residency` | member, occupancy, primary billing contact, join requests |
 | 5 | bookings | `bookings` | amenity, amenity_schedule, amenity_blackout, amenity_price_rule, cancellation_policy, holds, booking, deposits |
-| 6 | receivables | `receivables` | collecting_entity, gateway_credential, charge_head, fee_plan(+line), fee_plan_assignment, invoice_run, invoice(+line), payment, payment_allocation, billable_account, ledger_entry, number_series, receipt |
+| 6 | receivables | `receivables` | collecting_entity, gateway_credential, charge_head, fee_plan(+line), fee_plan_assignment, invoice_run, invoice(+line), payment, payment_allocation, billable_account, ledger_entry, advance_credit, credit_application, number_series, receipt |
 | 7 | communications | `communications` | notification_template, notification_rule, message, announcement, notification_preference, delivery log |
 | 8 | reporting | `reporting` | Read models only. No business rules, no writes to other schemas. |
 | — | audit (shared module) | `audit` | audit_log: append-only, partitioned by month, retention 8 years (configurable) |
@@ -197,7 +197,8 @@ Decisions inside these rules:
   in the domain. Tax per line rounded half-up; total is the sum of rounded lines; rupee round-off is
   a separate line (BR-MNY-02).
 - Every financial change writes a `ledger_entry` in the same transaction. Lock order inside
-  Receivables: `billable_account` rows (ascending id) → invoices → `number_series` last.
+  Receivables: `property_billing` posting gate (ADR-0015) → `billable_account` rows (ascending id) →
+  invoices → `number_series` last.
 - Numbers are gapless and strictly increasing per property, series and financial year
   (default April–March). A cancelled document keeps its number (BIL-10, RCT-06). A draft has no number.
 - Number assigned in the posting transaction; the PDF is rendered asynchronously by the worker
@@ -293,7 +294,7 @@ functions with one test per legal and illegal transition.
   after re-checking the constraint or capacity; `held` → `cancelled`; `pending_approval` → `cancelled`.
 - **Invoice (settlement state):** `draft` → `posted`; `posted` → `partially_paid` | `paid` |
   `cancelled`; `partially_paid` → `paid` | `posted`; `paid` → `partially_paid` | `posted` (only by
-  payment reversal or cheque bounce). **`overdue` is not a state.** `is_overdue` is computed:
+  payment reversal, cheque bounce or an explicit credit-application reversal, OQ-62). **`overdue` is not a state.** `is_overdue` is computed:
   true from the start of the day after `due_date` in the property timezone while state is `posted`
   or `partially_paid` (BR-BIL-06). Reminders and ageing use `is_overdue`, so partially paid past-due
   invoices are included.

@@ -1,5 +1,7 @@
 dist
 .next
+.next-e2e
+apps/web/var
 coverage
 node_modules
 pnpm-lock.yaml

@@ -1,4 +1,5 @@
 import type { EventEnvelope } from '@propsquare/contracts';
+import { DEFAULT_EVENT_ATTEMPTS } from './bookings/notification-attempts';
 
 /**
  * A consumer of one event type. Handlers must be idempotent: they record (consumer, event id) in
@@ -8,7 +9,22 @@ export interface EventHandler {
   /** Stable consumer name, used as the inbox key, e.g. "communications.invoice-posted-notifier". */
   readonly consumer: string;
   readonly eventType: string;
+  /**
+   * Retry budget of this consumer (slice 7 prep): the attempt on which its failure is final and dead-lettered. Each consumer
+   * of an event type keeps its own budget; the default is ADR-0006's 5 attempts.
+   */
+  readonly attempts?: number;
   handle(event: EventEnvelope): Promise<void>;
+}
+
+/** A consumer whose retry budget ran out: its failure is final for that consumer only (BR-COM-04). */
+export interface ExhaustedDelivery {
+  readonly event: EventEnvelope;
+  readonly consumer: string;
+  /** The queue attempt on which the budget ran out (the attempts the queue actually made). */
+  readonly attempts: number;
+  /** The failure message: ids and codes only, never a payload. */
+  readonly error: string;
 }
 
 export interface DispatchOutcome {
@@ -35,6 +51,39 @@ export class EventDispatcher {
     const handlers = this.byType.get(event.type) ?? [];
     for (const h of handlers) await h.handle(event);
     return { handled: handlers.map((h) => h.consumer), unrouted: handlers.length === 0 };
+  }
+
+  /**
+   * Slice 7 prep: one queue attempt of an event, with the retry budget of each consumer. A consumer that is past its budget
+   * is not called again. A consumer that fails before its budget is spent makes the attempt fail (the queue retries it, and
+   * the other consumers are deduplicated by their inboxes); a consumer that fails on its last attempt is reported through
+   * `onExhausted` and no longer holds the job back, so the other consumers are untouched by its exhaustion.
+   */
+  async deliver(
+    event: EventEnvelope,
+    attempt: number,
+    onExhausted: (exhausted: ExhaustedDelivery) => Promise<void>,
+  ): Promise<void> {
+    const retrying: string[] = [];
+    for (const h of this.byType.get(event.type) ?? []) {
+      const budget = h.attempts ?? DEFAULT_EVENT_ATTEMPTS;
+      if (attempt > budget) continue;
+      try {
+        await h.handle(event);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        if (attempt < budget) retrying.push(h.consumer);
+        else await onExhausted({ event, consumer: h.consumer, attempts: attempt, error: message.slice(0, 500) });
+      }
+    }
+    if (retrying.length > 0) throw new Error(`event ${event.id} is retried for ${retrying.join(', ')}`);
+  }
+
+  /** The attempts of the job of an event: the largest retry budget among its consumers (BullMQ job attempts). */
+  attemptsFor(eventType: string): number {
+    const handlers = this.byType.get(eventType) ?? [];
+    if (handlers.length === 0) return DEFAULT_EVENT_ATTEMPTS;
+    return Math.max(...handlers.map((h) => h.attempts ?? DEFAULT_EVENT_ATTEMPTS));
   }
 
   get eventTypes(): string[] {

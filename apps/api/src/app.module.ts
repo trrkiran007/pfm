@@ -17,6 +17,13 @@ import { IdempotencyInterceptor } from './http/idempotency';
 import { AuditController } from './modules/audit.controller';
 import { AmenitiesController } from './modules/amenities.controller';
 import { BookingsController } from './modules/bookings.controller';
+import { ReceivablesController } from './modules/receivables.controller';
+import { InvoicesController } from './modules/invoices.controller';
+import { StatementsController } from './modules/statements.controller';
+import { ConsumerDocumentsController } from './modules/consumer-documents.controller';
+import { ReceivablesCatalogueController } from './modules/receivables-catalogue.controller';
+import { ReceivablesRunsController } from './modules/receivables-runs.controller';
+import { AdvanceLotController, CreditController, OpeningController } from './modules/receivables-credit.controller';
 import { ParkingController } from './modules/parking.controller';
 import { StructureController } from './modules/structure.controller';
 import { UnitsController } from './modules/units.controller';
@@ -54,6 +61,15 @@ export class AppModule {
       module: AppModule,
       controllers: [
         HealthController,
+        ReceivablesController,
+        InvoicesController,
+        StatementsController,
+        ConsumerDocumentsController,
+        ReceivablesCatalogueController,
+        ReceivablesRunsController,
+        CreditController,
+        AdvanceLotController,
+        OpeningController,
         AuthController,
         MeController,
         PlatformController,

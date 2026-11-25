@@ -37,7 +37,26 @@ export interface UnitOccupantFact {
   readonly endDate: string | null;
 }
 
+/** I4 slice 9 (BIL-14): an occupancy overlapping a window (its unit, member, primary flag, start and end; end null while open). */
+export interface MoveInOccupancyFact {
+  readonly unitId: string;
+  readonly memberId: string;
+  readonly isPrimary: boolean;
+  readonly startDate: string;
+  readonly endDate: string | null;
+}
+
 export interface ResidencyQueries {
+  /**
+   * I4 slice 9 (BIL-14, additive): the occupancies of the property overlapping `from` to `to` (property-local dates, both
+   * inclusive: start on or before `to`, end open or after `from`), in one read. Read-only and may be stale.
+   */
+  getOccupanciesOverlapping(
+    tenantId: string,
+    propertyId: string,
+    from: string,
+    to: string,
+  ): Promise<MoveInOccupancyFact[]>;
   /** Primary member per unit active on `asOf` (billing parties in I4). */
   getPrimaryOccupants(
     tenantId: string,
@@ -47,6 +66,11 @@ export interface ResidencyQueries {
   ): Promise<PrimaryOccupantFact[]>;
   /** Display data for billing parties and lists. Unknown or foreign ids are omitted. */
   getMembers(tenantId: string, propertyId: string, memberIds: readonly string[]): Promise<MemberFact[]>;
+  /**
+   * I4 slice 5 (R2, OQ-64, additive): every billable member of the property (invited, active and suspended; never archived),
+   * read in one query. Empty when the property holds none. Read-only and may be stale.
+   */
+  getBillableMembers(tenantId: string, propertyId: string): Promise<MemberFact[]>;
   /**
    * BR-ACC-02 / M7: unit ids where the user's member holds an active occupancy on `asOf`, limited to
    * `propertyIds`: the properties where the user holds a grant that carries member:read (caller-supplied, since
@@ -84,6 +108,17 @@ export interface ResidencyQueries {
    * Callers pass a property where the user already holds the permission (M7).
    */
   memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+  /**
+   * I4 slice 7 part 4 (BR-ACC-02, OQ-78, additive): the consumer's facts in one property in one read: the member the
+   * user is there (the same choice as memberIdForUser) and the units where that property's members hold an active
+   * occupancy on `asOf` (a former occupancy is not one). Batched: one call answers a whole /me request.
+   */
+  consumerFactsForUser(input: {
+    tenantId: string;
+    propertyId: string;
+    userId: string;
+    asOf: Date;
+  }): Promise<{ readonly memberId: string | null; readonly activeUnitIds: readonly string[] }>;
 }
 
 /** Published commands (ADR-0005): idempotent, own transaction, failure reported to the caller. */

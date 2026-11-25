@@ -1,3 +1,4 @@
+import { checkedCursor } from '@propsquare/platform';
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
   Device,
@@ -334,7 +335,8 @@ export class DrizzleRoleAssignmentRepository implements RoleAssignmentRepository
       if (filter.propertyIds.length === 0) return { items: [], nextCursor: null };
       conds.push(inArray(s.roleAssignment.propertyId, [...filter.propertyIds]));
     }
-    if (page.cursor) conds.push(gt(s.roleAssignment.userId, Buffer.from(page.cursor, 'base64url').toString('utf8')));
+    const afterUserId = decodeIdCursor(page.cursor);
+    if (afterUserId) conds.push(gt(s.roleAssignment.userId, afterUserId));
     const userIds = (
       await this.db
         .selectDistinct({ userId: s.roleAssignment.userId })
@@ -430,7 +432,8 @@ export class DrizzleInvitationRepository implements InvitationRepository {
     else if (filter.status === 'pending')
       conds.push(eq(s.invitation.status, 'pending'), gt(s.invitation.expiresAt, now));
     else if (filter.status) conds.push(eq(s.invitation.status, filter.status));
-    if (page.cursor) conds.push(lt(s.invitation.id, Buffer.from(page.cursor, 'base64url').toString('utf8')));
+    const beforeId = decodeIdCursor(page.cursor);
+    if (beforeId) conds.push(lt(s.invitation.id, beforeId));
     const rows = await this.db
       .select()
       .from(s.invitation)
@@ -466,4 +469,9 @@ export class DrizzleInvitationRepository implements InvitationRepository {
       );
     return r?.n ?? 0;
   }
+}
+
+/** API-08: the id lists page on one uuid. */
+function decodeIdCursor(c: string | undefined): string | null {
+  return c ? (checkedCursor([Buffer.from(c, 'base64url').toString('utf8')], ['uuid'])?.[0] ?? null) : null;
 }

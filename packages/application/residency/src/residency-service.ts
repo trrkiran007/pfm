@@ -31,7 +31,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { ResidencyEvents } from './events';
 import type { MemberFilter, OccupancyWithMember, ResidencyDeps, ResidencyTx, R } from './ports';
-import { residencyToday } from './dates';
+import { memberIdsByLocalDay } from './dates';
 import { consumerAccess, inProperties, notFoundFor, readIn, staffAccess, writeIn } from './context';
 import {
   duplicateContact,
@@ -537,22 +537,22 @@ export class ResidencyService {
   async myUnits(actor: Actor, meta: RequestMeta): R<MyUnit[]> {
     const t = await this.meAccess(actor, 'member:read', meta);
     if (!t.ok) return t;
-    const today = residencyToday(this.d.clock.now());
     // M7 (ADR-0012 addendum M1): only properties where the caller's grants carry member:read.
     const allowed = propertyIdsWith(actor, t.value, 'member:read');
-    const rows = await this.d.uow.run(
-      { tenantId: t.value, propertyId: null, userId: actor.userId, tenantWide: true },
-      async (tx) => {
-        const members = (await tx.members.byUserInTenant(actor.userId)).filter(
-          (m) => m.status !== 'archived' && inProperties(allowed, m.propertyId),
-        );
-        if (members.length === 0) return [] as OccupancyWithMember[];
-        return tx.occupancies.activeForMembers(
-          members.map((m) => m.id),
-          today,
-        );
-      },
+    const scope = { tenantId: t.value, propertyId: null, userId: actor.userId, tenantWide: true };
+    const members = (await this.d.uow.run(scope, (tx) => tx.members.byUserInTenant(actor.userId))).filter(
+      (m) => m.status !== 'archived' && inProperties(allowed, m.propertyId),
     );
+    // D2 (BR-MNY-06): each member is judged on the property-local date of its own property; zones are read before the
+    // occupancy transaction opens.
+    if (members.length === 0) return ok([]);
+    const zones = await this.d.properties.timezones(t.value, [...new Set(members.map((m) => m.propertyId))]);
+    const rows: OccupancyWithMember[] = await this.d.uow.run(scope, async (tx) => {
+      const out: OccupancyWithMember[] = [];
+      for (const [day, ids] of memberIdsByLocalDay(members, zones, this.d.clock.now()))
+        out.push(...(await tx.occupancies.activeForMembers(ids, day)));
+      return out;
+    });
     const byProperty = new Map<string, string[]>();
     for (const r of rows)
       byProperty.set(r.occupancy.propertyId, [...(byProperty.get(r.occupancy.propertyId) ?? []), r.occupancy.unitId]);

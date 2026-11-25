@@ -36,6 +36,8 @@ export const EnvSchema = z.object({
   AUTH_OTP_PEPPER: z.string().min(16).optional(),
   /** Base64 32-byte key-encryption key for audit PII (ADR-0014). */
   AUDIT_KEK: z.string().optional(),
+  /** RWA-01: base64 32-byte key-encryption key for collecting-entity bank details (ADR-0014 pattern). Vault outside development. */
+  RECEIVABLES_KEK: z.string().optional(),
   /** Base64 32-byte key for encrypting TOTP secrets at rest (IAM-08). */
   MFA_SECRET_KEY: z.string().optional(),
   S3_ENDPOINT: z.string().url().optional(),
@@ -43,6 +45,8 @@ export const EnvSchema = z.object({
   S3_BUCKET: z.string().default('propsquare-local'),
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** m13 (fix 3, OQ-77): the web app's origin; signed-in deep links in documents are built on it (no trailing slash). */
+  WEB_BASE_URL: z.string().url().default('http://localhost:3001'),
   /** Browser origins allowed to call the API (web client). Comma-separated. */
   CORS_ORIGINS: z
     .string()
@@ -65,7 +69,7 @@ export const EnvSchema = z.object({
    */
   OUTBOX_SCHEMAS: z
     .string()
-    .default('tenancy,identity,property_registry,residency,bookings')
+    .default('tenancy,identity,property_registry,residency,bookings,receivables')
     .transform((s) =>
       s
         .split(',')
@@ -89,6 +93,14 @@ export const EnvSchema = z.object({
   BOOKINGS_JOB_BATCH_SIZE: z.coerce.number().int().min(1).max(1_000).default(100),
   /** m2: how often each replica's scheduler purges expired bookings idempotency keys, per tenant. */
   IDEMPOTENCY_PURGE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(3_600_000),
+  /** BIL-06: how often the invoice-run scheduler checks for due properties (a property is due from its invoice day). */
+  RUN_SCHEDULE_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(3_600_000),
+  /** BIL-05: how often runs stuck in posting are asked again (the stale-posting sweep). */
+  RUN_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(900_000),
+  /** BIL-05: a run still posting after this long without an update is stuck and is swept. */
+  RUN_STALE_AFTER_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(1_800_000),
+  /** R-01: how often the nightly reconciliation runs (it never corrects a value; it records findings). */
+  RECONCILE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(604_800_000).default(86_400_000),
 });
 export type Env = z.infer<typeof EnvSchema>;
 

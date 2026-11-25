@@ -7,6 +7,7 @@ import {
   purgeExpiredIdempotencyKeys,
   UuidV7Generator,
   type ScheduledJobDefinition,
+  type TenantJobDefinition,
   type Tx,
 } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
@@ -43,7 +44,8 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
       batchSize: cfg.batchSize,
     });
   };
-  return [
+  // The tenant jobs of this context are typed as the tenant kind (the no-transaction kind of M4 is a different member).
+  const tenantJobs: TenantJobDefinition[] = [
     {
       kind: 'tenant',
       name: REMINDER_DISPATCH_JOB,
@@ -73,4 +75,5 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
       },
     },
   ];
+  return tenantJobs;
 }

@@ -8,6 +8,7 @@ import {
   SchedulerTicker,
   slotStartOf,
   type ScheduledJobDefinition,
+  type TenantJobDefinition,
   type ScheduleQueue,
   type ScheduledJobPayload,
   type TenantDirectory,
@@ -73,7 +74,7 @@ describe('ADR-0006 scheduler: slots and ticks on an injected clock', () => {
 
 describe('ADR-0006 cross-tenant scheduler jobs only enumerate and fan out', () => {
   const directory: TenantDirectory = { activeTenantIds: async () => ['t-a', 't-b'] };
-  const reminders: ScheduledJobDefinition = {
+  const reminders: TenantJobDefinition = {
     kind: 'tenant',
     name: 'communications.reminder-dispatch',
     everyMs: 900_000,
@@ -99,7 +100,7 @@ describe('ADR-0006 cross-tenant scheduler jobs only enumerate and fan out', () =
 
   it('ADR-0006: Given a tenant job payload with a tenant id, When processed, Then the child runs in that tenant context only', async () => {
     const seen: string[] = [];
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: reminders.name,
       everyMs: 900_000,
@@ -120,7 +121,7 @@ describe('ADR-0006 cross-tenant scheduler jobs only enumerate and fan out', () =
 
   it('ADR-0006: Given a parent payload without a tenant, When processed, Then it only fans out and runs no tenant work', async () => {
     let ran = false;
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: reminders.name,
       everyMs: 900_000,
@@ -155,7 +156,7 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
   it('m17: Given a backlog of three full batches, When processed, Then the job opens one transaction per batch and stops when a batch is not full', async () => {
     const { queue } = memoryQueue();
     let batch = 0;
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: 'bookings.backlog-test',
       everyMs: 60_000,
@@ -174,7 +175,7 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
 
   it('m17: Given a backlog that never ends, When processed, Then the safety cap bounds the transactions of one slot', async () => {
     const { queue } = memoryQueue();
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: 'bookings.capped-test',
       everyMs: 60_000,
@@ -191,7 +192,7 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
 
   it('m17: Given no more work after the first batch, Then a single transaction runs', async () => {
     const { queue } = memoryQueue();
-    const def: ScheduledJobDefinition = {
+    const def: TenantJobDefinition = {
       kind: 'tenant',
       name: 'bookings.single-test',
       everyMs: 60_000,
@@ -203,5 +204,66 @@ describe('m17 a tenant job drains a backlog with one transaction per batch, up t
       { definitions: [def], clock: new FixedClock(T0), queue, directory, withTenant: tx.withTenant },
     );
     expect(tx.opened).toEqual(['t-b']);
+  });
+});
+
+describe('M4 (CLAUDE.md section 9): a job with no transaction is handed the tenant id and opens none of its own', () => {
+  const directory: TenantDirectory = { activeTenantIds: async () => ['t-a', 't-b'] };
+
+  it('M4: Given a job with transaction none and a tenant id, When processed, Then it runs with that tenant and no tenant transaction is opened', async () => {
+    const seen: string[] = [];
+    let opened = 0;
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant',
+      transaction: 'none',
+      name: 'receivables.m4-probe',
+      everyMs: 900_000,
+      run: async (ctx) => {
+        seen.push(ctx.tenantId);
+      },
+    };
+    await processScheduledJob(
+      { name: def.name, slot: T0.toISOString(), tenantId: 't-m4' },
+      {
+        definitions: [def],
+        clock: new FixedClock(T0),
+        queue: memoryQueue().queue,
+        directory,
+        withTenant: async (tenantId, fn) => {
+          opened += 1;
+          return fn({ tenantId } as unknown as Tx);
+        },
+      },
+    );
+    expect(seen).toEqual(['t-m4']);
+    expect(opened).toBe(0);
+  });
+
+  it('M4: Given a job with transaction none and a parent payload without a tenant, When processed, Then it fans out per tenant and runs no tenant work', async () => {
+    const { queue, jobs } = memoryQueue();
+    let ran = 0;
+    const def: ScheduledJobDefinition = {
+      kind: 'tenant',
+      transaction: 'none',
+      name: 'receivables.m4-fan',
+      everyMs: 900_000,
+      run: async () => {
+        ran += 1;
+      },
+    };
+    await processScheduledJob(
+      { name: def.name, slot: T0.toISOString() },
+      {
+        definitions: [def],
+        clock: new FixedClock(T0),
+        queue,
+        directory,
+        withTenant: async () => {
+          throw new Error('no transaction is opened by a tenant-id job');
+        },
+      },
+    );
+    expect(ran).toBe(0);
+    expect([...jobs.values()].map((j) => j.payload.tenantId)).toEqual(['t-a', 't-b']);
   });
 });

@@ -28,6 +28,16 @@ export class OffsetClock implements Clock {
   reset(): void {
     this.offsetMs = 0;
   }
+  /** Moves the clock so that it reads `at` now (test setup; time keeps running from there). */
+  setAt(at: Date): void {
+    this.offsetMs = at.getTime() - Date.now();
+  }
+}
+
+/** 06:00 UTC on the 20th of the current real month: a fixed day late in a month, whatever the real date (BIL-14 tests). */
+export function twentiethOfThisMonth(): Date {
+  const real = new Date();
+  return new Date(Date.UTC(real.getUTCFullYear(), real.getUTCMonth(), 20, 6, 0, 0));
 }
 
 export interface Harness {
@@ -61,6 +71,12 @@ export interface HarnessOptions {
   rateLimiter?: boolean;
   /** Listen on a random port (needed for the fetch-based generated client). */
   listen?: boolean;
+  /** With `listen`: the port to bind (default: a random one). The browser journey picks its ports before the web build. */
+  port?: number;
+  /** CORS origins the API answers (the browser journey's web origin). Off unless given. */
+  corsOrigins?: readonly string[];
+  /** The minimum client version the API reports (API-05). The configured default is 0.0.0 (env.example). */
+  minClientVersion?: string;
 }
 
 /** The whole API against a throwaway PostgreSQL: production pipeline, fake senders and clock injected. */
@@ -75,14 +91,21 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
   const app = await createApp(
     {
       readiness: { database: async () => true, redis: async () => true },
-      info: { service: 'propsquare-api', version: '0.0.0-test', minClientVersion: MIN_CLIENT_VERSION },
+      info: {
+        service: 'propsquare-api',
+        version: '0.0.0-test',
+        minClientVersion: opts.minClientVersion ?? MIN_CLIENT_VERSION,
+      },
       clock,
       services: built.services,
     },
-    opts.rateLimiter ? { rateLimiter: new InMemoryRateLimiter() } : {},
+    {
+      ...(opts.rateLimiter ? { rateLimiter: new InMemoryRateLimiter() } : {}),
+      ...(opts.corsOrigins ? { corsOrigins: opts.corsOrigins } : {}),
+    },
   );
   await app.init();
-  if (opts.listen) await app.listen(0, '127.0.0.1');
+  if (opts.listen) await app.listen(opts.port ?? 0, '127.0.0.1');
   const server = app.getHttpServer();
 
   const req: Harness['req'] = (method, path, o = {}) => {

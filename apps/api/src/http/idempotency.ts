@@ -1,4 +1,5 @@
 import {
+  applyDecorators,
   createParamDecorator,
   Inject,
   Injectable,
@@ -31,7 +32,13 @@ import { ApiError } from './api-error';
  * (see PgIdempotencyLedger), so a key never crosses users or tenants.
  */
 export const IDEMPOTENT = 'propsquare:idempotent';
-export const Idempotent = () => SetMetadata(IDEMPOTENT, true);
+/** OQ-85: the route's controller computes the request hash (a keyed one); the interceptor computes none. */
+export const IDEMPOTENT_HASHED_BY_CONTROLLER = 'propsquare:idempotent:hashed-by-controller';
+export const Idempotent = (options: { readonly hashedByController?: boolean } = {}) =>
+  applyDecorators(
+    SetMetadata(IDEMPOTENT, true),
+    SetMetadata(IDEMPOTENT_HASHED_BY_CONTROLLER, options.hashedByController === true),
+  );
 
 const BOUND = Symbol.for('propsquare.idempotency');
 export interface BoundIdempotency {
@@ -46,6 +53,16 @@ export const IdempotencyKey = createParamDecorator((_: unknown, ctx: ExecutionCo
   if (!bound) throw new Error('IdempotencyKey used on a route without @Idempotent()');
   return bound;
 });
+
+/**
+ * The Idempotency-Key of a route that accepts a request without one (a dry run, a commit needs it). The same validation
+ * and the same 400 codes as the decorator apply (ADR-0007).
+ */
+export function requiredIdempotencyKey(raw: string | undefined): string {
+  const check = validateIdempotencyKey(raw);
+  if (!check.ok) throw new ApiError(400, check.code, MESSAGES[check.code]);
+  return check.key;
+}
 
 const MESSAGES: Record<'IDEMPOTENCY_KEY_REQUIRED' | 'IDEMPOTENCY_KEY_INVALID', string> = {
   IDEMPOTENCY_KEY_REQUIRED: 'This request needs an Idempotency-Key header',
@@ -65,14 +82,21 @@ export class IdempotencyInterceptor implements NestInterceptor {
     if (!check.ok) {
       throw new ApiError(400, check.code, MESSAGES[check.code]);
     }
+    const byController = this.reflector.getAllAndOverride<boolean>(IDEMPOTENT_HASHED_BY_CONTROLLER, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
     req[BOUND] = {
       key: check.key,
-      requestHash: requestFingerprint({
-        method: req.method,
-        // The concrete path, parameters included (M1): the same key on another resource is a reuse. req.path has no query.
-        route: req.path,
-        body: req.body,
-      }),
+      // OQ-85: a controller that sets byController replaces this value with its keyed hash before any write.
+      requestHash: byController
+        ? ''
+        : requestFingerprint({
+            method: req.method,
+            // The concrete path, parameters included (M1): the same key on another resource is a reuse. req.path has no query.
+            route: req.path,
+            body: req.body,
+          }),
     };
     return next.handle();
   }

@@ -13,3 +13,4 @@ export * from './limits';
 export * from './booking';
 export * from './lifecycle';
 export * from './scheduled';
+export * from './affected-bookings';

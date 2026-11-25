@@ -103,8 +103,14 @@ constraint change ships as a forward migration; 0022 is not edited.
 Two sets deliberately do not gain `checked_in`:
 
 - Booking limits: BR-BKG-04 lists held, pending and confirmed, and BRD section 7 takes precedence
-  (open as OQ-57).
+  (OQ-57, accepted 2026-11-22).
 - Bookings cancelled by a maintenance closure: `checked_in` → `cancelled` is not a legal transition.
+
+## Addendum OQ-67 (2026-11-22): posting gate precedes account locks
+
+The lock order gains a first step: the property's `property_billing` row (`FOR SHARE` for posting and
+cancellation, `FOR UPDATE` for a collecting-entity change), then accounts ascending id, then
+invoices, then `number_series` last. See ADR-0015.
 
 ## Related requirements
 

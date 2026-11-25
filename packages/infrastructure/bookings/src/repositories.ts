@@ -1,3 +1,4 @@
+import { checkedCursor, type CursorKind } from '@propsquare/platform';
 import type {
   AmenityRepository,
   BlackoutRepository,
@@ -46,6 +47,7 @@ import {
   isNull,
   lt,
   lte,
+  or,
   sql,
   type SQL,
 } from 'drizzle-orm';
@@ -56,11 +58,10 @@ type Db = NodePgDatabase;
 
 const CLAMP = (n: number) => Math.min(Math.max(Math.trunc(n) || 50, 1), 200);
 const encodeCursor = (name: string, id: string) => Buffer.from(JSON.stringify([name, id])).toString('base64url');
-const decodeCursor = (c: string | undefined): [string, string] | null => {
+const decodeCursor = (c: string | undefined, kinds: readonly CursorKind[]): string[] | null => {
   if (!c) return null;
   try {
-    const v = JSON.parse(Buffer.from(c, 'base64url').toString('utf8')) as unknown;
-    return Array.isArray(v) && typeof v[0] === 'string' && typeof v[1] === 'string' ? [v[0], v[1]] : null;
+    return checkedCursor(JSON.parse(Buffer.from(c, 'base64url').toString('utf8')), kinds);
   } catch {
     return null;
   }
@@ -114,7 +115,7 @@ export class DrizzleAmenityRepository implements AmenityRepository {
     const conds: SQL[] = [eq(s.amenity.propertyId, this.propertyId), isNull(s.amenity.deletedAt)];
     if (filter.statuses) conds.push(inArray(s.amenity.status, [...filter.statuses]));
     if (filter.ids) conds.push(inArray(s.amenity.id, [...filter.ids]));
-    const cursor = decodeCursor(page.cursor);
+    const cursor = decodeCursor(page.cursor, ['text', 'uuid']);
     if (cursor) conds.push(sql`(${s.amenity.name}, ${s.amenity.id}) > (${cursor[0]}, ${cursor[1]})`);
     const rows = await this.db
       .select()
@@ -651,7 +652,7 @@ export class DrizzleBookingRepository implements BookingRepository {
     if (filter.endsAfter) conds.push(gt(s.booking.endsAt, filter.endsAfter));
     if (filter.endsOnOrBefore) conds.push(lte(s.booking.endsAt, filter.endsOnOrBefore));
     const desc = filter.order === 'desc';
-    const cursor = decodeCursor(page.cursor);
+    const cursor = decodeCursor(page.cursor, ['instant', 'uuid']);
     if (cursor) {
       conds.push(
         desc
@@ -666,6 +667,47 @@ export class DrizzleBookingRepository implements BookingRepository {
         desc ? desc_(s.booking.startsAt) : asc(s.booking.startsAt),
         desc ? desc_(s.booking.id) : asc(s.booking.id),
       )
+      .limit(limit + 1);
+    const items = rows.slice(0, limit).map(toBooking);
+    const last = items[items.length - 1];
+    return {
+      items,
+      nextCursor: rows.length > limit && last ? encodeCursor(last.startsAt.toISOString(), last.id) : null,
+    };
+  }
+
+  /**
+   * OQ-53: slot-blocking bookings (held and not lapsed at `now`, pending approval, confirmed, checked in) whose own
+   * period overlaps [from, to), buffers excluded (OQ-49). Same keyset order as `list`. Reads only.
+   */
+  async affectedByBlackout(
+    input: { amenityId: string; from: Date; to: Date; now: Date },
+    page: PageRequest,
+  ): Promise<Page<Booking>> {
+    const limit = CLAMP(page.limit);
+    const blocking = or(
+      // m4: derived from the shared set; only `held` carries the extra lapse condition (domain isBlockingBooking).
+      inArray(
+        s.booking.status,
+        SLOT_BLOCKING_STATUSES.filter((status) => status !== 'held'),
+      ),
+      and(eq(s.booking.status, 'held'), or(isNull(s.booking.holdExpiresAt), gt(s.booking.holdExpiresAt, input.now))),
+    );
+    const conds: SQL[] = [
+      eq(s.booking.propertyId, this.propertyId),
+      eq(s.booking.amenityId, input.amenityId),
+      lt(s.booking.startsAt, input.to),
+      gt(s.booking.endsAt, input.from),
+      sql`(${blocking})`,
+    ];
+    const cursor = decodeCursor(page.cursor, ['instant', 'uuid']);
+    if (cursor) {
+      conds.push(sql`(${s.booking.startsAt}, ${s.booking.id}) > (${cursor[0]}::timestamptz, ${cursor[1]}::uuid)`);
+    }
+    const rows = await this.select()
+      .from(s.booking)
+      .where(and(...conds))
+      .orderBy(asc(s.booking.startsAt), asc(s.booking.id))
       .limit(limit + 1);
     const items = rows.slice(0, limit).map(toBooking);
     const last = items[items.length - 1];

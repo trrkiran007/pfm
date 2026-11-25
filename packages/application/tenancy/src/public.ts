@@ -3,6 +3,7 @@
  * layer depend on THIS file only. Queries are read-only and may be stale.
  */
 import type {
+  DefaultChargeHead,
   FlagState,
   ModuleCode,
   PlanLimits,
@@ -10,6 +11,13 @@ import type {
   TemplateCode,
   TenantSettings,
 } from '@propsquare/domain-tenancy';
+
+/** I4 slice 4 (BIL-01): what billing copies at a property's first billing setup. */
+export interface BillingProfile {
+  readonly timezone: string;
+  /** The template's default charge heads in template order; empty when the template has none. */
+  readonly defaultChargeHeads: readonly DefaultChargeHead[];
+}
 
 export interface PropertyBrief {
   readonly id: string;
@@ -37,6 +45,8 @@ export interface TenancyQueries {
   /** ORG-04 guard: false for unknown properties and archived properties' write paths are checked separately. */
   isModuleEnabled(tenantId: string, propertyId: string, module: ModuleCode): Promise<boolean>;
   getFlags(tenantId: string): Promise<FlagState>;
+  /** I4 slice 4 (BIL-01): the property's timezone and template charge heads; null for an unknown property. */
+  getBillingProfile(tenantId: string, propertyId: string): Promise<BillingProfile | null>;
 }
 
-export type { FlagState, ModuleCode, PlanLimits, PropertyStatus, TemplateCode, TenantSettings };
+export type { DefaultChargeHead, FlagState, ModuleCode, PlanLimits, PropertyStatus, TemplateCode, TenantSettings };

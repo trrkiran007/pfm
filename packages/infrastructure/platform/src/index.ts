@@ -21,3 +21,4 @@ export * from './notifications/fake-notification-port';
 export * from './scheduler/scheduler';
 export * from './scheduler/bullmq-scheduler';
 export * from './scheduler/directory';
+export * from './paging/cursor';
