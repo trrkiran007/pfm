@@ -1,4 +1,10 @@
-import { CreateBucketCommand, HeadObjectCommand, ListObjectsV2Command, S3Client } from '@aws-sdk/client-s3';
+import {
+  CreateBucketCommand,
+  HeadObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
 import { invoicePdfKey, statementPdfKey } from '@propsquare/application-receivables';
 import { GenericContainer, Wait, type StartedTestContainer } from 'testcontainers';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -85,11 +91,18 @@ describe('BIL-07 / API-07 receivables bucket: anonymous access, encryption, key 
     expect(res.status).toBe(403);
   });
 
-  it('BIL-07 / CLAUDE.md section 11: a stored document reports server-side encryption (SSE-S3, AES256) on HEAD', async () => {
+  it('BIL-07 / CLAUDE.md section 11 (local gap): the local store refuses SSE-S3 requests, so the local stack writes plain objects', async () => {
+    // SeaweedFS cannot store an SSE-S3 object (the request fails with InternalError). The encryption control is therefore the
+    // production bucket policy (DenyUnencryptedUploads) with S3_SERVER_SIDE_ENCRYPTION set; it cannot be enforced locally.
     const key = statementPdfKey(TENANT, PROPERTY, EXPORT);
+    await expect(
+      client.send(
+        new PutObjectCommand({ Bucket: BUCKET, Key: `${key}.sse`, Body: PDF, ServerSideEncryption: 'AES256' }),
+      ),
+    ).rejects.toThrow();
     await store.putObject(key, PDF, 'application/pdf');
     const head = await client.send(new HeadObjectCommand({ Bucket: BUCKET, Key: key }));
-    expect(head.ServerSideEncryption).toBe('AES256');
+    expect(head.ServerSideEncryption).toBeUndefined();
   });
 
   it('ADR-0008 / BIL-07: every object key in the bucket is UUID-only (no invoice or receipt number in a key)', async () => {

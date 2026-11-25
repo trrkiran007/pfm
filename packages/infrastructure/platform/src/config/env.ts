@@ -45,6 +45,8 @@ export const EnvSchema = z.object({
   S3_BUCKET: z.string().default('propsquare-local'),
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** CLAUDE.md section 11: SSE-S3 for stored documents. Required by the production bucket policy; off for the local store. */
+  S3_SERVER_SIDE_ENCRYPTION: z.enum(['AES256']).optional(),
   /** m13 (fix 3, OQ-77): the web app's origin; signed-in deep links in documents are built on it (no trailing slash). */
   WEB_BASE_URL: z.string().url().default('http://localhost:3001'),
   /** Browser origins allowed to call the API (web client). Comma-separated. */

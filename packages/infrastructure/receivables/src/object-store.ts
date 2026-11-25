@@ -10,6 +10,11 @@ export interface ReceivablesS3Config {
   readonly bucket: string;
   readonly accessKeyId?: string | undefined;
   readonly secretAccessKey?: string | undefined;
+  /**
+   * CLAUDE.md section 11 (encryption at rest): the server-side encryption of every stored document (S3_SERVER_SIDE_ENCRYPTION).
+   * Set outside the local stack, whose object store refuses SSE-S3 requests.
+   */
+  readonly serverSideEncryption?: 'AES256' | undefined;
   /** M5: the instant a link is signed at (the injected clock). The system clock when omitted (local tools only). */
   readonly clock?: Clock | undefined;
 }
@@ -38,7 +43,13 @@ export class S3ReceivablesObjectStore implements ReceivablesObjectStore {
 
   async putObject(key: string, body: Buffer, contentType: 'application/pdf'): Promise<void> {
     await this.s3.send(
-      new PutObjectCommand({ Bucket: this.cfg.bucket, Key: key, Body: body, ContentType: contentType }),
+      new PutObjectCommand({
+        Bucket: this.cfg.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        ...(this.cfg.serverSideEncryption ? { ServerSideEncryption: this.cfg.serverSideEncryption } : {}),
+      }),
     );
   }
 
