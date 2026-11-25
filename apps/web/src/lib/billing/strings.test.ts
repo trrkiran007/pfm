@@ -47,6 +47,11 @@ const FORM_KEYS = [
   'billing.form.linesRequired',
   'billing.form.descriptionRequired',
   'billing.form.invalidTax',
+  'billing.bulk.targetsRequired',
+  'billing.bulk.tooManyTargets',
+  'billing.bulk.duplicateTarget',
+  'billing.bulk.tooManyLines',
+  'billing.bulk.duplicateHead',
 ];
 
 describe('NFR-15 billing strings', () => {

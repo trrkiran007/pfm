@@ -86,9 +86,12 @@ function Invoices({ ctx }: { ctx: BillingCtx }) {
     <div className="flex flex-col gap-6">
       <h1 className="text-2xl font-semibold">{t('billing.invoice.listTitle')}</h1>
       {canCreate && (
-        <p className="text-sm">
+        <p className="flex flex-wrap gap-4 text-sm">
           <Link className="underline" href="/app/billing/invoices/new">
             {t('billing.invoice.new')}
+          </Link>
+          <Link className="underline" href="/app/billing/invoices/bulk">
+            {t('billing.bulk.link')}
           </Link>
         </p>
       )}

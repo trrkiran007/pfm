@@ -15,7 +15,11 @@ const line = (over: Partial<BulkLineRow> = {}): BulkLineRow => ({
 
 describe('BIL-08 bulk ad-hoc body', () => {
   it('BIL-08: targets and lines become the ad_hoc preview body with integer paise and a trimmed description', () => {
-    const built = buildBulkAdHocBody('unit', [UNIT_A, UNIT_B], [line(), line({ chargeHeadId: HEAD_2, amount: '12.5' })]);
+    const built = buildBulkAdHocBody(
+      'unit',
+      [UNIT_A, UNIT_B],
+      [line(), line({ chargeHeadId: HEAD_2, amount: '12.5' })],
+    );
     expect(built).toEqual({
       ok: true,
       body: {
@@ -51,7 +55,10 @@ describe('BIL-08 bulk ad-hoc body', () => {
 
   it('BIL-08: more than 5000 targets is refused, the server limit', () => {
     const many = Array.from({ length: 5001 }, (_, i) => `0196f4f0-0000-7aaa-8bbb-${String(i).padStart(12, '0')}`);
-    expect(buildBulkAdHocBody('unit', many, [line()])).toEqual({ ok: false, messageKey: 'billing.bulk.tooManyTargets' });
+    expect(buildBulkAdHocBody('unit', many, [line()])).toEqual({
+      ok: false,
+      messageKey: 'billing.bulk.tooManyTargets',
+    });
   });
 
   it('BIL-08: a line needs a charge head and a positive amount; the first bad line is named by its message only', () => {
