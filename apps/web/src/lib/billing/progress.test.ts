@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { exportPollStep, pollStep, progressCounts, type RunSnapshot } from './progress';
+import {
+  exportPollStep,
+  pollStep,
+  progressCounts,
+  runStalled,
+  STALL_AFTER_UNCHANGED_POLLS,
+  UNCHANGED_POLLS_LIMIT,
+  type RunSnapshot,
+} from './progress';
 
 const run = (over: Partial<RunSnapshot> = {}): RunSnapshot => ({
   state: 'posting',
@@ -46,6 +54,33 @@ describe('BIL-05 run progress', () => {
       exception: 4,
       skipped: 6,
     });
+  });
+});
+
+describe('m8 run progress does not call a busy run stalled', () => {
+  it('m8: a posting run that the server keeps answering is not stalled before the documented bound', () => {
+    expect(STALL_AFTER_UNCHANGED_POLLS).toBeGreaterThan(UNCHANGED_POLLS_LIMIT);
+    let unchanged = 0;
+    for (let poll = 1; poll < STALL_AFTER_UNCHANGED_POLLS; poll += 1) {
+      const step = pollStep(run(), run(), unchanged, STALL_AFTER_UNCHANGED_POLLS);
+      unchanged = step.unchanged;
+      expect(step.poll, `poll ${poll}`).toBe(true);
+      expect(runStalled(run().state, unchanged), `poll ${poll}`).toBe(false);
+    }
+  });
+
+  it('m8: a run that has not moved for the whole bound is reported as stalled and polling stops', () => {
+    const step = pollStep(run(), run(), STALL_AFTER_UNCHANGED_POLLS - 1, STALL_AFTER_UNCHANGED_POLLS);
+    expect(step.poll).toBe(false);
+    expect(runStalled('posting', step.unchanged)).toBe(true);
+  });
+
+  it('m8: a run that is not posting is never reported as stalled', () => {
+    expect(runStalled('posted', STALL_AFTER_UNCHANGED_POLLS)).toBe(false);
+  });
+
+  it('m8: the bound is documented as sixty seconds of polling', () => {
+    expect(STALL_AFTER_UNCHANGED_POLLS * 2000).toBe(60_000);
   });
 });
 
