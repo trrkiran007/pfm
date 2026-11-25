@@ -50,7 +50,6 @@ import type {
   FeePlanRow,
   MemberRef,
   MoveInFact,
-  ParkingBillingRepository,
   TemplateChargeHead,
   UnitRef,
 } from './ports';
