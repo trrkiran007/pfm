@@ -10,7 +10,7 @@ Working rules:
 
 Status values: Open, Proposed (default awaiting owner), Accepted, Answered, Resolved, Launch gate.
 
-Last updated: 2026-11-26 (OQ-110 to OQ-112 proposed in I5 slice 1)
+Last updated: 2026-11-26 (OQ-110 to OQ-113 recorded in I5 slice 1)
 
 ## 1. BRD questions (section 14)
 
@@ -208,6 +208,7 @@ Last updated: 2026-11-26 (OQ-110 to OQ-112 proposed in I5 slice 1)
 | OQ-110 | Section 4 matrix, PAY-02, BR-PAY-06, BR-PAY-07, OQ-73, I5 slice 1 brief | The BRD matrix has no row for payment settings. The I5 slice 1 brief asks that tenant admin and property manager change them and the accountant reads them, which differs from `billing_setup` (property manager read only) and from `payment` (accountant creates and updates). Gateway credential writes stay tenant admin only (OQ-73) | Proposed for the owner: a `payment_settings` resource in the permission matrix, tenant admin read and update, property manager read and update, accountant read, auditor read, consumer none. Built as proposed in I5 slice 1 and marked for ratification | I5 | Proposed (owner to ratify) |
 | OQ-111 | PAY-02, OQ-08 | The BRD asks for a configurable minimum for partial payment but gives no default value | No minimum is configured by default (`partial_minimum_minor` null: any whole paise amount of at least 1). The owner may set a default value | I5 | Proposed (owner to confirm) |
 | OQ-112 | ADR-0011 cheque machine, Addendum A (OQ-07) | ADR-0011 lists the cheque path as `[pending_confirmation →] received`, and Addendum A allows `pending_confirmation` → `rejected` for pending payments in general. It does not say whether a declined cheque is rejected | Read as written in Addendum A: a cheque in `pending_confirmation` may be `rejected` (terminal, reason required, no number consumed). Implemented in I5 slice 1 | I5 | Proposed (owner to confirm) |
+| OQ-113 | Q-12, OQ-08, OQ-99, I5 slice 1 brief (feature flags) | The P1 flags `pay.convenience_fee`, `pay.settlement_import` and `rct.duplicate_reprint` cannot be registered without changing existing exact-equality assertions: `platformDefaults()` in the tenancy integration test and the flag maps in `apps/api/test/platform.int.test.ts` list every key. The brief says to stop and report in that case | Item stopped in I5 slice 1, not built; no flag key, no platform row and no assertion changed. Owner to decide whether those assertions may be updated (then the three flags land in a tenancy migration, 0047) | I5 | Open (owner decision) |
 | OQ-22 | Section 13 repository layout | The BRD layout has no home for application and infrastructure layers shared by `apps/api` and `apps/worker` | `packages/application/<context>` and `packages/infrastructure/<context>` (ADR-0001, ADR-0003) | I0 | Accepted |
 
 ## 4. Staging deployment gate (formerly pre-I0 gate; Akamai Cloud, Mumbai)
