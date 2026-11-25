@@ -399,6 +399,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
         (await registryQueries.getParkingAllotments(t, p, asOf, [...unitIds])).map((a) => ({
           flatUnitId: a.unitId,
           spaceUnitId: a.spaceUnitId,
+          // R5: the space's display label (its code) names its parking line.
+          spaceCode: a.spaceCode,
         })),
       // I4 slice 5 (R2, OQ-64): the billable members of the property for a recurring run (one published query).
       billableMembers: async (t, p) =>

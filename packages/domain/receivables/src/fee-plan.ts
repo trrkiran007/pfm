@@ -10,7 +10,7 @@ import { MAX_MONEY_PAISE } from './invoice-amounts';
  * above zero (M3).
  */
 export type PlanLineInput =
-  | { readonly kind: 'fixed'; readonly chargeHeadId: string; readonly amountMinor: bigint }
+  | { readonly kind: 'fixed'; readonly chargeHeadId: string; readonly amountMinor: bigint; readonly label?: string }
   | {
       readonly kind: 'per_area';
       readonly chargeHeadId: string;

@@ -175,6 +175,27 @@ describe('PRK-09 parking billed separately: one line per allotted space at the c
     ]);
   });
 
+  it('R5: each parking line names its space by display label and never by id', async () => {
+    await setFlag('prk.billing', true);
+    const { fx, parkingHead, flat } = await property();
+    await patchParking(fx.id, { version: 1, chargeHeadId: parkingHead, rateMinor: 40000 });
+    await patchSettings(fx.id, 1, { parkingIncluded: false });
+    const run = await preview(fx.id);
+    const descriptions = (
+      await sql<{ d: string }>(
+        h,
+        `SELECT l->>'description' AS d FROM receivables.invoice_run_item, jsonb_array_elements(snapshot->'lines') AS l
+          WHERE run_id = $1 AND subject_id = $2 AND l->>'chargeHeadId' = $3`,
+        [run.body.id, flat, parkingHead],
+      )
+    ).map((r) => r.d);
+    expect(descriptions).toHaveLength(2);
+    for (const d of descriptions) {
+      expect(d).toMatch(/^Parking space \S+/);
+      expect(d).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-/);
+    }
+  });
+
   it('PRK-09: a parking space is never invoiced on its own (UNIT_NOT_BILLABLE), and a flat with no allotment is unchanged', async () => {
     await setFlag('prk.billing', true);
     const { fx, parkingHead, flatNone } = await property();

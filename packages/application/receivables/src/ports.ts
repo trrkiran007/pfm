@@ -430,7 +430,7 @@ export interface BillingParties {
     propertyId: string,
     flatUnitIds: readonly string[],
     asOf: Date,
-  ): Promise<{ readonly flatUnitId: string; readonly spaceUnitId: string }[]>;
+  ): Promise<{ readonly flatUnitId: string; readonly spaceUnitId: string; readonly spaceCode: string }[]>;
 }
 
 /** The two parties an account can belong to (BIL-03, OQ-64). */

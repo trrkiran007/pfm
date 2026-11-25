@@ -187,6 +187,26 @@ describe('BIL-14 pro-rata of a move-in: the flat is pro-rated only with "skip va
     ]);
   });
 
+  it('R5: a pro-rated line states the days it bills from the server ("N of D days")', async () => {
+    await setFlag('bil.pro_rata', true);
+    const { fx } = await property();
+    const period = periodOf();
+    const occupant = await memberOf(fx.id, 'S9 Days Occupant');
+    await occupy(fx.id, fx.units['P-001']!, occupant, period.move, true);
+    expect((await patchSettings(fx.id, 1, { skipVacantUnits: true, proRataEnabled: true })).status).toBe(200);
+    const run = await preview(fx.id, period.start);
+    const descriptions = (
+      await sql<{ d: string }>(
+        h,
+        `SELECT l->>'description' AS d FROM receivables.invoice_run_item, jsonb_array_elements(snapshot->'lines') AS l
+          WHERE run_id = $1 AND subject_id = $2`,
+        [run.body.id, fx.units['P-001']!],
+      )
+    ).map((r) => r.d);
+    expect(descriptions).toHaveLength(2);
+    for (const d of descriptions) expect(d).toContain(`(${period.occupied} of ${period.days} days)`);
+  });
+
   it('BIL-14 (OQ-75): with skip vacant off, a flat is billed in full even with a move-in in the period', async () => {
     await setFlag('bil.pro_rata', true);
     const { fx } = await property();

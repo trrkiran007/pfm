@@ -100,6 +100,8 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
         (await registryQueries.getParkingAllotments(t, p, asOf, [...unitIds])).map((a) => ({
           flatUnitId: a.unitId,
           spaceUnitId: a.spaceUnitId,
+          // R5: the space's display label (its code) names its parking line.
+          spaceCode: a.spaceCode,
         })),
       billableMembers: async (t, p) =>
         (await residencyQueries.getBillableMembers(t, p)).map((m) => ({ id: m.id, name: m.name, status: m.status })),

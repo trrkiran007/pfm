@@ -131,6 +131,8 @@ export function parkingBilling(input: {
   readonly separate: boolean;
   readonly flagOn: boolean;
   readonly spaceCount: number;
+  /** R5: the display label of each allotted space (its code), in line order; a line reads "Parking space <label>". */
+  readonly spaceLabels?: readonly string[];
   readonly chargeHeadId: string | null;
   readonly rateMinor: bigint | null;
 }): ParkingBilling {
@@ -140,10 +142,11 @@ export function parkingBilling(input: {
     return { kind: 'exception', code: 'PARKING_NOT_CONFIGURED' };
   return {
     kind: 'lines',
-    lines: Array.from({ length: input.spaceCount }, () => ({
+    lines: Array.from({ length: input.spaceCount }, (_, i) => ({
       kind: 'fixed' as const,
       chargeHeadId: input.chargeHeadId as string,
       amountMinor: input.rateMinor as bigint,
+      ...(input.spaceLabels !== undefined ? { label: `Parking space ${input.spaceLabels[i] ?? String(i + 1)}` } : {}),
     })),
   };
 }
@@ -156,6 +159,8 @@ export interface PreviewLine {
   readonly taxMinor: bigint;
   readonly cgstMinor: bigint;
   readonly sgstMinor: bigint;
+  /** R5: the line's own description when the priced line names one (a parking line names its space); absent otherwise. */
+  readonly label?: string;
 }
 
 export interface PreviewAccountResult {
@@ -225,13 +230,18 @@ export function previewAccount(input: PreviewAccountInput): PreviewAccountResult
     return [{ ...p, amountMinor }];
   });
   if (amounts.length === 0) return exception('ZERO_TOTAL', warnings);
-  const taxable: { chargeHeadId: string; amountMinor: bigint; taxRateBp: bigint }[] = [];
+  const taxable: { chargeHeadId: string; amountMinor: bigint; taxRateBp: bigint; label?: string }[] = [];
   for (const p of amounts) {
     const line = planLines[p.index];
     const head = line ? input.heads.get(line.chargeHeadId) : undefined;
     if (!line || !head) return exception('CHARGE_HEAD_MISSING', warnings);
     if (head.ledgerCode === null) return exception('LEDGER_CODE_MISSING', warnings);
-    taxable.push({ chargeHeadId: head.chargeHeadId, amountMinor: p.amountMinor, taxRateBp: head.taxRateBp });
+    taxable.push({
+      chargeHeadId: head.chargeHeadId,
+      amountMinor: p.amountMinor,
+      taxRateBp: head.taxRateBp,
+      ...(line.kind === 'fixed' && line.label !== undefined ? { label: line.label } : {}),
+    });
   }
   const totals = invoiceTotals(taxable, input.roundOffEnabled);
   if (!totals.ok) return exception(exceptionOfDomainCode(totals.error.code), warnings);
@@ -243,6 +253,7 @@ export function previewAccount(input: PreviewAccountInput): PreviewAccountResult
     taxMinor: l.taxMinor,
     cgstMinor: l.cgstMinor,
     sgstMinor: l.sgstMinor,
+    ...(taxable[i]?.label !== undefined ? { label: taxable[i]?.label } : {}),
   }));
   return {
     state: 'ready',

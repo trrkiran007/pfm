@@ -199,6 +199,8 @@ export interface PlanningFacts {
   /** A6: the primary occupant (member id) of each unit, and the allotted parking spaces of each unit, read before the transaction. */
   readonly occupantOf: ReadonlyMap<string, string>;
   readonly allotmentsOf: ReadonlyMap<string, readonly string[]>;
+  /** R5: the display label (code) of each allotted space, by space unit id. */
+  readonly spaceLabelOf?: ReadonlyMap<string, string>;
   readonly labelOf: ReadonlyMap<string, string>;
   readonly settings: BillingSettings;
   readonly period: { readonly start: LocalDate; readonly end: LocalDate } | null;
@@ -262,8 +264,11 @@ function payloadOf(
     ...(facts.occupancyStart !== undefined ? { occupancyStart: facts.occupancyStart } : {}),
     lines: result.lines.map((l) => ({
       chargeHeadId: l.chargeHeadId,
-      // C6: an omitted description (the field is optional) is the charge head's name, never an empty line.
-      description: descriptions.get(l.chargeHeadId) || heads.get(l.chargeHeadId)?.name || '',
+      // C6: an omitted description (the field is optional) is the charge head's name, never an empty line. R5: a parking line
+      // names its space, and a pro-rated line states the days it bills.
+      description: `${l.label ?? (descriptions.get(l.chargeHeadId) || heads.get(l.chargeHeadId)?.name || '')}${
+        facts.daysNote ? ` (${facts.daysNote})` : ''
+      }`,
       hsnSac: heads.get(l.chargeHeadId)?.hsnSac ?? null,
       taxRateBp: l.taxRateBp.toString(),
       amountMinor: l.amountMinor.toString(),
@@ -379,6 +384,8 @@ interface SubjectFacts {
   readonly unitLabel: string | null;
   /** BIL-14: the move-in day the item is pro-rated from; absent when it is not pro-rated. */
   readonly occupancyStart?: LocalDate;
+  /** R5: the days a pro-rated item bills, for its line descriptions ("12 of 30 days"); absent when not pro-rated. */
+  readonly daysNote?: string;
 }
 const NO_SUBJECT_FACTS: SubjectFacts = { occupantMemberId: null, parkingSpaceIds: [], unitLabel: null };
 const subjectFactsOf = (f: PlanningFacts, unitId: string): SubjectFacts => ({
@@ -496,6 +503,7 @@ function planRecurring(units: readonly UnitRef[], f: PlanningFacts): PlannedItem
       separate: !f.settings.parkingIncluded,
       flagOn: f.flags?.parking === true,
       spaceCount: (f.allotmentsOf.get(u.id) ?? []).length,
+      spaceLabels: (f.allotmentsOf.get(u.id) ?? []).map((id, i) => f.spaceLabelOf?.get(id) ?? String(i + 1)),
       chargeHeadId: f.parkingTerms?.chargeHeadId ?? null,
       rateMinor: f.parkingTerms?.rateMinor ?? null,
     });
@@ -651,9 +659,16 @@ function proRataFor(
 /** BIL-14 / BR-BIL-03: the move-in day a pro-rated item stores with its snapshot. */
 const withMoveIn = (
   facts: SubjectFacts,
-  proRata: { readonly occupiedDays: number } | undefined,
+  proRata: { readonly occupiedDays: number; readonly daysInCycle: number } | undefined,
   moveIn: LocalDate | undefined,
-): SubjectFacts => (proRata && moveIn !== undefined ? { ...facts, occupancyStart: moveIn } : facts);
+): SubjectFacts =>
+  proRata && moveIn !== undefined
+    ? {
+        ...facts,
+        occupancyStart: moveIn,
+        daysNote: `${proRata.occupiedDays} of ${proRata.daysInCycle} days`,
+      }
+    : facts;
 
 /** The planning reads of one moment, in one REPEATABLE READ transaction (m1): the rows the rules need, no writes. */
 async function readFacts(
@@ -728,6 +743,8 @@ interface PlanFacts {
   readonly allotmentsOf: ReadonlyMap<string, readonly string[]>;
   /** BIL-07 / BR-BIL-03: the unit code of each unit at this read (copied onto the item payload, never hashed). */
   readonly labelOf: ReadonlyMap<string, string>;
+  /** R5: the display label (code) of each allotted space, by space unit id. */
+  readonly spaceLabelOf?: ReadonlyMap<string, string>;
 }
 
 export class InvoiceRunService {
@@ -750,6 +767,7 @@ export class InvoiceRunService {
         occupantOf: facts.occupantOf,
         allotmentsOf: facts.allotmentsOf,
         labelOf: facts.labelOf,
+        spaceLabelOf: facts.spaceLabelOf,
         flags: facts.flags,
         ...moveInsIn(facts.moveIns, read.period),
       };
@@ -842,16 +860,20 @@ export class InvoiceRunService {
   ): Promise<Omit<PlanFacts, 'flags' | 'moveIns'>> {
     const occupantOf = new Map<string, string>();
     const allotmentsOf = new Map<string, string[]>();
+    const spaceLabelOf = new Map<string, string>();
     const unitIds = units.map((u) => u.id);
     if (unitIds.length > 0) {
       const asOf = this.d.clock.now();
       for (const o of await this.d.parties.primaryOccupants(tenantId, propertyId, unitIds, asOf))
         occupantOf.set(o.unitId, o.memberId);
-      for (const a of await this.d.parties.parkingAllotments(tenantId, propertyId, unitIds, asOf))
+      // One batched read for the allotments and their space labels (R5).
+      for (const a of await this.d.parties.parkingAllotments(tenantId, propertyId, unitIds, asOf)) {
         allotmentsOf.set(a.flatUnitId, [...(allotmentsOf.get(a.flatUnitId) ?? []), a.spaceUnitId]);
+        spaceLabelOf.set(a.spaceUnitId, a.spaceCode);
+      }
     }
     const labelOf = new Map(units.map((u) => [u.id, u.code] as const));
-    return { units, members, occupantOf, allotmentsOf, labelOf };
+    return { units, members, occupantOf, allotmentsOf, labelOf, spaceLabelOf };
   }
 
   /** BIL-05 / BIL-08: a preview. Writes the run and its items only; no invoice, number, ledger row or account. */
