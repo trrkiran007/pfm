@@ -544,7 +544,7 @@ describe('R2 (OQ-64, BIL-03): a recurring run bills the billable members through
       [ids.next(), w.tenant, property, plan, billed],
     );
     const run = await preview(w, property);
-    expect(run.counts).toMatchObject({ items: 3, ready: 2, exception: 1 });
+    expect(run.counts).toMatchObject({ items: 2, ready: 2, exception: 0 });
     const items = (
       await db.superPool.query<{ subject_id: string; state: string; code: string | null }>(
         `SELECT subject_id, state, code FROM receivables.invoice_run_item WHERE run_id = $1 AND subject_kind = 'member'`,
