@@ -56,10 +56,10 @@ const FORM_KEYS = [
 
 describe('NFR-15 billing strings', () => {
   it('NFR-15: every billing string literal and every enumerated key is in messages/en.json', () => {
-    const files = filesUnder(join(SRC, 'app', 'app', 'billing')).concat([
-      join(SRC, 'components', 'billing-ui.tsx'),
-      join(SRC, 'components', 'fee-plan-lines.tsx'),
-    ]);
+    const files = filesUnder(join(SRC, 'app', 'app', 'billing')).concat(
+      filesUnder(join(SRC, 'app', 'app', 'my-billing')),
+      [join(SRC, 'components', 'billing-ui.tsx'), join(SRC, 'components', 'fee-plan-lines.tsx')],
+    );
     const used = new Set<string>();
     for (const file of files) {
       const text = readFileSync(file, 'utf8');

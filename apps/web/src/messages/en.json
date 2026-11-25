@@ -736,5 +736,22 @@
   "billing.bulk.tooManyTargets": "A bulk run takes at most 5,000 units or members.",
   "billing.bulk.duplicateTarget": "A unit or member can be chosen only once.",
   "billing.bulk.tooManyLines": "A bulk run takes at most 50 lines.",
-  "billing.bulk.duplicateHead": "A charge head can be used on one line only."
+  "billing.bulk.duplicateHead": "A charge head can be used on one line only.",
+  "nav.myBilling": "My dues",
+  "billing.consumer.title": "My dues",
+  "billing.consumer.help": "The dues and the advance on your accounts in this property, as the server reports them.",
+  "billing.consumer.empty": "You have no billable accounts in this property.",
+  "billing.consumer.invoicesLink": "My invoices",
+  "billing.consumer.statementLink": "Statement",
+  "billing.consumer.invoicesTitle": "My invoices",
+  "billing.consumer.invoicesEmpty": "No invoices yet.",
+  "billing.consumer.view": "View",
+  "billing.consumer.invoiceTitle": "Invoice",
+  "billing.consumer.pdf": "Open PDF",
+  "billing.consumer.pdfNotReady": "The PDF of this invoice is not ready yet. Try again in a moment.",
+  "billing.consumer.backDues": "Back to my dues",
+  "billing.consumer.backInvoices": "Back to my invoices",
+  "billing.consumer.statementTitle": "Statement",
+  "billing.consumer.exportPdf": "Request PDF",
+  "billing.consumer.noAccount": "This account is not available to you."
 }

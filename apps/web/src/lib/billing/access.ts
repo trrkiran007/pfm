@@ -34,3 +34,6 @@ export const canReadInvoices = (roles: readonly string[]) =>
 
 /** Any billing screen at all (the navigation entry). */
 export const canUseBilling = (roles: readonly string[]) => canReadBilling(roles) || canReadInvoices(roles);
+
+/** BR-ACC-02 / OQ-94: the consumer's own dues, invoices and statement under /me (the server decides every read). */
+export const canUseConsumerBilling = (roles: readonly string[]) => has(roles, 'CONSUMER');
