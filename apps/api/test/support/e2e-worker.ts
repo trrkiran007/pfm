@@ -19,14 +19,15 @@ import { sql } from './receivables-s2';
 const ids = new UuidV7Generator();
 const kek = Buffer.alloc(32, 7);
 
-function uowOf(h: Harness) {
+export function uowOf(h: Harness): PgReceivablesUnitOfWork {
   return new PgReceivablesUnitOfWork({ pool: h.built.pool, kek, ids, clock: h.clock });
 }
 
-function posterOf(h: Harness): InvoiceRunPoster {
+/** The run poster the worker composes, over the API harness's database and published queries (NFR-02 harness reuses it). */
+export function posterOf(h: Harness, uow: PgReceivablesUnitOfWork = uowOf(h)): InvoiceRunPoster {
   const s = h.built.services;
   return new InvoiceRunPoster({
-    uow: uowOf(h),
+    uow,
     ids,
     clock: h.clock,
     properties: {

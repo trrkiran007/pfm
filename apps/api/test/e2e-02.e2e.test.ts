@@ -101,8 +101,7 @@ afterAll(async () => {
 /** Preview, post, drive the worker to the end, and read the run back through the API. */
 async function previewAndPost(propertyId: string, body: Record<string, unknown>) {
   const preview = await client.POST('/api/v1/properties/{propertyId}/invoice-runs', {
-    params: { path: { propertyId } },
-    headers: { 'Idempotency-Key': key() },
+    params: { path: { propertyId }, header: { 'idempotency-key': key() } },
     body: body as never,
   });
   expect(preview.response.status, JSON.stringify(preview.error)).toBe(201);
@@ -111,8 +110,7 @@ async function previewAndPost(propertyId: string, body: Record<string, unknown>)
 
 async function postRun(propertyId: string, run: { id: string; version: number }) {
   const posted = await client.POST('/api/v1/properties/{propertyId}/invoice-runs/{runId}/post', {
-    params: { path: { propertyId, runId: run.id } },
-    headers: { 'Idempotency-Key': key() },
+    params: { path: { propertyId, runId: run.id }, header: { 'idempotency-key': key() } },
     body: { version: run.version },
   });
   expect(posted.response.status, JSON.stringify(posted.error)).toBe(202);
