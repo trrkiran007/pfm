@@ -69,6 +69,8 @@ const BRD_MATRIX: Record<string, [string, string, string, string, string, string
   // OQ-73 (I4): collecting entity writes are tenant admin only (the use case checks the role); series and billing
   // settings are tenant admin and accountant; property manager and auditor read.
   billing_setup: ['CRUD', 'R', 'RU', '', 'R', ''],
+  // I5 slice 1 (OQ-110, proposed): payment settings are changed by tenant admin and property manager; accountant reads.
+  payment_settings: ['RU', 'RU', 'R', '', 'R', ''],
 };
 const COLUMNS: TenantRole[] = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'];
 const ACTIONS: Action[] = ['create', 'read', 'update', 'delete', 'approve', 'request'];
