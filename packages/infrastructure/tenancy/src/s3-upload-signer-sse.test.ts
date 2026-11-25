@@ -35,7 +35,10 @@ describe('F2 signed uploads and server-side encryption (CLAUDE.md 11)', () => {
     );
     // the existing binding of key, type and size still holds
     expect(policyOf(r.fields).conditions).toEqual(
-      expect.arrayContaining([['content-length-range', 1, 2_097_152], ['eq', '$Content-Type', 'image/png']]),
+      expect.arrayContaining([
+        ['content-length-range', 1, 2_097_152],
+        ['eq', '$Content-Type', 'image/png'],
+      ]),
     );
   });
 

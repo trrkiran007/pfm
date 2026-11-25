@@ -1,6 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
-import { dirname, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, relative, resolve, sep } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { createS3Client } from './s3-client';
 
@@ -14,7 +13,7 @@ describe('F1 shared S3 client factory', () => {
   it('F1: with an endpoint the client is path-style against that endpoint (the local object store)', async () => {
     const client = createS3Client({ ...base, endpoint: 'http://localhost:9000' });
     expect(client.config.forcePathStyle).toBe(true);
-    const endpoint = await client.config.endpoint();
+    const endpoint = await client.config.endpoint!();
     expect({ hostname: endpoint.hostname, port: endpoint.port, protocol: endpoint.protocol }).toEqual({
       hostname: 'localhost',
       port: 9000,
@@ -52,8 +51,7 @@ describe('F1 shared S3 client factory', () => {
 
 describe('F1 guard: no S3 client is constructed outside the factory', () => {
   it('F1: `new S3Client` appears in source only inside platform/src/s3/s3-client.ts', () => {
-    const here = dirname(fileURLToPath(import.meta.url));
-    const repo = resolve(here, '../../../../..');
+    const repo = resolve(__dirname, '../../../../..');
     const hits: string[] = [];
     const walk = (dir: string) => {
       for (const name of readdirSync(dir)) {
