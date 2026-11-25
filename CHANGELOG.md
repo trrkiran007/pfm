@@ -2,6 +2,16 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## Unreleased — I5 Payments & Gapless Receipts
+
+### Added (I5 slice 0: I4 carry-overs)
+- Render queue for invoice PDFs, cancelled-invoice re-renders and statement exports, fed from the outbox with one job per event, idempotent, retried with backoff and dead-lettered once with an alert on any final failure; dead letters hold ids only (BIL-07, BIL-13, RCT-01, ADR-0006, CLAUDE.md sections 9 and 10).
+- One validated S3 client factory for every context, and optional server-side encryption on stored objects and signed uploads (API-07, ADR-0008, OQ-109).
+- Bucket access checks (anonymous access denied, UUID-only keys, expiring signed links) and an unapplied production bucket policy template (OQ-109).
+
+### Fixed (I5 slice 0)
+- The BR-ACC-02 move-out test uses the property's local date, so it no longer fails between 00:00 and 05:30 IST.
+
 ## v0.1.0-i4 — I4 Billing & Maintenance Fee Runs (2026-11-25)
 
 ### Added (I4 slice 1: receivables foundation)
