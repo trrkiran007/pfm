@@ -873,6 +873,7 @@ describe('BR-MNY-05 / ADM-04 the financial year follows the start month', () => 
       proRataEnabled: false,
       parkingIncluded: true,
       financialYearStartMonth: 4,
+      signedLinkSeconds: 300,
       version: 1,
     });
     expect(await sql(`SELECT 1 FROM receivables.property_billing WHERE property_id = $1`, [p])).toHaveLength(0);
