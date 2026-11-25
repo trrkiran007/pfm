@@ -10,6 +10,11 @@ export interface S3Config {
   readonly bucket: string;
   readonly accessKeyId?: string | undefined;
   readonly secretAccessKey?: string | undefined;
+  /**
+   * I5 slice 0 fix F2 (CLAUDE.md 11): S3_SERVER_SIDE_ENCRYPTION. When set, every signed upload names the encryption as a form field
+   * and a pinned policy condition, so the production bucket policy's encryption rule accepts the upload. Unset for the local store.
+   */
+  readonly serverSideEncryption?: 'AES256' | undefined;
 }
 
 /**
@@ -30,14 +35,16 @@ export class S3UploadSigner implements UploadSigner {
   }
 
   async presignUpload(input: { key: string; contentType: string; maxBytes: number; expiresInSeconds: number }) {
+    const sse = this.cfg.serverSideEncryption;
     const { url, fields } = await createPresignedPost(this.s3, {
       Bucket: this.cfg.bucket,
       Key: input.key,
       Conditions: [
         ['content-length-range', 1, input.maxBytes],
         ['eq', '$Content-Type', input.contentType],
+        ...(sse ? [{ 'x-amz-server-side-encryption': sse }] : []),
       ],
-      Fields: { 'Content-Type': input.contentType },
+      Fields: { 'Content-Type': input.contentType, ...(sse ? { 'x-amz-server-side-encryption': sse } : {}) },
       Expires: input.expiresInSeconds,
     });
     return { url, fields, expiresAt: new Date(Date.now() + input.expiresInSeconds * 1000).toISOString() };

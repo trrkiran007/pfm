@@ -221,6 +221,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
           bucket: env.S3_BUCKET,
           accessKeyId: env.S3_ACCESS_KEY_ID,
           secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+          serverSideEncryption: env.S3_SERVER_SIDE_ENCRYPTION,
         })
       : new FakeUploadSigner());
 
