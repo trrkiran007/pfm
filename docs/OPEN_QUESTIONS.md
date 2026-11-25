@@ -10,7 +10,7 @@ Working rules:
 
 Status values: Open, Proposed (default awaiting owner), Accepted, Answered, Resolved, Launch gate.
 
-Last updated: 2026-11-22 (OQ-81 to OQ-87 accepted)
+Last updated: 2026-11-26 (OQ-110 to OQ-112 proposed in I5 slice 1)
 
 ## 1. BRD questions (section 14)
 
@@ -205,6 +205,9 @@ Last updated: 2026-11-22 (OQ-81 to OQ-87 accepted)
 | OQ-107 | PAY-03, PAY-08, BR-PAY-02 | A webhook for an unknown order, or for a credential that has been replaced | Stored raw, answered 200, flagged for review with an alert; never applied to another entity. Owner ruling, 2026-11-25 | I5 | Accepted |
 | OQ-108 | RCT-05, OQ-12 | Receipt delivery when the payer has no enabled channel | The receipt is always available under `/me`; the notifier records `skipped_no_channel`. Owner ruling, 2026-11-25 | I5 | Accepted |
 | OQ-109 | NFR (encryption at rest), API-07, ADR-0009, I5 slice 0 | The bucket policy drafted in I5 slice 0 uses AWS S3 condition keys (`aws:PrincipalArn`, `s3:x-amz-server-side-encryption`) and requires SSE-S3 on every upload, but production object storage is Akamai Object Storage (ADR-0009), whose support for these keys and for SSE-S3 is unverified; the local store (SeaweedFS) rejects SSE-S3 | Before launch, verify on Akamai which policy conditions and encryption modes it honours (SSE-S3, SSE-C or provider-managed at-rest encryption); rewrite the policy for what it supports; `S3_SERVER_SIDE_ENCRYPTION` stays optional and unset until then, and the policy JSON is not applied. A launch gate, not a build blocker. Owner ruling, 2026-11-25 | I5 (launch gate) | Accepted |
+| OQ-110 | Section 4 matrix, PAY-02, BR-PAY-06, BR-PAY-07, OQ-73, I5 slice 1 brief | The BRD matrix has no row for payment settings. The I5 slice 1 brief asks that tenant admin and property manager change them and the accountant reads them, which differs from `billing_setup` (property manager read only) and from `payment` (accountant creates and updates). Gateway credential writes stay tenant admin only (OQ-73) | Proposed for the owner: a `payment_settings` resource in the permission matrix, tenant admin read and update, property manager read and update, accountant read, auditor read, consumer none. Built as proposed in I5 slice 1 and marked for ratification | I5 | Proposed (owner to ratify) |
+| OQ-111 | PAY-02, OQ-08 | The BRD asks for a configurable minimum for partial payment but gives no default value | No minimum is configured by default (`partial_minimum_minor` null: any whole paise amount of at least 1). The owner may set a default value | I5 | Proposed (owner to confirm) |
+| OQ-112 | ADR-0011 cheque machine, Addendum A (OQ-07) | ADR-0011 lists the cheque path as `[pending_confirmation →] received`, and Addendum A allows `pending_confirmation` → `rejected` for pending payments in general. It does not say whether a declined cheque is rejected | Read as written in Addendum A: a cheque in `pending_confirmation` may be `rejected` (terminal, reason required, no number consumed). Implemented in I5 slice 1 | I5 | Proposed (owner to confirm) |
 | OQ-22 | Section 13 repository layout | The BRD layout has no home for application and infrastructure layers shared by `apps/api` and `apps/worker` | `packages/application/<context>` and `packages/infrastructure/<context>` (ADR-0001, ADR-0003) | I0 | Accepted |
 
 ## 4. Staging deployment gate (formerly pre-I0 gate; Akamai Cloud, Mumbai)
