@@ -39,6 +39,7 @@ import {
   DrizzleFeePlanRepository,
 } from './catalogue-repositories';
 import { PgInvoiceRunItemRepository, PgInvoiceRunRepository } from './invoice-run-repositories';
+import { PgParkingBillingRepository } from './parking-billing-repository';
 import { PgStatementExportRepository } from './statement-export-repository';
 import { PgReconciliationFindingRepository, PgReconciliationReader } from './reconciliation-repositories';
 import {
@@ -288,6 +289,7 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       accounts: new PgAccountRepository(client, this.d.ids, tenantId, propertyId, actor),
       invoices: new PgInvoiceRepository(client, tenantId, propertyId, actor),
       statementExports: new PgStatementExportRepository(client, tenantId, propertyId, actor),
+      parkingBilling: new PgParkingBillingRepository(client, tenantId, propertyId, actor),
       renderClaims: {
         take: async ({ consumer, subjectId, ownerId, leaseUntil, now }) => {
           // The claim is taken when it is free or its lease has lapsed by the injected clock (never the database clock).

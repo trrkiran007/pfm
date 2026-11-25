@@ -11,7 +11,7 @@ import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables'
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import type { Pool } from '@propsquare/platform';
-import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import type { Clock, IdGenerator, LocalDate } from '@propsquare/shared-kernel';
 import { createHash } from 'node:crypto';
 
 export interface ReceivablesWorkerDeps {
@@ -88,6 +88,14 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
           taxCode: h.taxCode,
         })),
       primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
+      // I4 slice 9 (BIL-14): the occupancies that start inside a window, for the move-ins of a pro-rated run (one published query).
+      occupanciesStartingBetween: async (t, p, from, to) =>
+        (await residencyQueries.getOccupanciesStartingBetween(t, p, from, to)).map((o) => ({
+          unitId: o.unitId,
+          memberId: o.memberId,
+          isPrimary: o.isPrimary,
+          startDate: o.startDate as LocalDate,
+        })),
       parkingAllotments: async (t, p, unitIds, asOf) =>
         (await registryQueries.getParkingAllotments(t, p, asOf, [...unitIds])).map((a) => ({
           flatUnitId: a.unitId,

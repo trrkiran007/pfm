@@ -37,7 +37,25 @@ export interface UnitOccupantFact {
   readonly endDate: string | null;
 }
 
+/** I4 slice 9 (BIL-14): an occupancy that starts inside a window (the unit it is of, the member, primary or not, its start). */
+export interface MoveInOccupancyFact {
+  readonly unitId: string;
+  readonly memberId: string;
+  readonly isPrimary: boolean;
+  readonly startDate: string;
+}
+
 export interface ResidencyQueries {
+  /**
+   * I4 slice 9 (BIL-14, additive): the occupancies of the property starting between `from` and `to` (property-local dates,
+   * both inclusive), in one read. Read-only and may be stale.
+   */
+  getOccupanciesStartingBetween(
+    tenantId: string,
+    propertyId: string,
+    from: string,
+    to: string,
+  ): Promise<MoveInOccupancyFact[]>;
   /** Primary member per unit active on `asOf` (billing parties in I4). */
   getPrimaryOccupants(
     tenantId: string,

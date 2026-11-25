@@ -14,7 +14,7 @@ import type {
   PropertySettingRepository,
 } from '@propsquare/application-residency';
 import type { FamilyInvitation, JoinCode, JoinRequest, Member, Occupancy } from '@propsquare/domain-residency';
-import { and, asc, desc, eq, gt, gte, inArray, isNull, ne, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNull, lte, ne, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -273,6 +273,16 @@ export class DrizzleOccupancyRepository implements OccupancyRepository {
       .select()
       .from(s.occupancy)
       .where(and(eq(s.occupancy.unitId, unitId), this.scope()))
+      .orderBy(asc(s.occupancy.startDate), asc(s.occupancy.id));
+    return rows.map(toOccupancy);
+  }
+
+  /** I4 slice 9 (BIL-14): the occupancies starting in [from, to], in one query (the scope is this tenant and property). */
+  async startingBetween(from: string, to: string): Promise<Occupancy[]> {
+    const rows = await this.db
+      .select()
+      .from(s.occupancy)
+      .where(and(gte(s.occupancy.startDate, from), lte(s.occupancy.startDate, to), this.scope()))
       .orderBy(asc(s.occupancy.startDate), asc(s.occupancy.id));
     return rows.map(toOccupancy);
   }

@@ -15,6 +15,9 @@ import {
 } from '@propsquare/application-kernel';
 import {
   billingPeriodContaining,
+  daysInPeriod,
+  occupiedDaysInPeriod,
+  parkingBilling,
   danglingAssignments,
   DEFAULT_BILLING_SETTINGS,
   dueDateFor,
@@ -35,6 +38,7 @@ import {
   type RunResolution,
 } from '@propsquare/domain-receivables';
 import {
+  addDays,
   domainError,
   err,
   localDateInZone,
@@ -58,6 +62,8 @@ import {
 import type {
   AccountParty,
   BillingParties,
+  MoveInFact,
+  BillingFlag,
   ChargeHeadRow,
   FeePlanLineRow,
   FeePlanRow,
@@ -66,6 +72,7 @@ import type {
   InvoiceRunRow,
   InvoiceRunStateName,
   MemberRef,
+  ParkingBillingRow,
   R,
   ReceivablesDeps,
   ReceivablesTx,
@@ -174,8 +181,21 @@ interface PlannedItem {
   readonly content: RunItemSnapshot | null;
 }
 
+/** BIL-14 / PRK-09: the flags of the run, read before the transaction (a flag off is never a change of the run's rules). */
+export interface RunFlags {
+  readonly proRata: boolean;
+  readonly parking: boolean;
+}
+
 /** The planning facts of one moment, read in one REPEATABLE READ transaction (m1). */
 export interface PlanningFacts {
+  /** BIL-14 / PRK-09: the flags the run is planned with; absent means both off (a run planned before slice 9's facts). */
+  readonly flags?: RunFlags;
+  /** BIL-14 (OQ-75): the move-in day of each unit (its primary occupancy starting in the period) and of each member. */
+  readonly unitMoveIn?: ReadonlyMap<string, LocalDate>;
+  readonly memberMoveIn?: ReadonlyMap<string, LocalDate>;
+  /** PRK-09 / OQ-76: the parking charge of the property (null when no terms are stored). */
+  readonly parkingTerms?: { readonly chargeHeadId: string | null; readonly rateMinor: bigint | null } | null;
   /** A6: the primary occupant (member id) of each unit, and the allotted parking spaces of each unit, read before the transaction. */
   readonly occupantOf: ReadonlyMap<string, string>;
   readonly allotmentsOf: ReadonlyMap<string, readonly string[]>;
@@ -239,6 +259,7 @@ function payloadOf(
     occupantMemberId: facts.occupantMemberId,
     parkingSpaceIds: [...facts.parkingSpaceIds],
     unitLabel: facts.unitLabel,
+    ...(facts.occupancyStart !== undefined ? { occupancyStart: facts.occupancyStart } : {}),
     lines: result.lines.map((l) => ({
       chargeHeadId: l.chargeHeadId,
       // C6: an omitted description (the field is optional) is the charge head's name, never an empty line.
@@ -282,6 +303,7 @@ function contentOf(
 ): RunItemSnapshot {
   return {
     subjectKey,
+    ...(facts.occupancyStart !== undefined ? { occupancyStart: facts.occupancyStart } : {}),
     occupantMemberId: facts.occupantMemberId,
     parkingSpaceIds: [...facts.parkingSpaceIds],
     feePlanId,
@@ -355,6 +377,8 @@ interface SubjectFacts {
   readonly parkingSpaceIds: readonly string[];
   /** BIL-07 / BR-BIL-03: the unit code at the read (null for a member). */
   readonly unitLabel: string | null;
+  /** BIL-14: the move-in day the item is pro-rated from; absent when it is not pro-rated. */
+  readonly occupancyStart?: LocalDate;
 }
 const NO_SUBJECT_FACTS: SubjectFacts = { occupantMemberId: null, parkingSpaceIds: [], unitLabel: null };
 const subjectFactsOf = (f: PlanningFacts, unitId: string): SubjectFacts => ({
@@ -408,6 +432,9 @@ export function planRecurringMembers(
       : { ok: false, code: 'NO_FEE_PLAN' };
     const accountId = f.accountOf.get(key) ?? null;
     const alreadyInvoiced = plan !== undefined && accountId !== null && f.invoiced.has(accountId);
+    // BIL-14 (OQ-75): a member account is pro-rated for a move-in inside the period.
+    const moveIn = f.memberMoveIn?.get(m.id);
+    const proRata = proRataFor(f, moveIn);
     const result = previewAccount({
       subject: { kind: 'member', memberId: m.id },
       resolution,
@@ -419,6 +446,7 @@ export function planRecurringMembers(
       roundOffEnabled: f.settings.roundOffEnabled,
       vacant: false,
       skipVacantUnits: f.settings.skipVacantUnits,
+      ...(proRata ? { proRata } : {}),
     });
     return [
       fromPreview(
@@ -430,7 +458,7 @@ export function planRecurringMembers(
         new Map(),
         plan ? { id: plan.id, version: plan.version } : null,
         key,
-        NO_SUBJECT_FACTS,
+        withMoveIn(NO_SUBJECT_FACTS, proRata, moveIn),
       ),
     ];
   });
@@ -460,6 +488,17 @@ function planRecurring(units: readonly UnitRef[], f: PlanningFacts): PlannedItem
       : { ok: false, code: 'NO_FEE_PLAN' };
     const accountId = f.accountOf.get(key) ?? null;
     const alreadyInvoiced = plan !== undefined && accountId !== null && f.invoiced.has(accountId);
+    // BIL-14 (OQ-75): a unit is pro-rated only when "skip vacant units" is on (a vacant unit billed in full has no occupied days).
+    const moveIn = f.settings.skipVacantUnits ? f.unitMoveIn?.get(u.id) : undefined;
+    const proRata = proRataFor(f, moveIn);
+    // PRK-09 (OQ-76): the parking of the flat, one line per allotted space when it is billed separately.
+    const parking = parkingBilling({
+      separate: !f.settings.parkingIncluded,
+      flagOn: f.flags?.parking === true,
+      spaceCount: (f.allotmentsOf.get(u.id) ?? []).length,
+      chargeHeadId: f.parkingTerms?.chargeHeadId ?? null,
+      rateMinor: f.parkingTerms?.rateMinor ?? null,
+    });
     const result = previewAccount({
       subject: { kind: 'unit', unit: { unitTypeId: u.unitTypeId, areaX100: u.areaX100, areaUom: u.areaUom } },
       resolution,
@@ -471,6 +510,8 @@ function planRecurring(units: readonly UnitRef[], f: PlanningFacts): PlannedItem
       roundOffEnabled: f.settings.roundOffEnabled,
       vacant: u.status === 'vacant',
       skipVacantUnits: f.settings.skipVacantUnits,
+      ...(proRata ? { proRata } : {}),
+      ...(parking.kind === 'none' ? {} : { parking }),
     });
     return fromPreview(
       'unit',
@@ -481,7 +522,7 @@ function planRecurring(units: readonly UnitRef[], f: PlanningFacts): PlannedItem
       new Map(),
       plan ? { id: plan.id, version: plan.version } : null,
       key,
-      subjectFactsOf(f, u.id),
+      withMoveIn(subjectFactsOf(f, u.id), proRata, moveIn),
     );
   });
 }
@@ -571,12 +612,55 @@ const itemHashOf = (item: PlannedItem, digest: (text: string) => string): string
       : `${item.state}|${item.code ?? ''}|${item.subjectKind}:${item.subjectId}`,
   );
 
+/**
+ * BIL-14 / OQ-75 (pure): the move-ins of the period. A unit's move-in is the latest-starting primary occupancy that starts in
+ * the period; a member's is the earliest start of any of its occupancies in the period. Nothing else counts as a move-in.
+ */
+export function moveInsIn(
+  moveIns: readonly MoveInFact[],
+  period: { readonly start: LocalDate; readonly end: LocalDate } | null,
+): { readonly unitMoveIn: ReadonlyMap<string, LocalDate>; readonly memberMoveIn: ReadonlyMap<string, LocalDate> } {
+  const unitMoveIn = new Map<string, LocalDate>();
+  const memberMoveIn = new Map<string, LocalDate>();
+  if (period === null) return { unitMoveIn, memberMoveIn };
+  const within = (d: LocalDate) => d >= period.start && d <= period.end;
+  for (const m of moveIns) {
+    if (!within(m.startDate)) continue;
+    if (m.isPrimary) {
+      const known = unitMoveIn.get(m.unitId);
+      if (known === undefined || m.startDate > known) unitMoveIn.set(m.unitId, m.startDate);
+    }
+    const first = memberMoveIn.get(m.memberId);
+    if (first === undefined || m.startDate < first) memberMoveIn.set(m.memberId, m.startDate);
+  }
+  return { unitMoveIn, memberMoveIn };
+}
+
+/**
+ * BIL-14 (pure): the pro-rata of an item whose move-in is in the period, when the flag and the property setting are on.
+ * Undefined otherwise, so the item is priced as before slice 9.
+ */
+function proRataFor(
+  f: PlanningFacts,
+  moveIn: LocalDate | undefined,
+): { readonly occupiedDays: number; readonly daysInCycle: number } | undefined {
+  if (!f.flags?.proRata || !f.settings.proRataEnabled || f.period === null || moveIn === undefined) return undefined;
+  return { occupiedDays: occupiedDaysInPeriod(moveIn, f.period), daysInCycle: daysInPeriod(f.period) };
+}
+
+/** BIL-14 / BR-BIL-03: the move-in day a pro-rated item stores with its snapshot. */
+const withMoveIn = (
+  facts: SubjectFacts,
+  proRata: { readonly occupiedDays: number } | undefined,
+  moveIn: LocalDate | undefined,
+): SubjectFacts => (proRata && moveIn !== undefined ? { ...facts, occupancyStart: moveIn } : facts);
+
 /** The planning reads of one moment, in one REPEATABLE READ transaction (m1): the rows the rules need, no writes. */
 async function readFacts(
   tx: ReceivablesTx,
   subjects: { readonly unitIds: readonly string[]; readonly memberIds: readonly string[] },
   day: LocalDate | null,
-): Promise<Omit<PlanningFacts, 'occupantOf' | 'allotmentsOf' | 'labelOf'>> {
+): Promise<Omit<PlanningFacts, 'occupantOf' | 'allotmentsOf' | 'labelOf' | 'flags' | 'unitMoveIn' | 'memberMoveIn'>> {
   // The stored settings, or the BRD defaults (CLAUDE.md section 1.12) when the property has never saved any.
   const settings = (await tx.settings.get())?.settings ?? DEFAULT_BILLING_SETTINGS;
   const period = day === null ? null : billingPeriodContaining(day, settings);
@@ -595,6 +679,9 @@ async function readFacts(
       }),
     );
   }
+  // PRK-09: the parking charge terms, read with the other planning facts (never a second connection).
+  const parkingRow: ParkingBillingRow | null = await tx.parkingBilling.get();
+  const parkingTerms = parkingRow ? { chargeHeadId: parkingRow.chargeHeadId, rateMinor: parkingRow.rateMinor } : null;
   const assignmentRows = await tx.assignments.listLive();
   const assignments: AssignmentRecord[] = assignmentRows.map((a) => ({
     id: a.id,
@@ -626,11 +713,15 @@ async function readFacts(
     assignmentRows: assignments,
     accountOf,
     invoiced,
+    parkingTerms,
   };
 }
 
 /** The subjects a plan reads: the units and members, and for each unit its occupant and parking spaces (A6), read before the transaction. */
 interface PlanFacts {
+  readonly flags: RunFlags;
+  /** BIL-14: the occupancies that start in a window around the run's day (read before the transaction). */
+  readonly moveIns: readonly MoveInFact[];
   readonly units: readonly UnitRef[];
   readonly members: readonly MemberRef[];
   readonly occupantOf: ReadonlyMap<string, string>;
@@ -659,6 +750,8 @@ export class InvoiceRunService {
         occupantOf: facts.occupantOf,
         allotmentsOf: facts.allotmentsOf,
         labelOf: facts.labelOf,
+        flags: facts.flags,
+        ...moveInsIn(facts.moveIns, read.period),
       };
       // OQ-88: the occupants of the units this run bills, judged on billable content (no prior invoice), so the decision
       // is the same at the preview and at the post and is the one the hash covers.
@@ -701,14 +794,21 @@ export class InvoiceRunService {
     tenantId: string,
     propertyId: string,
     input: RunPreviewInput,
+    day: LocalDate | null,
   ): Promise<
     ({ readonly ok: true } & PlanFacts) | { readonly ok: false; readonly kind: 'unit' | 'member'; readonly id: string }
   > {
+    const flags = await this.runFlags(tenantId);
+    // BIL-14: the move-ins are read for a window of a year either side of the run's day, which holds any period (<= 12 months).
+    const moveIns =
+      input.kind === 'recurring' && day !== null && flags.proRata
+        ? await this.d.parties.occupanciesStartingBetween(tenantId, propertyId, addDays(day, -366), addDays(day, 366))
+        : [];
     if (input.kind === 'recurring') {
       // R2 (OQ-64): a recurring run bills the units and the billable members (members of the property, never archived).
       const units = await this.d.parties.allUnits(tenantId, propertyId);
       const members = await this.d.parties.billableMembers(tenantId, propertyId);
-      return { ok: true, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
+      return { ok: true, flags, moveIns, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
     }
     const unitIds = input.targets.filter((t) => t.kind === 'unit').map((t) => t.id);
     const memberIds = input.targets.filter((t) => t.kind === 'member').map((t) => t.id);
@@ -720,7 +820,13 @@ export class InvoiceRunService {
     if (lackUnit !== undefined) return { ok: false, kind: 'unit', id: lackUnit };
     const lackMember = memberIds.find((id) => !haveMember.has(id));
     if (lackMember !== undefined) return { ok: false, kind: 'member', id: lackMember };
-    return { ok: true, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
+    return { ok: true, flags, moveIns, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
+  }
+
+  /** BIL-14 / PRK-09: the two P1 flags of a run, read before any transaction opens (tenancy, platform default on). */
+  private async runFlags(tenantId: string): Promise<RunFlags> {
+    const flag = (name: BillingFlag) => this.d.flags.isEnabled(tenantId, name);
+    return { proRata: await flag('bil.pro_rata'), parking: await flag('prk.billing') };
   }
 
   /**
@@ -733,7 +839,7 @@ export class InvoiceRunService {
     propertyId: string,
     units: readonly UnitRef[],
     members: readonly MemberRef[],
-  ): Promise<PlanFacts> {
+  ): Promise<Omit<PlanFacts, 'flags' | 'moveIns'>> {
     const occupantOf = new Map<string, string>();
     const allotmentsOf = new Map<string, string[]>();
     const unitIds = units.map((u) => u.id);
@@ -788,7 +894,9 @@ export class InvoiceRunService {
         );
       return ok({ status: stored.statusCode, body: stored.response as InvoiceRunDto, replayed: true });
     }
-    const facts = await this.factsOf(tenantId, propertyId, input);
+    const day =
+      input.kind === 'recurring' ? (input.period ?? localDateInZone(this.d.clock.now(), e.value.timezone)) : null;
+    const facts = await this.factsOf(tenantId, propertyId, input, day);
     if (!facts.ok)
       return notFoundLogged(
         this.d.denials,
@@ -797,8 +905,6 @@ export class InvoiceRunService {
         { tenantId, propertyId, entityType: facts.kind, entityId: facts.id },
         meta,
       );
-    const day =
-      input.kind === 'recurring' ? (input.period ?? localDateInZone(this.d.clock.now(), e.value.timezone)) : null;
     const plan = await this.planning(tenantId, propertyId, input, day, facts);
     // BR-MNY-01 (C4): a run whose total would pass 2^53-1 paise is refused before anything is stored.
     const previewTotal = plan.items.reduce((sum, i) => sum + (i.state === 'ready' ? i.totalMinor : zero), zero);
@@ -1043,7 +1149,7 @@ export class InvoiceRunService {
     if (mode === 'post') {
       // OQ-66: the re-read on the posting day. A change of any planning input since the preview is PREVIEW_STALE.
       const input = await this.inputOf(current);
-      const facts = await this.factsOf(tenantId, propertyId, input);
+      const facts = await this.factsOf(tenantId, propertyId, input, current.periodStart);
       if (!facts.ok)
         return notFoundLogged(
           this.d.denials,

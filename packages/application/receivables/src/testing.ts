@@ -49,6 +49,8 @@ import type {
   FeePlanRepository,
   FeePlanRow,
   MemberRef,
+  MoveInFact,
+  ParkingBillingRepository,
   TemplateChargeHead,
   UnitRef,
 } from './ports';
@@ -94,6 +96,8 @@ export interface FakeState {
   feePlans: FeePlanRow[];
   planLines: FeePlanLineRow[];
   assignments: AssignmentRow[];
+  /** PRK-09 (I4 slice 9): the parking charge terms of each property. */
+  parking: { propertyId: string; chargeHeadId: string | null; rateMinor: bigint | null; version: number }[];
 }
 
 /** Copies the state one level down: every row is a new object, so a working copy never shares a mutable row. */
@@ -101,6 +105,7 @@ const cloneState = (s: FakeState): FakeState => ({
   chargeHeads: s.chargeHeads.map((r) => ({ ...r })),
   feePlans: s.feePlans.map((r) => ({ ...r })),
   planLines: s.planLines.map((r) => ({ ...r })),
+  parking: s.parking.map((r) => ({ ...r })),
   assignments: s.assignments.map((r) => ({ ...r })),
   entities: s.entities.map((e) => ({ ...e })),
   series: s.series.map((r) => ({ ...r })),
@@ -129,6 +134,7 @@ const emptyState = (): FakeState => ({
   feePlans: [],
   planLines: [],
   assignments: [],
+  parking: [],
 });
 
 /**
@@ -294,11 +300,19 @@ export class FakeReceivables {
   partyCalls = { units: 0, members: 0, unitsExist: 0 };
   /** The published facts the fake answers from (BIL-01 template heads, BR-BIL-02 unit facts, members). */
   templateChargeHeads: TemplateChargeHead[] = [];
-  readonly facts: { units: UnitRef[]; members: MemberRef[]; structureNodes: string[]; unitTypes: string[] } = {
+  readonly facts: {
+    units: UnitRef[];
+    members: MemberRef[];
+    structureNodes: string[];
+    unitTypes: string[];
+    /** I4 slice 9 (BIL-14): the occupancies the move-in read answers from. */
+    moveIns: MoveInFact[];
+  } = {
     units: [],
     members: [],
     structureNodes: [],
     unitTypes: [],
+    moveIns: [],
   };
 
   readonly uow: ReceivablesUnitOfWork = {
@@ -686,6 +700,25 @@ export class FakeReceivables {
       // infrastructure suite. The in-memory fake does not model them and refuses loudly if a use case reaches them.
       accounts: unsupportedInFake('accounts'),
       invoices: unsupportedInFake('invoices'),
+      parkingBilling: {
+        get: async () => {
+          const r = s.parking.find((x) => x.propertyId === propertyId);
+          return r ? { chargeHeadId: r.chargeHeadId, rateMinor: r.rateMinor, version: r.version } : null;
+        },
+        save: async (terms, expectedVersion) => {
+          const i = s.parking.findIndex((x) => x.propertyId === propertyId);
+          if (i < 0) {
+            if (expectedVersion !== 1) return false;
+            mark();
+            s.parking.push({ propertyId, ...terms, version: 2 });
+            return true;
+          }
+          if (s.parking[i]?.version !== expectedVersion) return false;
+          mark();
+          s.parking[i] = { propertyId, ...terms, version: expectedVersion + 1 };
+          return true;
+        },
+      },
       ledger: unsupportedInFake('ledger'),
       numbering: unsupportedInFake('numbering'),
       billTo: unsupportedInFake('billTo'),
@@ -753,6 +786,8 @@ export class FakeReceivables {
         unitTypeIds: async (_tenantId, _propertyId, typeIds) =>
           this.facts.unitTypes.filter((id) => typeIds.includes(id)),
         primaryOccupants: unsupportedInFake('parties.primaryOccupants'),
+        occupanciesStartingBetween: async (_tenantId, _propertyId, from, to) =>
+          this.facts.moveIns.filter((m) => m.startDate >= from && m.startDate <= to),
         parkingAllotments: unsupportedInFake('parties.parkingAllotments'),
         billableMembers: unsupportedInFake('parties.billableMembers'),
       },

@@ -149,6 +149,27 @@ export interface SettingsRecord {
   readonly configuredAt: Date;
 }
 
+/** PRK-09 / OQ-76: the parking charge of the property: one charge head and rate per allotted space per cycle. */
+export interface ParkingBillingRow {
+  readonly chargeHeadId: string | null;
+  readonly rateMinor: bigint | null;
+  readonly version: number;
+}
+
+export interface ParkingBillingRepository {
+  /** The stored terms, or null when the property has never saved any (the defaults: nothing configured, version 1). */
+  get(): Promise<ParkingBillingRow | null>;
+  /**
+   * Stores the terms at the next version; false when the stored version is not `expectedVersion` (a write raced). `newId` is
+   * the id of the row when the property has none yet (the first change creates it at version 2).
+   */
+  save(
+    terms: { readonly chargeHeadId: string | null; readonly rateMinor: bigint | null },
+    expectedVersion: number,
+    newId: string,
+  ): Promise<boolean>;
+}
+
 export interface SettingsRepository {
   /** The stored settings, or null when the property has none yet. */
   get(): Promise<SettingsRecord | null>;
@@ -217,6 +238,8 @@ export interface ReceivablesTx {
   readonly findings: ReconciliationFindingRepository;
   /** I4 slice 7 (BIL-13): the statement exports of an account (never deleted; rendered once). */
   readonly statementExports: StatementExportRepository;
+  /** PRK-09 (I4 slice 9): the parking charge terms of the property. */
+  readonly parkingBilling: ParkingBillingRepository;
   /** I4 slice 7 fix 2 (F5 rework): the render leases of the document consumers (migration 0040). */
   readonly renderClaims: RenderClaimRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
@@ -360,6 +383,14 @@ export interface MemberRef {
   readonly status: 'invited' | 'active' | 'suspended' | 'archived';
 }
 
+/** I4 slice 9 (BIL-14): an occupancy that starts inside a window: the unit, the member, primary or not, and its start day. */
+export interface MoveInFact {
+  readonly unitId: string;
+  readonly memberId: string;
+  readonly isPrimary: boolean;
+  readonly startDate: LocalDate;
+}
+
 /** The published reads of other contexts that a posting needs (ADR-0005). Bound in composition to their queries. */
 export interface BillingParties {
   units(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<UnitRef[]>;
@@ -383,6 +414,16 @@ export interface BillingParties {
   structureNodeIds(tenantId: string, propertyId: string, nodeIds: readonly string[]): Promise<string[]>;
   /** BIL-03: the unit types of the property among the given ids (property-registry). */
   unitTypeIds(tenantId: string, propertyId: string, typeIds: readonly string[]): Promise<string[]>;
+  /**
+   * I4 slice 9 (BIL-14, OQ-75): the occupancies of the property that start between `from` and `to` (both inclusive), one
+   * batched read; each carries its unit, its member and whether it is the primary one. Read-only and may be stale.
+   */
+  occupanciesStartingBetween(
+    tenantId: string,
+    propertyId: string,
+    from: LocalDate,
+    to: LocalDate,
+  ): Promise<MoveInFact[]>;
   /** I4 slice 5 (A6): the parking spaces allotted, as of the instant, to the given flats (one batched read). */
   parkingAllotments(
     tenantId: string,
@@ -890,6 +931,8 @@ export interface RunItemPayload {
   readonly subtotalMinor: string;
   readonly taxMinor: string;
   readonly totalMinor: string;
+  /** BIL-14: the move-in day the lines were pro-rated from (YYYY-MM-DD); absent when the item is not pro-rated. */
+  readonly occupancyStart?: string;
 }
 
 export interface InvoiceRunFilter {
