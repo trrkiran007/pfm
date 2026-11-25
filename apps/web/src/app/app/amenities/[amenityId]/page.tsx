@@ -754,13 +754,18 @@ function ClosureForm({
     setError(null);
     setMessage(null);
     try {
+      const body = {
+        startsAt: localInZoneToInstant(form.startsAt, tz),
+        endsAt: localInZoneToInstant(form.endsAt, tz),
+        reason: form.reason,
+      };
+      // m-b: the key follows the submitted closure, so an edited form is a new attempt.
       const res = await api.POST('/api/v1/properties/{propertyId}/amenities/{amenityId}/closures', {
-        params: { path: { propertyId, amenityId }, header: { 'idempotency-key': attempt.key() } },
-        body: {
-          startsAt: localInZoneToInstant(form.startsAt, tz),
-          endsAt: localInZoneToInstant(form.endsAt, tz),
-          reason: form.reason,
+        params: {
+          path: { propertyId, amenityId },
+          header: { 'idempotency-key': attempt.key(JSON.stringify([amenityId, body])) },
         },
+        body,
       });
       settleAnswer(attempt, res);
       if (res.data) {

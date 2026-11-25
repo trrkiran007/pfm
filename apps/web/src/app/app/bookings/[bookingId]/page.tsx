@@ -105,7 +105,7 @@ export default function BookingDetailPage() {
         });
       case 'cancel':
         return api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/cancel', {
-          params: { path, header: { 'idempotency-key': cancelAttempt.key() } },
+          params: { path, header: { 'idempotency-key': cancelAttempt.key(JSON.stringify({ version, reason })) } },
           body: { version, reason },
         });
     }

@@ -5,7 +5,7 @@ import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder, StatusBadge } from '../../../components/booking-ui';
 import { Button, Card, Notice } from '../../../components/ui';
 import { api } from '../../../lib/api';
-import { createAttempt, settleAnswer } from '../../../lib/idempotency';
+import { attemptsById, settleAnswer } from '../../../lib/idempotency';
 import { formatInstant } from '../../../lib/format';
 import { t } from '../../../lib/i18n';
 import { apiMessage } from '../../../lib/messages';
@@ -27,7 +27,8 @@ export default function MyBookingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
   const [refunds, setRefunds] = useState<Record<string, { refund: string; currency: string }>>({});
-  const [attempt] = useState(() => createAttempt());
+  // m-b: one attempt per booking, so a retry of one row never reuses another row's key.
+  const [attemptOf] = useState(() => attemptsById());
 
   const load = useCallback(async () => {
     setItems(null);
@@ -49,8 +50,12 @@ export default function MyBookingsPage() {
   async function cancel(b: Booking) {
     setError(null);
     try {
+      const attempt = attemptOf(b.id);
       const res = await api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/cancel', {
-        params: { path: { propertyId: b.propertyId, bookingId: b.id }, header: { 'idempotency-key': attempt.key() } },
+        params: {
+          path: { propertyId: b.propertyId, bookingId: b.id },
+          header: { 'idempotency-key': attempt.key(JSON.stringify({ version: b.version })) },
+        },
         body: { version: b.version },
       });
       settleAnswer(attempt, res);
@@ -60,7 +65,7 @@ export default function MyBookingsPage() {
         await load();
       } else setError(apiMessage(res.error));
     } catch {
-      attempt.settle('retryable');
+      attemptOf(b.id).settle('retryable');
       setError(t('common.error'));
     }
   }

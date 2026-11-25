@@ -67,6 +67,22 @@ export function settleAnswer(attempt: Attempt, res: { response: Response; error?
 }
 
 /**
+ * m-b: a screen that writes for many rows keeps one attempt per row (a booking id), so one row's key never serves another.
+ * The same id gets the same attempt back.
+ */
+export function attemptsById(generate: () => string = newIdempotencyKey): (id: string) => Attempt {
+  const byId = new Map<string, Attempt>();
+  return (id) => {
+    let attempt = byId.get(id);
+    if (attempt === undefined) {
+      attempt = createAttempt(generate);
+      byId.set(id, attempt);
+    }
+    return attempt;
+  };
+}
+
+/**
  * Sends one keyed write (BIL-08). `payload` is what the form submits: a changed payload gets a new key. `scope` names the
  * path the write goes to (m-c: the property, and the resource where the path has one), so the same payload sent to another
  * one is a new attempt too. No answer (network failure) returns null and keeps the key; an answer settles the attempt by
