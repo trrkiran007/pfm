@@ -24,14 +24,23 @@ afterAll(async () => {
   await h?.close();
 });
 
-/** The first day of the current period (the property's local month) and the 16th of it: a move-in with 15 occupied days or fewer. */
+/**
+ * The first day of the current period and a move-in on the 16th, or on today when today is earlier in the month (a move-in
+ * after the run's day is not one yet, BIL-14). The test needs today on or after the 2nd of the month.
+ */
 function periodOf(): { start: string; move: string; days: number; occupied: number } {
   const now = new Date();
   const y = now.getUTCFullYear();
   const m = now.getUTCMonth() + 1;
   const start = `${y}-${String(m).padStart(2, '0')}-01`;
   const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  return { start, move: `${y}-${String(m).padStart(2, '0')}-16`, days, occupied: days - 15 };
+  const moveDay = Math.min(16, now.getUTCDate());
+  return {
+    start,
+    move: `${y}-${String(m).padStart(2, '0')}-${String(moveDay).padStart(2, '0')}`,
+    days,
+    occupied: days - moveDay + 1,
+  };
 }
 /** Half-up division of a non-negative paise product (independent of the server's rounding helper). */
 const halfUp = (num: bigint, den: bigint): bigint => (2n * num + den) / (2n * den);

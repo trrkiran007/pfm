@@ -25,7 +25,11 @@ const periodOf = () => {
   const now = new Date();
   const y = now.getUTCFullYear();
   const m = now.getUTCMonth() + 1;
-  return { start: `${y}-${String(m).padStart(2, '0')}-01`, move: `${y}-${String(m).padStart(2, '0')}-16` };
+  const moveDay = Math.min(16, now.getUTCDate());
+  return {
+    start: `${y}-${String(m).padStart(2, '0')}-01`,
+    move: `${y}-${String(m).padStart(2, '0')}-${String(moveDay).padStart(2, '0')}`,
+  };
 };
 
 async function property(): Promise<{ fx: PropertyFixture }> {
