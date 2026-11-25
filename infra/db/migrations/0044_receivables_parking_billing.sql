@@ -36,3 +36,13 @@ REVOKE ALL ON receivables.parking_billing FROM ps_app;
 GRANT SELECT, INSERT, UPDATE ON receivables.parking_billing TO ps_app;
 REVOKE ALL ON receivables.parking_billing FROM ps_system;
 REVOKE ALL ON receivables.parking_billing FROM ps_readonly;
+
+-- ---------- Run item reason codes (PRK-09, OQ-76) ----------
+-- Two parking exceptions join the documented item codes. 0034 is applied in databases already past it, so its checksum stays
+-- as it was; the list is replaced here by name. The list is the domain's RUN_ITEM_CODES (packages/domain/receivables).
+ALTER TABLE receivables.invoice_run_item DROP CONSTRAINT invoice_run_item_code_known;
+ALTER TABLE receivables.invoice_run_item ADD CONSTRAINT invoice_run_item_code_known CHECK (code IS NULL OR code IN (
+  'NO_FEE_PLAN', 'PLAN_CYCLE_MISMATCH', 'NO_APPLICABLE_LINE', 'LINE_NEEDS_UNIT', 'NO_AREA',
+  'UNIT_OF_MEASURE_MISMATCH', 'CHARGE_HEAD_MISSING', 'LEDGER_CODE_MISSING', 'ZERO_TOTAL', 'AMOUNT_OUT_OF_RANGE',
+  'TAX_REGISTRATION_REQUIRED', 'UNIT_NOT_FOUND', 'UNIT_BLOCKED', 'UNIT_NOT_BILLABLE',
+  'ALREADY_INVOICED', 'VACANT_SKIPPED', 'MEMBER_IS_OCCUPANT', 'PARKING_FLAG_OFF', 'PARKING_NOT_CONFIGURED'));
