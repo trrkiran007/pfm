@@ -163,14 +163,15 @@ describe('NFR-02 batch invoice run for 5,000 units', () => {
     // A crash inside the twelfth transaction of the run: its writes are made, then the transaction is lost (mid-batch).
     let calls = 0;
     const real = uowOf(h);
-    const crashingUow = {
+    // Every other member (snapshot and the rest) is the real unit of work's: the wrapper inherits from it.
+    const crashingUow = Object.assign(Object.create(real) as PgReceivablesUnitOfWork, {
       run: (scope: Parameters<PgReceivablesUnitOfWork['run']>[0], fn: Parameters<PgReceivablesUnitOfWork['run']>[1]) =>
         real.run(scope, async (tx) => {
           const result = await fn(tx);
           if (++calls === 12) throw new Error('NFR-02 simulated crash');
           return result;
         }),
-    } as unknown as PgReceivablesUnitOfWork;
+    });
     const crashing = posterOf(h, crashingUow);
     await expect(deliver(interrupted.id, crashing)).rejects.toThrow('NFR-02 simulated crash');
     const mid = await runOf(interrupted.id, run.id);
