@@ -87,7 +87,7 @@ describe('I5 slice 1 migrations 0045 and 0046 apply forward', () => {
     expect(priv.rows[0]).toEqual({ del: false, ins: true, upd: true });
   });
 
-  it('BR-MNY-03 / PAY-08: the credential provider is razorpay only, and a replacement names its successor', async () => {
+  it('PAY-08: a replaced credential names its successor and a live credential names none', async () => {
     const { rows } = await pool.query<{ def: string }>(
       `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'gateway_credential_replaced_shape'`,
     );
