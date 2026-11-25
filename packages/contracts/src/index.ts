@@ -18,4 +18,5 @@ export * from './v1/receivables-catalogue';
 export * from './v1/receivables-runs';
 export * from './v1/receivables-documents';
 export * from './events/receivables';
+export * from './events/render-queue';
 export { TenantUsersQuery, V1_ROUTES, type RouteDef } from './v1/routes';
