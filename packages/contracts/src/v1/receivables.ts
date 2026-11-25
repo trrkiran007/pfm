@@ -184,3 +184,68 @@ export const PatchNumberSeriesBody = z
     nextNumber: z.number().int().min(1).max(1000000).optional(),
   })
   .openapi('PatchNumberSeries');
+
+/**
+ * I5 slice 1 (PAY-02, BR-PAY-06, BR-PAY-07, OQ-103, additive): the payment settings of the property, changed at a version. The
+ * amounts are integer paise; the defaults are the BRD values (no partial minimum; front-desk cash limit 2,000,000 paise; 30 days).
+ */
+const MAX_SAFE_PAISE = Number.MAX_SAFE_INTEGER;
+const PaymentSettingsFields = z.object({
+  partialPaymentsEnabled: z.boolean(),
+  partialMinimumMinor: z.number().int().min(1).max(MAX_SAFE_PAISE).nullable(),
+  creditOnReceipt: z.boolean(),
+  frontDeskCashLimitMinor: z.number().int().min(0).max(MAX_SAFE_PAISE),
+  backdateLimitDays: z.number().int().min(0).max(365),
+  bounceChargeHeadId: UuidV7Schema.nullable(),
+  bounceChargeMinor: z.number().int().min(1).max(MAX_SAFE_PAISE).nullable(),
+});
+
+export const PatchPaymentSettingsBody = PaymentSettingsFields.partial()
+  .extend({ version: VersionSchema })
+  .openapi('PatchPaymentSettings');
+
+export const PaymentSettingsView = PaymentSettingsFields.extend({ version: z.number().int() }).openapi('PaymentSettings');
+
+/**
+ * PAY-08 / BR-PAY-09 (I5 slice 1, additive): the gateway credential of a collecting entity is write-only. The body carries the
+ * secrets once; no response, log or audit row ever carries them (the view names the masked key id, the provider and the webhook path).
+ */
+export const GatewayCredentialItemParams = ReceivablesParams.extend({ entityId: UuidV7Schema });
+
+export const PutGatewayCredentialBody = z
+  .object({
+    keyId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .regex(/^[A-Za-z0-9_-]+$/, 'must be letters, digits, hyphens or underscores')
+      .openapi({ example: 'rzp_test_EXAMPLE0001' }),
+    keySecret: z
+      .string()
+      .min(8)
+      .max(256)
+      .regex(/^[\x21-\x7e]+$/, 'must be printable characters without spaces')
+      .openapi({ description: 'Write-only. Never returned.' }),
+    webhookSecret: z
+      .string()
+      .min(8)
+      .max(256)
+      .regex(/^[\x21-\x7e]+$/, 'must be printable characters without spaces')
+      .openapi({ description: 'Write-only. Never returned.' }),
+  })
+  .openapi('PutGatewayCredential');
+
+export const GatewayCredentialView = z
+  .object({
+    collectingEntityId: UuidV7Schema,
+    credentialId: UuidV7Schema.nullable(),
+    provider: z.literal('razorpay'),
+    configured: z.boolean(),
+    keyIdMasked: z.string().nullable(),
+    updatedAt: z.string().nullable(),
+    webhookPath: z.string().nullable().openapi({
+      description: 'The route Razorpay calls for this credential: /api/v1/webhooks/payments/razorpay/{credentialId}.',
+    }),
+  })
+  .openapi('GatewayCredential');
