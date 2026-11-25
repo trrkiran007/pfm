@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createAttempt, isValidIdempotencyKey } from './idempotency';
+import { createAttempt, isValidIdempotencyKey, sendKeyed } from './idempotency';
 
 /** ADR-0007: one Idempotency-Key per submit attempt; a retry of the same attempt reuses it. */
 describe('ADR-0007 idempotency key per submit attempt', () => {
@@ -30,5 +30,78 @@ describe('ADR-0007 idempotency key per submit attempt', () => {
     expect(isValidIdempotencyKey(createAttempt().key())).toBe(true);
     expect(isValidIdempotencyKey('short')).toBe(false);
     expect(isValidIdempotencyKey('has space in it 12345')).toBe(false);
+  });
+});
+
+/** BIL-08: which answers end an attempt. A definitive answer (2xx, or a 4xx other than 409 in progress and 429) drops
+ * the key; no answer, any 5xx, 409 IDEMPOTENCY_IN_PROGRESS and 429 keep it, so the retry replays the first answer. */
+describe('BIL-08 billing writes keep the Idempotency-Key until a definitive answer', () => {
+  const answer = (status: number, code?: string) => ({
+    response: new Response(null, { status }),
+    error: code === undefined ? undefined : { error: { code, message: 'x', details: [] } },
+    data: status < 300 ? { ok: true } : undefined,
+  });
+  const networkFailure = () => Promise.reject(new TypeError('Failed to fetch'));
+  const ok = () => Promise.resolve(answer(201));
+
+  /** One submit per body; each send takes the next scripted outcome (201 once the script runs out). */
+  async function run(script: Array<() => Promise<unknown>>, bodies: unknown[]) {
+    let n = 0;
+    const seen: string[] = [];
+    const gen = () => `bil08-key-${(n += 1).toString().padStart(4, '0')}-abcd`;
+    const attempt = createAttempt(gen);
+    const send = (key: string) => {
+      seen.push(key);
+      const next = script.shift() ?? ok;
+      return next() as Promise<{ response: Response; error?: unknown }>;
+    };
+    const results: unknown[] = [];
+    for (const body of bodies) results.push(await sendKeyed(attempt, send, body));
+    return { seen, results };
+  }
+
+  it('BIL-08: network failure, then 409 IDEMPOTENCY_IN_PROGRESS, then the third send reuses the same key', async () => {
+    const { seen, results } = await run(
+      [networkFailure, () => Promise.resolve(answer(409, 'IDEMPOTENCY_IN_PROGRESS')), ok],
+      [{ a: 1 }, { a: 1 }, { a: 1 }, { a: 1 }],
+    );
+    expect(results[0]).toBeNull();
+    expect(seen[1]).toBe(seen[0]);
+    expect(seen[2]).toBe(seen[0]);
+    expect(seen[3]).not.toBe(seen[0]);
+  });
+
+  it('BIL-08: 429 RATE_LIMITED keeps the key', async () => {
+    const { seen } = await run([() => Promise.resolve(answer(429, 'RATE_LIMITED')), ok], [{ a: 1 }, { a: 1 }]);
+    expect(seen[1]).toBe(seen[0]);
+  });
+
+  it('BIL-08: 5xx keeps the key', async () => {
+    const { seen } = await run([() => Promise.resolve(answer(503)), ok], [{ a: 1 }, { a: 1 }]);
+    expect(seen[1]).toBe(seen[0]);
+  });
+
+  it('BIL-08: 422 drops the key, so the next submit is a new attempt', async () => {
+    const { seen, results } = await run(
+      [() => Promise.resolve(answer(422, 'AMOUNT_OUT_OF_RANGE')), ok],
+      [{ a: 1 }, { a: 1 }],
+    );
+    expect(results[0]).toEqual(answer(422, 'AMOUNT_OUT_OF_RANGE'));
+    expect(seen[1]).not.toBe(seen[0]);
+  });
+
+  it('BIL-08: a 2xx answer drops the key', async () => {
+    const { seen } = await run([ok], [{ a: 1 }, { a: 1 }]);
+    expect(seen[1]).not.toBe(seen[0]);
+  });
+
+  it('BIL-08: an edited payload gets a new key even after a retryable failure', async () => {
+    const { seen } = await run([networkFailure], [{ a: 1 }, { a: 2 }]);
+    expect(seen[1]).not.toBe(seen[0]);
+  });
+
+  it('BIL-08: the same payload after a network failure keeps the key', async () => {
+    const { seen } = await run([networkFailure], [{ a: 1 }, { a: 1 }]);
+    expect(seen[1]).toBe(seen[0]);
   });
 });

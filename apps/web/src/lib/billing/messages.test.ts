@@ -32,6 +32,13 @@ describe('BIL-09 billing error messages', () => {
     }
   });
 
+  it('BIL-09: the two codes the invoice endpoints return have their own messages (m5)', () => {
+    expect(errorMessageKey('TAX_REGISTRATION_REQUIRED')).toBe('errors.TAX_REGISTRATION_REQUIRED');
+    expect(keys['errors.TAX_REGISTRATION_REQUIRED']).toBeTruthy();
+    expect(errorMessageKey('UNIT_BLOCKED')).toBe('errors.UNIT_BLOCKED');
+    expect(keys['errors.UNIT_BLOCKED']).toBeTruthy();
+  });
+
   it('BIL-09: an unknown code falls back to the generic message', () => {
     expect(errorMessageKey('SOMETHING_NEW')).toBe('common.error');
   });
