@@ -71,6 +71,22 @@ describe('BIL-08 billing writes keep the Idempotency-Key until a definitive answ
     expect(seen[3]).not.toBe(seen[0]);
   });
 
+  it('m-c: the same payload sent to another property or resource is a new attempt (the fingerprint names the path)', async () => {
+    let n = 0;
+    const attempt = createAttempt(() => `m-c-key-${(n += 1).toString().padStart(4, '0')}-abcd`);
+    const seen: string[] = [];
+    // No answer keeps the attempt open, so the next send is the same attempt unless its path differs.
+    const send = (key: string) => {
+      seen.push(key);
+      return Promise.reject(new TypeError('Failed to fetch'));
+    };
+    await sendKeyed(attempt, send, { version: 3 }, 'prop-1/run-1');
+    await sendKeyed(attempt, send, { version: 3 }, 'prop-2/run-1');
+    await sendKeyed(attempt, send, { version: 3 }, 'prop-2/run-2');
+    expect(seen[1]).not.toBe(seen[0]);
+    expect(seen[2]).not.toBe(seen[1]);
+  });
+
   it('BIL-08: 429 RATE_LIMITED keeps the key', async () => {
     const { seen } = await run([() => Promise.resolve(answer(429, 'RATE_LIMITED')), ok], [{ a: 1 }, { a: 1 }]);
     expect(seen[1]).toBe(seen[0]);
