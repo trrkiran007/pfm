@@ -22,15 +22,14 @@ const valid = {
 } as const;
 const ids = { next: () => EVENT } as unknown as IdGenerator;
 
-function fakeJob(data: unknown, state = 'failed', attemptsMade = 1, attempts = 5) {
+function fakeJob(data: unknown, state = 'failed', attemptsMade = 1) {
   return {
     id: EVENT,
     name: 'invoice_posted',
     data,
     attemptsMade,
-    opts: { attempts },
     getState: vi.fn(async () => state),
-  } satisfies RenderFailedJob & { getState: () => Promise<string> };
+  } satisfies RenderFailedJob;
 }
 
 function fakeSystemPool() {
@@ -39,7 +38,8 @@ function fakeSystemPool() {
 }
 
 function storedPayload(query: ReturnType<typeof fakeSystemPool>['query']): unknown {
-  return JSON.parse(String(query.mock.calls[0]![1]![5]));
+  const params = (query.mock.calls as unknown as Array<[string, unknown[]]>)[0]![1];
+  return JSON.parse(String(params[5]));
 }
 
 describe('F4 malformed render payload is unrecoverable', () => {
@@ -61,7 +61,7 @@ describe('F3 final failure comes from BullMQ state', () => {
     const { pool, query } = fakeSystemPool();
     const alerts = { alert: vi.fn() };
     const onFailed = renderDeadLetterOnFailed({ systemPool: pool, ids, alerts });
-    onFailed(fakeJob(valid, 'delayed', 1, 5), new Error('renderer crashed'));
+    onFailed(fakeJob(valid, 'delayed', 1), new Error('renderer crashed'));
     await new Promise((r) => setTimeout(r, 0));
     expect(query).not.toHaveBeenCalled();
     expect(alerts.alert).not.toHaveBeenCalled();
@@ -71,7 +71,7 @@ describe('F3 final failure comes from BullMQ state', () => {
     const { pool, query } = fakeSystemPool();
     const alerts = { alert: vi.fn() };
     const onFailed = renderDeadLetterOnFailed({ systemPool: pool, ids, alerts });
-    onFailed(fakeJob(valid, 'failed', 1, 5), new UnrecoverableError('render payload is malformed'));
+    onFailed(fakeJob(valid, 'failed', 1), new UnrecoverableError('render payload is malformed'));
     await new Promise((r) => setTimeout(r, 0));
     expect(query).toHaveBeenCalledTimes(1);
     expect(alerts.alert.mock.calls.filter(([name]) => name === 'job_dead_lettered')).toHaveLength(1);
@@ -81,7 +81,7 @@ describe('F3 final failure comes from BullMQ state', () => {
     const { pool, query } = fakeSystemPool();
     const alerts = { alert: vi.fn() };
     const onFailed = renderDeadLetterOnFailed({ systemPool: pool, ids, alerts });
-    onFailed(fakeJob(valid, 'failed', 1, 5), new Error('job stalled more than allowable limit'));
+    onFailed(fakeJob(valid, 'failed', 1), new Error('job stalled more than allowable limit'));
     await new Promise((r) => setTimeout(r, 0));
     expect(query).toHaveBeenCalledTimes(1);
   });
@@ -91,7 +91,7 @@ describe('F5 the dead letter keeps ids, never the payload', () => {
   it('F5 (CLAUDE.md 10): a valid job that exhausted its attempts stores its known id fields only', async () => {
     const { pool, query } = fakeSystemPool();
     const onFailed = renderDeadLetterOnFailed({ systemPool: pool, ids, alerts: { alert: vi.fn() } });
-    onFailed(fakeJob(valid, 'failed', 5, 5), new Error('renderer crashed'));
+    onFailed(fakeJob(valid, 'failed', 5), new Error('renderer crashed'));
     await new Promise((r) => setTimeout(r, 0));
     expect(storedPayload(query)).toEqual(valid);
   });
@@ -101,7 +101,7 @@ describe('F5 the dead letter keeps ids, never the payload', () => {
     const alerts = { alert: vi.fn() };
     const onFailed = renderDeadLetterOnFailed({ systemPool: pool, ids, alerts });
     const bad = { kind: 'invoice_posted', memberName: PII };
-    onFailed(fakeJob(bad, 'failed', 1, 5), new UnrecoverableError('render payload is malformed'));
+    onFailed(fakeJob(bad, 'failed', 1), new UnrecoverableError('render payload is malformed'));
     await new Promise((r) => setTimeout(r, 0));
     expect(storedPayload(query)).toEqual({ malformed: true, bytes: Buffer.byteLength(JSON.stringify(bad)) });
     expect(JSON.stringify([query.mock.calls, alerts.alert.mock.calls])).not.toContain(PII);
