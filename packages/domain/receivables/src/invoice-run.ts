@@ -302,6 +302,8 @@ export interface RunItemSnapshot {
     readonly taxMinor: bigint;
   }[];
   readonly totalMinor: bigint;
+  /** BIL-14: the move-in day the lines were pro-rated from (YYYY-MM-DD); absent when the item is not pro-rated. */
+  readonly occupancyStart?: string;
 }
 
 /**
@@ -328,6 +330,8 @@ export function runSnapshotText(items: readonly RunItemSnapshot[]): string {
         l.taxMinor.toString(),
       ]),
       totalMinor: i.totalMinor.toString(),
+      // BIL-14: written only when the item is pro-rated, so the content of every other item hashes as it did before slice 9.
+      ...(i.occupancyStart !== undefined ? { occupancyStart: i.occupancyStart } : {}),
     })),
   );
 }
