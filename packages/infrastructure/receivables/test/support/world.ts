@@ -15,6 +15,7 @@ import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
 import { UuidV7Generator } from '@propsquare/platform';
 import type { Actor, DomainError, Grant, Result } from '@propsquare/shared-kernel';
 import { ReceivablesBankVault } from '../../src/bank-vault';
+import { ReceivablesGatewayVault } from '../../src/gateway-vault';
 import { PgReceivablesUnitOfWork } from '../../src/unit-of-work';
 import type { TestDb } from './db';
 
@@ -161,6 +162,7 @@ export function makeWorld(db: TestDb, startIst: string, overrides: Partial<Recei
     },
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(RECEIVABLES_KEY),
+    gatewaySecrets: new ReceivablesGatewayVault(RECEIVABLES_KEY),
     flags: { isEnabled: async () => true },
     // N1: the number lookups are limited in production; the test world never limits them.
     numberLookups: { hit: async () => ({ allowed: true }) },
