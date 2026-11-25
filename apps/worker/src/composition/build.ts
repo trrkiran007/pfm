@@ -37,9 +37,6 @@ import { MemberInvitationRequestHandler } from '../identity/member-invitation-re
 import { InvitationCreatedCorrelationHandler } from '../residency/invitation-created.handler';
 import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
 import { InvoicePostedNotificationHandler } from '../receivables/notification-handler';
-import { InvoicePdfHandler } from '../receivables/invoice-pdf.handler';
-import { InvoiceCancelledPdfHandler } from '../receivables/invoice-cancelled-pdf.handler';
-import { StatementRenderHandler } from '../receivables/statement-export.handler';
 import { receivablesWorkerDeps } from './receivables-deps';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
@@ -144,50 +141,39 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   // BKG-10: member notifications for the bookings events (ADR-0006 inbox; channels bind in I7).
   for (const handler of bookingNotificationHandlers(bookingNotifier)) dispatcher.register(handler);
   dispatcher.register(new InvoiceRunPostHandler(runPoster));
-  // BIL-06 / OQ-12: the resident is told an invoice is issued (the bill-to member only, once per event).
-  if (deps.invoicePdf) {
-    dispatcher.register(
-      new InvoicePdfHandler({
-        service: new InvoiceDocumentService({
-          uow: receivablesUow,
-          objects: deps.invoicePdf.objects,
-          renderer: deps.invoicePdf.renderer,
-          clock: deps.clock,
-          ids: deps.ids,
-        }),
-        log: deps.invoicePdf.log,
-      }),
-    );
-    // O1 (OQ-93): a cancelled invoice is re-rendered with its CANCELLED watermark (the same key).
-    dispatcher.register(
-      new InvoiceCancelledPdfHandler({
-        service: new InvoiceDocumentService({
-          uow: receivablesUow,
-          objects: deps.invoicePdf.objects,
-          renderer: deps.invoicePdf.renderer,
-          clock: deps.clock,
-          ids: deps.ids,
-        }),
-        log: deps.invoicePdf.log,
-      }),
-    );
-    // BIL-13: the statement renderer reads its ledger through the receivables deps of this composition (the same ports).
-    const statements = new StatementExportService(
-      receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
-      {
-        objects: deps.invoicePdf.objects,
-        renderer: deps.invoicePdf.renderer,
-        linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
-      },
-    );
-    dispatcher.register(new StatementRenderHandler({ service: statements, log: deps.invoicePdf.log }));
-  }
+  // I5 slice 0 (BIL-07, BIL-13): the documents are not rendered by domain-event consumers any more; they render through the
+  // render queue (apps/worker/src/render), so one event never renders a document twice (see renderServicesOf).
   dispatcher.register(
     new InvoicePostedNotificationHandler(
       new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications }),
     ),
   );
   return dispatcher;
+}
+
+/**
+ * I5 slice 0 (BIL-07, BIL-13): the render services of the render queue's processor, on the document deps of the S3 settings. The
+ * same services the event adapters use; the statement service is bound only when its renderer is.
+ */
+export function renderServicesOf(deps: WorkerDeps): {
+  readonly invoices: InvoiceDocumentService;
+  readonly statements: StatementExportService | undefined;
+} {
+  if (!deps.invoicePdf) throw new Error('the render queue needs the document deps (BIL-07)');
+  const uow = new PgReceivablesUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
+  const invoices = new InvoiceDocumentService({
+    uow,
+    objects: deps.invoicePdf.objects,
+    renderer: deps.invoicePdf.renderer,
+    clock: deps.clock,
+    ids: deps.ids,
+  });
+  // BIL-13: the statement renderer reads its ledger through the receivables deps of this composition (the same ports).
+  const statements = new StatementExportService(
+    receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+    { objects: deps.invoicePdf.objects, renderer: deps.invoicePdf.renderer, linkSeconds: DEFAULT_SIGNED_LINK_SECONDS },
+  );
+  return { invoices, statements };
 }
 
 /** The identity port bound to the tenancy context's published queries (ADR-0005). */

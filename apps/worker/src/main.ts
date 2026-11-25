@@ -1,5 +1,5 @@
 // Composition root for the worker process: outbox relay + domain-event consumers (ADR-0006).
-import { DOMAIN_EVENTS_QUEUE, type EventEnvelope } from '@propsquare/contracts';
+import { DOMAIN_EVENTS_QUEUE, RENDER_QUEUE, type EventEnvelope, type RenderRequest } from '@propsquare/contracts';
 import {
   BullMqEventPublisher,
   createLogger,
@@ -16,8 +16,10 @@ import {
 } from '@propsquare/platform';
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
-import { Worker } from 'bullmq';
-import { buildDispatcher } from './composition/build';
+import { Queue, Worker } from 'bullmq';
+import { buildDispatcher, renderServicesOf, type WorkerDeps } from './composition/build';
+import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
+import { renderDeadLetterOnFailed, renderProcessor } from './render/processor';
 import { invoicePdfDeps } from './composition/invoice-pdf';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
@@ -103,7 +105,7 @@ async function main(): Promise<void> {
     (line) => logger.info(line),
     env.WEB_BASE_URL,
   );
-  const dispatcher = buildDispatcher({
+  const composition: WorkerDeps = {
     pool: appPool,
     kek,
     ids: new UuidV7Generator(),
@@ -114,18 +116,21 @@ async function main(): Promise<void> {
     notifications: new FakeNotificationPort(),
     // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
     invoicePdf: documents,
-  });
+  };
+  const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
   // m4 / BR-COM-04 / slice 7 prep: the job of an event gets the largest retry budget of its consumers; each consumer keeps its own.
   const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, {
     attemptsFor: (type) => dispatcher.attemptsFor(type),
   });
+  // I5 slice 0 (BIL-07, ADR-0006): the relay feeds the render queue from the same outbox rows, keyed by the event id.
+  const renderQueue = new Queue(RENDER_QUEUE, { connection, defaultJobOptions: renderJobOptions() });
 
   const stopRelay = startOutboxRelay({
     systemPool,
     schemas: env.OUTBOX_SCHEMAS,
-    publisher,
+    publisher: new FanOutPublisher([publisher, new RenderQueuePublisher(bullMqRenderAdder(renderQueue))]),
     intervalMs: env.OUTBOX_RELAY_INTERVAL_MS,
     batchSize: env.OUTBOX_RELAY_BATCH_SIZE,
     onResult: (r) => {
@@ -137,6 +142,18 @@ async function main(): Promise<void> {
   const alerts = new LoggingAlertSink(logger);
   const ids = new UuidV7Generator();
   const recordExhausted = deadLetterOnExhausted({ systemPool, queue: DOMAIN_EVENTS_QUEUE, ids, alerts });
+  // I5 slice 0 (BIL-07, BIL-13): the render queue; a render that exhausts its attempts is dead-lettered once and alerted.
+  const renderServices = renderServicesOf(composition);
+  const renderWorker = new Worker<RenderRequest>(
+    RENDER_QUEUE,
+    renderProcessor({
+      invoices: renderServices.invoices,
+      statements: renderServices.statements,
+      log: (line) => logger.info(line),
+    }),
+    { connection, concurrency: 2 },
+  );
+  renderWorker.on('failed', renderDeadLetterOnFailed({ systemPool, ids, alerts }));
   // Each consumer keeps its own retry budget; an exhausted consumer is dead-lettered alone (BR-COM-04, ADR-0006).
   const worker = new Worker<EventEnvelope>(
     DOMAIN_EVENTS_QUEUE,
@@ -237,7 +254,7 @@ async function main(): Promise<void> {
     await stopRelay();
     await scheduler.stop();
     // BIL-07: the headless browser is closed with the workers, so the process does not exit with Chromium running.
-    await stopDocumentWorkers({ worker, publisher, documents });
+    await stopDocumentWorkers({ worker, renderWorker, renderQueue, publisher, documents });
     await systemPool.end();
     await appPool.end();
     await stopTelemetry();
