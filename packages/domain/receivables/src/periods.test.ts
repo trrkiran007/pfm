@@ -39,23 +39,28 @@ describe('BIL-04 billing period boundaries per cycle and financial-year start (O
     },
   );
 
-  it('BIL-04: every cycle, every start month and every day of two years belong to one period of the cycle length', () => {
-    const days: LocalDate[] = [];
-    for (let t = Date.UTC(2027, 0, 1); t <= Date.UTC(2028, 11, 31); t += 86_400_000)
-      days.push(parseLocalDate(new Date(t).toISOString().slice(0, 10)));
-    for (const cycle of CYCLES)
-      for (let startMonth = 1; startMonth <= 12; startMonth++)
-        for (const day of days) {
-          const p = billingPeriodContaining(day, settings({ cycle, financialYearStartMonth: startMonth }));
-          expect(p.start <= day && day <= p.end, `${cycle}/${startMonth}/${day}`).toBe(true);
-          expect(p.start.slice(8), `${cycle}/${startMonth}/${day} starts on the 1st`).toBe('01');
-          const months =
-            (Number(p.end.slice(0, 4)) - Number(p.start.slice(0, 4))) * 12 +
-            (Number(p.end.slice(5, 7)) - Number(p.start.slice(5, 7))) +
-            1;
-          expect(months, `${cycle}/${startMonth}/${day} length`).toBe(cycleMonths(cycle));
-        }
-  });
+  // About 35,000 period computations: a CI runner with coverage on exceeds the default 5 s, so the budget is explicit.
+  it(
+    'BIL-04: every cycle, every start month and every day of two years belong to one period of the cycle length',
+    { timeout: 60_000 },
+    () => {
+      const days: LocalDate[] = [];
+      for (let t = Date.UTC(2027, 0, 1); t <= Date.UTC(2028, 11, 31); t += 86_400_000)
+        days.push(parseLocalDate(new Date(t).toISOString().slice(0, 10)));
+      for (const cycle of CYCLES)
+        for (let startMonth = 1; startMonth <= 12; startMonth++)
+          for (const day of days) {
+            const p = billingPeriodContaining(day, settings({ cycle, financialYearStartMonth: startMonth }));
+            expect(p.start <= day && day <= p.end, `${cycle}/${startMonth}/${day}`).toBe(true);
+            expect(p.start.slice(8), `${cycle}/${startMonth}/${day} starts on the 1st`).toBe('01');
+            const months =
+              (Number(p.end.slice(0, 4)) - Number(p.start.slice(0, 4))) * 12 +
+              (Number(p.end.slice(5, 7)) - Number(p.start.slice(5, 7))) +
+              1;
+            expect(months, `${cycle}/${startMonth}/${day} length`).toBe(cycleMonths(cycle));
+          }
+    },
+  );
 
   it('BR-MNY-06: the period is that of the property-local date, not of the UTC date of the same instant', () => {
     const instant = new Date('2027-03-31T20:00:00Z'); // 01:30 on 1 April in Asia/Kolkata

@@ -69,35 +69,40 @@ describe('BR-MNY-02 per-line tax, half-up, against an exact-integer oracle', () 
     expect(() => invoiceTotals([{ amountMinor: 100 as unknown as bigint, taxRateBp: 0n }], false)).toThrow(TypeError);
   });
 
-  it('BR-MNY-02: the invoice total is the sum of independently rounded lines and round-off, for 3,000 random invoices', () => {
-    const rnd = prng(7);
-    for (let i = 0; i < 3000; i++) {
-      const n = 1 + Math.floor(rnd() * 6);
-      const lines = Array.from({ length: n }, () => ({
-        amountMinor: BigInt(1 + Math.floor(rnd() * 5_000_000)),
-        taxRateBp: BigInt(Math.floor(rnd() * 10_001)),
-      }));
-      for (const roundOff of [false, true]) {
-        const r = invoiceTotals(lines, roundOff);
-        const expectedTax = lines.reduce((s, l) => s + halfUpDiv(l.amountMinor * l.taxRateBp, 10_000n), 0n);
-        const subtotal = lines.reduce((s, l) => s + l.amountMinor, 0n);
-        const payable = subtotal + expectedTax;
-        const nearest = halfUpDiv(payable, 100n) * 100n;
-        if (!r.ok) {
-          // The only refusal is a payable that rounds to zero.
-          expect(roundOff && nearest === 0n).toBe(true);
-          continue;
+  // 3,000 random invoices against the oracle: a CI runner with coverage on exceeds the default 5 s, so the budget is explicit.
+  it(
+    'BR-MNY-02: the invoice total is the sum of independently rounded lines and round-off, for 3,000 random invoices',
+    { timeout: 60_000 },
+    () => {
+      const rnd = prng(7);
+      for (let i = 0; i < 3000; i++) {
+        const n = 1 + Math.floor(rnd() * 6);
+        const lines = Array.from({ length: n }, () => ({
+          amountMinor: BigInt(1 + Math.floor(rnd() * 5_000_000)),
+          taxRateBp: BigInt(Math.floor(rnd() * 10_001)),
+        }));
+        for (const roundOff of [false, true]) {
+          const r = invoiceTotals(lines, roundOff);
+          const expectedTax = lines.reduce((s, l) => s + halfUpDiv(l.amountMinor * l.taxRateBp, 10_000n), 0n);
+          const subtotal = lines.reduce((s, l) => s + l.amountMinor, 0n);
+          const payable = subtotal + expectedTax;
+          const nearest = halfUpDiv(payable, 100n) * 100n;
+          if (!r.ok) {
+            // The only refusal is a payable that rounds to zero.
+            expect(roundOff && nearest === 0n).toBe(true);
+            continue;
+          }
+          expect(r.value.taxMinor).toBe(expectedTax);
+          expect(r.value.subtotalMinor).toBe(subtotal);
+          expect(r.value.roundOffMinor).toBe(roundOff ? nearest - payable : 0n);
+          expect(r.value.totalMinor).toBe(subtotal + expectedTax + r.value.roundOffMinor);
+          expect(r.value.lines.reduce((s, l) => s + l.taxMinor, 0n)).toBe(r.value.taxMinor);
+          if (roundOff) expect(r.value.totalMinor % 100n).toBe(0n);
+          expect(r.value.roundOffMinor >= -49n && r.value.roundOffMinor <= 50n).toBe(true); // half-up: +50 yes, -50 never
         }
-        expect(r.value.taxMinor).toBe(expectedTax);
-        expect(r.value.subtotalMinor).toBe(subtotal);
-        expect(r.value.roundOffMinor).toBe(roundOff ? nearest - payable : 0n);
-        expect(r.value.totalMinor).toBe(subtotal + expectedTax + r.value.roundOffMinor);
-        expect(r.value.lines.reduce((s, l) => s + l.taxMinor, 0n)).toBe(r.value.taxMinor);
-        if (roundOff) expect(r.value.totalMinor % 100n).toBe(0n);
-        expect(r.value.roundOffMinor >= -49n && r.value.roundOffMinor <= 50n).toBe(true); // half-up: +50 yes, -50 never
       }
-    }
-  });
+    },
+  );
 
   it('BR-MNY-02: rounding to the rupee is half-up in both directions (x.50 up, x.49 down), including exact .50 on a negative-free scale', () => {
     expect(roundOffTo(100_050n, true)).toBe(50n);
