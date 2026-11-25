@@ -500,6 +500,9 @@ export async function startJourney(opts: {
         await page.goto(`${opts.webOrigin}${route}`);
         await waitIdle(page);
         const result = await new AxeBuilder({ page }).analyze();
+        // The per-route row of the report: route, width, violation count and impacts (no page content).
+        const impacts = result.violations.map((v) => `${v.impact ?? 'unknown'}:${v.id}`);
+        console.log(`axe-route ${width.label} ${route} violations=${result.violations.length} ${JSON.stringify(impacts)}`);
         for (const v of result.violations) {
           const row = { route, width: width.label, id: v.id, impact: v.impact ?? 'unknown', nodes: v.nodes.length };
           summary.push(row);
@@ -507,7 +510,6 @@ export async function startJourney(opts: {
         }
       }
       // The report's per-route, per-width violation list (ids and impacts only; no page content).
-      console.log(`axe ${width.label}: ${JSON.stringify(summary)}`);
       return { blocking, summary };
     },
 

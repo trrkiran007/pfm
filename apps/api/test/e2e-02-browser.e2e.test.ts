@@ -157,6 +157,7 @@ describe('E2E-02 browser keyboard: visible focus on the run preview, invoice det
     ];
     for (const screen of screens) {
       const audit = await j.tabAudit(screen.page, screen.url);
+      console.log(`keyboard ${screen.name}: controls=${audit.total} unreached=${audit.unreached.length} noFocus=${audit.noFocus.length}`);
       expect(audit.unreached, `${screen.name}: not reached by Tab`).toEqual([]);
       expect(audit.noFocus, `${screen.name}: no visible focus indicator`).toEqual([]);
       expect(audit.total, `${screen.name}: interactive controls found`).toBeGreaterThan(0);
