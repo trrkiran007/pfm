@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { buildFeePlanLines, hsnSacOrNull, minorToRupeeInput, percentToBasisPoints, rupeesToMinor } from './forms';
+import {
+  basisPointsToPercentInput,
+  buildFeePlanLines,
+  buildInvoiceLines,
+  defaultStatementRange,
+  hsnSacOrNull,
+  minorToRupeeInput,
+  percentToBasisPoints,
+  rupeesToMinor,
+} from './forms';
 
 describe('BIL-01 charge head tax rate and HSN or SAC', () => {
   it('BIL-01: a percentage becomes basis points with string arithmetic', () => {
@@ -67,5 +76,58 @@ describe('BIL-02 fee plan lines', () => {
 
   it('BIL-02: a fee plan needs at least one line', () => {
     expect(buildFeePlanLines([])).toEqual({ ok: false, rowIndex: -1, messageKey: 'billing.form.linesRequired' });
+  });
+});
+
+describe('BIL-01 tax rate display', () => {
+  it('BIL-01: stored basis points show as the percentage the staff typed', () => {
+    expect(basisPointsToPercentInput(1800)).toBe('18');
+    expect(basisPointsToPercentInput(1850)).toBe('18.5');
+    expect(basisPointsToPercentInput(1805)).toBe('18.05');
+    expect(basisPointsToPercentInput(0)).toBe('0');
+    expect(basisPointsToPercentInput(10000)).toBe('100');
+  });
+});
+
+describe('BIL-08 ad-hoc invoice lines', () => {
+  it('BIL-08: lines map to the API shape with integer paise and basis points', () => {
+    expect(
+      buildInvoiceLines([
+        { description: 'Clubhouse repair', hsnSac: ' 9954 ', taxPercent: '18', amount: '1,500.50' },
+        { description: 'Key replacement', hsnSac: '', taxPercent: '0', amount: '250' },
+      ]),
+    ).toEqual({
+      ok: true,
+      lines: [
+        { description: 'Clubhouse repair', hsnSac: '9954', taxRateBp: 1800, amountMinor: 150050 },
+        { description: 'Key replacement', hsnSac: null, taxRateBp: 0, amountMinor: 25000 },
+      ],
+    });
+  });
+
+  it('BIL-08: a line needs a description, a valid tax rate and an amount; the first bad row is named', () => {
+    expect(buildInvoiceLines([{ description: ' ', hsnSac: '', taxPercent: '18', amount: '1' }])).toEqual({
+      ok: false,
+      rowIndex: 0,
+      messageKey: 'billing.form.descriptionRequired',
+    });
+    expect(buildInvoiceLines([{ description: 'A', hsnSac: '', taxPercent: '101', amount: '1' }])).toEqual({
+      ok: false,
+      rowIndex: 0,
+      messageKey: 'billing.form.invalidTax',
+    });
+    expect(buildInvoiceLines([{ description: 'A', hsnSac: '', taxPercent: '18', amount: '0' }])).toEqual({
+      ok: false,
+      rowIndex: 0,
+      messageKey: 'billing.form.invalidAmount',
+    });
+    expect(buildInvoiceLines([])).toEqual({ ok: false, rowIndex: -1, messageKey: 'billing.form.linesRequired' });
+  });
+});
+
+describe('BIL-13 default statement range', () => {
+  it('BIL-13: the default range runs from the first of the month to today', () => {
+    expect(defaultStatementRange('2026-11-25')).toEqual({ from: '2026-11-01', to: '2026-11-25' });
+    expect(defaultStatementRange('2027-01-01')).toEqual({ from: '2027-01-01', to: '2027-01-01' });
   });
 });
