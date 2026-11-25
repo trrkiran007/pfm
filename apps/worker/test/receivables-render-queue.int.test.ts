@@ -238,7 +238,8 @@ describe('BIL-07 invoice PDF through the dedicated render queue (ADR-0006)', () 
       expect(counters.renders).toBe(2);
       const jobs = await q.queue.getJobs(['completed']);
       const job = jobs.find((j) => j.data.subjectId === p.invoiceId);
-      expect(job?.attemptsMade).toBe(1);
+      // Two runs of the job: the crashed one (a failure) and the retry that stored the PDF.
+      expect(job?.attemptsMade).toBe(2);
     } finally {
       await renderer.close();
       await q.stop();
