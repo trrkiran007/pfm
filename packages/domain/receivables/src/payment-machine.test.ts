@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHEQUE_PAYMENT_STATES,
-  chequeMachine,
+  chequePaymentMachine as chequeMachine,
   OFFLINE_PAYMENT_STATES,
-  offlineMachine,
+  offlinePaymentMachine as offlineMachine,
   ONLINE_PAYMENT_STATES,
-  onlineMachine,
+  onlinePaymentMachine as onlineMachine,
   type ChequePaymentState,
   type OfflinePaymentState,
   type OnlinePaymentState,
