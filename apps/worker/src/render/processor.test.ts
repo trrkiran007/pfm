@@ -107,3 +107,16 @@ describe('F5 the dead letter keeps ids, never the payload', () => {
     expect(JSON.stringify([query.mock.calls, alerts.alert.mock.calls])).not.toContain(PII);
   });
 });
+
+describe('F7 the render continues the trace of the event that asked for it', () => {
+  it('F7 (CLAUDE.md 10): a render of a request that carries a traceparent logs its trace id; the job data is not logged', async () => {
+    const logs: Record<string, unknown>[] = [];
+    const invoices = { renderPosted: vi.fn(async () => 'rendered'), renderCancelled: vi.fn() };
+    const process = renderProcessor({ invoices: invoices as never, log: (l) => logs.push(l) });
+    const traceparent = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+    await process({ data: { ...valid, traceparent }, moveToDelayed: vi.fn(async () => undefined) });
+    expect(logs).toHaveLength(1);
+    expect(logs[0]).toMatchObject({ outcome: 'rendered', traceId: '4bf92f3577b34da6a3ce929d0e0e4736' });
+    expect(JSON.stringify(logs)).not.toContain(traceparent);
+  });
+});
