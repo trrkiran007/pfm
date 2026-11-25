@@ -116,39 +116,41 @@ function InvoiceDetail({ ctx }: { ctx: BillingCtx }) {
               {invoice.cancelReason}
             </p>
           )}
-          <table className="w-full text-left text-sm">
-            <caption className="sr-only">{t('billing.invoice.lines')}</caption>
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800">
-                <th scope="col" className="py-1">
-                  {t('billing.invoice.description')}
-                </th>
-                <th scope="col" className="py-1">
-                  {t('billing.head.hsnSac')}
-                </th>
-                <th scope="col" className="py-1 text-right">
-                  {t('billing.invoice.amount')}
-                </th>
-                <th scope="col" className="py-1 text-right">
-                  {t('billing.invoice.tax')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {(invoice.lines ?? []).map((line) => (
-                <tr key={line.id} className="border-b border-slate-100 dark:border-slate-900">
-                  <td className="py-1">{line.description}</td>
-                  <td className="py-1">{line.hsnSac ?? t('billing.none')}</td>
-                  <td className="py-1 text-right">
-                    <Money minor={line.amountMinor} />
-                  </td>
-                  <td className="py-1 text-right">
-                    <Money minor={line.taxMinor} />
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <caption className="sr-only">{t('billing.invoice.lines')}</caption>
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800">
+                  <th scope="col" className="py-1">
+                    {t('billing.invoice.description')}
+                  </th>
+                  <th scope="col" className="py-1">
+                    {t('billing.head.hsnSac')}
+                  </th>
+                  <th scope="col" className="py-1 text-right">
+                    {t('billing.invoice.amount')}
+                  </th>
+                  <th scope="col" className="py-1 text-right">
+                    {t('billing.invoice.tax')}
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {(invoice.lines ?? []).map((line) => (
+                  <tr key={line.id} className="border-b border-slate-100 dark:border-slate-900">
+                    <td className="py-1">{line.description}</td>
+                    <td className="py-1">{line.hsnSac ?? t('billing.none')}</td>
+                    <td className="py-1 text-right">
+                      <Money minor={line.amountMinor} />
+                    </td>
+                    <td className="py-1 text-right">
+                      <Money minor={line.taxMinor} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
           <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1">
             <dt>{t('billing.invoice.subtotal')}</dt>
             <dd>

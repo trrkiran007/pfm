@@ -145,38 +145,40 @@ function Opening({ ctx }: { ctx: BillingCtx }) {
       )}
       {rows && rows.length > 0 && (
         <Card title={t('billing.opening.rows')}>
-          <table className="w-full text-left text-sm">
-            <thead>
-              <tr className="border-b border-slate-200 dark:border-slate-800">
-                <th scope="col" className="py-1">
-                  {t('billing.opening.rowNumber')}
-                </th>
-                <th scope="col" className="py-1">
-                  {t('billing.opening.line')}
-                </th>
-                <th scope="col" className="py-1">
-                  {t('billing.opening.status')}
-                </th>
-                <th scope="col" className="py-1">
-                  {t('billing.opening.problem')}
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={`${r.row}-${r.line}`} className="border-b border-slate-100 align-top dark:border-slate-900">
-                  <td className="py-1">{r.row}</td>
-                  <td className="py-1">{r.line}</td>
-                  <td className="py-1">{t(`billing.opening.rowStatus.${r.status}`)}</td>
-                  <td className="py-1">
-                    {r.code
-                      ? `${r.field ? `${r.field}: ` : ''}${t(`billing.opening.code.${r.code}`)}`
-                      : t('billing.none')}
-                  </td>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800">
+                  <th scope="col" className="py-1">
+                    {t('billing.opening.rowNumber')}
+                  </th>
+                  <th scope="col" className="py-1">
+                    {t('billing.opening.line')}
+                  </th>
+                  <th scope="col" className="py-1">
+                    {t('billing.opening.status')}
+                  </th>
+                  <th scope="col" className="py-1">
+                    {t('billing.opening.problem')}
+                  </th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={`${r.row}-${r.line}`} className="border-b border-slate-100 align-top dark:border-slate-900">
+                    <td className="py-1">{r.row}</td>
+                    <td className="py-1">{r.line}</td>
+                    <td className="py-1">{t(`billing.opening.rowStatus.${r.status}`)}</td>
+                    <td className="py-1">
+                      {r.code
+                        ? `${r.field ? `${r.field}: ` : ''}${t(`billing.opening.code.${r.code}`)}`
+                        : t('billing.none')}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </Card>
       )}
       {committed && (

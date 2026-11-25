@@ -177,38 +177,40 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
             {statement.lines.length === 0 ? (
               <p>{t('billing.statement.noLines')}</p>
             ) : (
-              <table className="w-full text-left">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800">
-                    <th scope="col" className="py-1">
-                      {t('billing.statement.date')}
-                    </th>
-                    <th scope="col" className="py-1">
-                      {t('billing.statement.entry')}
-                    </th>
-                    <th scope="col" className="py-1 text-right">
-                      {t('billing.statement.delta')}
-                    </th>
-                    <th scope="col" className="py-1 text-right">
-                      {t('billing.statement.running')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {statement.lines.map((line) => (
-                    <tr key={line.seq} className="border-b border-slate-100 dark:border-slate-900">
-                      <td className="py-1">{line.businessDate}</td>
-                      <td className="py-1">{t(`billing.statement.entryType.${line.entryType}`)}</td>
-                      <td className="py-1 text-right">
-                        <Money minor={line.balanceDeltaMinor} />
-                      </td>
-                      <td className="py-1 text-right">
-                        <Money minor={line.runningBalanceMinor} />
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left">
+                  <thead>
+                    <tr className="border-b border-slate-200 dark:border-slate-800">
+                      <th scope="col" className="py-1">
+                        {t('billing.statement.date')}
+                      </th>
+                      <th scope="col" className="py-1">
+                        {t('billing.statement.entry')}
+                      </th>
+                      <th scope="col" className="py-1 text-right">
+                        {t('billing.statement.delta')}
+                      </th>
+                      <th scope="col" className="py-1 text-right">
+                        {t('billing.statement.running')}
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {statement.lines.map((line) => (
+                      <tr key={line.seq} className="border-b border-slate-100 dark:border-slate-900">
+                        <td className="py-1">{line.businessDate}</td>
+                        <td className="py-1">{t(`billing.statement.entryType.${line.entryType}`)}</td>
+                        <td className="py-1 text-right">
+                          <Money minor={line.balanceDeltaMinor} />
+                        </td>
+                        <td className="py-1 text-right">
+                          <Money minor={line.runningBalanceMinor} />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             )}
             <p>
               {t('billing.statement.closing')}: <Money minor={statement.closing.balanceMinor} /> ·{' '}
