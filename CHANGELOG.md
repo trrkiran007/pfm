@@ -92,6 +92,17 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Notifier on the fake notification port: "invoice issued" to the bill-to member, nothing for a vacant unit or opening dues; inbox-deduped, 3 retries then failed with a dead-letter record; retry attempts per consumer (BR-COM-04, OQ-12, OQ-91, OQ-92).
 - Migration 0035: append-only reconciliation findings with RLS, and `number_series.start_number`. Nightly reconciliation of balances, advance, amount paid, number series and run counters writes audited findings and alerts, and never corrects (R-01, BR-MNY-04, BR-MNY-05, ADM-01, NFR-13).
 
+### Added (I4 slice 7: PDFs, statements, /me, PRP-07)
+- Invoice PDFs rendered by the worker in headless Chromium with JavaScript and network off, every value escaped, from the stored snapshot only (unit label included); a cancelled invoice is re-rendered with a CANCELLED mark (BIL-07, BIL-10, BR-BIL-03, OQ-79, OQ-93).
+- Account statements: `GET /accounts/{id}/statement` (366-day maximum) and PDF statement exports with an Idempotency-Key, naming issuer, property and account (BIL-13, ADR-0007).
+- Signed download links with a stored per-property lifetime (`signedLinkSeconds`, default 300 s, 60 to 900) through the billing-settings API; UUID-only object keys (API-07, ADR-0008).
+- Consumer reads under `/me` (accounts, invoices, invoice PDFs, statements and exports) for active members and current occupants only, with a per-member hourly export limit (BR-ACC-02, OQ-78, OQ-94).
+- Unit detail lists its recent invoices through a published receivables query, bounded and degrading safely (PRP-07).
+- Migrations 0036 to 0043 (receivables).
+
+### Fixed (I4 slice 7)
+- Residency's "today" is the property-local date, not the UTC day, so occupancy changes take effect on the right local day in every timezone (BR-MNY-06).
+
 ### Changed
 - Presentation imports go through application packages, not domain packages; a dependency-cruiser and ESLint rule forbids presentation to domain imports, and the three view mappers (tenancy, property-registry, residency) were fixed to match (OQ-61, CLAUDE.md section 4). No behaviour or OpenAPI change.
 
