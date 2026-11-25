@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   basisPointsToPercentInput,
+  buildChargeHeadLines,
   buildFeePlanLines,
   buildInvoiceLines,
   defaultStatementRange,
@@ -122,6 +123,45 @@ describe('BIL-08 ad-hoc invoice lines', () => {
       messageKey: 'billing.form.invalidAmount',
     });
     expect(buildInvoiceLines([])).toEqual({ ok: false, rowIndex: -1, messageKey: 'billing.form.linesRequired' });
+  });
+});
+
+describe('m6 ad-hoc invoice lines name a charge head', () => {
+  const HEAD = '0196f3a0-0000-7000-8000-00000000000c';
+
+  it('m6: each line sends its charge head and amount; a blank description is left for the server to default', () => {
+    expect(
+      buildChargeHeadLines([
+        { chargeHeadId: HEAD, description: ' Water ', amount: '1,500.50' },
+        { chargeHeadId: HEAD, description: '', amount: '250' },
+      ]),
+    ).toEqual({
+      ok: true,
+      lines: [
+        { chargeHeadId: HEAD, description: 'Water', amountMinor: 150050 },
+        { chargeHeadId: HEAD, amountMinor: 25000 },
+      ],
+    });
+  });
+
+  it('m6: no tax rate or HSN code is built on the client: the lines carry none', () => {
+    const built = buildChargeHeadLines([{ chargeHeadId: HEAD, description: '', amount: '10' }]);
+    expect(built.ok).toBe(true);
+    if (built.ok) expect(Object.keys(built.lines[0]!).sort()).toEqual(['amountMinor', 'chargeHeadId']);
+  });
+
+  it('m6: a line needs a charge head and a positive amount; the first bad row is named', () => {
+    expect(buildChargeHeadLines([{ chargeHeadId: '', description: '', amount: '1' }])).toEqual({
+      ok: false,
+      rowIndex: 0,
+      messageKey: 'billing.form.chargeHeadRequired',
+    });
+    expect(buildChargeHeadLines([{ chargeHeadId: HEAD, description: '', amount: '0' }])).toEqual({
+      ok: false,
+      rowIndex: 0,
+      messageKey: 'billing.form.invalidAmount',
+    });
+    expect(buildChargeHeadLines([])).toEqual({ ok: false, rowIndex: -1, messageKey: 'billing.form.linesRequired' });
   });
 });
 
