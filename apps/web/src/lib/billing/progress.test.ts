@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  EXPORT_POLL_LIMIT,
+  exportPollDue,
+  pollAfterFailure,
   exportPollStep,
   pollStep,
   progressCounts,
@@ -92,5 +95,32 @@ describe('BIL-13 statement export polling', () => {
 
   it('BIL-13: polling stops after the attempt limit', () => {
     expect(exportPollStep('requested', 30, 30)).toEqual({ poll: false });
+  });
+});
+
+/** m-f: a failed or thrown poll of a posting run is not the end of the run; it is retried within the bound, then reported. */
+describe('m-f a failed poll of a posting run', () => {
+  it('m-f: a failed poll keeps polling until the bound, then stops', () => {
+    let failures = 0;
+    const polls: boolean[] = [];
+    for (let i = 0; i < 6; i++) {
+      const step = pollAfterFailure(failures, 3);
+      failures = step.failures;
+      polls.push(step.poll);
+    }
+    expect(polls).toEqual([true, true, true, false, false, false]);
+  });
+});
+
+/** m-g: a statement export is not polled past the attempt limit, whatever state the screen re-renders with. */
+describe('m-g the export poll stops at the limit', () => {
+  it('m-g: a requested export is polled below the limit and not at or past it', () => {
+    expect(exportPollDue('requested', EXPORT_POLL_LIMIT - 1)).toBe(true);
+    expect(exportPollDue('requested', EXPORT_POLL_LIMIT)).toBe(false);
+    expect(exportPollDue('requested', EXPORT_POLL_LIMIT + 1)).toBe(false);
+  });
+
+  it('m-g: a rendered export is never polled', () => {
+    expect(exportPollDue('rendered', 0)).toBe(false);
   });
 });
