@@ -37,18 +37,22 @@ import type {
  * m6: a charge head line takes its tax rate, HSN code, ledger code and allocation priority from the head, read inside
  * the posting transaction (the server owns the tax rule). A head that is missing or archived is a validation error.
  */
-async function chargeHeadLines(
+export async function chargeHeadLines(
   heads: ReceivablesTx['chargeHeads'],
   lines: readonly (ValidInvoiceLine | ValidChargeHeadLine)[],
 ): Promise<ValidInvoiceLine[]> {
+  // m-d: the live heads are read once for the whole request (one listing, CLAUDE.md section 4), never once per line.
+  const live = lines.some((l) => l.taxRateBp === undefined)
+    ? new Map((await heads.listLive()).map((h) => [h.id, h]))
+    : null;
   const resolved: ValidInvoiceLine[] = [];
   for (const [index, line] of lines.entries()) {
     if (line.taxRateBp !== undefined) {
       resolved.push(line);
       continue;
     }
-    const head = await heads.get(line.chargeHeadId);
-    if (!head || head.deletedAt !== null) {
+    const head = live?.get(line.chargeHeadId);
+    if (!head) {
       abort(
         domainError('VALIDATION_FAILED', 'Validation failed', [
           { field: `lines[${index}].chargeHeadId`, message: 'must name a charge head of this property' },

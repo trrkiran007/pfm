@@ -52,7 +52,15 @@ describe('m-d charge head lines of an invoice request', () => {
   it('m-d: a request with no head line reads no heads at all', async () => {
     const { heads, calls } = countingHeads([]);
     const resolved = await chargeHeadLines(heads, [
-      { description: 'Legacy', hsnSac: '998313', taxRateBp: 1800n, amountMinor: 1000n, ledgerCode: null, allocationPriority: null, chargeHeadId: H1 },
+      {
+        description: 'Legacy',
+        hsnSac: '998313',
+        taxRateBp: 1800n,
+        amountMinor: 1000n,
+        ledgerCode: null,
+        allocationPriority: null,
+        chargeHeadId: H1,
+      },
     ]);
     expect(calls.get + calls.listLive).toBe(0);
     expect(resolved).toHaveLength(1);
