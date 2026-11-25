@@ -77,6 +77,7 @@ function NewInvoice({ ctx }: { ctx: BillingCtx }) {
           body: { target, lines: built.lines },
         }),
       { target, lines: built.lines },
+      propertyId,
     );
     setBusy(false);
     if (sent?.data) return router.push(`/app/billing/invoices/${sent.data.id}`);

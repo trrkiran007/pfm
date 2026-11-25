@@ -79,6 +79,7 @@ function MyStatement({ ctx }: { ctx: BillingCtx }) {
           body: query,
         }),
       query,
+      `${propertyId}/${accountId}`,
     );
     setBusy(false);
     if (!sent?.data) return setError(sent?.error ?? { error: { code: 'NETWORK' } });

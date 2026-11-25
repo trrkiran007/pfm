@@ -93,6 +93,7 @@ function BulkInvoices({ ctx }: { ctx: BillingCtx }) {
           body: built.body,
         }),
       built.body,
+      propertyId,
     );
     setBusy(false);
     if (sent?.data) return router.push(`/app/billing/runs/${sent.data.id}`);

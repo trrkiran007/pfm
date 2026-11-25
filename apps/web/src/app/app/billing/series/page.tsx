@@ -96,6 +96,7 @@ function SeriesScreen({ ctx }: { ctx: BillingCtx }) {
           },
         }),
       { collectingEntityId: open.collectingEntityId, series: open.series, financialYear: Number(open.financialYear) },
+      propertyId,
     );
     setBusy(false);
     if (sent?.data) {

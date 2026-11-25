@@ -67,15 +67,19 @@ export function settleAnswer(attempt: Attempt, res: { response: Response; error?
 }
 
 /**
- * Sends one keyed write (BIL-08). `payload` is what the form submits: a changed payload gets a new key. No answer
- * (network failure) returns null and keeps the key; an answer settles the attempt by `outcomeOfAnswer`.
+ * Sends one keyed write (BIL-08). `payload` is what the form submits: a changed payload gets a new key. `scope` names the
+ * path the write goes to (m-c: the property, and the resource where the path has one), so the same payload sent to another
+ * one is a new attempt too. No answer (network failure) returns null and keeps the key; an answer settles the attempt by
+ * `outcomeOfAnswer`.
  */
 export async function sendKeyed<T extends { response: Response; error?: unknown }>(
   attempt: Attempt,
   send: (key: string) => Promise<T>,
   payload?: unknown,
+  scope?: string,
 ): Promise<T | null> {
-  const fingerprint = payload === undefined ? undefined : JSON.stringify(payload);
+  const fingerprint =
+    payload === undefined && scope === undefined ? undefined : JSON.stringify([scope ?? null, payload ?? null]);
   try {
     const res = await send(attempt.key(fingerprint));
     settleAnswer(attempt, res);

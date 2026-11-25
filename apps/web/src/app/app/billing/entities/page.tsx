@@ -121,6 +121,7 @@ function Entities({ ctx }: { ctx: BillingCtx }) {
           body,
         }),
       body,
+      propertyId,
     );
     setBusy(false);
     if (sent?.data) return finished(t('billing.entity.saved'));

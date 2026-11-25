@@ -52,6 +52,7 @@ function Runs({ ctx }: { ctx: BillingCtx }) {
           body: period ? { kind: 'recurring', period } : { kind: 'recurring' },
         }),
       period ? { kind: 'recurring', period } : { kind: 'recurring' },
+      propertyId,
     );
     setBusy(false);
     if (sent?.data) return router.push(`/app/billing/runs/${sent.data.id}`);

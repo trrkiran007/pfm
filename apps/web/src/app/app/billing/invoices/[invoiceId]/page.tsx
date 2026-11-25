@@ -73,6 +73,7 @@ function InvoiceDetail({ ctx }: { ctx: BillingCtx }) {
           body: { reason: reason.trim(), version: invoice.version },
         }),
       { reason: reason.trim(), version: invoice.version },
+      `${propertyId}/${invoiceId}`,
     );
     setBusy(false);
     if (sent?.data) {

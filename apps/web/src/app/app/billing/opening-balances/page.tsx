@@ -71,6 +71,7 @@ function Opening({ ctx }: { ctx: BillingCtx }) {
           body,
         }),
       body,
+      propertyId,
     );
     setBusy(false);
     if (sent?.data) {

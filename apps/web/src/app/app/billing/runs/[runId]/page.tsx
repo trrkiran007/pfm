@@ -154,6 +154,7 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
                 body: { version },
               }),
         { kind, version },
+        `${propertyId}/${runId}`,
       );
     }
     setBusy(false);
