@@ -74,14 +74,16 @@ describe('BIL-07 invoice PDF link for staff (GET /invoices/{id}/pdf)', () => {
     expect(res.status).toBe(400);
   });
 
-  it('BIL-07 permission: a consumer without invoice:read in staff routes is refused', async () => {
+  it('BIL-07 / BR-ACC-01: a consumer with no grant in the property is out of scope: 404 NOT_FOUND and one denial row', async () => {
+    const before = Number((await denialRows(h, invoiceId))[0]!.n);
     const res = await h.get(`/properties/${P.id}/invoices/${invoiceId}/pdf`, consumerToken);
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('FORBIDDEN');
-    // C3 (fix 3, m7 / R3): an unknown invoice id gives the same answer, so the refusal does not reveal existence.
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+    expect(Number((await denialRows(h, invoiceId))[0]!.n) - before).toBe(1);
+    // D1 (fix 4): an unknown invoice id gives the same 404, so the refusal does not reveal existence.
     const unknown = await h.get(`/properties/${P.id}/invoices/0193a1c2-7b4e-7c1d-9f00-00000000ffff/pdf`, consumerToken);
-    expect(unknown.status).toBe(403);
-    expect(unknown.body.error.code).toBe('FORBIDDEN');
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.error.code).toBe('NOT_FOUND');
   });
 
   it('BR-ACC-01 isolation: another tenant gets 404 and exactly one denial row', async () => {
