@@ -1,0 +1,94 @@
+import { daysBetween, domainError, err, ok, type DomainError, type LocalDate, type Result, type TenantRole } from '@propsquare/shared-kernel';
+
+/**
+ * Offline payment rules (PAY-04, BR-PAY-06, BR-PAY-07, OQ-05, OQ-07, OQ-105, OQ-106). Pure: the date, today and the settings
+ * are passed in. The application decides who may record a payment (permission matrix); the domain decides which approvals a
+ * payment needs and who may give them.
+ */
+
+/** PAY-04: the offline modes. `cheque` follows the cheque machine; the others the offline machine. */
+export const OFFLINE_MODES = ['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft'] as const;
+export type OfflineMode = (typeof OFFLINE_MODES)[number];
+
+/** The approvals an offline payment or a reversal can need (OQ-07). */
+export const APPROVAL_KINDS = ['cash_limit', 'backdate', 'reversal'] as const;
+export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
+
+export interface OfflinePaymentInput {
+  readonly mode: OfflineMode;
+  readonly recorderRole: TenantRole;
+  readonly amountMinor: number;
+  readonly paymentDate: LocalDate;
+  /** The property-local today (BR-MNY-06). */
+  readonly today: LocalDate;
+  /** BR-PAY-07 per-property limit, paise. Applies to front-desk cash only (OQ-105). */
+  readonly frontDeskCashLimitMinor: number;
+  /** BR-PAY-06 per-property limit, days. A payment dated further back needs approval. */
+  readonly backdateLimitDays: number;
+}
+
+export interface OfflinePaymentPlan {
+  readonly approvals: readonly ApprovalKind[];
+  /** Where the payment starts: `success` (no approval), `received` (cheque, no approval) or `pending_confirmation`. */
+  readonly initialState: 'success' | 'received' | 'pending_confirmation';
+}
+
+const invalid = (field: string, message: string): DomainError =>
+  domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);
+
+const isPositiveSafeInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+
+/**
+ * BR-PAY-06 / BR-PAY-07: which approvals an offline payment needs, and where it starts. A future date is refused; front
+ * desk records cash only (FORBIDDEN otherwise); front-desk cash above the limit needs the accountant (`cash_limit`); a date
+ * more than the limit back needs a property manager or tenant admin (`backdate`). Both may apply (OQ-07).
+ */
+export function planOfflinePayment(input: OfflinePaymentInput): Result<OfflinePaymentPlan, DomainError> {
+  if (!isPositiveSafeInt(input.amountMinor)) return err(invalid('amount', 'must be a positive whole number of paise'));
+  const ageDays = daysBetween(input.paymentDate, input.today);
+  if (ageDays < 0) return err(invalid('paymentDate', 'cannot be in the future'));
+  if (input.recorderRole === 'FRONT_DESK' && input.mode !== 'cash')
+    return err(domainError('FORBIDDEN', 'Front desk may record cash payments only', [{ mode: input.mode }]));
+
+  const approvals: ApprovalKind[] = [];
+  if (input.recorderRole === 'FRONT_DESK' && input.mode === 'cash' && input.amountMinor > input.frontDeskCashLimitMinor)
+    approvals.push('cash_limit');
+  if (ageDays > input.backdateLimitDays) approvals.push('backdate');
+
+  const initialState = approvals.length > 0 ? 'pending_confirmation' : input.mode === 'cheque' ? 'received' : 'success';
+  return ok({ approvals, initialState });
+}
+
+const APPROVER_ROLES: Readonly<Record<ApprovalKind, readonly TenantRole[]>> = {
+  cash_limit: ['ACCOUNTANT'],
+  backdate: ['PROPERTY_MANAGER', 'TENANT_ADMIN'],
+  reversal: ['PROPERTY_MANAGER', 'TENANT_ADMIN'],
+};
+
+/**
+ * OQ-105 / OQ-106 / PAY-07: may this person give this approval? The person who recorded the payment (or requested the
+ * reversal) never approves it.
+ */
+export function canDecideApproval(
+  kind: ApprovalKind,
+  decider: { readonly role: TenantRole; readonly userId: string },
+  subject: { readonly recordedBy: string },
+): Result<true, DomainError> {
+  if (decider.userId === subject.recordedBy)
+    return err(domainError('FORBIDDEN', 'The person who recorded or requested this cannot approve it', [{ kind }]));
+  if (!APPROVER_ROLES[kind].includes(decider.role))
+    return err(domainError('FORBIDDEN', 'Your role cannot give this approval', [{ kind }]));
+  return ok(true);
+}
+
+/** OQ-07: a payment needing approvals is released only once every one of them is granted. */
+export function approvalsSatisfied(required: readonly ApprovalKind[], granted: readonly ApprovalKind[]): boolean {
+  return required.every((kind) => granted.includes(kind));
+}
+
+/** OQ-07: a rejection (or any reason a user gives) is trimmed and must be 1 to 500 characters. */
+export function requireReason(value: unknown): Result<string, DomainError> {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text.length < 1 || text.length > 500) return err(invalid('reason', 'must be 1 to 500 characters'));
+  return ok(text);
+}

@@ -87,8 +87,8 @@ describe('BR-PAY-06 back-dating (OQ-106)', () => {
   });
 
   it('BR-PAY-06: the back-dating limit is data: 7 days when configured', () => {
-    expect(approvalsOf(plan({ paymentDate: day(2), backdateLimitDays: 7 }))).toEqual(['backdate']);
-    expect(approvalsOf(plan({ paymentDate: day(3), backdateLimitDays: 7 }))).toEqual([]);
+    expect(approvalsOf(plan({ paymentDate: parseLocalDate('2026-12-02'), backdateLimitDays: 7 }))).toEqual(['backdate']);
+    expect(approvalsOf(plan({ paymentDate: parseLocalDate('2026-12-03'), backdateLimitDays: 7 }))).toEqual([]);
   });
 
   it('BR-PAY-06: a payment dated in the future is refused (VALIDATION_FAILED)', () => {
