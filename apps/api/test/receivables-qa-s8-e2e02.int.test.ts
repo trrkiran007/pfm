@@ -27,7 +27,11 @@ async function staff(propertyId: string): Promise<string> {
     body: { email: 'accountant@propsquare.test', password: DEV_PASSWORD, device: DEVICE },
   });
   expect(login.status, 'sign in as the demo accountant').toBe(200);
-  const sw = await h.post('/auth/context', login.body.accessToken, { tenantId: seed.tenantId, propertyId, scope: 'tenant' });
+  const sw = await h.post('/auth/context', login.body.accessToken, {
+    tenantId: seed.tenantId,
+    propertyId,
+    scope: 'tenant',
+  });
   expect(sw.status).toBe(200);
   return sw.body.accessToken as string;
 }
@@ -102,7 +106,15 @@ describe('E2E-02 amounts (BR-MNY-02): independent of the server', () => {
   it('E2E-02 / BR-MNY-02: after posting, each invoice has the two independent lines (tax rounded half-up per line, no round-off needed), the total is the sum of the rounded lines, and the invoice, ledger and account all carry that exact paise', async () => {
     const token = await staff(green);
     await post(token, green, greenRun);
-    const invoices = await sql<{ id: string; total: string; subtotal: string; tax: string; sqft: string; balance: string; status: string }>(
+    const invoices = await sql<{
+      id: string;
+      total: string;
+      subtotal: string;
+      tax: string;
+      sqft: string;
+      balance: string;
+      status: string;
+    }>(
       h,
       `SELECT i.id::text, i.total_minor::text AS total, i.subtotal_minor::text AS subtotal, i.tax_minor::text AS tax,
               (u.area_x100 / 100)::text AS sqft, a.balance_minor::text AS balance, i.status
@@ -156,7 +168,11 @@ describe('E2E-02 amounts (BR-MNY-02): independent of the server', () => {
 
   it('E2E-02 / BR-BIL-01: a re-run of the same period gives 0 ready items and posts 0 invoices; two raced re-run previews leave at most one live run; the number series is untouched', async () => {
     const token = await staff(green);
-    const before = await sql<{ next: string }>(h, `SELECT next_number::text AS next FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`, [green]);
+    const before = await sql<{ next: string }>(
+      h,
+      `SELECT next_number::text AS next FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`,
+      [green],
+    );
     const again = await preview(token, green);
     expect(again.status, JSON.stringify(again.body)).toBe(201);
     expect(again.body.counts, JSON.stringify(again.body)).toMatchObject({ ready: 0 });
@@ -172,15 +188,27 @@ describe('E2E-02 amounts (BR-MNY-02): independent of the server', () => {
       expect(r.body.counts).toMatchObject({ ready: 0 });
       await post(token, green, r.body);
     }
-    expect(await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [green])).toEqual([{ n: '200' }]);
-    expect(await sql<{ next: string }>(h, `SELECT next_number::text AS next FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`, [green])).toEqual(before);
+    expect(
+      await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [
+        green,
+      ]),
+    ).toEqual([{ n: '200' }]);
+    expect(
+      await sql<{ next: string }>(
+        h,
+        `SELECT next_number::text AS next FROM receivables.number_series WHERE property_id = $1 AND series = 'invoice'`,
+        [green],
+      ),
+    ).toEqual(before);
     expect(before).toEqual([{ next: '201' }]);
     await expectLedgerAndNumbering(h, [green], 'E2E-02 after re-runs');
   });
 
   it('E2E-02 notify: one invoice-issued notice per billed member (200), none duplicated by the re-runs', async () => {
     const port = h.built.services.notifications as unknown as {
-      deliveries(q?: { tenantId?: string }): Array<{ templateKey: string; propertyId: string | null; recipientMemberId: string | null }>;
+      deliveries(q?: {
+        tenantId?: string;
+      }): Array<{ templateKey: string; propertyId: string | null; recipientMemberId: string | null }>;
     };
     const issued = port
       .deliveries({ tenantId: seed.tenantId })
@@ -210,6 +238,8 @@ describe('E2E-02 membership run: Meadows Club', () => {
     const again = await preview(token, club);
     expect(again.body.counts).toMatchObject({ ready: 0 });
     await post(token, club, again.body);
-    expect(await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [club])).toEqual([{ n: '150' }]);
+    expect(
+      await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = $1`, [club]),
+    ).toEqual([{ n: '150' }]);
   });
 });
