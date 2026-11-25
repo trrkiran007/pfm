@@ -108,7 +108,10 @@ describe('OQ-95 BIL-05 a member with no applicable plan is not a run subject', (
     const run = await preview(fx.id);
     expect(run.status, JSON.stringify(run.body)).toBe(201);
     const items = await itemsOf(run.body.id);
-    expect(items.filter((i) => i.subject_kind === 'member'), 'no member item of any state').toEqual([]);
+    expect(
+      items.filter((i) => i.subject_kind === 'member'),
+      'no member item of any state',
+    ).toEqual([]);
     expect(items.some((i) => i.subject_id === stranger || i.subject_id === occupant)).toBe(false);
     const unplanned = items.find((i) => i.subject_id === fx.units['S-002']!);
     expect(unplanned).toMatchObject({ state: 'exception', code: 'NO_FEE_PLAN' });
@@ -173,7 +176,10 @@ describe('OQ-95 BIL-05 a member with no applicable plan is not a run subject', (
     expect(of(individualOcc)).toMatchObject({ state: 'ready', code: null });
     // The unit S-003 is an exception (no plan) so it is not billed in the run: its occupant is billed on the member account.
     expect(of(fx.units['S-003']!)).toMatchObject({ state: 'exception', code: 'NO_FEE_PLAN' });
-    expect(of(occOfUnplanned), 'occupant of a unit that is not billed in this run is billed under the default').toMatchObject({
+    expect(
+      of(occOfUnplanned),
+      'occupant of a unit that is not billed in this run is billed under the default',
+    ).toMatchObject({
       state: 'ready',
       code: null,
     });
