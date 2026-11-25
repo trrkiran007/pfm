@@ -1,4 +1,4 @@
-import { InvoiceRunPoster } from '@propsquare/application-receivables';
+import type { InvoiceRunPoster } from '@propsquare/application-receivables';
 import type { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { posterOf, uowOf } from './support/e2e-worker';

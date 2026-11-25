@@ -11,12 +11,8 @@
 import type { CreateAmenityInput, Weekday, WeeklyWindow } from '@propsquare/domain-bookings';
 import { newUser, type User } from '@propsquare/domain-identity';
 import type { StructureLevel } from '@propsquare/domain-property-registry';
-import {
-  Argon2PasswordHasher,
-  FakeInvitationSender,
-  FakeOtpSender,
-  PgIdentityUnitOfWork,
-} from '@propsquare/infrastructure-identity';
+import type { FakeInvitationSender, FakeOtpSender } from '@propsquare/infrastructure-identity';
+import { Argon2PasswordHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { SystemClock, UuidV7Generator, type Pool } from '@propsquare/platform';
 import type { Actor, TenantRole } from '@propsquare/shared-kernel';
 import type { AppServices } from '../src/composition/tokens';
