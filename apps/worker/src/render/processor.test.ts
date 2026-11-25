@@ -13,7 +13,13 @@ const PROPERTY = '0193a1c2-7b4e-7c1d-9f00-0000000000b1';
 const INVOICE = '0193a1c2-7b4e-7c1d-9f00-0000000000c1';
 const EVENT = '0193a1c2-7b4e-7c1d-9f00-0000000000d1';
 const PII = 'Zorblat Quimby';
-const valid = { kind: 'invoice_posted', tenantId: TENANT, propertyId: PROPERTY, subjectId: INVOICE, eventId: EVENT } as const;
+const valid = {
+  kind: 'invoice_posted',
+  tenantId: TENANT,
+  propertyId: PROPERTY,
+  subjectId: INVOICE,
+  eventId: EVENT,
+} as const;
 const ids = { next: () => EVENT } as unknown as IdGenerator;
 
 function fakeJob(data: unknown, state = 'failed', attemptsMade = 1, attempts = 5) {

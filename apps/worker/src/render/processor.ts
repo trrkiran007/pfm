@@ -5,10 +5,13 @@ import { RENDER_QUEUE, RenderRequestSchema, type RenderRequest } from '@propsqua
 import type { InvoiceDocumentService, StatementExportService } from '@propsquare/application-receivables';
 import { recordDeadLetter, type AlertSink, type Pool } from '@propsquare/platform';
 import type { IdGenerator } from '@propsquare/shared-kernel';
-import { DelayedError } from 'bullmq';
+import { DelayedError, UnrecoverableError } from 'bullmq';
 
 /** A render waits this long before it asks again while another job holds the render lease of its document (not an attempt). */
 export const RENDER_BUSY_DELAY_MS = 5_000;
+
+/** The reason of a malformed render job: fixed text, so no payload content reaches the failure record (I5 slice 0 fix F4-F5). */
+export const MALFORMED_RENDER_PAYLOAD = 'render payload is malformed (not retried)';
 
 /** The part of a BullMQ job the processor uses. */
 export interface RenderJobLike {
@@ -31,7 +34,13 @@ export interface RenderProcessorDeps {
  */
 export function renderProcessor(deps: RenderProcessorDeps): (job: RenderJobLike, token?: string) => Promise<void> {
   return async (job, token) => {
-    const request = RenderRequestSchema.parse(job.data) as RenderRequest;
+    // I5 slice 0 fix F4: a payload that does not parse can never render; it is unrecoverable, so the queue does not retry it.
+    const parsed = RenderRequestSchema.safeParse(job.data);
+    if (!parsed.success) {
+      deps.log({ msg: 'render job payload malformed', outcome: 'malformed', payloadBytes: payloadBytes(job.data) });
+      throw new UnrecoverableError(MALFORMED_RENDER_PAYLOAD);
+    }
+    const request = parsed.data as RenderRequest;
     const started = performance.now();
     const outcome = await renderOnce(deps, request);
     if (outcome === 'in_progress') {
@@ -65,8 +74,10 @@ async function renderOnce(deps: RenderProcessorDeps, r: RenderRequest): Promise<
 }
 
 /**
- * The 'failed' hook of the render worker: a job whose attempts are spent is dead-lettered once (queue, job id) and alerted
- * (BR-COM-04, NFR-13, ADR-0006). The payload is the job's ids only.
+ * The 'failed' hook of the render worker. BullMQ emits 'failed' both for a job it will retry and for one that has ended failed, so
+ * the hook asks BullMQ for the state and dead-letters only a job in the failed set (I5 slice 0 fix F3, BR-COM-04, NFR-13): once, with
+ * one alert. The dead letter keeps the known id fields only, or a fixed marker and the byte length of a payload that does not parse
+ * (fix F5, CLAUDE.md section 10): no payload content is stored, logged or alerted.
  */
 export function renderDeadLetterOnFailed(deps: {
   readonly systemPool: Pool;
@@ -74,25 +85,65 @@ export function renderDeadLetterOnFailed(deps: {
   readonly alerts: AlertSink;
 }): (job: RenderFailedJob | undefined, error: Error) => void {
   return (job, error) => {
-    if (!job || job.attemptsMade < (job.opts.attempts ?? 1)) return;
-    const tenantId =
-      typeof (job.data as { tenantId?: unknown } | null)?.tenantId === 'string'
-        ? (job.data as { tenantId: string }).tenantId
-        : null;
-    void recordDeadLetter(
-      deps.systemPool,
-      {
+    if (!job) return;
+    void deadLetterIfEndedFailed(deps, job, error).catch((e: unknown) =>
+      deps.alerts.alert('dead_letter_state_unknown', {
         queue: RENDER_QUEUE,
         jobId: String(job.id),
-        jobName: job.name,
-        tenantId,
-        payload: job.data,
-        error: error.message,
-        attempts: job.attemptsMade,
-      },
-      { ids: deps.ids, alerts: deps.alerts },
+        error: e instanceof Error ? e.message : String(e),
+      }),
     );
   };
+}
+
+async function deadLetterIfEndedFailed(
+  deps: { readonly systemPool: Pool; readonly ids: IdGenerator; readonly alerts: AlertSink },
+  job: RenderFailedJob,
+  error: Error,
+): Promise<void> {
+  if ((await job.getState()) !== 'failed') return;
+  const letter = deadLetterOf(job.data);
+  await recordDeadLetter(
+    deps.systemPool,
+    {
+      queue: RENDER_QUEUE,
+      jobId: String(job.id),
+      jobName: job.name,
+      tenantId: letter.tenantId,
+      payload: letter.payload,
+      error: error.message,
+      attempts: job.attemptsMade,
+    },
+    { ids: deps.ids, alerts: deps.alerts },
+  );
+}
+
+/** The dead-letter view of a job's data: its known ids when it parses, otherwise a marker and the size (never the content). */
+function deadLetterOf(data: unknown): { tenantId: string | null; payload: unknown } {
+  const parsed = RenderRequestSchema.safeParse(data);
+  if (parsed.success) {
+    const r = parsed.data;
+    return {
+      tenantId: r.tenantId,
+      payload: {
+        kind: r.kind,
+        tenantId: r.tenantId,
+        propertyId: r.propertyId,
+        subjectId: r.subjectId,
+        eventId: r.eventId,
+      },
+    };
+  }
+  return { tenantId: null, payload: { malformed: true, bytes: payloadBytes(data) } };
+}
+
+/** The size of a job's data as JSON, in bytes (0 when it cannot be serialised). */
+function payloadBytes(data: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(data) ?? 'null', 'utf8');
+  } catch {
+    return 0;
+  }
 }
 
 /** The job fields the dead-letter hook reads (a BullMQ Job satisfies it). */
@@ -101,5 +152,6 @@ export interface RenderFailedJob {
   readonly name: string;
   readonly data: unknown;
   readonly attemptsMade: number;
-  readonly opts: { readonly attempts?: number };
+  /** BullMQ's state of the job: 'failed' only when no further attempt will run (I5 slice 0 fix F3). */
+  getState(): Promise<string>;
 }

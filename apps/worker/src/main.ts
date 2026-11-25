@@ -8,6 +8,7 @@ import {
   initTelemetry,
   loadEnv,
   LoggingAlertSink,
+  hasEndedFailed,
   recordDeadLetter,
   redisConnectionFromUrl,
   startOutboxRelay,
@@ -218,21 +219,34 @@ async function main(): Promise<void> {
       { jobId: job?.id, type: job?.name, attempts: job?.attemptsMade, error: err.message },
       'event job failed',
     );
-    // H-3: retries exhausted → dead letter + alert. No silent drops (ADR-0006).
-    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
-      void recordDeadLetter(
-        systemPool,
-        {
-          queue: DOMAIN_EVENTS_QUEUE,
-          jobId: String(job.id),
-          jobName: job.name,
-          tenantId: typeof job.data?.tenantId === 'string' ? job.data.tenantId : null,
-          payload: job.data,
-          error: err.message,
-          attempts: job.attemptsMade,
-        },
-        { ids, alerts },
-      );
+    // H-3: retries exhausted → dead letter + alert. No silent drops (ADR-0006). I5 slice 0 fix F3: the job's own state decides
+    // whether it has ended failed; a job still scheduled for retry is not dead-lettered.
+    if (job) {
+      void hasEndedFailed(job)
+        .then((ended) =>
+          ended
+            ? recordDeadLetter(
+                systemPool,
+                {
+                  queue: DOMAIN_EVENTS_QUEUE,
+                  jobId: String(job.id),
+                  jobName: job.name,
+                  tenantId: typeof job.data?.tenantId === 'string' ? job.data.tenantId : null,
+                  payload: job.data,
+                  error: err.message,
+                  attempts: job.attemptsMade,
+                },
+                { ids, alerts },
+              )
+            : undefined,
+        )
+        .catch((e: unknown) =>
+          alerts.alert('dead_letter_state_unknown', {
+            queue: DOMAIN_EVENTS_QUEUE,
+            jobId: String(job.id),
+            error: e instanceof Error ? e.message : String(e),
+          }),
+        );
     }
   });
 
