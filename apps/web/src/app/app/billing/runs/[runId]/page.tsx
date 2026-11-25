@@ -56,7 +56,7 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
   const [items, setItems] = useState<Item[] | null>(null);
   const [itemsNext, setItemsNext] = useState<{ cursor: string | null; more: boolean }>({ cursor: null, more: false });
   const [filter, setFilter] = useState<{ state: string; code: string }>({ state: '', code: '' });
-  const [attempt, setAttempt] = useState<Attempt>(() => createAttempt());
+  const [attempt] = useState<Attempt>(() => createAttempt());
   const [busy, setBusy] = useState(false);
 
   const loadRun = useCallback(async () => {
@@ -135,28 +135,30 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
         body: { version },
       });
     } else {
-      result = await keyed(attempt, (key) =>
-        kind === 'post'
-          ? api.POST('/api/v1/properties/{propertyId}/invoice-runs/{runId}/post', {
-              params: { path, header: { 'idempotency-key': key } },
-              body: { version },
-            })
-          : api.POST('/api/v1/properties/{propertyId}/invoice-runs/{runId}/resume', {
-              params: { path, header: { 'idempotency-key': key } },
-              body: { version },
-            }),
+      result = await keyed(
+        attempt,
+        (key) =>
+          kind === 'post'
+            ? api.POST('/api/v1/properties/{propertyId}/invoice-runs/{runId}/post', {
+                params: { path, header: { 'idempotency-key': key } },
+                body: { version },
+              })
+            : api.POST('/api/v1/properties/{propertyId}/invoice-runs/{runId}/resume', {
+                params: { path, header: { 'idempotency-key': key } },
+                body: { version },
+              }),
+        { kind, version },
       );
     }
     setBusy(false);
     if (result && 'data' in result && result.data) {
-      setAttempt(createAttempt());
       setNotice(t(`billing.runs.action.${kind}`));
       await loadRun();
       await loadItems();
       return;
     }
+    // BIL-08: a network failure or a retryable answer keeps the attempt's key (the retry replays the first answer).
     setError(result && 'error' in result ? result.error : { error: { code: 'NETWORK' } });
-    if (kind !== 'discard') setAttempt(createAttempt());
   }
 
   if (!run) {

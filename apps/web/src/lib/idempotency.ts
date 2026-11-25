@@ -1,3 +1,5 @@
+import { errorCodeOf } from './errors';
+
 /**
  * ADR-0007: every write that creates money or bookings sends an Idempotency-Key. One key belongs to one submit
  * attempt: a retry after a network failure reuses it (the server replays the first answer), and a definitive
@@ -21,21 +23,60 @@ export function newIdempotencyKey(): string {
 }
 
 export interface Attempt {
-  /** The key of the current attempt (created on first use, reused until the attempt settles). */
-  key(): string;
+  /**
+   * The key of the current attempt (created on first use, reused until the attempt settles). A different
+   * `fingerprint` (the payload the user submits) means the user changed the form: the key is replaced (BIL-08).
+   */
+  key(fingerprint?: string): string;
   /** `final`: the server answered (success or a business error). `retryable`: no answer; keep the key. */
   settle(outcome: 'final' | 'retryable'): void;
 }
 
 export function createAttempt(generate: () => string = newIdempotencyKey): Attempt {
   let current: string | null = null;
+  let currentFingerprint: string | undefined;
   return {
-    key() {
-      current ??= generate();
+    key(fingerprint) {
+      if (current !== null && fingerprint !== currentFingerprint) current = null;
+      if (current === null) {
+        current = generate();
+        currentFingerprint = fingerprint;
+      }
       return current;
     },
     settle(outcome) {
       if (outcome === 'final') current = null;
     },
   };
+}
+
+/**
+ * BIL-08: whether an answer ends the attempt. A definitive answer (2xx, or a 4xx other than 409 IDEMPOTENCY_IN_PROGRESS
+ * and 429) is `final`. Any 5xx, 409 IDEMPOTENCY_IN_PROGRESS and 429 are `retryable`: the same submission must send the
+ * same key so the server replays its first answer (ADR-0007).
+ */
+export function outcomeOfAnswer(status: number, code: string | undefined): 'final' | 'retryable' {
+  if (status >= 500 || status === 429) return 'retryable';
+  if (status === 409 && code === 'IDEMPOTENCY_IN_PROGRESS') return 'retryable';
+  return 'final';
+}
+
+/**
+ * Sends one keyed write (BIL-08). `payload` is what the form submits: a changed payload gets a new key. No answer
+ * (network failure) returns null and keeps the key; an answer settles the attempt by `outcomeOfAnswer`.
+ */
+export async function sendKeyed<T extends { response: Response; error?: unknown }>(
+  attempt: Attempt,
+  send: (key: string) => Promise<T>,
+  payload?: unknown,
+): Promise<T | null> {
+  const fingerprint = payload === undefined ? undefined : JSON.stringify(payload);
+  try {
+    const res = await send(attempt.key(fingerprint));
+    attempt.settle(outcomeOfAnswer(res.response.status, errorCodeOf(res.error)));
+    return res;
+  } catch {
+    attempt.settle('retryable');
+    return null;
+  }
 }

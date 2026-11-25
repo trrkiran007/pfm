@@ -54,6 +54,7 @@ function NewInvoice({ ctx }: { ctx: BillingCtx }) {
         params: { path: { propertyId }, header: { 'idempotency-key': key } },
         body: { target, lines: built.lines },
       }),
+      { target, lines: built.lines },
     );
     setBusy(false);
     if (sent?.data) return router.push(`/app/billing/invoices/${sent.data.id}`);

@@ -118,6 +118,7 @@ function Entities({ ctx }: { ctx: BillingCtx }) {
         params: { path: { propertyId }, header: { 'idempotency-key': key } },
         body,
       }),
+      body,
     );
     setBusy(false);
     if (sent?.data) return finished(t('billing.entity.saved'));

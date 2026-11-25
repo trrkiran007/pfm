@@ -7,7 +7,7 @@ import { errorCodeOf, errorMessageKey } from '../lib/errors';
 import { formatMinor } from '../lib/money';
 import { t } from '../lib/i18n';
 import { apiMessage } from '../lib/messages';
-import type { Attempt } from '../lib/idempotency';
+import { sendKeyed } from '../lib/idempotency';
 import { useActiveProperty } from '../lib/use-property';
 import { useSession } from '../lib/session';
 
@@ -58,7 +58,7 @@ export function ErrorNotice({ error, onReload }: { error: unknown; onReload?: ()
   const conflict = errorCodeOf(error) === 'VERSION_CONFLICT';
   return (
     <Notice kind="error">
-      <span>{apiMessage(error)}</span>
+      <span>{billingErrorText(error)}</span>
       {conflict && onReload && (
         <>
           {' '}
@@ -71,29 +71,20 @@ export function ErrorNotice({ error, onReload }: { error: unknown; onReload?: ()
   );
 }
 
+/** BIL-08: an in-progress keyed write gets the billing wording (the shared message talks about bookings). */
+export function billingErrorText(error: unknown): string {
+  return errorCodeOf(error) === 'IDEMPOTENCY_IN_PROGRESS' ? t('billing.idempotencyInProgress') : apiMessage(error);
+}
+
 /** Message for a failure that has no envelope (network) or an unknown code. */
 export function failureText(error: unknown): string {
   const code = errorCodeOf(error);
+  if (code === 'IDEMPOTENCY_IN_PROGRESS') return t('billing.idempotencyInProgress');
   return code ? t(errorMessageKey(code)) : t('common.error');
 }
 
-/**
- * Sends one write under the attempt's Idempotency-Key (ADR-0007). A definitive answer ends the attempt; a network
- * failure keeps the key so a retry replays the first answer.
- */
-export async function keyed<T extends { response: Response }>(
-  attempt: Attempt,
-  send: (key: string) => Promise<T>,
-): Promise<T | null> {
-  try {
-    const res = await send(attempt.key());
-    attempt.settle(res.response.status < 500 ? 'final' : 'retryable');
-    return res;
-  } catch {
-    attempt.settle('retryable');
-    return null;
-  }
-}
+/** Sends one billing write under the attempt's Idempotency-Key (BIL-08, ADR-0007); see `sendKeyed`. */
+export const keyed = sendKeyed;
 
 /** Cursor footer ("Load more"). */
 export function LoadMore({ hasNext, onMore, busy }: { hasNext: boolean; onMore: () => void; busy: boolean }) {

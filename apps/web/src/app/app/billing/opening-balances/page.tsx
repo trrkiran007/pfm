@@ -67,6 +67,7 @@ function Opening({ ctx }: { ctx: BillingCtx }) {
         params: { path: { ...path }, query: { dryRun: 'false' }, header: { 'idempotency-key': key } },
         body,
       }),
+      body,
     );
     setBusy(false);
     if (sent?.data) {

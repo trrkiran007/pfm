@@ -76,6 +76,7 @@ function MyStatement({ ctx }: { ctx: BillingCtx }) {
         params: { path: { accountId }, query: { propertyId }, header: { 'idempotency-key': key } },
         body: query,
       }),
+      query,
     );
     setBusy(false);
     if (!sent?.data) return setError(sent?.error ?? { error: { code: 'NETWORK' } });

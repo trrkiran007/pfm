@@ -89,6 +89,7 @@ function BulkInvoices({ ctx }: { ctx: BillingCtx }) {
         params: { path: { propertyId }, header: { 'idempotency-key': key } },
         body: built.body,
       }),
+      built.body,
     );
     setBusy(false);
     if (sent?.data) return router.push(`/app/billing/runs/${sent.data.id}`);

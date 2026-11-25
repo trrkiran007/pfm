@@ -93,6 +93,7 @@ function SeriesScreen({ ctx }: { ctx: BillingCtx }) {
           financialYear: Number(open.financialYear),
         },
       }),
+      { collectingEntityId: open.collectingEntityId, series: open.series, financialYear: Number(open.financialYear) },
     );
     setBusy(false);
     if (sent?.data) {

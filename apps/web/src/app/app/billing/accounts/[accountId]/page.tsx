@@ -77,6 +77,7 @@ function AccountDetail({ ctx }: { ctx: BillingCtx }) {
         params: { path: { propertyId, accountId }, header: { 'idempotency-key': key } },
         body: query,
       }),
+      query,
     );
     setBusy(false);
     if (!sent?.data) return setError(sent?.error ?? { error: { code: 'NETWORK' } });

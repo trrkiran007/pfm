@@ -49,6 +49,7 @@ function Runs({ ctx }: { ctx: BillingCtx }) {
         params: { path: { propertyId }, header: { 'idempotency-key': key } },
         body: period ? { kind: 'recurring', period } : { kind: 'recurring' },
       }),
+      period ? { kind: 'recurring', period } : { kind: 'recurring' },
     );
     setBusy(false);
     if (sent?.data) return router.push(`/app/billing/runs/${sent.data.id}`);

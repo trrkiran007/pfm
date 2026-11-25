@@ -36,6 +36,9 @@ const TRANSLATED = new Set([
   'MEMBER_NOT_BILLABLE',
   'RUN_NOT_DUE',
   'PROPERTY_ARCHIVED',
+  // m5: returned by the invoice endpoints (422)
+  'TAX_REGISTRATION_REQUIRED',
+  'UNIT_BLOCKED',
 ]);
 
 /** The stable `error.code` of an API error envelope, if there is one. */

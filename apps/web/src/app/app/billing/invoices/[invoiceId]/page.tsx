@@ -70,6 +70,7 @@ function InvoiceDetail({ ctx }: { ctx: BillingCtx }) {
         params: { path: { propertyId, invoiceId }, header: { 'idempotency-key': key } },
         body: { reason: reason.trim(), version: invoice.version },
       }),
+      { reason: reason.trim(), version: invoice.version },
     );
     setBusy(false);
     if (sent?.data) {
