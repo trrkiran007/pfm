@@ -93,12 +93,12 @@ describe('E2E-02 demo seed: Green Meadows', () => {
     expect(snapshot.greenMembers).toBe('200');
   });
 
-  it('E2E-02 seed: one collecting entity per property, billing set up, the fee plan on the two unit types and on the members of the property, no invoice run posted by the seed', () => {
+  it('E2E-02 seed: one collecting entity per property, billing set up, the fee plan on the two unit types and the membership plan on the Meadows Club members, no invoice run posted by the seed', () => {
     expect(snapshot.billingSetups).toBe('2');
     expect(snapshot.entities).toBe('2');
     expect(snapshot.feePlans).toBe('2');
     expect(snapshot.chargeHeads).toBe('2');
-    expect(snapshot.assignments).toBe('4');
+    expect(snapshot.assignments).toBe('3');
     expect(snapshot.invoiceRuns).toBe('0');
     expect(snapshot.invoices).toBe('0');
   });

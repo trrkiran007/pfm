@@ -127,10 +127,10 @@ async function postRun(propertyId: string, run: { id: string; version: number })
 describe('E2E-02 monthly maintenance cycle: Green Meadows', () => {
   let greenRun: { id: string; version: number; counts: { items: number; ready: number; exception: number } };
 
-  it('E2E-02 preview: 200 unit items ready with no exception; the 200 occupant members are skipped (OQ-88); each unit total is the exact paise of its unit type', async () => {
+  it('E2E-02 preview: 200 unit items ready with no exception or skip; the 200 occupant members are not run subjects (OQ-95); each unit total is the exact paise of its unit type', async () => {
     const run = await previewAndPost(seed.greenId, { kind: 'recurring', period: todayIst() });
     greenRun = run as typeof greenRun;
-    expect(run.counts).toMatchObject({ items: 400, ready: 200, skipped: 200, exception: 0 });
+    expect(run.counts).toMatchObject({ items: 200, ready: 200, skipped: 0, exception: 0 });
 
     const items = await everyPage(
       (cursor) =>
@@ -138,11 +138,9 @@ describe('E2E-02 monthly maintenance cycle: Green Meadows', () => {
           params: { path: { propertyId: seed.greenId, runId: run.id }, query: { limit: 200, cursor } },
         }) as never,
     );
-    expect(items).toHaveLength(400);
-    const occupantSkips = (items as Array<{ subjectKind: string; state: string; code: string | null }>).filter(
-      (i) => i.subjectKind === 'member' && i.state === 'skipped' && i.code === 'MEMBER_IS_OCCUPANT',
-    );
-    expect(occupantSkips).toHaveLength(200);
+    expect(items).toHaveLength(200);
+    const memberItems = (items as Array<{ subjectKind: string }>).filter((i) => i.subjectKind === 'member');
+    expect(memberItems).toHaveLength(0);
     const units = await everyPage(
       (cursor) =>
         client.GET('/api/v1/properties/{propertyId}/units', {
@@ -169,7 +167,7 @@ describe('E2E-02 monthly maintenance cycle: Green Meadows', () => {
   it('E2E-02 post: the run completes with 200 posted invoices, numbers gapless and strictly increasing, ledger equal to the stored balances', async () => {
     const run = await postRun(seed.greenId, greenRun);
     expect(run.state).toBe('posted');
-    expect(run.counts).toMatchObject({ items: 400, posted: 200, skipped: 200 });
+    expect(run.counts).toMatchObject({ items: 200, posted: 200, skipped: 0 });
 
     const invoices = await everyPage(
       (cursor) =>

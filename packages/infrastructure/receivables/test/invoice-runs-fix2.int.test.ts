@@ -552,7 +552,7 @@ describe('R2 (OQ-64, BIL-03): a recurring run bills the billable members through
       )
     ).rows;
     expect(items.find((i) => i.subject_id === billed)).toMatchObject({ state: 'ready', code: null });
-    expect(items.find((i) => i.subject_id === unplanned)).toMatchObject({ state: 'exception', code: 'NO_FEE_PLAN' });
+    expect(items.find((i) => i.subject_id === unplanned)).toBeUndefined();
     expect(items.find((i) => i.subject_id === archived)).toBeUndefined();
     value(await postRun(w, property, run));
     expect(await new InvoiceRunPoster(w.deps).postRequested(jobFor(w, property, run.id))).toMatchObject({
@@ -579,5 +579,30 @@ describe('R2 (OQ-64, BIL-03): a recurring run bills the billable members through
     );
     const run = await preview(w, property);
     expect(run.counts).toMatchObject({ items: 2, ready: 2, exception: 0 });
+  });
+});
+
+describe('OQ-95 (BIL-05, BR-BIL-02): a recurring run has no item for a member with no plan', () => {
+  it('OQ-95: a member with neither an individual assignment nor a property default is not a run subject; a unit without a plan stays NO_FEE_PLAN', async () => {
+    const w = makeWorld(db, POST_IST);
+    const { property } = await fixture(w, ['vacant'], 0);
+    const unplanned = ids.next();
+    w.parties.memberRows.push({
+      tenantId: w.tenant,
+      propertyId: property,
+      id: unplanned,
+      name: 'Synthetic Member One',
+      status: 'active',
+    });
+    const run = await preview(w, property);
+    expect(run.counts).toMatchObject({ items: 1, ready: 0, exception: 1 });
+    const items = (
+      await db.superPool.query<{ subject_kind: string; subject_id: string; state: string; code: string | null }>(
+        `SELECT subject_kind, subject_id, state, code FROM receivables.invoice_run_item WHERE run_id = $1`,
+        [run.id],
+      )
+    ).rows;
+    expect(items.find((i) => i.subject_id === unplanned)).toBeUndefined();
+    expect(items).toEqual([expect.objectContaining({ subject_kind: 'unit', state: 'exception', code: 'NO_FEE_PLAN' })]);
   });
 });
