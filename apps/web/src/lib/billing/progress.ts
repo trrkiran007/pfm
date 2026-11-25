@@ -79,6 +79,25 @@ export function progressCounts(counts: RunSnapshot['counts']): ProgressCounts {
 
 export const EXPORT_POLL_LIMIT = 30;
 
+/** m-g: a statement export is polled while it is not rendered and the attempt limit is not reached. */
+export function exportPollDue(state: string, attempts: number, limit: number = EXPORT_POLL_LIMIT): boolean {
+  return state !== 'rendered' && attempts < limit;
+}
+
+/** Failed polls of a posting run that are retried before the screen reports the error (m-f). */
+export const POLL_FAILURE_LIMIT = 3;
+
+/**
+ * m-f: a poll that got no answer, or a refused one, is retried while `failures` (the earlier ones) is below the limit. The
+ * screen reports the error once this says stop; it never ends the polling without a message.
+ */
+export function pollAfterFailure(
+  failures: number,
+  limit: number = POLL_FAILURE_LIMIT,
+): { poll: boolean; failures: number } {
+  return { poll: failures < limit, failures: failures + 1 };
+}
+
 /** BIL-13: a statement export is polled until it is rendered, or until the attempt limit. */
 export function exportPollStep(state: string, attempts: number, limit: number = EXPORT_POLL_LIMIT): { poll: boolean } {
   if (state === 'rendered') return { poll: false };

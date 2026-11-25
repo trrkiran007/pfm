@@ -9,7 +9,7 @@ import { Button, Card, Field, Notice } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { canUseConsumerBilling } from '../../../../../lib/billing/access';
 import { defaultStatementRange } from '../../../../../lib/billing/forms';
-import { exportPollStep } from '../../../../../lib/billing/progress';
+import { exportPollDue, exportPollStep } from '../../../../../lib/billing/progress';
 import { statementQuery } from '../../../../../lib/billing/query';
 import { createAttempt, type Attempt } from '../../../../../lib/idempotency';
 import { t } from '../../../../../lib/i18n';
@@ -91,7 +91,8 @@ function MyStatement({ ctx }: { ctx: BillingCtx }) {
   }
 
   useEffect(() => {
-    if (!exported || exported.state === 'rendered') return;
+    // m-g: past the attempt limit nothing more is scheduled; the screen already says the export is still rendering.
+    if (!exported || !exportPollDue(exported.state, attempts.current)) return;
     const timer = setTimeout(() => {
       attempts.current += 1;
       void api

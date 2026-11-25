@@ -17,6 +17,7 @@ import { Button, Card, Notice, Select } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { canOperateRuns, canReadInvoices } from '../../../../../lib/billing/access';
 import {
+  pollAfterFailure,
   pollStep,
   progressCounts,
   runStalled,
@@ -65,6 +66,8 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
   const [filter, setFilter] = useState<{ state: string; code: string }>({ state: '', code: '' });
   const [attempt] = useState<Attempt>(() => createAttempt());
   const [busy, setBusy] = useState(false);
+  const [pollRound, setPollRound] = useState(0);
+  const pollFailures = useRef(0);
 
   const loadRun = useCallback(async () => {
     const { data, error: err } = await api.GET('/api/v1/properties/{propertyId}/invoice-runs/{runId}', {
@@ -107,23 +110,34 @@ function RunDetail({ ctx }: { ctx: BillingCtx }) {
   /** BIL-05: while the run is posting, poll until it leaves posting or its counts stop moving. */
   useEffect(() => {
     if (!run || run.state !== 'posting' || stalled) return;
+    // m-f: a poll with no answer, or a refused one, is retried within the bound; then the error is shown and polling stops.
+    const onFailure = (failure: unknown) => {
+      const step = pollAfterFailure(pollFailures.current);
+      pollFailures.current = step.failures;
+      if (step.poll) setPollRound((n) => n + 1);
+      else setError(failure ?? { error: { code: 'NETWORK' } });
+    };
     const timer = setTimeout(() => {
       void api
         .GET('/api/v1/properties/{propertyId}/invoice-runs/{runId}', {
           params: { path: { propertyId, runId }, query: { include: 'dangling' } },
         })
-        .then(({ data }) => {
-          if (!data) return;
-          const next = snapshotOf(data);
-          const step = pollStep(polling.current.prev, next, polling.current.unchanged, STALL_AFTER_UNCHANGED_POLLS);
-          polling.current = { prev: next, unchanged: step.unchanged };
-          setRun(data);
-          setStalled(runStalled(data.state, step.unchanged));
-          if (data.state !== 'posting') void loadItems();
-        });
+        .then(
+          ({ data, error: pollError }) => {
+            if (!data) return onFailure(pollError);
+            pollFailures.current = 0;
+            const next = snapshotOf(data);
+            const step = pollStep(polling.current.prev, next, polling.current.unchanged, STALL_AFTER_UNCHANGED_POLLS);
+            polling.current = { prev: next, unchanged: step.unchanged };
+            setRun(data);
+            setStalled(runStalled(data.state, step.unchanged));
+            if (data.state !== 'posting') void loadItems();
+          },
+          () => onFailure(null),
+        );
     }, POLL_MS);
     return () => clearTimeout(timer);
-  }, [run, stalled, propertyId, runId, loadItems]);
+  }, [run, stalled, propertyId, runId, loadItems, pollRound]);
 
   /** A run action: the version guards it (VERSION_CONFLICT asks for a reload). */
   async function act(kind: 'post' | 'resume' | 'discard') {
