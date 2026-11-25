@@ -475,6 +475,27 @@ describe('A6 (M9, CLAUDE.md section 5) BIL-05 the occupant and the parking allot
     expect((await readRun(fx.id, run.body.id)).state).toBe('previewed');
   });
 
+  it('D2 / BR-MNY-06: at 00:30 IST (19:00 UTC the day before) the primary change effective IST-today is PREVIEW_STALE', async () => {
+    // The injected clock is set to 00:30 IST on 2026-11-25; residency's "today" is the property's day, not the UTC day.
+    h.clock.advanceMs(Date.parse('2026-11-24T19:00:00Z') - h.clock.now().getTime());
+    try {
+      const { fx } = await world(1);
+      const unit = fx.units['F-001']!;
+      const first = await memberOf(fx.id, 'D2 First');
+      const second = await memberOf(fx.id, 'D2 Second');
+      await occupy(fx.id, unit, first);
+      const run = await preview(fx.id, { kind: 'recurring', period: todayIst(h) });
+      expect(run.status, JSON.stringify(run.body)).toBe(201);
+      await changePrimary(fx.id, unit, second);
+      const out = await post(fx.id, run.body);
+      expect(out.status, JSON.stringify(out.body)).toBe(409);
+      expect(out.body.error.code).toBe('PREVIEW_STALE');
+      expect((await readRun(fx.id, run.body.id)).state).toBe('previewed');
+    } finally {
+      h.clock.reset();
+    }
+  });
+
   it('A6: a parking allotment made after the preview is PREVIEW_STALE; the run stays previewed', async () => {
     const { fx } = await world(1);
     const unit = fx.units['F-001']!;
