@@ -13,6 +13,9 @@ export const RUN_EXCEPTION_CODES = [
   'LEDGER_CODE_MISSING',
   'ZERO_TOTAL',
   'AMOUNT_OUT_OF_RANGE',
+  // PRK-09 (OQ-76): parking billed separately, with its flag off or its terms not set.
+  'PARKING_FLAG_OFF',
+  'PARKING_NOT_CONFIGURED',
 ] as const;
 
 export const RUN_SKIP_CODES = [

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { BillingGate, ErrorNotice, type BillingCtx } from '../../../../components/billing-ui';
+import { ParkingBillingCard } from '../../../../components/parking-billing-card';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { canManageBillingSettings, canReadBilling } from '../../../../lib/billing/access';
@@ -113,6 +114,7 @@ function Settings({ ctx }: { ctx: BillingCtx }) {
       <p className="text-sm text-slate-600 dark:text-slate-400">{t('billing.settings.help')}</p>
       {notice && <Notice kind="info">{notice}</Notice>}
       {error !== null && <ErrorNotice error={error} onReload={() => void load()} />}
+      <ParkingBillingCard propertyId={propertyId} canEdit={canEdit} />
       <Card title={t('billing.settings.cycleTitle')}>
         <form onSubmit={save} className="grid gap-4 sm:grid-cols-2" aria-describedby="billing-settings-help">
           <p id="billing-settings-help" className="text-sm sm:col-span-2">
