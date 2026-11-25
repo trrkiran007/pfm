@@ -7,14 +7,14 @@ import { BillingGate, ErrorNotice, keyed, type BillingCtx } from '../../../../..
 import { Button, Card, Field, Notice, Select } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { canOperateRuns } from '../../../../../lib/billing/access';
-import { buildInvoiceLines, type InvoiceLineRow } from '../../../../../lib/billing/forms';
+import { buildChargeHeadLines, type ChargeHeadLineRow } from '../../../../../lib/billing/forms';
 import { createAttempt, type Attempt } from '../../../../../lib/idempotency';
 import { t } from '../../../../../lib/i18n';
 import { readAllPages } from '../../../../../lib/paging';
 
-const BLANK_LINE: InvoiceLineRow = { description: '', hsnSac: '', taxPercent: '0', amount: '' };
+const BLANK_LINE: ChargeHeadLineRow = { chargeHeadId: '', description: '', amount: '' };
 
-/** BIL-08: one ad-hoc invoice for a unit or a member, with any number of lines and charge-head tax. */
+/** BIL-08 / m6: one ad-hoc invoice for a unit or a member; each line names a charge head and an amount. */
 export default function NewInvoicePage() {
   return <BillingGate allowed={canOperateRuns}>{(ctx) => <NewInvoice ctx={ctx} />}</BillingGate>;
 }
@@ -26,7 +26,8 @@ function NewInvoice({ ctx }: { ctx: BillingCtx }) {
   const [targetId, setTargetId] = useState('');
   const [units, setUnits] = useState<Array<{ id: string; label: string }>>([]);
   const [members, setMembers] = useState<Array<{ id: string; label: string }>>([]);
-  const [lines, setLines] = useState<InvoiceLineRow[]>([BLANK_LINE]);
+  const [heads, setHeads] = useState<Array<{ id: string; label: string }>>([]);
+  const [lines, setLines] = useState<ChargeHeadLineRow[]>([BLANK_LINE]);
   const [formError, setFormError] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [attempt] = useState<Attempt>(() => createAttempt());
@@ -39,6 +40,14 @@ function NewInvoice({ ctx }: { ctx: BillingCtx }) {
       }),
     ).then((r) => {
       if (r.ok) setUnits(r.items.map((u) => ({ id: u.id, label: u.code })));
+      else setError(r.error);
+    });
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/charge-heads', {
+        params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) => {
+      if (r.ok) setHeads(r.items.map((h) => ({ id: h.id, label: h.name })));
       else setError(r.error);
     });
     void readAllPages((cursor) =>
@@ -56,15 +65,17 @@ function NewInvoice({ ctx }: { ctx: BillingCtx }) {
     setFormError(null);
     setError(null);
     if (!targetId) return setFormError(t('billing.invoice.targetRequired'));
-    const built = buildInvoiceLines(lines);
+    const built = buildChargeHeadLines(lines);
     if (!built.ok) return setFormError(t(built.messageKey));
     setBusy(true);
     const target = kind === 'unit' ? { unitId: targetId } : { memberId: targetId };
-    const sent = await keyed(attempt, (key) =>
-      api.POST('/api/v1/properties/{propertyId}/invoices', {
-        params: { path: { propertyId }, header: { 'idempotency-key': key } },
-        body: { target, lines: built.lines },
-      }),
+    const sent = await keyed(
+      attempt,
+      (key) =>
+        api.POST('/api/v1/properties/{propertyId}/invoices', {
+          params: { path: { propertyId }, header: { 'idempotency-key': key } },
+          body: { target, lines: built.lines },
+        }),
       { target, lines: built.lines },
     );
     setBusy(false);
@@ -72,7 +83,7 @@ function NewInvoice({ ctx }: { ctx: BillingCtx }) {
     setError(sent?.error ?? { error: { code: 'NETWORK' } });
   }
 
-  const set = (index: number, patch: Partial<InvoiceLineRow>) =>
+  const set = (index: number, patch: Partial<ChargeHeadLineRow>) =>
     setLines(lines.map((l, i) => (i === index ? { ...l, ...patch } : l)));
   const options = kind === 'unit' ? units : members;
 
@@ -121,24 +132,24 @@ function NewInvoice({ ctx }: { ctx: BillingCtx }) {
               className="grid gap-3 rounded-md border border-slate-200 p-3 sm:grid-cols-2 dark:border-slate-800"
             >
               <legend className="px-1 text-sm font-medium">{t('billing.plan.line', { n: index + 1 })}</legend>
+              <Select
+                label={t('billing.plan.chargeHead')}
+                required
+                value={line.chargeHeadId}
+                onChange={(e) => set(index, { chargeHeadId: e.target.value })}
+              >
+                <option value="">{t('billing.choose')}</option>
+                {heads.map((h) => (
+                  <option key={h.id} value={h.id}>
+                    {h.label}
+                  </option>
+                ))}
+              </Select>
               <Field
                 label={t('billing.invoice.description')}
                 maxLength={200}
                 value={line.description}
                 onChange={(e) => set(index, { description: e.target.value })}
-              />
-              <Field
-                label={t('billing.head.hsnSac')}
-                inputMode="numeric"
-                maxLength={8}
-                value={line.hsnSac}
-                onChange={(e) => set(index, { hsnSac: e.target.value })}
-              />
-              <Field
-                label={t('billing.head.taxPercent')}
-                inputMode="decimal"
-                value={line.taxPercent}
-                onChange={(e) => set(index, { taxPercent: e.target.value })}
               />
               <Field
                 label={t('billing.plan.amount')}

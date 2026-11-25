@@ -96,6 +96,43 @@ export interface InvoiceLineInput {
 export type BuiltInvoiceLines =
   { ok: true; lines: InvoiceLineInput[] } | { ok: false; rowIndex: number; messageKey: string };
 
+export interface ChargeHeadLineRow {
+  chargeHeadId: string;
+  description: string;
+  amount: string;
+}
+
+export interface ChargeHeadLineInput {
+  chargeHeadId: string;
+  description?: string;
+  amountMinor: number;
+}
+
+export type BuiltChargeHeadLines =
+  { ok: true; lines: ChargeHeadLineInput[] } | { ok: false; rowIndex: number; messageKey: string };
+
+/**
+ * m6: ad-hoc invoice lines as the API takes them when a line names a charge head. The client types a head and an amount
+ * only; the tax rate, HSN code and ledger come from the head on the server. A blank description is omitted (the head's
+ * name is used). The first bad row is named and nothing is sent.
+ */
+export function buildChargeHeadLines(rows: readonly ChargeHeadLineRow[]): BuiltChargeHeadLines {
+  if (rows.length === 0) return { ok: false, rowIndex: -1, messageKey: 'billing.form.linesRequired' };
+  const lines: ChargeHeadLineInput[] = [];
+  for (const [rowIndex, row] of rows.entries()) {
+    if (!row.chargeHeadId) return { ok: false, rowIndex, messageKey: 'billing.form.chargeHeadRequired' };
+    const amountMinor = rupeesToMinor(row.amount);
+    if (amountMinor === null) return { ok: false, rowIndex, messageKey: 'billing.form.invalidAmount' };
+    const description = row.description.trim();
+    lines.push(
+      description
+        ? { chargeHeadId: row.chargeHeadId, description, amountMinor }
+        : { chargeHeadId: row.chargeHeadId, amountMinor },
+    );
+  }
+  return { ok: true, lines };
+}
+
 /** BIL-08: ad-hoc invoice lines as the API takes them. The first bad row is named and nothing is sent. */
 export function buildInvoiceLines(rows: readonly InvoiceLineRow[]): BuiltInvoiceLines {
   if (rows.length === 0) return { ok: false, rowIndex: -1, messageKey: 'billing.form.linesRequired' };
