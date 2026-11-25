@@ -1,11 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  buildFeePlanLines,
-  hsnSacOrNull,
-  minorToRupeeInput,
-  percentToBasisPoints,
-  rupeesToMinor,
-} from './forms';
+import { buildFeePlanLines, hsnSacOrNull, minorToRupeeInput, percentToBasisPoints, rupeesToMinor } from './forms';
 
 describe('BIL-01 charge head tax rate and HSN or SAC', () => {
   it('BIL-01: a percentage becomes basis points with string arithmetic', () => {

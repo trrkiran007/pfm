@@ -12,7 +12,11 @@ describe('BIL-05 run progress', () => {
   it('BIL-05: polling continues while the run is posting and its counts move', () => {
     const first = pollStep(null, run(), 0);
     expect(first).toEqual({ poll: true, unchanged: 0 });
-    const moved = pollStep(run(), run({ counts: { items: 200, ready: 100, posted: 100, skipped: 0, exception: 0 } }), 0);
+    const moved = pollStep(
+      run(),
+      run({ counts: { items: 200, ready: 100, posted: 100, skipped: 0, exception: 0 } }),
+      0,
+    );
     expect(moved).toEqual({ poll: true, unchanged: 0 });
   });
 

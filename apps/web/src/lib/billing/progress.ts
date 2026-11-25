@@ -1,0 +1,75 @@
+/**
+ * Polling decisions for the run and the statement export screens. Pure: the screen owns the timer and asks what to do
+ * next after each answer. The server decides every state; these only say whether to ask again.
+ */
+
+export interface RunSnapshot {
+  state: string;
+  version: number;
+  counts: { items: number; ready: number; posted: number; skipped: number; exception: number };
+}
+
+export interface PollStep {
+  poll: boolean;
+  unchanged: number;
+}
+
+/** Consecutive polls with no change after which a posting run stops being polled (the screen then offers a refresh). */
+export const UNCHANGED_POLLS_LIMIT = 3;
+
+function same(a: RunSnapshot, b: RunSnapshot): boolean {
+  return (
+    a.state === b.state &&
+    a.version === b.version &&
+    a.counts.ready === b.counts.ready &&
+    a.counts.posted === b.counts.posted &&
+    a.counts.skipped === b.counts.skipped &&
+    a.counts.exception === b.counts.exception
+  );
+}
+
+/**
+ * BIL-05: keep polling a run only while it is posting and its counts still move. A run that leaves `posting` stops
+ * polling at once; a posting run that has not moved for the limit stops too, and the screen says so.
+ */
+export function pollStep(
+  previous: RunSnapshot | null,
+  next: RunSnapshot,
+  unchanged: number,
+  limit: number = UNCHANGED_POLLS_LIMIT,
+): PollStep {
+  if (next.state !== 'posting') return { poll: false, unchanged: 0 };
+  const stillSame = previous !== null && same(previous, next);
+  const count = stillSame ? unchanged + 1 : 0;
+  return { poll: count < limit, unchanged: count };
+}
+
+export interface ProgressCounts {
+  total: number;
+  processed: number;
+  remaining: number;
+  posted: number;
+  exception: number;
+  skipped: number;
+}
+
+/** BIL-05 progress: what has been handled (posted, skipped or an exception) and what is still ready. */
+export function progressCounts(counts: RunSnapshot['counts']): ProgressCounts {
+  const processed = counts.posted + counts.skipped + counts.exception;
+  return {
+    total: counts.items,
+    processed,
+    remaining: counts.ready,
+    posted: counts.posted,
+    exception: counts.exception,
+    skipped: counts.skipped,
+  };
+}
+
+export const EXPORT_POLL_LIMIT = 30;
+
+/** BIL-13: a statement export is polled until it is rendered, or until the attempt limit. */
+export function exportPollStep(state: string, attempts: number, limit: number = EXPORT_POLL_LIMIT): { poll: boolean } {
+  if (state === 'rendered') return { poll: false };
+  return { poll: attempts < limit };
+}
