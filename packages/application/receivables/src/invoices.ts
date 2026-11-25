@@ -1,4 +1,5 @@
 import {
+  abort,
   abortable,
   appError,
   AppErrorCodes,
@@ -10,10 +11,16 @@ import {
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import { isOverdue } from '@propsquare/domain-receivables';
-import { err, localDateInZone, ok, type Actor, type LocalDate } from '@propsquare/shared-kernel';
+import { domainError, err, localDateInZone, ok, type Actor, type LocalDate } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, type Entered } from './access';
 import { toMinor, type AccountDto, type InvoiceDto, type InvoiceLineDto } from './dto';
-import { validateCancelInvoice, validateCreateInvoice, type InvoiceTarget } from './invoice-input';
+import {
+  validateCancelInvoice,
+  validateCreateInvoice,
+  type InvoiceTarget,
+  type ValidChargeHeadLine,
+  type ValidInvoiceLine,
+} from './invoice-input';
 import { billToOf, type BillTarget } from './posting-plan';
 import { cancelInvoice, postInvoices, type PostingContext, type PostingDraft } from './posting';
 import type {
@@ -25,6 +32,41 @@ import type {
   ReceivablesDeps,
   ReceivablesTx,
 } from './ports';
+
+/**
+ * m6: a charge head line takes its tax rate, HSN code, ledger code and allocation priority from the head, read inside
+ * the posting transaction (the server owns the tax rule). A head that is missing or archived is a validation error.
+ */
+async function chargeHeadLines(
+  heads: ReceivablesTx['chargeHeads'],
+  lines: readonly (ValidInvoiceLine | ValidChargeHeadLine)[],
+): Promise<ValidInvoiceLine[]> {
+  const resolved: ValidInvoiceLine[] = [];
+  for (const [index, line] of lines.entries()) {
+    if ('taxRateBp' in line) {
+      resolved.push(line);
+      continue;
+    }
+    const head = await heads.get(line.chargeHeadId);
+    if (!head || head.deletedAt !== null) {
+      abort(
+        domainError('VALIDATION_FAILED', 'Validation failed', [
+          { field: `lines[${index}].chargeHeadId`, message: 'must name a charge head of this property' },
+        ]),
+      );
+    }
+    resolved.push({
+      description: line.description ?? head.name,
+      hsnSac: head.hsnSac,
+      taxRateBp: BigInt(head.taxRateBp),
+      amountMinor: line.amountMinor,
+      chargeHeadId: head.id,
+      ledgerCode: head.ledgerCode,
+      allocationPriority: head.allocationPriority,
+    });
+  }
+  return resolved;
+}
 
 /** The stored form of an invoice response: the name is never in clear, only sealed (OQ-78, ADR-0014). */
 type StoredInvoice = InvoiceDto & { readonly billToSealed: string | null };
@@ -243,9 +285,8 @@ export class InvoiceService {
     }
     const party = await this.partyOf(e.value, actor, propertyId, checked.value.target, meta, 'invoice:create');
     if (!party.ok) return party;
-    const draft: PostingDraft = {
+    const draft: Omit<PostingDraft, 'lines'> = {
       party: party.value.party,
-      lines: checked.value.lines,
       billTo: party.value.billTo,
       unitLabel: party.value.unitLabel,
     };
@@ -264,7 +305,8 @@ export class InvoiceService {
             now: this.d.clock.now(),
           },
           async () => {
-            const [posted] = await postInvoices(tx, ctx, [draft]);
+            const lines = await chargeHeadLines(tx.chargeHeads, checked.value.lines);
+            const [posted] = await postInvoices(tx, ctx, [{ ...draft, lines }]);
             if (!posted) throw new Error('posting returned no invoice');
             fresh = await this.viewOf(tx, posted.invoice, today);
             return { status: 201, body: storedOf(fresh, posted.invoice.billToSealed) };

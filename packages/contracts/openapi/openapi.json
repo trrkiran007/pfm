@@ -7695,6 +7695,34 @@
         },
         "additionalProperties": false
       },
+      "InvoiceChargeHeadLineInput": {
+        "type": "object",
+        "properties": {
+          "chargeHeadId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "A charge head of this property. Its tax rate, HSN code and ledger apply to the line.",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "amountMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000000000000,
+            "example": 100000
+          }
+        },
+        "required": [
+          "chargeHeadId",
+          "amountMinor"
+        ],
+        "additionalProperties": false
+      },
       "InvoiceLineInput": {
         "type": "object",
         "properties": {
@@ -7740,7 +7768,14 @@
           "lines": {
             "type": "array",
             "items": {
-              "$ref": "#/components/schemas/InvoiceLineInput"
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/InvoiceChargeHeadLineInput"
+                },
+                {
+                  "$ref": "#/components/schemas/InvoiceLineInput"
+                }
+              ]
             },
             "minItems": 1,
             "maxItems": 50

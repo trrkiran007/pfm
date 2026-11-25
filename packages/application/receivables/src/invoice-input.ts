@@ -28,10 +28,24 @@ export interface ValidInvoiceLine {
   readonly ledgerCode?: string | null;
 }
 
+/**
+ * m6: an ad-hoc line that names a charge head. The client sends no tax rate, HSN or ledger: the server takes them from
+ * the head when it posts (as a run's lines do). `description` defaults to the head's name.
+ */
+export interface ValidChargeHeadLine {
+  readonly chargeHeadId: string;
+  readonly description: string | null;
+  readonly amountMinor: bigint;
+}
+
 export interface ValidCreateInvoice {
   readonly target: InvoiceTarget;
-  readonly lines: readonly ValidInvoiceLine[];
+  readonly lines: readonly (ValidInvoiceLine | ValidChargeHeadLine)[];
 }
+
+/** m6: the fields of a charge head line; the legacy line (tax rate and HSN typed in) is the other shape. */
+const CHARGE_HEAD_LINE_KEYS = ['chargeHeadId', 'description', 'amountMinor'];
+const TAX_LINE_KEYS = ['description', 'hsnSac', 'taxRateBp', 'amountMinor'];
 
 const invalid = (field: string, message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);
@@ -59,10 +73,32 @@ function parseTarget(value: unknown): Result<InvoiceTarget, DomainError> {
   return ok({ kind: 'member', id: memberId });
 }
 
-function parseLine(value: unknown, index: number): Result<ValidInvoiceLine, DomainError> {
+/** m6: a line with a charge head: the head's id, an optional description and the amount; tax and HSN are refused. */
+function parseChargeHeadLine(value: Record<string, unknown>, index: number): Result<ValidChargeHeadLine, DomainError> {
+  const at = (field: string) => `lines[${index}].${field}`;
+  const extra = refuseUnknown(value, CHARGE_HEAD_LINE_KEYS, `lines[${index}].`);
+  if (extra) return err(extra);
+  const chargeHeadId = value.chargeHeadId;
+  if (typeof chargeHeadId !== 'string' || !UUID_RE.test(chargeHeadId))
+    return err(invalid(at('chargeHeadId'), 'must be an id'));
+  let description: string | null = null;
+  if (value.description !== undefined && value.description !== null) {
+    const trimmed = typeof value.description === 'string' ? value.description.trim() : '';
+    if (trimmed.length < 1 || trimmed.length > MAX_LINE_DESCRIPTION)
+      return err(invalid(at('description'), 'must be 1 to 200 characters'));
+    description = trimmed;
+  }
+  const amount = value.amountMinor;
+  if (typeof amount !== 'number' || !Number.isSafeInteger(amount) || amount < 1 || amount > MAX_LINE_AMOUNT_MINOR)
+    return err(invalid(at('amountMinor'), 'must be a whole number of paise, greater than zero'));
+  return ok({ chargeHeadId, description, amountMinor: BigInt(amount) });
+}
+
+function parseLine(value: unknown, index: number): Result<ValidInvoiceLine | ValidChargeHeadLine, DomainError> {
   const at = (field: string) => `lines[${index}].${field}`;
   if (!isPlainObject(value)) return err(invalid(`lines[${index}]`, 'must be an object'));
-  const extra = refuseUnknown(value, ['description', 'hsnSac', 'taxRateBp', 'amountMinor'], `lines[${index}].`);
+  if (value.chargeHeadId !== undefined) return parseChargeHeadLine(value, index);
+  const extra = refuseUnknown(value, TAX_LINE_KEYS, `lines[${index}].`);
   if (extra) return err(extra);
   const description = typeof value.description === 'string' ? value.description.trim() : '';
   if (description.length < 1 || description.length > MAX_LINE_DESCRIPTION)
@@ -92,7 +128,7 @@ export function validateCreateInvoice(input: unknown): Result<ValidCreateInvoice
   const { lines } = input;
   if (!Array.isArray(lines) || lines.length < 1 || lines.length > MAX_INVOICE_LINES)
     return err(invalid('lines', `must hold 1 to ${MAX_INVOICE_LINES} lines`));
-  const parsed: ValidInvoiceLine[] = [];
+  const parsed: (ValidInvoiceLine | ValidChargeHeadLine)[] = [];
   for (let i = 0; i < lines.length; i++) {
     const line = parseLine(lines[i], i);
     if (!line.ok) return line;

@@ -36,7 +36,7 @@ export const InvoiceTargetBody = z
   .openapi('InvoiceTarget');
 
 /** BIL-07 / BR-MNY-02: a line in integer paise with its tax rate in basis points (1800 is 18%). */
-export const InvoiceLineBody = z
+const TaxInvoiceLineBody = z
   .object({
     description: z.string().trim().min(1).max(200),
     hsnSac: z
@@ -50,6 +50,24 @@ export const InvoiceLineBody = z
   })
   .strict()
   .openapi('InvoiceLineInput');
+
+/**
+ * m6: a line that names a charge head. The server takes the tax rate, HSN code and ledger from the head (as a recurring
+ * run's lines do); the client sends no tax rule. The description defaults to the head's name.
+ */
+const ChargeHeadInvoiceLineBody = z
+  .object({
+    chargeHeadId: UuidV7Schema.openapi({
+      description: 'A charge head of this property. Its tax rate, HSN code and ledger apply to the line.',
+    }),
+    description: z.string().trim().min(1).max(200).optional(),
+    amountMinor: z.number().int().min(1).max(MAX_PAISE).openapi({ example: 100000 }),
+  })
+  .strict()
+  .openapi('InvoiceChargeHeadLineInput');
+
+/** One ad-hoc line: a charge head (m6) or the legacy shape with its tax rate typed in. Each refuses the other's fields. */
+export const InvoiceLineBody = z.union([ChargeHeadInvoiceLineBody, TaxInvoiceLineBody]);
 
 /** BIL-08: the ad-hoc invoice, posted at once; the issue date is the property's day (OQ-66). */
 export const CreateInvoiceBody = z

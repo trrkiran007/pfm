@@ -5680,6 +5680,17 @@ export interface components {
        */
       memberId?: string;
     };
+    InvoiceChargeHeadLineInput: {
+      /**
+       * Format: uuid
+       * @description A charge head of this property. Its tax rate, HSN code and ledger apply to the line.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      chargeHeadId: string;
+      description?: string;
+      /** @example 100000 */
+      amountMinor: number;
+    };
     InvoiceLineInput: {
       description: string;
       /** @description HSN or SAC code, digits only. */
@@ -5691,7 +5702,7 @@ export interface components {
     };
     CreateInvoice: {
       target: components['schemas']['InvoiceTarget'];
-      lines: components['schemas']['InvoiceLineInput'][];
+      lines: (components['schemas']['InvoiceChargeHeadLineInput'] | components['schemas']['InvoiceLineInput'])[];
     };
     CancelInvoice: {
       reason: string;
