@@ -17,7 +17,8 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # I4 doubled the Testcontainers suite (about 20 minutes locally); the budget covers a slower runner.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
