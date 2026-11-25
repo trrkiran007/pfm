@@ -43,6 +43,7 @@
     "zod": "^3.25.0"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.0",
     "@propsquare/config": "workspace:*",
     "@propsquare/domain-bookings": "workspace:*",
     "@propsquare/domain-identity": "workspace:*",
@@ -51,6 +52,7 @@
     "@testcontainers/redis": "^11.14.0",
     "@types/express": "^5.0.0",
     "@types/supertest": "^6.0.3",
+    "playwright": "1.64.1",
     "supertest": "^7.1.1",
     "testcontainers": "^11.14.0",
     "tsx": "^4.20.0",

@@ -6,10 +6,11 @@ import { UuidV7Generator } from '@propsquare/platform';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
-import { createRequire } from 'node:module';
 import { createServer, type AddressInfo } from 'node:net';
 import { join, resolve } from 'node:path';
 import type { DemoSeed } from '../../scripts/seed-core';
+import { AxeBuilder as PlaywrightAxeBuilder } from '@axe-core/playwright';
+import { chromium as playwrightChromium } from 'playwright';
 import { drainInvoiceNotices, drainRunPosts, uowOf } from './e2e-worker';
 import { drainMemberInvitations } from './consumers';
 import { DEVICE, type Harness } from './harness';
@@ -33,7 +34,7 @@ export const WIDTHS = [
   { label: '1280x800', width: 1280, height: 800 },
 ] as const;
 
-/** Structural types for the slice of Playwright and axe this journey uses (loaded from apps/web, not imported). */
+/** Structural types for the slice of Playwright and axe this journey uses (the pinned libraries are cast to it). */
 export interface BrowserLocator {
   fill(value: string): Promise<void>;
   click(): Promise<void>;
@@ -151,15 +152,15 @@ function freePort(): Promise<number> {
   });
 }
 
-/** Playwright and axe come from apps/web's dependencies (pinned there, E2E-02 browser only). */
+/** Playwright and axe: pinned devDependencies of apps/api (E2E-02 browser only), typed to the slice this journey uses. */
 function loadBrowserLibs(): {
   chromium: { launch(options: { headless: boolean }): Promise<BrowserInstance> };
   AxeBuilder: new (options: { page: BrowserPage }) => { analyze(): Promise<{ violations: AxeViolation[] }> };
 } {
-  const require = createRequire(join(WEB_DIR, 'package.json'));
-  const pw = require('playwright') as { chromium: ReturnType<typeof loadBrowserLibs>['chromium'] };
-  const axe = require('@axe-core/playwright') as { AxeBuilder: ReturnType<typeof loadBrowserLibs>['AxeBuilder'] };
-  return { chromium: pw.chromium, AxeBuilder: axe.AxeBuilder };
+  return {
+    chromium: playwrightChromium as unknown as ReturnType<typeof loadBrowserLibs>['chromium'],
+    AxeBuilder: PlaywrightAxeBuilder as unknown as ReturnType<typeof loadBrowserLibs>['AxeBuilder'],
+  };
 }
 
 function generatedPassword(): string {
