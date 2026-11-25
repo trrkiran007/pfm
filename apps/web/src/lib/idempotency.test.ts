@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createAttempt, isValidIdempotencyKey, sendKeyed, settleAnswer } from './idempotency';
+import { attemptsById, createAttempt, isValidIdempotencyKey, sendKeyed, settleAnswer } from './idempotency';
 
 /** ADR-0007: one Idempotency-Key per submit attempt; a retry of the same attempt reuses it. */
 describe('ADR-0007 idempotency key per submit attempt', () => {
@@ -151,5 +151,17 @@ describe('BKG-01 booking writes keep the Idempotency-Key until a definitive answ
     expect(second).not.toBe(first);
     settleAnswer(attempt, answer(201));
     expect(attempt.key()).not.toBe(second);
+  });
+});
+
+/** m-b: a screen that writes for many rows (one booking per row) keeps one attempt per row, never one shared attempt. */
+describe('m-b one Idempotency-Key attempt per booking', () => {
+  it('m-b: two bookings get two keys, and the same booking gets its own attempt back', () => {
+    let n = 0;
+    const attemptOf = attemptsById(() => `m-b-key-${(n += 1).toString().padStart(4, '0')}-abcd`);
+    const first = attemptOf('0195f3a0-0000-7000-8000-0000000000d1');
+    const second = attemptOf('0195f3a0-0000-7000-8000-0000000000d2');
+    expect(second.key()).not.toBe(first.key());
+    expect(attemptOf('0195f3a0-0000-7000-8000-0000000000d1')).toBe(first);
   });
 });
