@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## Unreleased — I4 Billing
+## v0.1.0-i4 — I4 Billing & Maintenance Fee Runs (2026-11-25)
 
 ### Added (I4 slice 1: receivables foundation)
 - Receivables context (`receivables` schema, ADR-0002, ADR-0015): packages `domain|application|infrastructure/receivables`, path aliases, module guard `billing`. Migrations 0028 (flags `bil.pro_rata` and `prk.billing`, P1 defaults on), 0029 (collecting entity, property billing settings and posting gate, outbox, inbox, idempotency) and 0030 (billable accounts, append-only ledger, number series, advance credit lots and credit applications), each with RLS, property scope, composite same-property keys and no delete on financial rows.
