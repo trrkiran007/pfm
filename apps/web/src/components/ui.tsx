@@ -11,7 +11,7 @@ export function Field({ label, ...props }: InputHTMLAttributes<HTMLInputElement>
       <span className="font-medium">{label}</span>
       <input
         id={id}
-        className="rounded-md border border-slate-300 px-3 py-2 text-base focus:outline-2 focus:outline-teal-600 dark:border-slate-700 dark:bg-slate-900"
+        className="rounded-md border border-slate-300 px-3 py-2 text-base focus:outline focus:outline-2 focus:outline-teal-600 focus:ring-2 focus:ring-teal-600 focus-within:outline focus-within:outline-2 focus-within:outline-teal-600 focus-within:ring-2 focus-within:ring-teal-600 dark:border-slate-700 dark:bg-slate-900"
         {...props}
       />
     </label>
@@ -29,7 +29,7 @@ export function Select({
       <span className="font-medium">{label}</span>
       <select
         id={id}
-        className="rounded-md border border-slate-300 px-3 py-2 text-base focus:outline-2 focus:outline-teal-600 dark:border-slate-700 dark:bg-slate-900"
+        className="rounded-md border border-slate-300 px-3 py-2 text-base focus:outline focus:outline-2 focus:outline-teal-600 focus:ring-2 focus:ring-teal-600 focus-within:outline focus-within:outline-2 focus-within:outline-teal-600 focus-within:ring-2 focus-within:ring-teal-600 dark:border-slate-700 dark:bg-slate-900"
         {...props}
       >
         {children}
@@ -49,7 +49,7 @@ export function Button({
   }[variant];
   return (
     <button
-      className={`rounded-md px-4 py-2 text-sm font-medium focus:outline-2 focus:outline-offset-2 focus:outline-teal-600 disabled:opacity-50 ${styles}`}
+      className={`rounded-md px-4 py-2 text-sm font-medium focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-teal-600 focus:ring-2 focus:ring-teal-600 disabled:opacity-50 ${styles}`}
       {...props}
     />
   );

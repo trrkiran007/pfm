@@ -115,7 +115,7 @@ function Opening({ ctx }: { ctx: BillingCtx }) {
               value={text}
               onChange={(e) => setText(e.target.value)}
               spellCheck={false}
-              className="rounded-md border border-slate-300 px-3 py-2 font-mono text-sm focus:outline-2 focus:outline-teal-600 dark:border-slate-700 dark:bg-slate-900"
+              className="rounded-md border border-slate-300 px-3 py-2 font-mono text-sm focus:outline focus:outline-2 focus:outline-teal-600 focus:ring-2 focus:ring-teal-600 dark:border-slate-700 dark:bg-slate-900"
             />
           </label>
           <div className="flex flex-wrap gap-2">

@@ -103,7 +103,7 @@ export function LoadMore({ hasNext, onMore, busy }: { hasNext: boolean; onMore: 
       type="button"
       onClick={onMore}
       disabled={busy}
-      className="self-start rounded-md border border-slate-300 px-4 py-2 text-sm hover:bg-slate-100 focus:outline-2 focus:outline-offset-2 focus:outline-teal-600 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
+      className="self-start rounded-md border border-slate-300 px-4 py-2 text-sm hover:bg-slate-100 focus:outline focus:outline-2 focus:outline-offset-2 focus:outline-teal-600 focus:ring-2 focus:ring-teal-600 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800"
     >
       {t('billing.loadMore')}
     </button>

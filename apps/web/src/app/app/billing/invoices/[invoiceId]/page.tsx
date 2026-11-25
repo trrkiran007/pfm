@@ -200,7 +200,7 @@ function InvoiceDetail({ ctx }: { ctx: BillingCtx }) {
                 rows={3}
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
-                className="rounded-md border border-slate-300 px-3 py-2 text-base focus:outline-2 focus:outline-teal-600 dark:border-slate-700 dark:bg-slate-900"
+                className="rounded-md border border-slate-300 px-3 py-2 text-base focus:outline focus:outline-2 focus:outline-teal-600 focus:ring-2 focus:ring-teal-600 dark:border-slate-700 dark:bg-slate-900"
               />
             </label>
             <p className="text-sm">{t('billing.invoice.cancelHelp')}</p>
