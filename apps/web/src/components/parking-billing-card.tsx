@@ -7,6 +7,7 @@ import { ErrorNotice } from './billing-ui';
 import { api } from '../lib/api';
 import { readAllPages } from '../lib/paging';
 import { minorToRupeeInput, rupeesToMinor } from '../lib/billing/forms';
+import { settled } from '../lib/billing/no-answer';
 import { errorCodeOf } from '../lib/errors';
 import { t } from '../lib/i18n';
 
@@ -29,21 +30,19 @@ export function ParkingBillingCard({ propertyId, canEdit }: { propertyId: string
   const [disabled, setDisabled] = useState(false);
 
   const load = useCallback(async () => {
-    const {
-      data,
-      error: err,
-      response,
-    } = await api.GET('/api/v1/properties/{propertyId}/parking-billing', {
-      params: { path: { propertyId } },
-    });
+    // m1: a read with no answer or a refused one is the error the card shows; the screen is never left loading.
+    const r = await settled(() =>
+      api.GET('/api/v1/properties/{propertyId}/parking-billing', { params: { path: { propertyId } } }),
+    );
+    const data = r.ok ? r.value.data : undefined;
     if (data) {
       setTerms(data);
       setChargeHeadId(data.chargeHeadId ?? '');
       setRate(data.rateMinor === null ? '' : minorToRupeeInput(data.rateMinor));
       setDisabled(false);
       setError(null);
-    } else if (response?.status === 404 && errorCodeOf(err) === 'FEATURE_DISABLED') setDisabled(true);
-    else setError(err);
+    } else if (!r.ok && errorCodeOf(r.error) === 'FEATURE_DISABLED') setDisabled(true);
+    else setError(r.ok ? { error: { code: 'NETWORK' } } : r.error);
     const list = await readAllPages((cursor) =>
       api.GET('/api/v1/properties/{propertyId}/charge-heads', {
         params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
@@ -62,15 +61,19 @@ export function ParkingBillingCard({ propertyId, canEdit }: { propertyId: string
     setBusy(true);
     setError(null);
     setNotice(null);
-    const { data, error: err } = await api.PATCH('/api/v1/properties/{propertyId}/parking-billing', {
-      params: { path: { propertyId } },
-      body: { version: terms.version, chargeHeadId: chargeHeadId || null, rateMinor },
-    });
+    // m1: a save with no answer clears busy and shows the network error (never an unhandled rejection).
+    const r = await settled(() =>
+      api.PATCH('/api/v1/properties/{propertyId}/parking-billing', {
+        params: { path: { propertyId } },
+        body: { version: terms.version, chargeHeadId: chargeHeadId || null, rateMinor },
+      }),
+    );
     setBusy(false);
+    const data = r.ok ? r.value.data : undefined;
     if (data) {
       setTerms(data);
       setNotice(t('common.saved'));
-    } else setError(err);
+    } else setError(r.ok ? { error: { code: 'NETWORK' } } : r.error);
   }
 
   if (disabled) return <Notice kind="info">{t('billing.parking.disabled')}</Notice>;

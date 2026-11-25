@@ -19,3 +19,15 @@ export function readErrorOf(result: { data?: unknown; error?: unknown; response?
   if (result.data !== undefined) return null;
   return result.error ?? { error: { code: 'NETWORK' } };
 }
+
+/** m1: the outcome of one awaited call: its value, or the error the screen shows (a thrown call is the network error). */
+export type Settled<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };
+
+export async function settled<T extends { data?: unknown; error?: unknown; response?: unknown }>(
+  call: () => Promise<T>,
+): Promise<Settled<T>> {
+  const result = await answerOrNull(call);
+  if (result === null) return { ok: false, error: { error: { code: 'NETWORK' } } };
+  const failure = readErrorOf(result);
+  return failure === null ? { ok: true, value: result } : { ok: false, error: failure };
+}
