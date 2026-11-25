@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   canCancelInvoices,
+  canUseConsumerBilling,
   canManageBillingSettings,
   canManageCatalogue,
   canManageSeries,
@@ -54,5 +55,13 @@ describe('BIL-05 invoice runs and BIL-08 ad-hoc invoices', () => {
   it('BIL-07: invoices are readable by staff, never by a consumer through this console', () => {
     expect(canReadInvoices(['FRONT_DESK'])).toBe(true);
     expect(canReadInvoices(['CONSUMER'])).toBe(false);
+  });
+});
+
+describe('BR-ACC-02 consumer billing screens', () => {
+  it('BR-ACC-02: the consumer role opens the consumer billing screens; staff roles do not (the server decides every read)', () => {
+    expect(canUseConsumerBilling(['CONSUMER'])).toBe(true);
+    expect(canUseConsumerBilling(['ACCOUNTANT', 'PROPERTY_MANAGER'])).toBe(false);
+    expect(canUseConsumerBilling([])).toBe(false);
   });
 });
