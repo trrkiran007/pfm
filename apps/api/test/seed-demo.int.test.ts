@@ -29,18 +29,12 @@ async function counts(): Promise<Record<string, string>> {
       `SELECT count(*)::text AS n FROM property_registry.structure_node WHERE property_id = $1 AND parent_id IS NULL AND deleted_at IS NULL`,
       [green],
     ),
-    greenMembers: await one(
-      `SELECT count(*)::text AS n FROM residency.member WHERE property_id = $1 AND deleted_at IS NULL`,
-      [green],
-    ),
+    greenMembers: await one(`SELECT count(*)::text AS n FROM residency.member WHERE property_id = $1`, [green]),
     greenPrimaryUnits: await one(
-      `SELECT count(DISTINCT unit_id)::text AS n FROM residency.occupancy WHERE property_id = $1 AND is_primary AND end_date IS NULL AND deleted_at IS NULL`,
+      `SELECT count(DISTINCT unit_id)::text AS n FROM residency.occupancy WHERE property_id = $1 AND is_primary AND end_date IS NULL`,
       [green],
     ),
-    clubMembers: await one(
-      `SELECT count(*)::text AS n FROM residency.member WHERE property_id = $1 AND deleted_at IS NULL`,
-      [club],
-    ),
+    clubMembers: await one(`SELECT count(*)::text AS n FROM residency.member WHERE property_id = $1`, [club]),
     clubUnits: await one(
       `SELECT count(*)::text AS n FROM property_registry.unit WHERE property_id = $1 AND deleted_at IS NULL`,
       [club],
@@ -65,10 +59,9 @@ async function counts(): Promise<Record<string, string>> {
       `SELECT count(*)::text AS n FROM receivables.property_billing WHERE property_id = ANY($1::uuid[])`,
       [[green, club]],
     ),
-    invoices: await one(
-      `SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = ANY($1::uuid[])`,
-      [[green, club]],
-    ),
+    invoices: await one(`SELECT count(*)::text AS n FROM receivables.invoice WHERE property_id = ANY($1::uuid[])`, [
+      [green, club],
+    ]),
     invoiceRuns: await one(
       `SELECT count(*)::text AS n FROM receivables.invoice_run WHERE property_id = ANY($1::uuid[])`,
       [[green, club]],
