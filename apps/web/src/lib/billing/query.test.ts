@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { invoiceListQuery, isIsoDay, statementQuery, type InvoiceFilterForm } from './query';
+import { invoiceListQuery, isIsoDay, statementQuery, type InvoiceFilterForm, type InvoiceListQuery } from './query';
 
 const blank: InvoiceFilterForm = {
   number: '',
@@ -32,6 +32,16 @@ describe('BIL-07 invoice list query', () => {
 
   it('BIL-07: paging parameters are added to the filters', () => {
     expect(invoiceListQuery(blank, { cursor: 'abc', limit: 50 })).toEqual({ cursor: 'abc', limit: 50 });
+  });
+});
+
+describe('BIL-07 typed invoice list query', () => {
+  it('BIL-07: the list query is typed from the generated client, so the staff screen sends it without a cast', () => {
+    const query: InvoiceListQuery = invoiceListQuery(
+      { ...blank, status: 'posted', isOverdue: 'false', source: 'recurring', sort: '-dueDate' },
+      { limit: 50 },
+    );
+    expect(query).toEqual({ status: 'posted', isOverdue: 'false', source: 'recurring', sort: '-dueDate', limit: 50 });
   });
 });
 
