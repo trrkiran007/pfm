@@ -396,5 +396,7 @@
   "billing.form.invalidAmount": "Enter an amount in rupees with at most two decimals, greater than zero.",
   "billing.form.chargeHeadRequired": "Choose a charge head for every line.",
   "billing.form.unitTypeRequired": "Choose a unit type for this line.",
-  "billing.form.linesRequired": "Add at least one line."
+  "billing.form.linesRequired": "Add at least one line.",
+  "billing.form.descriptionRequired": "Describe every line.",
+  "billing.form.invalidTax": "Enter a tax rate from 0 to 100 with at most two decimals."
 }

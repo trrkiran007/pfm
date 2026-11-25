@@ -69,3 +69,50 @@ export function buildFeePlanLines(rows: readonly FeePlanLineRow[]): BuiltLines {
   }
   return { ok: true, lines };
 }
+
+/** Stored basis points as the percentage text of a field, exact. 1850 -> "18.5", 1800 -> "18". */
+export function basisPointsToPercentInput(bp: number): string {
+  const whole = Math.trunc(bp / 100);
+  const fraction = String(bp % 100)
+    .padStart(2, '0')
+    .replace(/0+$/, '');
+  return fraction ? `${whole}.${fraction}` : String(whole);
+}
+
+export interface InvoiceLineRow {
+  description: string;
+  hsnSac: string;
+  taxPercent: string;
+  amount: string;
+}
+
+export interface InvoiceLineInput {
+  description: string;
+  hsnSac: string | null;
+  taxRateBp: number;
+  amountMinor: number;
+}
+
+export type BuiltInvoiceLines =
+  { ok: true; lines: InvoiceLineInput[] } | { ok: false; rowIndex: number; messageKey: string };
+
+/** BIL-08: ad-hoc invoice lines as the API takes them. The first bad row is named and nothing is sent. */
+export function buildInvoiceLines(rows: readonly InvoiceLineRow[]): BuiltInvoiceLines {
+  if (rows.length === 0) return { ok: false, rowIndex: -1, messageKey: 'billing.form.linesRequired' };
+  const lines: InvoiceLineInput[] = [];
+  for (const [rowIndex, row] of rows.entries()) {
+    const description = row.description.trim();
+    if (!description) return { ok: false, rowIndex, messageKey: 'billing.form.descriptionRequired' };
+    const taxRateBp = percentToBasisPoints(row.taxPercent);
+    if (taxRateBp === null) return { ok: false, rowIndex, messageKey: 'billing.form.invalidTax' };
+    const amountMinor = rupeesToMinor(row.amount);
+    if (amountMinor === null) return { ok: false, rowIndex, messageKey: 'billing.form.invalidAmount' };
+    lines.push({ description, hsnSac: hsnSacOrNull(row.hsnSac), taxRateBp, amountMinor });
+  }
+  return { ok: true, lines };
+}
+
+/** BIL-13: the default statement range is the first of the month to today (both YYYY-MM-DD, property-local today). */
+export function defaultStatementRange(today: string): { from: string; to: string } {
+  return { from: `${today.slice(0, 7)}-01`, to: today };
+}
