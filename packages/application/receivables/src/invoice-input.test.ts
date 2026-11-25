@@ -87,6 +87,42 @@ describe('BIL-08 ad-hoc invoice input: one target, lines, money as integer paise
   });
 });
 
+const HEAD = '0196f3a0-0000-7000-8000-00000000000c';
+
+describe('m6 ad-hoc invoice line names a charge head; the server takes the tax rate and HSN from it', () => {
+  it('m6: a line with a charge head and an amount is valid; no tax rate, HSN or description is needed from the client', () => {
+    const r = validateCreateInvoice(body({ lines: [{ chargeHeadId: HEAD, amountMinor: 100_000 }] }));
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.lines).toEqual([{ chargeHeadId: HEAD, description: null, amountMinor: 100_000n }]);
+  });
+
+  it('m6: a charge head line may carry its own description (1 to 200 characters)', () => {
+    const r = validateCreateInvoice(body({ lines: [{ chargeHeadId: HEAD, description: ' Water ', amountMinor: 5 }] }));
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.lines[0]).toMatchObject({ chargeHeadId: HEAD, description: 'Water' });
+  });
+
+  it('m6: a client tax rate or HSN on a charge head line is refused (the server owns the tax rule)', () => {
+    const withRate = validateCreateInvoice(body({ lines: [{ chargeHeadId: HEAD, amountMinor: 5, taxRateBp: 1800 }] }));
+    expect(withRate.ok).toBe(false);
+    if (!withRate.ok) expect((withRate.error.details ?? []).map((d) => (d as { field?: string }).field)).toEqual(['lines[0].taxRateBp']);
+    const withHsn = validateCreateInvoice(body({ lines: [{ chargeHeadId: HEAD, amountMinor: 5, hsnSac: '998713' }] }));
+    expect(withHsn.ok).toBe(false);
+  });
+
+  it('m6: a line names a charge head or carries the legacy tax fields, never neither', () => {
+    const neither = validateCreateInvoice(body({ lines: [{ description: 'Fee', amountMinor: 5 }] }));
+    expect(neither.ok).toBe(false);
+    const legacy = validateCreateInvoice(body({ lines: [line()] }));
+    expect(legacy.ok).toBe(true);
+  });
+
+  it('m6: the charge head must be a UUID', () => {
+    expect(validateCreateInvoice(body({ lines: [{ chargeHeadId: 'head-1', amountMinor: 5 }] })).ok).toBe(false);
+  });
+});
+
 describe('BR-ACC-01 / BIL-10 cancel input: a reason and the version as last read', () => {
   it('BIL-10: a reason of 1 to 300 characters and a whole version are valid', () => {
     const r = validateCancelInvoice({ reason: '  Raised in error  ', version: 3 });
