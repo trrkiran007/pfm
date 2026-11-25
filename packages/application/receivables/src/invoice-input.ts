@@ -36,6 +36,9 @@ export interface ValidChargeHeadLine {
   readonly chargeHeadId: string;
   readonly description: string | null;
   readonly amountMinor: bigint;
+  /** Never set on a charge head line: the tax fields belong to the head, read on the server. Declared so both shapes read alike. */
+  readonly hsnSac?: undefined;
+  readonly taxRateBp?: undefined;
 }
 
 export interface ValidCreateInvoice {

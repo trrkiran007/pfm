@@ -43,7 +43,7 @@ async function chargeHeadLines(
 ): Promise<ValidInvoiceLine[]> {
   const resolved: ValidInvoiceLine[] = [];
   for (const [index, line] of lines.entries()) {
-    if ('taxRateBp' in line) {
+    if (line.taxRateBp !== undefined) {
       resolved.push(line);
       continue;
     }

@@ -17,11 +17,12 @@ const PLAN: FeePlanRow = {
 
 const member = (id: string): MemberRef => ({ id, name: `Synthetic member ${id}`, status: 'active' });
 
-const assignment = (
-  id: string,
-  targetType: AssignmentRecord['targetType'],
-  targetId: string,
-): AssignmentRecord => ({ id, feePlanId: PLAN.id, targetType, targetId });
+const assignment = (id: string, targetType: AssignmentRecord['targetType'], targetId: string): AssignmentRecord => ({
+  id,
+  feePlanId: PLAN.id,
+  targetType,
+  targetId,
+});
 
 /** The facts the member subject selection reads; a plan with one fixed line, nothing else. */
 function factsWith(assignments: AssignmentRecord[]): PlanningFacts {

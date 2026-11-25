@@ -175,7 +175,7 @@ interface PlannedItem {
 }
 
 /** The planning facts of one moment, read in one REPEATABLE READ transaction (m1). */
-interface PlanningFacts {
+export interface PlanningFacts {
   /** A6: the primary occupant (member id) of each unit, and the allotted parking spaces of each unit, read before the transaction. */
   readonly occupantOf: ReadonlyMap<string, string>;
   readonly allotmentsOf: ReadonlyMap<string, readonly string[]>;
@@ -386,7 +386,7 @@ function billedOccupantsOf(
  * line is LINE_NEEDS_UNIT, a fixed line prices the member (Slice 4 rule). A member with neither an individual assignment nor
  * the property default is not a run subject: no item and no exception (OQ-95, owner ruling 2026-11-25).
  */
-function planRecurringMembers(
+export function planRecurringMembers(
   members: readonly MemberRef[],
   f: PlanningFacts,
   billedOccupants: ReadonlySet<string>,
