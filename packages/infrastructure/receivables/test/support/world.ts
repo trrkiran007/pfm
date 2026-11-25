@@ -105,11 +105,21 @@ export class StubParties implements BillingParties {
       .map((o) => ({ unitId: o.unitId, memberId: o.memberId }));
   }
   /** I4 slice 5 (A6): the parking spaces allotted to the given flats. */
-  readonly allotments: { tenantId: string; propertyId: string; flatUnitId: string; spaceUnitId: string }[] = [];
+  readonly allotments: {
+    tenantId: string;
+    propertyId: string;
+    flatUnitId: string;
+    spaceUnitId: string;
+    spaceCode: string;
+  }[] = [];
   async parkingAllotments(tenantId: string, propertyId: string, flatUnitIds: readonly string[]) {
     return this.allotments
       .filter((a) => a.tenantId === tenantId && a.propertyId === propertyId && flatUnitIds.includes(a.flatUnitId))
-      .map((a) => ({ flatUnitId: a.flatUnitId, spaceUnitId: a.spaceUnitId }));
+      .map((a) => ({ flatUnitId: a.flatUnitId, spaceUnitId: a.spaceUnitId, spaceCode: a.spaceCode }));
+  }
+  /** I4 slice 9 (BIL-14): the occupancies overlapping a window (the stub world has none; move-in cases are proved in the suites). */
+  async occupanciesOverlapping(_tenantId: string, _propertyId: string, _from: string, _to: string) {
+    return [] as never[];
   }
   /** I4 slice 5 (R2, OQ-64): the property's members that are not archived. */
   async billableMembers(tenantId: string, propertyId: string): Promise<MemberRef[]> {

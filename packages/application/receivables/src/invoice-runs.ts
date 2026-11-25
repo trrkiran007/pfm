@@ -16,8 +16,10 @@ import {
 import {
   billingPeriodContaining,
   daysInPeriod,
+  memberMoveInOf,
   occupiedDaysInPeriod,
   parkingBilling,
+  unitMoveInOf,
   danglingAssignments,
   DEFAULT_BILLING_SETTINGS,
   dueDateFor,
@@ -621,25 +623,28 @@ const itemHashOf = (item: PlannedItem, digest: (text: string) => string): string
   );
 
 /**
- * BIL-14 / OQ-75 (pure): the move-ins of the period. A unit's move-in is the latest-starting primary occupancy that starts in
- * the period; a member's is the earliest start of any of its occupancies in the period. Nothing else counts as a move-in.
+ * BIL-14 / OQ-75 (pure): the pro-rata starts of the units and members of a run, decided by the domain's move-in rules: a
+ * subject already covered at the period start is not pro-rated; a move-in starts inside the period, not after the run's day.
  */
-export function moveInsIn(
-  moveIns: readonly MoveInFact[],
+export function movesOf(
+  facts: {
+    readonly moveIns: readonly MoveInFact[];
+    readonly units: readonly UnitRef[];
+    readonly members: readonly MemberRef[];
+  },
   period: { readonly start: LocalDate; readonly end: LocalDate } | null,
+  today: LocalDate,
 ): { readonly unitMoveIn: ReadonlyMap<string, LocalDate>; readonly memberMoveIn: ReadonlyMap<string, LocalDate> } {
   const unitMoveIn = new Map<string, LocalDate>();
   const memberMoveIn = new Map<string, LocalDate>();
   if (period === null) return { unitMoveIn, memberMoveIn };
-  const within = (d: LocalDate) => d >= period.start && d <= period.end;
-  for (const m of moveIns) {
-    if (!within(m.startDate)) continue;
-    if (m.isPrimary) {
-      const known = unitMoveIn.get(m.unitId);
-      if (known === undefined || m.startDate > known) unitMoveIn.set(m.unitId, m.startDate);
-    }
-    const first = memberMoveIn.get(m.memberId);
-    if (first === undefined || m.startDate < first) memberMoveIn.set(m.memberId, m.startDate);
+  for (const u of facts.units) {
+    const at = unitMoveInOf(facts.moveIns, u.id, period, today);
+    if (at !== undefined) unitMoveIn.set(u.id, at);
+  }
+  for (const m of facts.members) {
+    const at = memberMoveInOf(facts.moveIns, m.id, period, today);
+    if (at !== undefined) memberMoveIn.set(m.id, at);
   }
   return { unitMoveIn, memberMoveIn };
 }
@@ -737,6 +742,8 @@ interface PlanFacts {
   readonly flags: RunFlags;
   /** BIL-14: the occupancies that start in a window around the run's day (read before the transaction). */
   readonly moveIns: readonly MoveInFact[];
+  /** BIL-14 / OQ-75: the local day of the run (a move-in starting after it is not one yet). */
+  readonly today: LocalDate;
   readonly units: readonly UnitRef[];
   readonly members: readonly MemberRef[];
   readonly occupantOf: ReadonlyMap<string, string>;
@@ -769,7 +776,7 @@ export class InvoiceRunService {
         labelOf: facts.labelOf,
         spaceLabelOf: facts.spaceLabelOf,
         flags: facts.flags,
-        ...moveInsIn(facts.moveIns, read.period),
+        ...movesOf(facts, read.period, facts.today),
       };
       // OQ-88: the occupants of the units this run bills, judged on billable content (no prior invoice), so the decision
       // is the same at the preview and at the post and is the one the hash covers.
@@ -813,20 +820,21 @@ export class InvoiceRunService {
     propertyId: string,
     input: RunPreviewInput,
     day: LocalDate | null,
+    today: LocalDate,
   ): Promise<
     ({ readonly ok: true } & PlanFacts) | { readonly ok: false; readonly kind: 'unit' | 'member'; readonly id: string }
   > {
     const flags = await this.runFlags(tenantId);
-    // BIL-14: the move-ins are read for a window of a year either side of the run's day, which holds any period (<= 12 months).
+    // BIL-14: the occupancies overlapping a window of a year either side of the run's day, which holds any period (<= 12 months).
     const moveIns =
       input.kind === 'recurring' && day !== null && flags.proRata
-        ? await this.d.parties.occupanciesStartingBetween(tenantId, propertyId, addDays(day, -366), addDays(day, 366))
+        ? await this.d.parties.occupanciesOverlapping(tenantId, propertyId, addDays(day, -366), addDays(day, 366))
         : [];
     if (input.kind === 'recurring') {
       // R2 (OQ-64): a recurring run bills the units and the billable members (members of the property, never archived).
       const units = await this.d.parties.allUnits(tenantId, propertyId);
       const members = await this.d.parties.billableMembers(tenantId, propertyId);
-      return { ok: true, flags, moveIns, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
+      return { ok: true, flags, moveIns, today, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
     }
     const unitIds = input.targets.filter((t) => t.kind === 'unit').map((t) => t.id);
     const memberIds = input.targets.filter((t) => t.kind === 'member').map((t) => t.id);
@@ -838,7 +846,7 @@ export class InvoiceRunService {
     if (lackUnit !== undefined) return { ok: false, kind: 'unit', id: lackUnit };
     const lackMember = memberIds.find((id) => !haveMember.has(id));
     if (lackMember !== undefined) return { ok: false, kind: 'member', id: lackMember };
-    return { ok: true, flags, moveIns, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
+    return { ok: true, flags, moveIns, today, ...(await this.withSubjects(tenantId, propertyId, units, members)) };
   }
 
   /** BIL-14 / PRK-09: the two P1 flags of a run, read before any transaction opens (tenancy, platform default on). */
@@ -857,7 +865,7 @@ export class InvoiceRunService {
     propertyId: string,
     units: readonly UnitRef[],
     members: readonly MemberRef[],
-  ): Promise<Omit<PlanFacts, 'flags' | 'moveIns'>> {
+  ): Promise<Omit<PlanFacts, 'flags' | 'moveIns' | 'today'>> {
     const occupantOf = new Map<string, string>();
     const allotmentsOf = new Map<string, string[]>();
     const spaceLabelOf = new Map<string, string>();
@@ -918,7 +926,8 @@ export class InvoiceRunService {
     }
     const day =
       input.kind === 'recurring' ? (input.period ?? localDateInZone(this.d.clock.now(), e.value.timezone)) : null;
-    const facts = await this.factsOf(tenantId, propertyId, input, day);
+    const today = localDateInZone(this.d.clock.now(), e.value.timezone);
+    const facts = await this.factsOf(tenantId, propertyId, input, day, today);
     if (!facts.ok)
       return notFoundLogged(
         this.d.denials,
@@ -1171,7 +1180,8 @@ export class InvoiceRunService {
     if (mode === 'post') {
       // OQ-66: the re-read on the posting day. A change of any planning input since the preview is PREVIEW_STALE.
       const input = await this.inputOf(current);
-      const facts = await this.factsOf(tenantId, propertyId, input, current.periodStart);
+      const today = localDateInZone(this.d.clock.now(), e.value.timezone);
+      const facts = await this.factsOf(tenantId, propertyId, input, current.periodStart, today);
       if (!facts.ok)
         return notFoundLogged(
           this.d.denials,

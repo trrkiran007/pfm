@@ -165,8 +165,8 @@ export interface OccupancyRepository {
   forUnit(unitId: string): Promise<Occupancy[]>;
   /** Occupancies of several units (listing and primary lookups). */
   forUnits(unitIds: readonly string[]): Promise<Occupancy[]>;
-  /** I4 slice 9 (BIL-14): the occupancies that start between two property-local dates (both inclusive), one query. */
-  startingBetween(from: string, to: string): Promise<Occupancy[]>;
+  /** I4 slice 9 (BIL-14): the occupancies overlapping two property-local dates (both inclusive), one query. */
+  overlapping(from: string, to: string): Promise<Occupancy[]>;
   /** Active occupancies on a date for a member set, with the member's name. */
   activeForMembers(memberIds: readonly string[], asOf: string): Promise<OccupancyWithMember[]>;
   /** Unit ids where an active occupant's name matches the query (PRP-06). */

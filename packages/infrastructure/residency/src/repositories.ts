@@ -277,12 +277,21 @@ export class DrizzleOccupancyRepository implements OccupancyRepository {
     return rows.map(toOccupancy);
   }
 
-  /** I4 slice 9 (BIL-14): the occupancies starting in [from, to], in one query (the scope is this tenant and property). */
-  async startingBetween(from: string, to: string): Promise<Occupancy[]> {
+  /**
+   * I4 slice 9 (BIL-14): the occupancies overlapping [from, to] (start on or before `to`; end open or after `from`), in one
+   * query. The scope is this tenant and property.
+   */
+  async overlapping(from: string, to: string): Promise<Occupancy[]> {
     const rows = await this.db
       .select()
       .from(s.occupancy)
-      .where(and(gte(s.occupancy.startDate, from), lte(s.occupancy.startDate, to), this.scope()))
+      .where(
+        and(
+          lte(s.occupancy.startDate, to),
+          or(isNull(s.occupancy.endDate), gt(s.occupancy.endDate, from)),
+          this.scope(),
+        ),
+      )
       .orderBy(asc(s.occupancy.startDate), asc(s.occupancy.id));
     return rows.map(toOccupancy);
   }

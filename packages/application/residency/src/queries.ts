@@ -36,13 +36,14 @@ export function createResidencyQueries(
       });
     },
 
-    async getOccupanciesStartingBetween(tenantId, propertyId, from, to) {
+    async getOccupanciesOverlapping(tenantId, propertyId, from, to) {
       return uow.run({ tenantId, propertyId }, async (tx) =>
-        (await tx.occupancies.startingBetween(from, to)).map((o) => ({
+        (await tx.occupancies.overlapping(from, to)).map((o) => ({
           unitId: o.unitId,
           memberId: o.memberId,
           isPrimary: o.isPrimary,
           startDate: o.startDate,
+          endDate: o.endDate,
         })),
       );
     },

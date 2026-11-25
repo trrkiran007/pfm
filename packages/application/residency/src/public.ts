@@ -37,20 +37,21 @@ export interface UnitOccupantFact {
   readonly endDate: string | null;
 }
 
-/** I4 slice 9 (BIL-14): an occupancy that starts inside a window (the unit it is of, the member, primary or not, its start). */
+/** I4 slice 9 (BIL-14): an occupancy overlapping a window (its unit, member, primary flag, start and end; end null while open). */
 export interface MoveInOccupancyFact {
   readonly unitId: string;
   readonly memberId: string;
   readonly isPrimary: boolean;
   readonly startDate: string;
+  readonly endDate: string | null;
 }
 
 export interface ResidencyQueries {
   /**
-   * I4 slice 9 (BIL-14, additive): the occupancies of the property starting between `from` and `to` (property-local dates,
-   * both inclusive), in one read. Read-only and may be stale.
+   * I4 slice 9 (BIL-14, additive): the occupancies of the property overlapping `from` to `to` (property-local dates, both
+   * inclusive: start on or before `to`, end open or after `from`), in one read. Read-only and may be stale.
    */
-  getOccupanciesStartingBetween(
+  getOccupanciesOverlapping(
     tenantId: string,
     propertyId: string,
     from: string,

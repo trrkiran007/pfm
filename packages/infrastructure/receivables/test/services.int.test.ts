@@ -81,6 +81,7 @@ function world(property: string = ids.next(), tenant: string = ids.next()): Worl
       units: async () => [],
       primaryOccupants: async () => [],
       parkingAllotments: async () => [],
+      occupanciesOverlapping: async () => [],
       billableMembers: async () => [],
       members: async () => [],
       templateChargeHeads: async () => [],

@@ -785,8 +785,8 @@ export class FakeReceivables {
         unitTypeIds: async (_tenantId, _propertyId, typeIds) =>
           this.facts.unitTypes.filter((id) => typeIds.includes(id)),
         primaryOccupants: unsupportedInFake('parties.primaryOccupants'),
-        occupanciesStartingBetween: async (_tenantId, _propertyId, from, to) =>
-          this.facts.moveIns.filter((m) => m.startDate >= from && m.startDate <= to),
+        occupanciesOverlapping: async (_tenantId, _propertyId, from, to) =>
+          this.facts.moveIns.filter((m) => m.startDate <= to && (m.endDate === null || m.endDate > from)),
         parkingAllotments: unsupportedInFake('parties.parkingAllotments'),
         billableMembers: unsupportedInFake('parties.billableMembers'),
       },

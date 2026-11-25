@@ -387,12 +387,13 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
         })),
       primaryOccupants: (t, p, unitIds, asOf) => residencyQueries.getPrimaryOccupants(t, p, [...unitIds], asOf),
       // I4 slice 9 (BIL-14): the occupancies that start inside a window, for the move-ins of a pro-rated run (one published query).
-      occupanciesStartingBetween: async (t, p, from, to) =>
-        (await residencyQueries.getOccupanciesStartingBetween(t, p, from, to)).map((o) => ({
+      occupanciesOverlapping: async (t, p, from, to) =>
+        (await residencyQueries.getOccupanciesOverlapping(t, p, from, to)).map((o) => ({
           unitId: o.unitId,
           memberId: o.memberId,
           isPrimary: o.isPrimary,
           startDate: o.startDate as LocalDate,
+          endDate: o.endDate as LocalDate | null,
         })),
       // I4 slice 5 (A6): the parking spaces allotted to the flats, as of the instant (property-registry, one query).
       parkingAllotments: async (t, p, unitIds, asOf) =>

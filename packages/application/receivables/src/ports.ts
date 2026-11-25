@@ -389,6 +389,8 @@ export interface MoveInFact {
   readonly memberId: string;
   readonly isPrimary: boolean;
   readonly startDate: LocalDate;
+  /** Null while the occupancy is open. */
+  readonly endDate: LocalDate | null;
 }
 
 /** The published reads of other contexts that a posting needs (ADR-0005). Bound in composition to their queries. */
@@ -415,15 +417,10 @@ export interface BillingParties {
   /** BIL-03: the unit types of the property among the given ids (property-registry). */
   unitTypeIds(tenantId: string, propertyId: string, typeIds: readonly string[]): Promise<string[]>;
   /**
-   * I4 slice 9 (BIL-14, OQ-75): the occupancies of the property that start between `from` and `to` (both inclusive), one
-   * batched read; each carries its unit, its member and whether it is the primary one. Read-only and may be stale.
+   * I4 slice 9 (BIL-14, OQ-75): the occupancies of the property overlapping `from` to `to` (both inclusive), one batched read;
+   * each carries its unit, member, primary flag, start and end. Read-only and may be stale.
    */
-  occupanciesStartingBetween(
-    tenantId: string,
-    propertyId: string,
-    from: LocalDate,
-    to: LocalDate,
-  ): Promise<MoveInFact[]>;
+  occupanciesOverlapping(tenantId: string, propertyId: string, from: LocalDate, to: LocalDate): Promise<MoveInFact[]>;
   /** I4 slice 5 (A6): the parking spaces allotted, as of the instant, to the given flats (one batched read). */
   parkingAllotments(
     tenantId: string,
