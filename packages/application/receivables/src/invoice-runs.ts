@@ -383,7 +383,8 @@ function billedOccupantsOf(
 /**
  * R2 (BIL-05, OQ-64, pure, given the facts): the items of the billable members of a recurring run. A member is priced by its
  * own plan (an individual assignment, then the property default for members); a member plan's per-area or per-unit-type
- * line is LINE_NEEDS_UNIT, a fixed line prices the member (Slice 4 rule). A member with no plan is an exception.
+ * line is LINE_NEEDS_UNIT, a fixed line prices the member (Slice 4 rule). A member with neither an individual assignment nor
+ * the property default is not a run subject: no item and no exception (OQ-95, owner ruling 2026-11-25).
  */
 function planRecurringMembers(
   members: readonly MemberRef[],
@@ -392,14 +393,16 @@ function planRecurringMembers(
 ): PlannedItem[] {
   const subjects: ResolutionSubject[] = members.map((m) => ({ kind: 'member', memberId: m.id }));
   const resolved = resolvePlans(subjects, f.assignments);
-  return members.map((m) => {
+  return members.flatMap((m): PlannedItem[] => {
     const key = subjectKeyOf('member', m.id);
     const r = resolved.get(key);
+    // OQ-95: no assignment of any kind applies to this member, so it is not a subject of the run.
+    if (r === undefined || !r.ok) return [];
     // OQ-88 (owner ruling): the property default does not bill a member who is the primary occupant of a unit billed in this
     // run, since that unit's account bills the occupant; an individual member assignment always bills the member.
-    if (r !== undefined && r.ok && r.source === 'property_default' && billedOccupants.has(m.id))
-      return plannedWith('member', m.id, 'skipped', 'MEMBER_IS_OCCUPANT');
-    const plan = r && r.ok ? f.plans.get(r.feePlanId) : undefined;
+    if (r.source === 'property_default' && billedOccupants.has(m.id))
+      return [plannedWith('member', m.id, 'skipped', 'MEMBER_IS_OCCUPANT')];
+    const plan = f.plans.get(r.feePlanId);
     const resolution: RunResolution = plan
       ? { ok: true, feePlanId: plan.id, feePlanVersion: plan.version }
       : { ok: false, code: 'NO_FEE_PLAN' };
@@ -417,17 +420,19 @@ function planRecurringMembers(
       vacant: false,
       skipVacantUnits: f.settings.skipVacantUnits,
     });
-    return fromPreview(
-      'member',
-      m.id,
-      result,
-      f.heads,
-      f.headValues,
-      new Map(),
-      plan ? { id: plan.id, version: plan.version } : null,
-      key,
-      NO_SUBJECT_FACTS,
-    );
+    return [
+      fromPreview(
+        'member',
+        m.id,
+        result,
+        f.heads,
+        f.headValues,
+        new Map(),
+        plan ? { id: plan.id, version: plan.version } : null,
+        key,
+        NO_SUBJECT_FACTS,
+      ),
+    ];
   });
 }
 

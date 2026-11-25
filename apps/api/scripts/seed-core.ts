@@ -323,9 +323,6 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
     'unit_type',
     unitTypes.filter((x) => x.kind === 'flat').map((x) => x.id),
   );
-  // The property default for members (OQ-64): the occupants of the flats are billed by their units; the default is what
-  // marks each of them MEMBER_IS_OCCUPANT (OQ-88) rather than a member with no plan (NO_FEE_PLAN).
-  await ensureAssignments(s, ta, green, greenPlan, 'property_members', [green]);
 
   // 4c. Green Meadows residents (MEM-05): one primary billing contact per flat, owner occupancy from 2026-01-01.
   //     The resident of A-101 joins through the public flow below (IAM-04), which makes him the primary of his flat.
