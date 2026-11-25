@@ -1,6 +1,7 @@
 import { withRequestTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
+import { todayIst } from './support/receivables-invariants';
 import { csvPost, expectStatus, type Body } from './support/registry';
 import { drainJoinApprovals } from './support/consumers';
 import {
@@ -439,7 +440,9 @@ describe('BR-ACC-02 a consumer sees a unit only while holding an active occupanc
   it('BR-ACC-02: Given a move-out dated tomorrow, When the clock passes it, Then the consumer sees the flat today and no longer the day after', async () => {
     const pid = await residential('Acc02');
     await flat(pid, 'AC-1');
-    const today = h.clock.now().toISOString().slice(0, 10);
+    // The property-local day (Asia/Kolkata), as the server judges occupancy (BR-MNY-06); the UTC day differs from
+    // 00:00 to 05:30 IST.
+    const today = todayIst(h);
     const r = await resident(pid, 'AC-1', addDays(today, -30));
     expect((await myUnits(r)).map((u) => u.unitCode)).toEqual(['AC-1']);
     const tomorrow = addDays(today, 1);
@@ -456,9 +459,9 @@ describe('BR-ACC-02 a consumer sees a unit only while holding an active occupanc
       (await myUnits(r)).map((u) => u.unitCode),
       'still living there today',
     ).toEqual(['AC-1']);
-    h.clock.advanceMs(26 * 3600 * 1000); // the day after the move-out date has begun in UTC
+    h.clock.advanceMs(26 * 3600 * 1000); // the move-out date has begun in the property's time zone
     try {
-      expect(h.clock.now().toISOString().slice(0, 10) >= tomorrow).toBe(true);
+      expect(todayIst(h) >= tomorrow).toBe(true);
       expect(await myUnits(r), 'the day after move-out').toEqual([]);
     } finally {
       h.clock.reset();
