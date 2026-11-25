@@ -14,6 +14,7 @@ import type {
   ChangeUsage,
   Cycle,
   InvoiceState,
+  PaymentSettings,
   PlanLineInput,
   PrefixHolder,
   SeriesKind,
@@ -55,6 +56,72 @@ export interface SealedBankDetails {
 export interface BankVault {
   seal(details: BankDetails, entityId: string): Promise<SealedBankDetails>;
   open(sealed: SealedBankDetails, entityId: string): Promise<BankDetails>;
+}
+
+/** PAY-08 / OQ-97: the gateway secrets of a credential, sealed under one data key per credential (ADR-0014 pattern). */
+export interface GatewaySecrets {
+  readonly keySecret: string;
+  readonly webhookSecret: string;
+}
+
+export interface SealedGatewaySecrets {
+  /** The version of the key-encryption key that wrapped the data key (`kek_version`). */
+  readonly kekVersion: number;
+  readonly wrappedDek: Uint8Array;
+  readonly keySecretSealed: Uint8Array;
+  readonly webhookSecretSealed: Uint8Array;
+}
+
+/**
+ * PAY-08 / BR-PAY-09: envelope encryption of the gateway secrets, bound to the credential's id. Infrastructure implements it with
+ * the receivables key from the environment; the plaintext never leaves the application through a response, a log or an audit row.
+ */
+export interface GatewaySecretVault {
+  seal(secrets: GatewaySecrets, credentialId: string): Promise<SealedGatewaySecrets>;
+  open(sealed: SealedGatewaySecrets, credentialId: string): Promise<GatewaySecrets>;
+}
+
+/** PAY-08: one stored gateway credential. `live` is the one in use; a replaced credential keeps its row (never deleted). */
+export interface GatewayCredentialRow {
+  readonly id: string;
+  readonly collectingEntityId: string;
+  readonly provider: 'razorpay';
+  readonly keyId: string;
+  readonly kekVersion: number;
+  readonly wrappedDek: Uint8Array;
+  readonly keySecretSealed: Uint8Array;
+  readonly webhookSecretSealed: Uint8Array;
+  readonly status: 'live' | 'replaced';
+  readonly replacedBy: string | null;
+  readonly updatedAt: Date;
+  readonly version: number;
+}
+
+export interface GatewayCredentialRepository {
+  /** The live credential of a collecting entity, or null. `forUpdate` locks it for a replacement. */
+  liveFor(collectingEntityId: string, opts?: { forUpdate?: boolean }): Promise<GatewayCredentialRow | null>;
+  /** Any credential of the property by id (live or replaced), or null. */
+  get(id: string): Promise<GatewayCredentialRow | null>;
+  /** Inserts a live credential. */
+  insertLive(row: Omit<GatewayCredentialRow, 'status' | 'replacedBy' | 'updatedAt' | 'version'>): Promise<void>;
+  /** Marks a live credential replaced by `replacedBy` at `expectedVersion`; false when the stored version differs. */
+  markReplaced(id: string, replacedBy: string, expectedVersion: number): Promise<boolean>;
+}
+
+/** BR-PAY-06 / BR-PAY-07 / PAY-02: the stored payment settings and the property billing row's version they share. */
+export interface PaymentSettingsRecord {
+  readonly settings: PaymentSettings;
+  readonly version: number;
+}
+
+export interface PaymentSettingsRepository {
+  /** The stored payment settings, or null when the property has no billing row yet (the defaults at version 1). */
+  get(): Promise<PaymentSettingsRecord | null>;
+  /**
+   * Optimistic write of the payment columns; false when the stored version is not `expectedVersion`. The row must exist: the
+   * caller takes the posting gate first, which creates it (ADR-0015).
+   */
+  save(settings: PaymentSettings, expectedVersion: number): Promise<boolean>;
 }
 
 /** One stored collecting entity (no bank plaintext: `sealed` is opened only to mask a read). */
@@ -240,6 +307,10 @@ export interface ReceivablesTx {
   readonly statementExports: StatementExportRepository;
   /** PRK-09 (I4 slice 9): the parking charge terms of the property. */
   readonly parkingBilling: ParkingBillingRepository;
+  /** I5 slice 1 (PAY-02, BR-PAY-06/07): the payment settings of the property (columns of its billing row). */
+  readonly paymentSettings: PaymentSettingsRepository;
+  /** I5 slice 1 (PAY-08): the gateway credentials of the collecting entities. */
+  readonly gatewayCredentials: GatewayCredentialRepository;
   /** I4 slice 7 fix 2 (F5 rework): the render leases of the document consumers (migration 0040). */
   readonly renderClaims: RenderClaimRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
@@ -346,6 +417,8 @@ export interface ReceivablesDeps {
   readonly properties: PropertyDirectory;
   readonly modules: ModuleReader;
   readonly bank: BankVault;
+  /** I5 slice 1 (PAY-08): the envelope encryption of gateway secrets. */
+  readonly gatewaySecrets: GatewaySecretVault;
   readonly flags: FeatureFlags;
   readonly parties: BillingParties;
   /** N1: the limiter of the number filter (a sensitive lookup). */

@@ -41,6 +41,8 @@ import type {
   StoredIdempotency,
   ChangeUsageRepository,
   BankVault,
+  GatewaySecretVault,
+  GatewaySecrets,
   AssignmentRepository,
   AssignmentRow,
   ChargeHeadRepository,
@@ -639,6 +641,9 @@ export class FakeReceivables {
       // I4 slice 5: the invoice runs are proved over HTTP and in the infrastructure tests; the fake does not model them.
       runs: unmodelledRuns(),
       runItems: unmodelledRuns() as unknown as ReceivablesTx['runItems'],
+      // I5 slice 1 (PAY-02, PAY-08): the payment settings and gateway credentials are proved over PostgreSQL (apps/api/test).
+      paymentSettings: unmodelledRuns() as ReceivablesTx['paymentSettings'],
+      gatewayCredentials: unmodelledRuns() as ReceivablesTx['gatewayCredentials'],
       // I4 slice 6 (R-01): the reconciliation is proved over PostgreSQL (apps/worker/test).
       reconciliation: unmodelledRuns() as ReceivablesTx['reconciliation'],
       findings: unmodelledRuns() as ReceivablesTx['findings'],
@@ -762,6 +767,7 @@ export class FakeReceivables {
       properties: this.properties,
       modules: this.modules,
       bank: this.bank,
+      gatewaySecrets: fakeGatewaySecrets,
       flags: { isEnabled: async (_tenantId, flag) => !this.flagsOff.has(flag) },
       numberLookups: { hit: async () => ({ allowed: true }) },
       digest: fakeDigest,
@@ -976,3 +982,17 @@ export function fakeDigest(text: string): string {
   }
   return h.toString(16).padStart(8, '0').repeat(8);
 }
+
+/** I5 slice 1 (PAY-08): the gateway secrets in tests are kept as bytes of the plaintext; the real vault seals them. */
+export const fakeGatewaySecrets: GatewaySecretVault = {
+  seal: async (secrets: GatewaySecrets) => ({
+    kekVersion: 1,
+    wrappedDek: Uint8Array.of(1),
+    keySecretSealed: Uint8Array.from(secrets.keySecret, (c) => c.charCodeAt(0)),
+    webhookSecretSealed: Uint8Array.from(secrets.webhookSecret, (c) => c.charCodeAt(0)),
+  }),
+  open: async (sealed) => ({
+    keySecret: String.fromCharCode(...sealed.keySecretSealed),
+    webhookSecret: String.fromCharCode(...sealed.webhookSecretSealed),
+  }),
+};
