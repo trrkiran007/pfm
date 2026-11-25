@@ -3,6 +3,7 @@ import { invoiceTotals, type ComputedLine } from './invoice-amounts';
 import { planAmounts, type PlanLineInput, type PlanUnit } from './fee-plan';
 import type { Cycle } from './billing-settings';
 import type { AssignmentTarget } from './resolution';
+import { proRataMinor } from './pro-rata';
 
 /**
  * BIL-05 / BR-BIL-01 / BR-BIL-02 / BR-BIL-04 / OQ-63 / OQ-72 (pure, deterministic). The preview of one account of an
@@ -58,6 +59,9 @@ export const RUN_EXCEPTION_CODES = [
   'LEDGER_CODE_MISSING',
   'ZERO_TOTAL',
   'AMOUNT_OUT_OF_RANGE',
+  // PRK-09 (OQ-76): parking billed separately but its flag is off, or its charge head or rate is not configured.
+  'PARKING_FLAG_OFF',
+  'PARKING_NOT_CONFIGURED',
 ] as const;
 export type RunExceptionCode = (typeof RUN_EXCEPTION_CODES)[number];
 // OQ-88: a member under the property default who is the primary occupant of a unit billed in the same run is skipped, since
@@ -106,6 +110,42 @@ export interface PreviewAccountInput {
   readonly roundOffEnabled: boolean;
   readonly vacant: boolean;
   readonly skipVacantUnits: boolean;
+  /** BIL-14 (OQ-75): the occupied days of a move-in inside the period over the days of the period; absent = the whole cycle. */
+  readonly proRata?: { readonly occupiedDays: number; readonly daysInCycle: number };
+  /** PRK-09 (OQ-76): the parking billing of the flat (see `parkingBilling`); absent = nothing to add. */
+  readonly parking?: ParkingBilling;
+}
+
+/** PRK-09: what the parking of a flat adds to its account: nothing, one fixed line per allotted space, or an exception. */
+export type ParkingBilling =
+  | { readonly kind: 'none' }
+  | { readonly kind: 'lines'; readonly lines: readonly PlanLineInput[] }
+  | { readonly kind: 'exception'; readonly code: 'PARKING_FLAG_OFF' | 'PARKING_NOT_CONFIGURED' };
+
+/**
+ * PRK-09 / OQ-76 (pure): parking included in the plan adds no line. Separate: one line per allotted space at the configured
+ * charge head and rate per cycle; with `prk.billing` off, or no head or rate configured, the account is an exception (never
+ * billed without the line, never a silent drop).
+ */
+export function parkingBilling(input: {
+  readonly separate: boolean;
+  readonly flagOn: boolean;
+  readonly spaceCount: number;
+  readonly chargeHeadId: string | null;
+  readonly rateMinor: bigint | null;
+}): ParkingBilling {
+  if (!input.separate || input.spaceCount === 0) return { kind: 'none' };
+  if (!input.flagOn) return { kind: 'exception', code: 'PARKING_FLAG_OFF' };
+  if (input.chargeHeadId === null || input.rateMinor === null)
+    return { kind: 'exception', code: 'PARKING_NOT_CONFIGURED' };
+  return {
+    kind: 'lines',
+    lines: Array.from({ length: input.spaceCount }, () => ({
+      kind: 'fixed' as const,
+      chargeHeadId: input.chargeHeadId as string,
+      amountMinor: input.rateMinor as bigint,
+    })),
+  };
 }
 
 export interface PreviewLine {
@@ -162,18 +202,32 @@ export function previewAccount(input: PreviewAccountInput): PreviewAccountResult
   if (!input.resolution.ok) return exception('NO_FEE_PLAN');
   if (input.alreadyInvoiced) return skipped('ALREADY_INVOICED');
   if (input.planCycle !== input.propertyCycle) return exception('PLAN_CYCLE_MISMATCH');
+  // PRK-09: a parking exception is the account's exception; a parking line joins the plan's lines before pricing.
+  if (input.parking?.kind === 'exception') return exception(input.parking.code);
+  const planLines = input.parking?.kind === 'lines' ? [...input.lines, ...input.parking.lines] : input.lines;
   const subject =
     input.subject.kind === 'unit'
       ? ({ kind: 'unit', unit: input.subject.unit } as const)
       : ({ kind: 'member' } as const);
-  const priced = planAmounts(input.lines, subject);
+  const priced = planAmounts(planLines, subject);
   if (!priced.ok) return exception(exceptionOfDomainCode(priced.error.code));
   const warnings: string[] = priced.value.warnings.map((w) => w.code);
   if (input.vacant) warnings.push('VACANT_UNIT');
-  if (priced.value.lines.length === 0) return exception('ZERO_TOTAL', warnings);
+  // BIL-14: every recurring line is pro-rated (OQ-75); a line that rounds to zero is dropped with its warning, as a zero line is.
+  const amounts = priced.value.lines.flatMap((p) => {
+    const amountMinor = input.proRata
+      ? proRataMinor(p.amountMinor, input.proRata.occupiedDays, input.proRata.daysInCycle)
+      : p.amountMinor;
+    if (amountMinor === 0n) {
+      warnings.push('LINE_AMOUNT_ZERO');
+      return [];
+    }
+    return [{ ...p, amountMinor }];
+  });
+  if (amounts.length === 0) return exception('ZERO_TOTAL', warnings);
   const taxable: { chargeHeadId: string; amountMinor: bigint; taxRateBp: bigint }[] = [];
-  for (const p of priced.value.lines) {
-    const line = input.lines[p.index];
+  for (const p of amounts) {
+    const line = planLines[p.index];
     const head = line ? input.heads.get(line.chargeHeadId) : undefined;
     if (!line || !head) return exception('CHARGE_HEAD_MISSING', warnings);
     if (head.ledgerCode === null) return exception('LEDGER_CODE_MISSING', warnings);
