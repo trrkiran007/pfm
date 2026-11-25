@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createAttempt, isValidIdempotencyKey, sendKeyed } from './idempotency';
+import { createAttempt, isValidIdempotencyKey, sendKeyed, settleAnswer } from './idempotency';
 
 /** ADR-0007: one Idempotency-Key per submit attempt; a retry of the same attempt reuses it. */
 describe('ADR-0007 idempotency key per submit attempt', () => {
@@ -103,5 +103,37 @@ describe('BIL-08 billing writes keep the Idempotency-Key until a definitive answ
   it('BIL-08: the same payload after a network failure keeps the key', async () => {
     const { seen } = await run([networkFailure], [{ a: 1 }, { a: 1 }]);
     expect(seen[1]).toBe(seen[0]);
+  });
+});
+
+describe('BKG-01 booking writes keep the Idempotency-Key until a definitive answer (same rule as BIL-08)', () => {
+  const answer = (status: number, code?: string) => ({
+    response: new Response(null, { status }),
+    ...(code ? { error: { error: { code, message: '', details: [], requestId: 'r' } } } : {}),
+  });
+
+  it('BKG-01: 409 IDEMPOTENCY_IN_PROGRESS keeps the key for the next send', () => {
+    const attempt = createAttempt();
+    const first = attempt.key();
+    settleAnswer(attempt, answer(409, 'IDEMPOTENCY_IN_PROGRESS'));
+    expect(attempt.key()).toBe(first);
+  });
+
+  it('BKG-01: 429 and 5xx keep the key', () => {
+    const attempt = createAttempt();
+    const first = attempt.key();
+    settleAnswer(attempt, answer(429, 'RATE_LIMITED'));
+    settleAnswer(attempt, answer(503));
+    expect(attempt.key()).toBe(first);
+  });
+
+  it('BKG-01: 409 BOOKING_SLOT_TAKEN and 2xx end the attempt', () => {
+    const attempt = createAttempt();
+    const first = attempt.key();
+    settleAnswer(attempt, answer(409, 'BOOKING_SLOT_TAKEN'));
+    const second = attempt.key();
+    expect(second).not.toBe(first);
+    settleAnswer(attempt, answer(201));
+    expect(attempt.key()).not.toBe(second);
   });
 });
