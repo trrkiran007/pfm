@@ -1894,6 +1894,38 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RC.BillingSettingsView,
     errors: [400, 403, 404, 409],
   }),
+  // I4 slice 9 (PRK-09): tagged apart from the slice-1 billing reads, whose snapshot and read counts stay as they were.
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/parking-billing',
+    operationId: 'getParkingBilling',
+    tag: 'parking-billing',
+    codes: RD.codes.getParkingBilling,
+    examples: RD.examples.getParkingBilling,
+    summary: 'Read the parking charge of a property (charge head and rate per allotted space per cycle)',
+    description:
+      'PRK-09 / OQ-76. Tenant administrator and accountant. Needs flag prk.billing (404 FEATURE_DISABLED when off).',
+    requirements: ['PRK-09', 'OQ-76'],
+    params: RC.ReceivablesParams,
+    response: RC.ParkingBillingView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/parking-billing',
+    operationId: 'updateParkingBilling',
+    tag: 'parking-billing',
+    codes: RD.codes.updateParkingBilling,
+    examples: RD.examples.updateParkingBilling,
+    summary: 'Change the parking charge of a property (optimistic version)',
+    description:
+      'PRK-09 / OQ-76. Tenant administrator and accountant. The charge head must be a live charge head of this property (400 VALIDATION_FAILED otherwise). Needs flag prk.billing (404 FEATURE_DISABLED when off).',
+    requirements: ['PRK-09', 'OQ-76', 'OQ-73'],
+    params: RC.ReceivablesParams,
+    body: RC.PatchParkingBillingBody,
+    response: RC.ParkingBillingView,
+    errors: [400, 403, 404, 409, 422],
+  }),
   RCV({
     method: 'get',
     path: '/properties/{propertyId}/number-series',

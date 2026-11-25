@@ -19,6 +19,7 @@ import type {
   InvoiceRunService,
   OpeningService,
   BillingSettingsService,
+  ParkingBillingService,
   CollectingEntityService,
   InvoiceService,
   NumberSeriesService,
@@ -72,6 +73,8 @@ export interface AppServices {
   readonly receivables: {
     readonly entities: CollectingEntityService;
     readonly settings: BillingSettingsService;
+    /** I4 slice 9 (PRK-09): the parking charge terms of a property (flag prk.billing). */
+    readonly parking: ParkingBillingService;
     readonly series: NumberSeriesService;
     /** I4 slice 2: ad-hoc invoices, cancellation (BIL-08, BIL-10) and the billable accounts (BR-MNY-04). */
     readonly invoices: InvoiceService;

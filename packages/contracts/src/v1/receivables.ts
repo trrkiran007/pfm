@@ -126,6 +126,26 @@ export const BillingSettingsView = BillingSettingsFields.extend({ version: z.num
   'BillingSettings',
 );
 
+/**
+ * PRK-09 / OQ-76 (I4 slice 9, additive): the parking charge of the property, one charge head and one rate (integer paise)
+ * per allotted space per cycle. Null while nothing is configured. Read and changed under flag `prk.billing`.
+ */
+export const ParkingBillingView = z
+  .object({
+    chargeHeadId: UuidV7Schema.nullable(),
+    rateMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable(),
+    version: z.number().int(),
+  })
+  .openapi('ParkingBilling');
+
+export const PatchParkingBillingBody = z
+  .object({
+    chargeHeadId: UuidV7Schema.nullable().optional(),
+    rateMinor: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).nullable().optional(),
+    version: VersionSchema,
+  })
+  .openapi('PatchParkingBilling');
+
 export const NumberSeriesView = z
   .object({
     id: UuidV7Schema,

@@ -93,6 +93,14 @@ export const codes = {
     409: ['VERSION_CONFLICT', 'NUMBER_SERIES_IN_USE', 'CONFLICT'],
     422: ['PROPERTY_ARCHIVED'],
   },
+  getParkingBilling: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'] },
+  updateParkingBilling: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+    409: ['VERSION_CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
   listNumberSeries: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   openNumberSeries: {
     400: ['VALIDATION_FAILED', 'IDEMPOTENCY_KEY_REQUIRED'],
@@ -131,6 +139,11 @@ export const examples = {
   updateBillingSettings: {
     request: { version: 1, cycle: 'quarterly' },
     response: { ...settings, cycle: 'quarterly', version: 2 },
+  },
+  getParkingBilling: { response: { chargeHeadId: null, rateMinor: null, version: 1 } },
+  updateParkingBilling: {
+    request: { version: 1, chargeHeadId: '0196f4c0-7777-7aaa-8bbb-000000000003', rateMinor: 40000 },
+    response: { chargeHeadId: '0196f4c0-7777-7aaa-8bbb-000000000003', rateMinor: 40000, version: 2 },
   },
   listNumberSeries: {
     response: {

@@ -9,6 +9,7 @@ import {
   NumberSeriesItemParams,
   PatchBillingSettingsBody,
   PatchCollectingEntityBody,
+  PatchParkingBillingBody,
   PatchNumberSeriesBody,
   ReadParamsSchema,
   ReceivablesParams,
@@ -167,6 +168,26 @@ export class ReceivablesController {
     const p = parse(ReceivablesParams, params);
     const { version, ...patch } = parse(PatchBillingSettingsBody, body);
     return unwrap(await this.s.receivables.settings.update(actor, p.propertyId, patch, version, meta));
+  }
+
+  /** PRK-09 / OQ-76 (I4 slice 9): the parking charge of the property (flag prk.billing; 404 FEATURE_DISABLED when off). */
+  @Get(':propertyId/parking-billing')
+  async getParkingBilling(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
+    const p = parse(ReceivablesParams, params);
+    return unwrap(await this.s.receivables.parking.get(actor, p.propertyId, meta));
+  }
+
+  /** PRK-09 / OQ-76: change the parking charge the patch names, at the stored version. */
+  @Patch(':propertyId/parking-billing')
+  async updateParkingBilling(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const { version, ...patch } = parse(PatchParkingBillingBody, body);
+    return unwrap(await this.s.receivables.parking.update(actor, p.propertyId, patch, version, meta));
   }
 
   /** ADM-04 / API-08: the number series of the property, one cursor page. */

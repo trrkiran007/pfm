@@ -65,6 +65,7 @@ import {
   CatalogueService as ReceivablesCatalogueService,
   OpeningService,
   BillingSettingsService,
+  ParkingBillingService,
   CollectingEntityService,
   InvoiceService,
   NumberSeriesService,
@@ -433,6 +434,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
+    parking: new ParkingBillingService(receivablesDeps),
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),
