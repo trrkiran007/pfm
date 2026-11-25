@@ -27,3 +27,57 @@ export function proRataMinor(cycleAmountMinor: bigint, occupiedDays: number, day
     throw new RangeError('occupied days are a whole number from 0 to the days in the cycle');
   return divideHalfUp(cycleAmountMinor * BigInt(occupiedDays), BigInt(daysInCycle));
 }
+
+/** BIL-14 / OQ-75: an occupancy of a subject, as residency publishes it (end null while open). */
+export interface OccupancySpan {
+  readonly unitId: string;
+  readonly memberId: string;
+  readonly isPrimary: boolean;
+  readonly startDate: LocalDate;
+  readonly endDate: LocalDate | null;
+}
+
+/** Half-open cover: the occupancy is in force on the day (start on or before it, end after it or open). */
+const coversDay = (s: OccupancySpan, day: LocalDate): boolean =>
+  s.startDate <= day && (s.endDate === null || day < s.endDate);
+
+/**
+ * BIL-14 / OQ-75 (pure): the pro-rata start of a member, or undefined when it is not pro-rated. A genuine move-in only: no
+ * occupancy of the member (on any flat) covers the period start; the start is the earliest of its occupancies starting inside
+ * the period and not after the run day (a future-dated start is not a move-in yet).
+ */
+export function memberMoveInOf(
+  spans: readonly OccupancySpan[],
+  memberId: string,
+  period: Period,
+  runDay: LocalDate,
+): LocalDate | undefined {
+  const mine = spans.filter((s) => s.memberId === memberId);
+  if (mine.some((s) => coversDay(s, period.start))) return undefined;
+  return earliestStartIn(mine, period, runDay);
+}
+
+/**
+ * BIL-14 / OQ-75 (pure): the pro-rata start of a unit (skip vacant on), or undefined. Pro-rated only when the unit was vacant
+ * at the period start (no primary occupancy covers it) and its primary occupancy starts inside the period, not after the run day.
+ */
+export function unitMoveInOf(
+  spans: readonly OccupancySpan[],
+  unitId: string,
+  period: Period,
+  runDay: LocalDate,
+): LocalDate | undefined {
+  const primary = spans.filter((s) => s.unitId === unitId && s.isPrimary);
+  if (primary.some((s) => coversDay(s, period.start))) return undefined;
+  return earliestStartIn(primary, period, runDay);
+}
+
+function earliestStartIn(spans: readonly OccupancySpan[], period: Period, runDay: LocalDate): LocalDate | undefined {
+  const last = period.end < runDay ? period.end : runDay;
+  let found: LocalDate | undefined;
+  for (const s of spans) {
+    if (s.startDate <= period.start || s.startDate > last) continue;
+    if (found === undefined || s.startDate < found) found = s.startDate;
+  }
+  return found;
+}
