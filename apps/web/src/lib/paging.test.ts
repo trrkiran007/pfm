@@ -43,6 +43,16 @@ describe('m7 pickers read every page instead of stopping at 200 rows', () => {
     expect(result).toEqual({ ok: false, error: envelope });
   });
 
+  it('m-e: a thrown page fetch (no answer) ends the read with the network error, never an unhandled rejection', async () => {
+    let n = 0;
+    const result = await readAllPages(async (cursor) => {
+      n += 1;
+      if (n === 2) throw new TypeError('Failed to fetch');
+      return fakePage(200).fetchPage(cursor);
+    });
+    expect(result).toEqual({ ok: false, error: { error: { code: 'NETWORK' } } });
+  });
+
   it('m7: a cursor that repeats is an error, not an endless or silently short read', async () => {
     const result = await readAllPages(async () => ({
       data: { items: [{ id: 'x' }], pageInfo: { hasNextPage: true, nextCursor: 'same' } },
