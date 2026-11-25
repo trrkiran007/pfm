@@ -28,7 +28,8 @@ let j: Journey;
 
 beforeAll(async () => {
   const ports = await pickPorts();
-  h = await startHarness({ listen: true, port: ports.apiPort, corsOrigins: [ports.webOrigin] });
+  // The web client sends its own version (0.1.0); the minimum is the configured default (env.example: 0.0.0).
+  h = await startHarness({ listen: true, port: ports.apiPort, corsOrigins: [ports.webOrigin], minClientVersion: '0.0.0' });
   seed = await seedDemo({
     services: h.built.services,
     pool: h.built.pool,
@@ -88,9 +89,12 @@ describe('E2E-02 browser staff: Green Meadows monthly run', () => {
       context.waitForEvent('page'),
       page.getByRole('button', { name: j.msg['billing.invoice.pdf'], exact: true }).click(),
     ]);
-    await pdf.waitForLoadState();
-    expect(pdf.url()).toMatch(/^https:\/\/downloads\.invalid\/.*invoices\/[0-9a-f-]{36}\.pdf/);
-    expect(pdf.url()).not.toContain(resident.number);
+    // The signed link the page opened: the browser requested a link under the invoice's UUID key, never its number.
+    const link = /^https:\/\/(downloads|objects)\.invalid\/.*invoices\/[0-9a-f-]{36}\.pdf/;
+    for (let i = 0; i < 60 && !j.signedLinks.some((u) => link.test(u)); i++) await page.waitForTimeout(500);
+    const served = j.signedLinks.filter((u) => link.test(u));
+    expect(served.length, `signed links requested: ${j.signedLinks.join(' ')}`).toBeGreaterThan(0);
+    expect(served[0]).not.toContain(resident.number);
     await pdf.close();
     await page.close();
   }, 300_000);
@@ -102,16 +106,25 @@ describe('E2E-02 browser resident: my invoices and statement', () => {
     const { page } = await j.signIn(j.resident);
     await page.goto(`${j.webOrigin}/app/my-billing/invoices`);
     await j.waitIdle(page);
-    expect(await j.bodyText(page)).toContain(j.inr(resident.totalMinor));
+    const listed = await j.bodyText(page);
+    expect(listed.includes(j.inr(resident.totalMinor)), `amount ${j.inr(resident.totalMinor)} on the list: ${listed}`).toBe(true);
     await page.getByRole('link', { name: j.msg['billing.consumer.view'], exact: true }).first().click();
     await page.waitForURL(new RegExp(`/app/my-billing/invoices/${resident.id}$`));
     await j.waitIdle(page);
-    expect(await j.bodyText(page)).toContain(j.inr(resident.totalMinor));
+    // The invoice loads after the route changes; the amount is the server's total (Money), and it must stay on the screen.
+    await j.waitForText(page, j.inr(resident.totalMinor));
+    // The statement is opened from the dues screen (My dues), which lists the resident's accounts.
+    await page.goto(`${j.webOrigin}/app/my-billing`);
+    await j.waitIdle(page);
     await page.getByRole('link', { name: j.msg['billing.consumer.statementLink'], exact: true }).first().click();
     await page.waitForURL(/\/app\/my-billing\/accounts\/[0-9a-f-]{36}$/);
     await j.waitIdle(page);
-    expect(await j.bodyText(page)).toContain(j.msg['billing.statement.title']);
-    expect(await j.bodyText(page)).toContain(j.msg['billing.statement.entryType.invoice_posted']);
+    // The heading arrives after the account loads; the statement for the default range (this month to today) is shown
+    // when the resident presses Show.
+    await j.waitForText(page, j.msg['billing.consumer.statementTitle']);
+    await page.getByRole('button', { name: j.msg['billing.statement.show'], exact: true }).click();
+    await j.waitForText(page, j.msg['billing.statement.title']);
+    await j.waitForText(page, j.msg['billing.statement.entryType.invoice_posted']);
     await page.close();
   }, 300_000);
 });
@@ -120,13 +133,13 @@ describe('E2E-02 browser accessibility: axe on every billing route', () => {
   for (const width of WIDTHS) {
     it(`E2E-02 browser axe: staff billing routes at ${width.width}x${width.height} have no serious or critical violation`, async () => {
       const { page } = await j.signIn(j.staff);
-      const report = await j.axeRoutes(page, STAFF_BILLING_ROUTES(j), width);
+      const report = await j.axeRoutes(page, await STAFF_BILLING_ROUTES(j), width);
       expect(report.blocking, JSON.stringify(report.blocking, null, 2)).toEqual([]);
     }, 900_000);
 
     it(`E2E-02 browser axe: consumer billing routes at ${width.width}x${width.height} have no serious or critical violation`, async () => {
       const { page } = await j.signIn(j.resident);
-      const report = await j.axeRoutes(page, CONSUMER_BILLING_ROUTES(j), width);
+      const report = await j.axeRoutes(page, await CONSUMER_BILLING_ROUTES(j), width);
       expect(report.blocking, JSON.stringify(report.blocking, null, 2)).toEqual([]);
     }, 900_000);
   }

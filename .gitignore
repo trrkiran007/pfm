@@ -43,3 +43,6 @@ infra/**/secrets/
 
 # BRD PDFs stay local (owner ruling R-T). Does not affect the two PDFs tracked before this rule.
 docs/brd/*.pdf
+
+# E2E-02 browser: the production build folder of apps/web (rebuilt each run; the harness never deletes it)
+.next-e2e/

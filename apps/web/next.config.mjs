@@ -20,6 +20,8 @@ const csp = [
 
 const nextConfig = {
   reactStrictMode: true,
+  // I4 S8d: the browser journey builds into its own folder (PS_WEB_DIST_DIR), never over a developer's .next.
+  distDir: process.env.PS_WEB_DIST_DIR || '.next',
   poweredByHeader: false,
   // API-01: the web app talks to the public API only; no server-side data shortcuts.
   async headers() {
