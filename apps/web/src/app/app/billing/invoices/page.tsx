@@ -51,7 +51,7 @@ function Invoices({ ctx }: { ctx: BillingCtx }) {
     async (cursor?: string) => {
       setBusy(true);
       const { data, error: err } = await api.GET('/api/v1/properties/{propertyId}/invoices', {
-        params: { path: { propertyId }, query: invoiceListQuery(applied, { limit: 50, cursor }) as never },
+        params: { path: { propertyId }, query: invoiceListQuery(applied, { limit: 50, cursor }) },
       });
       setBusy(false);
       if (data) {

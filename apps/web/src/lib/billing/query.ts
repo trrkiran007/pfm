@@ -2,6 +2,12 @@
  * Query-string building for the staff screens. Pure: the typed client turns the object into the query string.
  * Document numbers are query filters only (ADR-0008): the `number` key is the one exact-match search.
  */
+import type { paths } from '@propsquare/contracts/client';
+
+/** The staff invoice list's query, as the generated client types it (no cast at the call site). */
+export type InvoiceListQuery = NonNullable<
+  paths['/api/v1/properties/{propertyId}/invoices']['get']['parameters']['query']
+>;
 
 export interface InvoiceFilterForm {
   number: string;
@@ -41,13 +47,14 @@ function pick<T extends string>(value: string, allowed: readonly T[]): T | undef
 }
 
 /** Staff invoice list filters. Blank or unknown values are left out; the server answers anything it still refuses. */
-export function invoiceListQuery(form: InvoiceFilterForm, page: PageRequest = {}): Record<string, string | number> {
-  const query: Record<string, string | number> = {};
+export function invoiceListQuery(form: InvoiceFilterForm, page: PageRequest = {}): InvoiceListQuery {
+  const query: InvoiceListQuery = {};
   const number = form.number.trim();
   if (number) query.number = number;
   const status = pick(form.status, STATUSES);
   if (status) query.status = status;
-  if (form.isOverdue === 'true' || form.isOverdue === 'false') query.isOverdue = form.isOverdue;
+  if (form.isOverdue === 'true') query.isOverdue = 'true';
+  else if (form.isOverdue === 'false') query.isOverdue = 'false';
   const source = pick(form.source, SOURCES);
   if (source) query.source = source;
   const accountId = form.accountId.trim();
