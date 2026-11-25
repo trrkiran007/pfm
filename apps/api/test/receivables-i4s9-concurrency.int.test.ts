@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startHarness, type Harness } from './support/harness';
+import { startHarness, twentiethOfThisMonth, type Harness } from './support/harness';
 import { makeProperty, newKey, sql, type PropertyFixture } from './support/receivables-s2';
 import { buildWorld, type TenantWorld, type World } from './support/world';
 import { drainRunPosts } from './support/e2e-worker';
@@ -14,6 +14,8 @@ let a: TenantWorld;
 
 beforeAll(async () => {
   h = await startHarness();
+  // Pinned before any token is issued, so move-in days never depend on the real date (CLAUDE.md section 13).
+  h.clock.setAt(twentiethOfThisMonth());
   w = await buildWorld(h);
   a = w.alpha;
 }, 300_000);
@@ -22,10 +24,10 @@ afterAll(async () => {
 });
 
 const periodOf = () => {
-  const now = new Date();
+  const now = h.clock.now();
   const y = now.getUTCFullYear();
   const m = now.getUTCMonth() + 1;
-  const moveDay = Math.min(16, now.getUTCDate());
+  const moveDay = 16;
   return {
     start: `${y}-${String(m).padStart(2, '0')}-01`,
     move: `${y}-${String(m).padStart(2, '0')}-${String(moveDay).padStart(2, '0')}`,

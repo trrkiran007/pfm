@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startHarness, type Harness } from './support/harness';
+import { startHarness, twentiethOfThisMonth, type Harness } from './support/harness';
 import { makeProperty, newKey, sql, type PropertyFixture } from './support/receivables-s2';
 import { buildWorld, type TenantWorld, type World } from './support/world';
 import { drainRunPosts } from './support/e2e-worker';
@@ -17,6 +17,8 @@ let a: TenantWorld;
 
 beforeAll(async () => {
   h = await startHarness();
+  // Pinned before any token is issued, so move-in days never depend on the real date (CLAUDE.md section 13).
+  h.clock.setAt(twentiethOfThisMonth());
   w = await buildWorld(h);
   a = w.alpha;
 }, 300_000);
@@ -25,16 +27,16 @@ afterAll(async () => {
 });
 
 /**
- * The first day of the current period and a move-in on the 16th, or on today when today is earlier in the month (a move-in
- * after the run's day is not one yet, BIL-14). The test needs today on or after the 2nd of the month.
+ * The first day of the current period and a move-in on the 16th. The harness clock reads the 20th (beforeAll), so the
+ * move-in is before the run's day (BIL-14).
  */
 function periodOf(): { start: string; move: string; days: number; occupied: number } {
-  const now = new Date();
+  const now = h.clock.now();
   const y = now.getUTCFullYear();
   const m = now.getUTCMonth() + 1;
   const start = `${y}-${String(m).padStart(2, '0')}-01`;
   const days = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const moveDay = Math.min(16, now.getUTCDate());
+  const moveDay = 16;
   return {
     start,
     move: `${y}-${String(m).padStart(2, '0')}-${String(moveDay).padStart(2, '0')}`,
@@ -129,8 +131,8 @@ const postRun = async (p: string, run: { id: string; version: number }) => {
   expect(posted.status, JSON.stringify(posted.body)).toBe(202);
   await drainRunPosts(h, p);
 };
-const itemOf = async (runId: string, subjectId: string) =>
-  (
+const itemOf = async (runId: string, subjectId: string) => {
+  const row = (
     await sql<{ state: string; code: string | null; total: string; snapshot: { occupancyStart?: string } | null }>(
       h,
       `SELECT state, code, total_minor::text AS total, snapshot FROM receivables.invoice_run_item
@@ -138,6 +140,9 @@ const itemOf = async (runId: string, subjectId: string) =>
       [runId, subjectId],
     )
   )[0];
+  if (row === undefined) throw new Error(`no run item for subject ${subjectId}`);
+  return row;
+};
 const invoicesOf = (runId: string) =>
   sql<{ subject_id: string; total_minor: string; subtotal_minor: string; tax_minor: string }>(
     h,

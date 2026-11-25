@@ -28,6 +28,16 @@ export class OffsetClock implements Clock {
   reset(): void {
     this.offsetMs = 0;
   }
+  /** Moves the clock so that it reads `at` now (test setup; time keeps running from there). */
+  setAt(at: Date): void {
+    this.offsetMs = at.getTime() - Date.now();
+  }
+}
+
+/** 06:00 UTC on the 20th of the current real month: a fixed day late in a month, whatever the real date (BIL-14 tests). */
+export function twentiethOfThisMonth(): Date {
+  const real = new Date();
+  return new Date(Date.UTC(real.getUTCFullYear(), real.getUTCMonth(), 20, 6, 0, 0));
 }
 
 export interface Harness {

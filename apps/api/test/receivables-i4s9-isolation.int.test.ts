@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startHarness, type Harness } from './support/harness';
+import { startHarness, twentiethOfThisMonth, type Harness } from './support/harness';
 import { todayIst } from './support/receivables-invariants';
 import { makeProperty, newKey, sql } from './support/receivables-s2';
 import { buildWorld, type TenantWorld, type World } from './support/world';
@@ -16,6 +16,8 @@ let b: TenantWorld;
 
 beforeAll(async () => {
   h = await startHarness();
+  // Pinned before any token is issued, so move-in days never depend on the real date (CLAUDE.md section 13).
+  h.clock.setAt(twentiethOfThisMonth());
   w = await buildWorld(h);
   a = w.alpha;
   b = w.beta;
@@ -94,7 +96,7 @@ describe("R4 @isolation the parking terms are the tenant's and the property's, n
     await setFlag('bil.pro_rata', true);
     const period = todayIst(h).slice(0, 8) + '01';
     // A move-in on the 16th, or on today when today is earlier in the month (a move-in after the run's day is not one yet).
-    const moveDay = Math.min(16, Number(todayIst(h).slice(8, 10)));
+    const moveDay = 16;
     const move = todayIst(h).slice(0, 8) + String(moveDay).padStart(2, '0');
     const mover = await makeProperty(h, a.admin.accessToken, `S9 mover ${h.ids.next().slice(-6)}`, {
       unitCodes: ['M-001'],
