@@ -100,6 +100,14 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Unit detail lists its recent invoices through a published receivables query, bounded and degrading safely (PRP-07).
 - Migrations 0036 to 0043 (receivables).
 
+### Added (I4 slice 9: P1 behind flags)
+- Pro-rata of move-ins in recurring runs behind `bil.pro_rata` and the property setting (default off): only a subject with no occupancy covering the period start is pro-rated, for its occupied days (BIL-14, OQ-75, OQ-96, BR-MNY-02, BR-BIL-01).
+- Parking billed separately behind `prk.billing`: one line per allotted space at the property's parking charge head and rate, set through `/properties/{propertyId}/parking-billing`; a flat is never billed without its parking line, and the run shows `PARKING_FLAG_OFF` or `PARKING_NOT_CONFIGURED` instead (PRK-09, OQ-76, OQ-81). Migration 0044 (receivables).
+- With both flags off or both settings at their defaults, runs produce exactly what they did before.
+
+### Fixed (I4 slice 9)
+- Billing and booking screens show an error, instead of hanging or failing silently, when a request gets no answer (run discard, run and export polls, pickers, assignments, parking terms); booking cancel and blackout keys follow the edited payload, one per booking; billing keys are tied to their path; ad-hoc charge heads are read in one query (BIL-05, BIL-08, BIL-13, BKG-05, AMN-03).
+
 ### Added (I4 slice 8: web, seed, E2E-02)
 - Staff billing screens under `/app/billing`: setup (entities, series, settings), charge heads, fee plans and assignments, invoice runs (preview, exceptions, post, progress, resume, discard), invoices (list with number search, detail, ad-hoc, bulk, cancel, PDF), opening balances, accounts and statements (RWA-01, ADM-04, BIL-01 to 13, API-04, API-07, ADR-0008).
 - Consumer billing screens under `/app/my-billing`: dues, invoices, invoice PDF and statement with export (BR-ACC-02, OQ-78, OQ-94, BIL-07, BIL-13).
