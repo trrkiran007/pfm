@@ -740,8 +740,11 @@ async function readFacts(
 /** The subjects a plan reads: the units and members, and for each unit its occupant and parking spaces (A6), read before the transaction. */
 interface PlanFacts {
   readonly flags: RunFlags;
-  /** BIL-14: the occupancies that start in a window around the run's day (read before the transaction). */
-  readonly moveIns: readonly MoveInFact[];
+  /**
+   * BIL-14: the occupancies overlapping a window around the run's day, read before the transaction; null until a plan
+   * shows that both the flag and the property's pro-rata setting are on (NFR-02: no extra read otherwise).
+   */
+  readonly moveIns: readonly MoveInFact[] | null;
   /** BIL-14 / OQ-75: the local day of the run (a move-in starting after it is not one yet). */
   readonly today: LocalDate;
   readonly units: readonly UnitRef[];
@@ -756,6 +759,30 @@ interface PlanFacts {
 
 export class InvoiceRunService {
   constructor(private readonly d: ReceivablesDeps) {}
+
+  /**
+   * BIL-14 / NFR-02: plans once without move-ins; only when the flag and the property's stored pro-rata setting are both on
+   * does it read the occupancies overlapping a window of a year either side of the run's day (which holds any period of
+   * up to 12 months) and plan again with them. A run with pro-rata off keeps its four batched published reads.
+   */
+  private async planned(
+    tenantId: string,
+    propertyId: string,
+    input: RunPreviewInput,
+    day: LocalDate | null,
+    facts: PlanFacts,
+  ): Promise<Planning> {
+    const first = await this.planning(tenantId, propertyId, input, day, facts);
+    if (facts.moveIns !== null || input.kind !== 'recurring' || day === null) return first;
+    if (!facts.flags.proRata || !first.settings.proRataEnabled) return first;
+    const moveIns = await this.d.parties.occupanciesOverlapping(
+      tenantId,
+      propertyId,
+      addDays(day, -366),
+      addDays(day, 366),
+    );
+    return this.planning(tenantId, propertyId, input, day, { ...facts, moveIns });
+  }
 
   /** Plans one moment: the published facts are read before the transaction; the rules and the hash are pure. */
   private async planning(
@@ -776,7 +803,7 @@ export class InvoiceRunService {
         labelOf: facts.labelOf,
         spaceLabelOf: facts.spaceLabelOf,
         flags: facts.flags,
-        ...movesOf(facts, read.period, facts.today),
+        ...movesOf({ ...facts, moveIns: facts.moveIns ?? [] }, read.period, facts.today),
       };
       // OQ-88: the occupants of the units this run bills, judged on billable content (no prior invoice), so the decision
       // is the same at the preview and at the post and is the one the hash covers.
@@ -825,11 +852,8 @@ export class InvoiceRunService {
     ({ readonly ok: true } & PlanFacts) | { readonly ok: false; readonly kind: 'unit' | 'member'; readonly id: string }
   > {
     const flags = await this.runFlags(tenantId);
-    // BIL-14: the occupancies overlapping a window of a year either side of the run's day, which holds any period (<= 12 months).
-    const moveIns =
-      input.kind === 'recurring' && day !== null && flags.proRata
-        ? await this.d.parties.occupanciesOverlapping(tenantId, propertyId, addDays(day, -366), addDays(day, 366))
-        : [];
+    // BIL-14: the move-ins are read later, by `planned`, only when the stored settings turn pro-rata on.
+    const moveIns = null;
     if (input.kind === 'recurring') {
       // R2 (OQ-64): a recurring run bills the units and the billable members (members of the property, never archived).
       const units = await this.d.parties.allUnits(tenantId, propertyId);
@@ -936,7 +960,7 @@ export class InvoiceRunService {
         { tenantId, propertyId, entityType: facts.kind, entityId: facts.id },
         meta,
       );
-    const plan = await this.planning(tenantId, propertyId, input, day, facts);
+    const plan = await this.planned(tenantId, propertyId, input, day, facts);
     // BR-MNY-01 (C4): a run whose total would pass 2^53-1 paise is refused before anything is stored.
     const previewTotal = plan.items.reduce((sum, i) => sum + (i.state === 'ready' ? i.totalMinor : zero), zero);
     if (previewTotal > MAX_MONEY_PAISE)
@@ -1190,7 +1214,7 @@ export class InvoiceRunService {
           { tenantId, propertyId, entityType: facts.kind, entityId: facts.id },
           meta,
         );
-      const again = await this.planning(tenantId, propertyId, input, current.periodStart, facts);
+      const again = await this.planned(tenantId, propertyId, input, current.periodStart, facts);
       if (again.hash !== current.snapshotHash)
         return err(
           appError(AppErrorCodes.PREVIEW_STALE, 'The run was previewed on other inputs; preview it again (OQ-66)'),
