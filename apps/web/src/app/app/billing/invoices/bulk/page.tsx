@@ -85,11 +85,13 @@ function BulkInvoices({ ctx }: { ctx: BillingCtx }) {
     const built = buildBulkAdHocBody(kind, picked, lines);
     if (!built.ok) return setFormError(t(built.messageKey));
     setBusy(true);
-    const sent = await keyed(attempt, (key) =>
-      api.POST('/api/v1/properties/{propertyId}/invoice-runs', {
-        params: { path: { propertyId }, header: { 'idempotency-key': key } },
-        body: built.body,
-      }),
+    const sent = await keyed(
+      attempt,
+      (key) =>
+        api.POST('/api/v1/properties/{propertyId}/invoice-runs', {
+          params: { path: { propertyId }, header: { 'idempotency-key': key } },
+          body: built.body,
+        }),
       built.body,
     );
     setBusy(false);

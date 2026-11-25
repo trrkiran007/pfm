@@ -106,7 +106,10 @@ describe('m6 ad-hoc invoice line names a charge head; the server takes the tax r
   it('m6: a client tax rate or HSN on a charge head line is refused (the server owns the tax rule)', () => {
     const withRate = validateCreateInvoice(body({ lines: [{ chargeHeadId: HEAD, amountMinor: 5, taxRateBp: 1800 }] }));
     expect(withRate.ok).toBe(false);
-    if (!withRate.ok) expect((withRate.error.details ?? []).map((d) => (d as { field?: string }).field)).toEqual(['lines[0].taxRateBp']);
+    if (!withRate.ok)
+      expect((withRate.error.details ?? []).map((d) => (d as { field?: string }).field)).toEqual([
+        'lines[0].taxRateBp',
+      ]);
     const withHsn = validateCreateInvoice(body({ lines: [{ chargeHeadId: HEAD, amountMinor: 5, hsnSac: '998713' }] }));
     expect(withHsn.ok).toBe(false);
   });

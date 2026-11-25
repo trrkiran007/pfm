@@ -98,7 +98,9 @@ function Assignments({ ctx }: { ctx: BillingCtx }) {
         params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
       }),
     ).then((r) =>
-      r.ok ? setOptions((o) => ({ ...o, member: r.items.map((m) => ({ id: m.id, label: m.name })) })) : setError(r.error),
+      r.ok
+        ? setOptions((o) => ({ ...o, member: r.items.map((m) => ({ id: m.id, label: m.name })) }))
+        : setError(r.error),
     );
   }, [propertyId]);
 

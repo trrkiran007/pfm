@@ -44,11 +44,13 @@ function Runs({ ctx }: { ctx: BillingCtx }) {
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const sent = await keyed(attempt, (key) =>
-      api.POST('/api/v1/properties/{propertyId}/invoice-runs', {
-        params: { path: { propertyId }, header: { 'idempotency-key': key } },
-        body: period ? { kind: 'recurring', period } : { kind: 'recurring' },
-      }),
+    const sent = await keyed(
+      attempt,
+      (key) =>
+        api.POST('/api/v1/properties/{propertyId}/invoice-runs', {
+          params: { path: { propertyId }, header: { 'idempotency-key': key } },
+          body: period ? { kind: 'recurring', period } : { kind: 'recurring' },
+        }),
       period ? { kind: 'recurring', period } : { kind: 'recurring' },
     );
     setBusy(false);

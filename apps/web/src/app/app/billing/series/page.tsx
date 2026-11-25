@@ -84,15 +84,17 @@ function SeriesScreen({ ctx }: { ctx: BillingCtx }) {
     setBusy(true);
     setError(null);
     setNotice(null);
-    const sent = await keyed(attempt, (key) =>
-      api.POST('/api/v1/properties/{propertyId}/number-series', {
-        params: { path: { propertyId }, header: { 'idempotency-key': key } },
-        body: {
-          collectingEntityId: open.collectingEntityId,
-          series: open.series,
-          financialYear: Number(open.financialYear),
-        },
-      }),
+    const sent = await keyed(
+      attempt,
+      (key) =>
+        api.POST('/api/v1/properties/{propertyId}/number-series', {
+          params: { path: { propertyId }, header: { 'idempotency-key': key } },
+          body: {
+            collectingEntityId: open.collectingEntityId,
+            series: open.series,
+            financialYear: Number(open.financialYear),
+          },
+        }),
       { collectingEntityId: open.collectingEntityId, series: open.series, financialYear: Number(open.financialYear) },
     );
     setBusy(false);

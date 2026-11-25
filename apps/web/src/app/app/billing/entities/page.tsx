@@ -113,11 +113,13 @@ function Entities({ ctx }: { ctx: BillingCtx }) {
       },
       ...(mode.kind === 'replace' ? { replacesEntityId: mode.entity.id, replacesVersion: mode.entity.version } : {}),
     };
-    const sent = await keyed(attempt, (key) =>
-      api.POST('/api/v1/properties/{propertyId}/collecting-entities', {
-        params: { path: { propertyId }, header: { 'idempotency-key': key } },
-        body,
-      }),
+    const sent = await keyed(
+      attempt,
+      (key) =>
+        api.POST('/api/v1/properties/{propertyId}/collecting-entities', {
+          params: { path: { propertyId }, header: { 'idempotency-key': key } },
+          body,
+        }),
       body,
     );
     setBusy(false);
