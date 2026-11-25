@@ -5,7 +5,7 @@ import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder, StatusBadge } from '../../../components/booking-ui';
 import { Button, Card, Notice } from '../../../components/ui';
 import { api } from '../../../lib/api';
-import { createAttempt } from '../../../lib/idempotency';
+import { createAttempt, settleAnswer } from '../../../lib/idempotency';
 import { formatInstant } from '../../../lib/format';
 import { t } from '../../../lib/i18n';
 import { apiMessage } from '../../../lib/messages';
@@ -53,7 +53,7 @@ export default function MyBookingsPage() {
         params: { path: { propertyId: b.propertyId, bookingId: b.id }, header: { 'idempotency-key': attempt.key() } },
         body: { version: b.version },
       });
-      attempt.settle(res.response.status < 500 ? 'final' : 'retryable');
+      settleAnswer(attempt, res);
       if (res.data) {
         setRefunds({ ...refunds, [b.id]: { refund: res.data.refund, currency: res.data.currency } });
         setConfirming(null);

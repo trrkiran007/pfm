@@ -7,7 +7,7 @@ import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder, StatusBadge } from '../../../../components/booking-ui';
 import { Button, Card, Field, Notice } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
-import { createAttempt } from '../../../../lib/idempotency';
+import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
 import { formatInstant, timeOfDay } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
@@ -119,7 +119,7 @@ export default function BookingDetailPage() {
     setNotice(null);
     try {
       const res = await call(action, booking.version, reason);
-      if (action === 'cancel') cancelAttempt.settle(res.response.status < 500 ? 'final' : 'retryable');
+      if (action === 'cancel') settleAnswer(cancelAttempt, res);
       if (res.data) {
         setBooking(res.data);
         setNotice(t('bookings.actionDone', { action: t(`bookings.action.${action}`) }));

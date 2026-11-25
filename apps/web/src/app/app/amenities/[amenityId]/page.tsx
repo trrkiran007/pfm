@@ -14,7 +14,7 @@ import {
   type OccupancyType,
   type RulesForm,
 } from '../../../../lib/amenity-rules';
-import { createAttempt } from '../../../../lib/idempotency';
+import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
 import { formatDay, formatRange } from '../../../../lib/format';
 import { affectedBookingRow, mergeAffectedPages, type AffectedBooking } from '../../../../lib/affected-bookings';
 import { t } from '../../../../lib/i18n';
@@ -762,7 +762,7 @@ function ClosureForm({
           reason: form.reason,
         },
       });
-      attempt.settle(res.response.status < 500 ? 'final' : 'retryable');
+      settleAnswer(attempt, res);
       if (res.data) {
         setMessage(t('amenities.closureDone', { count: res.data.cancelledBookingIds.length }));
         setForm({ startsAt: '', endsAt: '', reason: '' });

@@ -61,6 +61,11 @@ export function outcomeOfAnswer(status: number, code: string | undefined): 'fina
   return 'final';
 }
 
+/** Settles an attempt by the answer it got (BIL-08, BKG-01): see `outcomeOfAnswer`. */
+export function settleAnswer(attempt: Attempt, res: { response: Response; error?: unknown }): void {
+  attempt.settle(outcomeOfAnswer(res.response.status, errorCodeOf(res.error)));
+}
+
 /**
  * Sends one keyed write (BIL-08). `payload` is what the form submits: a changed payload gets a new key. No answer
  * (network failure) returns null and keeps the key; an answer settles the attempt by `outcomeOfAnswer`.
@@ -73,7 +78,7 @@ export async function sendKeyed<T extends { response: Response; error?: unknown 
   const fingerprint = payload === undefined ? undefined : JSON.stringify(payload);
   try {
     const res = await send(attempt.key(fingerprint));
-    attempt.settle(outcomeOfAnswer(res.response.status, errorCodeOf(res.error)));
+    settleAnswer(attempt, res);
     return res;
   } catch {
     attempt.settle('retryable');
