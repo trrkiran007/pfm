@@ -3,17 +3,28 @@ import type { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receiva
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { posterOf, uowOf } from './support/e2e-worker';
 import { startHarness, type Harness } from './support/harness';
+import { csvPost } from './support/registry';
 import { expectLedgerAndNumbering, makeProperty, newKey, sql, type PropertyFixture } from './support/receivables-s2';
 import { buildWorld, type TenantWorld, type World } from './support/world';
 
 /**
  * NFR-02 (BRD section 9, I4.md Performance and journey): a batch invoice run for 5,000 units completes in under 10 minutes
  * locally and resumes after a failure without duplicates. Run by `pnpm test:perf`, never by the gates. Timing covers the
- * post request and the worker's run to completion; the unit import and the preview are set-up and are not timed.
+ * post request and the worker's run to completion; the unit import, the residents, the plan and the preview are set-up and
+ * are not timed.
+ *
+ * m1 scope of the harness: 5,000 flats (1,050 sq ft each, unit type Flat), each with a primary occupant (a resident
+ * imported with its unit as a primary owner occupancy), and one plan on the flat type with a fixed line and a per-area line
+ * (the per-area line prices each flat's area). Still excluded from the timing and from the assertions: the invoice notices
+ * (the worker's notifier step is not driven here), PDF rendering, parking, bookings, and the network (the API and the
+ * worker run in-process on localhost, so real latency is not measured).
  */
 
 const UNITS = 5000;
 const LIMIT_MS = 10 * 60 * 1000;
+const AREA_SQFT = 1050;
+const FIXED_PAISE = 100000;
+const PER_SQFT_PAISE = 300;
 
 let h: Harness;
 let w: World;
@@ -40,21 +51,44 @@ afterAll(async () => {
   await h?.close();
 });
 
-/** A property of 5,000 vacant flats, one fixed 1,000.00 plan on the flat type, and the billing set up by makeProperty. */
-async function fiveThousand(name: string): Promise<PropertyFixture> {
-  const fx = await makeProperty(h, a.admin.accessToken, name, { unitCodes: codes });
-  const head = await h.post(`${runsPath(fx.id)}/charge-heads`, a.admin.accessToken, {
-    name: 'Perf maintenance',
+const pad6 = (i: number) => String(i).padStart(6, '0');
+
+/** A charge head of the property (18 per cent, the demo HSN code). */
+async function chargeHead(p: string, name: string, priority: number) {
+  const head = await h.post(`${runsPath(p)}/charge-heads`, a.admin.accessToken, {
+    name,
     taxRateBp: 1800,
     hsnSac: '998713',
     ledgerCode: 'GL-4100',
-    allocationPriority: 100,
+    allocationPriority: priority,
   });
   expect(head.status, JSON.stringify(head.body)).toBe(201);
+  return head.body as { id: string };
+}
+
+/** One resident per flat, imported with the flat as a primary owner occupancy (synthetic names and numbers). */
+async function residents(p: string, token: string): Promise<void> {
+  const rows = ['name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary'];
+  codes.forEach((code, i) =>
+    rows.push(`Perf Resident ${i + 1},+919800${pad6(i + 1)},,en,,${code},owner,2026-01-01,,yes`),
+  );
+  const res = await csvPost(h, `${runsPath(p)}/members/import`, token, rows.join('\r\n') + '\r\n');
+  expect(res.status, JSON.stringify(res.body).slice(0, 500)).toBe(200);
+  expect(res.body.created, JSON.stringify(res.body.errors ?? []).slice(0, 500)).toBe(UNITS);
+}
+
+/** 5,000 flats of 1,050 sq ft, each with a primary occupant; one plan on the flat type: fixed plus per-area lines. */
+async function fiveThousand(name: string): Promise<PropertyFixture> {
+  const fx = await makeProperty(h, a.admin.accessToken, name, { unitCodes: codes, unitArea: AREA_SQFT });
+  const fixed = await chargeHead(fx.id, 'Perf fixed', 100);
+  const area = await chargeHead(fx.id, 'Perf per area', 101);
   const plan = await h.post(`${runsPath(fx.id)}/fee-plans`, a.admin.accessToken, {
     name: 'Perf plan',
     cycle: 'monthly',
-    lines: [{ kind: 'fixed', chargeHeadId: head.body.id, amountMinor: 100000 }],
+    lines: [
+      { kind: 'fixed', chargeHeadId: fixed.id, amountMinor: FIXED_PAISE },
+      { kind: 'per_area', chargeHeadId: area.id, ratePerUnitMinor: PER_SQFT_PAISE, rateUom: 'sqft' },
+    ],
   });
   expect(plan.status, JSON.stringify(plan.body)).toBe(201);
   const types = await h.get(`${runsPath(fx.id)}/unit-types`, a.admin.accessToken);
@@ -66,6 +100,7 @@ async function fiveThousand(name: string): Promise<PropertyFixture> {
     targetId: flat!.id,
   });
   expect(asg.status, JSON.stringify(asg.body)).toBe(201);
+  await residents(fx.id, a.admin.accessToken);
   return fx;
 }
 

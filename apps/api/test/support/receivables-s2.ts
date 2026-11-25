@@ -48,6 +48,8 @@ export interface FixtureOptions {
   readonly taxRegistration?: string | null;
   readonly invoicePrefix?: string;
   readonly noEntity?: boolean;
+  /** NFR-02 harness: every unit gets this area in square feet (a per-area line needs it). Undefined leaves the area blank. */
+  readonly unitArea?: number;
 }
 
 /** A property with a structure, vacant units and one collecting entity in force from the property's today. */
@@ -72,7 +74,10 @@ export async function makeProperty(
   const csv =
     [
       'code,unitType,structurePath,area,areaUom,bedrooms,status',
-      ...codes.map((c) => `${c.replace('!', '')},Flat,Tower Q,,,,${c.endsWith('!') ? 'occupied' : 'vacant'}`),
+      ...codes.map(
+        (c) =>
+          `${c.replace('!', '')},Flat,Tower Q,${o.unitArea ?? ''},${o.unitArea === undefined ? '' : 'sqft'},,${c.endsWith('!') ? 'occupied' : 'vacant'}`,
+      ),
     ].join('\r\n') + '\r\n';
   expect((await csvPost(h, `/properties/${id}/units/import`, token, csv)).status).toBe(200);
   const units: Record<string, string> = {};
