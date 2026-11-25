@@ -1,8 +1,8 @@
 // The BullMQ processor of the domain-events queue (ADR-0006, BR-COM-04): one queue attempt of an event, delivered to every
 // consumer under its own retry budget (slice 7 prep). A consumer whose budget runs out is dead-lettered on its own, keyed by
 // the event id and the consumer, so one exhausted consumer never dead-letters or blocks another.
-import { EventEnvelopeSchema, type EventEnvelope } from '@propsquare/contracts';
-import { recordDeadLetter, type AlertSink, type Pool } from '@propsquare/platform';
+import { DOMAIN_EVENTS_QUEUE, EventEnvelopeSchema, type EventEnvelope } from '@propsquare/contracts';
+import { hasEndedFailed, recordDeadLetter, type AlertSink, type Pool } from '@propsquare/platform';
 import type { IdGenerator } from '@propsquare/shared-kernel';
 import type { EventDispatcher, ExhaustedDelivery } from './dispatcher';
 
@@ -50,4 +50,72 @@ export function deadLetterOnExhausted(deps: {
       },
       { ids: deps.ids, alerts: deps.alerts },
     );
+}
+
+/** The job fields the domain-events dead-letter hook reads (a BullMQ Job satisfies it). */
+export interface DomainEventFailedJob {
+  readonly id?: string;
+  readonly name: string;
+  readonly data: unknown;
+  readonly attemptsMade: number;
+  getState(): Promise<string>;
+}
+
+/**
+ * I5 slice 1 carry-over A1 (BR-COM-04, CLAUDE.md sections 10 and 1.14): the 'failed' hook of the domain-events queue. Only a job
+ * in the failed set is dead-lettered (the job's own state decides, as for the render queue). The dead letter keeps the envelope's
+ * id fields only (event id, type, tenant, property and aggregate); a job whose data does not parse keeps a fixed marker and its
+ * byte length. No payload content reaches the dead letter, the log or the alert.
+ */
+export function domainEventDeadLetterOnFailed(deps: {
+  readonly systemPool: Pool;
+  readonly ids: IdGenerator;
+  readonly alerts: AlertSink;
+}): (job: DomainEventFailedJob | undefined, error: Error) => void {
+  return (job, error) => {
+    if (!job) return;
+    void (async () => {
+      if (!(await hasEndedFailed(job))) return;
+      const letter = domainEventDeadLetterOf(job.data);
+      await recordDeadLetter(
+        deps.systemPool,
+        {
+          queue: DOMAIN_EVENTS_QUEUE,
+          jobId: String(job.id),
+          jobName: job.name,
+          tenantId: letter.tenantId,
+          payload: letter.payload,
+          error: error.message,
+          attempts: job.attemptsMade,
+        },
+        { ids: deps.ids, alerts: deps.alerts },
+      );
+    })().catch((e: unknown) =>
+      deps.alerts.alert('dead_letter_state_unknown', {
+        queue: DOMAIN_EVENTS_QUEUE,
+        jobId: String(job.id),
+        error: e instanceof Error ? e.message : String(e),
+      }),
+    );
+  };
+}
+
+function domainEventDeadLetterOf(data: unknown): { tenantId: string | null; payload: unknown } {
+  const parsed = EventEnvelopeSchema.safeParse(data);
+  if (parsed.success) {
+    const e = parsed.data;
+    return {
+      tenantId: e.tenantId,
+      payload: { id: e.id, type: e.type, tenantId: e.tenantId, propertyId: e.propertyId, aggregateId: e.aggregateId },
+    };
+  }
+  return { tenantId: null, payload: { malformed: true, bytes: payloadBytes(data) } };
+}
+
+function payloadBytes(data: unknown): number {
+  try {
+    return Buffer.byteLength(JSON.stringify(data) ?? 'null', 'utf8');
+  } catch {
+    return 0;
+  }
 }
