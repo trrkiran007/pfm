@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { seedDemo, type DemoSeed } from '../scripts/seed-core';
+import { DEMO_BANK, seedDemo, type DemoSeed } from '../scripts/seed-core';
 import { startHarness, type Harness } from './support/harness';
 import { sql } from './support/receivables-s2';
 
@@ -64,7 +64,12 @@ const one = async (text: string, params: unknown[] = []) => (await sql<{ n: stri
 
 describe('E2E-02 seed contract: counts', () => {
   it('E2E-02 seed: Green Meadows has exactly 200 live flats, 100 in each of two towers, all with a positive area, in 2 unit types', async () => {
-    expect(await one(`SELECT count(*)::text AS n FROM property_registry.unit WHERE property_id = $1 AND deleted_at IS NULL`, [seed.greenId])).toBe('200');
+    expect(
+      await one(
+        `SELECT count(*)::text AS n FROM property_registry.unit WHERE property_id = $1 AND deleted_at IS NULL`,
+        [seed.greenId],
+      ),
+    ).toBe('200');
     const perTower = await sql<{ name: string; n: string }>(
       h,
       `SELECT t.name, count(u.id)::text AS n
@@ -96,13 +101,39 @@ describe('E2E-02 seed contract: counts', () => {
   });
 
   it('E2E-02 seed: Meadows Club has 150 members, each with a member number, and no units; two collecting entities; two fee plans; no invoice or run', async () => {
-    expect(await one(`SELECT count(*)::text AS n FROM residency.member WHERE property_id = $1`, [seed.clubId])).toBe('150');
-    expect(await one(`SELECT count(*)::text AS n FROM residency.member WHERE property_id = $1 AND member_no IS NOT NULL`, [seed.clubId])).toBe('150');
-    expect(await one(`SELECT count(*)::text AS n FROM property_registry.unit WHERE property_id = $1 AND deleted_at IS NULL`, [seed.clubId])).toBe('0');
+    expect(await one(`SELECT count(*)::text AS n FROM residency.member WHERE property_id = $1`, [seed.clubId])).toBe(
+      '150',
+    );
+    expect(
+      await one(`SELECT count(*)::text AS n FROM residency.member WHERE property_id = $1 AND member_no IS NOT NULL`, [
+        seed.clubId,
+      ]),
+    ).toBe('150');
+    expect(
+      await one(
+        `SELECT count(*)::text AS n FROM property_registry.unit WHERE property_id = $1 AND deleted_at IS NULL`,
+        [seed.clubId],
+      ),
+    ).toBe('0');
     const both = [seed.greenId, seed.clubId];
-    expect(await one(`SELECT count(*)::text AS n FROM receivables.collecting_entity WHERE property_id = ANY($1) AND deleted_at IS NULL`, [both])).toBe('2');
-    expect(await one(`SELECT count(DISTINCT property_id)::text AS n FROM receivables.collecting_entity WHERE property_id = ANY($1)`, [both])).toBe('2');
-    expect(await one(`SELECT count(*)::text AS n FROM receivables.fee_plan WHERE property_id = ANY($1) AND deleted_at IS NULL`, [both])).toBe('2');
+    expect(
+      await one(
+        `SELECT count(*)::text AS n FROM receivables.collecting_entity WHERE property_id = ANY($1) AND deleted_at IS NULL`,
+        [both],
+      ),
+    ).toBe('2');
+    expect(
+      await one(
+        `SELECT count(DISTINCT property_id)::text AS n FROM receivables.collecting_entity WHERE property_id = ANY($1)`,
+        [both],
+      ),
+    ).toBe('2');
+    expect(
+      await one(
+        `SELECT count(*)::text AS n FROM receivables.fee_plan WHERE property_id = ANY($1) AND deleted_at IS NULL`,
+        [both],
+      ),
+    ).toBe('2');
     expect(await one(`SELECT count(*)::text AS n FROM receivables.invoice`)).toBe('0');
     expect(await one(`SELECT count(*)::text AS n FROM receivables.invoice_run`)).toBe('0');
   });
@@ -149,9 +180,11 @@ describe('E2E-02 seed contract: identifiers are visibly fake', () => {
   };
 
   it('E2E-02 seed: the stored GSTINs have the GSTIN shape and a WRONG check character (never a valid registration)', async () => {
-    const rows = await sql<{ t: string }>(h, `SELECT tax_registration AS t FROM receivables.collecting_entity WHERE property_id = ANY($1)`, [
-      [seed.greenId, seed.clubId],
-    ]);
+    const rows = await sql<{ t: string }>(
+      h,
+      `SELECT tax_registration AS t FROM receivables.collecting_entity WHERE property_id = ANY($1)`,
+      [[seed.greenId, seed.clubId]],
+    );
     expect(rows).toHaveLength(2);
     for (const { t } of rows) {
       expect(t).toMatch(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/);
@@ -160,19 +193,22 @@ describe('E2E-02 seed contract: identifiers are visibly fake', () => {
   });
 
   it('E2E-02 seed: the stored bank account is visibly fake (000... account ending 2333) and the bank code of the seed constants is the TEST code', async () => {
-    const rows = await sql<{ last4: string }>(h, `SELECT account_last4 AS last4 FROM receivables.collecting_entity WHERE property_id = ANY($1)`, [
-      [seed.greenId, seed.clubId],
-    ]);
+    const rows = await sql<{ last4: string }>(
+      h,
+      `SELECT account_last4 AS last4 FROM receivables.collecting_entity WHERE property_id = ANY($1)`,
+      [[seed.greenId, seed.clubId]],
+    );
     expect(rows.map((r) => r.last4)).toEqual(['2333', '2333']);
-    const { DEMO_BANK } = await import('../scripts/seed-core');
     expect(DEMO_BANK.ifsc.slice(0, 4)).toBe('TEST');
     expect(DEMO_BANK.accountNumber).toMatch(/^0{3,}/);
   });
 
   it('E2E-02 seed: every stored member email is on example.test (the demo resident aside, on propsquare.test) and no mobile is an Indian mobile number', async () => {
-    const members = await sql<{ email: string | null; mobile: string | null }>(h, `SELECT email, mobile FROM residency.member WHERE property_id = ANY($1)`, [
-      [seed.greenId, seed.clubId],
-    ]);
+    const members = await sql<{ email: string | null; mobile: string | null }>(
+      h,
+      `SELECT email, mobile FROM residency.member WHERE property_id = ANY($1)`,
+      [[seed.greenId, seed.clubId]],
+    );
     expect(members).toHaveLength(200 + 150);
     for (const m of members) {
       if (m.email !== null) expect(m.email, m.email).toMatch(/@(example|propsquare)\.test$/);
@@ -209,7 +245,13 @@ describe('E2E-02 seed contract: the existing demo identities are kept', () => {
   });
 
   it('E2E-02 seed: the resident of A-101 is Ravi Resident, linked to the user, the only primary billing contact of A-101 (so the flats still have exactly one primary each)', async () => {
-    const rows = await sql<{ name: string; email: string; user_id: string | null; is_primary: boolean; end_date: string | null }>(
+    const rows = await sql<{
+      name: string;
+      email: string;
+      user_id: string | null;
+      is_primary: boolean;
+      end_date: string | null;
+    }>(
       h,
       `SELECT m.name, m.email, m.user_id::text, o.is_primary, o.end_date::text
          FROM residency.occupancy o JOIN residency.member m ON m.id = o.member_id
@@ -218,7 +260,12 @@ describe('E2E-02 seed contract: the existing demo identities are kept', () => {
       [seed.greenId],
     );
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ name: 'Ravi Resident', email: 'resident@propsquare.test', is_primary: true, end_date: null });
+    expect(rows[0]).toMatchObject({
+      name: 'Ravi Resident',
+      email: 'resident@propsquare.test',
+      is_primary: true,
+      end_date: null,
+    });
     expect(rows[0]!.user_id).not.toBeNull();
     expect(
       await one(
@@ -229,10 +276,16 @@ describe('E2E-02 seed contract: the existing demo identities are kept', () => {
   });
 
   it('E2E-02 seed: the six amenities (five at Green Meadows, one at Meadows Club) and one tenant "Demo Estates" with the two properties', async () => {
-    expect(await one(`SELECT count(*)::text AS n FROM bookings.amenity WHERE tenant_id = $1 AND deleted_at IS NULL`, [seed.tenantId])).toBe('6');
+    expect(
+      await one(`SELECT count(*)::text AS n FROM bookings.amenity WHERE tenant_id = $1 AND deleted_at IS NULL`, [
+        seed.tenantId,
+      ]),
+    ).toBe('6');
     const t = await sql<{ legal_name: string }>(h, `SELECT legal_name FROM tenancy.tenant`);
     expect(t.map((x) => x.legal_name)).toEqual(['Demo Estates']);
-    const p = await sql<{ name: string }>(h, `SELECT name FROM tenancy.property WHERE tenant_id = $1 ORDER BY name`, [seed.tenantId]);
+    const p = await sql<{ name: string }>(h, `SELECT name FROM tenancy.property WHERE tenant_id = $1 ORDER BY name`, [
+      seed.tenantId,
+    ]);
     expect(p.map((x) => x.name)).toEqual(['Green Meadows', 'Meadows Club']);
   });
 });
