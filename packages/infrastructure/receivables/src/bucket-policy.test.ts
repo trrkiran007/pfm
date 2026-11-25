@@ -59,11 +59,16 @@ describe('BIL-07 receivables bucket policy (intended production document, review
 
   it('BIL-07 / API-07: TLS only (aws:SecureTransport must be true for every request)', () => {
     const tls = policy().Statement.find(
-      (st) => st.Effect === 'Deny' && isWildcardPrincipal(st.Principal) && st.Condition?.Bool?.['aws:SecureTransport'] === 'false',
+      (st) =>
+        st.Effect === 'Deny' &&
+        isWildcardPrincipal(st.Principal) &&
+        st.Condition?.Bool?.['aws:SecureTransport'] === 'false',
     );
     expect(tls).toBeDefined();
     expect(asList(tls!.Action)).toContain('s3:*');
-    expect(asList(tls!.Resource)).toEqual(expect.arrayContaining(['arn:aws:s3:::BUCKET_NAME', 'arn:aws:s3:::BUCKET_NAME/*']));
+    expect(asList(tls!.Resource)).toEqual(
+      expect.arrayContaining(['arn:aws:s3:::BUCKET_NAME', 'arn:aws:s3:::BUCKET_NAME/*']),
+    );
   });
 
   it('BIL-07 / CLAUDE.md section 11 (encryption at rest): an upload without server-side encryption is refused', () => {

@@ -75,9 +75,10 @@ export function renderDeadLetterOnFailed(deps: {
 }): (job: RenderFailedJob | undefined, error: Error) => void {
   return (job, error) => {
     if (!job || job.attemptsMade < (job.opts.attempts ?? 1)) return;
-    const tenantId = typeof (job.data as { tenantId?: unknown } | null)?.tenantId === 'string'
-      ? (job.data as { tenantId: string }).tenantId
-      : null;
+    const tenantId =
+      typeof (job.data as { tenantId?: unknown } | null)?.tenantId === 'string'
+        ? (job.data as { tenantId: string }).tenantId
+        : null;
     void recordDeadLetter(
       deps.systemPool,
       {

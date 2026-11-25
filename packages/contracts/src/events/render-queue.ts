@@ -50,6 +50,3 @@ export function renderRequestFor(event: EventEnvelope): RenderRequest | null {
       return null;
   }
 }
-
-/** The event types that also go to the render queue (the relay enqueues one render job for each). */
-export const RENDER_TRIGGER_TYPES: readonly string[] = [INVOICE_POSTED_V1, INVOICE_CANCELLED_V1, STATEMENT_REQUESTED_V1];

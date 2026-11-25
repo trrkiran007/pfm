@@ -1,16 +1,7 @@
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
-import {
-  InvoiceDocumentService,
-  InvoiceService,
-  invoicePdfKey,
-} from '@propsquare/application-receivables';
+import { InvoiceDocumentService, InvoiceService, invoicePdfKey } from '@propsquare/application-receivables';
 import { INVOICE_POSTED_V1, RENDER_QUEUE } from '@propsquare/contracts';
-import {
-  FanOutPublisher,
-  RenderQueuePublisher,
-  bullMqRenderAdder,
-  renderJobOptions,
-} from '../src/render/publisher';
+import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from '../src/render/publisher';
 import { renderDeadLetterOnFailed, renderProcessor } from '../src/render/processor';
 import { redisConnectionFromUrl, relayOutboxBatch, UuidV7Generator, type AlertSink } from '@propsquare/platform';
 import { FixedClock, type Actor } from '@propsquare/shared-kernel';
@@ -151,10 +142,14 @@ async function startQueue(processor: ReturnType<typeof processorFor>) {
   const connection = redisConnectionFromUrl(redis.getConnectionUrl());
   const queue = new Queue(RENDER_QUEUE, { connection, defaultJobOptions: renderJobOptions() });
   const worker = new Worker(RENDER_QUEUE, processor, { connection, concurrency: 1 });
-  return { queue, worker, stop: async () => {
-    await worker.close();
-    await queue.close();
-  } };
+  return {
+    queue,
+    worker,
+    stop: async () => {
+      await worker.close();
+      await queue.close();
+    },
+  };
 }
 
 async function waitForRender(invoiceId: string, timeoutMs = 60_000): Promise<string> {

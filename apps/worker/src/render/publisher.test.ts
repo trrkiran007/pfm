@@ -79,10 +79,12 @@ describe('BIL-07 render queue publisher (ADR-0006: enqueued from the relay, jobI
     const calls: string[] = [];
     const domain = { publish: async () => void calls.push('domain') };
     const queue = recordingQueue();
-    const render = { publish: async (events: readonly EventEnvelope[]) => {
-      calls.push('render');
-      await new RenderQueuePublisher(queue).publish(events);
-    } };
+    const render = {
+      publish: async (events: readonly EventEnvelope[]) => {
+        calls.push('render');
+        await new RenderQueuePublisher(queue).publish(events);
+      },
+    };
     await new FanOutPublisher([domain, render]).publish([posted(EVENT)]);
     expect(calls).toEqual(['domain', 'render']);
     expect(queue.added.map((j) => j.opts.jobId)).toEqual([EVENT]);
