@@ -595,6 +595,8 @@ describe('PRK-09 the parking terms endpoint', () => {
     });
 
     it('PRK-09 @isolation: staff of another property of the same tenant get 404 on read and change, and the terms are unchanged', async () => {
+      // Compared with what is stored when this test starts, so it holds when run alone (test:isolation runs only @isolation).
+      const before = await stored(p1);
       for (const who of [a.pm2, a.frontDesk2]) {
         const tok = await asRole(who);
         const read = await h.get(`/properties/${p1}/parking-billing`, tok);
@@ -602,7 +604,7 @@ describe('PRK-09 the parking terms endpoint', () => {
         const write = await patchParking(p1, { version: 2, rateMinor: 1 }, tok);
         expect(write.status, `${who.role} write ${JSON.stringify(write.body)}`).toBe(404);
       }
-      expect(await stored(p1)).toEqual([{ charge_head_id: head1, rate_minor: '12345', version: 2 }]);
+      expect(await stored(p1)).toEqual(before);
     });
   });
 
