@@ -7,6 +7,7 @@ import { Button, Card, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { canManageCatalogue, canReadBilling } from '../../../../lib/billing/access';
 import { t } from '../../../../lib/i18n';
+import { answerOrNull, readErrorOf } from '../../../../lib/billing/no-answer';
 import { readAllPages } from '../../../../lib/paging';
 
 type Assignment = ResponseOf<'/api/v1/properties/{propertyId}/fee-plan-assignments', 'get'>['items'][number];
@@ -81,18 +82,23 @@ function Assignments({ ctx }: { ctx: BillingCtx }) {
     ).then((r) =>
       r.ok ? setOptions((o) => ({ ...o, unit: r.items.map((u) => ({ id: u.id, label: u.code })) })) : setError(r.error),
     );
-    void api
-      .GET('/api/v1/properties/{propertyId}/structure-nodes', { params: { path: { propertyId } } })
-      .then(
-        ({ data }) =>
-          data && setOptions((o) => ({ ...o, structure_node: data.items.map((n) => ({ id: n.id, label: n.name })) })),
-      );
-    void api
-      .GET('/api/v1/properties/{propertyId}/unit-types', { params: { path: { propertyId } } })
-      .then(
-        ({ data }) =>
-          data && setOptions((o) => ({ ...o, unit_type: data.items.map((u) => ({ id: u.id, label: u.name })) })),
-      );
+    // R6: a read with no data, or no answer at all, is the screen's error state (never silently empty options).
+    void answerOrNull(() =>
+      api.GET('/api/v1/properties/{propertyId}/structure-nodes', { params: { path: { propertyId } } }),
+    ).then((r) => {
+      const failure = readErrorOf(r);
+      if (failure !== null) setError(failure);
+      else if (r?.data)
+        setOptions((o) => ({ ...o, structure_node: r.data.items.map((n) => ({ id: n.id, label: n.name })) }));
+    });
+    void answerOrNull(() =>
+      api.GET('/api/v1/properties/{propertyId}/unit-types', { params: { path: { propertyId } } }),
+    ).then((r) => {
+      const failure = readErrorOf(r);
+      if (failure !== null) setError(failure);
+      else if (r?.data)
+        setOptions((o) => ({ ...o, unit_type: r.data.items.map((u) => ({ id: u.id, label: u.name })) }));
+    });
     void readAllPages((cursor) =>
       api.GET('/api/v1/properties/{propertyId}/members', {
         params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
