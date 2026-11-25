@@ -19,7 +19,9 @@ import type {
   InvoiceRunService,
   OpeningService,
   BillingSettingsService,
+  GatewayCredentialService,
   ParkingBillingService,
+  PaymentSettingsService,
   CollectingEntityService,
   InvoiceService,
   NumberSeriesService,
@@ -75,6 +77,10 @@ export interface AppServices {
     readonly settings: BillingSettingsService;
     /** I4 slice 9 (PRK-09): the parking charge terms of a property (flag prk.billing). */
     readonly parking: ParkingBillingService;
+    /** I5 slice 1 (PAY-02, BR-PAY-06/07, OQ-103): the payment settings of a property. */
+    readonly payments: PaymentSettingsService;
+    /** I5 slice 1 (PAY-08): the write-only gateway credential of a collecting entity. */
+    readonly gateway: GatewayCredentialService;
     readonly series: NumberSeriesService;
     /** I4 slice 2: ad-hoc invoices, cancellation (BIL-08, BIL-10) and the billable accounts (BR-MNY-04). */
     readonly invoices: InvoiceService;

@@ -51,6 +51,11 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
       seal: async () => refused('bank details'),
       open: async () => refused('bank details'),
     },
+    // I5 slice 1 (PAY-08): the worker never reads a gateway secret (slice 4's webhook verification runs in the API).
+    gatewaySecrets: {
+      seal: async () => refused('gateway secrets'),
+      open: async () => refused('gateway secrets'),
+    },
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
     // The scheduler's numbers are not looked up by the worker (the number filter is an API read): the limiter refuses.
     numberLookups: { hit: async () => refused('number lookups') },

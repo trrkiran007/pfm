@@ -65,7 +65,9 @@ import {
   CatalogueService as ReceivablesCatalogueService,
   OpeningService,
   BillingSettingsService,
+  GatewayCredentialService,
   ParkingBillingService,
+  PaymentSettingsService,
   CollectingEntityService,
   InvoiceService,
   NumberSeriesService,
@@ -84,6 +86,7 @@ import {
   keyedRequestFingerprint,
   PgReceivablesUnitOfWork,
   ReceivablesBankVault,
+  ReceivablesGatewayVault,
   FakeReceivablesObjectStore,
   S3ReceivablesObjectStore,
   parseReceivablesKek,
@@ -347,6 +350,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     // I4 slice 5 (OQ-66): the SHA-256 of a run's planning content, bound here (the application has no crypto API).
     digest: (text) => createHash('sha256').update(text).digest('hex'),
     bank: new ReceivablesBankVault(receivablesKek),
+    gatewaySecrets: new ReceivablesGatewayVault(receivablesKek),
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
     // I4 slice 2 (OQ-64): the unit facts, primary occupants and member names a posting reads before its transaction.
     parties: {
@@ -439,6 +443,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
     parking: new ParkingBillingService(receivablesDeps),
+    payments: new PaymentSettingsService(receivablesDeps),
+    gateway: new GatewayCredentialService(receivablesDeps),
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),
