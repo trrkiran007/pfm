@@ -5889,8 +5889,11 @@ export interface components {
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       collectingEntityId: string;
-      /** @enum {string} */
-      series: 'invoice' | 'opening';
+      /**
+       * @description The document kind the series numbers. OQ-121: values may be added before general availability; clients must tolerate unknown values.
+       * @enum {string}
+       */
+      series: 'invoice' | 'opening' | 'receipt';
       /** @description Start year of the financial year, e.g. 2026 for 2026-27. */
       financialYear: number;
       /** @example 2026-27 */

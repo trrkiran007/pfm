@@ -561,6 +561,12 @@ describe('RCT-02 / OQ-121 / ADM-04 the number-series routes show and edit receip
     });
     expect(patched.status, JSON.stringify(patched.body)).toBe(200);
     expect(patched.body).toMatchObject({ id: unused, series: 'receipt', prefix: 'RCQ', nextNumber: 50, used: false });
+    // Back to 1, so the books check of later tests (next number = issued + 1) holds for this unused series too.
+    const back = await h.patch(`/properties/${P}/number-series/${unused}`, admin, {
+      version: patched.body.version,
+      nextNumber: 1,
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
     const [used] = await sql<{ id: string; version: number }>(
       h,
       `SELECT id, version FROM receivables.number_series WHERE property_id = $1 AND series = 'receipt' AND first_used_at IS NOT NULL`,

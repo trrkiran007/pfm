@@ -7562,8 +7562,10 @@
             "type": "string",
             "enum": [
               "invoice",
-              "opening"
-            ]
+              "opening",
+              "receipt"
+            ],
+            "description": "The document kind the series numbers. OQ-121: values may be added before general availability; clients must tolerate unknown values."
           },
           "financialYear": {
             "type": "integer",

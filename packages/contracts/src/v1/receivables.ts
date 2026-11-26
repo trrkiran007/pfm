@@ -150,7 +150,11 @@ export const NumberSeriesView = z
   .object({
     id: UuidV7Schema,
     collectingEntityId: UuidV7Schema,
-    series: z.enum(['invoice', 'opening']),
+    // OQ-121 / RCT-02 (additive before general availability): a receipt series is shown and edited here too.
+    series: z.enum(['invoice', 'opening', 'receipt']).openapi({
+      description:
+        'The document kind the series numbers. OQ-121: values may be added before general availability; clients must tolerate unknown values.',
+    }),
     financialYear: z
       .number()
       .int()

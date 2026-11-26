@@ -23,7 +23,7 @@ import {
 } from '@propsquare/application-receivables';
 import { checkedCursor } from '@propsquare/platform';
 import type { IdGenerator, LocalDate } from '@propsquare/shared-kernel';
-import { and, asc, eq, gt, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, isNotNull, isNull, sql } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
 import * as s from './schema';
 
@@ -226,15 +226,8 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     const rows = await this.db
       .select()
       .from(s.numberSeries)
-      // I5 slice 2 (API-03): the paged number-series read is the I4 contract (invoice and opening); receipt series are not paged.
-      .where(
-        and(
-          this.inScope(),
-          isNull(s.numberSeries.retiredAt),
-          ne(s.numberSeries.series, 'receipt'),
-          after ? gt(s.numberSeries.id, after) : undefined,
-        ),
-      )
+      // OQ-121: receipt series are paged with the others.
+      .where(and(this.inScope(), isNull(s.numberSeries.retiredAt), after ? gt(s.numberSeries.id, after) : undefined))
       .orderBy(asc(s.numberSeries.id))
       .limit(request.limit + 1);
     return pageOf(rows, request.limit, toSeries);
