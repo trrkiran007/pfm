@@ -42,6 +42,22 @@ export const ReceiptItemParams = ReceivablesParams.extend({ receiptId: UuidV7Sch
 
 /** PAY-04: the offline modes recorded in this slice (cheques follow their own lifecycle, slice 3). */
 export const OfflineModeSchema = z.enum(['cash', 'bank_transfer', 'upi', 'demand_draft']);
+/** I5 slice 3 (PAY-04, PAY-05): every offline mode a payment is recorded with, the cheque included. */
+const RecordModeSchema = z.enum(['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft']);
+/** PAY-04: a cheque number is 1 to 20 letters, digits or hyphens. */
+const ChequeNumberSchema = z
+  .string()
+  .regex(/^[A-Za-z0-9-]{1,20}$/, 'must be 1 to 20 letters, digits or hyphens')
+  .openapi({ example: '000123' });
+/** OQ-119: an instrument key the upload route issued (receivables/<tenant>/<property>/instruments/<uuid>). */
+const InstrumentKeySchema = z
+  .string()
+  .max(300)
+  .regex(/^[a-z0-9][a-z0-9/._-]*$/, 'must be a key issued by the instrument upload route')
+  .openapi({
+    example:
+      'receivables/0196f4e0-7777-7fff-8aaa-000000000001/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000030',
+  });
 const PaymentModeSchema = z.enum(['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft', 'online']);
 const PaymentStateSchema = z.enum([
   'initiated',
@@ -62,7 +78,10 @@ const ApprovalKindSchema = z.enum(['cash_limit', 'backdate', 'reversal']);
 export const RecordOfflinePaymentBody = z
   .object({
     accountId: UuidV7Schema,
-    mode: OfflineModeSchema,
+    mode: RecordModeSchema.openapi({
+      description:
+        'PAY-04 / PAY-05: a cheque (slice 3) needs chequeNumber, chequeDate and bankName; front desk records cash only.',
+    }),
     amountMinor: Paise,
     paymentDate: PaymentDaySchema,
     reference: Text100.nullable().optional().openapi({ example: 'UTR-SYNTH-0001' }),
@@ -73,9 +92,60 @@ export const RecordOfflinePaymentBody = z
       .nullable()
       .optional()
       .openapi({ description: 'PAY-06: staff allocation per invoice; absent allocates oldest due first (BR-PAY-04).' }),
+    chequeNumber: ChequeNumberSchema.nullable()
+      .optional()
+      .openapi({ description: 'PAY-04: required for a cheque, refused for any other mode (400).' }),
+    chequeDate: PaymentDaySchema.nullable()
+      .optional()
+      .openapi({
+        description: 'PAY-04: the date on the cheque; required for a cheque, refused for any other mode (400).',
+      }),
+    instrumentUploadKey: InstrumentKeySchema.nullable().optional().openapi({
+      description:
+        'OQ-119: the key from POST .../payments/instrument-uploads of this property, used by no other payment; any other key is 400.',
+    }),
   })
   .strict()
   .openapi('RecordOfflinePayment');
+
+/**
+ * PAY-05 / ADR-0011: a cheque status at the version as last read: deposited, cleared or bounced on a property-local day (no
+ * later than today and no earlier than the cheque's previous date); a bounce carries its reason.
+ */
+export const ChequeStatusBody = z
+  .object({
+    version: VersionSchema,
+    status: z.enum(['deposited', 'cleared', 'bounced']),
+    date: PaymentDaySchema.openapi({
+      description: 'The property-local day it happened; not in the future, not before the cheque’s previous date.',
+    }),
+    reason: z.string().trim().min(1).max(500).optional().openapi({
+      description:
+        'PAY-05: required with bounced (1 to 500 characters after trimming), refused otherwise. Staff only; never audited in clear.',
+      example: 'Funds insufficient',
+    }),
+  })
+  .strict()
+  .openapi('ChequeStatusChange');
+
+/** OQ-119 / API-07: the photo of a payment instrument is a PNG, a JPEG or a PDF of at most 5 MiB. */
+export const InstrumentUploadBody = z
+  .object({ contentType: z.enum(['image/png', 'image/jpeg', 'application/pdf']) })
+  .strict()
+  .openapi('PaymentInstrumentUploadRequest');
+
+export const InstrumentUploadView = z
+  .object({
+    key: z.string(),
+    url: z.string(),
+    fields: z.record(z.string()),
+    expiresAt: z.string(),
+    maxBytes: z.number().int(),
+  })
+  .openapi('PaymentInstrumentUpload', {
+    description:
+      'API-07 / OQ-119: POST the file as multipart form-data to `url` with `fields` before `expiresAt`, then record the payment with `instrumentUploadKey`.',
+  });
 
 /**
  * OQ-07: a decision at the version as last read; `kind` decides one waiting approval, absent every one the decider may give.
@@ -113,6 +183,7 @@ export const RejectPaymentBody = z
 export const PaymentListQuery = ListParamsSchema.extend({
   accountId: UuidV7Schema.optional(),
   state: PaymentStateSchema.optional(),
+  mode: PaymentModeSchema.optional().openapi({ description: 'PAY-05: mode=cheque is the cheque register.' }),
 })
   .strict()
   .openapi('PaymentListQuery');
@@ -131,8 +202,36 @@ const AllocationView = z
     invoiceId: UuidV7Schema,
     amountMinor: z.number().int(),
     lines: z.array(z.object({ lineId: UuidV7Schema, amountMinor: z.number().int() })),
+    provisional: z.literal(true).optional().openapi({
+      description:
+        'OQ-05: present (true) only on a cheque’s allocation before clearance with credit on receipt off: it pays nothing yet.',
+    }),
   })
   .openapi('PaymentAllocation');
+
+const ChequeStatusView = z
+  .object({
+    fromState: PaymentStateSchema.nullable(),
+    toState: PaymentStateSchema,
+    statusDate: LocalDateSchema,
+    reason: z.string().nullable(),
+    bounceChargeOutcome: z.enum(['none', 'charged', 'charge_head_inactive', 'unit_not_billable']).nullable(),
+    bounceChargeInvoiceId: UuidV7Schema.nullable(),
+    by: UuidV7Schema.nullable(),
+    at: z.string(),
+  })
+  .openapi('ChequeStatus');
+
+const ChequeView = z
+  .object({
+    number: z.string().nullable().openapi({ description: 'Display only (ADR-0008): never a lookup key.' }),
+    date: LocalDateSchema.nullable(),
+    creditOnReceipt: z.boolean().nullable().openapi({
+      description: 'OQ-05: the setting fixed when the cheque was received; null while it waits for confirmation.',
+    }),
+    history: z.array(ChequeStatusView),
+  })
+  .openapi('Cheque');
 
 const ApprovalView = z
   .object({
@@ -176,6 +275,10 @@ export const PaymentView = z
     allocations: z.array(AllocationView),
     approvals: z.array(ApprovalView),
     receipt: ReceiptRefView.nullable(),
+    cheque: ChequeView.nullable().openapi({
+      description: 'PAY-04 / PAY-05: the cheque fields and history; null for other modes.',
+    }),
+    instrumentUploadKey: z.string().nullable(),
     postedAt: z.string().nullable(),
     createdAt: z.string(),
     version: z.number().int(),
@@ -209,6 +312,10 @@ export const ReceiptView = z
     issuedAt: z.string(),
     paymentDate: LocalDateSchema.openapi({
       description: 'OQ-123: the payment’s own date, display only; the receipt is dated issueDate (the posting day).',
+    }),
+    watermark: z.enum(['subject_to_realisation', 'cancelled']).nullable().openapi({
+      description:
+        'BR-PAY-05 / RCT-06: "Subject to Realisation" while provisional (a cheque not cleared), "Cancelled" once cancelled (the number is kept); none when issued.',
     }),
     version: z.number().int(),
   })

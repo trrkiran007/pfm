@@ -3349,6 +3349,50 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/payments/{paymentId}/cheque-status': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Record that a cheque was deposited, cleared or bounced
+     * @description PAY-05 / BR-PAY-05 / RCT-06 / OQ-05 / OQ-103. Only received -> deposited -> cleared | bounced (ADR-0011); anything else is 409 INVALID_STATE. By an accountant, a property manager or a tenant administrator, at the version as last read, on a property-local day no later than today and no earlier than the cheque’s previous date. Cleared issues the provisional receipt; with "credit on receipt" off the cheque’s allocations take effect now (invoices, ledger, advance), dated on the posting day. Bounced reverses exactly what the cheque did (allocations, reopened invoices, its advance lot; a lot a later invoice already used is 409 INVALID_STATE advance_applied), cancels the receipt keeping its number, and invoices the configured bounce charge when its charge head is still live. Idempotent (ADR-0007).
+     *
+     *     Requirements: PAY-05, BR-PAY-05, RCT-06, E2E-04, OQ-05, OQ-103, BR-MNY-04
+     */
+    post: operations['changeChequeStatus'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/payments/instrument-uploads': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A short-lived signed upload for the photo of a payment instrument
+     * @description PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments.
+     *
+     *     Requirements: PAY-04, OQ-119, API-07
+     */
+    post: operations['requestPaymentInstrumentUpload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/properties/{propertyId}/payments': {
     parameters: {
       query?: never;
@@ -3357,7 +3401,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * The payments of the property, newest first, filtered by account and state
+     * The payments of the property, newest first, filtered by account, state and mode
      * @description Requirements: PAY-04, BR-ACC-01, API-08
      */
     get: operations['listPayments'];
@@ -6738,6 +6782,11 @@ export interface components {
         lineId: string;
         amountMinor: number;
       }[];
+      /**
+       * @description OQ-05: present (true) only on a cheque’s allocation before clearance with credit on receipt off: it pays nothing yet.
+       * @enum {boolean}
+       */
+      provisional?: true;
     };
     PaymentApproval: {
       /** @enum {string} */
@@ -6765,6 +6814,65 @@ export interface components {
       number: string;
       /** @enum {string} */
       state: 'provisional' | 'issued' | 'cancelled';
+    } | null;
+    ChequeStatus: {
+      /** @enum {string|null} */
+      fromState:
+        | 'initiated'
+        | 'success'
+        | 'failed'
+        | 'pending_confirmation'
+        | 'rejected'
+        | 'reversed'
+        | 'received'
+        | 'deposited'
+        | 'cleared'
+        | 'bounced'
+        | null;
+      /** @enum {string} */
+      toState:
+        | 'initiated'
+        | 'success'
+        | 'failed'
+        | 'pending_confirmation'
+        | 'rejected'
+        | 'reversed'
+        | 'received'
+        | 'deposited'
+        | 'cleared'
+        | 'bounced';
+      /**
+       * Format: date
+       * @example 2026-11-26
+       */
+      statusDate: string;
+      reason: string | null;
+      /** @enum {string|null} */
+      bounceChargeOutcome: 'none' | 'charged' | 'charge_head_inactive' | 'unit_not_billable' | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      bounceChargeInvoiceId: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      by: string | null;
+      at: string;
+    };
+    /** @description PAY-04 / PAY-05: the cheque fields and history; null for other modes. */
+    Cheque: {
+      /** @description Display only (ADR-0008): never a lookup key. */
+      number: string | null;
+      /**
+       * Format: date
+       * @example 2026-11-26
+       */
+      date: string | null;
+      /** @description OQ-05: the setting fixed when the cheque was received; null while it waits for confirmation. */
+      creditOnReceipt: boolean | null;
+      history: components['schemas']['ChequeStatus'][];
     } | null;
     Payment: {
       /**
@@ -6827,6 +6935,8 @@ export interface components {
       allocations: components['schemas']['PaymentAllocation'][];
       approvals: components['schemas']['PaymentApproval'][];
       receipt: components['schemas']['ReceiptRef'];
+      cheque: components['schemas']['Cheque'];
+      instrumentUploadKey: string | null;
       postedAt: string | null;
       createdAt: string;
       version: number;
@@ -6841,8 +6951,11 @@ export interface components {
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       accountId: string;
-      /** @enum {string} */
-      mode: 'cash' | 'bank_transfer' | 'upi' | 'demand_draft';
+      /**
+       * @description PAY-04 / PAY-05: a cheque (slice 3) needs chequeNumber, chequeDate and bankName; front desk records cash only.
+       * @enum {string}
+       */
+      mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft';
       amountMinor: number;
       /**
        * Format: date
@@ -6864,6 +6977,22 @@ export interface components {
             amountMinor: number;
           }[]
         | null;
+      /**
+       * @description PAY-04: required for a cheque, refused for any other mode (400).
+       * @example 000123
+       */
+      chequeNumber?: string | null;
+      /**
+       * Format: date
+       * @description PAY-04: the date on the cheque; required for a cheque, refused for any other mode (400).
+       * @example 2026-11-26
+       */
+      chequeDate?: string | null;
+      /**
+       * @description OQ-119: the key from POST .../payments/instrument-uploads of this property, used by no other payment; any other key is 400.
+       * @example receivables/0196f4e0-7777-7fff-8aaa-000000000001/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000030
+       */
+      instrumentUploadKey?: string | null;
     };
     ConfirmPayment: {
       /** @description Current version of the record (optimistic locking). */
@@ -6892,6 +7021,37 @@ export interface components {
        * @example Cash not handed over
        */
       reason: string;
+    };
+    ChequeStatusChange: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      /** @enum {string} */
+      status: 'deposited' | 'cleared' | 'bounced';
+      /**
+       * Format: date
+       * @description The property-local day it happened; not in the future, not before the cheque’s previous date.
+       * @example 2026-11-26
+       */
+      date: string;
+      /**
+       * @description PAY-05: required with bounced (1 to 500 characters after trimming), refused otherwise. Staff only; never audited in clear.
+       * @example Funds insufficient
+       */
+      reason?: string;
+    };
+    /** @description API-07 / OQ-119: POST the file as multipart form-data to `url` with `fields` before `expiresAt`, then record the payment with `instrumentUploadKey`. */
+    PaymentInstrumentUpload: {
+      key: string;
+      url: string;
+      fields: {
+        [key: string]: string;
+      };
+      expiresAt: string;
+      maxBytes: number;
+    };
+    PaymentInstrumentUploadRequest: {
+      /** @enum {string} */
+      contentType: 'image/png' | 'image/jpeg' | 'application/pdf';
     };
     PaymentList: {
       items: components['schemas']['Payment'][];
@@ -6946,6 +7106,11 @@ export interface components {
        * @example 2026-11-26
        */
       paymentDate: string;
+      /**
+       * @description BR-PAY-05 / RCT-06: "Subject to Realisation" while provisional (a cheque not cleared), "Cancelled" once cancelled (the number is kept); none when issued.
+       * @enum {string|null}
+       */
+      watermark: 'subject_to_realisation' | 'cancelled' | null;
       version: number;
     };
     ReceiptList: {
@@ -27893,6 +28058,8 @@ export interface operations {
            *         "number": "RCT/2627/000001",
            *         "state": "issued"
            *       },
+           *       "cheque": null,
+           *       "instrumentUploadKey": null,
            *       "postedAt": "2026-11-26T10:00:00.000Z",
            *       "createdAt": "2026-11-26T10:00:00.000Z",
            *       "version": 1
@@ -28094,6 +28261,8 @@ export interface operations {
            *         "number": "RCT/2627/000001",
            *         "state": "issued"
            *       },
+           *       "cheque": null,
+           *       "instrumentUploadKey": null,
            *       "postedAt": "2026-11-26T10:00:00.000Z",
            *       "createdAt": "2026-11-26T10:00:00.000Z",
            *       "version": 2
@@ -28288,6 +28457,8 @@ export interface operations {
            *         }
            *       ],
            *       "receipt": null,
+           *       "cheque": null,
+           *       "instrumentUploadKey": null,
            *       "postedAt": null,
            *       "createdAt": "2026-11-26T10:00:00.000Z",
            *       "version": 2
@@ -28420,6 +28591,385 @@ export interface operations {
       };
     };
   };
+  changeChequeStatus: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        paymentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 2,
+         *       "status": "bounced",
+         *       "date": "2026-11-29",
+         *       "reason": "Funds insufficient"
+         *     }
+         */
+        'application/json': components['schemas']['ChequeStatusChange'];
+      };
+    };
+    responses: {
+      /** @description Record that a cheque was deposited, cleared or bounced */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *       "channel": "offline",
+           *       "mode": "cheque",
+           *       "state": "bounced",
+           *       "amountMinor": 150000,
+           *       "currency": "INR",
+           *       "paymentDate": "2026-11-26",
+           *       "reference": null,
+           *       "bankName": "Synthetic Test Bank",
+           *       "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *       "approvalLimits": {
+           *         "cashLimitMinor": 2000000,
+           *         "backdateLimitDays": 30
+           *       },
+           *       "allocatedMinor": 0,
+           *       "advanceMinor": 0,
+           *       "allocations": [],
+           *       "approvals": [],
+           *       "receipt": {
+           *         "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *         "number": "RCT/2627/000001",
+           *         "state": "cancelled"
+           *       },
+           *       "cheque": {
+           *         "number": "000123",
+           *         "date": "2026-11-25",
+           *         "creditOnReceipt": false,
+           *         "history": [
+           *           {
+           *             "fromState": null,
+           *             "toState": "received",
+           *             "statusDate": "2026-11-26",
+           *             "reason": null,
+           *             "bounceChargeOutcome": null,
+           *             "bounceChargeInvoiceId": null,
+           *             "by": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "at": "2026-11-26T10:00:00.000Z"
+           *           },
+           *           {
+           *             "fromState": "received",
+           *             "toState": "deposited",
+           *             "statusDate": "2026-11-27",
+           *             "reason": null,
+           *             "bounceChargeOutcome": null,
+           *             "bounceChargeInvoiceId": null,
+           *             "by": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "at": "2026-11-27T10:00:00.000Z"
+           *           },
+           *           {
+           *             "fromState": "deposited",
+           *             "toState": "bounced",
+           *             "statusDate": "2026-11-29",
+           *             "reason": "Funds insufficient",
+           *             "bounceChargeOutcome": "charged",
+           *             "bounceChargeInvoiceId": "0196f4e0-7777-7fff-8aaa-000000000026",
+           *             "by": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "at": "2026-11-29T10:00:00.000Z"
+           *           }
+           *         ]
+           *       },
+           *       "instrumentUploadKey": null,
+           *       "postedAt": "2026-11-26T10:00:00.000Z",
+           *       "createdAt": "2026-11-26T10:00:00.000Z",
+           *       "version": 3
+           *     }
+           */
+          'application/json': components['schemas']['Payment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, AMOUNT_OUT_OF_RANGE, TAX_REGISTRATION_REQUIRED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NO_COLLECTING_ENTITY",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  requestPaymentInstrumentUpload: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "contentType": "image/jpeg"
+         *     }
+         */
+        'application/json': components['schemas']['PaymentInstrumentUploadRequest'];
+      };
+    };
+    responses: {
+      /** @description A short-lived signed upload for the photo of a payment instrument */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "key": "receivables/0196f4e0-7777-7fff-8aaa-000000000001/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "url": "https://objects.example.invalid/uploads",
+           *       "fields": {
+           *         "key": "receivables/0196f4e0-7777-7fff-8aaa-000000000001/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000021",
+           *         "Content-Type": "image/jpeg"
+           *       },
+           *       "expiresAt": "2026-11-26T10:10:00.000Z",
+           *       "maxBytes": 5242880
+           *     }
+           */
+          'application/json': components['schemas']['PaymentInstrumentUpload'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
   listPayments: {
     parameters: {
       query?: {
@@ -28439,6 +28989,7 @@ export interface operations {
           | 'deposited'
           | 'cleared'
           | 'bounced';
+        mode?: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
       };
       header?: {
         'x-client-version'?: string;
@@ -28450,7 +29001,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The payments of the property, newest first, filtered by account and state */
+      /** @description The payments of the property, newest first, filtered by account, state and mode */
       200: {
         headers: {
           [name: string]: unknown;
@@ -28497,6 +29048,8 @@ export interface operations {
            *             "number": "RCT/2627/000001",
            *             "state": "issued"
            *           },
+           *           "cheque": null,
+           *           "instrumentUploadKey": null,
            *           "postedAt": "2026-11-26T10:00:00.000Z",
            *           "createdAt": "2026-11-26T10:00:00.000Z",
            *           "version": 1
@@ -28650,6 +29203,8 @@ export interface operations {
            *         "number": "RCT/2627/000001",
            *         "state": "issued"
            *       },
+           *       "cheque": null,
+           *       "instrumentUploadKey": null,
            *       "postedAt": "2026-11-26T10:00:00.000Z",
            *       "createdAt": "2026-11-26T10:00:00.000Z",
            *       "version": 1
@@ -28778,6 +29333,7 @@ export interface operations {
            *           "issueDate": "2026-11-26",
            *           "issuedAt": "2026-11-26T10:00:00.000Z",
            *           "paymentDate": "2026-11-26",
+           *           "watermark": null,
            *           "version": 1
            *         }
            *       ],
@@ -28905,6 +29461,7 @@ export interface operations {
            *       "issueDate": "2026-11-26",
            *       "issuedAt": "2026-11-26T10:00:00.000Z",
            *       "paymentDate": "2026-11-26",
+           *       "watermark": null,
            *       "version": 1
            *     }
            */
@@ -29168,6 +29725,7 @@ export interface operations {
            *           "issueDate": "2026-11-26",
            *           "issuedAt": "2026-11-26T10:00:00.000Z",
            *           "paymentDate": "2026-11-26",
+           *           "watermark": null,
            *           "version": 1
            *         }
            *       ],

@@ -32,6 +32,8 @@ const payment = {
   allocations: [{ invoiceId: INVOICE, amountMinor: 118000, lines: [{ lineId: LINE, amountMinor: 118000 }] }],
   approvals: [],
   receipt: receiptRef,
+  cheque: null,
+  instrumentUploadKey: null,
   postedAt: '2026-11-26T10:00:00.000Z',
   createdAt: '2026-11-26T10:00:00.000Z',
   version: 1,
@@ -61,7 +63,74 @@ const receipt = {
   issueDate: '2026-11-26',
   issuedAt: '2026-11-26T10:00:00.000Z',
   paymentDate: '2026-11-26',
+  watermark: null,
   version: 1,
+};
+
+/** I5 slice 3 (PAY-05): a cheque, deposited then bounced, with its cancelled receipt and the bounce charge. */
+const CHARGE = '0196f4e0-7777-7fff-8aaa-000000000026';
+const chequePayment = {
+  ...payment,
+  mode: 'cheque',
+  state: 'deposited',
+  reference: null,
+  bankName: 'Synthetic Test Bank',
+  allocatedMinor: 118000,
+  advanceMinor: 0,
+  allocations: [{ ...payment.allocations[0], provisional: true }],
+  receipt: { ...receiptRef, state: 'provisional' },
+  cheque: {
+    number: '000123',
+    date: '2026-11-25',
+    creditOnReceipt: false,
+    history: [
+      {
+        fromState: null,
+        toState: 'received',
+        statusDate: '2026-11-26',
+        reason: null,
+        bounceChargeOutcome: null,
+        bounceChargeInvoiceId: null,
+        by: STAFF,
+        at: '2026-11-26T10:00:00.000Z',
+      },
+    ],
+  },
+  version: 1,
+};
+const bouncedCheque = {
+  ...chequePayment,
+  state: 'bounced',
+  allocatedMinor: 0,
+  allocations: [],
+  receipt: { ...receiptRef, state: 'cancelled' },
+  cheque: {
+    ...chequePayment.cheque,
+    history: [
+      ...chequePayment.cheque.history,
+      {
+        fromState: 'received',
+        toState: 'deposited',
+        statusDate: '2026-11-27',
+        reason: null,
+        bounceChargeOutcome: null,
+        bounceChargeInvoiceId: null,
+        by: STAFF,
+        at: '2026-11-27T10:00:00.000Z',
+      },
+      {
+        fromState: 'deposited',
+        toState: 'bounced',
+        statusDate: '2026-11-29',
+        reason: 'Funds insufficient',
+        bounceChargeOutcome: 'charged',
+        bounceChargeInvoiceId: CHARGE,
+        by: STAFF,
+        at: '2026-11-29T10:00:00.000Z',
+      },
+    ],
+  },
+  version: 3,
 };
 const page = <T>(item: T) => ({ items: [item], pageInfo: { nextCursor: null, hasNextPage: false } });
 
@@ -87,6 +156,25 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE', 'CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  changeChequeStatus: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE', 'ENTITY_CHANGE_PENDING', 'CONFLICT'],
+    422: [
+      'NO_COLLECTING_ENTITY',
+      'PROPERTY_ARCHIVED',
+      'NUMBER_SERIES_EXHAUSTED',
+      'AMOUNT_OUT_OF_RANGE',
+      'TAX_REGISTRATION_REQUIRED',
+    ],
+  },
+  requestPaymentInstrumentUpload: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
     422: ['PROPERTY_ARCHIVED'],
   },
   listPayments: read,
@@ -124,6 +212,20 @@ export const examples = {
         },
       ],
       version: 2,
+    },
+  },
+  changeChequeStatus: {
+    request: { version: 2, status: 'bounced', date: '2026-11-29', reason: 'Funds insufficient' },
+    response: bouncedCheque,
+  },
+  requestPaymentInstrumentUpload: {
+    request: { contentType: 'image/jpeg' },
+    response: {
+      key: `receivables/${PROPERTY}/${PROPERTY}/instruments/${PAYMENT}`,
+      url: 'https://objects.example.invalid/uploads',
+      fields: { key: `receivables/${PROPERTY}/${PROPERTY}/instruments/${PAYMENT}`, 'Content-Type': 'image/jpeg' },
+      expiresAt: '2026-11-26T10:10:00.000Z',
+      maxBytes: 5242880,
     },
   },
   listPayments: { response: page(payment) },

@@ -204,3 +204,49 @@ export const PAYMENT_EVENT_SCHEMAS = {
   [PAYMENT_SUCCEEDED_V1]: PaymentSucceededPayloadSchema,
   [RECEIPT_ISSUED_V1]: ReceiptIssuedPayloadSchema,
 } as const;
+
+/**
+ * I5 slice 3 (PAY-05, RCT-06, E2E-04): a cheque bounced (its allocations reversed, invoices reopened, its lot reversed when the
+ * money had taken effect) and its receipt cancelled keeping its number. Ids, dates, states and digit-string paise only; never a
+ * receipt or cheque number, a bank, the bounce reason or a name. Strict, registered apart from the payment events.
+ */
+export const CHEQUE_BOUNCED_V1 = 'receivables.cheque.bounced.v1';
+export const RECEIPT_CANCELLED_V1 = 'receivables.receipt.cancelled.v1';
+
+export const ChequeBouncedPayloadSchema = z
+  .object({
+    paymentId: UuidSchema,
+    accountId: UuidSchema,
+    collectingEntityId: UuidSchema,
+    bouncedOn: LocalDate,
+    amountMinor: Digits,
+    moneyReversed: z.boolean(),
+    reversedMinor: Digits,
+    advanceReversedMinor: Digits,
+    invoices: z.array(
+      z.object({ invoiceId: UuidSchema, amountMinor: Digits, state: z.enum(['posted', 'partially_paid']) }).strict(),
+    ),
+    receiptId: UuidSchema,
+    bounceChargeInvoiceId: UuidSchema.nullable(),
+  })
+  .strict();
+export type ChequeBouncedPayload = z.infer<typeof ChequeBouncedPayloadSchema>;
+
+export const ReceiptCancelledPayloadSchema = z
+  .object({
+    receiptId: UuidSchema,
+    paymentId: UuidSchema,
+    accountId: UuidSchema,
+    state: z.literal('cancelled'),
+    amountMinor: Digits,
+    cancelledOn: LocalDate,
+    cause: z.enum(['cheque_bounced']),
+  })
+  .strict();
+export type ReceiptCancelledPayload = z.infer<typeof ReceiptCancelledPayloadSchema>;
+
+/** The cheque events (ADR-0006), registered apart from the committed lists. */
+export const CHEQUE_EVENT_SCHEMAS = {
+  [CHEQUE_BOUNCED_V1]: ChequeBouncedPayloadSchema,
+  [RECEIPT_CANCELLED_V1]: ReceiptCancelledPayloadSchema,
+} as const;
