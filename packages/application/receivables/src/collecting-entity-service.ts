@@ -523,7 +523,8 @@ export class CollectingEntityService {
     await tx.entities.insert(row);
 
     const { typed, writing } = input;
-    const series: NumberSeriesRow[] = SERIES_KINDS.map((kind) => ({
+    // I5 slice 2: a new entity opens its invoice and opening series only; its receipt series opens at its first receipt.
+    const series = SERIES_KINDS.map((kind): NumberSeriesRow & { readonly series: SeriesKind } => ({
       id: this.d.ids.next(),
       tenantId: e.tenantId,
       propertyId,

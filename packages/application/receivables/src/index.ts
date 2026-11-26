@@ -7,6 +7,7 @@ export * from './billing-settings-service';
 export * from './parking-billing-service';
 export * from './payment-settings-service';
 export * from './gateway-credential-service';
+export * from './payments';
 export * from './catalogue-service';
 export * from './number-series-service';
 export * from './invoice-input';

@@ -644,6 +644,9 @@ export class FakeReceivables {
       // I5 slice 1 (PAY-02, PAY-08): the payment settings and gateway credentials are proved over PostgreSQL (apps/api/test).
       paymentSettings: unmodelledRuns() as ReceivablesTx['paymentSettings'],
       gatewayCredentials: unmodelledRuns() as ReceivablesTx['gatewayCredentials'],
+      // I5 slice 2 (PAY-04, RCT-01, RCT-02): payments and receipts are proved over PostgreSQL (infrastructure and API suites).
+      payments: unsupportedInFake('payments'),
+      receipts: unsupportedInFake('receipts'),
       // I4 slice 6 (R-01): the reconciliation is proved over PostgreSQL (apps/worker/test).
       reconciliation: unmodelledRuns() as ReceivablesTx['reconciliation'],
       findings: unmodelledRuns() as ReceivablesTx['findings'],

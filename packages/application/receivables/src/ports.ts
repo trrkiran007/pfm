@@ -18,6 +18,11 @@ import type {
   PlanLineInput,
   PrefixHolder,
   SeriesKind,
+  ApprovalKind,
+  PaymentLedgerEntryType,
+  PaymentState,
+  ReceiptSeriesKind,
+  ReceiptState,
 } from '@propsquare/domain-receivables';
 import type { Clock, DomainError, IdGenerator, LocalDate, Result } from '@propsquare/shared-kernel';
 
@@ -164,7 +169,8 @@ export interface NumberSeriesRow {
   readonly tenantId: string;
   readonly propertyId: string;
   readonly collectingEntityId: string;
-  readonly series: SeriesKind;
+  /** I5 slice 2 (RCT-02): a receipt series is opened at the first receipt of its entity and year. */
+  readonly series: SeriesKind | ReceiptSeriesKind;
   /** Start year of the financial year. */
   readonly financialYear: number;
   readonly taxRegistration: string | null;
@@ -311,6 +317,10 @@ export interface ReceivablesTx {
   readonly paymentSettings: PaymentSettingsRepository;
   /** I5 slice 1 (PAY-08): the gateway credentials of the collecting entities. */
   readonly gatewayCredentials: GatewayCredentialRepository;
+  /** I5 slice 2 (PAY-04, PAY-06, BR-PAY-06/07): offline payments, their allocations and approvals. */
+  readonly payments: PaymentRepository;
+  /** I5 slice 2 (RCT-01, RCT-02, BR-PAY-08): one receipt per posted payment. */
+  readonly receipts: ReceiptRepository;
   /** I4 slice 7 fix 2 (F5 rework): the render leases of the document consumers (migration 0040). */
   readonly renderClaims: RenderClaimRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
@@ -685,9 +695,15 @@ export interface LedgerRecord {
   readonly seq: number;
   readonly businessDate: LocalDate;
   readonly entryType:
-    'opening_due' | 'opening_advance' | 'invoice_posted' | 'invoice_cancelled' | 'credit_applied' | 'credit_reversed';
+    | 'opening_due'
+    | 'opening_advance'
+    | 'invoice_posted'
+    | 'invoice_cancelled'
+    | 'credit_applied'
+    | 'credit_reversed'
+    | PaymentLedgerEntryType;
   /** The kind of document the reference names: the invoice, the credit application or the advance lot. */
-  readonly refType: 'invoice' | 'credit_application' | 'advance_credit';
+  readonly refType: 'invoice' | 'credit_application' | 'advance_credit' | 'payment';
   readonly balanceDelta: bigint;
   readonly advanceDelta: bigint;
   readonly balanceAfter: bigint;
@@ -778,8 +794,9 @@ export interface CreditRepository {
     readonly accountId: string;
     readonly creditOn: LocalDate;
     readonly originalMinor: bigint;
-    readonly origin: 'opening_advance';
-    readonly refType: 'opening_import';
+    /** I5 slice 2 (OQ-71): a payment's remainder is a `payment_overpayment` lot that names its payment. */
+    readonly origin: 'opening_advance' | 'payment_overpayment';
+    readonly refType: 'opening_import' | 'payment';
     readonly refId: string;
   }): Promise<void>;
   /** Writes an application or a reversal row (append-only) in the caller's transaction. */
@@ -1116,4 +1133,145 @@ export interface ReceivablesObjectStore {
   putObject(key: string, body: Uint8Array, contentType: 'application/pdf'): Promise<void>;
   /** A short-lived GET link to the object; the store refuses it after `lifetimeSeconds` (API-07). */
   presignGet(key: string, lifetimeSeconds: number): Promise<{ readonly url: string; readonly expiresAt: string }>;
+}
+
+// ---------- I5 slice 2: offline payments, allocations, approvals and receipts (PAY-04, PAY-06, RCT-01, RCT-02) ----------
+
+/** PAY-04: the offline modes slice 2 records (cheques arrive in slice 3). */
+export type OfflineNonChequeMode = 'cash' | 'bank_transfer' | 'upi' | 'demand_draft';
+
+/** One requested manual allocation (PAY-06, OQ-114: at invoice level). */
+export interface ManualAllocation {
+  readonly invoiceId: string;
+  readonly amountMinor: bigint;
+}
+
+/** One payment as stored (migration 0050). Its substance never changes once written (BR-MNY-03); only the state moves. */
+export interface PaymentRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly accountId: string;
+  /** The collecting entity in force when the payment was recorded. */
+  readonly collectingEntityId: string;
+  readonly channel: 'offline' | 'online';
+  readonly mode: OfflineNonChequeMode | 'cheque' | 'online';
+  readonly state: PaymentState;
+  readonly amountMinor: bigint;
+  /** The property-local date of the payment (BR-PAY-06). */
+  readonly paymentDate: LocalDate;
+  readonly reference: string | null;
+  readonly bankName: string | null;
+  /** The object key of an instrument photo from a signed upload (optional; not taken by the slice 2 API). */
+  readonly instrumentUploadKey: string | null;
+  /** The staff user who recorded it. */
+  readonly recordedBy: string | null;
+  /** Review m11: the approval limits in force when it was recorded (BR-PAY-07 cash limit, BR-PAY-06 days). */
+  readonly cashLimitMinor: bigint | null;
+  readonly backdateLimitDays: number | null;
+  /** PAY-06: the manual allocation requested at record time, applied when the payment posts; null for automatic. */
+  readonly manualAllocation: readonly ManualAllocation[] | null;
+  readonly postedAt: Date | null;
+  readonly createdAt: Date;
+  readonly version: number;
+}
+
+/** OQ-114: one payment's share of one invoice and its line breakdown (append-only). */
+export interface PaymentAllocationRow {
+  readonly id: string;
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly invoiceId: string;
+  readonly amountMinor: bigint;
+  readonly lines: readonly { readonly lineId: string; readonly amountMinor: bigint }[];
+  /** OQ-05 (slice 3): a cheque's allocation before clearance. Always false in slice 2. */
+  readonly provisional: boolean;
+  /** Slice 3 and 5: a reversal row names the allocation it reverses (negative amount). */
+  readonly reversesId: string | null;
+  readonly createdAt: Date;
+}
+
+/** OQ-07: one approval a payment waits for, and its decision once given. */
+export interface PaymentApprovalRow {
+  readonly id: string;
+  readonly paymentId: string;
+  readonly kind: ApprovalKind;
+  readonly decision: 'approved' | 'rejected' | null;
+  readonly reason: string | null;
+  readonly decidedBy: string | null;
+  readonly decidedAt: Date | null;
+}
+
+export interface PaymentFilter {
+  readonly accountId?: string | undefined;
+  readonly state?: PaymentState | undefined;
+}
+
+/** An open invoice of the payer with its lines, read under its row lock (ADR-0015: invoices ascending id). */
+export interface OpenInvoice {
+  readonly invoice: InvoiceRow;
+  readonly lines: readonly InvoiceLineRow[];
+}
+
+export interface PaymentRepository {
+  insert(row: PaymentRow): Promise<void>;
+  /** One payment of the property; `forUpdate` takes its row lock. */
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<PaymentRow | null>;
+  /** Moves the state (and the posting instant) at `expectedVersion`; false when stale. */
+  update(row: PaymentRow, expectedVersion: number): Promise<boolean>;
+  /** API-08: one keyset page by id, newest first. */
+  page(request: PageRequest, filter: PaymentFilter): Promise<Page<PaymentRow>>;
+  /** BR-ACC-02: the posted payments of the accounts a consumer may see, newest first. */
+  visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<PaymentRow>>;
+  insertApprovals(rows: readonly PaymentApprovalRow[]): Promise<void>;
+  approvalsOf(paymentIds: readonly string[]): Promise<Map<string, PaymentApprovalRow[]>>;
+  /** OQ-07: records a decision on an undecided approval; false when it was already decided. */
+  decideApproval(
+    id: string,
+    decision: { readonly decision: 'approved' | 'rejected'; readonly reason: string | null; readonly decidedAt: Date },
+  ): Promise<boolean>;
+  insertAllocations(rows: readonly PaymentAllocationRow[]): Promise<void>;
+  allocationsOf(paymentIds: readonly string[]): Promise<Map<string, PaymentAllocationRow[]>>;
+  /** BR-BIL-08 / OQ-114: whether any payment allocation (provisional included) names the invoice, net of reversals. */
+  hasAllocations(invoiceId: string): Promise<boolean>;
+  /** BR-PAY-04: the posted and partially paid invoices of the account with their lines, FOR UPDATE in ascending id. */
+  openInvoicesOf(accountId: string): Promise<OpenInvoice[]>;
+}
+
+/** RCT-01 / RCT-02 / BR-PAY-08: one receipt per payment, numbered in the posting transaction (migration 0051). */
+export interface ReceiptRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly collectingEntityId: string;
+  readonly numberSeriesId: string;
+  readonly sequenceNo: number;
+  /** Display only (ADR-0008): never a lookup key. */
+  readonly number: string;
+  readonly financialYear: number;
+  readonly state: ReceiptState;
+  readonly amountMinor: bigint;
+  /** The property-local day the receipt was issued (BR-MNY-06). */
+  readonly issueDate: LocalDate;
+  readonly issuedAt: Date;
+  /** ADR-0008: the keyed HMAC of the verification token; the raw token is never stored. */
+  readonly tokenHmac: Uint8Array;
+  readonly createdAt: Date;
+  readonly version: number;
+}
+
+export interface ReceiptFilter {
+  readonly accountId?: string | undefined;
+  readonly state?: ReceiptState | undefined;
+}
+
+export interface ReceiptRepository {
+  insert(row: ReceiptRow): Promise<void>;
+  get(id: string): Promise<ReceiptRow | null>;
+  /** The receipt of each payment that has one (BR-PAY-08: at most one). */
+  ofPayments(paymentIds: readonly string[]): Promise<Map<string, ReceiptRow>>;
+  page(request: PageRequest, filter: ReceiptFilter): Promise<Page<ReceiptRow>>;
+  visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<ReceiptRow>>;
 }

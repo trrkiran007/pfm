@@ -9,6 +9,7 @@ import {
   type Result,
 } from '@propsquare/shared-kernel';
 import type { LedgerEntryType } from './ledger';
+import type { PaymentLedgerEntryType } from './payment-posting';
 
 /**
  * BIL-13: a statement is the ledger of one account between two property-local dates. Pure and deterministic: the rows are
@@ -23,7 +24,8 @@ export const MAX_STATEMENT_DAYS = 366;
 export interface StatementEntry {
   readonly seq: number;
   readonly businessDate: LocalDate;
-  readonly entryType: LedgerEntryType;
+  /** I5 slice 2: an account with payments carries their entry types too (ADR-0015). */
+  readonly entryType: LedgerEntryType | PaymentLedgerEntryType;
   readonly balanceDelta: bigint;
   readonly advanceDelta: bigint;
   readonly balanceAfter: bigint;

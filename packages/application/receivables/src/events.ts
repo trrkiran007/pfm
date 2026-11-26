@@ -61,3 +61,38 @@ export interface InvoiceCancelledPayload extends Record<string, unknown> {
 
 /** I4 slice 7 (BIL-13): a statement export was requested; the worker renders it. Ids and dates only (CLAUDE.md section 10). */
 export const STATEMENT_REQUESTED = 'receivables.statement.requested.v1';
+
+/**
+ * I5 slice 2 (PAY-04, RCT-01, BR-PAY-08): a payment posted (offline success now; online and cheque later) and its receipt
+ * issued. Ids, dates, modes, states and paise as digit strings only; never a number, a name, a reference or a token.
+ * I6's paid-booking saga consumes `payment.succeeded.v1` unchanged.
+ */
+export const PAYMENT_SUCCEEDED = 'receivables.payment.succeeded.v1';
+export const RECEIPT_ISSUED = 'receivables.receipt.issued.v1';
+
+export interface PaymentSucceededPayload extends Record<string, unknown> {
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly collectingEntityId: string;
+  readonly channel: 'offline' | 'online';
+  readonly mode: string;
+  readonly paymentDate: string;
+  readonly amountMinor: string;
+  readonly allocatedMinor: string;
+  readonly advanceMinor: string;
+  readonly allocations: readonly {
+    readonly invoiceId: string;
+    readonly amountMinor: string;
+    readonly state: 'partially_paid' | 'paid';
+  }[];
+  readonly receiptId: string;
+}
+
+export interface ReceiptIssuedPayload extends Record<string, unknown> {
+  readonly receiptId: string;
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly state: 'issued' | 'provisional';
+  readonly amountMinor: string;
+  readonly issueDate: string;
+}
