@@ -7562,8 +7562,7 @@
             "type": "string",
             "enum": [
               "invoice",
-              "opening",
-              "receipt"
+              "opening"
             ]
           },
           "financialYear": {

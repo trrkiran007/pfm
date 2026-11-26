@@ -57,7 +57,12 @@ export class NumberSeriesService {
     if (!e.ok) return e;
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const startMonth = startMonthOf(await tx.settings.get());
-      return ok((await tx.series.listForProperty()).map((r) => toSeriesDto(r, startMonth)));
+      // I5 slice 2 (API-03): receipt series are not part of this I4 contract (its series enum is invoice and opening).
+      return ok(
+        (await tx.series.listForProperty())
+          .filter((r) => r.series !== 'receipt')
+          .map((r) => toSeriesDto(r, startMonth)),
+      );
     });
   }
 
@@ -201,7 +206,8 @@ export class NumberSeriesService {
           // The gate serialises this with opening a year and with an entity edit: both read the latest prefix.
           const settings = await tx.settings.lockGateForUpdate();
           const found = await tx.series.get(seriesId);
-          if (!found) return deny({ type: 'number_series', id: seriesId });
+          // I5 slice 2 (API-03): a receipt series is not changed through this I4 route (not found here).
+          if (!found || found.series === 'receipt') return deny({ type: 'number_series', id: seriesId });
           // Lock order: the gate, the registration's prefixes, the series row last (ADR-0015).
           const holders =
             checked.value.prefix !== undefined && checked.value.prefix !== found.prefix

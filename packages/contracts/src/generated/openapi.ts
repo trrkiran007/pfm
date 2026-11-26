@@ -5890,7 +5890,7 @@ export interface components {
        */
       collectingEntityId: string;
       /** @enum {string} */
-      series: 'invoice' | 'opening' | 'receipt';
+      series: 'invoice' | 'opening';
       /** @description Start year of the financial year, e.g. 2026 for 2026-27. */
       financialYear: number;
       /** @example 2026-27 */
