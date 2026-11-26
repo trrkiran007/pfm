@@ -24,19 +24,21 @@ export function defineStateMachine<S extends string>(name: string, table: Transi
     }
   }
   const frozen = Object.freeze({ ...table });
+  // Own entries only: a state string such as `constructor` or `toString` must not reach Object.prototype (I5 slice 1 QA).
+  const next = (from: S): readonly S[] => (Object.hasOwn(frozen, from) ? frozen[from] : []);
   return Object.freeze({
     name,
     states,
-    canTransition: (from: S, to: S) => (frozen[from] ?? []).includes(to),
+    canTransition: (from: S, to: S) => next(from).includes(to),
     transition(from: S, to: S): Result<S, DomainError> {
-      if ((frozen[from] ?? []).includes(to)) return ok(to);
+      if (next(from).includes(to)) return ok(to);
       return err(
         domainError(ErrorCodes.INVALID_STATE, `${name} cannot move from ${from} to ${to}`, [
           { entity: name, from, to },
         ]),
       );
     },
-    isTerminal: (state: S) => (frozen[state] ?? []).length === 0,
-    allowedFrom: (state: S) => frozen[state] ?? [],
+    isTerminal: (state: S) => next(state).length === 0,
+    allowedFrom: (state: S) => next(state),
   });
 }
