@@ -3,6 +3,7 @@ import { auditBy, SYSTEM_ACTOR_ID, type RequestMeta } from '@propsquare/applicat
 import { localDateInZone } from '@propsquare/shared-kernel';
 import {
   balanceFinding,
+  expectedReceiptState,
   paymentMoneyInEffect,
   recomputeLedger,
   seriesFindings,
@@ -221,6 +222,37 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
         subjectId: payment.id,
         expected: String(receipts),
         actual: String(payment.receipts),
+      });
+    // Architect m4 (fix pass, OQ-06): the receipt is in the state the payment's state implies (provisional while a cheque is
+    // received or deposited, issued once cleared or posted, cancelled once bounced).
+    const receiptState = expectedReceiptState({ mode: payment.mode ?? 'cash', state: payment.state as PaymentState });
+    if (
+      receiptState &&
+      payment.receiptState !== undefined &&
+      payment.receipts === 1 &&
+      payment.receiptState !== receiptState
+    )
+      out.push({
+        kind: 'payment_receipt_state_mismatch',
+        subjectKind: 'payment',
+        subjectId: payment.id,
+        expected: receiptState,
+        actual: payment.receiptState ?? 'absent',
+      });
+    // Architect m4 (OQ-05): live provisional allocations exist only while a cheque with credit on receipt off waits to clear;
+    // after a clearance or a bounce (or for any other payment) they net to zero.
+    const holds =
+      (payment.mode ?? 'cash') === 'cheque' &&
+      (payment.state === 'received' || payment.state === 'deposited') &&
+      payment.creditOnReceipt === false;
+    const provisional = payment.liveProvisionalMinor ?? 0n;
+    if (!holds && provisional !== 0n)
+      out.push({
+        kind: 'payment_provisional_mismatch',
+        subjectKind: 'payment',
+        subjectId: payment.id,
+        expected: '0',
+        actual: provisional.toString(),
       });
   }
 

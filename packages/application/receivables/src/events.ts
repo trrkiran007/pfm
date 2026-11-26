@@ -86,6 +86,13 @@ export interface PaymentSucceededPayload extends Record<string, unknown> {
     readonly state: 'partially_paid' | 'paid';
   }[];
   readonly receiptId: string;
+  /**
+   * OQ-128: `subject_to_realisation` for a cheque whose money took effect before it cleared (credit on receipt); `final`
+   * otherwise. A consumer of a `subject_to_realisation` payment also handles `cheque.bounced.v1` as its compensation.
+   */
+  readonly realisation: 'final' | 'subject_to_realisation';
+  /** ADR-0015 addendum E / F: the posting day in the property timezone (the ledger business date); `paymentDate` is display. */
+  readonly postedOn: string;
 }
 
 export interface ReceiptIssuedPayload extends Record<string, unknown> {
@@ -95,6 +102,8 @@ export interface ReceiptIssuedPayload extends Record<string, unknown> {
   readonly state: 'issued' | 'provisional';
   readonly amountMinor: string;
   readonly issueDate: string;
+  /** OQ-128: the receipt row's version after this change; a consumer drops a version older than one it has seen. */
+  readonly receiptVersion: number;
 }
 
 /**
@@ -124,6 +133,14 @@ export interface ChequeBouncedPayload extends Record<string, unknown> {
   readonly receiptId: string;
   /** OQ-103: the ad-hoc invoice of the bounce charge, when one was raised. */
   readonly bounceChargeInvoiceId: string | null;
+  /** OQ-126: the credit of the cheque's lot that later invoices had used, reversed before the lot, paise. */
+  readonly creditReversedMinor: string;
+  /** OQ-126: the invoices that credit had paid, as the bounce left them. */
+  readonly creditInvoices: readonly {
+    readonly invoiceId: string;
+    readonly amountMinor: string;
+    readonly state: 'posted' | 'partially_paid';
+  }[];
 }
 
 export interface ReceiptCancelledPayload extends Record<string, unknown> {
@@ -134,5 +151,26 @@ export interface ReceiptCancelledPayload extends Record<string, unknown> {
   readonly amountMinor: string;
   /** The property-local day of the cancellation (the posting day, ADR-0015 addendum E). */
   readonly cancelledOn: string;
-  readonly cause: 'cheque_bounced';
+  /** OQ-128: a bounced cheque (slice 3) or a reversed payment (slice 5). */
+  readonly cause: 'cheque_bounced' | 'payment_reversed';
+  /** OQ-128: the receipt row's version after the cancellation. */
+  readonly receiptVersion: number;
+}
+
+/**
+ * OQ-127 / OQ-133 (NFR-13 alert): a bounce committed without its configured bounce charge (skipped or not postable). Ids, the
+ * stable outcome and, when the posting refused, its error code only; never an amount of the charge, a name or the reason.
+ */
+export const CHEQUE_BOUNCE_CHARGE_SKIPPED = 'receivables.cheque.bounce-charge-skipped.v1';
+
+export interface ChequeBounceChargeSkippedPayload extends Record<string, unknown> {
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly outcome:
+    | 'charge_head_inactive'
+    | 'unit_not_billable'
+    | 'member_archived'
+    | 'party_mismatch'
+    | 'charge_not_postable';
+  readonly errorCode: string | null;
 }

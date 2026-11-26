@@ -1,8 +1,9 @@
-import { abort, auditBy, must } from '@propsquare/application-kernel';
+import { abort, auditBy, must, UseCaseAbort } from '@propsquare/application-kernel';
 import {
-  bounceChargePlan,
-  bounceReversal,
+  bounceChargeDecision,
+  bounceWithCredit,
   checkChequeStatusDate,
+  clearanceFit,
   chequeStatusTransition,
   chequeStepEffects,
   nextLedgerEntry,
@@ -11,16 +12,20 @@ import {
   receiptMachine,
   validateManualAllocation,
   type AllocationReversal,
+  type BounceChargeOutcome,
+  type BounceParty,
   type ChequeStatusTarget,
   type PaymentEffects,
 } from '@propsquare/domain-receivables';
 import { domainError, type LocalDate } from '@propsquare/shared-kernel';
 import { versionConflict } from './access';
 import {
+  CHEQUE_BOUNCE_CHARGE_SKIPPED,
   CHEQUE_BOUNCED,
   PAYMENT_SUCCEEDED,
   RECEIPT_CANCELLED,
   RECEIPT_ISSUED,
+  type ChequeBounceChargeSkippedPayload,
   type ChequeBouncedPayload,
   type ReceiptCancelledPayload,
   type ReceiptIssuedPayload,
@@ -38,7 +43,6 @@ import { postInvoices, type PostingContext, type PostingGate, type PostingDraft 
 import type {
   AccountParty,
   AccountRow,
-  ChequeStatusChangeRow,
   InvoiceRow,
   PaymentAllocationRow,
   PaymentRow,
@@ -62,6 +66,8 @@ export interface ChequeStatusInput {
   readonly date: unknown;
   /** PAY-05: the bounce reason, 1 to 500 characters after trimming; refused on another status. */
   readonly reason?: unknown;
+  /** OQ-131: waive the configured bounce charge for this bounce (boolean, audited); refused on another status. */
+  readonly waiveCharge?: unknown;
 }
 
 /** OQ-103: what the bounce charge is raised against, read before the transaction opens (OQ-64, OQ-78). */
@@ -71,6 +77,8 @@ export interface ChequeBillingParty {
   readonly unitLabel: string | null;
   /** BR-BIL-04 / BR-PRK-08: a blocked unit or a parking space is never invoiced. */
   readonly billable: boolean;
+  /** OQ-133: why the party is not billable, as its own label (`billable` when it is). */
+  readonly state: BounceParty;
 }
 
 /**
@@ -86,6 +94,7 @@ export async function chequeBillingParty(
 ): Promise<ChequeBillingParty> {
   if (account.unitId) {
     const [unit] = await d.parties.units(tenantId, propertyId, [account.unitId]);
+    const billable = !!unit && unit.status !== 'blocked' && !unit.isParkingSpace;
     const occupant = (await d.parties.primaryOccupants(tenantId, propertyId, [account.unitId], now))[0];
     const members = occupant ? await d.parties.members(tenantId, propertyId, [occupant.memberId]) : [];
     const names = new Map(members.filter((m) => m.status !== 'archived').map((m) => [m.id, m.name] as const));
@@ -93,7 +102,8 @@ export async function chequeBillingParty(
       party: { kind: 'unit', id: account.unitId },
       billTo: billToOf({ kind: 'unit', occupantMemberId: occupant?.memberId ?? null }, names),
       unitLabel: unit?.code ?? null,
-      billable: !!unit && unit.status !== 'blocked' && !unit.isParkingSpace,
+      billable,
+      state: billable ? 'billable' : 'unit_not_billable',
     };
   }
   const memberId = account.memberId ?? '';
@@ -104,6 +114,7 @@ export async function chequeBillingParty(
     billTo: live ? billToOf({ kind: 'member', memberId }, new Map([[member.id, member.name]])) : null,
     unitLabel: null,
     billable: !!live,
+    state: live ? 'billable' : 'member_archived',
   };
 }
 
@@ -144,21 +155,41 @@ async function clearProvisional(
 ): Promise<PaymentEffects> {
   const rows = (await tx.payments.allocationsOf([payment.id])).get(payment.id) ?? [];
   const clearing = must(provisionalClearing(allocationFacts(rows)));
-  // ADR-0015: the payer's open invoices FOR UPDATE ascending id; a clearance replays their paid amount only.
+  // ADR-0015: the payer's open invoices FOR UPDATE ascending id, before the cheque's provisional rows are reversed.
   const open = await tx.payments.openInvoicesOf(account.id);
-  const chosen = validateManualAllocation({
-    amountMinor: payment.amountMinor,
-    invoices: open.map((o) => allocationInvoiceOf(o.invoice, o.lines)),
-    requested: clearing.requested,
-  });
+  const reversed = reversalRows(ctx, payment, account, rows, clearing.reversals);
+  if (reversed.length > 0) await tx.payments.insertAllocations(reversed);
+  // OQ-132: with its own rows reversed, what other cheques still hold provisionally is not open to this one; each amount is
+  // cut to what its invoice still has open and the rest goes to advance (audited). Unreachable today; never stuck.
+  const held = await tx.payments.provisionalOutstanding(open.map((o) => o.invoice.id));
+  const invoices = open.map((o) => allocationInvoiceOf(o.invoice, o.lines, held.get(o.invoice.id) ?? 0n));
+  const fit = clearanceFit(
+    clearing.requested,
+    invoices.map((i) => ({ invoiceId: i.invoiceId, openMinor: i.totalMinor - i.settledMinor })),
+  );
+  const chosen = validateManualAllocation({ amountMinor: payment.amountMinor, invoices, requested: fit.fitted });
   if (!chosen.ok)
     abort(
       domainError('INVALID_STATE', 'The cheque’s provisional allocation no longer fits its invoices (OQ-05)', [
         { reason: 'provisional_allocation_stale' },
       ]),
     );
-  const reversed = reversalRows(ctx, payment, account, rows, clearing.reversals);
-  if (reversed.length > 0) await tx.payments.insertAllocations(reversed);
+  if (fit.unplacedMinor > 0n)
+    await tx.audit.record({
+      action: 'receivables.cheque.clearance.reallocated',
+      entityType: 'payment',
+      entityId: payment.id,
+      tenantId: ctx.tenantId,
+      propertyId: ctx.propertyId,
+      ...auditBy(ctx.actor, ctx.meta),
+      before: {
+        requested: clearing.requested.map((r) => ({ invoiceId: r.invoiceId, amountMinor: r.amountMinor.toString() })),
+      },
+      after: {
+        fitted: fit.fitted.map((r) => ({ invoiceId: r.invoiceId, amountMinor: r.amountMinor.toString() })),
+        toAdvanceMinor: fit.unplacedMinor.toString(),
+      },
+    });
   const money = await writeEffectiveMoney(
     tx,
     ctx,
@@ -172,21 +203,32 @@ async function clearProvisional(
   return money.effects;
 }
 
+interface ReopenedLine {
+  readonly invoiceId: string;
+  readonly amountMinor: bigint;
+  readonly state: 'posted' | 'partially_paid';
+}
+
 interface BounceOutcome {
   readonly moneyReversed: boolean;
   readonly reversedMinor: bigint;
   readonly advanceMinor: bigint;
-  readonly invoices: {
-    readonly invoiceId: string;
-    readonly amountMinor: bigint;
-    readonly state: 'posted' | 'partially_paid';
-  }[];
+  readonly invoices: ReopenedLine[];
+  /** OQ-126: the credit of the lot that later invoices had used, reversed first, and those invoices. */
+  readonly creditReversedMinor: bigint;
+  readonly creditInvoices: ReopenedLine[];
 }
 
+const reopenedState = (state: string): 'posted' | 'partially_paid' =>
+  state === 'partially_paid' ? 'partially_paid' : 'posted';
+
 /**
- * PAY-05 / E2E-04 / RCT-06: the exact reversal of a bounced cheque. With its money in effect: reversal rows, the invoices
- * reopened (locked ascending id), the overpayment lot reversed whole, one `cheque_bounced` ledger row; otherwise the provisional
- * allocations are reversed and nothing financial changes.
+ * PAY-05 / E2E-04 / RCT-06 / OQ-126: the exact reversal of a bounced cheque. With its money in effect: the live credit
+ * applications of its lot are reversed newest first (append-only rows, OQ-62), then its allocations (reversal rows) and its lot
+ * (reversed whole); every invoice touched (the union of the cheque's and the credited ones, locked once in ascending id after
+ * the account and the payment row) is reopened through the invoice machine once, from its final state; one `cheque_bounced`
+ * ledger row carries the combined delta (ADR-0015 addendum F). Otherwise the provisional allocations are reversed and nothing
+ * financial changes.
  */
 async function reverseBounce(
   tx: ReceivablesTx,
@@ -202,35 +244,64 @@ async function reverseBounce(
     posted: payment.postedAt !== null,
     creditOnReceipt: payment.creditOnReceipt ?? null,
   });
-  // ADR-0015: the invoices the cheque settled, FOR UPDATE in ascending id, after the account and the payment row.
-  const touched = moneyInEffect ? [...new Set(liveAllocationRows(rows).map((r) => r.invoiceId))].sort() : [];
+  // Read under the account lock: the lots of the cheque and what later invoices took from them (OQ-126).
+  const lots = moneyInEffect ? (await tx.payments.overpaymentLotsOf(payment.id)).filter((l) => !l.reversed) : [];
+  const applications = lots.length > 0 ? await tx.credit.liveApplicationsOfLots(lots.map((l) => l.lotId)) : [];
+  // ADR-0015 / OQ-126: the union of the invoices the cheque settled and those its lot paid, FOR UPDATE once, ascending id.
+  const touched = moneyInEffect
+    ? [
+        ...new Set([...liveAllocationRows(rows).map((r) => r.invoiceId), ...applications.map((a) => a.invoiceId)]),
+      ].sort()
+    : [];
   const invoices: InvoiceRow[] = [];
   for (const id of touched) {
     const invoice = await tx.invoices.get(id, { forUpdate: true });
     if (invoice) invoices.push(invoice);
   }
-  const lots = moneyInEffect ? (await tx.payments.overpaymentLotsOf(payment.id)).filter((l) => !l.reversed) : [];
-  const reversal = must(
-    bounceReversal({
+  const result = must(
+    bounceWithCredit({
       amountMinor: payment.amountMinor,
       moneyInEffect,
       allocations: allocationFacts(rows),
+      lots: lots.map((l) => ({ lotId: l.lotId, originalMinor: l.originalMinor, remainingMinor: l.remainingMinor })),
+      applications: applications.map((a) => ({
+        id: a.id,
+        lotId: a.lotId,
+        invoiceId: a.invoiceId,
+        amountMinor: a.amountMinor,
+        appliedAt: a.createdAt.toISOString(),
+      })),
       invoices: invoices.map((i) => ({
         invoiceId: i.id,
         totalMinor: i.totalMinor,
         paidMinor: i.amountPaidMinor,
         state: i.status,
       })),
-      lots: lots.map((l) => ({ lotId: l.lotId, originalMinor: l.originalMinor, remainingMinor: l.remainingMinor })),
     }),
   );
-  const reversed = reversalRows(ctx, payment, account, rows, reversal.reversals);
+  // OQ-126 / OQ-62: the credit returns to the lot first, newest application first (append-only reversal rows).
+  for (const r of result.credit.reversals)
+    await tx.credit.insertApplication(
+      {
+        id: ctx.ids.next(),
+        accountId: account.id,
+        lotId: r.lotId,
+        invoiceId: r.invoiceId,
+        reversesId: r.reversesId,
+        amountMinor: r.amountMinor,
+      },
+      'Cheque bounced (PAY-05, OQ-126)',
+    );
+  const reversed = reversalRows(ctx, payment, account, rows, result.bounce.reversals);
   if (reversed.length > 0) await tx.payments.insertAllocations(reversed);
-  // ADR-0011: each invoice goes back through the invoice machine (one allocation per invoice and payment, 0050).
+  // ADR-0011 Addendum B: each invoice goes back through the invoice machine once, to its final state.
   const byId = new Map(invoices.map((i) => [i.id, i] as const));
-  for (const r of reversal.invoices) {
+  const finalState = new Map<string, string>();
+  for (const r of result.invoices) {
     const invoice = byId.get(r.invoiceId);
     if (!invoice) abort(domainError('INVALID_STATE', 'A reopened invoice is missing'));
+    finalState.set(r.invoiceId, r.stateAfter);
+    if (r.stateAfter === invoice.status && r.paidAfterMinor === invoice.amountPaidMinor) continue;
     const next: InvoiceRow = {
       ...invoice,
       status: r.stateAfter,
@@ -238,9 +309,8 @@ async function reverseBounce(
       version: invoice.version + 1,
     };
     if (!(await tx.invoices.update(next, invoice.version))) abort(versionConflict());
-    byId.set(r.invoiceId, next);
   }
-  for (const lot of reversal.lotReversals)
+  for (const lot of result.bounce.lotReversals)
     await tx.credit.insertLotReversal({
       id: ctx.ids.next(),
       accountId: account.id,
@@ -249,21 +319,22 @@ async function reverseBounce(
       // The lot reversal names its cause; the staff's bounce reason stays on the cheque's history (never in the audit log).
       reason: 'Cheque bounced (PAY-05)',
     });
-  if (reversal.ledger) {
+  if (result.ledger) {
     const next = must(
       nextLedgerEntry(
         { seq: account.ledgerSeq, balance: account.balanceMinor, advance: account.advanceBalanceMinor },
-        reversal.ledger,
+        result.ledger,
       ),
     );
+    // ADR-0015 addendum F: one combined row for the allocations, the credit reversal and the lot reversal.
     await tx.ledger.append({
       accountId: account.id,
       seq: next.seq,
       businessDate: gate.today,
       entryType: 'cheque_bounced',
       refType: 'payment',
-      balanceDelta: reversal.ledger.balanceDelta,
-      advanceDelta: reversal.ledger.advanceDelta,
+      balanceDelta: result.ledger.balanceDelta,
+      advanceDelta: result.ledger.advanceDelta,
       balanceAfter: next.balanceAfter,
       advanceAfter: next.advanceAfter,
       refId: payment.id,
@@ -276,48 +347,68 @@ async function reverseBounce(
   }
   return {
     moneyReversed: moneyInEffect,
-    reversedMinor: reversal.reversedMinor,
-    advanceMinor: reversal.advanceMinor,
-    invoices: reversal.invoices.map((r) => ({
+    reversedMinor: result.bounce.reversedMinor,
+    advanceMinor: result.bounce.advanceMinor,
+    invoices: result.bounce.invoices.map((r) => ({
       invoiceId: r.invoiceId,
       amountMinor: r.amountMinor,
-      state: r.stateAfter === 'partially_paid' ? 'partially_paid' : 'posted',
+      state: reopenedState(finalState.get(r.invoiceId) ?? r.stateAfter),
+    })),
+    creditReversedMinor: result.credit.appliedMinor,
+    creditInvoices: result.credit.invoices.map((r) => ({
+      invoiceId: r.invoiceId,
+      amountMinor: r.amountMinor,
+      state: reopenedState(finalState.get(r.invoiceId) ?? r.stateAfter),
     })),
   };
 }
 
+/** OQ-127: a lock wait or a version race stays a retryable 409; any other refusal of the charge's posting is recorded. */
+const RETRYABLE = new Set<string>(['CONFLICT', 'VERSION_CONFLICT']);
+
+interface ChargeResult {
+  readonly outcome: BounceChargeOutcome;
+  readonly invoiceId: string | null;
+  readonly errorCode: string | null;
+}
+
 /**
- * OQ-103 / PAY-05: the bounce charge, as an ad-hoc invoice posted in the bounce transaction (the I4 posting engine, its own
- * series row last). The configured head is re-checked live now (slice 1 note m10); none when unset; a blocked unit is never
- * invoiced (BR-BIL-04).
+ * OQ-103 / OQ-127 / OQ-131 / OQ-133 / PAY-05: the bounce charge, as an ad-hoc invoice posted in the bounce transaction (the I4
+ * posting engine, its own series row last). The configured head is re-checked live now (slice 1 note m10); none when unset;
+ * `waived` when staff waived it; a party that is not billable is skipped under its own label. The posting runs inside a
+ * savepoint: when it refuses (a taxed head without a tax registration, an exhausted series), the savepoint rolls back, the
+ * bounce still commits and the outcome is `charge_not_postable` with the error code (OQ-127). A lock timeout or a version race
+ * is rethrown, a retryable 409.
  */
 async function raiseBounceCharge(
   tx: ReceivablesTx,
   ctx: PostingContext,
   billing: ChequeBillingParty | null,
-): Promise<{
-  readonly outcome: NonNullable<ChequeStatusChangeRow['bounceChargeOutcome']>;
-  readonly invoiceId: string | null;
-}> {
+  waive: boolean,
+): Promise<ChargeResult> {
   const settings = (await tx.paymentSettings.get())?.settings ?? null;
-  if (!settings) return { outcome: 'none', invoiceId: null };
+  if (!settings) return { outcome: 'none', invoiceId: null, errorCode: null };
   const live = new Set((await tx.chargeHeads.listLive()).map((h) => h.id));
-  const plan = bounceChargePlan(settings, live);
-  if (plan.kind === 'none') return { outcome: 'none', invoiceId: null };
-  if (plan.kind === 'skipped') return { outcome: plan.reason, invoiceId: null };
-  if (!billing || !billing.billable) return { outcome: 'unit_not_billable', invoiceId: null };
-  const lines = await chargeHeadLines(tx.chargeHeads, [
-    { chargeHeadId: plan.chargeHeadId, description: null, amountMinor: plan.amountMinor },
-  ]);
-  const draft: PostingDraft = {
-    party: billing.party,
-    lines,
-    billTo: billing.billTo,
-    unitLabel: billing.unitLabel,
-  };
-  const [posted] = await postInvoices(tx, ctx, [draft]);
-  if (!posted) abort(domainError('INVALID_STATE', 'The bounce charge was not posted'));
-  return { outcome: 'charged', invoiceId: posted.invoice.id };
+  const decision = bounceChargeDecision({ settings, liveHeadIds: live, waive, party: billing?.state ?? null });
+  if (decision.kind === 'none') return { outcome: 'none', invoiceId: null, errorCode: null };
+  if (decision.kind === 'skipped') return { outcome: decision.outcome, invoiceId: null, errorCode: null };
+  const party = billing as ChequeBillingParty;
+  try {
+    const invoiceId = await tx.savepoint(async () => {
+      const lines = await chargeHeadLines(tx.chargeHeads, [
+        { chargeHeadId: decision.chargeHeadId, description: null, amountMinor: decision.amountMinor },
+      ]);
+      const draft: PostingDraft = { party: party.party, lines, billTo: party.billTo, unitLabel: party.unitLabel };
+      const [posted] = await postInvoices(tx, ctx, [draft]);
+      if (!posted) abort(domainError('INVALID_STATE', 'The bounce charge was not posted'));
+      return posted.invoice.id;
+    });
+    return { outcome: 'charged', invoiceId, errorCode: null };
+  } catch (e) {
+    if (e instanceof UseCaseAbort && !RETRYABLE.has(e.error.code))
+      return { outcome: 'charge_not_postable', invoiceId: null, errorCode: e.error.code };
+    throw e;
+  }
 }
 
 /**
@@ -335,6 +426,8 @@ export async function changeChequeStatus(
     readonly date: LocalDate;
     readonly reason: string | null;
     readonly billing: ChequeBillingParty | null;
+    /** OQ-131: the configured bounce charge is waived for this bounce. */
+    readonly waiveCharge?: boolean;
   },
 ): Promise<PaymentRow> {
   const target = must(chequeStatusTransition(payment, input.status));
@@ -359,7 +452,15 @@ export async function changeChequeStatus(
   if (step.allocations === 'clear_provisional') cleared = await clearProvisional(tx, ctx, gate, payment, account);
   if (target === 'bounced') bounce = await reverseBounce(tx, ctx, gate, payment, account);
 
-  // OQ-06 / RCT-06: the receipt moves along its machine; a cancelled receipt keeps its number (BR-MNY-05).
+  const moved: PaymentRow = { ...payment, state: target, version: payment.version + 1 };
+  if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
+
+  // OQ-103: the bounce charge takes its invoice series row, the last lock of the posting (ADR-0015).
+  const charge =
+    target === 'bounced' ? await raiseBounceCharge(tx, ctx, input.billing, input.waiveCharge === true) : null;
+
+  // OQ-06 / RCT-06: the receipt moves along its machine; a cancelled receipt keeps its number (BR-MNY-05). ADR-0015 addendum
+  // E and F: the receipt row is written after the payment row and the series rows (here, the bounce charge's).
   let receipt: ReceiptRow | null = null;
   let receiptBefore: ReceiptRow['state'] | null = null;
   if (step.receipt) {
@@ -372,12 +473,6 @@ export async function changeChequeStatus(
       abort(versionConflict());
     receipt = { ...receipt, state: moved, version: receipt.version + 1 };
   }
-
-  const moved: PaymentRow = { ...payment, state: target, version: payment.version + 1 };
-  if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
-
-  // OQ-103: the bounce charge is the last write that locks (its invoice series row).
-  const charge = target === 'bounced' ? await raiseBounceCharge(tx, ctx, input.billing) : null;
 
   await tx.payments.insertStatusChange({
     id: ctx.ids.next(),
@@ -412,8 +507,12 @@ export async function changeChequeStatus(
             reversedMinor: bounce.reversedMinor.toString(),
             advanceReversedMinor: bounce.advanceMinor.toString(),
             invoices: bounce.invoices.map((i) => i.invoiceId),
+            creditReversedMinor: bounce.creditReversedMinor.toString(),
+            creditInvoices: bounce.creditInvoices.map((i) => i.invoiceId),
             bounceCharge: charge?.outcome ?? 'none',
             bounceChargeInvoiceId: charge?.invoiceId ?? null,
+            ...(charge?.errorCode ? { bounceChargeErrorCode: charge.errorCode } : {}),
+            waiveCharge: input.waiveCharge === true,
           }
         : {}),
       ...(input.reason !== null ? { reasonLength: input.reason.length } : {}),
@@ -438,7 +537,7 @@ export async function changeChequeStatus(
       tenantId: ctx.tenantId,
       propertyId: ctx.propertyId,
       aggregateId: payment.id,
-      payload: succeededPayload(moved, account, gate.entity.id, cleared, receipt.id),
+      payload: succeededPayload(moved, account, gate.entity.id, cleared, receipt.id, gate.today),
     });
   if (receipt && receipt.state === 'issued') {
     const issued: ReceiptIssuedPayload = {
@@ -448,6 +547,7 @@ export async function changeChequeStatus(
       state: 'issued',
       amountMinor: payment.amountMinor.toString(),
       issueDate: receipt.issueDate,
+      receiptVersion: receipt.version,
     };
     await tx.outbox.append({
       type: RECEIPT_ISSUED,
@@ -474,6 +574,12 @@ export async function changeChequeStatus(
       })),
       receiptId: receipt.id,
       bounceChargeInvoiceId: charge?.invoiceId ?? null,
+      creditReversedMinor: bounce.creditReversedMinor.toString(),
+      creditInvoices: bounce.creditInvoices.map((i) => ({
+        invoiceId: i.invoiceId,
+        amountMinor: i.amountMinor.toString(),
+        state: i.state,
+      })),
     };
     await tx.outbox.append({
       type: CHEQUE_BOUNCED,
@@ -490,6 +596,7 @@ export async function changeChequeStatus(
       amountMinor: payment.amountMinor.toString(),
       cancelledOn: gate.today,
       cause: 'cheque_bounced',
+      receiptVersion: receipt.version,
     };
     await tx.outbox.append({
       type: RECEIPT_CANCELLED,
@@ -499,5 +606,29 @@ export async function changeChequeStatus(
       payload: cancelled,
     });
   }
+  // OQ-127 / OQ-133 (NFR-13): a configured charge that did not post is an alert, never silent.
+  if (charge && SKIP_ALERTS.has(charge.outcome)) {
+    const skipped: ChequeBounceChargeSkippedPayload = {
+      paymentId: payment.id,
+      accountId: account.id,
+      outcome: charge.outcome as ChequeBounceChargeSkippedPayload['outcome'],
+      errorCode: charge.errorCode,
+    };
+    await tx.outbox.append({
+      type: CHEQUE_BOUNCE_CHARGE_SKIPPED,
+      tenantId: ctx.tenantId,
+      propertyId: ctx.propertyId,
+      aggregateId: payment.id,
+      payload: skipped,
+    });
+  }
   return moved;
 }
+
+const SKIP_ALERTS = new Set<BounceChargeOutcome>([
+  'charge_head_inactive',
+  'unit_not_billable',
+  'member_archived',
+  'party_mismatch',
+  'charge_not_postable',
+]);

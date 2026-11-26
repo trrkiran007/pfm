@@ -2,6 +2,7 @@ import { abort, must } from '@propsquare/application-kernel';
 import {
   nextLedgerEntry,
   paymentEffects,
+  paymentRealisation,
   type AllocationInvoice,
   type AllocationResult,
   type PaymentAllocationFact,
@@ -165,13 +166,14 @@ export async function writeEffectiveMoney(
   return { effects, allocations };
 }
 
-/** Architect m6 / ADR-0006: the `payment.succeeded.v1` payload of money that just took effect. */
+/** Architect m6 / ADR-0006 / OQ-128: the `payment.succeeded.v1` payload of money that just took effect on `postedOn`. */
 export function succeededPayload(
   payment: PaymentRow,
   account: AccountRow,
   collectingEntityId: string,
   effects: PaymentEffects,
   receiptId: string,
+  postedOn: LocalDate,
 ): PaymentSucceededPayload {
   return {
     paymentId: payment.id,
@@ -189,5 +191,9 @@ export function succeededPayload(
       state: e.stateAfter as 'partially_paid' | 'paid',
     })),
     receiptId,
+    // OQ-128: a cheque whose money took effect at received (credit on receipt) is subject to realisation.
+    realisation: paymentRealisation({ mode: payment.mode, state: payment.state }),
+    // ADR-0015 addendum F: the posting day (the ledger business date); paymentDate stays a display field.
+    postedOn,
   };
 }

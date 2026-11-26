@@ -14,6 +14,7 @@ import {
 import {
   allocate,
   approvalsSatisfied,
+  chequeDuplicateKeyOf,
   chequeStepEffects,
   decidableApprovals,
   DEFAULT_PAYMENT_SETTINGS,
@@ -26,6 +27,7 @@ import {
   planOfflinePayment,
   plannedRecorderRole,
   RECEIPT_SERIES,
+  readsBounceParty,
   receiptWatermark,
   ReceivablesErrorCodes,
   requireReason,
@@ -161,6 +163,8 @@ export function parseInstrumentUploadKey(key: unknown, tenantId: string, propert
 export const INSTRUMENT_UPLOAD_TYPES = ['image/png', 'image/jpeg', 'application/pdf'] as const;
 export const INSTRUMENT_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
 const INSTRUMENT_UPLOAD_TTL_SECONDS = 600;
+/** Contract-tester gap 4 (API-07): instrument uploads one user may request per hour (the shared limiter). */
+export const INSTRUMENT_UPLOADS_PER_HOUR = 60;
 
 /** OQ-119 / API-07: the signed POST of an instrument photo; bound to the object store by the composition root. */
 export interface InstrumentUploadSigner {
@@ -170,6 +174,11 @@ export interface InstrumentUploadSigner {
     readonly maxBytes: number;
     readonly expiresInSeconds: number;
   }): Promise<{ readonly url: string; readonly fields: Record<string, string>; readonly expiresAt: string }>;
+  /**
+   * Architect m6 (API-07): the stored object's type and size, or null when nothing is stored under the key. A cheque is
+   * recorded with a key only when its object is in the store; without this port every key is refused (fail closed).
+   */
+  inspectObject?(key: string): Promise<{ readonly contentType: string; readonly sizeBytes: number } | null>;
 }
 
 export interface InstrumentUploadDto {
@@ -285,6 +294,21 @@ export interface PaymentDto {
    * property that were not rejected. A warning: the payment is recorded all the same.
    */
   readonly duplicateReference?: { readonly paymentIds: readonly string[] };
+  /**
+   * OQ-130: on a record response only, when this cheque's bank and number (normalised) match other cheques of the property
+   * that were not rejected (bounced included). A warning: the cheque is recorded all the same.
+   */
+  readonly duplicateCheque?: { readonly paymentIds: readonly string[] };
+}
+
+/**
+ * Architect m7 (F11): what a keyed payment write stores as its first answer: ids only. The body is rebuilt from the rows on a
+ * replay, so a bounce reason, a bank or a cheque number is never kept in the idempotency table.
+ */
+interface StoredPaymentAnswer {
+  readonly paymentId: string;
+  readonly duplicateReference?: readonly string[];
+  readonly duplicateCheque?: readonly string[];
 }
 
 export interface ReceiptDto {
@@ -698,7 +722,7 @@ async function postPayment(
       advanceMinor: money.effects.advanceMinor,
       invoiceIds: money.effects.invoices.map((e) => e.invoiceId),
     };
-    succeeded = (receiptId) => succeededPayload(payment, account, gate.entity.id, money.effects, receiptId);
+    succeeded = (receiptId) => succeededPayload(payment, account, gate.entity.id, money.effects, receiptId, today);
   }
   // RCT-02 / BR-MNY-05: the receipt series row is the last lock; the number is taken here and nowhere else.
   const startYear = seriesStartYear(financialYearOf(today, gate.settings.financialYearStartMonth));
@@ -777,6 +801,7 @@ async function postPayment(
     state: receipt.state === 'provisional' ? 'provisional' : 'issued',
     amountMinor: payment.amountMinor.toString(),
     issueDate: today,
+    receiptVersion: receipt.version,
   };
   await tx.outbox.append({
     type: RECEIPT_ISSUED,
@@ -858,6 +883,36 @@ export class PaymentService {
     });
   }
 
+  /** Architect m7 (F11): the payment answer rebuilt from its rows and the ids a keyed write stored. */
+  private async rebuild(tx: ReceivablesTx, stored: StoredPaymentAnswer): Promise<PaymentDto | null> {
+    const row = await tx.payments.get(stored.paymentId);
+    if (!row) return null;
+    const view = await this.detail(tx, row);
+    return {
+      ...view,
+      ...(stored.duplicateReference ? { duplicateReference: { paymentIds: stored.duplicateReference } } : {}),
+      ...(stored.duplicateCheque ? { duplicateCheque: { paymentIds: stored.duplicateCheque } } : {}),
+    };
+  }
+
+  /** Architect m7 (F11): a replay of a keyed payment write, its body rebuilt; 422 when the key was used for another request. */
+  private async replayPayment(
+    e: Entered,
+    propertyId: string,
+    actor: Actor,
+    idem: IdempotencyKeyInput,
+  ): Promise<{ hit: false } | { hit: true; result: Awaited<R<IdempotentResponse<PaymentDto>>> }> {
+    const stored = await this.d.uow.storedIdempotency({ tenantId: e.tenantId, propertyId }, actor.userId, idem.key);
+    if (!stored || stored.statusCode === null) return { hit: false };
+    if (stored.requestHash !== idem.requestHash) return { hit: true, result: reused() };
+    const status = stored.statusCode;
+    const body = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, (tx) =>
+      this.rebuild(tx, stored.response as StoredPaymentAnswer),
+    );
+    if (!body) throw new Error('the stored payment of a replay was not found');
+    return { hit: true, result: ok({ status, body, replayed: true }) };
+  }
+
   /** A replay of a keyed write: the stored first answer, or 422 when the key was used for another request. */
   private async replay<T>(
     e: Entered,
@@ -893,8 +948,11 @@ export class PaymentService {
       propertyId,
     });
     if (bad) return err(bad);
-    const replayed = await this.replay<PaymentDto>(e.value, propertyId, actor, idem);
+    const replayed = await this.replayPayment(e.value, propertyId, actor, idem);
     if (replayed.hit) return replayed.result;
+    // Architect m6 (API-07): an instrument key names an object that is in the store, of an accepted type and size.
+    const stored = input.instrumentUploadKey ? await this.inspectInstrument(input.instrumentUploadKey) : null;
+    if (stored) return err(stored);
     const ctx = ctxOf(this.d, e.value, propertyId, actor, meta);
     const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
     return auditDenialAfter(this.d, actor, 'payment:create', e.value, propertyId, meta, (deny) =>
@@ -971,6 +1029,10 @@ export class PaymentService {
               // OQ-125 (F11): a repeated non-cash reference is a warning, compared inside this transaction.
               const referenceKey = referenceKeyOf(row.mode, row.reference);
               const duplicates = referenceKey ? await tx.payments.duplicateReferences(row.mode, referenceKey) : [];
+              // OQ-130: a cheque also warns on the same bank and cheque number (bounced included, rejected excluded).
+              const chequeKey =
+                row.mode === 'cheque' ? chequeDuplicateKeyOf(row.bankName, row.chequeNumber ?? null) : null;
+              const sameCheque = chequeKey ? await tx.payments.duplicateCheques(chequeKey.bank, chequeKey.number) : [];
               await tx.payments.insert(row);
               await tx.audit.record({
                 action: 'receivables.payment.recorded',
@@ -988,6 +1050,7 @@ export class PaymentService {
                   approvals: [...plan.approvals],
                   manualAllocation: row.manualAllocation !== null,
                   duplicateReference: duplicates.length,
+                  ...(row.mode === 'cheque' ? { duplicateCheque: sameCheque.length } : {}),
                 },
               });
               if (plan.initialState === 'pending_confirmation') {
@@ -1011,12 +1074,19 @@ export class PaymentService {
               }
               // PAY-05: a cheque's history starts with its first state, dated by the payment date.
               if (row.mode === 'cheque') await this.history(tx, row, null, row.state, row.paymentDate);
-              const view = await this.detail(tx, row);
-              fresh = duplicates.length > 0 ? { ...view, duplicateReference: { paymentIds: duplicates } } : view;
-              return { status: 201, body: fresh };
+              const answer: StoredPaymentAnswer = {
+                paymentId: row.id,
+                ...(duplicates.length > 0 ? { duplicateReference: duplicates } : {}),
+                ...(sameCheque.length > 0 ? { duplicateCheque: sameCheque } : {}),
+              };
+              fresh = await this.rebuild(tx, answer);
+              // Architect m7 (F11): the stored answer holds ids only; the body is rebuilt on a replay.
+              return { status: 201, body: answer };
             },
           );
-          const body = written.replayed ? (written.body as PaymentDto) : (fresh as PaymentDto | null);
+          const body = written.replayed
+            ? await this.rebuild(tx, written.body as StoredPaymentAnswer)
+            : (fresh as PaymentDto | null);
           if (!body) throw new Error('the payment response was not built');
           return ok({ status: written.status, body, replayed: written.replayed });
         }),
@@ -1230,20 +1300,29 @@ export class PaymentService {
     } else if (input.reason !== undefined && input.reason !== null) {
       return err(invalid('reason', 'only a bounce takes a reason'));
     }
-    const replayed = await this.replay<PaymentDto>(e.value, propertyId, actor, idem);
+    // OQ-131: an optional, audited waiver of the configured bounce charge, on a bounce only.
+    const waive = input.waiveCharge;
+    if (waive !== undefined && waive !== null && typeof waive !== 'boolean')
+      return err(invalid('waiveCharge', 'must be true or false'));
+    if (status !== 'bounced' && waive !== undefined && waive !== null)
+      return err(invalid('waiveCharge', 'only a bounce takes waiveCharge'));
+    const waiveCharge = waive === true;
+    const replayed = await this.replayPayment(e.value, propertyId, actor, idem);
     if (replayed.hit) return replayed.result;
     const ctx = ctxOf(this.d, e.value, propertyId, actor, meta);
     const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
     return auditDenialAfter(this.d, actor, 'payment:update', e.value, propertyId, meta, async (deny) => {
-      // OQ-103 / OQ-64: the bounce charge's party and bill-to person are read before the posting transaction opens.
+      // OQ-103 / OQ-64 / OQ-133 (architect m3): the settings are read first; the bounce charge's party and bill-to person are
+      // read from the other contexts only when a charge is configured and not waived, before the posting transaction opens.
       let billing = null as Awaited<ReturnType<typeof chequeBillingParty>> | null;
       if (status === 'bounced') {
-        const account = await this.d.uow.run(scope, async (tx) => {
+        const pre = await this.d.uow.run(scope, async (tx) => {
           const found = await tx.payments.get(paymentId);
-          return found ? tx.accounts.get(found.accountId) : null;
+          const settings = (await tx.paymentSettings.get())?.settings ?? DEFAULT_PAYMENT_SETTINGS;
+          return { account: found ? await tx.accounts.get(found.accountId) : null, settings };
         });
-        if (account)
-          billing = await chequeBillingParty(this.d, e.value.tenantId, propertyId, account, this.d.clock.now());
+        if (pre.account && readsBounceParty(pre.settings, waiveCharge))
+          billing = await chequeBillingParty(this.d, e.value.tenantId, propertyId, pre.account, this.d.clock.now());
       }
       return abortable(() =>
         this.d.uow.run(scope, async (tx) => {
@@ -1273,12 +1352,16 @@ export class PaymentService {
                 date,
                 reason,
                 billing: billing && billing.party.id === (account.unitId ?? account.memberId) ? billing : null,
+                waiveCharge,
               });
               fresh = await this.detail(tx, moved);
-              return { status: 200, body: fresh };
+              // Architect m7 (F11): ids only in the stored answer; the bounce reason is never kept there.
+              return { status: 200, body: { paymentId: moved.id } satisfies StoredPaymentAnswer };
             },
           );
-          const body = written.replayed ? (written.body as PaymentDto) : (fresh as PaymentDto | null);
+          const body = written.replayed
+            ? await this.rebuild(tx, written.body as StoredPaymentAnswer)
+            : (fresh as PaymentDto | null);
           if (!body) throw new Error('the payment response was not built');
           return ok({ status: written.status, body, replayed: written.replayed });
         }),
@@ -1296,6 +1379,7 @@ export class PaymentService {
     propertyId: string,
     contentType: string,
     meta: RequestMeta,
+    idem?: IdempotencyKeyInput,
   ): R<InstrumentUploadDto> {
     const e = await enter(this.d, actor, propertyId, 'payment:create', meta, { type: 'payment' }, 'cash_within_limit');
     if (!e.ok) return e;
@@ -1303,34 +1387,111 @@ export class PaymentService {
       return err(invalid('contentType', `must be one of ${INSTRUMENT_UPLOAD_TYPES.join(', ')}`));
     const signer = this.uploads;
     if (!signer) throw new Error('the instrument upload signer is not bound');
+    const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
+    // Contract-tester gap 4 (API-07): with an Idempotency-Key a repeat returns the same key, freshly signed; another request
+    // under the key is 422. The stored answer holds the upload id only.
+    const stored = idem ? await this.d.uow.storedIdempotency(scope, actor.userId, idem.key) : null;
+    if (idem && stored && stored.statusCode !== null) {
+      if (stored.requestHash !== idem.requestHash) return reused();
+      const { uploadId } = stored.response as { uploadId: string };
+      return ok(
+        await this.signInstrument(signer, instrumentUploadKeyOf(e.value.tenantId, propertyId, uploadId), contentType),
+      );
+    }
+    // Contract-tester gap 4: a per-user limit on the shared limiter, before anything is recorded or signed.
+    const hit = await this.d.numberLookups.hit(
+      `instrument-upload:${e.value.tenantId}:${actor.userId}`,
+      INSTRUMENT_UPLOADS_PER_HOUR,
+      3600,
+    );
+    if (!hit.allowed)
+      return err(
+        appError(AppErrorCodes.RATE_LIMITED, 'Too many instrument uploads; try again later', [
+          { window: '1h', limit: INSTRUMENT_UPLOADS_PER_HOUR },
+        ]),
+      );
     const id = this.d.ids.next();
     const key = instrumentUploadKeyOf(e.value.tenantId, propertyId, id);
     const now = this.d.clock.now();
     const expiresAt = new Date(now.getTime() + INSTRUMENT_UPLOAD_TTL_SECONDS * 1000);
-    await this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
-      await tx.payments.insertInstrumentUpload({ id, key, contentType, expiresAt });
-      await tx.audit.record({
-        action: 'receivables.payment.instrument_upload.issued',
-        entityType: 'payment_instrument_upload',
-        entityId: id,
-        tenantId: e.value.tenantId,
-        propertyId,
-        ...auditBy(actor, meta),
-        after: { contentType, expiresAt: expiresAt.toISOString() },
-      });
+    let issued: string = id;
+    await this.d.uow.run(scope, async (tx) => {
+      if (idem) {
+        const written = await idempotentWrite(
+          tx.idempotency,
+          { key: idem.key, tenantId: e.value.tenantId, actorId: actor.userId, requestHash: idem.requestHash, now },
+          async () => {
+            await this.issueInstrument(tx, e.value.tenantId, propertyId, actor, meta, {
+              id,
+              key,
+              contentType,
+              expiresAt,
+            });
+            return { status: 201, body: { uploadId: id } };
+          },
+        );
+        issued = (written.body as { uploadId: string }).uploadId;
+        return;
+      }
+      await this.issueInstrument(tx, e.value.tenantId, propertyId, actor, meta, { id, key, contentType, expiresAt });
     });
+    return ok(
+      await this.signInstrument(signer, instrumentUploadKeyOf(e.value.tenantId, propertyId, issued), contentType),
+    );
+  }
+
+  /** Architect m6 (API-07): the stored instrument photo is checked (exists, type, size); a refusal, or null when it is fine. */
+  private async inspectInstrument(key: string): Promise<DomainError | null> {
+    const refuse = () =>
+      invalid(
+        'instrumentUploadKey',
+        'must name an uploaded PNG, JPEG or PDF of at most 5 MiB issued for this property',
+      );
+    if (!this.uploads?.inspectObject) return refuse();
+    const object = await this.uploads.inspectObject(key);
+    if (!object) return refuse();
+    if (!(INSTRUMENT_UPLOAD_TYPES as readonly string[]).includes(object.contentType)) return refuse();
+    if (object.sizeBytes < 1 || object.sizeBytes > INSTRUMENT_UPLOAD_MAX_BYTES) return refuse();
+    return null;
+  }
+
+  private async signInstrument(
+    signer: InstrumentUploadSigner,
+    key: string,
+    contentType: string,
+  ): Promise<InstrumentUploadDto> {
     const signed = await signer.presignUpload({
       key,
       contentType,
       maxBytes: INSTRUMENT_UPLOAD_MAX_BYTES,
       expiresInSeconds: INSTRUMENT_UPLOAD_TTL_SECONDS,
     });
-    return ok({
+    return {
       key,
       url: signed.url,
       fields: signed.fields,
       expiresAt: signed.expiresAt,
       maxBytes: INSTRUMENT_UPLOAD_MAX_BYTES,
+    };
+  }
+
+  private async issueInstrument(
+    tx: ReceivablesTx,
+    tenantId: string,
+    propertyId: string,
+    actor: Actor,
+    meta: RequestMeta,
+    row: { readonly id: string; readonly key: string; readonly contentType: string; readonly expiresAt: Date },
+  ): Promise<void> {
+    await tx.payments.insertInstrumentUpload(row);
+    await tx.audit.record({
+      action: 'receivables.payment.instrument_upload.issued',
+      entityType: 'payment_instrument_upload',
+      entityId: row.id,
+      tenantId,
+      propertyId,
+      ...auditBy(actor, meta),
+      after: { contentType: row.contentType, expiresAt: row.expiresAt.toISOString() },
     });
   }
 

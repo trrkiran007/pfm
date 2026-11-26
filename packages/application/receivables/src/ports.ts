@@ -19,6 +19,7 @@ import type {
   PrefixHolder,
   SeriesKind,
   ApprovalKind,
+  BounceChargeOutcome,
   PaymentLedgerEntryType,
   PaymentState,
   ReceiptSeriesKind,
@@ -803,6 +804,11 @@ export interface CreditRepository {
   insertApplication(row: Omit<CreditApplicationRow, 'reversed' | 'createdAt'>, reason: string | null): Promise<void>;
   /** One application or reversal row of the property, with whether it has been reversed; null when not in this property. */
   getApplication(id: string): Promise<CreditApplicationRow | null>;
+  /**
+   * OQ-126: the live applications of these lots (positive rows no reversal names), oldest first, read under the account lock
+   * (one query).
+   */
+  liveApplicationsOfLots(lotIds: readonly string[]): Promise<CreditApplicationRow[]>;
 }
 
 /** BIL-11 / OQ-74: the opening import record and the opening sets already in force. */
@@ -1116,6 +1122,9 @@ export interface ReconciliationReader {
       /** I5 slice 3 (OQ-05): the mode and the cheque's credit-on-receipt snapshot decide whether its money is in effect. */
       readonly mode?: string;
       readonly creditOnReceipt?: boolean | null;
+      /** Architect m4 (fix pass): the state of its receipt, if any, and its live provisional allocations net of reversals. */
+      readonly receiptState?: string | null;
+      readonly liveProvisionalMinor?: bigint;
     }[]
   >;
   /** Each run with the invoices it created, for the counter check (BIL-05). */
@@ -1251,7 +1260,8 @@ export interface ChequeStatusChangeRow {
   /** PAY-05: the bounce reason (staff only, never in the audit log). */
   readonly reason: string | null;
   /** OQ-103: on a bounce, what happened to the bounce charge. */
-  readonly bounceChargeOutcome: 'none' | 'charged' | 'charge_head_inactive' | 'unit_not_billable' | null;
+  /** OQ-127 / OQ-131 / OQ-133: the split skip labels, `charge_not_postable` and `waived` (fix pass). */
+  readonly bounceChargeOutcome: BounceChargeOutcome | null;
   readonly bounceChargeInvoiceId: string | null;
   readonly createdBy: string | null;
   readonly createdAt: Date;
@@ -1307,6 +1317,11 @@ export interface PaymentRepository {
    * trimmed and case-insensitively equals `referenceKey` (already trimmed and lower-cased), oldest first.
    */
   duplicateReferences(mode: PaymentRow['mode'], referenceKey: string): Promise<string[]>;
+  /**
+   * OQ-130: the ids of the property's cheques in any state but `rejected` (bounced included) whose bank, trimmed with its
+   * inner spaces collapsed and lower-cased, and cheque number, trimmed and lower-cased, equal these keys, oldest first.
+   */
+  duplicateCheques(bankKey: string, chequeNumberKey: string): Promise<string[]>;
   /**
    * I5 slice 3 (OQ-05, OQ-114): the live provisional allocations (net of their reversals) on each of these invoices, from
    * cheques not cleared yet; an invoice with none is absent.
