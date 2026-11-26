@@ -100,18 +100,29 @@ const APPROVER_ROLES: Readonly<Record<ApprovalKind, readonly TenantRole[]>> = {
   reversal: ['PROPERTY_MANAGER', 'TENANT_ADMIN'],
 };
 
+/** OQ-122: who may reject. A tenant admin may reject a cash-limit approval (so a property without an accountant is not stuck). */
+const REJECTER_ROLES: Readonly<Record<ApprovalKind, readonly TenantRole[]>> = {
+  cash_limit: ['ACCOUNTANT', 'TENANT_ADMIN'],
+  backdate: ['PROPERTY_MANAGER', 'TENANT_ADMIN'],
+  reversal: ['PROPERTY_MANAGER', 'TENANT_ADMIN'],
+};
+
+/** OQ-07 / OQ-122: a decision approves or rejects; the roles allowed differ for the cash limit only. */
+export type ApprovalDecision = 'approve' | 'reject';
+
 /**
- * OQ-105 / OQ-106 / PAY-07: may this person give this approval? The person who recorded the payment (or requested the
- * reversal) never approves it.
+ * OQ-105 / OQ-106 / OQ-122 / PAY-07: may this person give this decision? The person who recorded the payment (or requested the
+ * reversal) never decides it. Approving a cash limit is the accountant's; rejecting it the accountant's or a tenant admin's.
  */
 export function canDecideApproval(
   kind: ApprovalKind,
   decider: { readonly role: TenantRole; readonly userId: string },
   subject: { readonly recordedBy: string },
+  decision: ApprovalDecision = 'approve',
 ): Result<true, DomainError> {
   if (decider.userId === subject.recordedBy)
     return err(domainError('FORBIDDEN', 'The person who recorded or requested this cannot approve it', [{ kind }]));
-  if (!APPROVER_ROLES[kind].includes(decider.role))
+  if (!(decision === 'reject' ? REJECTER_ROLES : APPROVER_ROLES)[kind].includes(decider.role))
     return err(domainError('FORBIDDEN', 'Your role cannot give this approval', [{ kind }]));
   return ok(true);
 }

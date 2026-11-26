@@ -41,9 +41,14 @@ export interface ChangeUsage {
   readonly accountsWithBalance: number;
   readonly accountsWithAdvance: number;
   readonly unfinishedRuns: number;
+  /**
+   * Architect M3 (I5 slice 2 fix): payments of the property not settled yet (pending confirmation, and from later slices a
+   * cheque received or deposited and an online payment initiated). Absent counts as none.
+   */
+  readonly unsettledPayments?: number;
 }
 
-export type ChangeBlocker = 'balance' | 'advance' | 'unfinished_run';
+export type ChangeBlocker = 'balance' | 'advance' | 'unfinished_run' | 'unsettled_payment';
 
 const invalid = (field: string, message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);
@@ -162,6 +167,7 @@ export function blockersOfChange(usage: ChangeUsage): ChangeBlocker[] {
   if (usage.accountsWithBalance > 0) out.push('balance');
   if (usage.accountsWithAdvance > 0) out.push('advance');
   if (usage.unfinishedRuns > 0) out.push('unfinished_run');
+  if ((usage.unsettledPayments ?? 0) > 0) out.push('unsettled_payment');
   return out;
 }
 

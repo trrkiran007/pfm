@@ -1,4 +1,4 @@
-import { defineStateMachine } from '@propsquare/shared-kernel';
+import { defineStateMachine, domainError, err, type DomainError, type Result } from '@propsquare/shared-kernel';
 
 /**
  * ADR-0011 with Addenda A and B: payment state machines, one per kind of payment. A kind's states are the only states a
@@ -55,3 +55,38 @@ export const chequePaymentMachine = defineStateMachine<ChequePaymentState>('paym
 });
 
 export type PaymentState = OnlinePaymentState | OfflinePaymentState | ChequePaymentState;
+
+/**
+ * Architect M3 (I5 slice 2 fix, OQ-67): the states of a payment that is not settled yet. While a payment of the property is
+ * in one of them, its collecting entity cannot change (ENTITY_CHANGE_BLOCKED): the payment was recorded under that entity.
+ */
+export const UNSETTLED_PAYMENT_STATES = ['pending_confirmation', 'received', 'deposited', 'initiated'] as const;
+
+/** The facts of a payment a decision needs: its channel, mode and state. */
+export interface DecidablePayment {
+  readonly channel: 'offline' | 'online';
+  readonly mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+  readonly state: PaymentState;
+}
+
+const notOnThisPath = (what: string): DomainError =>
+  domainError('INVALID_STATE', `A ${what} payment is not confirmed or rejected on this path`);
+
+/**
+ * Architect m9 (ADR-0011): the state a staff decision (confirm or reject) moves a payment to, dispatched explicitly on its
+ * channel and mode. Slice 2 decides offline non-cheque payments; the cheque path (slice 3) and the online path (slice 4) add
+ * their own branch here without touching this one. Anything else is INVALID_STATE.
+ */
+export function decisionTransition(
+  payment: DecidablePayment,
+  decision: 'confirm' | 'reject',
+): Result<OfflinePaymentState, DomainError> {
+  if (payment.channel === 'online') return err(notOnThisPath('online'));
+  if (payment.mode === 'cheque') return err(notOnThisPath('cheque'));
+  if (!(OFFLINE_PAYMENT_STATES as readonly string[]).includes(payment.state))
+    return err(domainError('INVALID_STATE', `An offline payment cannot be in ${payment.state}`));
+  return offlinePaymentMachine.transition(
+    payment.state as OfflinePaymentState,
+    decision === 'confirm' ? 'success' : 'rejected',
+  );
+}

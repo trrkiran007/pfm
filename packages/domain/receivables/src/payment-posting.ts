@@ -3,7 +3,7 @@ import type { AllocationResult } from './allocation';
 import { settlementOf } from './credit';
 import { invoiceMachine, type InvoiceState } from './invoice-machine';
 import type { LedgerDelta } from './ledger';
-import { canDecideApproval, type ApprovalKind } from './payment-approvals';
+import { canDecideApproval, type ApprovalDecision, type ApprovalKind } from './payment-approvals';
 
 /**
  * I5 slice 2 (BR-PAY-04, BR-PAY-08, BR-MNY-04, RCT-02, OQ-07, OQ-71, OQ-105, OQ-106): what posting a payment does, decided
@@ -127,6 +127,8 @@ export function decidableApprovals(input: {
   readonly deciderId: string;
   readonly recordedBy: string;
   readonly kind?: ApprovalKind | undefined;
+  /** OQ-122: approving (the default) or rejecting; a tenant admin may reject a cash limit, never approve it. */
+  readonly decision?: ApprovalDecision | undefined;
 }): Result<ApprovalKind[], DomainError> {
   if (input.deciderId === input.recordedBy)
     return err(domainError('FORBIDDEN', 'The person who recorded or requested this cannot approve it'));
@@ -136,7 +138,13 @@ export function decidableApprovals(input: {
   const asked = input.kind !== undefined ? [input.kind] : input.pending;
   const may = asked.filter((kind) =>
     input.deciderRoles.some(
-      (role) => canDecideApproval(kind, { role, userId: input.deciderId }, { recordedBy: input.recordedBy }).ok,
+      (role) =>
+        canDecideApproval(
+          kind,
+          { role, userId: input.deciderId },
+          { recordedBy: input.recordedBy },
+          input.decision ?? 'approve',
+        ).ok,
     ),
   );
   if (may.length === 0)
