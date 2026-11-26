@@ -316,7 +316,7 @@ describe('OQ-114 / BR-MNY-03 payment allocations', () => {
       s.property,
       ids.next(),
     ]);
-    expect(await codeOf(alloc(s, p, 1, s.invoice, other))).toBe('23503');
+    expect(await codeOf(alloc(s, await payment(s), 1, s.invoice, other))).toBe('23503');
     expect(
       await codeOf(q(`UPDATE receivables.payment_allocation SET amount_minor = 1 WHERE payment_id = $1`, [p])),
     ).toBe('42501');
