@@ -94,7 +94,15 @@ export class ReceivablesOfflinePaymentsController {
         actor,
         p.propertyId,
         p.paymentId,
-        { version: b.version, kind: b.kind },
+        {
+          version: b.version,
+          kind: b.kind,
+          // Architect M4: the approver's explicit allocation, paise converted to bigint here (BR-MNY-01).
+          allocation:
+            b.allocation === undefined || b.allocation === 'oldest_due'
+              ? b.allocation
+              : b.allocation.map((x) => ({ invoiceId: x.invoiceId, amountMinor: BigInt(x.amountMinor) })),
+        },
         { key: idem.key, requestHash: this.keyedHash(req, body) },
         meta,
       ),
