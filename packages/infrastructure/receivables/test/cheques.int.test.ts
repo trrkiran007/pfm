@@ -38,6 +38,8 @@ const vault = new ReceiptTokenVault(RECEIVABLES_KEY);
 const noFacts = { consumerFacts: async () => ({ memberId: null, activeUnitIds: new Set<string>() }) };
 const uploads: InstrumentUploadSigner = {
   presignUpload: async (i) => ({ url: `https://uploads.invalid/${i.key}`, fields: { key: i.key }, expiresAt: 'x' }),
+  // Fix pass (architect m6): a record checks the stored photo; this suite's issued keys stand for uploaded photos.
+  inspectObject: async () => ({ contentType: 'image/jpeg', sizeBytes: 1_024 }),
 };
 let keySeq = 0;
 const key = () => `chq-${ids.next()}-${++keySeq}`;
@@ -456,20 +458,20 @@ describe('E2E-04 / OQ-05 a cheque with credit on receipt on', () => {
     await expectBooks(f, 'E2E-04 on');
   });
 
-  it('PAY-05 (proposed OQ): a bounce whose overpayment lot a later invoice already used is refused (INVALID_STATE advance_applied), nothing changes', async () => {
+  it('OQ-126 (replaces the slice 3 advance_applied refusal, A3): a bounce whose overpayment lot a later invoice already used reverses that credit first and commits', async () => {
     const f = await fixture({ credit: true });
     const account = (await accountId(f.property, (await invoice(f)) && f.unit))!;
     const r = value(await record(f, cheque(account, { amountMinor: 200_000n })));
-    await invoice(f); // takes 82,000 of the 82,000 lot (BIL-12)
+    const later = await invoice(f); // takes 82,000 of the 82,000 lot (BIL-12)
     const d = value(await status(f, r.body.id, r.body.version, 'deposited'));
-    const before = await ledgerOf(account);
     const b = await status(f, r.body.id, d.body.version, 'bounced');
-    expect(b.ok).toBe(false);
-    if (!b.ok) {
-      expect(b.error.code).toBe('INVALID_STATE');
-      expect(JSON.stringify(b.error.details)).toContain('advance_applied');
-    }
-    expect(await ledgerOf(account)).toEqual(before);
+    expect(b.ok, JSON.stringify(b)).toBe(true);
+    expect(await invoiceRow(later.id)).toMatchObject({ status: 'posted', paid: '0' });
+    expect((await ledgerOf(account)).at(-1)).toMatchObject({
+      entry_type: 'cheque_bounced',
+      balance_delta: '200000',
+      advance_delta: '0',
+    });
     await expectBooks(f, 'advance applied');
   });
 
