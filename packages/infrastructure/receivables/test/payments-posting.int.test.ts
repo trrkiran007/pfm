@@ -1,8 +1,5 @@
-import {
-  InvoiceReconciliation,
-  PaymentService,
-  type RecordOfflinePaymentInput,
-} from '@propsquare/application-receivables';
+import { PaymentService, type RecordOfflinePaymentInput } from '@propsquare/application-receivables';
+import { InvoiceReconciliation } from '@propsquare/application-receivables/system-entry';
 import { recomputeLedger } from '@propsquare/domain-receivables';
 import { UuidV7Generator } from '@propsquare/platform';
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
@@ -539,7 +536,7 @@ describe('R-01 / BR-MNY-04 the reconciliation agrees with the payment postings',
       ids,
       clock: f.w.deps.clock,
       properties: f.w.deps.properties,
-      alerts: { alert: (name) => alerts.push(name) },
+      alerts: { alert: (name: string) => alerts.push(name) },
     });
     expect(await check.checkProperty(f.w.tenant, f.property, ids.next())).toBe(0);
     expect(alerts).toEqual([]);
