@@ -4,6 +4,9 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
 ## Unreleased — I5 Payments & Gapless Receipts
 
+### Attribution note (owner ruling 2026-11-26)
+- Many I4 commits (the 109 from slices 1 to 4, relabelled at the I4 release, and further commits from slices 5 to 8) and the 14 commits of I5 slice 0 were written by writer subagents running on Claude Haiku 5.5 or Sonnet 5.5. Their `Co-Authored-By` trailers were relabelled to Claude Opus 5.5 by message-only rewrites. The code is unchanged and the original messages are kept on the local `backup/*-pre-trailer` branches. History on `main` is not rewritten again. From I5 slice 1 on, subagents run on Opus, and any commit by another model keeps its true trailer.
+
 ### Added (I5 slice 0: I4 carry-overs)
 - Render queue for invoice PDFs, cancelled-invoice re-renders and statement exports, fed from the outbox with one job per event, idempotent, retried with backoff and dead-lettered once with an alert on any final failure; dead letters hold ids only (BIL-07, BIL-13, RCT-01, ADR-0006, CLAUDE.md sections 9 and 10).
 - One validated S3 client factory for every context, and optional server-side encryption on stored objects and signed uploads (API-07, ADR-0008, OQ-109).
