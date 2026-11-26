@@ -463,6 +463,8 @@ describe('PAY-04 / OQ-105 / OQ-119 recording a cheque and its instrument photo',
     expectShape('PaymentInstrumentUpload', res.body, 'upload');
     expect(res.body.key).toMatch(new RegExp(`^receivables/${a.tenantId}/${P}/instruments/[0-9a-f-]{36}$`));
     expect(res.body.maxBytes).toBe(5 * 1024 * 1024);
+    // Fix pass (architect m6): a record checks the stored photo, so the client's upload is played into the fake store.
+    h.uploads.stored(res.body.key, { contentType: 'image/jpeg', sizeBytes: 1_024 });
     const account = await acct('C-5');
     const rec = await offline(
       a.accountant.accessToken,
