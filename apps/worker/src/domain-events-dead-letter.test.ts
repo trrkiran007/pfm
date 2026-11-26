@@ -1,7 +1,7 @@
 import { INVOICE_POSTED_V1 } from '@propsquare/contracts';
 import { describe, expect, it, vi } from 'vitest';
 import type { IdGenerator } from '@propsquare/shared-kernel';
-import { domainEventDeadLetterOnFailed, type DomainEventFailedJob } from './event-processor';
+import { deadLetterOnExhausted, domainEventDeadLetterOnFailed, type DomainEventFailedJob } from './event-processor';
 
 /**
  * I5 slice 1 carry-over A1 (BR-COM-04, CLAUDE.md sections 10 and 1.14): the domain-events dead letter stores the event
@@ -79,5 +79,22 @@ describe('A1 (CLAUDE.md 10): the domain-events dead letter keeps the envelope id
     onFailed(fakeJob(envelope, 'delayed', 1), new Error('retry pending'));
     await new Promise((r) => setTimeout(r, 0));
     expect(query).not.toHaveBeenCalled();
+  });
+});
+
+describe('m12 (CLAUDE.md 10): an exhausted consumer is dead-lettered with the envelope ids, never the payload', () => {
+  it('BR-COM-04: a consumer whose budget ran out stores the id fields only; a synthetic name in the payload reaches neither the dead letter nor the alert', async () => {
+    const { pool, query } = fakeSystemPool();
+    const alerts = { alert: vi.fn() };
+    const record = deadLetterOnExhausted({ systemPool: pool, queue: 'domain-events', ids, alerts });
+    await record({ event: envelope, consumer: 'receivables.notifier', attempts: 3, error: 'consumer failed' });
+    expect(storedPayload(query)).toEqual({
+      id: EVENT,
+      type: INVOICE_POSTED_V1,
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      aggregateId: AGGREGATE,
+    });
+    expect(JSON.stringify([query.mock.calls, alerts.alert.mock.calls])).not.toContain(SYNTHETIC_NAME);
   });
 });
