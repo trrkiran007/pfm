@@ -27,3 +27,4 @@ export * from './payment-approvals';
 export * from './allocation';
 export * from './amount-words';
 export * from './payment-settings';
+export * from './payment-posting';

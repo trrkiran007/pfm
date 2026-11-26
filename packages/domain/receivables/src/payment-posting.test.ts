@@ -33,7 +33,10 @@ const allocInv = (id: string, due: string, total: bigint, settled = 0n): Allocat
 
 describe('BR-PAY-04 / BR-MNY-04 payment effects on invoices and the ledger', () => {
   it('BR-PAY-04: a payment that covers one invoice fully and another in part pays the first and part-pays the second', () => {
-    const allocation = allocate(150_000n, [allocInv('a', '2026-10-01', 100_000n), allocInv('b', '2026-11-01', 100_000n)]);
+    const allocation = allocate(150_000n, [
+      allocInv('a', '2026-10-01', 100_000n),
+      allocInv('b', '2026-11-01', 100_000n),
+    ]);
     if (!allocation.ok) throw new Error('allocation');
     const r = paymentEffects({
       amountMinor: 150_000n,
@@ -244,6 +247,7 @@ describe('ADR-0015 payment ledger entry types (slices 2, 3 and 5), kept apart fr
       'cheque_bounced',
       'allocation_cleared',
     ]);
-    for (const t of PAYMENT_LEDGER_ENTRY_TYPES) expect((LEDGER_ENTRY_TYPES as readonly string[]).includes(t)).toBe(false);
+    for (const t of PAYMENT_LEDGER_ENTRY_TYPES)
+      expect((LEDGER_ENTRY_TYPES as readonly string[]).includes(t)).toBe(false);
   });
 });
