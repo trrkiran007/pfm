@@ -8,7 +8,7 @@ import {
   razorpayWebhookPath,
   ReceivablesParams,
 } from '@propsquare/contracts';
-import type { GatewayCredentialView } from '@propsquare/application-receivables';
+import type { GatewayCredentialView, PaymentSettingsView } from '@propsquare/application-receivables';
 import type { Actor } from '@propsquare/shared-kernel';
 import { CurrentActor, Meta } from '../http/decorators';
 import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
@@ -26,6 +26,21 @@ const withWebhookPath = (view: GatewayCredentialView) => ({
   webhookPath: view.credentialId ? razorpayWebhookPath(view.credentialId) : null,
 });
 
+/**
+ * BR-MNY-01 (review m2): the domain holds paise as bigint; JSON carries them as integers no larger than 2^53-1. The request is
+ * parsed by the contract first (whole numbers in range, else 400), then converted here; the view converts back.
+ */
+const toNumber = (v: bigint | null): number | null => (v === null ? null : Number(v));
+const toBigint = (v: number | null | undefined): bigint | null | undefined =>
+  v === undefined ? undefined : v === null ? null : BigInt(v);
+
+const settingsView = (v: PaymentSettingsView) => ({
+  ...v,
+  partialMinimumMinor: toNumber(v.partialMinimumMinor),
+  frontDeskCashLimitMinor: Number(v.frontDeskCashLimitMinor),
+  bounceChargeMinor: toNumber(v.bounceChargeMinor),
+});
+
 @Controller({ path: 'properties', version: '1' })
 export class ReceivablesPaymentsController {
   constructor(@Inject(SERVICES) private readonly s: AppServices) {}
@@ -39,7 +54,7 @@ export class ReceivablesPaymentsController {
   @Get(':propertyId/payment-settings')
   async getPaymentSettings(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
     const p = parse(ReceivablesParams, params);
-    return unwrap(await this.s.receivables.payments.get(actor, p.propertyId, meta));
+    return settingsView(unwrap(await this.s.receivables.payments.get(actor, p.propertyId, meta)));
   }
 
   /** PAY-02 / BR-PAY-06 / BR-PAY-07 / OQ-103: change the settings the patch names, at the stored version. */
@@ -51,8 +66,17 @@ export class ReceivablesPaymentsController {
     @Meta() meta: RequestMeta,
   ) {
     const p = parse(ReceivablesParams, params);
-    const { version, ...patch } = parse(PatchPaymentSettingsBody, body);
-    return unwrap(await this.s.receivables.payments.update(actor, p.propertyId, patch, version, meta));
+    const { version, partialMinimumMinor, frontDeskCashLimitMinor, bounceChargeMinor, ...rest } = parse(
+      PatchPaymentSettingsBody,
+      body,
+    );
+    const patch = {
+      ...rest,
+      partialMinimumMinor: toBigint(partialMinimumMinor),
+      frontDeskCashLimitMinor: toBigint(frontDeskCashLimitMinor) ?? undefined,
+      bounceChargeMinor: toBigint(bounceChargeMinor),
+    };
+    return settingsView(unwrap(await this.s.receivables.payments.update(actor, p.propertyId, patch, version, meta)));
   }
 
   /** PAY-08: the masked credential of the collecting entity (configured false when none is stored). */

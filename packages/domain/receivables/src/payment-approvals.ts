@@ -31,12 +31,12 @@ export interface OfflinePaymentInput {
    * review m1), so a user holding FRONT_DESK and ACCOUNTANT is planned as ACCOUNTANT.
    */
   readonly recorderRole: TenantRole | readonly TenantRole[];
-  readonly amountMinor: number;
+  readonly amountMinor: bigint;
   readonly paymentDate: LocalDate;
   /** The property-local today (BR-MNY-06). */
   readonly today: LocalDate;
   /** BR-PAY-07 per-property limit, paise. Applies to front-desk cash only (OQ-105). */
-  readonly frontDeskCashLimitMinor: number;
+  readonly frontDeskCashLimitMinor: bigint;
   /** BR-PAY-06 per-property limit, days. A payment dated further back needs approval. */
   readonly backdateLimitDays: number;
 }
@@ -50,7 +50,9 @@ export interface OfflinePaymentPlan {
 const invalid = (field: string, message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);
 
-const isPositiveSafeInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
+/** The largest amount accepted anywhere in receivables (BR-MNY-01): 2^53-1 paise. Money is bigint (review m2). */
+const MAX_MINOR = 9_007_199_254_740_991n;
+const isPaise = (v: unknown, min: bigint): v is bigint => typeof v === 'bigint' && v >= min && v <= MAX_MINOR;
 
 /**
  * Review m1 (OQ-105): the role a recorder is planned as: the highest-ranked of the roles they hold on the property (RoleRank).
@@ -73,7 +75,9 @@ export function plannedRecorderRole(roles: TenantRole | readonly TenantRole[]): 
  * more than the limit back needs a property manager or tenant admin (`backdate`). Both may apply (OQ-07).
  */
 export function planOfflinePayment(input: OfflinePaymentInput): Result<OfflinePaymentPlan, DomainError> {
-  if (!isPositiveSafeInt(input.amountMinor)) return err(invalid('amount', 'must be a positive whole number of paise'));
+  if (!isPaise(input.amountMinor, 1n)) return err(invalid('amount', 'must be a positive whole number of paise'));
+  if (!isPaise(input.frontDeskCashLimitMinor, 0n))
+    return err(invalid('frontDeskCashLimitMinor', 'must be a whole number of paise, zero or more'));
   const ageDays = daysBetween(input.paymentDate, input.today);
   if (ageDays < 0) return err(invalid('paymentDate', 'cannot be in the future'));
   const role = plannedRecorderRole(input.recorderRole);

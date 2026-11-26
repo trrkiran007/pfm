@@ -43,12 +43,12 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
       version: r.version,
       settings: {
         partialPaymentsEnabled: r.partial_payments_enabled,
-        partialMinimumMinor: r.partial_minimum_minor === null ? null : Number(r.partial_minimum_minor),
+        partialMinimumMinor: r.partial_minimum_minor === null ? null : BigInt(r.partial_minimum_minor),
         creditOnReceipt: r.credit_on_receipt,
-        frontDeskCashLimitMinor: Number(r.front_desk_cash_limit_minor),
+        frontDeskCashLimitMinor: BigInt(r.front_desk_cash_limit_minor),
         backdateLimitDays: r.backdate_limit_days,
         bounceChargeHeadId: r.bounce_charge_head_id,
-        bounceChargeMinor: r.bounce_charge_minor === null ? null : Number(r.bounce_charge_minor),
+        bounceChargeMinor: r.bounce_charge_minor === null ? null : BigInt(r.bounce_charge_minor),
       },
     };
   }
