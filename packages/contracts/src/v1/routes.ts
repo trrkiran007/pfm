@@ -1818,7 +1818,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.createCollectingEntity,
     summary: 'Create the first collecting entity, or schedule a change for the next property-local day',
     description:
-      'RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances or unfinished runs (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). A change names replacesEntityId and replacesVersion (OQ-86). A prefix that another entity of the tenant holds, or will carry forward, under the registration is 409 CONFLICT on field prefix, as is having no default left to choose (OQ-83). Idempotent (ADR-0007).',
+      'RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances, unfinished runs or unsettled payments (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). A change names replacesEntityId and replacesVersion (OQ-86). A prefix that another entity of the tenant holds, or will carry forward, under the registration is 409 CONFLICT on field prefix, as is having no default left to choose (OQ-83). Idempotent (ADR-0007).',
     requirements: ['RWA-01', 'OQ-67', 'OQ-73', 'ADM-04', 'OQ-69'],
     params: RC.ReceivablesParams,
     body: RC.CreateCollectingEntityBody,
@@ -1848,7 +1848,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.updateCollectingEntity,
     summary: 'Edit a collecting entity while it is unused (optimistic version)',
     description:
-      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance or unfinished run exists (OQ-04). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear.',
+      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run or unsettled payment exists (OQ-04, architect M3). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear.',
     requirements: ['RWA-01', 'OQ-73'],
     params: RC.CollectingEntityItemParams,
     body: RC.PatchCollectingEntityBody,
@@ -2663,7 +2663,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     summary:
       'Record an offline payment (cash, bank transfer, UPI to the property account, demand draft) of one account',
     description:
-      'PAY-04 / BR-PAY-04 / BR-PAY-06 / BR-PAY-07 / OQ-102 / OQ-105. One billable account per payment. Allocated oldest due first unless staff name invoice amounts (PAY-06); a remainder becomes advance credit. Posts at once with a gapless receipt (RCT-01, RCT-02), or waits in pending_confirmation when it is front-desk cash above the property limit or dated beyond the back-dating limit: then nothing is allocated, numbered or posted. Front desk records cash only; consumers and auditors cannot record. Idempotent (ADR-0007).',
+      'PAY-04 / BR-PAY-04 / BR-PAY-06 / BR-PAY-07 / OQ-102 / OQ-105. One billable account per payment. Allocated oldest due first unless staff name invoice amounts (PAY-06); a remainder becomes advance credit. Posts at once with a gapless receipt (RCT-01, RCT-02), or waits in pending_confirmation when it is front-desk cash above the property limit or dated beyond the back-dating limit: then nothing is allocated, numbered or posted, and a manual allocation is checked against the open invoices now (400). Front desk records cash only; consumers and auditors cannot record. A non-cash payment whose mode and reference (trimmed, any case) match a payment of the property that was not rejected is recorded with a duplicateReference warning (OQ-125). Idempotent (ADR-0007).',
     requirements: [
       'PAY-04',
       'PAY-06',
@@ -2692,7 +2692,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RPD.examples.confirmPayment,
     summary: 'Confirm the approvals a pending payment waits for; the last one posts it with its receipt',
     description:
-      'BR-PAY-06 / BR-PAY-07 / OQ-07 / OQ-105 / OQ-106. Each approval needs its own decision: the cash limit by an accountant, back-dating by a property manager or tenant administrator, considering every role the decider holds on the property; the recorder never decides. At the version as last read. Idempotent (ADR-0007).',
+      'BR-PAY-06 / BR-PAY-07 / OQ-07 / OQ-105 / OQ-106. Each approval needs its own decision: the cash limit by an accountant, back-dating by a property manager or tenant administrator, considering every role the decider holds on the property; the recorder never decides. At the version as last read. A manual allocation recorded with the payment that no longer fits the open invoices is 409 ALLOCATION_STALE; the approver may then confirm with an explicit, audited `allocation` (oldest_due or invoice amounts) for the confirmation that posts (architect M4). Idempotent (ADR-0007).',
     requirements: ['BR-PAY-06', 'BR-PAY-07', 'OQ-07', 'OQ-105', 'OQ-106', 'RCT-01', 'RCT-02'],
     params: RP.PaymentItemParams,
     body: RP.ConfirmPaymentBody,
@@ -2709,7 +2709,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RPD.examples.rejectPayment,
     summary: 'Reject a pending payment with a reason (terminal; no number is consumed)',
     description:
-      'OQ-07. By a decider of an approval the payment waits for, never the recorder; the reason (1 to 500 characters) is kept for staff and never written to the audit log. At the version as last read.',
+      'OQ-07 / OQ-122. By a decider of an approval the payment waits for, never the recorder: the cash limit by an accountant or a tenant administrator (who may reject it but not confirm it), back-dating by a property manager or tenant administrator; the reason (1 to 500 characters after trimming) is kept for staff and never written to the audit log. At the version as last read.',
     requirements: ['OQ-07', 'BR-PAY-06', 'BR-PAY-07'],
     params: RP.PaymentItemParams,
     body: RP.RejectPaymentBody,

@@ -60,6 +60,7 @@ const receipt = {
   currency: 'INR',
   issueDate: '2026-11-26',
   issuedAt: '2026-11-26T10:00:00.000Z',
+  paymentDate: '2026-11-26',
   version: 1,
 };
 const page = <T>(item: T) => ({ items: [item], pageInfo: { nextCursor: null, hasNextPage: false } });
@@ -78,7 +79,7 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['VERSION_CONFLICT', 'INVALID_STATE', 'ENTITY_CHANGE_PENDING', 'CONFLICT'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE', 'ALLOCATION_STALE', 'ENTITY_CHANGE_PENDING', 'CONFLICT'],
     422: ['NO_COLLECTING_ENTITY', 'PROPERTY_ARCHIVED', 'NUMBER_SERIES_EXHAUSTED', 'AMOUNT_OUT_OF_RANGE'],
   },
   rejectPayment: {

@@ -17,6 +17,26 @@ const LocalDateSchema = z
   .openapi({ format: 'date', example: '2026-11-26' });
 const Text100 = z.string().trim().min(1).max(100);
 
+/**
+ * F5 (contract-tester D1): a payment date is a real calendar day of 2000 to 2999, as the I4 invoice and run contracts: an
+ * impossible day (2026-02-30) or a year outside the range is 400 VALIDATION_FAILED, never a server error.
+ */
+const isCalendarDay = (text: string): boolean => {
+  const [y, m, d] = text.split('-').map(Number) as [number, number, number];
+  const probe = new Date(Date.UTC(y, m - 1, d));
+  return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
+};
+const PaymentDaySchema = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date YYYY-MM-DD')
+  .refine((text) => Number(text.slice(0, 4)) >= 2000 && Number(text.slice(0, 4)) <= 2999, {
+    message: 'must be a day of 2000 to 2999',
+  })
+  .refine(isCalendarDay, { message: 'must be a real calendar date' })
+  .openapi({ format: 'date', example: '2026-11-26' });
+
+const ManualAllocationItem = z.object({ invoiceId: UuidV7Schema, amountMinor: Paise }).strict();
+
 export const PaymentItemParams = ReceivablesParams.extend({ paymentId: UuidV7Schema });
 export const ReceiptItemParams = ReceivablesParams.extend({ receiptId: UuidV7Schema });
 
@@ -44,11 +64,11 @@ export const RecordOfflinePaymentBody = z
     accountId: UuidV7Schema,
     mode: OfflineModeSchema,
     amountMinor: Paise,
-    paymentDate: LocalDateSchema,
+    paymentDate: PaymentDaySchema,
     reference: Text100.nullable().optional().openapi({ example: 'UTR-SYNTH-0001' }),
     bankName: Text100.nullable().optional().openapi({ example: 'Synthetic Test Bank' }),
     allocations: z
-      .array(z.object({ invoiceId: UuidV7Schema, amountMinor: Paise }).strict())
+      .array(ManualAllocationItem)
       .max(200)
       .nullable()
       .optional()
@@ -57,21 +77,35 @@ export const RecordOfflinePaymentBody = z
   .strict()
   .openapi('RecordOfflinePayment');
 
-/** OQ-07: a decision at the version as last read; `kind` decides one waiting approval, absent every one the decider may give. */
+/**
+ * OQ-07: a decision at the version as last read; `kind` decides one waiting approval, absent every one the decider may give.
+ * Architect M4 (F4): `allocation` is the approver's explicit, audited allocation for the confirmation that posts the payment:
+ * `oldest_due`, or a list of invoice amounts. It is the way past ALLOCATION_STALE; the recorded intent stays on the payment.
+ */
 export const ConfirmPaymentBody = z
-  .object({ version: VersionSchema, kind: z.enum(['cash_limit', 'backdate']).optional() })
+  .object({
+    version: VersionSchema,
+    kind: z.enum(['cash_limit', 'backdate']).optional(),
+    allocation: z
+      .union([z.literal('oldest_due'), z.array(ManualAllocationItem).min(1).max(200)])
+      .optional()
+      .openapi({
+        description:
+          'PAY-06 / architect M4: only with the confirmation that posts the payment; oldest_due, or invoice amounts (each invoice once). Audited.',
+      }),
+  })
   .strict()
   .openapi('ConfirmPayment');
 
-/** OQ-07: a rejection carries its reason (1 to 500 characters after trimming). */
+/** OQ-07: a rejection carries its reason (1 to 500 characters after trimming, as the server checks it). */
 export const RejectPaymentBody = z
   .object({
     version: VersionSchema,
     kind: z.enum(['cash_limit', 'backdate']).optional(),
-    reason: z
-      .string()
-      .max(2000)
-      .openapi({ description: 'OQ-07: 1 to 500 characters.', example: 'Cash not handed over' }),
+    reason: z.string().trim().min(1).max(500).openapi({
+      description: 'OQ-07: 1 to 500 characters after trimming leading and trailing spaces.',
+      example: 'Cash not handed over',
+    }),
   })
   .strict()
   .openapi('RejectPayment');
@@ -145,6 +179,13 @@ export const PaymentView = z
     postedAt: z.string().nullable(),
     createdAt: z.string(),
     version: z.number().int(),
+    duplicateReference: z
+      .object({ paymentIds: z.array(UuidV7Schema) })
+      .optional()
+      .openapi({
+        description:
+          'OQ-125: on a record response only, when a non-cash payment of the same mode and reference (trimmed, any case) was recorded in the property and not rejected. A warning: the payment is recorded all the same.',
+      }),
   })
   .openapi('Payment');
 
@@ -166,6 +207,9 @@ export const ReceiptView = z
     currency: z.literal('INR'),
     issueDate: LocalDateSchema,
     issuedAt: z.string(),
+    paymentDate: LocalDateSchema.openapi({
+      description: 'OQ-123: the payment’s own date, display only; the receipt is dated issueDate (the posting day).',
+    }),
     version: z.number().int(),
   })
   .openapi('Receipt');

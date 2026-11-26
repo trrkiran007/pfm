@@ -167,31 +167,36 @@ export const RECEIPT_ISSUED_V1 = 'receivables.receipt.issued.v1';
 
 const Digits = z.string().regex(/^\d+$/);
 
-export const PaymentSucceededPayloadSchema = z.object({
-  paymentId: UuidSchema,
-  accountId: UuidSchema,
-  collectingEntityId: UuidSchema,
-  channel: z.enum(['offline', 'online']),
-  mode: z.enum(['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft', 'online']),
-  paymentDate: LocalDate,
-  amountMinor: Digits,
-  allocatedMinor: Digits,
-  advanceMinor: Digits,
-  allocations: z.array(
-    z.object({ invoiceId: UuidSchema, amountMinor: Digits, state: z.enum(['partially_paid', 'paid']) }),
-  ),
-  receiptId: UuidSchema,
-});
+// F10: strict, so a payload carrying a receipt number, a token or a name is refused rather than silently carried or stripped.
+export const PaymentSucceededPayloadSchema = z
+  .object({
+    paymentId: UuidSchema,
+    accountId: UuidSchema,
+    collectingEntityId: UuidSchema,
+    channel: z.enum(['offline', 'online']),
+    mode: z.enum(['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft', 'online']),
+    paymentDate: LocalDate,
+    amountMinor: Digits,
+    allocatedMinor: Digits,
+    advanceMinor: Digits,
+    allocations: z.array(
+      z.object({ invoiceId: UuidSchema, amountMinor: Digits, state: z.enum(['partially_paid', 'paid']) }).strict(),
+    ),
+    receiptId: UuidSchema,
+  })
+  .strict();
 export type PaymentSucceededPayload = z.infer<typeof PaymentSucceededPayloadSchema>;
 
-export const ReceiptIssuedPayloadSchema = z.object({
-  receiptId: UuidSchema,
-  paymentId: UuidSchema,
-  accountId: UuidSchema,
-  state: z.enum(['issued', 'provisional']),
-  amountMinor: Digits,
-  issueDate: LocalDate,
-});
+export const ReceiptIssuedPayloadSchema = z
+  .object({
+    receiptId: UuidSchema,
+    paymentId: UuidSchema,
+    accountId: UuidSchema,
+    state: z.enum(['issued', 'provisional']),
+    amountMinor: Digits,
+    issueDate: LocalDate,
+  })
+  .strict();
 export type ReceiptIssuedPayload = z.infer<typeof ReceiptIssuedPayloadSchema>;
 
 /** The payment events (ADR-0006), registered apart from the committed receivables list. */
