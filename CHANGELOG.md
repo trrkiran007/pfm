@@ -16,6 +16,14 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
 - Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
 
+### Added (I5 slice 2: offline payments, approvals, gapless receipts)
+- Offline payments (cash, bank transfer, UPI, demand draft) recorded, confirmed and rejected under the approval rules, allocated oldest due first or manually, posted with a gapless receipt number in one transaction (PAY-04, PAY-06, BR-PAY-04, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, BR-MNY-04, BR-MNY-05, OQ-114, OQ-120 to OQ-125).
+- Staff payments and receipts lists and detail, `/me/payments` and `/me/receipts` (BR-ACC-02, OQ-118); receipt series in the number-series routes (RCT-02, ADM-04, OQ-121); payment entry types on statements (BIL-13, OQ-117).
+
+### Fixed (I5 slice 2)
+- An impossible payment date is a validation error (400), not a server error.
+- An invoice with any payment allocation can no longer be cancelled (BR-BIL-08).
+
 ### Fixed (I5 slice 1)
 - Dead letters for domain events store the event's ids only, never its payload (BR-COM-04, CLAUDE.md section 10).
 - A state machine refuses a corrupt state name instead of throwing.
