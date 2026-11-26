@@ -1,7 +1,13 @@
 import type { Actor, IdGenerator, Clock, LocalDate } from '@propsquare/shared-kernel';
 import { auditBy, SYSTEM_ACTOR_ID, type RequestMeta } from '@propsquare/application-kernel';
 import { localDateInZone } from '@propsquare/shared-kernel';
-import { balanceFinding, recomputeLedger, seriesFindings } from '@propsquare/domain-receivables';
+import {
+  balanceFinding,
+  paymentMoneyInEffect,
+  recomputeLedger,
+  seriesFindings,
+  type PaymentState,
+} from '@propsquare/domain-receivables';
 import type { PropertyDirectory, ReceivablesTx, ReceivablesUnitOfWork, ReconciliationFinding } from './ports';
 
 /** The alert sink of the reconciliation (NFR-13): the name and ids and counts only, never a personal value. */
@@ -189,13 +195,22 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
 
   // Architect m4 (F9, BR-MNY-04, BR-PAY-08): a posted payment's effective allocations plus its overpayment lot equal its
   // amount, and exactly the posted payments have one receipt (none while waiting or once rejected).
+  // I5 slice 3 (OQ-05, PAY-05): a cheque whose money is not in effect (received or deposited with credit on receipt off, or
+  // bounced) holds no effective allocation and no live lot, so its expected sum is zero.
   for (const payment of await reader.payments()) {
-    if (payment.posted && payment.allocatedMinor + payment.advanceMinor !== payment.amountMinor)
+    const inEffect = paymentMoneyInEffect({
+      mode: payment.mode ?? 'cash',
+      state: payment.state as PaymentState,
+      posted: payment.posted,
+      creditOnReceipt: payment.creditOnReceipt ?? null,
+    });
+    const expectedMinor = inEffect ? payment.amountMinor : 0n;
+    if (payment.posted && payment.allocatedMinor + payment.advanceMinor !== expectedMinor)
       out.push({
         kind: 'payment_allocation_mismatch',
         subjectKind: 'payment',
         subjectId: payment.id,
-        expected: payment.amountMinor.toString(),
+        expected: expectedMinor.toString(),
         actual: (payment.allocatedMinor + payment.advanceMinor).toString(),
       });
     const receipts = payment.posted ? 1 : 0;

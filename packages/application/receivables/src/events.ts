@@ -96,3 +96,43 @@ export interface ReceiptIssuedPayload extends Record<string, unknown> {
   readonly amountMinor: string;
   readonly issueDate: string;
 }
+
+/**
+ * I5 slice 3 (PAY-05, RCT-06, E2E-04): a cheque bounced and its receipt was cancelled (the number kept). Ids, dates, states and
+ * paise as digit strings only; never a receipt number, a cheque number, a bank, a reason or a name.
+ */
+export const CHEQUE_BOUNCED = 'receivables.cheque.bounced.v1';
+export const RECEIPT_CANCELLED = 'receivables.receipt.cancelled.v1';
+
+export interface ChequeBouncedPayload extends Record<string, unknown> {
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly collectingEntityId: string;
+  /** The property-local day the bank returned the cheque, as staff recorded it. */
+  readonly bouncedOn: string;
+  readonly amountMinor: string;
+  /** OQ-05: whether the cheque's money had taken effect (credit on receipt) and was reversed. */
+  readonly moneyReversed: boolean;
+  /** The allocations reversed and the advance lot reversed, paise. */
+  readonly reversedMinor: string;
+  readonly advanceReversedMinor: string;
+  readonly invoices: readonly {
+    readonly invoiceId: string;
+    readonly amountMinor: string;
+    readonly state: 'posted' | 'partially_paid';
+  }[];
+  readonly receiptId: string;
+  /** OQ-103: the ad-hoc invoice of the bounce charge, when one was raised. */
+  readonly bounceChargeInvoiceId: string | null;
+}
+
+export interface ReceiptCancelledPayload extends Record<string, unknown> {
+  readonly receiptId: string;
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly state: 'cancelled';
+  readonly amountMinor: string;
+  /** The property-local day of the cancellation (the posting day, ADR-0015 addendum E). */
+  readonly cancelledOn: string;
+  readonly cause: 'cheque_bounced';
+}

@@ -14,24 +14,26 @@ import {
 import {
   allocate,
   approvalsSatisfied,
+  chequeStepEffects,
   decidableApprovals,
-  decisionTransition,
   DEFAULT_PAYMENT_SETTINGS,
   financialYearCode,
   firstFreeReceiptPrefix,
   formatNumber,
-  nextLedgerEntry,
-  paymentEffects,
+  isChequeNumber,
+  paymentDecisionTransition,
+  paymentMoneyInEffect,
   planOfflinePayment,
   plannedRecorderRole,
   RECEIPT_SERIES,
+  receiptWatermark,
   ReceivablesErrorCodes,
   requireReason,
   seriesStartYear,
   validateManualAllocation,
-  type AllocationInvoice,
   type AllocationResult,
   type ApprovalKind,
+  type ReceiptWatermark,
 } from '@propsquare/domain-receivables';
 import {
   coveringGrants,
@@ -39,6 +41,7 @@ import {
   domainError,
   err,
   financialYearOf,
+  isLocalDate,
   localDateInZone,
   ok,
   type Actor,
@@ -47,18 +50,19 @@ import {
   type TenantRole,
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
+import { changeChequeStatus, chequeBillingParty, type ChequeStatusInput } from './cheque-posting';
 import type { ConsumerFactsPort } from './consumer-documents';
 import { toMinor } from './dto';
-import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type PaymentSucceededPayload, type ReceiptIssuedPayload } from './events';
+import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type ReceiptIssuedPayload } from './events';
+import { allocationInvoiceOf, liveAllocationRows, succeededPayload, writeEffectiveMoney } from './payment-money';
 import { enterPostingGate, type PostingContext, type PostingGate } from './posting';
 import type {
   AccountRow,
+  ChequeStatusChangeRow,
   CollectingEntityRow,
-  InvoiceLineRow,
-  InvoiceRow,
   ManualAllocation,
   NumberSeriesRow,
-  OfflineNonChequeMode,
+  OfflinePaymentMode,
   PaymentAllocationRow,
   PaymentApprovalRow,
   PaymentFilter,
@@ -69,6 +73,9 @@ import type {
   ReceivablesDeps,
   ReceivablesTx,
 } from './ports';
+
+export { allocationInvoiceOf } from './payment-money';
+export type { ChequeStatusInput } from './cheque-posting';
 
 /**
  * I5 slice 2 (PAY-04, PAY-06, BR-PAY-04, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, BR-MNY-03 to 05, OQ-07, OQ-71, OQ-102,
@@ -117,13 +124,60 @@ export function referenceKeyOf(mode: PaymentRow['mode'], reference: string | nul
 
 export interface RecordOfflinePaymentInput {
   readonly accountId: string;
-  readonly mode: OfflineNonChequeMode;
+  /** PAY-04: every offline mode; a cheque (slice 3) follows the cheque machine and needs its number, date and bank. */
+  readonly mode: OfflinePaymentMode;
   readonly amountMinor: bigint;
   readonly paymentDate: LocalDate;
   readonly reference: string | null;
   readonly bankName: string | null;
   /** PAY-06: invoice-level amounts chosen by staff (OQ-114); null or absent allocates oldest due first (BR-PAY-04). */
   readonly allocations?: readonly ManualAllocation[] | null;
+  /** I5 slice 3 (PAY-04): the cheque's number and date; required for a cheque, refused for any other mode. */
+  readonly chequeNumber?: string | null;
+  readonly chequeDate?: LocalDate | null;
+  /** I5 slice 3 (OQ-119): a key issued by the instrument upload route for this tenant and property. */
+  readonly instrumentUploadKey?: string | null;
+}
+
+/**
+ * OQ-119 / API-07: the object key of an instrument photo: the context, the tenant, the property and a server-made UUID only
+ * (never a file name or a number, ADR-0008).
+ */
+export const instrumentUploadKeyOf = (tenantId: string, propertyId: string, id: string): string =>
+  `receivables/${tenantId}/${propertyId}/instruments/${id}`;
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** OQ-119: the upload id of a key made for this tenant and property, or null for any other string. */
+export function parseInstrumentUploadKey(key: unknown, tenantId: string, propertyId: string): string | null {
+  if (typeof key !== 'string') return null;
+  const prefix = instrumentUploadKeyOf(tenantId, propertyId, '');
+  if (!key.startsWith(prefix)) return null;
+  const id = key.slice(prefix.length);
+  return UUID_RE.test(id) ? id : null;
+}
+
+/** OQ-119: the instrument photo types, size and link lifetime (the signed POST enforces them again at the store). */
+export const INSTRUMENT_UPLOAD_TYPES = ['image/png', 'image/jpeg', 'application/pdf'] as const;
+export const INSTRUMENT_UPLOAD_MAX_BYTES = 5 * 1024 * 1024;
+const INSTRUMENT_UPLOAD_TTL_SECONDS = 600;
+
+/** OQ-119 / API-07: the signed POST of an instrument photo; bound to the object store by the composition root. */
+export interface InstrumentUploadSigner {
+  presignUpload(input: {
+    readonly key: string;
+    readonly contentType: string;
+    readonly maxBytes: number;
+    readonly expiresInSeconds: number;
+  }): Promise<{ readonly url: string; readonly fields: Record<string, string>; readonly expiresAt: string }>;
+}
+
+export interface InstrumentUploadDto {
+  readonly key: string;
+  readonly url: string;
+  readonly fields: Record<string, string>;
+  readonly expiresAt: string;
+  readonly maxBytes: number;
 }
 
 export interface DecisionInput {
@@ -155,6 +209,29 @@ export interface PaymentAllocationDto {
   readonly invoiceId: string;
   readonly amountMinor: number;
   readonly lines: readonly { readonly lineId: string; readonly amountMinor: number }[];
+  /** I5 slice 3 (OQ-05): a cheque's allocation before clearance (credit on receipt off): nothing is paid by it yet. */
+  readonly provisional: boolean;
+}
+
+/** I5 slice 3 (PAY-05): one step of a cheque's history. */
+export interface ChequeStatusDto {
+  readonly fromState: PaymentRow['state'] | null;
+  readonly toState: PaymentRow['state'];
+  readonly statusDate: string;
+  readonly reason: string | null;
+  readonly bounceChargeOutcome: ChequeStatusChangeRow['bounceChargeOutcome'];
+  readonly bounceChargeInvoiceId: string | null;
+  readonly by: string | null;
+  readonly at: string;
+}
+
+/** I5 slice 3 (PAY-04, PAY-05): the cheque fields of a payment and its state history. */
+export interface ChequeDto {
+  readonly number: string | null;
+  readonly date: string | null;
+  /** OQ-05: the credit-on-receipt setting fixed when the cheque was received; null while it waits for confirmation. */
+  readonly creditOnReceipt: boolean | null;
+  readonly history: readonly ChequeStatusDto[];
 }
 
 export interface PaymentApprovalDto {
@@ -193,6 +270,10 @@ export interface PaymentDto {
   readonly allocations: readonly PaymentAllocationDto[];
   readonly approvals: readonly PaymentApprovalDto[];
   readonly receipt: ReceiptRefDto | null;
+  /** I5 slice 3 (PAY-04, PAY-05): the cheque block; null for every other mode. */
+  readonly cheque: ChequeDto | null;
+  /** I5 slice 3 (OQ-119): the object key of the instrument photo, when one was attached. */
+  readonly instrumentUploadKey: string | null;
   readonly postedAt: string | null;
   readonly createdAt: string;
   readonly version: number;
@@ -219,6 +300,8 @@ export interface ReceiptDto {
   readonly issuedAt: string;
   /** OQ-123: the payment's own date, display only. */
   readonly paymentDate: string;
+  /** I5 slice 3 (BR-PAY-05, RCT-06): "Subject to Realisation" while provisional, "Cancelled" once cancelled; none issued. */
+  readonly watermark: ReceiptWatermark | null;
   readonly version: number;
 }
 
@@ -240,7 +323,28 @@ const allocationDto = (a: PaymentAllocationRow): PaymentAllocationDto => ({
   invoiceId: a.invoiceId,
   amountMinor: toMinor(a.amountMinor),
   lines: a.lines.map((l) => ({ lineId: l.lineId, amountMinor: toMinor(l.amountMinor) })),
+  provisional: a.provisional,
 });
+
+const historyDto = (h: ChequeStatusChangeRow): ChequeStatusDto => ({
+  fromState: h.fromState,
+  toState: h.toState,
+  statusDate: h.statusDate,
+  reason: h.reason,
+  bounceChargeOutcome: h.bounceChargeOutcome,
+  bounceChargeInvoiceId: h.bounceChargeInvoiceId,
+  by: h.createdBy,
+  at: h.createdAt.toISOString(),
+});
+
+/** OQ-05: whether a payment row's money is in effect now (a cheque by its state and credit-on-receipt snapshot). */
+const inEffect = (row: PaymentRow): boolean =>
+  paymentMoneyInEffect({
+    mode: row.mode,
+    state: row.state,
+    posted: row.postedAt !== null,
+    creditOnReceipt: row.creditOnReceipt ?? null,
+  });
 
 const approvalDto = (a: PaymentApprovalRow): PaymentApprovalDto => ({
   kind: a.kind,
@@ -260,10 +364,15 @@ export function paymentView(
     readonly allocations: readonly PaymentAllocationRow[];
     readonly approvals: readonly PaymentApprovalRow[];
     readonly receipt: ReceiptRow | null;
+    /** I5 slice 3 (PAY-05): the cheque's history, oldest first. */
+    readonly history?: readonly ChequeStatusChangeRow[];
   },
 ): PaymentDto {
-  const allocated = rel.allocations.reduce((sum, a) => sum + a.amountMinor, 0n);
-  const posted = row.postedAt !== null;
+  // I5 slice 3 (OQ-05, PAY-05): the live allocations only (a reversed one and its reversal are history, append-only); the
+  // advance is what the money left over once it took effect.
+  const live = liveAllocationRows(rel.allocations);
+  const allocated = live.reduce((sum, a) => sum + a.amountMinor, 0n);
+  const effective = live.filter((a) => !a.provisional).reduce((sum, a) => sum + a.amountMinor, 0n);
   return {
     id: row.id,
     propertyId: row.propertyId,
@@ -283,10 +392,20 @@ export function paymentView(
       backdateLimitDays: row.backdateLimitDays,
     },
     allocatedMinor: toMinor(allocated),
-    advanceMinor: posted ? toMinor(row.amountMinor - allocated) : 0,
-    allocations: rel.allocations.map(allocationDto),
+    advanceMinor: inEffect(row) ? toMinor(row.amountMinor - effective) : 0,
+    allocations: live.map(allocationDto),
     approvals: rel.approvals.map(approvalDto),
     receipt: receiptRef(rel.receipt),
+    cheque:
+      row.mode === 'cheque'
+        ? {
+            number: row.chequeNumber ?? null,
+            date: row.chequeDate ?? null,
+            creditOnReceipt: row.creditOnReceipt ?? null,
+            history: (rel.history ?? []).map(historyDto),
+          }
+        : null,
+    instrumentUploadKey: row.instrumentUploadKey ?? null,
     postedAt: row.postedAt ? row.postedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     version: row.version,
@@ -308,6 +427,7 @@ export function receiptView(r: ReceiptRow): ReceiptDto {
     issueDate: r.issueDate,
     issuedAt: r.issuedAt.toISOString(),
     paymentDate: r.paymentDate,
+    watermark: receiptWatermark(r.state),
     version: r.version,
   };
 }
@@ -325,7 +445,7 @@ const consumerPaymentView = (
   amountMinor: toMinor(row.amountMinor),
   currency: 'INR',
   paymentDate: row.paymentDate,
-  allocations: allocations.map(allocationDto),
+  allocations: liveAllocationRows(allocations).map(allocationDto),
   receipt: receiptRef(receipt),
 });
 
@@ -336,32 +456,10 @@ export function rolesOnProperty(actor: Actor, tenantId: string, propertyId: stri
   return [...new Set(coveringGrants(actor, { tenantId, propertyId }).map((g) => g.role))];
 }
 
-/**
- * OQ-114 / BR-PAY-04: an open invoice as the allocation reads it. Each line carries its gross amount (amount plus tax); a charge
- * line carries its charge-head priority (none for ad-hoc and opening lines without one), the round-off line none. The number
- * order (year, then sequence) breaks ties after the due date and is never an identifier.
- */
-export function allocationInvoiceOf(invoice: InvoiceRow, lines: readonly InvoiceLineRow[]): AllocationInvoice {
-  return {
-    invoiceId: invoice.id,
-    numberOrder: (invoice.financialYear ?? 0) * 1_000_000 + (invoice.sequenceNo ?? 0),
-    dueDate: invoice.dueDate,
-    totalMinor: invoice.totalMinor,
-    settledMinor: invoice.amountPaidMinor,
-    lines: lines.map((l) => ({
-      lineId: l.id,
-      kind: l.kind,
-      position: l.position,
-      priority: l.kind === 'round_off' ? null : (l.allocationPriority ?? null),
-      amountMinor: l.amountMinor + l.taxMinor,
-    })),
-  };
-}
-
 const MAX_MINOR = 9_007_199_254_740_991n;
 const invalid = (field: string, message: string): DomainError =>
   domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
-const OFFLINE_NON_CHEQUE: readonly OfflineNonChequeMode[] = ['cash', 'bank_transfer', 'upi', 'demand_draft'];
+const OFFLINE_MODES: readonly OfflinePaymentMode[] = ['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft'];
 
 /** The shape of a manual allocation list: each invoice once, each amount positive paise; the sum. */
 function allocationShape(field: string, list: readonly ManualAllocation[]): DomainError | bigint {
@@ -377,13 +475,35 @@ function allocationShape(field: string, list: readonly ManualAllocation[]): Doma
   return total;
 }
 
-/** The checks that need no row: amount, mode, date not in the property-local future, manual allocation shape. */
-function precheck(input: RecordOfflinePaymentInput, today: LocalDate): DomainError | null {
+/**
+ * The checks that need no row: amount, mode, date not in the property-local future, the cheque fields (PAY-04: a cheque carries
+ * its number, date and bank; another mode none), the instrument key's scope (OQ-119), manual allocation shape.
+ */
+function precheck(
+  input: RecordOfflinePaymentInput,
+  today: LocalDate,
+  scope: { readonly tenantId: string; readonly propertyId: string },
+): DomainError | null {
   if (typeof input.amountMinor !== 'bigint' || input.amountMinor < 1n || input.amountMinor > MAX_MINOR)
     return invalid('amountMinor', 'must be a positive whole number of paise up to 2^53-1');
-  if (!OFFLINE_NON_CHEQUE.includes(input.mode))
-    return invalid('mode', 'must be cash, bank_transfer, upi or demand_draft');
+  if (!OFFLINE_MODES.includes(input.mode))
+    return invalid('mode', 'must be cash, cheque, bank_transfer, upi or demand_draft');
   if (daysBetween(input.paymentDate, today) < 0) return invalid('paymentDate', 'cannot be in the future');
+  const chequeNumber = input.chequeNumber ?? null;
+  const chequeDate = input.chequeDate ?? null;
+  if (input.mode === 'cheque') {
+    if (!isChequeNumber(chequeNumber))
+      return invalid('chequeNumber', 'a cheque needs its number: 1 to 20 letters, digits or hyphens');
+    if (!isLocalDate(chequeDate))
+      return invalid('chequeDate', 'a cheque needs its date, a real calendar day YYYY-MM-DD');
+    if (input.bankName === null || input.bankName.trim() === '') return invalid('bankName', 'a cheque needs its bank');
+  } else {
+    if (chequeNumber !== null) return invalid('chequeNumber', 'only a cheque has a cheque number');
+    if (chequeDate !== null) return invalid('chequeDate', 'only a cheque has a cheque date');
+  }
+  const uploadKey = input.instrumentUploadKey ?? null;
+  if (uploadKey !== null && parseInstrumentUploadKey(uploadKey, scope.tenantId, scope.propertyId) === null)
+    return invalid('instrumentUploadKey', 'must be a key issued by the instrument upload route for this property');
   if (input.allocations) {
     const total = allocationShape('allocations', input.allocations);
     if (typeof total !== 'bigint') return total;
@@ -412,7 +532,8 @@ async function validatePendingAllocation(
   requested: readonly ManualAllocation[],
 ): Promise<void> {
   const open = await tx.payments.openInvoicesOf(account.id);
-  const invoices = open.map((o) => allocationInvoiceOf(o.invoice, o.lines));
+  const provisional = await tx.payments.provisionalOutstanding(open.map((o) => o.invoice.id));
+  const invoices = open.map((o) => allocationInvoiceOf(o.invoice, o.lines, provisional.get(o.invoice.id) ?? 0n));
   must(validateManualAllocation({ amountMinor, invoices, requested }));
 }
 
@@ -510,7 +631,9 @@ async function postPayment(
     );
   // ADR-0015: the account is held FOR UPDATE by the caller; the payment row before the invoices, which are locked here.
   const open = await tx.payments.openInvoicesOf(account.id);
-  const invoices = open.map((o) => allocationInvoiceOf(o.invoice, o.lines));
+  // I5 slice 3 (OQ-05): what cheques hold provisionally on these invoices is not open to this payment.
+  const provisional = await tx.payments.provisionalOutstanding(open.map((o) => o.invoice.id));
+  const invoices = open.map((o) => allocationInvoiceOf(o.invoice, o.lines, provisional.get(o.invoice.id) ?? 0n));
   const manual = override === undefined ? payment.manualAllocation : override === 'oldest_due' ? null : override;
   const chosen = manual
     ? validateManualAllocation({ amountMinor: payment.amountMinor, invoices, requested: manual })
@@ -539,74 +662,41 @@ async function postPayment(
         invoices: allocation.invoices.map((a) => ({ invoiceId: a.invoiceId, amountMinor: a.amountMinor.toString() })),
       },
     });
-  const effects = must(
-    paymentEffects({
-      amountMinor: payment.amountMinor,
-      allocation,
-      invoices: open.map((o) => ({
-        invoiceId: o.invoice.id,
-        totalMinor: o.invoice.totalMinor,
-        paidMinor: o.invoice.amountPaidMinor,
-        state: o.invoice.status,
-      })),
-    }),
-  );
-  const byId = new Map(open.map((o) => [o.invoice.id, o.invoice] as const));
-  for (const e of effects.invoices) {
-    const invoice = byId.get(e.invoiceId);
-    if (!invoice) abort(domainError('INVALID_STATE', 'An allocated invoice is missing'));
-    const saved = await tx.invoices.update(
-      { ...invoice, status: e.stateAfter, amountPaidMinor: e.paidAfterMinor, version: invoice.version + 1 },
-      invoice.version,
-    );
-    if (!saved) abort(versionConflict());
-  }
-  const allocations: PaymentAllocationRow[] = allocation.invoices.map((a) => ({
-    id: ctx.ids.next(),
-    paymentId: payment.id,
-    accountId: account.id,
-    invoiceId: a.invoiceId,
-    amountMinor: a.amountMinor,
-    lines: a.lines,
-    provisional: false,
-    reversesId: null,
-    createdAt: now,
-  }));
-  if (allocations.length > 0) await tx.payments.insertAllocations(allocations);
-  // OQ-71 / BR-MNY-04: one ledger row with both deltas; the caches follow it in the same transaction.
-  const next = must(
-    nextLedgerEntry(
-      { seq: account.ledgerSeq, balance: account.balanceMinor, advance: account.advanceBalanceMinor },
-      effects.ledger,
-    ),
-  );
-  await tx.ledger.append({
-    accountId: account.id,
-    seq: next.seq,
-    businessDate: today,
-    entryType: 'payment_received',
-    refType: 'payment',
-    balanceDelta: effects.ledger.balanceDelta,
-    advanceDelta: effects.ledger.advanceDelta,
-    balanceAfter: next.balanceAfter,
-    advanceAfter: next.advanceAfter,
-    refId: payment.id,
-  });
-  await tx.accounts.advance(account.id, {
-    balance: next.balanceAfter,
-    advance: next.advanceAfter,
-    ledgerSeq: next.seq,
-  });
-  if (effects.advanceMinor > 0n)
-    await tx.credit.insertLot({
+  // I5 slice 3 (BR-PAY-05, OQ-05): a cheque at received takes effect only with credit on receipt; otherwise its allocations
+  // are written provisional (they count for BR-BIL-08 and against later payments) and nothing is paid, posted or lotted.
+  const step = payment.mode === 'cheque' ? chequeStepEffects('received', payment.creditOnReceipt === true) : null;
+  let effects: { readonly allocatedMinor: bigint; readonly advanceMinor: bigint; readonly invoiceIds: string[] };
+  let allocations: PaymentAllocationRow[];
+  let succeeded: ((receiptId: string) => ReturnType<typeof succeededPayload>) | null = null;
+  if (step && step.allocations === 'record_provisional') {
+    allocations = allocation.invoices.map((a) => ({
       id: ctx.ids.next(),
+      paymentId: payment.id,
       accountId: account.id,
-      creditOn: today,
-      originalMinor: effects.advanceMinor,
-      origin: 'payment_overpayment',
-      refType: 'payment',
-      refId: payment.id,
-    });
+      invoiceId: a.invoiceId,
+      amountMinor: a.amountMinor,
+      lines: a.lines,
+      provisional: true,
+      reversesId: null,
+      createdAt: now,
+    }));
+    if (allocations.length > 0) await tx.payments.insertAllocations(allocations);
+    const allocatedMinor = allocations.reduce((sum, a) => sum + a.amountMinor, 0n);
+    effects = {
+      allocatedMinor,
+      advanceMinor: payment.amountMinor - allocatedMinor,
+      invoiceIds: allocations.map((a) => a.invoiceId),
+    };
+  } else {
+    const money = await writeEffectiveMoney(tx, ctx, today, payment, account, allocation, open, 'payment_received');
+    allocations = [...money.allocations];
+    effects = {
+      allocatedMinor: money.effects.allocatedMinor,
+      advanceMinor: money.effects.advanceMinor,
+      invoiceIds: money.effects.invoices.map((e) => e.invoiceId),
+    };
+    succeeded = (receiptId) => succeededPayload(payment, account, gate.entity.id, money.effects, receiptId);
+  }
   // RCT-02 / BR-MNY-05: the receipt series row is the last lock; the number is taken here and nowhere else.
   const startYear = seriesStartYear(financialYearOf(today, gate.settings.financialYearStartMonth));
   const series = await receiptSeriesFor(tx, ctx, gate.entity, startYear);
@@ -631,7 +721,8 @@ async function postPayment(
     sequenceNo: number.sequence,
     number: formatted,
     financialYear: startYear,
-    state: 'issued',
+    // BR-PAY-05 / OQ-06: a cheque's receipt is provisional ("Subject to Realisation") until it clears.
+    state: step ? 'provisional' : 'issued',
     amountMinor: payment.amountMinor,
     issueDate: today,
     issuedAt: now,
@@ -655,7 +746,7 @@ async function postPayment(
       amountMinor: payment.amountMinor.toString(),
       allocatedMinor: effects.allocatedMinor.toString(),
       advanceMinor: effects.advanceMinor.toString(),
-      invoices: effects.invoices.map((e) => e.invoiceId),
+      invoices: effects.invoiceIds,
     },
   });
   await tx.audit.record({
@@ -667,35 +758,20 @@ async function postPayment(
     ...auditBy(ctx.actor, ctx.meta),
     after: { paymentId: payment.id, number: formatted, amountMinor: payment.amountMinor.toString() },
   });
-  const succeeded: PaymentSucceededPayload = {
-    paymentId: payment.id,
-    accountId: account.id,
-    collectingEntityId: gate.entity.id,
-    channel: payment.channel,
-    mode: payment.mode,
-    paymentDate: payment.paymentDate,
-    amountMinor: payment.amountMinor.toString(),
-    allocatedMinor: effects.allocatedMinor.toString(),
-    advanceMinor: effects.advanceMinor.toString(),
-    allocations: effects.invoices.map((e) => ({
-      invoiceId: e.invoiceId,
-      amountMinor: e.amountMinor.toString(),
-      state: e.stateAfter as 'partially_paid' | 'paid',
-    })),
-    receiptId: receipt.id,
-  };
-  await tx.outbox.append({
-    type: PAYMENT_SUCCEEDED,
-    tenantId: ctx.tenantId,
-    propertyId: ctx.propertyId,
-    aggregateId: payment.id,
-    payload: succeeded,
-  });
+  // Architect m6: payment.succeeded.v1 leaves exactly when the money takes effect (a cheque: credit on receipt, or clearance).
+  if (succeeded)
+    await tx.outbox.append({
+      type: PAYMENT_SUCCEEDED,
+      tenantId: ctx.tenantId,
+      propertyId: ctx.propertyId,
+      aggregateId: payment.id,
+      payload: succeeded(receipt.id),
+    });
   const issued: ReceiptIssuedPayload = {
     receiptId: receipt.id,
     paymentId: payment.id,
     accountId: account.id,
-    state: 'issued',
+    state: receipt.state === 'provisional' ? 'provisional' : 'issued',
     amountMinor: payment.amountMinor.toString(),
     issueDate: today,
   };
@@ -735,19 +811,47 @@ export class PaymentService {
     private readonly d: ReceivablesDeps,
     private readonly tokens: ReceiptTokenIssuer,
     private readonly facts: ConsumerFactsPort,
+    /** I5 slice 3 (OQ-119): the signer of instrument photo uploads; bound by the composition root. */
+    private readonly uploads?: InstrumentUploadSigner,
   ) {}
 
-  /** The payment with its allocations, approvals and receipt, read in the caller's transaction. */
+  /** The payment with its allocations, approvals, receipt and (a cheque) history, read in the caller's transaction. */
   private async detail(tx: ReceivablesTx, row: PaymentRow): Promise<PaymentDto> {
-    const [allocations, approvals, receipts] = await Promise.all([
+    const [allocations, approvals, receipts, history] = await Promise.all([
       tx.payments.allocationsOf([row.id]),
       tx.payments.approvalsOf([row.id]),
       tx.receipts.ofPayments([row.id]),
+      row.mode === 'cheque'
+        ? tx.payments.statusHistoryOf([row.id])
+        : Promise.resolve(new Map<string, ChequeStatusChangeRow[]>()),
     ]);
     return paymentView(row, {
       allocations: allocations.get(row.id) ?? [],
       approvals: approvals.get(row.id) ?? [],
       receipt: receipts.get(row.id) ?? null,
+      history: history.get(row.id) ?? [],
+    });
+  }
+
+  /** PAY-05: one step of a cheque's history, in the caller's transaction. */
+  private async history(
+    tx: ReceivablesTx,
+    payment: PaymentRow,
+    fromState: PaymentRow['state'] | null,
+    toState: PaymentRow['state'],
+    statusDate: LocalDate,
+  ): Promise<void> {
+    await tx.payments.insertStatusChange({
+      id: this.d.ids.next(),
+      paymentId: payment.id,
+      fromState,
+      toState,
+      statusDate,
+      reason: null,
+      bounceChargeOutcome: null,
+      bounceChargeInvoiceId: null,
+      createdBy: null,
+      createdAt: this.d.clock.now(),
     });
   }
 
@@ -781,7 +885,10 @@ export class PaymentService {
     // OQ-105: front desk records cash only, refused before any transaction (the plan repeats it under the gate).
     if (plannedRecorderRole(roles) === 'FRONT_DESK' && input.mode !== 'cash')
       return err(domainError('FORBIDDEN', 'Front desk may record cash payments only', [{ mode: input.mode }]));
-    const bad = precheck(input, localDateInZone(this.d.clock.now(), e.value.timezone));
+    const bad = precheck(input, localDateInZone(this.d.clock.now(), e.value.timezone), {
+      tenantId: e.value.tenantId,
+      propertyId,
+    });
     if (bad) return err(bad);
     const replayed = await this.replay<PaymentDto>(e.value, propertyId, actor, idem);
     if (replayed.hit) return replayed.result;
@@ -818,7 +925,20 @@ export class PaymentService {
               // 2. The payer's account FOR UPDATE (OQ-102: one account per payment).
               const account = await tx.accounts.get(input.accountId, { forUpdate: true });
               if (!account) return deny({ type: 'billable_account', id: input.accountId });
+              // OQ-119: the instrument key must be one the upload route issued in this property, not used by a payment yet.
+              const uploadKey = input.instrumentUploadKey ?? null;
+              if (uploadKey !== null) {
+                const upload = await tx.payments.instrumentUpload(uploadKey);
+                if (!upload || upload.used)
+                  abort(
+                    invalid(
+                      'instrumentUploadKey',
+                      'must be a key issued by the instrument upload route for this property and not used by another payment',
+                    ),
+                  );
+              }
               const now = this.d.clock.now();
+              const posts = plan.initialState !== 'pending_confirmation';
               const row: PaymentRow = {
                 id: this.d.ids.next(),
                 tenantId: e.value.tenantId,
@@ -832,12 +952,16 @@ export class PaymentService {
                 paymentDate: input.paymentDate,
                 reference: input.reference,
                 bankName: input.bankName,
-                instrumentUploadKey: null,
+                instrumentUploadKey: uploadKey,
                 recordedBy: actor.userId,
                 cashLimitMinor: settings.frontDeskCashLimitMinor,
                 backdateLimitDays: settings.backdateLimitDays,
                 manualAllocation: input.allocations && input.allocations.length > 0 ? input.allocations : null,
-                postedAt: plan.initialState === 'success' ? now : null,
+                chequeNumber: input.mode === 'cheque' ? (input.chequeNumber ?? null) : null,
+                chequeDate: input.mode === 'cheque' ? (input.chequeDate ?? null) : null,
+                // BR-PAY-05 / OQ-05: the setting in force when the cheque is received decides when its money takes effect.
+                creditOnReceipt: input.mode === 'cheque' && posts ? settings.creditOnReceipt : null,
+                postedAt: posts ? now : null,
                 createdAt: now,
                 version: 1,
               };
@@ -882,6 +1006,8 @@ export class PaymentService {
               } else {
                 await postPayment(tx, ctx, gate, this.tokens, row, account, 'validation');
               }
+              // PAY-05: a cheque's history starts with its first state, dated by the payment date.
+              if (row.mode === 'cheque') await this.history(tx, row, null, row.state, row.paymentDate);
               const view = await this.detail(tx, row);
               fresh = duplicates.length > 0 ? { ...view, duplicateReference: { paymentIds: duplicates } } : view;
               return { status: 201, body: fresh };
@@ -941,8 +1067,8 @@ export class PaymentService {
               const payment = await tx.payments.get(paymentId, { forUpdate: true });
               if (!payment) return deny({ type: 'payment', id: paymentId });
               if (payment.version !== input.version) abort(versionConflict());
-              // Architect m9: the machine is chosen by channel and mode (offline non-cheque in slice 2).
-              must(decisionTransition(payment, 'confirm'));
+              // Architect m9 / ADR-0011: the machine is chosen by channel and mode (a cheque goes to received, slice 3).
+              const target = must(paymentDecisionTransition(payment, 'confirm'));
               const approvals = (await tx.payments.approvalsOf([paymentId])).get(paymentId) ?? [];
               const waiting = approvals.filter((a) => a.decision === null);
               const may = must(
@@ -975,8 +1101,13 @@ export class PaymentService {
                 abort(
                   invalid('allocation', 'an allocation is given only with the confirmation that posts the payment'),
                 );
+              // BR-PAY-05 / OQ-05: a released cheque takes the credit-on-receipt setting in force now, fixed from then on.
+              const creditOnReceipt =
+                payment.mode === 'cheque' && release
+                  ? ((await tx.paymentSettings.get())?.settings ?? DEFAULT_PAYMENT_SETTINGS).creditOnReceipt
+                  : (payment.creditOnReceipt ?? null);
               const next: PaymentRow = release
-                ? { ...payment, state: 'success', postedAt: now, version: payment.version + 1 }
+                ? { ...payment, state: target, postedAt: now, creditOnReceipt, version: payment.version + 1 }
                 : { ...payment, version: payment.version + 1 };
               if (!(await tx.payments.update(next, payment.version))) abort(versionConflict());
               if (release) {
@@ -988,9 +1119,10 @@ export class PaymentService {
                   propertyId,
                   ...auditBy(actor, meta),
                   before: { state: payment.state },
-                  after: { state: 'success' },
+                  after: { state: target },
                 });
                 await postPayment(tx, ctx, gate, this.tokens, next, account, 'conflict', input.allocation);
+                if (next.mode === 'cheque') await this.history(tx, next, payment.state, target, next.paymentDate);
               }
               fresh = await this.detail(tx, next);
               return { status: 200, body: fresh };
@@ -1024,8 +1156,8 @@ export class PaymentService {
           const payment = await tx.payments.get(paymentId, { forUpdate: true });
           if (!payment) return deny({ type: 'payment', id: paymentId });
           if (payment.version !== input.version) abort(versionConflict());
-          // Architect m9: the machine is chosen by channel and mode (offline non-cheque in slice 2).
-          must(decisionTransition(payment, 'reject'));
+          // Architect m9 / OQ-112: the machine is chosen by channel and mode (a pending cheque is rejected too).
+          must(paymentDecisionTransition(payment, 'reject'));
           const approvals = (await tx.payments.approvalsOf([paymentId])).get(paymentId) ?? [];
           const waiting = approvals.filter((a) => a.decision === null);
           const may = must(
@@ -1047,6 +1179,8 @@ export class PaymentService {
               abort(versionConflict());
           const next: PaymentRow = { ...payment, state: 'rejected', version: payment.version + 1 };
           if (!(await tx.payments.update(next, payment.version))) abort(versionConflict());
+          if (next.mode === 'cheque')
+            await this.history(tx, next, payment.state, 'rejected', localDateInZone(now, e.value.timezone));
           await tx.audit.record({
             action: 'receivables.payment.rejected',
             entityType: 'payment',
@@ -1064,7 +1198,140 @@ export class PaymentService {
     );
   }
 
-  /** API-08: the payments of the property, newest first, filtered by account and state. */
+  /**
+   * PAY-05 / BR-PAY-05 / RCT-06 / E2E-04: a cheque deposited, cleared or bounced, at the version as last read, along the cheque
+   * machine only. Cleared issues the receipt (and, with credit on receipt off, the money takes effect now); bounced reverses
+   * exactly what the cheque did, cancels its receipt keeping the number and raises the configured bounce charge (OQ-103).
+   * Idempotent (ADR-0007); by an accountant, a property manager or a tenant administrator (payment:update).
+   */
+  async chequeStatus(
+    actor: Actor,
+    propertyId: string,
+    paymentId: string,
+    input: ChequeStatusInput,
+    idem: IdempotencyKeyInput,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<PaymentDto>> {
+    const e = await enter(this.d, actor, propertyId, 'payment:update', meta, { type: 'payment', id: paymentId });
+    if (!e.ok) return e;
+    const status = input.status;
+    if (status !== 'deposited' && status !== 'cleared' && status !== 'bounced')
+      return err(invalid('status', 'must be deposited, cleared or bounced'));
+    if (!isLocalDate(input.date)) return err(invalid('date', 'must be a real calendar day YYYY-MM-DD'));
+    const date = input.date;
+    let reason: string | null = null;
+    if (status === 'bounced') {
+      const given = requireReason(input.reason);
+      if (!given.ok) return given;
+      reason = given.value;
+    } else if (input.reason !== undefined && input.reason !== null) {
+      return err(invalid('reason', 'only a bounce takes a reason'));
+    }
+    const replayed = await this.replay<PaymentDto>(e.value, propertyId, actor, idem);
+    if (replayed.hit) return replayed.result;
+    const ctx = ctxOf(this.d, e.value, propertyId, actor, meta);
+    const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
+    return auditDenialAfter(this.d, actor, 'payment:update', e.value, propertyId, meta, async (deny) => {
+      // OQ-103 / OQ-64: the bounce charge's party and bill-to person are read before the posting transaction opens.
+      let billing = null as Awaited<ReturnType<typeof chequeBillingParty>> | null;
+      if (status === 'bounced') {
+        const account = await this.d.uow.run(scope, async (tx) => {
+          const found = await tx.payments.get(paymentId);
+          return found ? tx.accounts.get(found.accountId) : null;
+        });
+        if (account)
+          billing = await chequeBillingParty(this.d, e.value.tenantId, propertyId, account, this.d.clock.now());
+      }
+      return abortable(() =>
+        this.d.uow.run(scope, async (tx) => {
+          let fresh: PaymentDto | null = null;
+          const written = await idempotentWrite(
+            tx.idempotency,
+            {
+              key: idem.key,
+              tenantId: e.value.tenantId,
+              actorId: actor.userId,
+              requestHash: idem.requestHash,
+              now: this.d.clock.now(),
+            },
+            async () => {
+              // ADR-0015 addendum E: an unlocked lookup first (an unknown payment is an audited 404), then the gate, the
+              // account and the payment row.
+              const found = await tx.payments.get(paymentId);
+              if (!found) return deny({ type: 'payment', id: paymentId });
+              const gate = await enterPostingGate(tx, ctx);
+              const account = await tx.accounts.get(found.accountId, { forUpdate: true });
+              if (!account) abort(domainError('INVALID_STATE', 'The account of the payment is missing'));
+              const payment = await tx.payments.get(paymentId, { forUpdate: true });
+              if (!payment) return deny({ type: 'payment', id: paymentId });
+              if (payment.version !== input.version) abort(versionConflict());
+              const moved = await changeChequeStatus(tx, ctx, gate, payment, account, {
+                status,
+                date,
+                reason,
+                billing: billing && billing.party.id === (account.unitId ?? account.memberId) ? billing : null,
+              });
+              fresh = await this.detail(tx, moved);
+              return { status: 200, body: fresh };
+            },
+          );
+          const body = written.replayed ? (written.body as PaymentDto) : (fresh as PaymentDto | null);
+          if (!body) throw new Error('the payment response was not built');
+          return ok({ status: written.status, body, replayed: written.replayed });
+        }),
+      );
+    });
+  }
+
+  /**
+   * OQ-119 / PAY-04 / API-07: a short-lived signed upload for the photo of a payment instrument. The key is made here (tenant,
+   * property, a new UUID) and recorded, so a payment accepts it only when this property issued it. For those who record
+   * offline payments (front desk included).
+   */
+  async requestInstrumentUpload(
+    actor: Actor,
+    propertyId: string,
+    contentType: string,
+    meta: RequestMeta,
+  ): R<InstrumentUploadDto> {
+    const e = await enter(this.d, actor, propertyId, 'payment:create', meta, { type: 'payment' }, 'cash_within_limit');
+    if (!e.ok) return e;
+    if (!(INSTRUMENT_UPLOAD_TYPES as readonly string[]).includes(contentType))
+      return err(invalid('contentType', `must be one of ${INSTRUMENT_UPLOAD_TYPES.join(', ')}`));
+    const signer = this.uploads;
+    if (!signer) throw new Error('the instrument upload signer is not bound');
+    const id = this.d.ids.next();
+    const key = instrumentUploadKeyOf(e.value.tenantId, propertyId, id);
+    const now = this.d.clock.now();
+    const expiresAt = new Date(now.getTime() + INSTRUMENT_UPLOAD_TTL_SECONDS * 1000);
+    await this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      await tx.payments.insertInstrumentUpload({ id, key, contentType, expiresAt });
+      await tx.audit.record({
+        action: 'receivables.payment.instrument_upload.issued',
+        entityType: 'payment_instrument_upload',
+        entityId: id,
+        tenantId: e.value.tenantId,
+        propertyId,
+        ...auditBy(actor, meta),
+        after: { contentType, expiresAt: expiresAt.toISOString() },
+      });
+    });
+    const signed = await signer.presignUpload({
+      key,
+      contentType,
+      maxBytes: INSTRUMENT_UPLOAD_MAX_BYTES,
+      expiresInSeconds: INSTRUMENT_UPLOAD_TTL_SECONDS,
+    });
+    return ok({
+      key,
+      url: signed.url,
+      fields: signed.fields,
+      expiresAt: signed.expiresAt,
+      maxBytes: INSTRUMENT_UPLOAD_MAX_BYTES,
+    });
+  }
+
+  /** API-08: the payments of the property, newest first, filtered by account, state and mode (the cheque register). */
   async list(
     actor: Actor,
     propertyId: string,
@@ -1077,16 +1344,21 @@ export class PaymentService {
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const page = await tx.payments.page(request, filter);
       const ids = page.items.map((p) => p.id);
-      const [allocations, approvals, receipts] = await Promise.all([
+      const cheques = page.items.filter((p) => p.mode === 'cheque').map((p) => p.id);
+      const [allocations, approvals, receipts, history] = await Promise.all([
         tx.payments.allocationsOf(ids),
         tx.payments.approvalsOf(ids),
         tx.receipts.ofPayments(ids),
+        cheques.length > 0
+          ? tx.payments.statusHistoryOf(cheques)
+          : Promise.resolve(new Map<string, ChequeStatusChangeRow[]>()),
       ]);
       const items = page.items.map((p) =>
         paymentView(p, {
           allocations: allocations.get(p.id) ?? [],
           approvals: approvals.get(p.id) ?? [],
           receipt: receipts.get(p.id) ?? null,
+          history: history.get(p.id) ?? [],
         }),
       );
       return ok({ items, nextCursor: page.nextCursor });

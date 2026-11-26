@@ -1110,8 +1110,12 @@ export interface ReconciliationReader {
       readonly posted: boolean;
       readonly amountMinor: bigint;
       readonly allocatedMinor: bigint;
+      /** I5 slice 3: the overpayment lots net of their reversals (a bounced cheque's lot is reversed). */
       readonly advanceMinor: bigint;
       readonly receipts: number;
+      /** I5 slice 3 (OQ-05): the mode and the cheque's credit-on-receipt snapshot decide whether its money is in effect. */
+      readonly mode?: string;
+      readonly creditOnReceipt?: boolean | null;
     }[]
   >;
   /** Each run with the invoices it created, for the counter check (BIL-05). */
@@ -1155,6 +1159,8 @@ export interface ReceivablesObjectStore {
 
 /** PAY-04: the offline modes slice 2 records (cheques arrive in slice 3). */
 export type OfflineNonChequeMode = 'cash' | 'bank_transfer' | 'upi' | 'demand_draft';
+/** PAY-04 / PAY-05 (I5 slice 3): every offline mode, the cheque included. */
+export type OfflinePaymentMode = OfflineNonChequeMode | 'cheque';
 
 /** One requested manual allocation (PAY-06, OQ-114: at invoice level). */
 export interface ManualAllocation {
@@ -1187,6 +1193,14 @@ export interface PaymentRow {
   readonly backdateLimitDays: number | null;
   /** PAY-06: the manual allocation requested at record time, applied when the payment posts; null for automatic. */
   readonly manualAllocation: readonly ManualAllocation[] | null;
+  /** I5 slice 3 (PAY-04, migration 0056): a cheque's number and date; none for other modes. */
+  readonly chequeNumber?: string | null;
+  readonly chequeDate?: LocalDate | null;
+  /**
+   * I5 slice 3 (BR-PAY-05, OQ-05): the property's "credit on receipt" setting when the cheque was received, fixed once set; it
+   * decides when the cheque's money takes effect. Null for other modes and for a cheque still waiting for confirmation.
+   */
+  readonly creditOnReceipt?: boolean | null;
   readonly postedAt: Date | null;
   readonly createdAt: Date;
   readonly version: number;
@@ -1221,6 +1235,42 @@ export interface PaymentApprovalRow {
 export interface PaymentFilter {
   readonly accountId?: string | undefined;
   readonly state?: PaymentState | undefined;
+  /** I5 slice 3 (PAY-05): the cheque register filters by mode. */
+  readonly mode?: PaymentRow['mode'] | undefined;
+}
+
+/** I5 slice 3 (PAY-05, migration 0057): one step of a cheque's state history (append-only). */
+export interface ChequeStatusChangeRow {
+  readonly id: string;
+  readonly paymentId: string;
+  /** Null for the cheque's first state when it was recorded. */
+  readonly fromState: PaymentState | null;
+  readonly toState: PaymentState;
+  /** The property-local day the step happened (received: the payment date; deposited, cleared, bounced: as given). */
+  readonly statusDate: LocalDate;
+  /** PAY-05: the bounce reason (staff only, never in the audit log). */
+  readonly reason: string | null;
+  /** OQ-103: on a bounce, what happened to the bounce charge. */
+  readonly bounceChargeOutcome: 'none' | 'charged' | 'charge_head_inactive' | 'unit_not_billable' | null;
+  readonly bounceChargeInvoiceId: string | null;
+  readonly createdBy: string | null;
+  readonly createdAt: Date;
+}
+
+/** I5 slice 3 (PAY-05): an overpayment lot of one payment, with what it still holds and whether it was reversed. */
+export interface PaymentLotRow {
+  readonly lotId: string;
+  readonly originalMinor: bigint;
+  readonly remainingMinor: bigint;
+  readonly reversed: boolean;
+}
+
+/** I5 slice 3 (OQ-119, migration 0058): an instrument photo key issued by the upload route, and whether a payment uses it. */
+export interface InstrumentUploadRow {
+  readonly id: string;
+  readonly key: string;
+  readonly contentType: string;
+  readonly expiresAt: Date;
 }
 
 /** An open invoice of the payer with its lines, read under its row lock (ADR-0015: invoices ascending id). */
@@ -1257,6 +1307,21 @@ export interface PaymentRepository {
    * trimmed and case-insensitively equals `referenceKey` (already trimmed and lower-cased), oldest first.
    */
   duplicateReferences(mode: PaymentRow['mode'], referenceKey: string): Promise<string[]>;
+  /**
+   * I5 slice 3 (OQ-05, OQ-114): the live provisional allocations (net of their reversals) on each of these invoices, from
+   * cheques not cleared yet; an invoice with none is absent.
+   */
+  provisionalOutstanding(invoiceIds: readonly string[]): Promise<Map<string, bigint>>;
+  /** I5 slice 3 (PAY-05): the overpayment lots of one payment, read under its account lock. */
+  overpaymentLotsOf(paymentId: string): Promise<PaymentLotRow[]>;
+  /** I5 slice 3 (PAY-05): appends one step of a cheque's history. */
+  insertStatusChange(row: ChequeStatusChangeRow): Promise<void>;
+  /** I5 slice 3 (PAY-05): the history of each payment, oldest first (one query). */
+  statusHistoryOf(paymentIds: readonly string[]): Promise<Map<string, ChequeStatusChangeRow[]>>;
+  /** I5 slice 3 (OQ-119): records an issued instrument upload key of the property. */
+  insertInstrumentUpload(row: InstrumentUploadRow): Promise<void>;
+  /** I5 slice 3 (OQ-119): the issued upload of this key in the property, and whether a payment uses it; null when none. */
+  instrumentUpload(key: string): Promise<{ readonly id: string; readonly used: boolean } | null>;
 }
 
 /** OQ-120 (F1): the sealed copy of a receipt's verification token and the version of the key that sealed it. */
@@ -1306,4 +1371,13 @@ export interface ReceiptRepository {
   ofPayments(paymentIds: readonly string[]): Promise<Map<string, ReceiptRow>>;
   page(request: PageRequest, filter: ReceiptFilter): Promise<Page<ReceiptRow>>;
   visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<ReceiptRow>>;
+  /**
+   * I5 slice 3 (OQ-06, RCT-06): moves the receipt along its machine at `expectedVersion` (the number is never touched);
+   * `cancelledAt` is set exactly when it is cancelled. False when stale.
+   */
+  setState(
+    id: string,
+    next: { readonly state: ReceiptState; readonly cancelledAt: Date | null },
+    expectedVersion: number,
+  ): Promise<boolean>;
 }
