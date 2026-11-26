@@ -70,6 +70,10 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // route order (the payment routes are appended to the table); a rejection moves no money and is versioned only.
       'POST /properties/{propertyId}/payments/offline',
       'POST /properties/{propertyId}/payments/{paymentId}/confirm',
+      // I5 slice 3 (ADR-0007, PAY-05, OQ-113 ruling: the list may gain new entries, existing ones unchanged): a cheque status
+      // clears or reverses money and may raise a bounce charge, so a repeated request must not apply twice. Appended in route
+      // order; the instrument upload signs a link and writes no money, so it is not marked.
+      'POST /properties/{propertyId}/payments/{paymentId}/cheque-status',
     ]);
   });
 });
