@@ -20,9 +20,9 @@ export interface PutGatewayCredentialInput {
 }
 
 /**
- * PAY-08 / BR-PAY-09: what the API shows of a gateway credential. Only the masked key id, the provider, whether one is
- * configured and the webhook path leave the server; the secrets never do (write-only). `webhookPath` is the route a
- * Razorpay webhook is configured to call for this credential (the endpoint itself is slice 4).
+ * PAY-08 / BR-PAY-09: what the application shows of a gateway credential. Only the masked key id, the provider, whether one
+ * is configured and the credential id leave the server; the secrets never do (write-only). The webhook route built from the
+ * credential id is a transport shape: the presentation layer adds it from the contracts (review m6).
  */
 export interface GatewayCredentialView {
   readonly collectingEntityId: string;
@@ -31,7 +31,6 @@ export interface GatewayCredentialView {
   readonly configured: boolean;
   readonly keyIdMasked: string | null;
   readonly updatedAt: string | null;
-  readonly webhookPath: string | null;
 }
 
 const KEY_ID = /^[A-Za-z0-9_-]{1,100}$/;
@@ -46,8 +45,6 @@ export function maskKeyId(keyId: string): string {
   if (keyId.length <= 8) return 'X'.repeat(keyId.length);
   return `${'X'.repeat(keyId.length - 4)}${keyId.slice(-4)}`;
 }
-
-export const webhookPathOf = (credentialId: string): string => `/api/v1/webhooks/payments/razorpay/${credentialId}`;
 
 /** What the view shows of one live credential (never a secret). */
 interface ShownCredential {
@@ -65,7 +62,6 @@ const viewOf = (entityId: string, row: ShownCredential | null): GatewayCredentia
         configured: true,
         keyIdMasked: maskKeyId(row.keyId),
         updatedAt: row.updatedAt.toISOString(),
-        webhookPath: webhookPathOf(row.id),
       }
     : {
         collectingEntityId: entityId,
@@ -74,7 +70,6 @@ const viewOf = (entityId: string, row: ShownCredential | null): GatewayCredentia
         configured: false,
         keyIdMasked: null,
         updatedAt: null,
-        webhookPath: null,
       };
 
 /** PAY-08 / BR-PAY-09 / OQ-97: the merchant credential of one collecting entity, write-only. */

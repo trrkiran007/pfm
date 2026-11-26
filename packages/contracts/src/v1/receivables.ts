@@ -238,6 +238,13 @@ export const PutGatewayCredentialBody = z
   })
   .openapi('PutGatewayCredential');
 
+/**
+ * PAY-03 / PAY-08 (review m6): the route a Razorpay webhook calls for one credential, keyed by the credential id (CLAUDE.md
+ * section 8). A transport shape, so it lives here and is added to the view by the presentation layer.
+ */
+export const razorpayWebhookPath = (credentialId: string): string =>
+  `/api/v1/webhooks/payments/razorpay/${credentialId}`;
+
 export const GatewayCredentialView = z
   .object({
     collectingEntityId: UuidV7Schema,
