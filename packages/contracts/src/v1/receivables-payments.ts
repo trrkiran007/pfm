@@ -95,11 +95,9 @@ export const RecordOfflinePaymentBody = z
     chequeNumber: ChequeNumberSchema.nullable()
       .optional()
       .openapi({ description: 'PAY-04: required for a cheque, refused for any other mode (400).' }),
-    chequeDate: PaymentDaySchema.nullable()
-      .optional()
-      .openapi({
-        description: 'PAY-04: the date on the cheque; required for a cheque, refused for any other mode (400).',
-      }),
+    chequeDate: PaymentDaySchema.nullable().optional().openapi({
+      description: 'PAY-04: the date on the cheque; required for a cheque, refused for any other mode (400).',
+    }),
     instrumentUploadKey: InstrumentKeySchema.nullable().optional().openapi({
       description:
         'OQ-119: the key from POST .../payments/instrument-uploads of this property, used by no other payment; any other key is 400.',

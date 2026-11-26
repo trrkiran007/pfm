@@ -54,7 +54,7 @@ describe('PAY-04 recording a cheque', () => {
     expect(RecordOfflinePaymentBody.safeParse(cheque({ instrumentUploadKey: KEY })).success).toBe(true);
   });
 
-  it.each([
+  it.each<[Record<string, unknown>, string]>([
     [{ chequeNumber: '12 34' }, 'a space in the number'],
     [{ chequeNumber: 'x'.repeat(21) }, '21 characters'],
     [{ chequeDate: '2026-02-30' }, 'an impossible date'],
@@ -112,7 +112,7 @@ describe('PAY-05 POST /properties/{propertyId}/payments/{paymentId}/cheque-statu
       path: '/properties/{propertyId}/payments/{paymentId}/cheque-status',
       idempotent: true,
     });
-    expect(route!.codes[409]).toEqual(expect.arrayContaining(['INVALID_STATE', 'VERSION_CONFLICT']));
+    expect(route!.codes?.[409] ?? []).toEqual(expect.arrayContaining(['INVALID_STATE', 'VERSION_CONFLICT']));
     const op = paths[`${API_BASE_PATH}/properties/{propertyId}/payments/{paymentId}/cheque-status`]!.post!;
     expect(op.parameters!.map((p) => p.name)).toEqual(
       expect.arrayContaining(['propertyId', 'paymentId', 'idempotency-key']),
