@@ -6201,14 +6201,21 @@ export interface components {
        * @example 2026-04-01
        */
       businessDate: string;
-      /** @enum {string} */
+      /**
+       * @description The ledger entry type (BR-MNY-04). OQ-121: values may be added before general availability; clients must tolerate unknown values.
+       * @enum {string}
+       */
       entryType:
         | 'opening_due'
         | 'opening_advance'
         | 'invoice_posted'
         | 'invoice_cancelled'
         | 'credit_applied'
-        | 'credit_reversed';
+        | 'credit_reversed'
+        | 'payment_received'
+        | 'payment_reversed'
+        | 'cheque_bounced'
+        | 'allocation_cleared';
       refType: string;
       /**
        * Format: uuid
