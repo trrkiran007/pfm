@@ -224,6 +224,42 @@ Collecting entity (architect M3)
   series of that entity (database trigger). While any payment of the property is unsettled (`pending_confirmation`, and
   from later slices `received`, `deposited`, `initiated`), an entity change is `ENTITY_CHANGE_BLOCKED`.
 
+## Addendum F: cheque bounces, clearance and their dates (2026-11-26, OQ-126 to OQ-128)
+
+Records what the I5 slice 3 fix pass built (architect M1, m1, m8); it changes no owner ruling.
+
+Lock order of a cheque status change (extends addendum E)
+
+- Idempotency claim → `property_billing` gate `FOR SHARE` → the payer's `billable_account` `FOR UPDATE` → the `payment` row
+  `FOR UPDATE` → the invoices the step touches `FOR UPDATE`, once, in ascending id: for a bounce, the union of the invoices
+  the cheque settled and those its overpayment lot paid through credit applications (OQ-126) → for a bounce charge, its own
+  posting (the gate and the account again, already held, then the invoice `number_series` row) inside a savepoint → the
+  `receipt` row last.
+- The receipt row is written after the payment row and after any series row, as addendum E requires: the bounce charge (the
+  only series row a status change can take) is posted before the receipt is cancelled. A clearance takes no series row.
+- A bounce charge's posting runs in a savepoint. A refusal (a taxed head without a tax registration, an exhausted series)
+  rolls back to it and is recorded as `charge_not_postable` with its error code and an alert event; the bounce commits
+  (OQ-127). A lock timeout (55P03), a serialisation failure, a deadlock or a version race is rethrown: a retryable 409.
+
+A bounce that reverses applied credit (OQ-126)
+
+- The live credit applications of the cheque's lots are reversed newest first (append-only `credit_application` rows, as
+  OQ-62), then the cheque's allocations (reversal rows) and its lots (`advance_credit_reversal`, whole). Every invoice touched
+  goes through the invoice machine once, to its final state.
+- One `cheque_bounced` ledger row carries the combined delta: the dues come back for the allocations and the reversed credit
+  (`balance_delta` = allocations + credit), and the advance loses what the lots still held (`advance_delta` = credit − lots).
+  A separate `credit_reversed` row per application is not written: the reversal rows name each application, the ledger row
+  names the payment, and the statement shows one bounce. BR-MNY-04 holds after the row.
+
+The year boundary (OQ-123)
+
+- A cheque received on 31 March takes its receipt number in that financial year's receipt series; the number is never
+  re-taken. Cleared on 1 April, the receipt moves to `issued` keeping that number, and with credit on receipt off the money
+  (one `allocation_cleared` row, the invoices, the lot) is dated 1 April, the posting day. A bounce is dated likewise.
+- `payment.succeeded.v1` carries `postedOn` (the posting day, the ledger business date) beside `paymentDate` (display), and
+  `realisation`: `subject_to_realisation` when the money of a cheque takes effect at received (credit on receipt), else
+  `final` (OQ-128).
+
 ## Related requirements
 
 BR-MNY-03, BR-MNY-04, BR-MNY-05, BR-BIL-01, BR-BIL-03, BR-BIL-05, BR-BIL-08, BR-RWA-01, BR-RWA-02,
