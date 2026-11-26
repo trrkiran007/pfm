@@ -327,7 +327,8 @@ describe('PAY-05 / OQ-05 / ADR-0008 the view of a cheque', () => {
       receipt: null,
     });
     expect(view.allocations).toEqual([
-      { invoiceId: INVOICE, amountMinor: 118_000, lines: [{ lineId: 'l1', amountMinor: 118_000 }], provisional: false },
+      // The slice 2 allocation shape is unchanged for an effective allocation: the flag appears only when provisional.
+      { invoiceId: INVOICE, amountMinor: 118_000, lines: [{ lineId: 'l1', amountMinor: 118_000 }] },
     ]);
     expect(view.allocatedMinor).toBe(118_000);
     expect(view.advanceMinor).toBe(32_000);

@@ -298,9 +298,10 @@ describe('BR-PAY-05 / OQ-05 a cheque received with credit on receipt off', () =>
       state: 'cleared',
       allocatedMinor: 118_000,
       advanceMinor: 32_000,
-      allocations: [{ invoiceId: inv.id, amountMinor: 118_000, provisional: false }],
+      allocations: [{ invoiceId: inv.id, amountMinor: 118_000 }],
       receipt: { state: 'issued', number: r.body.receipt!.number },
     });
+    expect(c.body.allocations[0]).not.toHaveProperty('provisional');
     expect(await invoiceRow(inv.id)).toMatchObject({ status: 'paid', paid: '118000' });
     const ledger = await ledgerOf(account);
     expect(ledger.map((l) => [l.entry_type, l.balance_delta, l.advance_delta, l.business_date])).toEqual([
@@ -369,10 +370,11 @@ describe('E2E-04 / OQ-05 a cheque with credit on receipt on', () => {
     expect(r.body).toMatchObject({
       state: 'received',
       advanceMinor: 32_000,
-      allocations: [{ invoiceId: inv.id, provisional: false }],
+      allocations: [{ invoiceId: inv.id }],
       receipt: { state: 'provisional' },
       cheque: { creditOnReceipt: true },
     });
+    expect(r.body.allocations[0]).not.toHaveProperty('provisional');
     expect(await invoiceRow(inv.id)).toMatchObject({ status: 'paid', paid: '118000' });
     expect((await ledgerOf(account)).map((l) => l.entry_type)).toEqual(['invoice_posted', 'payment_received']);
     expect((await outboxOf(r.body.id)).map((e) => e.type)).toEqual(['receivables.payment.succeeded.v1']);
