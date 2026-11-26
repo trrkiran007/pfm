@@ -1,6 +1,6 @@
 # ADR-0015: Receivables ledger, advance credit and posting gate
 
-- Status: Accepted (addendum A)
+- Status: Accepted (addenda A to E)
 - Date: 2026-11-22
 - Origin: owner rulings on OQ-62, OQ-66, OQ-67, OQ-69, OQ-71, OQ-72 and OQ-78 (I4 plan); addendum A
   from the rulings on OQ-81 to OQ-86
@@ -192,6 +192,37 @@ Records what Slice 5 built; it changes no owner ruling.
   job to the queue; only a deterministic refusal fails the run.
 - `invoice_run` and `invoice_run_item` have no `deleted_at`: a run is never deleted, only discarded. A decided item
   (posted, skipped, exception) is fixed by a database guard.
+
+## Addendum E: payments, receipts and their dates (2026-11-26, OQ-123)
+
+Records the owner ruling on OQ-123 and what the I5 slice 2 fix pass built (architect m3, m5). The fix brief called it
+addendum D; D already records the invoice runs, so this is E.
+
+Dates (OQ-123, BR-MNY-06)
+
+- A payment's ledger business date, its receipt's issue date and the receipt's financial year (hence its series) are the
+  posting day in the property timezone: the day the payment posts, at record or at the confirmation that releases it. So
+  receipt numbers stay strictly increasing within a year even for back-dated or late-confirmed payments.
+- `payment_date` stays on the payment and is shown on the receipt as a display field (`paymentDate`); it never decides a
+  number, a series or a ledger date.
+
+Lock order of a payment posting (extends the decision and addendum B)
+
+- Idempotency claim → `property_billing` gate `FOR SHARE` → the payer's `billable_account` `FOR UPDATE` → the `payment` row
+  (inserted, or `FOR UPDATE` on confirmation) → the payer's open invoices `FOR UPDATE`, ascending id → the registration
+  advisory lock only when the year's receipt series must be created → the receipt `number_series` row last → the `receipt`
+  row after the payment and the series.
+- A confirmation first reads the payment without a lock, so an unknown payment is an audited 404 before the gate (and on a
+  property without a collecting entity); the locks then follow the order above.
+- A pending payment's recorded manual allocation is checked under the same account and invoice locks when it is recorded;
+  at confirmation a recorded allocation that no longer fits is 409 `ALLOCATION_STALE`, and the approver may give an explicit,
+  audited allocation for the posting while the recorded intent stays frozen on the payment.
+
+Collecting entity (architect M3)
+
+- A payment posts only under the entity it was recorded with, and its receipt carries that entity, its amount and a receipt
+  series of that entity (database trigger). While any payment of the property is unsettled (`pending_confirmation`, and
+  from later slices `received`, `deposited`, `initiated`), an entity change is `ENTITY_CHANGE_BLOCKED`.
 
 ## Related requirements
 
