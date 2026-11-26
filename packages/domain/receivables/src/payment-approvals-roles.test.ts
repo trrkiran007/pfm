@@ -13,10 +13,10 @@ const plan = (recorderRole: TenantRole | readonly TenantRole[], mode: 'cash' | '
   planOfflinePayment({
     mode,
     recorderRole,
-    amountMinor,
+    amountMinor: BigInt(amountMinor),
     paymentDate: TODAY,
     today: TODAY,
-    frontDeskCashLimitMinor: LIMIT,
+    frontDeskCashLimitMinor: BigInt(LIMIT),
     backdateLimitDays: 30,
   });
 

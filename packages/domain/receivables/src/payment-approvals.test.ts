@@ -14,7 +14,7 @@ import {
  */
 const TODAY = parseLocalDate('2026-12-10');
 const day = (n: number) => parseLocalDate(`2026-11-${String(n).padStart(2, '0')}`);
-const LIMIT = 2_000_000;
+const LIMIT = 2_000_000n;
 const BACKDATE = 30;
 const base = {
   today: TODAY,
@@ -27,7 +27,7 @@ function plan(input: Partial<PlanInput> = {}) {
   return planOfflinePayment({
     mode: 'upi',
     recorderRole: 'PROPERTY_MANAGER',
-    amountMinor: 10_000,
+    amountMinor: 10_000n,
     paymentDate: TODAY,
     ...base,
     ...input,
@@ -47,13 +47,13 @@ describe('BR-PAY-07 front-desk cash limit (OQ-105)', () => {
   });
 
   it('BR-PAY-07: front-desk cash one paise above the limit waits for an accountant (pending_confirmation, no effect yet)', () => {
-    const r = plan({ mode: 'cash', recorderRole: 'FRONT_DESK', amountMinor: LIMIT + 1 });
+    const r = plan({ mode: 'cash', recorderRole: 'FRONT_DESK', amountMinor: LIMIT + 1n });
     expect(approvalsOf(r)).toEqual(['cash_limit']);
     expect(r.ok && r.value.initialState).toBe('pending_confirmation');
   });
 
   it('OQ-105: the limit applies to front-desk entries only; an accountant records any cash amount without it', () => {
-    const r = plan({ mode: 'cash', recorderRole: 'ACCOUNTANT', amountMinor: LIMIT * 5 });
+    const r = plan({ mode: 'cash', recorderRole: 'ACCOUNTANT', amountMinor: LIMIT * 5n });
     expect(approvalsOf(r)).toEqual([]);
   });
 
@@ -67,7 +67,7 @@ describe('BR-PAY-07 front-desk cash limit (OQ-105)', () => {
 
   it('BR-PAY-07: a per-property limit below the default is honoured (the limit is data, not a constant)', () => {
     expect(
-      approvalsOf(plan({ mode: 'cash', recorderRole: 'FRONT_DESK', amountMinor: 500, frontDeskCashLimitMinor: 499 })),
+      approvalsOf(plan({ mode: 'cash', recorderRole: 'FRONT_DESK', amountMinor: 500n, frontDeskCashLimitMinor: 499n })),
     ).toEqual(['cash_limit']);
   });
 });
@@ -106,7 +106,7 @@ describe('OQ-07 both approvals', () => {
     const r = plan({
       mode: 'cash',
       recorderRole: 'FRONT_DESK',
-      amountMinor: LIMIT + 1,
+      amountMinor: LIMIT + 1n,
       paymentDate: parseLocalDate('2026-11-01'),
     });
     expect(approvalsOf(r).sort()).toEqual(['backdate', 'cash_limit']);
@@ -128,14 +128,11 @@ describe('BR-PAY-05 cheques (PAY-04, PAY-05)', () => {
 });
 
 describe('BR-PAY-06 / BR-PAY-07 amounts', () => {
-  it.each([0, -1, 1.5, Number.NaN, 2 ** 53])(
-    'BR-MNY-01: an amount of %s is refused (integer paise, positive, safe)',
-    (amount) => {
-      const r = plan({ amountMinor: amount });
-      expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.error.code).toBe('VALIDATION_FAILED');
-    },
-  );
+  it.each([0n, -1n, 2n ** 53n])('BR-MNY-01: an amount of %s is refused (integer paise, positive, safe)', (amount) => {
+    const r = plan({ amountMinor: amount });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('VALIDATION_FAILED');
+  });
 });
 
 describe('OQ-07 / OQ-106 approval decisions', () => {
@@ -188,5 +185,21 @@ describe('OQ-07 / OQ-106 approval decisions', () => {
     expect(requireReason('  ')).toMatchObject({ ok: false });
     expect(requireReason('x'.repeat(501))).toMatchObject({ ok: false });
     expect(requireReason(' Cheque photo unreadable ')).toEqual({ ok: true, value: 'Cheque photo unreadable' });
+  });
+});
+
+describe('review m2: money in the approval plan is bigint paise (BR-MNY-01)', () => {
+  it('BR-MNY-01: a JavaScript number as the amount or the limit is refused; the API seam converts first', () => {
+    const asNumber = (v: number) => v as unknown as bigint;
+    const amount = plan({ amountMinor: asNumber(10_000) });
+    expect(amount.ok).toBe(false);
+    if (!amount.ok) expect(amount.error.code).toBe('VALIDATION_FAILED');
+    const limit = plan({ mode: 'cash', recorderRole: 'FRONT_DESK', frontDeskCashLimitMinor: asNumber(2_000_000) });
+    expect(limit.ok).toBe(false);
+    if (!limit.ok) expect(limit.error.code).toBe('VALIDATION_FAILED');
+  });
+
+  it('BR-MNY-01: the largest accepted amount is 2^53-1 paise', () => {
+    expect(plan({ amountMinor: 2n ** 53n - 1n }).ok).toBe(true);
   });
 });

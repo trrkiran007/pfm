@@ -99,6 +99,36 @@ describe('PAY-02 / BR-PAY-06 / BR-PAY-07 / OQ-103 payment settings', () => {
     }
   });
 
+  it('BR-MNY-01 / review m2: paise are whole numbers up to 2^53-1 where the API parses them (moved from the domain, which takes bigint)', async () => {
+    for (const field of ['partialMinimumMinor', 'frontDeskCashLimitMinor', 'bounceChargeMinor'])
+      for (const value of [1.5, 2 ** 53, '1000', 1e300]) {
+        const body = { version: 3, [field]: value };
+        const res = await h.patch(settingsPath(a.p1), a.admin.accessToken, body);
+        expect(res.status, JSON.stringify(body)).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_FAILED');
+        expectDocumented('updatePaymentSettings', res, 'paise validation');
+      }
+    expect((await h.get(settingsPath(a.p1), a.admin.accessToken)).body.version).toBe(3);
+  });
+
+  it('BR-MNY-01 / review m2: the largest paise amount, 2^53-1, is stored as bigint and read back as the same JSON integer', async () => {
+    const before = await h.get(settingsPath(a.p2), a.admin.accessToken);
+    const other = await h.patch(settingsPath(a.p2), a.admin.accessToken, {
+      version: before.body.version,
+      frontDeskCashLimitMinor: Number.MAX_SAFE_INTEGER,
+    });
+    expect(other.status, JSON.stringify(other.body)).toBe(200);
+    expect(other.body.frontDeskCashLimitMinor).toBe(Number.MAX_SAFE_INTEGER);
+    const read = await h.get(settingsPath(a.p2), a.admin.accessToken);
+    expect(read.body.frontDeskCashLimitMinor).toBe(Number.MAX_SAFE_INTEGER);
+    const stored = await sql<{ v: string }>(
+      h,
+      `SELECT front_desk_cash_limit_minor::text AS v FROM receivables.property_billing WHERE property_id = $1`,
+      [a.p2],
+    );
+    expect(stored[0]?.v).toBe('9007199254740991');
+  });
+
   it('OQ-103: a bounce charge names a charge head of the property and an amount, together or not at all', async () => {
     const half = await h.patch(settingsPath(a.p1), a.admin.accessToken, { version: 3, bounceChargeMinor: 50000 });
     expect(half.status).toBe(400);
