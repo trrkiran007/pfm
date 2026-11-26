@@ -1,4 +1,3 @@
-import { recomputeLedger } from '@propsquare/domain-receivables';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { drainMemberInvitations } from './support/consumers';
 import { startHarness, type Harness } from './support/harness';
@@ -55,14 +54,17 @@ async function expectBooks(property: string, label: string) {
     [property],
   );
   for (const x of accounts) {
-    const ledger = await sql<{ b: string; a: string }>(
+    // BR-MNY-04: the cache equals the ledger sum, and no running balance is ever negative.
+    const [l] = await sql<{ b: string; a: string; neg: string }>(
       h,
-      `SELECT balance_delta::text AS b, advance_delta::text AS a FROM receivables.ledger_entry WHERE account_id = $1 ORDER BY seq`,
+      `SELECT COALESCE(sum(balance_delta), 0)::text AS b, COALESCE(sum(advance_delta), 0)::text AS a,
+              count(*) FILTER (WHERE balance_after < 0 OR advance_after < 0)::text AS neg
+         FROM receivables.ledger_entry WHERE account_id = $1`,
       [x.id],
     );
-    const sum = recomputeLedger(ledger.map((l) => ({ balanceDelta: BigInt(l.b), advanceDelta: BigInt(l.a) })));
-    expect(sum.ok && String(sum.value.balance), `${label}: balance ${x.id}`).toBe(x.balance);
-    expect(sum.ok && String(sum.value.advance), `${label}: advance ${x.id}`).toBe(x.advance);
+    expect(l!.b, `${label}: balance ${x.id}`).toBe(x.balance);
+    expect(l!.a, `${label}: advance ${x.id}`).toBe(x.advance);
+    expect(l!.neg, `${label}: no negative running balance ${x.id}`).toBe('0');
   }
   const series = await sql<{ n: string; mx: string | null; d: string; next: number }>(
     h,
