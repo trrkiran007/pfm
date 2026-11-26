@@ -513,23 +513,65 @@ describe('BR-ACC-01 / API-08 GET payments and receipts (staff)', () => {
   });
 });
 
-describe('API-03 / oasdiff the number-series routes keep their I4 contract', () => {
-  it('RCT-02 / API-03: a receipt series is not listed or changed through the number-series routes, whose series enum is invoice and opening', async () => {
-    const [receiptSeries] = await sql<{ id: string; version: number }>(
+describe('RCT-02 / OQ-121 / ADM-04 the number-series routes show and edit receipt series', () => {
+  it('RCT-02 / OQ-121: a receipt series is listed and paged through the number-series routes with series `receipt`', async () => {
+    const [receiptSeries] = await sql<{ id: string }>(
       h,
-      `SELECT id, version FROM receivables.number_series WHERE property_id = $1 AND series = 'receipt'`,
+      `SELECT id FROM receivables.number_series WHERE property_id = $1 AND series = 'receipt'`,
       [P],
     );
     expect(receiptSeries, 'a receipt series exists after the payments above').toBeDefined();
     const list = await h.get(`/properties/${P}/number-series`, admin, { limit: 200 });
     expect(list.status).toBe(200);
-    expect(list.body.items.map((x: { series: string }) => x.series).sort()).not.toContain('receipt');
-    expect(list.body.items.length).toBeGreaterThan(0);
-    const patch = await h.patch(`/properties/${P}/number-series/${receiptSeries!.id}`, admin, {
-      version: receiptSeries!.version,
+    const listed = list.body.items.find((x: { id: string }) => x.id === receiptSeries!.id);
+    expect(listed).toMatchObject({ series: 'receipt', prefix: 'RCT', used: true });
+    // Paged one at a time, the receipt series is on one of the pages.
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    for (let i = 0; i < 20; i++) {
+      const page = await h.get(`/properties/${P}/number-series`, admin, cursor ? { limit: 1, cursor } : { limit: 1 });
+      expect(page.status).toBe(200);
+      seen.push(...page.body.items.map((x: { id: string }) => x.id));
+      cursor = page.body.pageInfo.nextCursor ?? undefined;
+      if (!cursor) break;
+    }
+    expect(seen).toContain(receiptSeries!.id);
+  });
+
+  it('ADM-04 / OQ-121: a receipt series takes a new prefix and next number before its first use; after it, 409 NUMBER_SERIES_IN_USE', async () => {
+    const [entity] = await sql<{ id: string; tax_registration: string | null }>(
+      h,
+      `SELECT id, tax_registration FROM receivables.collecting_entity WHERE property_id = $1 AND cancelled_at IS NULL`,
+      [P],
+    );
+    const year = fyYear(today(), 4) + 1;
+    const unused = `0196f7aa-0000-7000-8000-${Date.now().toString(16).padStart(12, '0').slice(-12)}`;
+    // Synthetic fixture: next year's receipt series, open and unused (the first posting otherwise opens and uses it at once).
+    await sql(
+      h,
+      `INSERT INTO receivables.number_series
+         (id, tenant_id, property_id, collecting_entity_id, series, financial_year, tax_registration, prefix, next_number)
+       VALUES ($1, $2, $3, $4, 'receipt', $5, $6, 'RCN', 1)`,
+      [unused, a.tenantId, P, entity!.id, year, entity!.tax_registration],
+    );
+    const patched = await h.patch(`/properties/${P}/number-series/${unused}`, admin, {
+      version: 1,
+      prefix: 'RCQ',
+      nextNumber: 50,
+    });
+    expect(patched.status, JSON.stringify(patched.body)).toBe(200);
+    expect(patched.body).toMatchObject({ id: unused, series: 'receipt', prefix: 'RCQ', nextNumber: 50, used: false });
+    const [used] = await sql<{ id: string; version: number }>(
+      h,
+      `SELECT id, version FROM receivables.number_series WHERE property_id = $1 AND series = 'receipt' AND first_used_at IS NOT NULL`,
+      [P],
+    );
+    const locked = await h.patch(`/properties/${P}/number-series/${used!.id}`, admin, {
+      version: used!.version,
       nextNumber: 999,
     });
-    expect(patch.status).toBe(404);
+    expect(locked.status, JSON.stringify(locked.body)).toBe(409);
+    expect(locked.body.error.code).toBe('NUMBER_SERIES_IN_USE');
   });
 });
 
