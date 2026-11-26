@@ -6,6 +6,7 @@ import {
   type DomainError,
   type LocalDate,
   type Result,
+  RoleRank,
   type TenantRole,
 } from '@propsquare/shared-kernel';
 
@@ -25,7 +26,11 @@ export type ApprovalKind = (typeof APPROVAL_KINDS)[number];
 
 export interface OfflinePaymentInput {
   readonly mode: OfflineMode;
-  readonly recorderRole: TenantRole;
+  /**
+   * The recorder's role on the property, or every role they hold there. The plan uses the highest-ranked one (RoleRank;
+   * review m1), so a user holding FRONT_DESK and ACCOUNTANT is planned as ACCOUNTANT.
+   */
+  readonly recorderRole: TenantRole | readonly TenantRole[];
   readonly amountMinor: number;
   readonly paymentDate: LocalDate;
   /** The property-local today (BR-MNY-06). */
@@ -48,7 +53,22 @@ const invalid = (field: string, message: string): DomainError =>
 const isPositiveSafeInt = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v > 0;
 
 /**
- * BR-PAY-06 / BR-PAY-07: which approvals an offline payment needs, and where it starts. A future date is refused; front
+ * Review m1 (OQ-105): the role a recorder is planned as: the highest-ranked of the roles they hold on the property (RoleRank).
+ * On a rank tie the more restricted role is used, so FRONT_DESK held with AUDITOR stays FRONT_DESK. Null when none is held.
+ */
+export function plannedRecorderRole(roles: TenantRole | readonly TenantRole[]): TenantRole | null {
+  const list: readonly TenantRole[] = typeof roles === 'string' ? [roles] : roles;
+  let best: TenantRole | null = null;
+  for (const role of list) {
+    if (best === null || RoleRank[role] > RoleRank[best]) best = role;
+    else if (RoleRank[role] === RoleRank[best] && role === 'FRONT_DESK') best = role;
+  }
+  return best;
+}
+
+/**
+ * BR-PAY-06 / BR-PAY-07: which approvals an offline payment needs, and where it starts, for the recorder's planned role
+ * (plannedRecorderRole). A future date is refused; front
  * desk records cash only (FORBIDDEN otherwise); front-desk cash above the limit needs the accountant (`cash_limit`); a date
  * more than the limit back needs a property manager or tenant admin (`backdate`). Both may apply (OQ-07).
  */
@@ -56,11 +76,13 @@ export function planOfflinePayment(input: OfflinePaymentInput): Result<OfflinePa
   if (!isPositiveSafeInt(input.amountMinor)) return err(invalid('amount', 'must be a positive whole number of paise'));
   const ageDays = daysBetween(input.paymentDate, input.today);
   if (ageDays < 0) return err(invalid('paymentDate', 'cannot be in the future'));
-  if (input.recorderRole === 'FRONT_DESK' && input.mode !== 'cash')
+  const role = plannedRecorderRole(input.recorderRole);
+  if (role === null) return err(invalid('recorderRole', 'the recorder holds no role on the property'));
+  if (role === 'FRONT_DESK' && input.mode !== 'cash')
     return err(domainError('FORBIDDEN', 'Front desk may record cash payments only', [{ mode: input.mode }]));
 
   const approvals: ApprovalKind[] = [];
-  if (input.recorderRole === 'FRONT_DESK' && input.mode === 'cash' && input.amountMinor > input.frontDeskCashLimitMinor)
+  if (role === 'FRONT_DESK' && input.mode === 'cash' && input.amountMinor > input.frontDeskCashLimitMinor)
     approvals.push('cash_limit');
   if (ageDays > input.backdateLimitDays) approvals.push('backdate');
 
