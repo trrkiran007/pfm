@@ -3,6 +3,7 @@
  * answers, per status, and synthetic examples. Idempotent writes also answer the Idempotency-Key codes (routes `codesOf`).
  */
 const PROPERTY = '0196f4e0-7777-7fff-8aaa-000000000001';
+const TENANT = '0196f4e0-7777-7fff-8aaa-000000000009';
 const ACCOUNT = '0196f4e0-7777-7fff-8aaa-000000000020';
 const ENTITY = '0196f4e0-7777-7fff-8aaa-000000000003';
 const PAYMENT = '0196f4e0-7777-7fff-8aaa-000000000021';
@@ -163,19 +164,17 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE', 'ENTITY_CHANGE_PENDING', 'CONFLICT'],
-    422: [
-      'NO_COLLECTING_ENTITY',
-      'PROPERTY_ARCHIVED',
-      'NUMBER_SERIES_EXHAUSTED',
-      'AMOUNT_OUT_OF_RANGE',
-      'TAX_REGISTRATION_REQUIRED',
-    ],
+    // OQ-127: the bounce charge's posting refusals are recorded as charge_not_postable; the bounce itself never answers them.
+    422: ['NO_COLLECTING_ENTITY', 'PROPERTY_ARCHIVED', 'AMOUNT_OUT_OF_RANGE'],
   },
   requestPaymentInstrumentUpload: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    422: ['PROPERTY_ARCHIVED'],
+    // An optional Idempotency-Key reused for another request.
+    422: ['PROPERTY_ARCHIVED', 'IDEMPOTENCY_KEY_REUSED'],
+    // Contract-tester gap 4: the per-user limit.
+    429: ['RATE_LIMITED'],
   },
   listPayments: read,
   getPayment: read,
@@ -221,9 +220,9 @@ export const examples = {
   requestPaymentInstrumentUpload: {
     request: { contentType: 'image/jpeg' },
     response: {
-      key: `receivables/${PROPERTY}/${PROPERTY}/instruments/${PAYMENT}`,
+      key: `receivables/${TENANT}/${PROPERTY}/instruments/${PAYMENT}`,
       url: 'https://objects.example.invalid/uploads',
-      fields: { key: `receivables/${PROPERTY}/${PROPERTY}/instruments/${PAYMENT}`, 'Content-Type': 'image/jpeg' },
+      fields: { key: `receivables/${TENANT}/${PROPERTY}/instruments/${PAYMENT}`, 'Content-Type': 'image/jpeg' },
       expiresAt: '2026-11-26T10:10:00.000Z',
       maxBytes: 5242880,
     },

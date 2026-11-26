@@ -122,6 +122,10 @@ export const ChequeStatusBody = z
         'PAY-05: required with bounced (1 to 500 characters after trimming), refused otherwise. Staff only; never audited in clear.',
       example: 'Funds insufficient',
     }),
+    waiveCharge: z.boolean().optional().openapi({
+      description:
+        'OQ-131: with bounced only, waive the property’s configured bounce charge for this bounce (audited; the history records the outcome waived).',
+    }),
   })
   .strict()
   .openapi('ChequeStatusChange');
@@ -213,7 +217,22 @@ const ChequeStatusView = z
     toState: PaymentStateSchema,
     statusDate: LocalDateSchema,
     reason: z.string().nullable(),
-    bounceChargeOutcome: z.enum(['none', 'charged', 'charge_head_inactive', 'unit_not_billable']).nullable(),
+    bounceChargeOutcome: z
+      .enum([
+        'none',
+        'charged',
+        'charge_head_inactive',
+        'unit_not_billable',
+        'member_archived',
+        'party_mismatch',
+        'charge_not_postable',
+        'waived',
+      ])
+      .nullable()
+      .openapi({
+        description:
+          'OQ-103 / OQ-127 / OQ-131 / OQ-133: on a bounce, what happened to the bounce charge. Clients tolerate values added later (OQ-121).',
+      }),
     bounceChargeInvoiceId: UuidV7Schema.nullable(),
     by: UuidV7Schema.nullable(),
     at: z.string(),
@@ -286,6 +305,13 @@ export const PaymentView = z
       .openapi({
         description:
           'OQ-125: on a record response only, when a non-cash payment of the same mode and reference (trimmed, any case) was recorded in the property and not rejected. A warning: the payment is recorded all the same.',
+      }),
+    duplicateCheque: z
+      .object({ paymentIds: z.array(UuidV7Schema) })
+      .optional()
+      .openapi({
+        description:
+          'OQ-130: on a record response only, when a cheque of the same bank (trimmed, spaces collapsed, any case) and cheque number (trimmed, any case) was recorded in the property and not rejected (bounced included). A warning: the cheque is recorded all the same.',
       }),
   })
   .openapi('Payment');

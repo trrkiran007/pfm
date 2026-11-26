@@ -122,7 +122,8 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT'],
-    422: ['PROPERTY_ARCHIVED'],
+    // OQ-127: a taxed bounce-charge head for a collecting entity without a tax registration.
+    422: ['PROPERTY_ARCHIVED', 'TAX_REGISTRATION_REQUIRED'],
   },
   putGatewayCredential: {
     400: ['VALIDATION_FAILED'],

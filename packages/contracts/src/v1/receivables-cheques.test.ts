@@ -190,6 +190,8 @@ const bounced = {
   invoices: [{ invoiceId: ID, amountMinor: '118000', state: 'posted' }],
   receiptId: ID,
   bounceChargeInvoiceId: null,
+  creditReversedMinor: '0',
+  creditInvoices: [],
 };
 const cancelled = {
   receiptId: ID,
@@ -199,6 +201,7 @@ const cancelled = {
   amountMinor: '250000',
   cancelledOn: '2026-11-26',
   cause: 'cheque_bounced',
+  receiptVersion: 2,
 };
 const FORBIDDEN = /number|token|hmac|sealed|name|reference|bank|mobile|email|reason/i;
 

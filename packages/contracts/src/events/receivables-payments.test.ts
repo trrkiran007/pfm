@@ -25,6 +25,8 @@ const succeeded = {
   advanceMinor: '32000',
   allocations: [{ invoiceId: ID, amountMinor: '118000', state: 'paid' }],
   receiptId: ID,
+  realisation: 'final',
+  postedOn: '2026-11-26',
 };
 const issued = {
   receiptId: ID,
@@ -33,6 +35,7 @@ const issued = {
   state: 'issued',
   amountMinor: '150000',
   issueDate: '2026-11-26',
+  receiptVersion: 1,
 };
 const FORBIDDEN = /number|token|hmac|sealed|name|reference|bank|mobile|email/i;
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CHEQUE_BOUNCE_CHARGE_SKIPPED_V1,
+  CHEQUE_ALERT_EVENT_SCHEMAS,
   CHEQUE_EVENT_SCHEMAS,
   ChequeBounceChargeSkippedPayloadSchema,
   ChequeBouncedPayloadSchema,
@@ -101,7 +102,8 @@ describe('OQ-128 the payment and receipt event v1 contracts', () => {
 
   it('OQ-127 / OQ-133: cheque.bounce-charge-skipped.v1 is registered, strict, and carries ids, the outcome and a code only', () => {
     expect(CHEQUE_BOUNCE_CHARGE_SKIPPED_V1).toBe('receivables.cheque.bounce-charge-skipped.v1');
-    expect(CHEQUE_EVENT_SCHEMAS[CHEQUE_BOUNCE_CHARGE_SKIPPED_V1]).toBe(ChequeBounceChargeSkippedPayloadSchema);
+    expect(CHEQUE_ALERT_EVENT_SCHEMAS[CHEQUE_BOUNCE_CHARGE_SKIPPED_V1]).toBe(ChequeBounceChargeSkippedPayloadSchema);
+    expect(Object.keys(CHEQUE_EVENT_SCHEMAS)).not.toContain(CHEQUE_BOUNCE_CHARGE_SKIPPED_V1);
     const skipped = {
       paymentId: ID,
       accountId: ID,

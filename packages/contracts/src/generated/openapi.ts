@@ -3293,8 +3293,8 @@ export interface paths {
     get?: never;
     put?: never;
     /**
-     * Record an offline payment (cash, bank transfer, UPI to the property account, demand draft) of one account
-     * @description PAY-04 / BR-PAY-04 / BR-PAY-06 / BR-PAY-07 / OQ-102 / OQ-105. One billable account per payment. Allocated oldest due first unless staff name invoice amounts (PAY-06); a remainder becomes advance credit. Posts at once with a gapless receipt (RCT-01, RCT-02), or waits in pending_confirmation when it is front-desk cash above the property limit or dated beyond the back-dating limit: then nothing is allocated, numbered or posted, and a manual allocation is checked against the open invoices now (400). Front desk records cash only; consumers and auditors cannot record. A non-cash payment whose mode and reference (trimmed, any case) match a payment of the property that was not rejected is recorded with a duplicateReference warning (OQ-125). Idempotent (ADR-0007).
+     * Record an offline payment (cash, cheque, bank transfer, UPI to the property account, demand draft) of one account
+     * @description PAY-04 / BR-PAY-04 / BR-PAY-06 / BR-PAY-07 / OQ-102 / OQ-105. One billable account per payment. Allocated oldest due first unless staff name invoice amounts (PAY-06); a remainder becomes advance credit. Posts at once with a gapless receipt (RCT-01, RCT-02), or waits in pending_confirmation when it is front-desk cash above the property limit or dated beyond the back-dating limit: then nothing is allocated, numbered or posted, and a manual allocation is checked against the open invoices now (400). Front desk records cash only; consumers and auditors cannot record. A non-cash payment whose mode and reference (trimmed, any case) match a payment of the property that was not rejected is recorded with a duplicateReference warning (OQ-125). A cheque (PAY-05) needs its number, date and bank, is recorded received with a provisional receipt ("Subject to Realisation"), and warns with duplicateCheque when its bank and number match a cheque that was not rejected (OQ-130); an instrumentUploadKey must name an uploaded PNG, JPEG or PDF of at most 5 MiB issued for this property (OQ-119). Idempotent (ADR-0007); the stored first answer holds ids only and is rebuilt on a replay.
      *
      *     Requirements: PAY-04, PAY-06, BR-PAY-04, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, OQ-102, OQ-105
      */
@@ -3360,9 +3360,9 @@ export interface paths {
     put?: never;
     /**
      * Record that a cheque was deposited, cleared or bounced
-     * @description PAY-05 / BR-PAY-05 / RCT-06 / OQ-05 / OQ-103. Only received -> deposited -> cleared | bounced (ADR-0011); anything else is 409 INVALID_STATE. By an accountant, a property manager or a tenant administrator, at the version as last read, on a property-local day no later than today and no earlier than the cheque’s previous date. Cleared issues the provisional receipt; with "credit on receipt" off the cheque’s allocations take effect now (invoices, ledger, advance), dated on the posting day. Bounced reverses exactly what the cheque did (allocations, reopened invoices, its advance lot; a lot a later invoice already used is 409 INVALID_STATE advance_applied), cancels the receipt keeping its number, and invoices the configured bounce charge when its charge head is still live. Idempotent (ADR-0007).
+     * @description PAY-05 / BR-PAY-05 / RCT-06 / OQ-05 / OQ-103. Only received -> deposited -> cleared | bounced (ADR-0011); anything else is 409 INVALID_STATE. By an accountant, a property manager or a tenant administrator, at the version as last read, on a property-local day no later than today and no earlier than the cheque’s previous date. Cleared issues the provisional receipt; with "credit on receipt" off the cheque’s allocations take effect now (invoices, ledger, advance), dated on the posting day. Bounced reverses exactly what the cheque did: the credit its advance lot gave later invoices is reversed first, newest first (OQ-126), then its allocations and its lot, every invoice reopened through the invoice machine with one combined cheque_bounced ledger row; it cancels the receipt keeping its number, and invoices the configured bounce charge when its charge head is still live and the party billable. The bounce always commits (OQ-127): a charge that cannot be posted is recorded as charge_not_postable (an alert), a skipped one under its own label; waiveCharge (OQ-131) waives it for this bounce. The date checks are input validation only (OQ-129). Idempotent (ADR-0007); the stored first answer holds ids only and is rebuilt on a replay.
      *
-     *     Requirements: PAY-05, BR-PAY-05, RCT-06, E2E-04, OQ-05, OQ-103, BR-MNY-04
+     *     Requirements: PAY-05, BR-PAY-05, RCT-06, E2E-04, OQ-05, OQ-103, BR-MNY-04, OQ-126, OQ-127, OQ-129, OQ-131
      */
     post: operations['changeChequeStatus'];
     delete?: never;
@@ -3382,7 +3382,7 @@ export interface paths {
     put?: never;
     /**
      * A short-lived signed upload for the photo of a payment instrument
-     * @description PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments.
+     * @description PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments, limited per user (429). An optional Idempotency-Key header returns the same key, freshly signed, on a repeat (422 when reused for another request).
      *
      *     Requirements: PAY-04, OQ-119, API-07
      */
@@ -6847,8 +6847,20 @@ export interface components {
        */
       statusDate: string;
       reason: string | null;
-      /** @enum {string|null} */
-      bounceChargeOutcome: 'none' | 'charged' | 'charge_head_inactive' | 'unit_not_billable' | null;
+      /**
+       * @description OQ-103 / OQ-127 / OQ-131 / OQ-133: on a bounce, what happened to the bounce charge. Clients tolerate values added later (OQ-121).
+       * @enum {string|null}
+       */
+      bounceChargeOutcome:
+        | 'none'
+        | 'charged'
+        | 'charge_head_inactive'
+        | 'unit_not_billable'
+        | 'member_archived'
+        | 'party_mismatch'
+        | 'charge_not_postable'
+        | 'waived'
+        | null;
       /**
        * Format: uuid
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
@@ -6942,6 +6954,10 @@ export interface components {
       version: number;
       /** @description OQ-125: on a record response only, when a non-cash payment of the same mode and reference (trimmed, any case) was recorded in the property and not rejected. A warning: the payment is recorded all the same. */
       duplicateReference?: {
+        paymentIds: string[];
+      };
+      /** @description OQ-130: on a record response only, when a cheque of the same bank (trimmed, spaces collapsed, any case) and cheque number (trimmed, any case) was recorded in the property and not rejected (bounced included). A warning: the cheque is recorded all the same. */
+      duplicateCheque?: {
         paymentIds: string[];
       };
     };
@@ -7038,6 +7054,8 @@ export interface components {
        * @example Funds insufficient
        */
       reason?: string;
+      /** @description OQ-131: with bounced only, waive the property’s configured bounce charge for this bounce (audited; the history records the outcome waived). */
+      waiveCharge?: boolean;
     };
     /** @description API-07 / OQ-119: POST the file as multipart form-data to `url` with `fields` before `expiresAt`, then record the payment with `instrumentUploadKey`. */
     PaymentInstrumentUpload: {
@@ -20881,7 +20899,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, TAX_REGISTRATION_REQUIRED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -28013,7 +28031,7 @@ export interface operations {
       };
     };
     responses: {
-      /** @description Record an offline payment (cash, bank transfer, UPI to the property account, demand draft) of one account */
+      /** @description Record an offline payment (cash, cheque, bank transfer, UPI to the property account, demand draft) of one account */
       201: {
         headers: {
           [name: string]: unknown;
@@ -28792,7 +28810,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, AMOUNT_OUT_OF_RANGE, TAX_REGISTRATION_REQUIRED, IDEMPOTENCY_KEY_REUSED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -28852,10 +28870,10 @@ export interface operations {
         content: {
           /**
            * @example {
-           *       "key": "receivables/0196f4e0-7777-7fff-8aaa-000000000001/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "key": "receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000021",
            *       "url": "https://objects.example.invalid/uploads",
            *       "fields": {
-           *         "key": "receivables/0196f4e0-7777-7fff-8aaa-000000000001/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000021",
+           *         "key": "receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000021",
            *         "Content-Type": "image/jpeg"
            *       },
            *       "expiresAt": "2026-11-26T10:10:00.000Z",
@@ -28940,7 +28958,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -28965,6 +28983,25 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

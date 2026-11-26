@@ -183,6 +183,11 @@ export const PaymentSucceededPayloadSchema = z
       z.object({ invoiceId: UuidSchema, amountMinor: Digits, state: z.enum(['partially_paid', 'paid']) }).strict(),
     ),
     receiptId: UuidSchema,
+    // OQ-128 (settled before the i5 tag): a cheque whose money took effect at received (credit on receipt) is
+    // subject_to_realisation; its consumers also handle cheque.bounced.v1 as the compensation. Everything else is final.
+    realisation: z.enum(['final', 'subject_to_realisation']),
+    // ADR-0015 addendum F: the posting day (the ledger business date); paymentDate is the display date.
+    postedOn: LocalDate,
   })
   .strict();
 export type PaymentSucceededPayload = z.infer<typeof PaymentSucceededPayloadSchema>;
@@ -195,6 +200,9 @@ export const ReceiptIssuedPayloadSchema = z
     state: z.enum(['issued', 'provisional']),
     amountMinor: Digits,
     issueDate: LocalDate,
+    // OQ-128: a cheque's receipt is issued twice (provisional, then issued) and delivery is unordered: the consumer keeps the
+    // highest version it has seen and renders from the row's current state.
+    receiptVersion: z.number().int().min(1),
   })
   .strict();
 export type ReceiptIssuedPayload = z.infer<typeof ReceiptIssuedPayloadSchema>;
@@ -228,6 +236,11 @@ export const ChequeBouncedPayloadSchema = z
     ),
     receiptId: UuidSchema,
     bounceChargeInvoiceId: UuidSchema.nullable(),
+    // OQ-126: the credit of the cheque's lot that later invoices had used, reversed before the lot, and those invoices.
+    creditReversedMinor: Digits,
+    creditInvoices: z.array(
+      z.object({ invoiceId: UuidSchema, amountMinor: Digits, state: z.enum(['posted', 'partially_paid']) }).strict(),
+    ),
   })
   .strict();
 export type ChequeBouncedPayload = z.infer<typeof ChequeBouncedPayloadSchema>;
@@ -240,9 +253,36 @@ export const ReceiptCancelledPayloadSchema = z
     state: z.literal('cancelled'),
     amountMinor: Digits,
     cancelledOn: LocalDate,
-    cause: z.enum(['cheque_bounced']),
+    // OQ-128: a bounced cheque (slice 3) or a reversed payment (slice 5).
+    cause: z.enum(['cheque_bounced', 'payment_reversed']),
+    receiptVersion: z.number().int().min(1),
   })
   .strict();
+
+/**
+ * OQ-127 / OQ-133 (NFR-13): a bounce committed without its configured bounce charge: skipped under its label, or not postable
+ * (the posting's error code). The alert of that case; ids, the outcome and a stable code only.
+ */
+export const CHEQUE_BOUNCE_CHARGE_SKIPPED_V1 = 'receivables.cheque.bounce-charge-skipped.v1';
+
+export const ChequeBounceChargeSkippedPayloadSchema = z
+  .object({
+    paymentId: UuidSchema,
+    accountId: UuidSchema,
+    outcome: z.enum([
+      'charge_head_inactive',
+      'unit_not_billable',
+      'member_archived',
+      'party_mismatch',
+      'charge_not_postable',
+    ]),
+    errorCode: z
+      .string()
+      .regex(/^[A-Z][A-Z0-9_]{1,63}$/)
+      .nullable(),
+  })
+  .strict();
+export type ChequeBounceChargeSkippedPayload = z.infer<typeof ChequeBounceChargeSkippedPayloadSchema>;
 export type ReceiptCancelledPayload = z.infer<typeof ReceiptCancelledPayloadSchema>;
 
 /** The cheque events (ADR-0006), registered apart from the committed lists. */
@@ -250,3 +290,34 @@ export const CHEQUE_EVENT_SCHEMAS = {
   [CHEQUE_BOUNCED_V1]: ChequeBouncedPayloadSchema,
   [RECEIPT_CANCELLED_V1]: ReceiptCancelledPayloadSchema,
 } as const;
+
+/** OQ-127 / OQ-133: the cheque alert events (ADR-0006), registered apart from the committed lists. */
+export const CHEQUE_ALERT_EVENT_SCHEMAS = {
+  [CHEQUE_BOUNCE_CHARGE_SKIPPED_V1]: ChequeBounceChargeSkippedPayloadSchema,
+} as const;
+
+/**
+ * OQ-128 / CLAUDE.md section 9: producers and tests parse payloads strictly (the schemas above); a consumer parses leniently,
+ * so a key a later additive change brings is ignored at any depth while every field it knows is still checked. A breaking
+ * change is a new `v<n>` published alongside the old one for one release.
+ */
+export function lenientSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
+  if (schema instanceof z.ZodObject) {
+    const shape = Object.fromEntries(
+      Object.entries(schema.shape as Record<string, z.ZodTypeAny>).map(([k, v]) => [k, lenientSchema(v)]),
+    );
+    return z.object(shape).strip();
+  }
+  if (schema instanceof z.ZodArray) return z.array(lenientSchema(schema.element as z.ZodTypeAny));
+  if (schema instanceof z.ZodNullable) return lenientSchema(schema.unwrap() as z.ZodTypeAny).nullable();
+  if (schema instanceof z.ZodOptional) return lenientSchema(schema.unwrap() as z.ZodTypeAny).optional();
+  return schema;
+}
+
+/** OQ-128: a consumer's parse of an event payload: unknown keys ignored, known fields checked. */
+export function parseEventPayloadLeniently<S extends z.ZodTypeAny>(
+  schema: S,
+  payload: unknown,
+): z.SafeParseReturnType<unknown, z.infer<S>> {
+  return lenientSchema(schema).safeParse(payload) as z.SafeParseReturnType<unknown, z.infer<S>>;
+}
