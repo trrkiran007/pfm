@@ -28,7 +28,8 @@ export function eventProcessor(deps: EventProcessorDeps): (job: EventJob) => Pro
 
 /**
  * The dead letter of an exhausted consumer: one row per (queue, event id, consumer), with the attempts the queue made and
- * the dead-letter alert (NFR-13). Ids and codes only in the alert; the payload is the event, as the queue stores it.
+ * the dead-letter alert (NFR-13). Like the failed hook (A1, m12; CLAUDE.md section 10), it keeps the envelope's id fields only
+ * (event id, type, tenant, property and aggregate): no payload content reaches the dead letter or the alert.
  */
 export function deadLetterOnExhausted(deps: {
   readonly systemPool: Pool;
@@ -44,7 +45,7 @@ export function deadLetterOnExhausted(deps: {
         jobId: `${exhausted.event.id}:${exhausted.consumer}`,
         jobName: exhausted.event.type,
         tenantId: exhausted.event.tenantId,
-        payload: exhausted.event,
+        payload: envelopeIdsOf(exhausted.event),
         error: exhausted.error,
         attempts: exhausted.attempts,
       },
@@ -100,14 +101,15 @@ export function domainEventDeadLetterOnFailed(deps: {
   };
 }
 
+/** The id fields of an event envelope: what a domain-events dead letter keeps (never the payload). */
+function envelopeIdsOf(e: Pick<EventEnvelope, 'id' | 'type' | 'tenantId' | 'propertyId' | 'aggregateId'>) {
+  return { id: e.id, type: e.type, tenantId: e.tenantId, propertyId: e.propertyId, aggregateId: e.aggregateId };
+}
+
 function domainEventDeadLetterOf(data: unknown): { tenantId: string | null; payload: unknown } {
   const parsed = EventEnvelopeSchema.safeParse(data);
   if (parsed.success) {
-    const e = parsed.data;
-    return {
-      tenantId: e.tenantId,
-      payload: { id: e.id, type: e.type, tenantId: e.tenantId, propertyId: e.propertyId, aggregateId: e.aggregateId },
-    };
+    return { tenantId: parsed.data.tenantId, payload: envelopeIdsOf(parsed.data) };
   }
   return { tenantId: null, payload: { malformed: true, bytes: payloadBytes(data) } };
 }
