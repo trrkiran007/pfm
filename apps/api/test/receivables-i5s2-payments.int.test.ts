@@ -316,7 +316,7 @@ describe('PAY-04 / BR-PAY-04 / RCT-01 POST /properties/{propertyId}/payments/off
 });
 
 describe('BR-PAY-06 / BR-PAY-07 / OQ-07 POST .../payments/{paymentId}/confirm and /reject', () => {
-  async function pendingCash(amount = 2_500_000, date = today()) {
+  async function pendingCash(amount = 2_500_000, date: string = today()) {
     const res = await offline(
       a.frontDesk.accessToken,
       body(await acct('S-3'), { amountMinor: amount, paymentDate: date }),

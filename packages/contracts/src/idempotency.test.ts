@@ -65,6 +65,11 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/invoice-runs',
       'POST /properties/{propertyId}/invoice-runs/{runId}/post',
       'POST /properties/{propertyId}/invoice-runs/{runId}/resume',
+      // I5 slice 2 (ADR-0007, PAY-04, BR-PAY-07, OQ-113 ruling: the list may gain new entries, existing ones unchanged): recording
+      // an offline payment and confirming a pending one create money, so a repeated request must not post twice. Appended in
+      // route order (the payment routes are appended to the table); a rejection moves no money and is versioned only.
+      'POST /properties/{propertyId}/payments/offline',
+      'POST /properties/{propertyId}/payments/{paymentId}/confirm',
     ]);
   });
 });
