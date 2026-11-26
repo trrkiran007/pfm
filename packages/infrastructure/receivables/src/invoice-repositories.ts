@@ -915,6 +915,36 @@ export class PgCreditRepository implements CreditRepository {
       createdAt: r.created_at,
     };
   }
+
+  async liveApplicationsOfLots(lotIds: readonly string[]): Promise<CreditApplicationRow[]> {
+    // OQ-126: the positive applications of these lots that no reversal names, oldest first, in one query.
+    if (lotIds.length === 0) return [];
+    const { rows } = await this.client.query<{
+      id: string;
+      account_id: string;
+      lot_id: string;
+      invoice_id: string;
+      amount_minor: bigint;
+      created_at: Date;
+    }>(
+      `SELECT a.id, a.account_id, a.lot_id, a.invoice_id, a.amount_minor, a.created_at
+         FROM receivables.credit_application a
+        WHERE a.tenant_id = $1 AND a.property_id = $2 AND a.lot_id = ANY($3::uuid[]) AND a.reverses_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM receivables.credit_application r WHERE r.reverses_id = a.id)
+        ORDER BY a.created_at, a.id`,
+      [this.tenantId, this.propertyId, [...lotIds]],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      accountId: r.account_id,
+      lotId: r.lot_id,
+      invoiceId: r.invoice_id,
+      reversesId: null,
+      amountMinor: BigInt(r.amount_minor),
+      reversed: false,
+      createdAt: r.created_at,
+    }));
+  }
 }
 
 /**

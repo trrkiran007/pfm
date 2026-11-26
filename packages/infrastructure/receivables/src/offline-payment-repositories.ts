@@ -471,6 +471,20 @@ export class PgPaymentRepository implements PaymentRepository {
     return rows.map((r) => r.id);
   }
 
+  async duplicateCheques(bankKey: string, chequeNumberKey: string): Promise<string[]> {
+    // OQ-130: same property, cheques in any state but rejected (bounced included); bank trimmed with its inner spaces
+    // collapsed and lower-cased, cheque number trimmed and lower-cased.
+    const { rows } = await this.client.query<{ id: string }>(
+      `SELECT id FROM receivables.payment
+        WHERE tenant_id = $1 AND property_id = $2 AND mode = 'cheque' AND state <> 'rejected' AND deleted_at IS NULL
+          AND bank_name IS NOT NULL AND cheque_number IS NOT NULL
+          AND lower(regexp_replace(btrim(bank_name), '\\s+', ' ', 'g')) = $3 AND lower(btrim(cheque_number)) = $4
+        ORDER BY id`,
+      [this.tenantId, this.propertyId, bankKey, chequeNumberKey],
+    );
+    return rows.map((r) => r.id);
+  }
+
   async provisionalOutstanding(invoiceIds: readonly string[]): Promise<Map<string, bigint>> {
     // OQ-05: provisional rows net of their reversals (a cleared or bounced cheque's rows net to zero).
     const out = new Map<string, bigint>();

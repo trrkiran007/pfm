@@ -92,8 +92,9 @@ async function head(f: Fixture, taxRateBp = 0): Promise<string> {
   const id = ids.next();
   await db.superPool.query(
     `INSERT INTO receivables.charge_head (id, tenant_id, property_id, name, tax_rate_bp, hsn_sac, allocation_priority)
-     VALUES ($1, $2, $3, 'Cheque bounce charge', $4, $5, 9)`,
-    [id, f.w.tenant, f.property, taxRateBp, taxRateBp > 0 ? '999599' : null],
+     VALUES ($1, $2, $3, $4, $5, $6,
+             (SELECT coalesce(max(allocation_priority), 8) + 1 FROM receivables.charge_head WHERE property_id = $3))`,
+    [id, f.w.tenant, f.property, `Cheque bounce charge ${id.slice(-6)}`, taxRateBp, taxRateBp > 0 ? '999599' : null],
   );
   return id;
 }
@@ -162,10 +163,10 @@ const status = (
   paymentId: string,
   version: number,
   s: 'deposited' | 'cleared' | 'bounced',
-  over: { date?: string; waiveCharge?: boolean; key?: string } = {},
+  over: { date?: string; waiveCharge?: boolean; key?: string; actor?: Actor } = {},
 ) =>
   f.svc.chequeStatus(
-    f.staff('ACCOUNTANT'),
+    over.actor ?? f.staff('ACCOUNTANT'),
     f.property,
     paymentId,
     {
@@ -499,7 +500,9 @@ describe('architect m7 / contract-tester gap 4 the stored idempotent answers', (
     const r = value(await record(f, cheque(account, { reference: 'CHQ-REF-1' }), k1));
     const d = value(await status(f, r.body.id, r.body.version, 'deposited'));
     const k2 = key();
-    const b = value(await status(f, r.body.id, d.body.version, 'bounced', { key: k2 }));
+    // A key is scoped by its actor (ADR-0007): the replay is made by the same staff user.
+    const accountant = f.staff('ACCOUNTANT');
+    const b = value(await status(f, r.body.id, d.body.version, 'bounced', { key: k2, actor: accountant }));
     const keep = await rows<{ response: unknown }>(
       `SELECT response FROM receivables.idempotency_key WHERE tenant_id = $1 AND (key LIKE $2 OR key LIKE $3)`,
       [f.w.tenant, `%${k1}`, `%${k2}`],
@@ -509,7 +512,7 @@ describe('architect m7 / contract-tester gap 4 the stored idempotent answers', (
       expect(Object.keys(row.response as object)).toEqual(['paymentId']);
       expect(JSON.stringify(row.response)).not.toMatch(/Funds insufficient|Synthetic Test Bank|000123|CHQ-REF-1/);
     }
-    const again = value(await status(f, r.body.id, d.body.version, 'bounced', { key: k2 }));
+    const again = value(await status(f, r.body.id, d.body.version, 'bounced', { key: k2, actor: accountant }));
     expect(again.replayed).toBe(true);
     expect(again.body).toEqual(b.body);
   });
@@ -517,17 +520,14 @@ describe('architect m7 / contract-tester gap 4 the stored idempotent answers', (
   it('API-07: an instrument upload with an Idempotency-Key returns the same key on a repeat; another request under it is 422', async () => {
     const f = await fixture();
     const k = key();
-    const first = value(
-      await f.svc.requestInstrumentUpload(f.staff('ACCOUNTANT'), f.property, 'image/jpeg', f.w.meta, idem(k)),
-    );
-    const again = value(
-      await f.svc.requestInstrumentUpload(f.staff('ACCOUNTANT'), f.property, 'image/jpeg', f.w.meta, idem(k)),
-    );
+    const accountant = f.staff('ACCOUNTANT');
+    const first = value(await f.svc.requestInstrumentUpload(accountant, f.property, 'image/jpeg', f.w.meta, idem(k)));
+    const again = value(await f.svc.requestInstrumentUpload(accountant, f.property, 'image/jpeg', f.w.meta, idem(k)));
     expect(again.key).toBe(first.key);
     expect(
       await rows(`SELECT 1 FROM receivables.payment_instrument_upload WHERE property_id = $1`, [f.property]),
     ).toHaveLength(1);
-    const reused = await f.svc.requestInstrumentUpload(f.staff('ACCOUNTANT'), f.property, 'image/png', f.w.meta, {
+    const reused = await f.svc.requestInstrumentUpload(accountant, f.property, 'image/png', f.w.meta, {
       key: k,
       requestHash: 'another',
     });

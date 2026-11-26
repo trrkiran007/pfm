@@ -493,10 +493,11 @@ describe('BR-BIL-08 an invoice with a payment allocation is never cancelled', ()
     const entity = (
       await rows<{ id: string }>(`SELECT id FROM receivables.collecting_entity WHERE property_id = $1`, [f.property])
     )[0]!.id;
+    // I5 slice 3 fix pass (0061, architect m5): a received cheque row carries its number, date and credit-on-receipt snapshot.
     await db.superPool.query(
       `INSERT INTO receivables.payment (id, tenant_id, property_id, account_id, collecting_entity_id, channel, mode, state,
-         amount_minor, payment_date, recorded_by, posted_at)
-       VALUES ($1,$2,$3,$4,$5,'offline','cheque','received',1000,'2026-11-23',$6, now())`,
+         amount_minor, payment_date, recorded_by, posted_at, cheque_number, cheque_date, credit_on_receipt)
+       VALUES ($1,$2,$3,$4,$5,'offline','cheque','received',1000,'2026-11-23',$6, now(), '000001', '2026-11-23', false)`,
       [payment, f.w.tenant, f.property, account, entity, ids.next()],
     );
     await db.superPool.query(

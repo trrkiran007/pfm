@@ -96,6 +96,8 @@ export class PgReconciliationReader implements ReconciliationReader {
       receipts: number;
       mode: string;
       credit_on_receipt: boolean | null;
+      receipt_state: string | null;
+      provisional: string;
     }>(
       // I5 slice 3 (OQ-05, PAY-05): a lot reversed by a bounce no longer counts; the mode and the cheque's credit-on-receipt
       // snapshot tell the check whether the money is in effect.
@@ -110,7 +112,12 @@ export class PgReconciliationReader implements ReconciliationReader {
                          WHERE l.tenant_id = p.tenant_id AND l.property_id = p.property_id AND l.origin = 'payment_overpayment'
                            AND l.ref_type = 'payment' AND l.ref_id = p.id), 0)::text AS advance,
               (SELECT count(*) FROM receivables.receipt r
-                WHERE r.tenant_id = p.tenant_id AND r.property_id = p.property_id AND r.payment_id = p.id)::int AS receipts
+                WHERE r.tenant_id = p.tenant_id AND r.property_id = p.property_id AND r.payment_id = p.id)::int AS receipts,
+              (SELECT min(r.state) FROM receivables.receipt r
+                WHERE r.tenant_id = p.tenant_id AND r.property_id = p.property_id AND r.payment_id = p.id) AS receipt_state,
+              coalesce((SELECT sum(a.amount_minor) FROM receivables.payment_allocation a
+                         WHERE a.tenant_id = p.tenant_id AND a.property_id = p.property_id AND a.payment_id = p.id
+                           AND a.provisional), 0)::text AS provisional
          FROM receivables.payment p WHERE p.tenant_id = $1 AND p.property_id = $2 ORDER BY p.id`,
       [this.tenantId, this.propertyId],
     );
@@ -124,6 +131,9 @@ export class PgReconciliationReader implements ReconciliationReader {
       receipts: r.receipts,
       mode: r.mode,
       creditOnReceipt: r.credit_on_receipt,
+      // Architect m4 (fix pass): the receipt's state and the live provisional allocations net of reversals.
+      receiptState: r.receipt_state,
+      liveProvisionalMinor: BigInt(r.provisional),
     }));
   }
 

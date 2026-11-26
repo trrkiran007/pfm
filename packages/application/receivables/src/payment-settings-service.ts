@@ -7,9 +7,15 @@ import {
   must,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import { mergePaymentSettings, DEFAULT_PAYMENT_SETTINGS, type PaymentSettings } from '@propsquare/domain-receivables';
-import { domainError, err, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
+import {
+  mergePaymentSettings,
+  DEFAULT_PAYMENT_SETTINGS,
+  ReceivablesErrorCodes,
+  type PaymentSettings,
+} from '@propsquare/domain-receivables';
+import { domainError, err, localDateInZone, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict } from './access';
+import { resolveIssuer } from './posting-plan';
 import type { R, ReceivablesDeps } from './ports';
 
 /** PAY-02 / BR-PAY-06 / BR-PAY-07 / OQ-103: the payment settings of a property with the version that guards their change. */
@@ -66,6 +72,31 @@ export class PaymentSettingsService {
                   { field: 'bounceChargeHeadId', message: 'is not a charge head of this property' },
                 ]),
               );
+            // OQ-127 / OQ-70: a taxed bounce charge needs the issuing entity's tax registration, or the charge could never
+            // be posted at a bounce. Checked against the entity in force today (none yet: nothing can post, so no refusal).
+            if (head.taxRateBp > 0) {
+              const today = localDateInZone(this.d.clock.now(), e.value.timezone);
+              const entities = await tx.entities.listForProperty();
+              const issuer = resolveIssuer(
+                entities.map((x) => ({
+                  id: x.id,
+                  effectiveFrom: x.effectiveFrom,
+                  effectiveTo: x.effectiveTo,
+                  cancelled: x.cancelledAt !== null,
+                })),
+                today,
+                today,
+              );
+              const entity = issuer.ok ? entities.find((x) => x.id === issuer.value.id) : undefined;
+              if (entity && entity.taxRegistration === null)
+                abort(
+                  domainError(
+                    ReceivablesErrorCodes.TAX_REGISTRATION_REQUIRED,
+                    'A taxed bounce charge head needs the collecting entity’s tax registration (OQ-127, OQ-70)',
+                    [{ field: 'bounceChargeHeadId' }],
+                  ),
+                );
+            }
           }
           if (!(await tx.paymentSettings.save(next, expectedVersion))) abort(versionConflict());
           await tx.audit.record({
