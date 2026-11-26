@@ -14,7 +14,7 @@ import { MIGRATIONS_DIR, REPO_ROOT } from './support/db';
  */
 const ROLES_SQL = join(REPO_ROOT, 'infra', 'docker', 'postgres', 'init', '01-roles.sql');
 const PASSWORDS = { ps_migrator: 'ps_migrator_local' } as const;
-const NEW = ['0045_', '0046_', '0048_'];
+const NEW = ['0045_', '0046_', '0048_', '0049_'];
 
 let container: StartedPostgreSqlContainer;
 let url: string;
@@ -55,6 +55,7 @@ describe('I5 slice 1 migrations 0045, 0046 and 0048 apply forward', () => {
       '0045_receivables_payment_settings.sql',
       '0046_receivables_gateway_credential.sql',
       '0048_receivables_gateway_credential_guard.sql',
+      '0049_receivables_gateway_credential_successor.sql',
     ]);
   }, 300_000);
 
