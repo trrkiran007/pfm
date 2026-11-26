@@ -18,7 +18,7 @@ import {
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { ApiError } from '../http/api-error';
 import { CurrentActor, Meta } from '../http/decorators';
-import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
+import { Idempotent, IdempotencyKey, requiredIdempotencyKey, type BoundIdempotency } from '../http/idempotency';
 import { parse, unwrap } from '../http/result';
 import { pageInfo, parseList, shape } from '../http/shape';
 import { SERVICES, type AppServices } from '../composition/tokens';
@@ -89,11 +89,19 @@ export class ReceivablesOfflinePaymentsController {
     @Param() params: unknown,
     @Body() body: unknown,
     @Meta() meta: RequestMeta,
+    @Req() req: Request,
   ) {
     const p = parse(ReceivablesParams, params);
     const b = parse(InstrumentUploadBody, body);
+    // Contract-tester gap 4 (ADR-0007): an optional Idempotency-Key; when sent it is validated like every other key.
+    const raw = req.headers['idempotency-key'];
+    const header = Array.isArray(raw) ? raw[0] : raw;
+    const idem =
+      header === undefined
+        ? undefined
+        : { key: requiredIdempotencyKey(header), requestHash: this.keyedHash(req, body) };
     return unwrap(
-      await this.s.receivables.offlinePayments.requestInstrumentUpload(actor, p.propertyId, b.contentType, meta),
+      await this.s.receivables.offlinePayments.requestInstrumentUpload(actor, p.propertyId, b.contentType, meta, idem),
     );
   }
 
@@ -116,7 +124,7 @@ export class ReceivablesOfflinePaymentsController {
         actor,
         p.propertyId,
         p.paymentId,
-        { version: b.version, status: b.status, date: b.date, reason: b.reason },
+        { version: b.version, status: b.status, date: b.date, reason: b.reason, waiveCharge: b.waiveCharge },
         { key: idem.key, requestHash: this.keyedHash(req, body) },
         meta,
       ),
