@@ -533,12 +533,14 @@ describe('ADR-0011 / PAY-05 the cheque machine, versions and dates', () => {
     const account = await accountId(f.property, f.unit);
     const r = value(await record(f, cheque(account)));
     const k = key();
-    const first = value(await status(f, r.body.id, r.body.version, 'deposited', { key: k }));
-    const again = value(await status(f, r.body.id, r.body.version, 'deposited', { key: k }));
+    // ADR-0007: a key is scoped by its actor, so the replay is by the same person.
+    const accountant = f.staff('ACCOUNTANT');
+    const first = value(await status(f, r.body.id, r.body.version, 'deposited', { key: k, actor: accountant }));
+    const again = value(await status(f, r.body.id, r.body.version, 'deposited', { key: k, actor: accountant }));
     expect(again.replayed).toBe(true);
     expect(again.body).toEqual(first.body);
     const reused = await f.svc.chequeStatus(
-      f.staff('ACCOUNTANT'),
+      accountant,
       f.property,
       r.body.id,
       { version: first.body.version, status: 'cleared', date: TODAY },
@@ -616,7 +618,7 @@ describe('slice 2 gaps: a pending cheque, the entity blocker, the token-hash che
     expect(x).toMatchObject({ state: 'rejected', receipt: null });
   });
 
-  it('architect M3 / OQ-67: a received or deposited cheque blocks an entity change (unsettled_payment); a cleared one does not', async () => {
+  it('architect M3 / OQ-67: a received or deposited cheque blocks an entity change (unsettled_payment)', async () => {
     const f = await fixture();
     await invoice(f);
     const account = await accountId(f.property, f.unit);
@@ -707,11 +709,12 @@ describe('migrations 0056 to 0058 (PAY-04, PAY-05, OQ-119, BR-MNY-03, ADR-0004)'
         c.body.id,
       ]),
     );
-    expect(upd.code).toBe('23514');
+    // receivables.forbid_mutation (0030) answers insufficient_privilege for every role.
+    expect(upd.code).toBe('42501');
     const del = await sqlState(
       db.superPool.query(`DELETE FROM receivables.payment_status_change WHERE payment_id = $1`, [c.body.id]),
     );
-    expect(del.code).toBe('23514');
+    expect(del.code).toBe('42501');
     const [rls] = await rows<{ rowsecurity: boolean; forced: boolean }>(
       `SELECT relrowsecurity AS rowsecurity, relforcerowsecurity AS forced FROM pg_class WHERE oid = 'receivables.payment_status_change'::regclass`,
     );
