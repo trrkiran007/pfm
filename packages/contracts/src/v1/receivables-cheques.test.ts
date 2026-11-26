@@ -8,6 +8,7 @@ import {
   RECEIPT_CANCELLED_V1,
   ReceiptCancelledPayloadSchema,
 } from '../events/receivables';
+import { API_BASE_PATH } from '../common';
 import { generateOpenApiDocument } from '../openapi-registry';
 import {
   ChequeStatusBody,
@@ -112,9 +113,9 @@ describe('PAY-05 POST /properties/{propertyId}/payments/{paymentId}/cheque-statu
       idempotent: true,
     });
     expect(route!.codes[409]).toEqual(expect.arrayContaining(['INVALID_STATE', 'VERSION_CONFLICT']));
-    const op = paths['/properties/{propertyId}/payments/{paymentId}/cheque-status']!.post!;
+    const op = paths[`${API_BASE_PATH}/properties/{propertyId}/payments/{paymentId}/cheque-status`]!.post!;
     expect(op.parameters!.map((p) => p.name)).toEqual(
-      expect.arrayContaining(['propertyId', 'paymentId', 'Idempotency-Key']),
+      expect.arrayContaining(['propertyId', 'paymentId', 'idempotency-key']),
     );
     expect(Object.keys(op.responses)).toEqual(expect.arrayContaining(['200', '400', '403', '404', '409', '422']));
   });
