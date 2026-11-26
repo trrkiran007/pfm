@@ -209,8 +209,11 @@ export interface PaymentAllocationDto {
   readonly invoiceId: string;
   readonly amountMinor: number;
   readonly lines: readonly { readonly lineId: string; readonly amountMinor: number }[];
-  /** I5 slice 3 (OQ-05): a cheque's allocation before clearance (credit on receipt off): nothing is paid by it yet. */
-  readonly provisional: boolean;
+  /**
+   * I5 slice 3 (OQ-05): present and true only on a cheque's allocation before clearance (credit on receipt off), which pays
+   * nothing yet; an effective allocation keeps the slice 2 shape.
+   */
+  readonly provisional?: true;
 }
 
 /** I5 slice 3 (PAY-05): one step of a cheque's history. */
@@ -323,7 +326,7 @@ const allocationDto = (a: PaymentAllocationRow): PaymentAllocationDto => ({
   invoiceId: a.invoiceId,
   amountMinor: toMinor(a.amountMinor),
   lines: a.lines.map((l) => ({ lineId: l.lineId, amountMinor: toMinor(l.amountMinor) })),
-  provisional: a.provisional,
+  ...(a.provisional ? { provisional: true as const } : {}),
 });
 
 const historyDto = (h: ChequeStatusChangeRow): ChequeStatusDto => ({
