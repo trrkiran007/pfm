@@ -11,6 +11,7 @@ import type {
   ReceiptFilter,
   ReceiptRepository,
   ReceiptRow,
+  SealedReceiptToken,
   VisibleAccountFacts,
 } from '@propsquare/application-receivables';
 import type { ApprovalKind, PaymentState, ReceiptState } from '@propsquare/domain-receivables';
@@ -95,12 +96,18 @@ interface ReceiptDbRow {
   issue_date: string;
   issued_at: Date;
   token_hmac: Buffer;
+  verification_hmac_key_version: number;
+  payment_date: string;
   created_at: Date;
   version: number;
 }
 
+// OQ-120: the sealed token copy is never selected here (the renderer port reads it); OQ-123: the payment date is shown.
 const RECEIPT_COLUMNS = `r.id, r.tenant_id, r.property_id, r.payment_id, r.account_id, r.collecting_entity_id, r.number_series_id,
   r.sequence_no, r.number, r.financial_year, r.state, r.amount_minor, r.issue_date::text AS issue_date, r.issued_at, r.token_hmac,
+  r.verification_hmac_key_version,
+  (SELECT p.payment_date::text FROM receivables.payment p
+    WHERE p.id = r.payment_id AND p.tenant_id = r.tenant_id AND p.property_id = r.property_id) AS payment_date,
   r.created_at, r.version`;
 
 const toReceipt = (r: ReceiptDbRow): ReceiptRow => ({
@@ -119,6 +126,8 @@ const toReceipt = (r: ReceiptDbRow): ReceiptRow => ({
   issueDate: r.issue_date as LocalDate,
   issuedAt: r.issued_at,
   tokenHmac: new Uint8Array(r.token_hmac),
+  tokenHmacKeyVersion: r.verification_hmac_key_version,
+  paymentDate: r.payment_date as LocalDate,
   createdAt: r.created_at,
   version: r.version,
 });
@@ -410,6 +419,18 @@ export class PgPaymentRepository implements PaymentRepository {
     }
     return rows.map((r) => ({ invoice: toInvoice(r), lines: byInvoice.get(r.id) ?? [] }));
   }
+
+  async duplicateReferences(mode: PaymentRow['mode'], referenceKey: string): Promise<string[]> {
+    // OQ-125: same property and mode, any state but rejected, reference compared trimmed and case-insensitively.
+    const { rows } = await this.client.query<{ id: string }>(
+      `SELECT id FROM receivables.payment
+        WHERE tenant_id = $1 AND property_id = $2 AND mode = $3 AND state <> 'rejected' AND deleted_at IS NULL
+          AND reference IS NOT NULL AND lower(btrim(reference)) = $4
+        ORDER BY id`,
+      [this.tenantId, this.propertyId, mode, referenceKey],
+    );
+    return rows.map((r) => r.id);
+  }
 }
 
 export class PgReceiptRepository implements ReceiptRepository {
@@ -420,12 +441,13 @@ export class PgReceiptRepository implements ReceiptRepository {
     private readonly actorId: string | null,
   ) {}
 
-  async insert(row: ReceiptRow): Promise<void> {
+  async insert(row: ReceiptRow, sealed: SealedReceiptToken): Promise<void> {
     await this.client.query(
       `INSERT INTO receivables.receipt (
          id, tenant_id, property_id, payment_id, account_id, collecting_entity_id, number_series_id, sequence_no, number,
-         financial_year, state, amount_minor, issue_date, issued_at, token_hmac, created_at, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17)`,
+         financial_year, state, amount_minor, issue_date, issued_at, token_hmac, created_at, created_by, updated_by,
+         verification_hmac_key_version, verification_sealed, verification_seal_key_version)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17, $18, $19, $20)`,
       [
         row.id,
         this.tenantId,
@@ -444,6 +466,9 @@ export class PgReceiptRepository implements ReceiptRepository {
         Buffer.from(row.tokenHmac),
         row.createdAt,
         this.actorId,
+        row.tokenHmacKeyVersion,
+        Buffer.from(sealed.sealed),
+        sealed.keyVersion,
       ],
     );
   }

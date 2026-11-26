@@ -4,7 +4,7 @@ import { recomputeLedger } from '@propsquare/domain-receivables';
 import { UuidV7Generator } from '@propsquare/platform';
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { HmacReceiptTokens, receiptTokenKey } from '../src/receipt-tokens';
+import { ReceiptTokenVault } from '../src/receipt-tokens';
 import { startDb, type TestDb } from './support/db';
 import { makeWorld, RECEIVABLES_KEY, value, type TestWorld } from './support/world';
 
@@ -26,7 +26,7 @@ afterAll(async () => {
   await db?.stop();
 });
 
-const tokens = new HmacReceiptTokens(receiptTokenKey(RECEIVABLES_KEY));
+const tokens = new ReceiptTokenVault(RECEIVABLES_KEY);
 const noFacts = { consumerFacts: async () => ({ memberId: null, activeUnitIds: new Set<string>() }) };
 let keySeq = 0;
 const key = () => `pay-${ids.next()}-${++keySeq}`;

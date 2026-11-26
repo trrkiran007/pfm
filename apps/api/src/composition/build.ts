@@ -88,8 +88,7 @@ import {
   PgReceivablesUnitOfWork,
   ReceivablesBankVault,
   ReceivablesGatewayVault,
-  HmacReceiptTokens,
-  receiptTokenKey,
+  ReceiptTokenVault,
   FakeReceivablesObjectStore,
   S3ReceivablesObjectStore,
   parseReceivablesKek,
@@ -455,12 +454,9 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     parking: new ParkingBillingService(receivablesDeps),
     payments: new PaymentSettingsService(receivablesDeps),
     gateway: new GatewayCredentialService(receivablesDeps),
-    // I5 slice 2 (ADR-0008): receipt verification tokens are kept as an HMAC under a subkey of the receivables key.
-    offlinePayments: new OfflinePaymentService(
-      receivablesDeps,
-      new HmacReceiptTokens(receiptTokenKey(receivablesKek)),
-      consumerFacts,
-    ),
+    // I5 slice 2 (ADR-0008, OQ-120): receipt tokens are kept as an HMAC and a sealed copy, each under its own purpose key
+    // derived from the receivables key (version 1; rotation configuration is I8 hardening).
+    offlinePayments: new OfflinePaymentService(receivablesDeps, new ReceiptTokenVault(receivablesKek), consumerFacts),
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),
