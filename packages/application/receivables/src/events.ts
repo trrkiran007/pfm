@@ -167,10 +167,6 @@ export interface ChequeBounceChargeSkippedPayload extends Record<string, unknown
   readonly paymentId: string;
   readonly accountId: string;
   readonly outcome:
-    | 'charge_head_inactive'
-    | 'unit_not_billable'
-    | 'member_archived'
-    | 'party_mismatch'
-    | 'charge_not_postable';
+    'charge_head_inactive' | 'unit_not_billable' | 'member_archived' | 'party_mismatch' | 'charge_not_postable';
   readonly errorCode: string | null;
 }
