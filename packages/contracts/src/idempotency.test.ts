@@ -48,6 +48,9 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
       'POST /properties/{propertyId}/amenities/{amenityId}/closures',
       'POST /properties/{propertyId}/collecting-entities',
+      // I5 slice 1 (ADR-0007, PAY-08, BR-PAY-09): replacing a gateway credential is a write that changes money-moving secrets, so a
+      // repeated request must not rotate twice. Appended in route order; the existing entries are unchanged.
+      'PUT /properties/{propertyId}/collecting-entities/{entityId}/gateway-credential',
       'POST /properties/{propertyId}/number-series',
       'POST /properties/{propertyId}/invoices',
       'POST /properties/{propertyId}/invoices/{invoiceId}/cancel',
