@@ -231,6 +231,9 @@ describe('ADM-05 feature flags', () => {
       'bkg.attendance': true,
       'bil.pro_rata': true,
       'prk.billing': true,
+      'pay.convenience_fee': true,
+      'pay.settlement_import': true,
+      'rct.duplicate_reprint': true,
     });
   });
 
@@ -250,6 +253,9 @@ describe('ADM-05 feature flags', () => {
       'bkg.attendance': true,
       'bil.pro_rata': true,
       'prk.billing': true,
+      'pay.convenience_fee': true,
+      'pay.settlement_import': true,
+      'rct.duplicate_reprint': true,
     });
     const terminology = await h
       .patch(`/properties/${p1}/terminology`, t.admin.accessToken, { version: 1, terminology: { unit: 'Apt' } })

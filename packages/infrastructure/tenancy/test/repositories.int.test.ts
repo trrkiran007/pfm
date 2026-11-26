@@ -303,6 +303,9 @@ describe('ADM-05 feature flags', () => {
       'bkg.attendance': true,
       'bil.pro_rata': true,
       'prk.billing': true,
+      'pay.convenience_fee': true,
+      'pay.settlement_import': true,
+      'rct.duplicate_reprint': true,
     });
     expect(await in_(t.id, (tx) => tx.flags.tenantOverrides(t.id))).toEqual({});
     await in_(t.id, (tx) => tx.flags.set('iam.mfa', t.id, false));

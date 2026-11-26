@@ -12,6 +12,9 @@ export const FeatureFlagKeys = [
   'bkg.attendance',
   'bil.pro_rata',
   'prk.billing',
+  'pay.convenience_fee',
+  'pay.settlement_import',
+  'rct.duplicate_reprint',
 ] as const;
 export type FeatureFlagKey = (typeof FeatureFlagKeys)[number];
 
@@ -29,6 +32,9 @@ export const DEFAULT_FLAGS: Readonly<Record<FeatureFlagKey, boolean>> = {
   'bkg.attendance': true,
   'bil.pro_rata': true,
   'prk.billing': true,
+  'pay.convenience_fee': true,
+  'pay.settlement_import': true,
+  'rct.duplicate_reprint': true,
 };
 
 export type FlagState = Readonly<Record<FeatureFlagKey, boolean>>;
