@@ -495,7 +495,8 @@ export async function cancelInvoice(
   if (invoice.version !== input.version)
     abort(domainError('VERSION_CONFLICT', 'The record was changed by someone else; reload and retry'));
   const applied = await tx.invoices.appliedCredit(invoiceId);
-  if (invoice.amountPaidMinor > 0n || applied > 0n)
+  // I5 slice 2 (BR-BIL-08, OQ-114): any payment allocation, a provisional cheque allocation included, blocks the cancellation.
+  if (invoice.amountPaidMinor > 0n || applied > 0n || (await tx.payments.hasAllocations(invoiceId)))
     abort(
       domainError(
         ReceivablesErrorCodes.INVOICE_HAS_ALLOCATIONS,

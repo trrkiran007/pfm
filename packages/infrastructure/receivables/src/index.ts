@@ -12,3 +12,4 @@ export * from './statement-export-repository';
 export * from './documents/statement-document';
 export * from './fake-object-store';
 export * from './gateway-vault';
+export * from './receipt-tokens';

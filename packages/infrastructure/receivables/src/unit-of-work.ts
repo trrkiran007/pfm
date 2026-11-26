@@ -41,6 +41,7 @@ import {
 import { PgInvoiceRunItemRepository, PgInvoiceRunRepository } from './invoice-run-repositories';
 import { PgParkingBillingRepository } from './parking-billing-repository';
 import { PgGatewayCredentialRepository, PgPaymentSettingsRepository } from './payment-repositories';
+import { PgPaymentRepository, PgReceiptRepository } from './offline-payment-repositories';
 import { PgStatementExportRepository } from './statement-export-repository';
 import { PgReconciliationFindingRepository, PgReconciliationReader } from './reconciliation-repositories';
 import {
@@ -293,6 +294,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       parkingBilling: new PgParkingBillingRepository(client, tenantId, propertyId, actor),
       paymentSettings: new PgPaymentSettingsRepository(client, tenantId, propertyId, actor),
       gatewayCredentials: new PgGatewayCredentialRepository(client, tenantId, propertyId, actor),
+      payments: new PgPaymentRepository(client, tenantId, propertyId, actor),
+      receipts: new PgReceiptRepository(client, tenantId, propertyId, actor),
       renderClaims: {
         take: async ({ consumer, subjectId, ownerId, leaseUntil, now }) => {
           // The claim is taken when it is free or its lease has lapsed by the injected clock (never the database clock).

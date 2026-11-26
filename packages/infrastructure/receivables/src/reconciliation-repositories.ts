@@ -42,9 +42,14 @@ export class PgReconciliationReader implements ReconciliationReader {
 
   async invoices() {
     const { rows } = await this.client.query<{ id: string; paid: string; applied: string }>(
+      // I5 slice 2 (OQ-114): an invoice's paid amount is its net credit applications plus its effective payment allocations
+      // (a provisional cheque allocation, OQ-05, changes nothing paid).
       `SELECT i.id, i.amount_paid_minor::text AS paid,
-              coalesce((SELECT sum(c.amount_minor) FROM receivables.credit_application c
-                         WHERE c.tenant_id = i.tenant_id AND c.property_id = i.property_id AND c.invoice_id = i.id), 0)::text AS applied
+              (coalesce((SELECT sum(c.amount_minor) FROM receivables.credit_application c
+                          WHERE c.tenant_id = i.tenant_id AND c.property_id = i.property_id AND c.invoice_id = i.id), 0)
+             + coalesce((SELECT sum(a.amount_minor) FROM receivables.payment_allocation a
+                          WHERE a.tenant_id = i.tenant_id AND a.property_id = i.property_id AND a.invoice_id = i.id
+                            AND NOT a.provisional), 0))::text AS applied
          FROM receivables.invoice i WHERE i.tenant_id = $1 AND i.property_id = $2 ORDER BY i.id`,
       [this.tenantId, this.propertyId],
     );
@@ -58,10 +63,15 @@ export class PgReconciliationReader implements ReconciliationReader {
       start_number: number;
       numbers: number[] | null;
     }>(
+      // I5 slice 2 (RCT-02): a series numbers invoices or receipts; both documents' sequences are read.
       `SELECT s.id, s.next_number, s.start_number,
-              array_agg(i.sequence_no ORDER BY i.sequence_no) FILTER (WHERE i.sequence_no IS NOT NULL) AS numbers
+              array_agg(d.sequence_no ORDER BY d.sequence_no) FILTER (WHERE d.sequence_no IS NOT NULL) AS numbers
          FROM receivables.number_series s
-         LEFT JOIN receivables.invoice i ON i.number_series_id = s.id AND i.tenant_id = s.tenant_id AND i.property_id = s.property_id
+         LEFT JOIN (
+           SELECT i.number_series_id, i.sequence_no FROM receivables.invoice i WHERE i.tenant_id = $1 AND i.property_id = $2
+           UNION ALL
+           SELECT r.number_series_id, r.sequence_no FROM receivables.receipt r WHERE r.tenant_id = $1 AND r.property_id = $2
+         ) d ON d.number_series_id = s.id
         WHERE s.tenant_id = $1 AND s.property_id = $2
         GROUP BY s.id, s.next_number, s.start_number ORDER BY s.id`,
       [this.tenantId, this.propertyId],

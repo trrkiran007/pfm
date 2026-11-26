@@ -194,7 +194,7 @@ export class PgAccountRepository implements AccountRepository {
   }
 }
 
-interface InvoiceDbRow {
+export interface InvoiceDbRow {
   id: string;
   tenant_id: string;
   property_id: string;
@@ -227,13 +227,14 @@ interface InvoiceDbRow {
   version: number;
 }
 
-const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
+/** I5 slice 2: shared with the payment repositories, which lock a payer's open invoices. */
+export const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
   collecting_entity_id, entity_legal_name, entity_tax_registration, source, status,
   issue_date::text AS issue_date, due_date::text AS due_date, subtotal_minor, tax_minor, round_off_minor, total_minor,
   amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, unit_label, pdf_key, cancelled_at, cancel_reason, created_at, version,
   cancelled_on::text AS cancelled_on`;
 
-const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
+export const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   id: r.id,
   tenantId: r.tenant_id,
   propertyId: r.property_id,
