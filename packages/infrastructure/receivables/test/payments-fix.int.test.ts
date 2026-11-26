@@ -122,22 +122,22 @@ describe('OQ-120 / RCT-08 / ADR-0008 the receipt token: HMAC and a sealed copy, 
     const r = value(await record(f, f.staff('ACCOUNTANT'), input(account)));
     const [row] = await rows<{
       token_hmac: Buffer;
-      token_hmac_key_version: number;
-      token_sealed: Buffer | null;
-      token_seal_key_version: number | null;
+      verification_hmac_key_version: number;
+      verification_sealed: Buffer | null;
+      verification_seal_key_version: number | null;
     }>(
-      `SELECT token_hmac, token_hmac_key_version, token_sealed, token_seal_key_version FROM receivables.receipt WHERE id = $1`,
+      `SELECT token_hmac, verification_hmac_key_version, verification_sealed, verification_seal_key_version FROM receivables.receipt WHERE id = $1`,
       [r.body.receipt!.id],
     );
-    expect(row!.token_hmac_key_version).toBe(1);
-    expect(row!.token_seal_key_version).toBe(1);
-    expect(row!.token_sealed).not.toBeNull();
-    expect(Buffer.compare(row!.token_sealed!, row!.token_hmac)).not.toBe(0);
+    expect(row!.verification_hmac_key_version).toBe(1);
+    expect(row!.verification_seal_key_version).toBe(1);
+    expect(row!.verification_sealed).not.toBeNull();
+    expect(Buffer.compare(row!.verification_sealed!, row!.token_hmac)).not.toBe(0);
     const reader = new PgReceiptTokenRenderReader(db.appPool, vault);
     const token = await reader.tokenForRender({ tenantId: f.w.tenant, propertyId: f.property }, r.body.receipt!.id);
     expect(token).toMatch(/^[A-Za-z0-9_-]{22,}$/);
     // Verification is by the HMAC under the recorded version, never by unsealing.
-    expect(vault.verify(token!, new Uint8Array(row!.token_hmac), row!.token_hmac_key_version)).toBe(true);
+    expect(vault.verify(token!, new Uint8Array(row!.token_hmac), row!.verification_hmac_key_version)).toBe(true);
     expect(vault.verify(`${token}x`, new Uint8Array(row!.token_hmac), 1)).toBe(false);
     // The token never reaches a response, an event or an audit row.
     const events = await rows<{ payload: unknown }>(
@@ -187,13 +187,13 @@ describe('OQ-120 / RCT-08 / ADR-0008 the receipt token: HMAC and a sealed copy, 
     const stored = await rows<{
       id: string;
       token_hmac: Buffer;
-      token_hmac_key_version: number;
-      token_seal_key_version: number;
+      verification_hmac_key_version: number;
+      verification_seal_key_version: number;
     }>(
-      `SELECT id, token_hmac, token_hmac_key_version, token_seal_key_version FROM receivables.receipt WHERE property_id = $1 ORDER BY sequence_no`,
+      `SELECT id, token_hmac, verification_hmac_key_version, verification_seal_key_version FROM receivables.receipt WHERE property_id = $1 ORDER BY sequence_no`,
       [f1.property],
     );
-    expect(stored.map((s) => [s.token_hmac_key_version, s.token_seal_key_version])).toEqual([
+    expect(stored.map((s) => [s.verification_hmac_key_version, s.verification_seal_key_version])).toEqual([
       [1, 1],
       [2, 2],
     ]);
@@ -203,7 +203,7 @@ describe('OQ-120 / RCT-08 / ADR-0008 the receipt token: HMAC and a sealed copy, 
       [next.body.receipt!.id, stored[1]!],
     ] as const) {
       const token = await reader.tokenForRender({ tenantId: w.tenant, propertyId: f1.property }, id);
-      expect(rotated.verify(token!, new Uint8Array(s.token_hmac), s.token_hmac_key_version)).toBe(true);
+      expect(rotated.verify(token!, new Uint8Array(s.token_hmac), s.verification_hmac_key_version)).toBe(true);
     }
   });
 
@@ -213,7 +213,7 @@ describe('OQ-120 / RCT-08 / ADR-0008 the receipt token: HMAC and a sealed copy, 
     const account = await accountId(f.property, f.unit);
     const r = value(await record(f, f.staff('ACCOUNTANT'), input(account)));
     const id = r.body.receipt!.id;
-    for (const column of ['token_sealed', 'token_seal_key_version', 'token_hmac_key_version']) {
+    for (const column of ['verification_sealed', 'verification_seal_key_version', 'verification_hmac_key_version']) {
       const asApp = await sqlState(
         db.appPool.query(`UPDATE receivables.receipt SET ${column} = NULL WHERE id = $1`, [id]),
       );
@@ -235,8 +235,8 @@ describe('OQ-120 / RCT-08 / ADR-0008 the receipt token: HMAC and a sealed copy, 
       db.superPool.query(
         `INSERT INTO receivables.receipt (id, tenant_id, property_id, payment_id, account_id, collecting_entity_id, number_series_id,
            sequence_no, number, financial_year, state, amount_minor, issue_date, issued_at, token_hmac)
-         SELECT $2, r.tenant_id, r.property_id, $1, r.account_id, r.collecting_entity_id, r.number_series_id, 999,
-                'RCT/2627/000999', r.financial_year, 'issued', 2500000, r.issue_date, now(), decode(md5($2::text), 'hex')
+         SELECT $2::uuid, r.tenant_id, r.property_id, $1, r.account_id, r.collecting_entity_id, r.number_series_id, 999,
+                'RCT/2627/000999', r.financial_year, 'issued', 2500000, r.issue_date, now(), decode(md5($2::uuid::text), 'hex')
            FROM receivables.receipt r WHERE r.property_id = $3 LIMIT 1`,
         [waiting.id, ids.next(), f.property],
       ),
@@ -274,11 +274,11 @@ describe('architect M3 / OQ-67 / RWA-01 the collecting entity and an unsettled p
       sqlState(
         db.superPool.query(
           `INSERT INTO receivables.receipt (id, tenant_id, property_id, payment_id, account_id, collecting_entity_id, number_series_id,
-             sequence_no, number, financial_year, state, amount_minor, issue_date, issued_at, token_hmac, token_hmac_key_version,
-             token_sealed, token_seal_key_version)
-           SELECT $2, r.tenant_id, r.property_id, $1, r.account_id, COALESCE($5::uuid, r.collecting_entity_id),
+             sequence_no, number, financial_year, state, amount_minor, issue_date, issued_at, token_hmac, verification_hmac_key_version,
+             verification_sealed, verification_seal_key_version)
+           SELECT $2::uuid, r.tenant_id, r.property_id, $1::uuid, r.account_id, COALESCE($5::uuid, r.collecting_entity_id),
                   COALESCE($6::uuid, r.number_series_id), 998, 'RCT/2627/000998', r.financial_year, 'issued', $4::bigint,
-                  r.issue_date, now(), decode(md5($2::text), 'hex'), 1, decode(md5($1::text), 'hex'), 1
+                  r.issue_date, now(), decode(md5($2::uuid::text), 'hex'), 1, decode(repeat('cd', 40), 'hex'), 1
              FROM receivables.receipt r WHERE r.property_id = $3 LIMIT 1`,
           [waiting.id, ids.next(), f.property, over.amount ?? '2500000', over.entity ?? null, over.series ?? null],
         ),
@@ -316,7 +316,7 @@ async function secondEntity(f: Fixture): Promise<string> {
   const id = ids.next();
   await db.superPool.query(
     `INSERT INTO receivables.collecting_entity
-       SELECT (jsonb_populate_record(e, jsonb_build_object('id', $1::uuid, 'effective_from', '2990-01-01', 'effective_to', NULL,
+       SELECT (jsonb_populate_record(e, jsonb_build_object('id', $1::uuid, 'effective_from', '2990-01-01', 'effective_to', NULL, 'cancelled_at', now(),
                'version', 1))).* FROM receivables.collecting_entity e WHERE e.id = $2`,
     [id, f.entityId],
   );
@@ -385,10 +385,18 @@ describe("architect M4 / PAY-06 / OQ-114 a pending payment's manual allocation",
     const first = await invoice(f);
     const second = await invoice(f);
     const account = await accountId(f.property, f.unit);
-    const a = await pendingCash(f, account, { allocations: [{ invoiceId: second.id, amountMinor: 118_000n }] });
+    // Back-dated UPI waits for a property manager (no advance remains, so the next invoice stays open).
+    const backdated = (amountMinor: bigint, allocations: { invoiceId: string; amountMinor: bigint }[]) =>
+      record(
+        f,
+        f.staff('ACCOUNTANT'),
+        input(account, { mode: 'upi', amountMinor, paymentDate: '2026-10-01' as LocalDate, allocations }),
+      ).then((r) => value(r).body);
+    const a = await backdated(118_000n, [{ invoiceId: second.id, amountMinor: 118_000n }]);
+    expect(a.state).toBe('pending_confirmation');
     const viaOldest = value(
       await f.svc.confirm(
-        f.staff('ACCOUNTANT'),
+        f.staff('PROPERTY_MANAGER'),
         f.property,
         a.id,
         { version: a.version, allocation: 'oldest_due' },
@@ -396,12 +404,12 @@ describe("architect M4 / PAY-06 / OQ-114 a pending payment's manual allocation",
         f.w.meta,
       ),
     );
-    expect(viaOldest.body.allocations.map((x) => x.invoiceId)).toEqual([first.id, second.id]);
+    expect(viaOldest.body.allocations.map((x) => x.invoiceId)).toEqual([first.id]);
     const third = await invoice(f);
-    const b = await pendingCash(f, account, { allocations: [{ invoiceId: third.id, amountMinor: 1_000n }] });
+    const b = await backdated(50_000n, [{ invoiceId: third.id, amountMinor: 1_000n }]);
     const viaList = value(
       await f.svc.confirm(
-        f.staff('ACCOUNTANT'),
+        f.staff('PROPERTY_MANAGER'),
         f.property,
         b.id,
         { version: b.version, allocation: [{ invoiceId: third.id, amountMinor: 50_000n }] },
@@ -420,10 +428,12 @@ describe("architect M4 / PAY-06 / OQ-114 a pending payment's manual allocation",
         ORDER BY occurred_at`,
       [[a.id, b.id]],
     );
-    expect(audit.map((x) => [x.entity_id, x.after.mode])).toEqual([
-      [a.id, 'oldest_due'],
-      [b.id, 'manual'],
-    ]);
+    expect(new Map(audit.map((x) => [x.entity_id, x.after.mode]))).toEqual(
+      new Map([
+        [a.id, 'oldest_due'],
+        [b.id, 'manual'],
+      ]),
+    );
   });
 });
 

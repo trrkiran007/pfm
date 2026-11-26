@@ -120,8 +120,9 @@ async function receipt(s: Seed, paymentId: string, series: string, seq: number, 
   const v = { state: 'issued', hmac: Buffer.from(ids.next().replace(/-/g, ''), 'hex'), ...over };
   await q(
     `INSERT INTO receivables.receipt (id, tenant_id, property_id, payment_id, account_id, collecting_entity_id,
-       number_series_id, sequence_no, number, financial_year, state, amount_minor, issue_date, issued_at, token_hmac)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,2026,$10,50000,'2026-11-23',now(),$11)`,
+       number_series_id, sequence_no, number, financial_year, state, amount_minor, issue_date, issued_at, token_hmac,
+       verification_hmac_key_version, verification_sealed, verification_seal_key_version)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,2026,$10,50000,'2026-11-23',now(),$11,1,decode(repeat('ab', 40), 'hex'),1)`,
     [
       id,
       s.tenant,
