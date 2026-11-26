@@ -8,9 +8,9 @@ import { MIGRATIONS_DIR, REPO_ROOT } from './support/db';
 
 /**
  * I5 slice 1 (BR-PAY-06, BR-PAY-07, PAY-02, PAY-08, BR-PAY-09, BR-MNY-03): migrations 0045, 0046 and 0048 apply forward on a
- * database already migrated through 0044 (and the tenancy flags of 0047). The payment settings are columns of property_billing with their BRD defaults and limits; the
- * gateway credential is one live row per collecting entity, RLS-forced, never deleted by the runtime role, which may update only
- * the replacement columns (0048, review m4).
+ * database already migrated through 0044 (and the tenancy flags of 0047). The payment settings are columns of property_billing
+ * with their BRD defaults and limits; the gateway credential is one live row per collecting entity, RLS-forced, never deleted
+ * by the runtime role, which may update only the replacement columns (0048, review m4).
  */
 const ROLES_SQL = join(REPO_ROOT, 'infra', 'docker', 'postgres', 'init', '01-roles.sql');
 const PASSWORDS = { ps_migrator: 'ps_migrator_local' } as const;
