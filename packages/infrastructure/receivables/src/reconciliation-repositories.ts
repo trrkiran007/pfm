@@ -94,12 +94,19 @@ export class PgReconciliationReader implements ReconciliationReader {
       allocated: string;
       advance: string;
       receipts: number;
+      mode: string;
+      credit_on_receipt: boolean | null;
     }>(
-      `SELECT p.id, p.state, (p.posted_at IS NOT NULL) AS posted, p.amount_minor::text AS amount,
+      // I5 slice 3 (OQ-05, PAY-05): a lot reversed by a bounce no longer counts; the mode and the cheque's credit-on-receipt
+      // snapshot tell the check whether the money is in effect.
+      `SELECT p.id, p.state, (p.posted_at IS NOT NULL) AS posted, p.amount_minor::text AS amount, p.mode, p.credit_on_receipt,
               coalesce((SELECT sum(a.amount_minor) FROM receivables.payment_allocation a
                          WHERE a.tenant_id = p.tenant_id AND a.property_id = p.property_id AND a.payment_id = p.id
                            AND NOT a.provisional), 0)::text AS allocated,
-              coalesce((SELECT sum(l.original_minor) FROM receivables.advance_credit l
+              coalesce((SELECT sum(l.original_minor - coalesce((SELECT sum(v.amount_minor)
+                                                                  FROM receivables.advance_credit_reversal v
+                                                                 WHERE v.lot_id = l.id), 0))
+                          FROM receivables.advance_credit l
                          WHERE l.tenant_id = p.tenant_id AND l.property_id = p.property_id AND l.origin = 'payment_overpayment'
                            AND l.ref_type = 'payment' AND l.ref_id = p.id), 0)::text AS advance,
               (SELECT count(*) FROM receivables.receipt r
@@ -115,6 +122,8 @@ export class PgReconciliationReader implements ReconciliationReader {
       allocatedMinor: BigInt(r.allocated),
       advanceMinor: BigInt(r.advance),
       receipts: r.receipts,
+      mode: r.mode,
+      creditOnReceipt: r.credit_on_receipt,
     }));
   }
 

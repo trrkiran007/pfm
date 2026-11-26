@@ -1,11 +1,14 @@
 import type { Page, PageRequest } from '@propsquare/application-kernel';
 import type {
+  ChequeStatusChangeRow,
+  InstrumentUploadRow,
   InvoiceLineRow,
   ManualAllocation,
   OpenInvoice,
   PaymentAllocationRow,
   PaymentApprovalRow,
   PaymentFilter,
+  PaymentLotRow,
   PaymentRepository,
   PaymentRow,
   ReceiptFilter,
@@ -46,6 +49,9 @@ interface PaymentDbRow {
   cash_limit_minor: bigint | null;
   backdate_limit_days: number | null;
   manual_allocation: { invoiceId: string; amountMinor: string }[] | null;
+  cheque_number: string | null;
+  cheque_date: string | null;
+  credit_on_receipt: boolean | null;
   posted_at: Date | null;
   created_at: Date;
   version: number;
@@ -53,7 +59,8 @@ interface PaymentDbRow {
 
 const PAYMENT_COLUMNS = `p.id, p.tenant_id, p.property_id, p.account_id, p.collecting_entity_id, p.channel, p.mode, p.state,
   p.amount_minor, p.payment_date::text AS payment_date, p.reference, p.bank_name, p.instrument_upload_key, p.recorded_by,
-  p.cash_limit_minor, p.backdate_limit_days, p.manual_allocation, p.posted_at, p.created_at, p.version`;
+  p.cash_limit_minor, p.backdate_limit_days, p.manual_allocation, p.cheque_number, p.cheque_date::text AS cheque_date,
+  p.credit_on_receipt, p.posted_at, p.created_at, p.version`;
 
 const toPayment = (r: PaymentDbRow): PaymentRow => ({
   id: r.id,
@@ -75,10 +82,26 @@ const toPayment = (r: PaymentDbRow): PaymentRow => ({
   manualAllocation: r.manual_allocation
     ? r.manual_allocation.map((a): ManualAllocation => ({ invoiceId: a.invoiceId, amountMinor: BigInt(a.amountMinor) }))
     : null,
+  chequeNumber: r.cheque_number,
+  chequeDate: r.cheque_date as LocalDate | null,
+  creditOnReceipt: r.credit_on_receipt,
   postedAt: r.posted_at,
   createdAt: r.created_at,
   version: r.version,
 });
+
+interface StatusChangeDbRow {
+  id: string;
+  payment_id: string;
+  from_state: PaymentState | null;
+  to_state: PaymentState;
+  status_date: string;
+  reason: string | null;
+  bounce_charge_outcome: ChequeStatusChangeRow['bounceChargeOutcome'];
+  bounce_charge_invoice_id: string | null;
+  created_by: string | null;
+  created_at: Date;
+}
 
 interface ReceiptDbRow {
   id: string;
@@ -148,8 +171,8 @@ export class PgPaymentRepository implements PaymentRepository {
       `INSERT INTO receivables.payment (
          id, tenant_id, property_id, account_id, collecting_entity_id, channel, mode, state, amount_minor, payment_date,
          reference, bank_name, instrument_upload_key, recorded_by, cash_limit_minor, backdate_limit_days, manual_allocation,
-         posted_at, created_at, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20)`,
+         posted_at, created_at, created_by, updated_by, cheque_number, cheque_date, credit_on_receipt)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, $21, $22, $23)`,
       [
         row.id,
         this.tenantId,
@@ -173,6 +196,9 @@ export class PgPaymentRepository implements PaymentRepository {
         row.postedAt,
         row.createdAt,
         this.actorId,
+        row.chequeNumber ?? null,
+        row.chequeDate ?? null,
+        row.creditOnReceipt ?? null,
       ],
     );
   }
@@ -188,9 +214,20 @@ export class PgPaymentRepository implements PaymentRepository {
 
   async update(row: PaymentRow, expectedVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
-      `UPDATE receivables.payment SET state = $4, posted_at = $5, version = $6, updated_at = now(), updated_by = $7
+      `UPDATE receivables.payment SET state = $4, posted_at = $5, version = $6, updated_at = now(), updated_by = $7,
+              credit_on_receipt = $9
         WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $8`,
-      [row.id, this.tenantId, this.propertyId, row.state, row.postedAt, row.version, this.actorId, expectedVersion],
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.state,
+        row.postedAt,
+        row.version,
+        this.actorId,
+        expectedVersion,
+        row.creditOnReceipt ?? null,
+      ],
     );
     return rowCount === 1;
   }
@@ -202,6 +239,7 @@ export class PgPaymentRepository implements PaymentRepository {
           AND ($3::uuid IS NULL OR p.id < $3::uuid)
           AND ($4::uuid IS NULL OR p.account_id = $4::uuid)
           AND ($5::text IS NULL OR p.state = $5::text)
+          AND ($7::text IS NULL OR p.mode = $7::text)
         ORDER BY p.id DESC LIMIT $6`,
       [
         this.tenantId,
@@ -210,6 +248,7 @@ export class PgPaymentRepository implements PaymentRepository {
         filter.accountId ?? null,
         filter.state ?? null,
         request.limit + 1,
+        filter.mode ?? null,
       ],
     );
     return pageOf(rows, request.limit, toPayment);
@@ -431,6 +470,117 @@ export class PgPaymentRepository implements PaymentRepository {
     );
     return rows.map((r) => r.id);
   }
+
+  async provisionalOutstanding(invoiceIds: readonly string[]): Promise<Map<string, bigint>> {
+    // OQ-05: provisional rows net of their reversals (a cleared or bounced cheque's rows net to zero).
+    const out = new Map<string, bigint>();
+    if (invoiceIds.length === 0) return out;
+    const { rows } = await this.client.query<{ invoice_id: string; held: bigint }>(
+      `SELECT invoice_id, SUM(amount_minor)::bigint AS held FROM receivables.payment_allocation
+        WHERE tenant_id = $1 AND property_id = $2 AND invoice_id = ANY($3::uuid[]) AND provisional
+        GROUP BY invoice_id HAVING SUM(amount_minor) <> 0`,
+      [this.tenantId, this.propertyId, [...invoiceIds]],
+    );
+    for (const r of rows) out.set(r.invoice_id, r.held);
+    return out;
+  }
+
+  async overpaymentLotsOf(paymentId: string): Promise<PaymentLotRow[]> {
+    const { rows } = await this.client.query<{ id: string; original: bigint; remaining: bigint; reversed: boolean }>(
+      `SELECT l.id, l.original_minor AS original,
+              (l.original_minor - COALESCE((SELECT SUM(a.amount_minor) FROM receivables.credit_application a
+                                             WHERE a.lot_id = l.id AND a.tenant_id = l.tenant_id
+                                               AND a.property_id = l.property_id), 0))::bigint AS remaining,
+              EXISTS (SELECT 1 FROM receivables.advance_credit_reversal v WHERE v.lot_id = l.id) AS reversed
+         FROM receivables.advance_credit l
+        WHERE l.tenant_id = $1 AND l.property_id = $2 AND l.origin = 'payment_overpayment' AND l.ref_type = 'payment'
+          AND l.ref_id = $3 AND l.deleted_at IS NULL
+        ORDER BY l.credit_on, l.id`,
+      [this.tenantId, this.propertyId, paymentId],
+    );
+    return rows.map((r) => ({
+      lotId: r.id,
+      originalMinor: r.original,
+      remainingMinor: r.remaining,
+      reversed: r.reversed,
+    }));
+  }
+
+  async insertStatusChange(row: ChequeStatusChangeRow): Promise<void> {
+    // The account is the payment's (composite key, ADR-0015); the actor is this transaction's.
+    await this.client.query(
+      `INSERT INTO receivables.payment_status_change (
+         id, tenant_id, property_id, account_id, payment_id, from_state, to_state, status_date, reason, bounce_charge_outcome,
+         bounce_charge_invoice_id, created_at, created_by, updated_by)
+       SELECT $1, p.tenant_id, p.property_id, p.account_id, p.id, $5, $6, $7, $8, $9, $10, $11, $12, $12
+         FROM receivables.payment p WHERE p.id = $4 AND p.tenant_id = $2 AND p.property_id = $3`,
+      [
+        row.id,
+        this.tenantId,
+        this.propertyId,
+        row.paymentId,
+        row.fromState,
+        row.toState,
+        row.statusDate,
+        row.reason,
+        row.bounceChargeOutcome,
+        row.bounceChargeInvoiceId,
+        row.createdAt,
+        this.actorId,
+      ],
+    );
+  }
+
+  async statusHistoryOf(paymentIds: readonly string[]): Promise<Map<string, ChequeStatusChangeRow[]>> {
+    const out = new Map<string, ChequeStatusChangeRow[]>();
+    if (paymentIds.length === 0) return out;
+    const { rows } = await this.client.query<StatusChangeDbRow>(
+      `SELECT id, payment_id, from_state, to_state, status_date::text AS status_date, reason, bounce_charge_outcome,
+              bounce_charge_invoice_id, created_by, created_at
+         FROM receivables.payment_status_change
+        WHERE tenant_id = $1 AND property_id = $2 AND payment_id = ANY($3::uuid[])
+        ORDER BY payment_id, created_at, id`,
+      [this.tenantId, this.propertyId, [...paymentIds]],
+    );
+    for (const r of rows) {
+      const list = out.get(r.payment_id) ?? [];
+      list.push({
+        id: r.id,
+        paymentId: r.payment_id,
+        fromState: r.from_state,
+        toState: r.to_state,
+        statusDate: r.status_date as LocalDate,
+        reason: r.reason,
+        bounceChargeOutcome: r.bounce_charge_outcome,
+        bounceChargeInvoiceId: r.bounce_charge_invoice_id,
+        createdBy: r.created_by,
+        createdAt: r.created_at,
+      });
+      out.set(r.payment_id, list);
+    }
+    return out;
+  }
+
+  async insertInstrumentUpload(row: InstrumentUploadRow): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.payment_instrument_upload (
+         id, tenant_id, property_id, object_key, content_type, expires_at, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $7)`,
+      [row.id, this.tenantId, this.propertyId, row.key, row.contentType, row.expiresAt, this.actorId],
+    );
+  }
+
+  async instrumentUpload(key: string): Promise<{ readonly id: string; readonly used: boolean } | null> {
+    const { rows } = await this.client.query<{ id: string; used: boolean }>(
+      `SELECT u.id, EXISTS (SELECT 1 FROM receivables.payment p
+                             WHERE p.tenant_id = u.tenant_id AND p.property_id = u.property_id
+                               AND p.instrument_upload_key = u.object_key) AS used
+         FROM receivables.payment_instrument_upload u
+        WHERE u.tenant_id = $1 AND u.property_id = $2 AND u.object_key = $3 AND u.deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, key],
+    );
+    return rows[0] ? { id: rows[0].id, used: rows[0].used } : null;
+  }
 }
 
 export class PgReceiptRepository implements ReceiptRepository {
@@ -533,5 +683,19 @@ export class PgReceiptRepository implements ReceiptRepository {
       ],
     );
     return pageOf(rows, request.limit, toReceipt);
+  }
+
+  async setState(
+    id: string,
+    next: { readonly state: ReceiptState; readonly cancelledAt: Date | null },
+    expectedVersion: number,
+  ): Promise<boolean> {
+    // 0052 column grants: only the state, the cancellation instant, the version and the stamp change; never the number.
+    const { rowCount } = await this.client.query(
+      `UPDATE receivables.receipt SET state = $4, cancelled_at = $5, version = version + 1, updated_at = now(), updated_by = $6
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $7`,
+      [id, this.tenantId, this.propertyId, next.state, next.cancelledAt, this.actorId, expectedVersion],
+    );
+    return rowCount === 1;
   }
 }
