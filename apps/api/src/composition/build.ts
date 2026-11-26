@@ -456,7 +456,13 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     gateway: new GatewayCredentialService(receivablesDeps),
     // I5 slice 2 (ADR-0008, OQ-120): receipt tokens are kept as an HMAC and a sealed copy, each under its own purpose key
     // derived from the receivables key (version 1; rotation configuration is I8 hardening).
-    offlinePayments: new OfflinePaymentService(receivablesDeps, new ReceiptTokenVault(receivablesKek), consumerFacts),
+    // I5 slice 3 (OQ-119, API-07): instrument photos are signed by the same upload signer as the other signed uploads.
+    offlinePayments: new OfflinePaymentService(
+      receivablesDeps,
+      new ReceiptTokenVault(receivablesKek),
+      consumerFacts,
+      uploads,
+    ),
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),

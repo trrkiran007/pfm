@@ -2,8 +2,10 @@ import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from
 import type { Request } from 'express';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
+  ChequeStatusBody,
   ConfirmPaymentBody,
   ConsumerListQuery,
+  InstrumentUploadBody,
   PaymentItemParams,
   PaymentListQuery,
   PaymentReadQuery,
@@ -67,7 +69,54 @@ export class ReceivablesOfflinePaymentsController {
           allocations: b.allocations
             ? b.allocations.map((x) => ({ invoiceId: x.invoiceId, amountMinor: BigInt(x.amountMinor) }))
             : null,
+          // I5 slice 3 (PAY-04, OQ-119): a cheque's fields and the instrument key; the rules live in the use case.
+          chequeNumber: b.chequeNumber ?? null,
+          chequeDate: (b.chequeDate ?? null) as LocalDate | null,
+          instrumentUploadKey: b.instrumentUploadKey ?? null,
         },
+        { key: idem.key, requestHash: this.keyedHash(req, body) },
+        meta,
+      ),
+    );
+    return r.body;
+  }
+
+  /** OQ-119 / API-07: a short-lived signed upload for the photo of a payment instrument (the server makes the key). */
+  @Post(':propertyId/payments/instrument-uploads')
+  @HttpCode(201)
+  async requestInstrumentUpload(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const b = parse(InstrumentUploadBody, body);
+    return unwrap(
+      await this.s.receivables.offlinePayments.requestInstrumentUpload(actor, p.propertyId, b.contentType, meta),
+    );
+  }
+
+  /** PAY-05 / BR-PAY-05 / RCT-06: a cheque deposited, cleared or bounced, at the version as last read. Idempotent. */
+  @Post(':propertyId/payments/:paymentId/cheque-status')
+  @HttpCode(200)
+  @Idempotent({ hashedByController: true })
+  async chequeStatus(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+    @Req() req: Request,
+  ) {
+    const p = parse(PaymentItemParams, params);
+    const b = parse(ChequeStatusBody, body);
+    const r = unwrap(
+      await this.s.receivables.offlinePayments.chequeStatus(
+        actor,
+        p.propertyId,
+        p.paymentId,
+        { version: b.version, status: b.status, date: b.date, reason: b.reason },
         { key: idem.key, requestHash: this.keyedHash(req, body) },
         meta,
       ),
@@ -132,7 +181,7 @@ export class ReceivablesOfflinePaymentsController {
     );
   }
 
-  /** API-08: the payments of the property, newest first, filtered by account and state. */
+  /** API-08: the payments of the property, newest first, filtered by account, state and mode (the cheque register). */
   @Get(':propertyId/payments')
   async list(
     @CurrentActor() actor: Actor,
@@ -147,7 +196,7 @@ export class ReceivablesOfflinePaymentsController {
         actor,
         p.propertyId,
         { limit: q.limit, cursor: q.cursor },
-        { accountId: q.accountId, state: q.state },
+        { accountId: q.accountId, state: q.state, mode: q.mode },
         meta,
       ),
     );
