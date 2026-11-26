@@ -513,6 +513,26 @@ describe('BR-ACC-01 / API-08 GET payments and receipts (staff)', () => {
   });
 });
 
+describe('API-03 / oasdiff the number-series routes keep their I4 contract', () => {
+  it('RCT-02 / API-03: a receipt series is not listed or changed through the number-series routes, whose series enum is invoice and opening', async () => {
+    const [receiptSeries] = await sql<{ id: string; version: number }>(
+      h,
+      `SELECT id, version FROM receivables.number_series WHERE property_id = $1 AND series = 'receipt'`,
+      [P],
+    );
+    expect(receiptSeries, 'a receipt series exists after the payments above').toBeDefined();
+    const list = await h.get(`/properties/${P}/number-series`, admin, { limit: 200 });
+    expect(list.status).toBe(200);
+    expect(list.body.items.map((x: { series: string }) => x.series).sort()).not.toContain('receipt');
+    expect(list.body.items.length).toBeGreaterThan(0);
+    const patch = await h.patch(`/properties/${P}/number-series/${receiptSeries!.id}`, admin, {
+      version: receiptSeries!.version,
+      nextNumber: 999,
+    });
+    expect(patch.status).toBe(404);
+  });
+});
+
 describe('BR-ACC-02 GET /me/payments and /me/receipts', () => {
   it('BR-ACC-02: an active occupant sees the posted payments and receipts of their unit and no other unit', async () => {
     const resident = await consumerFor('+919800000921', 'S-2', 'Slice Two Resident');
@@ -558,7 +578,9 @@ describe('RCT-02 / BR-MNY-05 concurrency over HTTP', () => {
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => post(i)));
     for (const r of results) expect(r.status, JSON.stringify(r.body)).toBe(201);
     const numbers = results.map((r) => Number((r.body.receipt.number as string).slice(-6))).sort((x, y) => x - y);
-    expect(numbers).toEqual(Array.from({ length: 20 }, (_, i) => before!.next + i));
+    // Run alone (-t @concurrency) the property may have no receipt yet: the series then starts at 1.
+    const first = before?.next ?? 1;
+    expect(numbers).toEqual(Array.from({ length: 20 }, (_, i) => first + i));
     await expectBooks(P, '20 at once');
   }, 180_000);
 });
