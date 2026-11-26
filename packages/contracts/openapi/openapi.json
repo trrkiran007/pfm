@@ -7562,7 +7562,8 @@
             "type": "string",
             "enum": [
               "invoice",
-              "opening"
+              "opening",
+              "receipt"
             ]
           },
           "financialYear": {
@@ -9821,6 +9822,665 @@
           "version"
         ],
         "additionalProperties": false
+      },
+      "PaymentAllocation": {
+        "type": "object",
+        "properties": {
+          "invoiceId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "amountMinor": {
+            "type": "integer"
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "lineId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+                },
+                "amountMinor": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "lineId",
+                "amountMinor"
+              ]
+            }
+          }
+        },
+        "required": [
+          "invoiceId",
+          "amountMinor",
+          "lines"
+        ]
+      },
+      "PaymentApproval": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cash_limit",
+              "backdate",
+              "reversal"
+            ]
+          },
+          "decision": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "approved",
+              "rejected"
+            ]
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decidedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "decision",
+          "reason",
+          "decidedBy",
+          "decidedAt"
+        ]
+      },
+      "ReceiptRef": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "number": {
+            "type": "string",
+            "description": "Display only (ADR-0008).",
+            "example": "RCT/2627/000001"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "provisional",
+              "issued",
+              "cancelled"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "number",
+          "state"
+        ]
+      },
+      "Payment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "propertyId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "collectingEntityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "offline",
+              "online"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "cheque",
+              "bank_transfer",
+              "upi",
+              "demand_draft",
+              "online"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "initiated",
+              "success",
+              "failed",
+              "pending_confirmation",
+              "rejected",
+              "reversed",
+              "received",
+              "deposited",
+              "cleared",
+              "bounced"
+            ]
+          },
+          "amountMinor": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ]
+          },
+          "paymentDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "example": "2026-11-26"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bankName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "approvalLimits": {
+            "type": "object",
+            "properties": {
+              "cashLimitMinor": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "backdateLimitDays": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cashLimitMinor",
+              "backdateLimitDays"
+            ]
+          },
+          "allocatedMinor": {
+            "type": "integer"
+          },
+          "advanceMinor": {
+            "type": "integer"
+          },
+          "allocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentAllocation"
+            }
+          },
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentApproval"
+            }
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/ReceiptRef"
+          },
+          "postedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "propertyId",
+          "accountId",
+          "collectingEntityId",
+          "channel",
+          "mode",
+          "state",
+          "amountMinor",
+          "currency",
+          "paymentDate",
+          "reference",
+          "bankName",
+          "recordedBy",
+          "approvalLimits",
+          "allocatedMinor",
+          "advanceMinor",
+          "allocations",
+          "approvals",
+          "receipt",
+          "postedAt",
+          "createdAt",
+          "version"
+        ]
+      },
+      "RecordOfflinePayment": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "bank_transfer",
+              "upi",
+              "demand_draft"
+            ]
+          },
+          "amountMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "paymentDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "example": "2026-11-26"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "UTR-SYNTH-0001"
+          },
+          "bankName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "Synthetic Test Bank"
+          },
+          "allocations": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "invoiceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+                },
+                "amountMinor": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "invoiceId",
+                "amountMinor"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 200,
+            "description": "PAY-06: staff allocation per invoice; absent allocates oldest due first (BR-PAY-04)."
+          }
+        },
+        "required": [
+          "accountId",
+          "mode",
+          "amountMinor",
+          "paymentDate"
+        ],
+        "additionalProperties": false
+      },
+      "ConfirmPayment": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cash_limit",
+              "backdate"
+            ]
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "RejectPayment": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "cash_limit",
+              "backdate"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 2000,
+            "description": "OQ-07: 1 to 500 characters.",
+            "example": "Cash not handed over"
+          }
+        },
+        "required": [
+          "version",
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "PaymentList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Payment"
+            }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "pageInfo"
+        ]
+      },
+      "Receipt": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "propertyId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "paymentId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "collectingEntityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "number": {
+            "type": "string",
+            "description": "Display only (ADR-0008): never a lookup key.",
+            "example": "RCT/2627/000001"
+          },
+          "financialYear": {
+            "type": "integer"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "provisional",
+              "issued",
+              "cancelled"
+            ]
+          },
+          "amountMinor": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ]
+          },
+          "issueDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "example": "2026-11-26"
+          },
+          "issuedAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "propertyId",
+          "paymentId",
+          "accountId",
+          "collectingEntityId",
+          "number",
+          "financialYear",
+          "state",
+          "amountMinor",
+          "currency",
+          "issueDate",
+          "issuedAt",
+          "version"
+        ]
+      },
+      "ReceiptList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Receipt"
+            }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "pageInfo"
+        ]
+      },
+      "ConsumerPayment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "propertyId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "cheque",
+              "bank_transfer",
+              "upi",
+              "demand_draft",
+              "online"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "initiated",
+              "success",
+              "failed",
+              "pending_confirmation",
+              "rejected",
+              "reversed",
+              "received",
+              "deposited",
+              "cleared",
+              "bounced"
+            ]
+          },
+          "amountMinor": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ]
+          },
+          "paymentDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "example": "2026-11-26"
+          },
+          "allocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentAllocation"
+            }
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/ReceiptRef"
+          }
+        },
+        "required": [
+          "id",
+          "propertyId",
+          "accountId",
+          "mode",
+          "state",
+          "amountMinor",
+          "currency",
+          "paymentDate",
+          "allocations",
+          "receipt"
+        ]
+      },
+      "ConsumerPaymentList": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConsumerPayment"
+            }
+          },
+          "pageInfo": {
+            "$ref": "#/components/schemas/PageInfo"
+          }
+        },
+        "required": [
+          "items",
+          "pageInfo"
+        ]
       }
     },
     "parameters": {}
@@ -38393,6 +39053,1925 @@
                 "example": {
                   "error": {
                     "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments/offline": {
+      "post": {
+        "operationId": "recordOfflinePayment",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Record an offline payment (cash, bank transfer, UPI to the property account, demand draft) of one account",
+        "description": "PAY-04 / BR-PAY-04 / BR-PAY-06 / BR-PAY-07 / OQ-102 / OQ-105. One billable account per payment. Allocated oldest due first unless staff name invoice amounts (PAY-06); a remainder becomes advance credit. Posts at once with a gapless receipt (RCT-01, RCT-02), or waits in pending_confirmation when it is front-desk cash above the property limit or dated beyond the back-dating limit: then nothing is allocated, numbered or posted. Front desk records cash only; consumers and auditors cannot record. Idempotent (ADR-0007).\n\nRequirements: PAY-04, PAY-06, BR-PAY-04, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, OQ-102, OQ-105",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordOfflinePayment"
+              },
+              "example": {
+                "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                "mode": "cash",
+                "amountMinor": 150000,
+                "paymentDate": "2026-11-26",
+                "reference": "CASH-0001"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Record an offline payment (cash, bank transfer, UPI to the property account, demand draft) of one account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                  "channel": "offline",
+                  "mode": "cash",
+                  "state": "success",
+                  "amountMinor": 150000,
+                  "currency": "INR",
+                  "paymentDate": "2026-11-26",
+                  "reference": "CASH-0001",
+                  "bankName": null,
+                  "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                  "approvalLimits": {
+                    "cashLimitMinor": 2000000,
+                    "backdateLimitDays": 30
+                  },
+                  "allocatedMinor": 118000,
+                  "advanceMinor": 32000,
+                  "allocations": [
+                    {
+                      "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                      "amountMinor": 118000,
+                      "lines": [
+                        {
+                          "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+                          "amountMinor": 118000
+                        }
+                      ]
+                    }
+                  ],
+                  "approvals": [],
+                  "receipt": {
+                    "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                    "number": "RCT/2627/000001",
+                    "state": "issued"
+                  },
+                  "postedAt": "2026-11-26T10:00:00.000Z",
+                  "createdAt": "2026-11-26T10:00:00.000Z",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: ENTITY_CHANGE_PENDING, VERSION_CONFLICT, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "ENTITY_CHANGE_PENDING",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NO_COLLECTING_ENTITY",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments/{paymentId}/confirm": {
+      "post": {
+        "operationId": "confirmPayment",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Confirm the approvals a pending payment waits for; the last one posts it with its receipt",
+        "description": "BR-PAY-06 / BR-PAY-07 / OQ-07 / OQ-105 / OQ-106. Each approval needs its own decision: the cash limit by an accountant, back-dating by a property manager or tenant administrator, considering every role the decider holds on the property; the recorder never decides. At the version as last read. Idempotent (ADR-0007).\n\nRequirements: BR-PAY-06, BR-PAY-07, OQ-07, OQ-105, OQ-106, RCT-01, RCT-02",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPayment"
+              },
+              "example": {
+                "version": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Confirm the approvals a pending payment waits for; the last one posts it with its receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                  "channel": "offline",
+                  "mode": "cash",
+                  "state": "success",
+                  "amountMinor": 150000,
+                  "currency": "INR",
+                  "paymentDate": "2026-11-26",
+                  "reference": "CASH-0001",
+                  "bankName": null,
+                  "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                  "approvalLimits": {
+                    "cashLimitMinor": 2000000,
+                    "backdateLimitDays": 30
+                  },
+                  "allocatedMinor": 118000,
+                  "advanceMinor": 32000,
+                  "allocations": [
+                    {
+                      "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                      "amountMinor": 118000,
+                      "lines": [
+                        {
+                          "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+                          "amountMinor": 118000
+                        }
+                      ]
+                    }
+                  ],
+                  "approvals": [],
+                  "receipt": {
+                    "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                    "number": "RCT/2627/000001",
+                    "state": "issued"
+                  },
+                  "postedAt": "2026-11-26T10:00:00.000Z",
+                  "createdAt": "2026-11-26T10:00:00.000Z",
+                  "version": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NO_COLLECTING_ENTITY",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments/{paymentId}/reject": {
+      "post": {
+        "operationId": "rejectPayment",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Reject a pending payment with a reason (terminal; no number is consumed)",
+        "description": "OQ-07. By a decider of an approval the payment waits for, never the recorder; the reason (1 to 500 characters) is kept for staff and never written to the audit log. At the version as last read.\n\nRequirements: OQ-07, BR-PAY-06, BR-PAY-07",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectPayment"
+              },
+              "example": {
+                "version": 1,
+                "reason": "Cash not handed over"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reject a pending payment with a reason (terminal; no number is consumed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                  "channel": "offline",
+                  "mode": "cash",
+                  "state": "rejected",
+                  "amountMinor": 2500000,
+                  "currency": "INR",
+                  "paymentDate": "2026-11-26",
+                  "reference": "CASH-0001",
+                  "bankName": null,
+                  "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                  "approvalLimits": {
+                    "cashLimitMinor": 2000000,
+                    "backdateLimitDays": 30
+                  },
+                  "allocatedMinor": 0,
+                  "advanceMinor": 0,
+                  "allocations": [],
+                  "approvals": [
+                    {
+                      "kind": "cash_limit",
+                      "decision": "rejected",
+                      "reason": "Cash not handed over",
+                      "decidedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                      "decidedAt": "2026-11-26T11:00:00.000Z"
+                    }
+                  ],
+                  "receipt": null,
+                  "postedAt": null,
+                  "createdAt": "2026-11-26T10:00:00.000Z",
+                  "version": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments": {
+      "get": {
+        "operationId": "listPayments",
+        "tags": [
+          "payments"
+        ],
+        "summary": "The payments of the property, newest first, filtered by account and state",
+        "description": "Requirements: PAY-04, BR-ACC-01, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": false,
+            "name": "accountId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "initiated",
+                "success",
+                "failed",
+                "pending_confirmation",
+                "rejected",
+                "reversed",
+                "received",
+                "deposited",
+                "cleared",
+                "bounced"
+              ]
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The payments of the property, newest first, filtered by account and state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                      "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                      "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                      "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                      "channel": "offline",
+                      "mode": "cash",
+                      "state": "success",
+                      "amountMinor": 150000,
+                      "currency": "INR",
+                      "paymentDate": "2026-11-26",
+                      "reference": "CASH-0001",
+                      "bankName": null,
+                      "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                      "approvalLimits": {
+                        "cashLimitMinor": 2000000,
+                        "backdateLimitDays": 30
+                      },
+                      "allocatedMinor": 118000,
+                      "advanceMinor": 32000,
+                      "allocations": [
+                        {
+                          "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                          "amountMinor": 118000,
+                          "lines": [
+                            {
+                              "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+                              "amountMinor": 118000
+                            }
+                          ]
+                        }
+                      ],
+                      "approvals": [],
+                      "receipt": {
+                        "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                        "number": "RCT/2627/000001",
+                        "state": "issued"
+                      },
+                      "postedAt": "2026-11-26T10:00:00.000Z",
+                      "createdAt": "2026-11-26T10:00:00.000Z",
+                      "version": 1
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments/{paymentId}": {
+      "get": {
+        "operationId": "getPayment",
+        "tags": [
+          "payments"
+        ],
+        "summary": "One payment with its allocations, approvals and receipt",
+        "description": "Requirements: PAY-04, PAY-06, BR-ACC-01, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One payment with its allocations, approvals and receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                  "channel": "offline",
+                  "mode": "cash",
+                  "state": "success",
+                  "amountMinor": 150000,
+                  "currency": "INR",
+                  "paymentDate": "2026-11-26",
+                  "reference": "CASH-0001",
+                  "bankName": null,
+                  "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                  "approvalLimits": {
+                    "cashLimitMinor": 2000000,
+                    "backdateLimitDays": 30
+                  },
+                  "allocatedMinor": 118000,
+                  "advanceMinor": 32000,
+                  "allocations": [
+                    {
+                      "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                      "amountMinor": 118000,
+                      "lines": [
+                        {
+                          "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+                          "amountMinor": 118000
+                        }
+                      ]
+                    }
+                  ],
+                  "approvals": [],
+                  "receipt": {
+                    "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                    "number": "RCT/2627/000001",
+                    "state": "issued"
+                  },
+                  "postedAt": "2026-11-26T10:00:00.000Z",
+                  "createdAt": "2026-11-26T10:00:00.000Z",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/receipts": {
+      "get": {
+        "operationId": "listReceipts",
+        "tags": [
+          "payments"
+        ],
+        "summary": "The receipts of the property, newest first, filtered by account and state",
+        "description": "RCT-01 / RCT-02. The receipt number is display data (ADR-0008); this slice has no number filter.\n\nRequirements: RCT-01, RCT-02, BR-PAY-08, BR-ACC-01, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": false,
+            "name": "accountId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "provisional",
+                "issued",
+                "cancelled"
+              ]
+            },
+            "required": false,
+            "name": "state",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipts of the property, newest first, filtered by account and state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                      "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                      "paymentId": "0196f4e0-7777-7fff-8aaa-000000000021",
+                      "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                      "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                      "number": "RCT/2627/000001",
+                      "financialYear": 2026,
+                      "state": "issued",
+                      "amountMinor": 150000,
+                      "currency": "INR",
+                      "issueDate": "2026-11-26",
+                      "issuedAt": "2026-11-26T10:00:00.000Z",
+                      "version": 1
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/receipts/{receiptId}": {
+      "get": {
+        "operationId": "getReceipt",
+        "tags": [
+          "payments"
+        ],
+        "summary": "One receipt of the property",
+        "description": "Requirements: RCT-01, RCT-02, BR-ACC-01, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "receiptId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One receipt of the property",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "paymentId": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                  "number": "RCT/2627/000001",
+                  "financialYear": 2026,
+                  "state": "issued",
+                  "amountMinor": 150000,
+                  "currency": "INR",
+                  "issueDate": "2026-11-26",
+                  "issuedAt": "2026-11-26T10:00:00.000Z",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/payments": {
+      "get": {
+        "operationId": "listMyPayments",
+        "tags": [
+          "me"
+        ],
+        "summary": "The posted payments of the consumer’s accounts in one property",
+        "description": "BR-ACC-02. Payments of the consumer’s own member account and of the units they occupy now, newest first; no recorder, approvals or limits.\n\nRequirements: BR-ACC-02, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "description": "The property to read in. Omitted, the caller’s active property is used (IAM-06).",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": false,
+            "name": "propertyId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The posted payments of the consumer’s accounts in one property",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerPaymentList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                      "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                      "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                      "mode": "cash",
+                      "state": "success",
+                      "amountMinor": 150000,
+                      "currency": "INR",
+                      "paymentDate": "2026-11-26",
+                      "allocations": [
+                        {
+                          "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                          "amountMinor": 118000,
+                          "lines": [
+                            {
+                              "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+                              "amountMinor": 118000
+                            }
+                          ]
+                        }
+                      ],
+                      "receipt": {
+                        "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                        "number": "RCT/2627/000001",
+                        "state": "issued"
+                      }
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/receipts": {
+      "get": {
+        "operationId": "listMyReceipts",
+        "tags": [
+          "me"
+        ],
+        "summary": "The receipts of the consumer’s accounts in one property",
+        "description": "BR-ACC-02 / RCT-05. Always available to the consumer under /me, newest first.\n\nRequirements: BR-ACC-02, RCT-01, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "description": "The property to read in. Omitted, the caller’s active property is used (IAM-06).",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": false,
+            "name": "propertyId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipts of the consumer’s accounts in one property",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReceiptList"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                      "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                      "paymentId": "0196f4e0-7777-7fff-8aaa-000000000021",
+                      "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                      "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                      "number": "RCT/2627/000001",
+                      "financialYear": 2026,
+                      "state": "issued",
+                      "amountMinor": 150000,
+                      "currency": "INR",
+                      "issueDate": "2026-11-26",
+                      "issuedAt": "2026-11-26T10:00:00.000Z",
+                      "version": 1
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
                     "message": "The request was refused; see the stable code.",
                     "details": [],
                     "requestId": "req-example-0001"

@@ -156,3 +156,46 @@ export type StatementRequestedPayload = z.infer<typeof StatementRequestedPayload
 export const STATEMENT_EVENT_SCHEMAS = {
   [STATEMENT_REQUESTED_V1]: StatementRequestedPayloadSchema,
 } as const;
+
+/**
+ * I5 slice 2 (PAY-04, RCT-01, BR-PAY-08): a payment posted and its receipt issued. Ids, dates, modes, states and paise as digit
+ * strings only; never a receipt number, a name, a reference or a token. Registered apart from the committed lists, as the run and
+ * statement events are. I6's paid-booking saga consumes `payment.succeeded.v1` unchanged.
+ */
+export const PAYMENT_SUCCEEDED_V1 = 'receivables.payment.succeeded.v1';
+export const RECEIPT_ISSUED_V1 = 'receivables.receipt.issued.v1';
+
+const Digits = z.string().regex(/^\d+$/);
+
+export const PaymentSucceededPayloadSchema = z.object({
+  paymentId: UuidSchema,
+  accountId: UuidSchema,
+  collectingEntityId: UuidSchema,
+  channel: z.enum(['offline', 'online']),
+  mode: z.enum(['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft', 'online']),
+  paymentDate: LocalDate,
+  amountMinor: Digits,
+  allocatedMinor: Digits,
+  advanceMinor: Digits,
+  allocations: z.array(
+    z.object({ invoiceId: UuidSchema, amountMinor: Digits, state: z.enum(['partially_paid', 'paid']) }),
+  ),
+  receiptId: UuidSchema,
+});
+export type PaymentSucceededPayload = z.infer<typeof PaymentSucceededPayloadSchema>;
+
+export const ReceiptIssuedPayloadSchema = z.object({
+  receiptId: UuidSchema,
+  paymentId: UuidSchema,
+  accountId: UuidSchema,
+  state: z.enum(['issued', 'provisional']),
+  amountMinor: Digits,
+  issueDate: LocalDate,
+});
+export type ReceiptIssuedPayload = z.infer<typeof ReceiptIssuedPayloadSchema>;
+
+/** The payment events (ADR-0006), registered apart from the committed receivables list. */
+export const PAYMENT_EVENT_SCHEMAS = {
+  [PAYMENT_SUCCEEDED_V1]: PaymentSucceededPayloadSchema,
+  [RECEIPT_ISSUED_V1]: ReceiptIssuedPayloadSchema,
+} as const;

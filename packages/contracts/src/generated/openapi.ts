@@ -3283,6 +3283,198 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/payments/offline': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Record an offline payment (cash, bank transfer, UPI to the property account, demand draft) of one account
+     * @description PAY-04 / BR-PAY-04 / BR-PAY-06 / BR-PAY-07 / OQ-102 / OQ-105. One billable account per payment. Allocated oldest due first unless staff name invoice amounts (PAY-06); a remainder becomes advance credit. Posts at once with a gapless receipt (RCT-01, RCT-02), or waits in pending_confirmation when it is front-desk cash above the property limit or dated beyond the back-dating limit: then nothing is allocated, numbered or posted. Front desk records cash only; consumers and auditors cannot record. Idempotent (ADR-0007).
+     *
+     *     Requirements: PAY-04, PAY-06, BR-PAY-04, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, OQ-102, OQ-105
+     */
+    post: operations['recordOfflinePayment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/payments/{paymentId}/confirm': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Confirm the approvals a pending payment waits for; the last one posts it with its receipt
+     * @description BR-PAY-06 / BR-PAY-07 / OQ-07 / OQ-105 / OQ-106. Each approval needs its own decision: the cash limit by an accountant, back-dating by a property manager or tenant administrator, considering every role the decider holds on the property; the recorder never decides. At the version as last read. Idempotent (ADR-0007).
+     *
+     *     Requirements: BR-PAY-06, BR-PAY-07, OQ-07, OQ-105, OQ-106, RCT-01, RCT-02
+     */
+    post: operations['confirmPayment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/payments/{paymentId}/reject': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Reject a pending payment with a reason (terminal; no number is consumed)
+     * @description OQ-07. By a decider of an approval the payment waits for, never the recorder; the reason (1 to 500 characters) is kept for staff and never written to the audit log. At the version as last read.
+     *
+     *     Requirements: OQ-07, BR-PAY-06, BR-PAY-07
+     */
+    post: operations['rejectPayment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/payments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The payments of the property, newest first, filtered by account and state
+     * @description Requirements: PAY-04, BR-ACC-01, API-08
+     */
+    get: operations['listPayments'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/payments/{paymentId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One payment with its allocations, approvals and receipt
+     * @description Requirements: PAY-04, PAY-06, BR-ACC-01, API-08
+     */
+    get: operations['getPayment'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/receipts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The receipts of the property, newest first, filtered by account and state
+     * @description RCT-01 / RCT-02. The receipt number is display data (ADR-0008); this slice has no number filter.
+     *
+     *     Requirements: RCT-01, RCT-02, BR-PAY-08, BR-ACC-01, API-08
+     */
+    get: operations['listReceipts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/receipts/{receiptId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One receipt of the property
+     * @description Requirements: RCT-01, RCT-02, BR-ACC-01, API-08
+     */
+    get: operations['getReceipt'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/payments': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The posted payments of the consumer’s accounts in one property
+     * @description BR-ACC-02. Payments of the consumer’s own member account and of the units they occupy now, newest first; no recorder, approvals or limits.
+     *
+     *     Requirements: BR-ACC-02, API-08
+     */
+    get: operations['listMyPayments'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/receipts': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The receipts of the consumer’s accounts in one property
+     * @description BR-ACC-02 / RCT-05. Always available to the consumer under /me, newest first.
+     *
+     *     Requirements: BR-ACC-02, RCT-01, API-08
+     */
+    get: operations['listMyReceipts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5698,7 +5890,7 @@ export interface components {
        */
       collectingEntityId: string;
       /** @enum {string} */
-      series: 'invoice' | 'opening';
+      series: 'invoice' | 'opening' | 'receipt';
       /** @description Start year of the financial year, e.g. 2026 for 2026-27. */
       financialYear: number;
       /** @example 2026-27 */
@@ -6520,6 +6712,259 @@ export interface components {
     InvoiceRunVersion: {
       /** @description Current version of the record (optimistic locking). */
       version: number;
+    };
+    PaymentAllocation: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      invoiceId: string;
+      amountMinor: number;
+      lines: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        lineId: string;
+        amountMinor: number;
+      }[];
+    };
+    PaymentApproval: {
+      /** @enum {string} */
+      kind: 'cash_limit' | 'backdate' | 'reversal';
+      /** @enum {string|null} */
+      decision: 'approved' | 'rejected' | null;
+      reason: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      decidedBy: string | null;
+      decidedAt: string | null;
+    };
+    ReceiptRef: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * @description Display only (ADR-0008).
+       * @example RCT/2627/000001
+       */
+      number: string;
+      /** @enum {string} */
+      state: 'provisional' | 'issued' | 'cancelled';
+    } | null;
+    Payment: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      collectingEntityId: string;
+      /** @enum {string} */
+      channel: 'offline' | 'online';
+      /** @enum {string} */
+      mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+      /** @enum {string} */
+      state:
+        | 'initiated'
+        | 'success'
+        | 'failed'
+        | 'pending_confirmation'
+        | 'rejected'
+        | 'reversed'
+        | 'received'
+        | 'deposited'
+        | 'cleared'
+        | 'bounced';
+      amountMinor: number;
+      /** @enum {string} */
+      currency: 'INR';
+      /**
+       * Format: date
+       * @example 2026-11-26
+       */
+      paymentDate: string;
+      reference: string | null;
+      bankName: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      recordedBy: string | null;
+      approvalLimits: {
+        cashLimitMinor: number | null;
+        backdateLimitDays: number | null;
+      };
+      allocatedMinor: number;
+      advanceMinor: number;
+      allocations: components['schemas']['PaymentAllocation'][];
+      approvals: components['schemas']['PaymentApproval'][];
+      receipt: components['schemas']['ReceiptRef'];
+      postedAt: string | null;
+      createdAt: string;
+      version: number;
+    };
+    RecordOfflinePayment: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string;
+      /** @enum {string} */
+      mode: 'cash' | 'bank_transfer' | 'upi' | 'demand_draft';
+      amountMinor: number;
+      /**
+       * Format: date
+       * @example 2026-11-26
+       */
+      paymentDate: string;
+      /** @example UTR-SYNTH-0001 */
+      reference?: string | null;
+      /** @example Synthetic Test Bank */
+      bankName?: string | null;
+      /** @description PAY-06: staff allocation per invoice; absent allocates oldest due first (BR-PAY-04). */
+      allocations?:
+        | {
+            /**
+             * Format: uuid
+             * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+             */
+            invoiceId: string;
+            amountMinor: number;
+          }[]
+        | null;
+    };
+    ConfirmPayment: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      /** @enum {string} */
+      kind?: 'cash_limit' | 'backdate';
+    };
+    RejectPayment: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      /** @enum {string} */
+      kind?: 'cash_limit' | 'backdate';
+      /**
+       * @description OQ-07: 1 to 500 characters.
+       * @example Cash not handed over
+       */
+      reason: string;
+    };
+    PaymentList: {
+      items: components['schemas']['Payment'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    Receipt: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      paymentId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      collectingEntityId: string;
+      /**
+       * @description Display only (ADR-0008): never a lookup key.
+       * @example RCT/2627/000001
+       */
+      number: string;
+      financialYear: number;
+      /** @enum {string} */
+      state: 'provisional' | 'issued' | 'cancelled';
+      amountMinor: number;
+      /** @enum {string} */
+      currency: 'INR';
+      /**
+       * Format: date
+       * @example 2026-11-26
+       */
+      issueDate: string;
+      issuedAt: string;
+      version: number;
+    };
+    ReceiptList: {
+      items: components['schemas']['Receipt'][];
+      pageInfo: components['schemas']['PageInfo'];
+    };
+    ConsumerPayment: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string;
+      /** @enum {string} */
+      mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+      /** @enum {string} */
+      state:
+        | 'initiated'
+        | 'success'
+        | 'failed'
+        | 'pending_confirmation'
+        | 'rejected'
+        | 'reversed'
+        | 'received'
+        | 'deposited'
+        | 'cleared'
+        | 'bounced';
+      amountMinor: number;
+      /** @enum {string} */
+      currency: 'INR';
+      /**
+       * Format: date
+       * @example 2026-11-26
+       */
+      paymentDate: string;
+      allocations: components['schemas']['PaymentAllocation'][];
+      receipt: components['schemas']['ReceiptRef'];
+    };
+    ConsumerPaymentList: {
+      items: components['schemas']['ConsumerPayment'][];
+      pageInfo: components['schemas']['PageInfo'];
     };
   };
   responses: never;
@@ -27325,6 +27770,1439 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  recordOfflinePayment: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+         *       "mode": "cash",
+         *       "amountMinor": 150000,
+         *       "paymentDate": "2026-11-26",
+         *       "reference": "CASH-0001"
+         *     }
+         */
+        'application/json': components['schemas']['RecordOfflinePayment'];
+      };
+    };
+    responses: {
+      /** @description Record an offline payment (cash, bank transfer, UPI to the property account, demand draft) of one account */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *       "channel": "offline",
+           *       "mode": "cash",
+           *       "state": "success",
+           *       "amountMinor": 150000,
+           *       "currency": "INR",
+           *       "paymentDate": "2026-11-26",
+           *       "reference": "CASH-0001",
+           *       "bankName": null,
+           *       "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *       "approvalLimits": {
+           *         "cashLimitMinor": 2000000,
+           *         "backdateLimitDays": 30
+           *       },
+           *       "allocatedMinor": 118000,
+           *       "advanceMinor": 32000,
+           *       "allocations": [
+           *         {
+           *           "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+           *           "amountMinor": 118000,
+           *           "lines": [
+           *             {
+           *               "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+           *               "amountMinor": 118000
+           *             }
+           *           ]
+           *         }
+           *       ],
+           *       "approvals": [],
+           *       "receipt": {
+           *         "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *         "number": "RCT/2627/000001",
+           *         "state": "issued"
+           *       },
+           *       "postedAt": "2026-11-26T10:00:00.000Z",
+           *       "createdAt": "2026-11-26T10:00:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Payment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: ENTITY_CHANGE_PENDING, VERSION_CONFLICT, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "ENTITY_CHANGE_PENDING",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NO_COLLECTING_ENTITY",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  confirmPayment: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        paymentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1
+         *     }
+         */
+        'application/json': components['schemas']['ConfirmPayment'];
+      };
+    };
+    responses: {
+      /** @description Confirm the approvals a pending payment waits for; the last one posts it with its receipt */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *       "channel": "offline",
+           *       "mode": "cash",
+           *       "state": "success",
+           *       "amountMinor": 150000,
+           *       "currency": "INR",
+           *       "paymentDate": "2026-11-26",
+           *       "reference": "CASH-0001",
+           *       "bankName": null,
+           *       "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *       "approvalLimits": {
+           *         "cashLimitMinor": 2000000,
+           *         "backdateLimitDays": 30
+           *       },
+           *       "allocatedMinor": 118000,
+           *       "advanceMinor": 32000,
+           *       "allocations": [
+           *         {
+           *           "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+           *           "amountMinor": 118000,
+           *           "lines": [
+           *             {
+           *               "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+           *               "amountMinor": 118000
+           *             }
+           *           ]
+           *         }
+           *       ],
+           *       "approvals": [],
+           *       "receipt": {
+           *         "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *         "number": "RCT/2627/000001",
+           *         "state": "issued"
+           *       },
+           *       "postedAt": "2026-11-26T10:00:00.000Z",
+           *       "createdAt": "2026-11-26T10:00:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['Payment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, NUMBER_SERIES_EXHAUSTED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NO_COLLECTING_ENTITY",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  rejectPayment: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        paymentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 1,
+         *       "reason": "Cash not handed over"
+         *     }
+         */
+        'application/json': components['schemas']['RejectPayment'];
+      };
+    };
+    responses: {
+      /** @description Reject a pending payment with a reason (terminal; no number is consumed) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *       "channel": "offline",
+           *       "mode": "cash",
+           *       "state": "rejected",
+           *       "amountMinor": 2500000,
+           *       "currency": "INR",
+           *       "paymentDate": "2026-11-26",
+           *       "reference": "CASH-0001",
+           *       "bankName": null,
+           *       "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *       "approvalLimits": {
+           *         "cashLimitMinor": 2000000,
+           *         "backdateLimitDays": 30
+           *       },
+           *       "allocatedMinor": 0,
+           *       "advanceMinor": 0,
+           *       "allocations": [],
+           *       "approvals": [
+           *         {
+           *           "kind": "cash_limit",
+           *           "decision": "rejected",
+           *           "reason": "Cash not handed over",
+           *           "decidedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *           "decidedAt": "2026-11-26T11:00:00.000Z"
+           *         }
+           *       ],
+           *       "receipt": null,
+           *       "postedAt": null,
+           *       "createdAt": "2026-11-26T10:00:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['Payment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listPayments: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        accountId?: string;
+        state?:
+          | 'initiated'
+          | 'success'
+          | 'failed'
+          | 'pending_confirmation'
+          | 'rejected'
+          | 'reversed'
+          | 'received'
+          | 'deposited'
+          | 'cleared'
+          | 'bounced';
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The payments of the property, newest first, filtered by account and state */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *           "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *           "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *           "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *           "channel": "offline",
+           *           "mode": "cash",
+           *           "state": "success",
+           *           "amountMinor": 150000,
+           *           "currency": "INR",
+           *           "paymentDate": "2026-11-26",
+           *           "reference": "CASH-0001",
+           *           "bankName": null,
+           *           "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *           "approvalLimits": {
+           *             "cashLimitMinor": 2000000,
+           *             "backdateLimitDays": 30
+           *           },
+           *           "allocatedMinor": 118000,
+           *           "advanceMinor": 32000,
+           *           "allocations": [
+           *             {
+           *               "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+           *               "amountMinor": 118000,
+           *               "lines": [
+           *                 {
+           *                   "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+           *                   "amountMinor": 118000
+           *                 }
+           *               ]
+           *             }
+           *           ],
+           *           "approvals": [],
+           *           "receipt": {
+           *             "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *             "number": "RCT/2627/000001",
+           *             "state": "issued"
+           *           },
+           *           "postedAt": "2026-11-26T10:00:00.000Z",
+           *           "createdAt": "2026-11-26T10:00:00.000Z",
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['PaymentList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getPayment: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        paymentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One payment with its allocations, approvals and receipt */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *       "channel": "offline",
+           *       "mode": "cash",
+           *       "state": "success",
+           *       "amountMinor": 150000,
+           *       "currency": "INR",
+           *       "paymentDate": "2026-11-26",
+           *       "reference": "CASH-0001",
+           *       "bankName": null,
+           *       "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *       "approvalLimits": {
+           *         "cashLimitMinor": 2000000,
+           *         "backdateLimitDays": 30
+           *       },
+           *       "allocatedMinor": 118000,
+           *       "advanceMinor": 32000,
+           *       "allocations": [
+           *         {
+           *           "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+           *           "amountMinor": 118000,
+           *           "lines": [
+           *             {
+           *               "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+           *               "amountMinor": 118000
+           *             }
+           *           ]
+           *         }
+           *       ],
+           *       "approvals": [],
+           *       "receipt": {
+           *         "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *         "number": "RCT/2627/000001",
+           *         "state": "issued"
+           *       },
+           *       "postedAt": "2026-11-26T10:00:00.000Z",
+           *       "createdAt": "2026-11-26T10:00:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Payment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listReceipts: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        accountId?: string;
+        state?: 'provisional' | 'issued' | 'cancelled';
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The receipts of the property, newest first, filtered by account and state */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *           "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *           "paymentId": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *           "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *           "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *           "number": "RCT/2627/000001",
+           *           "financialYear": 2026,
+           *           "state": "issued",
+           *           "amountMinor": 150000,
+           *           "currency": "INR",
+           *           "issueDate": "2026-11-26",
+           *           "issuedAt": "2026-11-26T10:00:00.000Z",
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ReceiptList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getReceipt: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        receiptId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One receipt of the property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "paymentId": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *       "number": "RCT/2627/000001",
+           *       "financialYear": 2026,
+           *       "state": "issued",
+           *       "amountMinor": 150000,
+           *       "currency": "INR",
+           *       "issueDate": "2026-11-26",
+           *       "issuedAt": "2026-11-26T10:00:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['Receipt'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listMyPayments: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        propertyId?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The posted payments of the consumer’s accounts in one property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *           "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *           "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *           "mode": "cash",
+           *           "state": "success",
+           *           "amountMinor": 150000,
+           *           "currency": "INR",
+           *           "paymentDate": "2026-11-26",
+           *           "allocations": [
+           *             {
+           *               "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+           *               "amountMinor": 118000,
+           *               "lines": [
+           *                 {
+           *                   "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+           *                   "amountMinor": 118000
+           *                 }
+           *               ]
+           *             }
+           *           ],
+           *           "receipt": {
+           *             "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *             "number": "RCT/2627/000001",
+           *             "state": "issued"
+           *           }
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ConsumerPaymentList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listMyReceipts: {
+    parameters: {
+      query?: {
+        limit?: number;
+        cursor?: string;
+        fields?: string;
+        include?: string;
+        propertyId?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The receipts of the consumer’s accounts in one property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *           "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *           "paymentId": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *           "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *           "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+           *           "number": "RCT/2627/000001",
+           *           "financialYear": 2026,
+           *           "state": "issued",
+           *           "amountMinor": 150000,
+           *           "currency": "INR",
+           *           "issueDate": "2026-11-26",
+           *           "issuedAt": "2026-11-26T10:00:00.000Z",
+           *           "version": 1
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ReceiptList'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"

@@ -1,0 +1,147 @@
+/**
+ * I5 slice 2 (PAY-04, PAY-06, BR-PAY-06, BR-PAY-07, RCT-01, RCT-02, OQ-07): the stable codes each payment and receipt operation
+ * answers, per status, and synthetic examples. Idempotent writes also answer the Idempotency-Key codes (routes `codesOf`).
+ */
+const PROPERTY = '0196f4e0-7777-7fff-8aaa-000000000001';
+const ACCOUNT = '0196f4e0-7777-7fff-8aaa-000000000020';
+const ENTITY = '0196f4e0-7777-7fff-8aaa-000000000003';
+const PAYMENT = '0196f4e0-7777-7fff-8aaa-000000000021';
+const RECEIPT = '0196f4e0-7777-7fff-8aaa-000000000022';
+const INVOICE = '0196f4e0-7777-7fff-8aaa-000000000023';
+const LINE = '0196f4e0-7777-7fff-8aaa-000000000024';
+const STAFF = '0196f4e0-7777-7fff-8aaa-000000000025';
+
+const receiptRef = { id: RECEIPT, number: 'RCT/2627/000001', state: 'issued' };
+const payment = {
+  id: PAYMENT,
+  propertyId: PROPERTY,
+  accountId: ACCOUNT,
+  collectingEntityId: ENTITY,
+  channel: 'offline',
+  mode: 'cash',
+  state: 'success',
+  amountMinor: 150000,
+  currency: 'INR',
+  paymentDate: '2026-11-26',
+  reference: 'CASH-0001',
+  bankName: null,
+  recordedBy: STAFF,
+  approvalLimits: { cashLimitMinor: 2000000, backdateLimitDays: 30 },
+  allocatedMinor: 118000,
+  advanceMinor: 32000,
+  allocations: [{ invoiceId: INVOICE, amountMinor: 118000, lines: [{ lineId: LINE, amountMinor: 118000 }] }],
+  approvals: [],
+  receipt: receiptRef,
+  postedAt: '2026-11-26T10:00:00.000Z',
+  createdAt: '2026-11-26T10:00:00.000Z',
+  version: 1,
+};
+const pending = {
+  ...payment,
+  state: 'pending_confirmation',
+  amountMinor: 2500000,
+  allocatedMinor: 0,
+  advanceMinor: 0,
+  allocations: [],
+  approvals: [{ kind: 'cash_limit', decision: null, reason: null, decidedBy: null, decidedAt: null }],
+  receipt: null,
+  postedAt: null,
+};
+const receipt = {
+  id: RECEIPT,
+  propertyId: PROPERTY,
+  paymentId: PAYMENT,
+  accountId: ACCOUNT,
+  collectingEntityId: ENTITY,
+  number: 'RCT/2627/000001',
+  financialYear: 2026,
+  state: 'issued',
+  amountMinor: 150000,
+  currency: 'INR',
+  issueDate: '2026-11-26',
+  issuedAt: '2026-11-26T10:00:00.000Z',
+  version: 1,
+};
+const page = <T>(item: T) => ({ items: [item], pageInfo: { nextCursor: null, hasNextPage: false } });
+
+const read = { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] };
+
+export const codes = {
+  recordOfflinePayment: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['ENTITY_CHANGE_PENDING', 'VERSION_CONFLICT', 'CONFLICT'],
+    422: ['NO_COLLECTING_ENTITY', 'PROPERTY_ARCHIVED', 'NUMBER_SERIES_EXHAUSTED', 'AMOUNT_OUT_OF_RANGE'],
+  },
+  confirmPayment: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE', 'ENTITY_CHANGE_PENDING', 'CONFLICT'],
+    422: ['NO_COLLECTING_ENTITY', 'PROPERTY_ARCHIVED', 'NUMBER_SERIES_EXHAUSTED', 'AMOUNT_OUT_OF_RANGE'],
+  },
+  rejectPayment: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE', 'CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  listPayments: read,
+  getPayment: read,
+  listReceipts: read,
+  getReceipt: read,
+  listMyPayments: read,
+  listMyReceipts: read,
+};
+
+export const examples = {
+  recordOfflinePayment: {
+    request: {
+      accountId: ACCOUNT,
+      mode: 'cash',
+      amountMinor: 150000,
+      paymentDate: '2026-11-26',
+      reference: 'CASH-0001',
+    },
+    response: payment,
+  },
+  confirmPayment: { request: { version: 1 }, response: { ...payment, version: 2 } },
+  rejectPayment: {
+    request: { version: 1, reason: 'Cash not handed over' },
+    response: {
+      ...pending,
+      state: 'rejected',
+      approvals: [
+        {
+          kind: 'cash_limit',
+          decision: 'rejected',
+          reason: 'Cash not handed over',
+          decidedBy: STAFF,
+          decidedAt: '2026-11-26T11:00:00.000Z',
+        },
+      ],
+      version: 2,
+    },
+  },
+  listPayments: { response: page(payment) },
+  getPayment: { response: payment },
+  listReceipts: { response: page(receipt) },
+  getReceipt: { response: receipt },
+  listMyPayments: {
+    response: page({
+      id: PAYMENT,
+      propertyId: PROPERTY,
+      accountId: ACCOUNT,
+      mode: 'cash',
+      state: 'success',
+      amountMinor: 150000,
+      currency: 'INR',
+      paymentDate: '2026-11-26',
+      allocations: payment.allocations,
+      receipt: receiptRef,
+    }),
+  },
+  listMyReceipts: { response: page(receipt) },
+};

@@ -1,0 +1,250 @@
+import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from '@nestjs/common';
+import type { Request } from 'express';
+import type { RequestMeta } from '@propsquare/application-kernel';
+import {
+  ConfirmPaymentBody,
+  ConsumerListQuery,
+  PaymentItemParams,
+  PaymentListQuery,
+  PaymentReadQuery,
+  ReceiptItemParams,
+  ReceiptListQuery,
+  ReceivablesParams,
+  RecordOfflinePaymentBody,
+  RejectPaymentBody,
+} from '@propsquare/contracts';
+import type { Actor, LocalDate } from '@propsquare/shared-kernel';
+import { ApiError } from '../http/api-error';
+import { CurrentActor, Meta } from '../http/decorators';
+import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
+import { parse, unwrap } from '../http/result';
+import { pageInfo, parseList, shape } from '../http/shape';
+import { SERVICES, type AppServices } from '../composition/tokens';
+
+function project<T extends object>(value: T, fields: Set<string>): Partial<T> {
+  return shape(value as unknown as Record<string, unknown>, fields) as Partial<T>;
+}
+
+/**
+ * I5 slice 2 (PAY-04, PAY-06, BR-PAY-06, BR-PAY-07, RCT-01, RCT-02, OQ-07): offline payments, their confirmation or rejection,
+ * and the staff reads of payments and receipts. Controllers parse, call the use case and map the result; the posting order, the
+ * approvals and the permissions live in the application layer (CLAUDE.md section 4). No receipt number is a lookup key
+ * (ADR-0008). BR-MNY-01: paise arrive as JSON integers already checked by the contract and are converted to bigint here.
+ */
+@Controller({ path: 'properties', version: '1' })
+export class ReceivablesOfflinePaymentsController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  /** OQ-85 / ADR-0007: the request hash of a receivables write is keyed; the presentation layer never holds the key. */
+  private keyedHash(req: Request, body: unknown): string {
+    return this.s.receivables.requestHash({ method: req.method, route: req.path, body });
+  }
+
+  /** PAY-04 / BR-PAY-04 / BR-PAY-06 / BR-PAY-07: record an offline payment of one account. Idempotency-Key required. */
+  @Post(':propertyId/payments/offline')
+  @Idempotent({ hashedByController: true })
+  async recordOffline(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+    @Req() req: Request,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const b = parse(RecordOfflinePaymentBody, body);
+    const r = unwrap(
+      await this.s.receivables.offlinePayments.recordOffline(
+        actor,
+        p.propertyId,
+        {
+          accountId: b.accountId,
+          mode: b.mode,
+          amountMinor: BigInt(b.amountMinor),
+          paymentDate: b.paymentDate as LocalDate,
+          reference: b.reference ?? null,
+          bankName: b.bankName ?? null,
+          allocations: b.allocations
+            ? b.allocations.map((x) => ({ invoiceId: x.invoiceId, amountMinor: BigInt(x.amountMinor) }))
+            : null,
+        },
+        { key: idem.key, requestHash: this.keyedHash(req, body) },
+        meta,
+      ),
+    );
+    return r.body;
+  }
+
+  /** BR-PAY-06 / BR-PAY-07 / OQ-07: confirm the waiting approvals the caller may give; the last one posts the payment. */
+  @Post(':propertyId/payments/:paymentId/confirm')
+  @HttpCode(200)
+  @Idempotent({ hashedByController: true })
+  async confirm(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+    @Req() req: Request,
+  ) {
+    const p = parse(PaymentItemParams, params);
+    const b = parse(ConfirmPaymentBody, body);
+    const r = unwrap(
+      await this.s.receivables.offlinePayments.confirm(
+        actor,
+        p.propertyId,
+        p.paymentId,
+        { version: b.version, kind: b.kind },
+        { key: idem.key, requestHash: this.keyedHash(req, body) },
+        meta,
+      ),
+    );
+    return r.body;
+  }
+
+  /** OQ-07: reject a waiting payment with a reason, at the version as last read. */
+  @Post(':propertyId/payments/:paymentId/reject')
+  @HttpCode(200)
+  async reject(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(PaymentItemParams, params);
+    const b = parse(RejectPaymentBody, body);
+    return unwrap(
+      await this.s.receivables.offlinePayments.reject(
+        actor,
+        p.propertyId,
+        p.paymentId,
+        { version: b.version, kind: b.kind, reason: b.reason },
+        meta,
+      ),
+    );
+  }
+
+  /** API-08: the payments of the property, newest first, filtered by account and state. */
+  @Get(':propertyId/payments')
+  async list(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const q = parse(PaymentListQuery, query);
+    const page = unwrap(
+      await this.s.receivables.offlinePayments.list(
+        actor,
+        p.propertyId,
+        { limit: q.limit, cursor: q.cursor },
+        { accountId: q.accountId, state: q.state },
+        meta,
+      ),
+    );
+    const fields = parseList(q.fields);
+    return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  /** BR-ACC-01 / API-08: one payment with its allocations, approvals and receipt. */
+  @Get(':propertyId/payments/:paymentId')
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(PaymentItemParams, params);
+    const q = parse(PaymentReadQuery, query);
+    const payment = unwrap(await this.s.receivables.offlinePayments.get(actor, p.propertyId, p.paymentId, meta));
+    return project(payment, parseList(q.fields));
+  }
+
+  /** RCT-01 / API-08: the receipts of the property, newest first (no number filter in this slice, ADR-0008). */
+  @Get(':propertyId/receipts')
+  async listReceipts(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const q = parse(ReceiptListQuery, query);
+    const page = unwrap(
+      await this.s.receivables.offlinePayments.listReceipts(
+        actor,
+        p.propertyId,
+        { limit: q.limit, cursor: q.cursor },
+        { accountId: q.accountId, state: q.state },
+        meta,
+      ),
+    );
+    const fields = parseList(q.fields);
+    return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  /** BR-ACC-01: one receipt of the property. */
+  @Get(':propertyId/receipts/:receiptId')
+  async getReceipt(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceiptItemParams, params);
+    const q = parse(PaymentReadQuery, query);
+    const receipt = unwrap(await this.s.receivables.offlinePayments.getReceipt(actor, p.propertyId, p.receiptId, meta));
+    return project(receipt, parseList(q.fields));
+  }
+}
+
+/**
+ * BR-ACC-02 (I5 slice 2): the consumer's payments and receipts over /me. The property is named by the `propertyId` query, or it
+ * is the active one. Which accounts are the consumer's is decided in the application layer from residency's facts.
+ */
+@Controller({ path: 'me', version: '1' })
+export class ConsumerPaymentsController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  private propertyOf(actor: Actor, query: { propertyId?: string | undefined }): string {
+    const propertyId = query.propertyId ?? actor.activePropertyId;
+    if (!propertyId)
+      throw new ApiError(400, 'VALIDATION_FAILED', 'Validation failed', [
+        { field: 'propertyId', message: 'choose a property, or sign in to one' },
+      ]);
+    return propertyId;
+  }
+
+  /** BR-ACC-02: the posted payments of the consumer's accounts. */
+  @Get('payments')
+  async payments(@CurrentActor() actor: Actor, @Query() query: unknown, @Meta() meta: RequestMeta) {
+    const q = parse(ConsumerListQuery, query);
+    const page = unwrap(
+      await this.s.receivables.offlinePayments.myPayments(
+        actor,
+        this.propertyOf(actor, q),
+        { limit: q.limit, cursor: q.cursor },
+        meta,
+      ),
+    );
+    const fields = parseList(q.fields);
+    return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  /** BR-ACC-02 / RCT-05: the receipts of the consumer's accounts. */
+  @Get('receipts')
+  async receipts(@CurrentActor() actor: Actor, @Query() query: unknown, @Meta() meta: RequestMeta) {
+    const q = parse(ConsumerListQuery, query);
+    const page = unwrap(
+      await this.s.receivables.offlinePayments.myReceipts(
+        actor,
+        this.propertyOf(actor, q),
+        { limit: q.limit, cursor: q.cursor },
+        meta,
+      ),
+    );
+    const fields = parseList(q.fields);
+    return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+}

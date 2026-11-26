@@ -150,7 +150,8 @@ export const NumberSeriesView = z
   .object({
     id: UuidV7Schema,
     collectingEntityId: UuidV7Schema,
-    series: z.enum(['invoice', 'opening']),
+    // I5 slice 2 (RCT-02, additive): a receipt series opens at the first receipt of its entity and year.
+    series: z.enum(['invoice', 'opening', 'receipt']),
     financialYear: z
       .number()
       .int()

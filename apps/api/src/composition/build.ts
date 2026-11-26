@@ -74,6 +74,7 @@ import {
   InvoiceRunService,
   InvoiceDocumentLinks,
   ConsumerDocumentService,
+  PaymentService as OfflinePaymentService,
   UnitInvoiceQuery,
   StatementExportService,
   StatementService,
@@ -87,6 +88,8 @@ import {
   PgReceivablesUnitOfWork,
   ReceivablesBankVault,
   ReceivablesGatewayVault,
+  HmacReceiptTokens,
+  receiptTokenKey,
   FakeReceivablesObjectStore,
   S3ReceivablesObjectStore,
   parseReceivablesKek,
@@ -439,12 +442,25 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
   });
   const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
+  /** BR-ACC-02: residency's facts about the signed-in consumer, read in one batched query per request. */
+  const consumerFacts = {
+    consumerFacts: async (i: { tenantId: string; propertyId: string; userId: string; asOf: Date }) => {
+      const f = await residencyQueries.consumerFactsForUser(i);
+      return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
+    },
+  };
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
     parking: new ParkingBillingService(receivablesDeps),
     payments: new PaymentSettingsService(receivablesDeps),
     gateway: new GatewayCredentialService(receivablesDeps),
+    // I5 slice 2 (ADR-0008): receipt verification tokens are kept as an HMAC under a subkey of the receivables key.
+    offlinePayments: new OfflinePaymentService(
+      receivablesDeps,
+      new HmacReceiptTokens(receiptTokenKey(receivablesKek)),
+      consumerFacts,
+    ),
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),
@@ -458,17 +474,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     statements: new StatementService(receivablesDeps),
     statementExports,
     /** BR-ACC-02 / OQ-78: the consumer's reads over /me; residency's facts are read in one batched query per request. */
-    consumer: new ConsumerDocumentService(
-      receivablesDeps,
-      {
-        consumerFacts: async (i) => {
-          const f = await residencyQueries.consumerFactsForUser(i);
-          return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
-        },
-      },
-      receivablesObjects,
-      statementExports,
-    ),
+    consumer: new ConsumerDocumentService(receivablesDeps, consumerFacts, receivablesObjects, statementExports),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };
