@@ -615,15 +615,10 @@ describe('RCT-02 / BR-MNY-05 concurrency over HTTP', () => {
       [P],
     );
     const accounts = [await acct('S-1'), await acct('S-2'), await acct('S-3')];
-    const post = async (i: number) => {
-      const key = newKey(h);
-      for (let attempt = 0; attempt < 30; attempt++) {
-        const res = await offline(a.accountant.accessToken, body(accounts[i % 3]!, { amountMinor: 1_000 + i }), key);
-        if (res.status !== 409 || res.body.error?.code !== 'CONFLICT') return res;
-      }
-      throw new Error('still contended');
-    };
+    // F10: no client retry; every one of the 20 is 201 at the first attempt (zero 409s).
+    const post = (i: number) => offline(a.accountant.accessToken, body(accounts[i % 3]!, { amountMinor: 1_000 + i }));
     const results = await Promise.all(Array.from({ length: 20 }, (_, i) => post(i)));
+    expect(results.filter((r) => r.status === 409)).toHaveLength(0);
     for (const r of results) expect(r.status, JSON.stringify(r.body)).toBe(201);
     const numbers = results.map((r) => Number((r.body.receipt.number as string).slice(-6))).sort((x, y) => x - y);
     // Run alone (-t @concurrency) the property may have no receipt yet: the series then starts at 1.
