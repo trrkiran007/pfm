@@ -12,6 +12,14 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - One validated S3 client factory for every context, and optional server-side encryption on stored objects and signed uploads (API-07, ADR-0008, OQ-109).
 - Bucket access checks (anonymous access denied, UUID-only keys, expiring signed links) and an unapplied production bucket policy template (OQ-109).
 
+### Added (I5 slice 1: settings, gateway credential, payment rules)
+- Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
+- Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
+
+### Fixed (I5 slice 1)
+- Dead letters for domain events store the event's ids only, never its payload (BR-COM-04, CLAUDE.md section 10).
+- A state machine refuses a corrupt state name instead of throwing.
+
 ### Fixed (I5 slice 0)
 - The BR-ACC-02 move-out test uses the property's local date, so it no longer fails between 00:00 and 05:30 IST.
 
