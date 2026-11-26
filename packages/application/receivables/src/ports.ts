@@ -1098,6 +1098,22 @@ export interface ReconciliationReader {
       readonly numbers: number[];
     }[]
   >;
+  /**
+   * Architect m4 (F9, R-01): each payment with its effective (not provisional) allocations net of reversals, its overpayment
+   * advance lots and its receipts, to check that allocations and advance add up to the amount and that exactly the posted
+   * payments have one receipt.
+   */
+  payments(): Promise<
+    {
+      readonly id: string;
+      readonly state: string;
+      readonly posted: boolean;
+      readonly amountMinor: bigint;
+      readonly allocatedMinor: bigint;
+      readonly advanceMinor: bigint;
+      readonly receipts: number;
+    }[]
+  >;
   /** Each run with the invoices it created, for the counter check (BIL-05). */
   runs(): Promise<
     {
@@ -1114,7 +1130,7 @@ export interface ReconciliationReader {
 /** I4 slice 6 (R-01): one finding of a check. `kind` and `subjectKind` are the stable words of the migration 0035 lists. */
 export interface ReconciliationFinding {
   readonly kind: string;
-  readonly subjectKind: 'billable_account' | 'invoice' | 'number_series' | 'invoice_run';
+  readonly subjectKind: 'billable_account' | 'invoice' | 'number_series' | 'invoice_run' | 'payment';
   readonly subjectId: string;
   readonly expected: string;
   readonly actual: string;
@@ -1236,6 +1252,17 @@ export interface PaymentRepository {
   hasAllocations(invoiceId: string): Promise<boolean>;
   /** BR-PAY-04: the posted and partially paid invoices of the account with their lines, FOR UPDATE in ascending id. */
   openInvoicesOf(accountId: string): Promise<OpenInvoice[]>;
+  /**
+   * OQ-125 (F11): the ids of the property's payments of this mode, in any state but `rejected`, whose reference compared
+   * trimmed and case-insensitively equals `referenceKey` (already trimmed and lower-cased), oldest first.
+   */
+  duplicateReferences(mode: PaymentRow['mode'], referenceKey: string): Promise<string[]>;
+}
+
+/** OQ-120 (F1): the sealed copy of a receipt's verification token and the version of the key that sealed it. */
+export interface SealedReceiptToken {
+  readonly sealed: Uint8Array;
+  readonly keyVersion: number;
 }
 
 /** RCT-01 / RCT-02 / BR-PAY-08: one receipt per payment, numbered in the posting transaction (migration 0051). */
@@ -1256,8 +1283,12 @@ export interface ReceiptRow {
   /** The property-local day the receipt was issued (BR-MNY-06). */
   readonly issueDate: LocalDate;
   readonly issuedAt: Date;
-  /** ADR-0008: the keyed HMAC of the verification token; the raw token is never stored. */
+  /** ADR-0008: the keyed HMAC of the verification token; the raw token is never stored in clear. */
   readonly tokenHmac: Uint8Array;
+  /** OQ-120: the version of the key that made the HMAC; verification uses this version. */
+  readonly tokenHmacKeyVersion: number;
+  /** OQ-123: the payment's own date, shown on the receipt (display only; the receipt is dated `issueDate`). */
+  readonly paymentDate: LocalDate;
   readonly createdAt: Date;
   readonly version: number;
 }
@@ -1268,7 +1299,8 @@ export interface ReceiptFilter {
 }
 
 export interface ReceiptRepository {
-  insert(row: ReceiptRow): Promise<void>;
+  /** OQ-120: the sealed token copy is written once with the row and is never read back here (renderer port only). */
+  insert(row: ReceiptRow, sealed: SealedReceiptToken): Promise<void>;
   get(id: string): Promise<ReceiptRow | null>;
   /** The receipt of each payment that has one (BR-PAY-08: at most one). */
   ofPayments(paymentIds: readonly string[]): Promise<Map<string, ReceiptRow>>;

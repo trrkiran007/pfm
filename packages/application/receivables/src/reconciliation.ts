@@ -187,6 +187,28 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
       out.push({ kind: f.kind, subjectKind: 'number_series', subjectId: series.id, expected, actual });
     }
 
+  // Architect m4 (F9, BR-MNY-04, BR-PAY-08): a posted payment's effective allocations plus its overpayment lot equal its
+  // amount, and exactly the posted payments have one receipt (none while waiting or once rejected).
+  for (const payment of await reader.payments()) {
+    if (payment.posted && payment.allocatedMinor + payment.advanceMinor !== payment.amountMinor)
+      out.push({
+        kind: 'payment_allocation_mismatch',
+        subjectKind: 'payment',
+        subjectId: payment.id,
+        expected: payment.amountMinor.toString(),
+        actual: (payment.allocatedMinor + payment.advanceMinor).toString(),
+      });
+    const receipts = payment.posted ? 1 : 0;
+    if (payment.receipts !== receipts)
+      out.push({
+        kind: 'payment_receipt_mismatch',
+        subjectKind: 'payment',
+        subjectId: payment.id,
+        expected: String(receipts),
+        actual: String(payment.receipts),
+      });
+  }
+
   for (const run of await reader.runs()) {
     if (run.state !== 'posted') continue;
     if (run.postedCount !== run.invoiceCount)

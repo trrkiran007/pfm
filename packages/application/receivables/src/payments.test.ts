@@ -29,7 +29,9 @@ const on = (role: Grant['role']) => actor([{ role, propertyId: role === 'TENANT_
 
 const ACCOUNT = '0195f3a0-0000-7000-8000-0000000000c1';
 const PAYMENT = '0195f3a0-0000-7000-8000-0000000000d1';
-const tokens: ReceiptTokenIssuer = { issue: async () => ({ hmac: Uint8Array.of(1, 2, 3) }) };
+const tokens: ReceiptTokenIssuer = {
+  issue: async () => ({ hmac: Uint8Array.of(1, 2, 3), hmacKeyVersion: 1, sealed: Uint8Array.of(4), sealKeyVersion: 1 }),
+};
 const facts = { consumerFacts: async () => ({ memberId: null, activeUnitIds: new Set<string>() }) };
 
 const input = (over: Partial<RecordOfflinePaymentInput> = {}): RecordOfflinePaymentInput => ({

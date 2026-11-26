@@ -15,23 +15,23 @@ import {
   allocate,
   approvalsSatisfied,
   decidableApprovals,
+  decisionTransition,
   DEFAULT_PAYMENT_SETTINGS,
   financialYearCode,
   firstFreeReceiptPrefix,
   formatNumber,
   nextLedgerEntry,
-  offlinePaymentMachine,
   paymentEffects,
   planOfflinePayment,
   plannedRecorderRole,
   RECEIPT_SERIES,
+  ReceivablesErrorCodes,
   requireReason,
   seriesStartYear,
   validateManualAllocation,
   type AllocationInvoice,
   type AllocationResult,
   type ApprovalKind,
-  type OfflinePaymentState,
 } from '@propsquare/domain-receivables';
 import {
   coveringGrants,
@@ -80,10 +80,39 @@ import type {
  * A pending payment writes only itself and its approval rows: no allocation, ledger row, advance, number or receipt.
  */
 
-/** ADR-0008 / RCT-08: a fresh verification token (at least 128 bits from a CSPRNG), of which only the keyed HMAC is kept. */
+/**
+ * ADR-0008 / RCT-08 / OQ-120: a fresh verification token (at least 128 bits from a CSPRNG) for one receipt. The keyed HMAC is
+ * kept for verification and a sealed copy (AES-256-GCM under its own purpose key, bound to the receipt id) for the renderer
+ * alone, each with the version of its key. The raw token is never stored in clear, logged, returned or put in an event.
+ */
 export interface ReceiptTokenIssuer {
-  /** Slice 2 keeps the HMAC only; the raw token is neither stored, logged nor returned (it is printed from slice 6). */
-  issue(): Promise<{ readonly hmac: Uint8Array }>;
+  issue(receiptId: string): Promise<{
+    readonly hmac: Uint8Array;
+    readonly hmacKeyVersion: number;
+    readonly sealed: Uint8Array;
+    readonly sealKeyVersion: number;
+  }>;
+}
+
+/**
+ * OQ-120 (F1): the renderer-only read of a receipt's verification token, unsealed, for printing the RCT-08 link and QR
+ * (slice 6) and reprints (RCT-07). No use case, response, log or event reads it; null when the receipt is not the scope's.
+ */
+export interface ReceiptTokenRenderReader {
+  tokenForRender(
+    scope: { readonly tenantId: string; readonly propertyId: string },
+    receiptId: string,
+  ): Promise<string | null>;
+}
+
+/**
+ * OQ-125 (F11): the key two references are compared by: trimmed and lower-cased; none for cash (exempt) or an empty
+ * reference.
+ */
+export function referenceKeyOf(mode: PaymentRow['mode'], reference: string | null): string | null {
+  if (mode === 'cash' || reference === null) return null;
+  const key = reference.trim().toLowerCase();
+  return key.length > 0 ? key : null;
 }
 
 export interface RecordOfflinePaymentInput {
@@ -103,9 +132,17 @@ export interface DecisionInput {
   readonly kind?: ApprovalKind | undefined;
 }
 
-export interface RejectInput extends DecisionInput {
-  readonly reason: unknown;
+/**
+ * Architect M4 (F4): the approver's explicit allocation for the confirmation that posts the payment: oldest due first, or a
+ * manual list. It replaces the recorded intent for this posting only (the row keeps what was recorded) and is audited.
+ */
+export type AllocationOverride = 'oldest_due' | readonly ManualAllocation[];
+
+export interface ConfirmInput extends DecisionInput {
+  readonly allocation?: AllocationOverride | undefined;
 }
+
+export type RejectInput = DecisionInput & { readonly reason: unknown };
 
 interface IdempotencyKeyInput {
   readonly key: string;
@@ -159,6 +196,11 @@ export interface PaymentDto {
   readonly postedAt: string | null;
   readonly createdAt: string;
   readonly version: number;
+  /**
+   * OQ-125 (F11): on a record response only, when this non-cash payment's mode and reference match other payments of the
+   * property that were not rejected. A warning: the payment is recorded all the same.
+   */
+  readonly duplicateReference?: { readonly paymentIds: readonly string[] };
 }
 
 export interface ReceiptDto {
@@ -175,6 +217,8 @@ export interface ReceiptDto {
   readonly currency: 'INR';
   readonly issueDate: string;
   readonly issuedAt: string;
+  /** OQ-123: the payment's own date, display only. */
+  readonly paymentDate: string;
   readonly version: number;
 }
 
@@ -263,6 +307,7 @@ export function receiptView(r: ReceiptRow): ReceiptDto {
     currency: 'INR',
     issueDate: r.issueDate,
     issuedAt: r.issuedAt.toISOString(),
+    paymentDate: r.paymentDate,
     version: r.version,
   };
 }
@@ -318,6 +363,20 @@ const invalid = (field: string, message: string): DomainError =>
   domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
 const OFFLINE_NON_CHEQUE: readonly OfflineNonChequeMode[] = ['cash', 'bank_transfer', 'upi', 'demand_draft'];
 
+/** The shape of a manual allocation list: each invoice once, each amount positive paise; the sum. */
+function allocationShape(field: string, list: readonly ManualAllocation[]): DomainError | bigint {
+  const seen = new Set<string>();
+  let total = 0n;
+  for (const a of list) {
+    if (seen.has(a.invoiceId)) return invalid(field, 'an invoice is listed more than once');
+    seen.add(a.invoiceId);
+    if (typeof a.amountMinor !== 'bigint' || a.amountMinor < 1n || a.amountMinor > MAX_MINOR)
+      return invalid(field, 'each amount must be a positive whole number of paise');
+    total += a.amountMinor;
+  }
+  return total;
+}
+
 /** The checks that need no row: amount, mode, date not in the property-local future, manual allocation shape. */
 function precheck(input: RecordOfflinePaymentInput, today: LocalDate): DomainError | null {
   if (typeof input.amountMinor !== 'bigint' || input.amountMinor < 1n || input.amountMinor > MAX_MINOR)
@@ -326,18 +385,35 @@ function precheck(input: RecordOfflinePaymentInput, today: LocalDate): DomainErr
     return invalid('mode', 'must be cash, bank_transfer, upi or demand_draft');
   if (daysBetween(input.paymentDate, today) < 0) return invalid('paymentDate', 'cannot be in the future');
   if (input.allocations) {
-    const seen = new Set<string>();
-    let total = 0n;
-    for (const a of input.allocations) {
-      if (seen.has(a.invoiceId)) return invalid('allocations', 'an invoice is listed more than once');
-      seen.add(a.invoiceId);
-      if (typeof a.amountMinor !== 'bigint' || a.amountMinor < 1n || a.amountMinor > MAX_MINOR)
-        return invalid('allocations', 'each amount must be a positive whole number of paise');
-      total += a.amountMinor;
-    }
+    const total = allocationShape('allocations', input.allocations);
+    if (typeof total !== 'bigint') return total;
     if (total > input.amountMinor) return invalid('allocations', 'the allocations are more than the payment');
   }
   return null;
+}
+
+/** Architect M4: the override's shape before any transaction (an empty manual list is refused; use oldest_due). */
+function precheckOverride(allocation: AllocationOverride | undefined): DomainError | null {
+  if (allocation === undefined || allocation === 'oldest_due') return null;
+  if (!Array.isArray(allocation) || allocation.length === 0)
+    return invalid('allocation', 'must be oldest_due or a non-empty list of invoice amounts');
+  const total = allocationShape('allocation', allocation);
+  return typeof total === 'bigint' ? null : total;
+}
+
+/**
+ * Architect M4 (F4): a pending payment's manual allocation checked against the payer's open invoices under the account and
+ * invoice locks at record time, so an unknown, foreign, closed or over-allocated invoice is a 400 now, not at confirm.
+ */
+async function validatePendingAllocation(
+  tx: ReceivablesTx,
+  account: AccountRow,
+  amountMinor: bigint,
+  requested: readonly ManualAllocation[],
+): Promise<void> {
+  const open = await tx.payments.openInvoicesOf(account.id);
+  const invoices = open.map((o) => allocationInvoiceOf(o.invoice, o.lines));
+  must(validateManualAllocation({ amountMinor, invoices, requested }));
 }
 
 // ---------- Posting ----------
@@ -419,24 +495,50 @@ async function postPayment(
   payment: PaymentRow,
   account: AccountRow,
   onStale: 'validation' | 'conflict',
+  override?: AllocationOverride,
 ): Promise<PostedPayment> {
+  // OQ-123 / ADR-0015 addendum E: the receipt date, its financial year and the ledger business date are the posting day in
+  // the property timezone; payment_date stays a display field on the payment and the receipt.
   const today = gate.today;
   const now = ctx.clock.now();
+  // Architect M3 (F3): a payment posts only under the entity it was recorded with (a change is blocked while it waits).
+  if (payment.collectingEntityId !== gate.entity.id)
+    abort(
+      domainError('INVALID_STATE', 'The collecting entity changed since this payment was recorded', [
+        { reason: 'entity_changed' },
+      ]),
+    );
+  // ADR-0015: the account is held FOR UPDATE by the caller; the payment row before the invoices, which are locked here.
   const open = await tx.payments.openInvoicesOf(account.id);
   const invoices = open.map((o) => allocationInvoiceOf(o.invoice, o.lines));
-  const manual = payment.manualAllocation;
+  const manual = override === undefined ? payment.manualAllocation : override === 'oldest_due' ? null : override;
   const chosen = manual
     ? validateManualAllocation({ amountMinor: payment.amountMinor, invoices, requested: manual })
     : allocate(payment.amountMinor, invoices);
-  if (!chosen.ok && manual && onStale === 'conflict')
+  // Architect M4: the recorded intent that went stale is a documented conflict; an explicit override is checked as input.
+  if (!chosen.ok && manual && override === undefined && onStale === 'conflict')
     abort(
-      appError(
-        AppErrorCodes.INVALID_STATE,
-        'The manual allocation no longer fits the open invoices; reject and record again',
+      domainError(
+        ReceivablesErrorCodes.ALLOCATION_STALE,
+        'The recorded manual allocation no longer fits the open invoices; confirm with an allocation or reject',
         [{ reason: 'allocation_stale' }],
       ),
     );
   const allocation: AllocationResult = must(chosen);
+  if (override !== undefined)
+    await tx.audit.record({
+      action: 'receivables.payment.allocation.overridden',
+      entityType: 'payment',
+      entityId: payment.id,
+      tenantId: ctx.tenantId,
+      propertyId: ctx.propertyId,
+      ...auditBy(ctx.actor, ctx.meta),
+      before: { manualAllocation: payment.manualAllocation !== null },
+      after: {
+        mode: override === 'oldest_due' ? 'oldest_due' : 'manual',
+        invoices: allocation.invoices.map((a) => ({ invoiceId: a.invoiceId, amountMinor: a.amountMinor.toString() })),
+      },
+    });
   const effects = must(
     paymentEffects({
       amountMinor: payment.amountMinor,
@@ -508,7 +610,8 @@ async function postPayment(
   // RCT-02 / BR-MNY-05: the receipt series row is the last lock; the number is taken here and nowhere else.
   const startYear = seriesStartYear(financialYearOf(today, gate.settings.financialYearStartMonth));
   const series = await receiptSeriesFor(tx, ctx, gate.entity, startYear);
-  const token = await tokens.issue();
+  const receiptId = ctx.ids.next();
+  const token = await tokens.issue(receiptId);
   const number = await tx.numbering.allocate(series.id, now);
   const formatted = must(
     formatNumber({
@@ -518,7 +621,7 @@ async function postPayment(
     }),
   );
   const receipt: ReceiptRow = {
-    id: ctx.ids.next(),
+    id: receiptId,
     tenantId: ctx.tenantId,
     propertyId: ctx.propertyId,
     paymentId: payment.id,
@@ -533,10 +636,13 @@ async function postPayment(
     issueDate: today,
     issuedAt: now,
     tokenHmac: token.hmac,
+    tokenHmacKeyVersion: token.hmacKeyVersion,
+    paymentDate: payment.paymentDate,
     createdAt: now,
     version: 1,
   };
-  await tx.receipts.insert(receipt);
+  // The receipt row after the payment and the series (ADR-0015 addendum E); the sealed copy is written with it, once.
+  await tx.receipts.insert(receipt, { sealed: token.sealed, keyVersion: token.sealKeyVersion });
   await tx.audit.record({
     action: 'receivables.payment.posted',
     entityType: 'payment',
@@ -721,7 +827,7 @@ export class PaymentService {
                 collectingEntityId: gate.entity.id,
                 channel: 'offline',
                 mode: input.mode,
-                state: plan.initialState as OfflinePaymentState,
+                state: plan.initialState as PaymentRow['state'],
                 amountMinor: input.amountMinor,
                 paymentDate: input.paymentDate,
                 reference: input.reference,
@@ -735,6 +841,9 @@ export class PaymentService {
                 createdAt: now,
                 version: 1,
               };
+              // OQ-125 (F11): a repeated non-cash reference is a warning, compared inside this transaction.
+              const referenceKey = referenceKeyOf(row.mode, row.reference);
+              const duplicates = referenceKey ? await tx.payments.duplicateReferences(row.mode, referenceKey) : [];
               await tx.payments.insert(row);
               await tx.audit.record({
                 action: 'receivables.payment.recorded',
@@ -751,9 +860,13 @@ export class PaymentService {
                   paymentDate: row.paymentDate,
                   approvals: [...plan.approvals],
                   manualAllocation: row.manualAllocation !== null,
+                  duplicateReference: duplicates.length,
                 },
               });
               if (plan.initialState === 'pending_confirmation') {
+                // Architect M4: the recorded allocation is checked now, under the account and invoice locks.
+                if (row.manualAllocation)
+                  await validatePendingAllocation(tx, account, row.amountMinor, row.manualAllocation);
                 // BR-PAY-07 / ADR-0011: no allocation, number, ledger row or receipt while it waits.
                 await tx.payments.insertApprovals(
                   plan.approvals.map((kind) => ({
@@ -769,7 +882,8 @@ export class PaymentService {
               } else {
                 await postPayment(tx, ctx, gate, this.tokens, row, account, 'validation');
               }
-              fresh = await this.detail(tx, row);
+              const view = await this.detail(tx, row);
+              fresh = duplicates.length > 0 ? { ...view, duplicateReference: { paymentIds: duplicates } } : view;
               return { status: 201, body: fresh };
             },
           );
@@ -789,12 +903,14 @@ export class PaymentService {
     actor: Actor,
     propertyId: string,
     paymentId: string,
-    input: DecisionInput,
+    input: ConfirmInput,
     idem: IdempotencyKeyInput,
     meta: RequestMeta,
   ): R<IdempotentResponse<PaymentDto>> {
     const e = await enter(this.d, actor, propertyId, 'payment:update', meta, { type: 'payment', id: paymentId });
     if (!e.ok) return e;
+    const badOverride = precheckOverride(input.allocation);
+    if (badOverride) return err(badOverride);
     const replayed = await this.replay<PaymentDto>(e.value, propertyId, actor, idem);
     if (replayed.hit) return replayed.result;
     const roles = rolesOnProperty(actor, e.value.tenantId, propertyId);
@@ -814,16 +930,19 @@ export class PaymentService {
               now: this.d.clock.now(),
             },
             async () => {
-              const gate = await enterPostingGate(tx, ctx);
+              // F10: the payment is looked up first (no lock), so an unknown one is an audited 404 even on a property
+              // without a collecting entity; then the gate, the account and the payment row in the ADR-0015 order.
               const found = await tx.payments.get(paymentId);
               if (!found) return deny({ type: 'payment', id: paymentId });
+              const gate = await enterPostingGate(tx, ctx);
               // ADR-0015: the account before the payment row, as every posting.
               const account = await tx.accounts.get(found.accountId, { forUpdate: true });
               if (!account) abort(domainError('INVALID_STATE', 'The account of the payment is missing'));
               const payment = await tx.payments.get(paymentId, { forUpdate: true });
               if (!payment) return deny({ type: 'payment', id: paymentId });
               if (payment.version !== input.version) abort(versionConflict());
-              must(offlinePaymentMachine.transition(payment.state as OfflinePaymentState, 'success'));
+              // Architect m9: the machine is chosen by channel and mode (offline non-cheque in slice 2).
+              must(decisionTransition(payment, 'confirm'));
               const approvals = (await tx.payments.approvalsOf([paymentId])).get(paymentId) ?? [];
               const waiting = approvals.filter((a) => a.decision === null);
               const may = must(
@@ -852,6 +971,10 @@ export class PaymentService {
               const granted = [...approvals.filter((a) => a.decision === 'approved').map((a) => a.kind), ...may];
               const required = approvals.map((a) => a.kind);
               const release = approvalsSatisfied(required, granted);
+              if (input.allocation !== undefined && !release)
+                abort(
+                  invalid('allocation', 'an allocation is given only with the confirmation that posts the payment'),
+                );
               const next: PaymentRow = release
                 ? { ...payment, state: 'success', postedAt: now, version: payment.version + 1 }
                 : { ...payment, version: payment.version + 1 };
@@ -867,7 +990,7 @@ export class PaymentService {
                   before: { state: payment.state },
                   after: { state: 'success' },
                 });
-                await postPayment(tx, ctx, gate, this.tokens, next, account, 'conflict');
+                await postPayment(tx, ctx, gate, this.tokens, next, account, 'conflict', input.allocation);
               }
               fresh = await this.detail(tx, next);
               return { status: 200, body: fresh };
@@ -901,7 +1024,8 @@ export class PaymentService {
           const payment = await tx.payments.get(paymentId, { forUpdate: true });
           if (!payment) return deny({ type: 'payment', id: paymentId });
           if (payment.version !== input.version) abort(versionConflict());
-          must(offlinePaymentMachine.transition(payment.state as OfflinePaymentState, 'rejected'));
+          // Architect m9: the machine is chosen by channel and mode (offline non-cheque in slice 2).
+          must(decisionTransition(payment, 'reject'));
           const approvals = (await tx.payments.approvalsOf([paymentId])).get(paymentId) ?? [];
           const waiting = approvals.filter((a) => a.decision === null);
           const may = must(
@@ -911,6 +1035,8 @@ export class PaymentService {
               deciderId: actor.userId,
               recordedBy: payment.recordedBy ?? '',
               kind: input.kind,
+              // OQ-122: a tenant admin may reject a cash-limit approval (never confirm it).
+              decision: 'reject',
             }),
           );
           const now = this.d.clock.now();
