@@ -573,11 +573,11 @@ describe('@isolation NFR-08 the webhook lookup is one tenant’s, under RLS', ()
   it('@isolation NFR-08: a credential is found only in its own tenant; another tenant’s id names nothing', async () => {
     const a = await fixture();
     const b = await fixture();
-    expect(await a.w.deps.uow.gatewayCredentialInTenant(a.w.tenant, a.credentialId)).toMatchObject({
+    expect(await a.w.deps.uow.gatewayCredentialInTenant!(a.w.tenant, a.credentialId)).toMatchObject({
       propertyId: a.property,
       credential: { id: a.credentialId },
     });
-    expect(await a.w.deps.uow.gatewayCredentialInTenant(a.w.tenant, b.credentialId)).toBeNull();
+    expect(await a.w.deps.uow.gatewayCredentialInTenant!(a.w.tenant, b.credentialId)).toBeNull();
     const r = await a.svc.handleWebhook(
       {
         tenantId: a.w.tenant,
@@ -599,7 +599,7 @@ describe('@isolation NFR-08 the webhook lookup is one tenant’s, under RLS', ()
     const ob = await order(b, [inv.id]);
     a.w.setTime('2026-11-29T10:00:00');
     expect(await a.system.sweepTenant(a.w.tenant, 'sweep-iso')).toMatchObject({ failed: 0, captured: 0 });
-    expect(await a.w.deps.uow.initiatedOnlineOrders(a.w.tenant, new Date('2030-01-01T00:00:00Z'), 100)).toEqual([]);
+    expect(await a.w.deps.uow.initiatedOnlineOrders!(a.w.tenant, new Date('2030-01-01T00:00:00Z'), 100)).toEqual([]);
     expect(await paymentRow(ob.paymentId)).toMatchObject({ state: 'initiated' });
   });
 });

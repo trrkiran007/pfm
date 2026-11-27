@@ -578,10 +578,10 @@ export class OnlinePaymentService {
    */
   async handleWebhook(delivery: WebhookDelivery, meta: RequestMeta): R<WebhookAnswer> {
     const { tenantId, credentialId } = delivery;
+    const lookup = this.d.uow.gatewayCredentialInTenant;
+    if (!lookup) throw new Error('the unit of work does not read gateway credentials by tenant');
     const found =
-      isUuid(tenantId) && isUuid(credentialId)
-        ? await this.d.uow.gatewayCredentialInTenant(tenantId, credentialId)
-        : null;
+      isUuid(tenantId) && isUuid(credentialId) ? await lookup.call(this.d.uow, tenantId, credentialId) : null;
     if (!found) {
       if (isUuid(tenantId) && isUuid(credentialId))
         this.monitor.count(WEBHOOK_UNKNOWN_CREDENTIAL_METRIC, { tenantId, credentialId });

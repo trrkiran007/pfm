@@ -420,23 +420,24 @@ export interface ReceivablesUnitOfWork {
   /**
    * I5 slice 4 fix (OQ-143, ADR-0016): the webhook's one lookup. The credential of this id in the named tenant, read in a
    * transaction whose RLS context names that tenant (property unset), whatever its status or the tenant's status; null when the
-   * tenant holds no such credential.
+   * tenant holds no such credential. Optional on the port (I5 slice 4 fix): units of work that predate online payments, such as
+   * test wrappers, need not read it; the online use cases refuse without it.
    */
-  gatewayCredentialInTenant(
+  gatewayCredentialInTenant?(
     tenantId: string,
     credentialId: string,
   ): Promise<{ readonly propertyId: string; readonly credential: GatewayCredentialRow } | null>;
   /**
    * I5 slice 4 fix (OQ-141): the tenant's online payments still `initiated` that were created before the instant (a tenant-scoped
-   * read, oldest first, at most `limit`). The sweep checks each property's own window.
+   * read, oldest first, at most `limit`). The sweep checks each property's own window. Optional, as above.
    */
-  initiatedOnlineOrders(
+  initiatedOnlineOrders?(
     tenantId: string,
     createdBefore: Date,
     limit: number,
   ): Promise<{ readonly id: string; readonly propertyId: string }[]>;
-  /** I5 slice 4 fix (OQ-143, NFR-13): the tenant's signed gateway events not processed since before the instant, per property. */
-  unprocessedGatewayEvents(
+  /** I5 slice 4 fix (OQ-143, NFR-13): the tenant's signed events not processed since before the instant, per property. Optional. */
+  unprocessedGatewayEvents?(
     tenantId: string,
     receivedBefore: Date,
   ): Promise<{ readonly propertyId: string; readonly count: number; readonly oldestReceivedAt: Date }[]>;

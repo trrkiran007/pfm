@@ -368,7 +368,11 @@ export class OnlinePaymentEngine {
     let failed = 0;
     let waiting = 0;
     let unavailable = 0;
-    const candidates = await this.d.uow.initiatedOnlineOrders(
+    const { initiatedOnlineOrders, unprocessedGatewayEvents } = this.d.uow;
+    if (!initiatedOnlineOrders || !unprocessedGatewayEvents)
+      throw new Error('the unit of work does not read online orders by tenant');
+    const candidates = await initiatedOnlineOrders.call(
+      this.d.uow,
       tenantId,
       new Date(now.getTime() - MIN_ONLINE_ORDER_VALIDITY_MINUTES * 60_000),
       SWEEP_BATCH,
@@ -445,7 +449,8 @@ export class OnlinePaymentEngine {
         }
       }
     }
-    const stale = await this.d.uow.unprocessedGatewayEvents(
+    const stale = await unprocessedGatewayEvents.call(
+      this.d.uow,
       tenantId,
       new Date(now.getTime() - UNPROCESSED_EVENT_ALERT_MINUTES * 60_000),
     );
