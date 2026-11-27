@@ -36,7 +36,10 @@ import { JoinApprovalGrantHandler } from '../identity/join-approval-grant.handle
 import { MemberInvitationRequestHandler } from '../identity/member-invitation-request.handler';
 import { InvitationCreatedCorrelationHandler } from '../residency/invitation-created.handler';
 import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
-import { InvoicePostedNotificationHandler } from '../receivables/notification-handler';
+import {
+  InvoicePostedNotificationHandler,
+  PaymentSucceededNotificationHandler,
+} from '../receivables/notification-handler';
 import { receivablesWorkerDeps } from './receivables-deps';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
@@ -143,11 +146,10 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   dispatcher.register(new InvoiceRunPostHandler(runPoster));
   // I5 slice 0 (BIL-07, BIL-13): the documents are not rendered by domain-event consumers any more; they render through the
   // render queue (apps/worker/src/render), so one event never renders a document twice (see renderServicesOf).
-  dispatcher.register(
-    new InvoicePostedNotificationHandler(
-      new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications }),
-    ),
-  );
+  const receivablesNotifier = new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications });
+  dispatcher.register(new InvoicePostedNotificationHandler(receivablesNotifier));
+  // I5 slice 4 (BR-PAY-03): the payer of an online payment that became advance is told (notification port fake until I7).
+  dispatcher.register(new PaymentSucceededNotificationHandler(receivablesNotifier));
   return dispatcher;
 }
 
