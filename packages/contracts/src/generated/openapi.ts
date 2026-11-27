@@ -3695,6 +3695,144 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/document-template': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The receipt and invoice template of the property (logo, signature image, footer text)
+     * @description RCT-04 / OQ-100. Staff with billing_setup:read (the BRD matrix row of billing settings). Version 0 with nothing set until the first change. Images are named by their UUID; no object key is shown.
+     *
+     *     Requirements: RCT-04, OQ-100
+     */
+    get: operations['getDocumentTemplate'];
+    /**
+     * Change the receipt and invoice template of the property
+     * @description RCT-04 / OQ-100. Staff with billing_setup:update (tenant administrator, accountant). The whole template at the version last read (0 for the first; stale is 409 VERSION_CONFLICT). Each image id must name a logo or signature upload of this property whose stored object is a PNG or JPEG of at most 512 KiB of the type it was issued for (400 otherwise). Every change is a new version: receipts issued from now on and invoices posted from now on print it; a document already issued keeps the version it printed, and posted invoice PDFs are never re-rendered for a template change. Audited.
+     *
+     *     Requirements: RCT-04, OQ-100, API-07
+     */
+    put: operations['putDocumentTemplate'];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/document-template/image-uploads': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * A short-lived signed upload for the template logo or signature image
+     * @description RCT-04 / OQ-100 / API-07. Staff with billing_setup:update. The server makes the key (tenant, property and a new UUID, never a number) and records it; the answer names the image by its id. PNG or JPEG up to 512 KiB, link valid for 10 minutes, limited per user (429). The Idempotency-Key header is required (the OQ-135 precedent): a repeat returns the same image id with a fresh link; the key reused for another request is 422 IDEMPOTENCY_KEY_REUSED (ADR-0007).
+     *
+     *     Requirements: RCT-04, OQ-100, API-07, OQ-135
+     */
+    post: operations['requestDocumentTemplateImageUpload'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/receipts/{receiptId}/pdf': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A signed link to the rendered PDF of one receipt
+     * @description RCT-01 / RCT-03 / API-07 / ADR-0008. Staff with receipt:read. The link is short-lived (the property setting) and names the receipt by its UUID, never a number. The PDF shows the receipt as it stands now (Subject to Realisation while a cheque is not cleared, Cancelled with its cause once cancelled; the number is kept). While the worker has not rendered it the answer is 409 INVALID_STATE with the detail reason pdf_not_rendered (a receipt is rendered within 60 seconds, RCT-01). Another tenant’s or property’s receipt is 404 and is logged once.
+     *
+     *     Requirements: RCT-01, RCT-03, RCT-06, API-07, ADR-0008
+     */
+    get: operations['getReceiptPdfLink'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/payments/{paymentId}/instrument': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A signed link to the instrument photo of one payment (staff only)
+     * @description PAY-04 / OQ-119 / API-07. Staff with payment:read. The object key is the one stored on the payment, derived from the payment id, never from the request. A payment recorded without a photo is 409 INVALID_STATE with the detail reason no_instrument. Another tenant’s or property’s payment is 404 and is logged once.
+     *
+     *     Requirements: PAY-04, OQ-119, API-07
+     */
+    get: operations['getPaymentInstrumentLink'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/receipts/{receiptId}/pdf': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * A signed link to the PDF of a receipt of the consumer’s own account
+     * @description RCT-05 / BR-ACC-02 / API-07. The receipt of an account the consumer may see (their member account, a unit they occupy now); any other is 404 and is logged once. The same rule as staff: 409 INVALID_STATE with the detail pdf_not_rendered until the PDF is rendered.
+     *
+     *     Requirements: RCT-05, BR-ACC-02, API-07
+     */
+    get: operations['getMyReceiptPdfLink'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/public/receipts/verify/{token}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * Verify a receipt from its printed code or QR (unauthenticated)
+     * @description RCT-08 / OQ-98 / ADR-0008 Addendum A2. No sign-in: the token printed on the receipt is the only input, and it grants nothing else (no PDF, no payer data, no session). The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. An unknown or malformed token is 404 NOT_FOUND with no detail. Limited per source address (429). The client-version check applies as on every route (the plan exempts only the payment webhook).
+     *
+     *     Requirements: RCT-08, OQ-98, OQ-15, ADR-0008, NFR-08
+     */
+    get: operations['verifyReceipt'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7491,6 +7629,99 @@ export interface components {
        * @example Not a duplicate
        */
       reason: string;
+    };
+    DocumentTemplate: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /** @description OQ-100: every change is a new version; a document prints the version in force when it was issued and records it. 0 until the first change. */
+      version: number;
+      footerText: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      logoImageId: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      signatureImageId: string | null;
+      /** Format: date-time */
+      updatedAt: string | null;
+    };
+    PutDocumentTemplate: {
+      /**
+       * @description The version last read (0 before the first change).
+       * @example 0
+       */
+      version: number;
+      /**
+       * @description RCT-04: printed at the foot of receipts and invoices; trimmed, empty means none, at most 500 characters, no control characters but line breaks.
+       * @example Thank you. This is a computer-generated receipt.
+       */
+      footerText: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      logoImageId: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      signatureImageId: string | null;
+    };
+    /** @description API-07 / RCT-04: POST the image as multipart form-data to `url` with `fields` before `expiresAt`, then name `imageId` in the template. */
+    DocumentTemplateImageUpload: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      imageId: string;
+      url: string;
+      fields: {
+        [key: string]: string;
+      };
+      expiresAt: string;
+      maxBytes: number;
+    };
+    DocumentTemplateImageUploadRequest: {
+      /** @enum {string} */
+      purpose: 'logo' | 'signature';
+      /** @enum {string} */
+      contentType: 'image/png' | 'image/jpeg';
+    };
+    PublicReceiptVerification: {
+      /**
+       * @description The receipt number (display only).
+       * @example RCT/2627/000001
+       */
+      number: string;
+      /**
+       * Format: date
+       * @description The property-local day of issue.
+       * @example 2026-11-26
+       */
+      date: string;
+      amount: {
+        /**
+         * @description Paise.
+         * @example 150000
+         */
+        minor: number;
+        /** @enum {string} */
+        currency: 'INR';
+      };
+      /** @example Green Meadows */
+      propertyName: string;
+      /**
+       * @description VALID (issued), SUBJECT_TO_REALISATION (a cheque receipt before the cheque clears) or CANCELLED (a bounced cheque or a reversed payment; the number is kept).
+       * @enum {string}
+       */
+      status: 'VALID' | 'CANCELLED' | 'SUBJECT_TO_REALISATION';
     };
   };
   responses: never;
@@ -31814,6 +32045,930 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getDocumentTemplate: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The receipt and invoice template of the property (logo, signature image, footer text) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "version": 1,
+           *       "footerText": "Thank you. This is a computer-generated receipt.",
+           *       "logoImageId": "0196f4e0-7777-7fff-8aaa-000000000041",
+           *       "signatureImageId": "0196f4e0-7777-7fff-8aaa-000000000042",
+           *       "updatedAt": "2026-11-27T10:00:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['DocumentTemplate'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  putDocumentTemplate: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 0,
+         *       "footerText": "Thank you. This is a computer-generated receipt.",
+         *       "logoImageId": "0196f4e0-7777-7fff-8aaa-000000000041",
+         *       "signatureImageId": "0196f4e0-7777-7fff-8aaa-000000000042"
+         *     }
+         */
+        'application/json': components['schemas']['PutDocumentTemplate'];
+      };
+    };
+    responses: {
+      /** @description Change the receipt and invoice template of the property */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "version": 1,
+           *       "footerText": "Thank you. This is a computer-generated receipt.",
+           *       "logoImageId": "0196f4e0-7777-7fff-8aaa-000000000041",
+           *       "signatureImageId": "0196f4e0-7777-7fff-8aaa-000000000042",
+           *       "updatedAt": "2026-11-27T10:00:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['DocumentTemplate'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  requestDocumentTemplateImageUpload: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "purpose": "logo",
+         *       "contentType": "image/png"
+         *     }
+         */
+        'application/json': components['schemas']['DocumentTemplateImageUploadRequest'];
+      };
+    };
+    responses: {
+      /** @description A short-lived signed upload for the template logo or signature image */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "imageId": "0196f4e0-7777-7fff-8aaa-000000000041",
+           *       "url": "https://objects.example.invalid/uploads",
+           *       "fields": {
+           *         "key": "receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/templates/0196f4e0-7777-7fff-8aaa-000000000041",
+           *         "Content-Type": "image/png"
+           *       },
+           *       "expiresAt": "2026-11-27T10:10:00.000Z",
+           *       "maxBytes": 524288
+           *     }
+           */
+          'application/json': components['schemas']['DocumentTemplateImageUpload'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "IDEMPOTENCY_IN_PROGRESS",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getReceiptPdfLink: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        receiptId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A signed link to the rendered PDF of one receipt */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "url": "https://objects.example.invalid/receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/receipts/0196f4e0-7777-7fff-8aaa-000000000041.pdf?X-Expires=300",
+           *       "expiresAt": "2026-11-27T10:05:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['SignedLink'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getPaymentInstrumentLink: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        paymentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A signed link to the instrument photo of one payment (staff only) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "url": "https://objects.example.invalid/receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000041.pdf?X-Expires=300",
+           *       "expiresAt": "2026-11-27T10:05:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['SignedLink'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getMyReceiptPdfLink: {
+    parameters: {
+      query?: {
+        propertyId?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        receiptId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A signed link to the PDF of a receipt of the consumer’s own account */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "url": "https://objects.example.invalid/receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/receipts/0196f4e0-7777-7fff-8aaa-000000000041.pdf?X-Expires=300",
+           *       "expiresAt": "2026-11-27T10:05:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['SignedLink'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  verifyReceipt: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        token: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Verify a receipt from its printed code or QR (unauthenticated) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "number": "RCT/2627/000001",
+           *       "date": "2026-11-26",
+           *       "amount": {
+           *         "minor": 150000,
+           *         "currency": "INR"
+           *       },
+           *       "propertyName": "Green Meadows",
+           *       "status": "VALID"
+           *     }
+           */
+          'application/json': components['schemas']['PublicReceiptVerification'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

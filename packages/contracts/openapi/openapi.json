@@ -11247,6 +11247,223 @@
           "reason"
         ],
         "additionalProperties": false
+      },
+      "DocumentTemplate": {
+        "type": "object",
+        "properties": {
+          "propertyId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "OQ-100: every change is a new version; a document prints the version in force when it was issued and records it. 0 until the first change."
+          },
+          "footerText": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logoImageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "signatureImageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "propertyId",
+          "version",
+          "footerText",
+          "logoImageId",
+          "signatureImageId",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "PutDocumentTemplate": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "The version last read (0 before the first change).",
+            "example": 0
+          },
+          "footerText": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "description": "RCT-04: printed at the foot of receipts and invoices; trimmed, empty means none, at most 500 characters, no control characters but line breaks.",
+            "example": "Thank you. This is a computer-generated receipt."
+          },
+          "logoImageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "signatureImageId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          }
+        },
+        "required": [
+          "version",
+          "footerText",
+          "logoImageId",
+          "signatureImageId"
+        ],
+        "additionalProperties": false
+      },
+      "DocumentTemplateImageUpload": {
+        "type": "object",
+        "properties": {
+          "imageId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "url": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "expiresAt": {
+            "type": "string"
+          },
+          "maxBytes": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "imageId",
+          "url",
+          "fields",
+          "expiresAt",
+          "maxBytes"
+        ],
+        "description": "API-07 / RCT-04: POST the image as multipart form-data to `url` with `fields` before `expiresAt`, then name `imageId` in the template."
+      },
+      "DocumentTemplateImageUploadRequest": {
+        "type": "object",
+        "properties": {
+          "purpose": {
+            "type": "string",
+            "enum": [
+              "logo",
+              "signature"
+            ]
+          },
+          "contentType": {
+            "type": "string",
+            "enum": [
+              "image/png",
+              "image/jpeg"
+            ]
+          }
+        },
+        "required": [
+          "purpose",
+          "contentType"
+        ],
+        "additionalProperties": false
+      },
+      "PublicReceiptVerification": {
+        "type": "object",
+        "properties": {
+          "number": {
+            "type": "string",
+            "description": "The receipt number (display only).",
+            "example": "RCT/2627/000001"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "description": "The property-local day of issue.",
+            "example": "2026-11-26"
+          },
+          "amount": {
+            "type": "object",
+            "properties": {
+              "minor": {
+                "type": "integer",
+                "description": "Paise.",
+                "example": 150000
+              },
+              "currency": {
+                "type": "string",
+                "enum": [
+                  "INR"
+                ]
+              }
+            },
+            "required": [
+              "minor",
+              "currency"
+            ],
+            "additionalProperties": false
+          },
+          "propertyName": {
+            "type": "string",
+            "example": "Green Meadows"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "VALID",
+              "CANCELLED",
+              "SUBJECT_TO_REALISATION"
+            ],
+            "description": "VALID (issued), SUBJECT_TO_REALISATION (a cheque receipt before the cheque clears) or CANCELLED (a bounced cheque or a reversed payment; the number is kept)."
+          }
+        },
+        "required": [
+          "number",
+          "date",
+          "amount",
+          "propertyName",
+          "status"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {}
@@ -44264,6 +44481,1119 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/document-template": {
+      "get": {
+        "operationId": "getDocumentTemplate",
+        "tags": [
+          "documents"
+        ],
+        "summary": "The receipt and invoice template of the property (logo, signature image, footer text)",
+        "description": "RCT-04 / OQ-100. Staff with billing_setup:read (the BRD matrix row of billing settings). Version 0 with nothing set until the first change. Images are named by their UUID; no object key is shown.\n\nRequirements: RCT-04, OQ-100",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The receipt and invoice template of the property (logo, signature image, footer text)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentTemplate"
+                },
+                "example": {
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "version": 1,
+                  "footerText": "Thank you. This is a computer-generated receipt.",
+                  "logoImageId": "0196f4e0-7777-7fff-8aaa-000000000041",
+                  "signatureImageId": "0196f4e0-7777-7fff-8aaa-000000000042",
+                  "updatedAt": "2026-11-27T10:00:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putDocumentTemplate",
+        "tags": [
+          "documents"
+        ],
+        "summary": "Change the receipt and invoice template of the property",
+        "description": "RCT-04 / OQ-100. Staff with billing_setup:update (tenant administrator, accountant). The whole template at the version last read (0 for the first; stale is 409 VERSION_CONFLICT). Each image id must name a logo or signature upload of this property whose stored object is a PNG or JPEG of at most 512 KiB of the type it was issued for (400 otherwise). Every change is a new version: receipts issued from now on and invoices posted from now on print it; a document already issued keeps the version it printed, and posted invoice PDFs are never re-rendered for a template change. Audited.\n\nRequirements: RCT-04, OQ-100, API-07",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutDocumentTemplate"
+              },
+              "example": {
+                "version": 0,
+                "footerText": "Thank you. This is a computer-generated receipt.",
+                "logoImageId": "0196f4e0-7777-7fff-8aaa-000000000041",
+                "signatureImageId": "0196f4e0-7777-7fff-8aaa-000000000042"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Change the receipt and invoice template of the property",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentTemplate"
+                },
+                "example": {
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "version": 1,
+                  "footerText": "Thank you. This is a computer-generated receipt.",
+                  "logoImageId": "0196f4e0-7777-7fff-8aaa-000000000041",
+                  "signatureImageId": "0196f4e0-7777-7fff-8aaa-000000000042",
+                  "updatedAt": "2026-11-27T10:00:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/document-template/image-uploads": {
+      "post": {
+        "operationId": "requestDocumentTemplateImageUpload",
+        "tags": [
+          "documents"
+        ],
+        "summary": "A short-lived signed upload for the template logo or signature image",
+        "description": "RCT-04 / OQ-100 / API-07. Staff with billing_setup:update. The server makes the key (tenant, property and a new UUID, never a number) and records it; the answer names the image by its id. PNG or JPEG up to 512 KiB, link valid for 10 minutes, limited per user (429). The Idempotency-Key header is required (the OQ-135 precedent): a repeat returns the same image id with a fresh link; the key reused for another request is 422 IDEMPOTENCY_KEY_REUSED (ADR-0007).\n\nRequirements: RCT-04, OQ-100, API-07, OQ-135",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DocumentTemplateImageUploadRequest"
+              },
+              "example": {
+                "purpose": "logo",
+                "contentType": "image/png"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "A short-lived signed upload for the template logo or signature image",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentTemplateImageUpload"
+                },
+                "example": {
+                  "imageId": "0196f4e0-7777-7fff-8aaa-000000000041",
+                  "url": "https://objects.example.invalid/uploads",
+                  "fields": {
+                    "key": "receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/templates/0196f4e0-7777-7fff-8aaa-000000000041",
+                    "Content-Type": "image/png"
+                  },
+                  "expiresAt": "2026-11-27T10:10:00.000Z",
+                  "maxBytes": 524288
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "IDEMPOTENCY_IN_PROGRESS",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/receipts/{receiptId}/pdf": {
+      "get": {
+        "operationId": "getReceiptPdfLink",
+        "tags": [
+          "documents"
+        ],
+        "summary": "A signed link to the rendered PDF of one receipt",
+        "description": "RCT-01 / RCT-03 / API-07 / ADR-0008. Staff with receipt:read. The link is short-lived (the property setting) and names the receipt by its UUID, never a number. The PDF shows the receipt as it stands now (Subject to Realisation while a cheque is not cleared, Cancelled with its cause once cancelled; the number is kept). While the worker has not rendered it the answer is 409 INVALID_STATE with the detail reason pdf_not_rendered (a receipt is rendered within 60 seconds, RCT-01). Another tenant’s or property’s receipt is 404 and is logged once.\n\nRequirements: RCT-01, RCT-03, RCT-06, API-07, ADR-0008",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "receiptId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A signed link to the rendered PDF of one receipt",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedLink"
+                },
+                "example": {
+                  "url": "https://objects.example.invalid/receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/receipts/0196f4e0-7777-7fff-8aaa-000000000041.pdf?X-Expires=300",
+                  "expiresAt": "2026-11-27T10:05:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments/{paymentId}/instrument": {
+      "get": {
+        "operationId": "getPaymentInstrumentLink",
+        "tags": [
+          "documents"
+        ],
+        "summary": "A signed link to the instrument photo of one payment (staff only)",
+        "description": "PAY-04 / OQ-119 / API-07. Staff with payment:read. The object key is the one stored on the payment, derived from the payment id, never from the request. A payment recorded without a photo is 409 INVALID_STATE with the detail reason no_instrument. Another tenant’s or property’s payment is 404 and is logged once.\n\nRequirements: PAY-04, OQ-119, API-07",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A signed link to the instrument photo of one payment (staff only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedLink"
+                },
+                "example": {
+                  "url": "https://objects.example.invalid/receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/instruments/0196f4e0-7777-7fff-8aaa-000000000041.pdf?X-Expires=300",
+                  "expiresAt": "2026-11-27T10:05:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/receipts/{receiptId}/pdf": {
+      "get": {
+        "operationId": "getMyReceiptPdfLink",
+        "tags": [
+          "me"
+        ],
+        "summary": "A signed link to the PDF of a receipt of the consumer’s own account",
+        "description": "RCT-05 / BR-ACC-02 / API-07. The receipt of an account the consumer may see (their member account, a unit they occupy now); any other is 404 and is logged once. The same rule as staff: 409 INVALID_STATE with the detail pdf_not_rendered until the PDF is rendered.\n\nRequirements: RCT-05, BR-ACC-02, API-07",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "receiptId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "description": "The property to read in. Omitted, the caller’s active property is used (IAM-06).",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": false,
+            "name": "propertyId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A signed link to the PDF of a receipt of the consumer’s own account",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SignedLink"
+                },
+                "example": {
+                  "url": "https://objects.example.invalid/receivables/0196f4e0-7777-7fff-8aaa-000000000009/0196f4e0-7777-7fff-8aaa-000000000001/receipts/0196f4e0-7777-7fff-8aaa-000000000041.pdf?X-Expires=300",
+                  "expiresAt": "2026-11-27T10:05:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/public/receipts/verify/{token}": {
+      "get": {
+        "operationId": "verifyReceipt",
+        "tags": [
+          "public"
+        ],
+        "summary": "Verify a receipt from its printed code or QR (unauthenticated)",
+        "description": "RCT-08 / OQ-98 / ADR-0008 Addendum A2. No sign-in: the token printed on the receipt is the only input, and it grants nothing else (no PDF, no payer data, no session). The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. An unknown or malformed token is 404 NOT_FOUND with no detail. Limited per source address (429). The client-version check applies as on every route (the plan exempts only the payment webhook).\n\nRequirements: RCT-08, OQ-98, OQ-15, ADR-0008, NFR-08",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 256,
+              "description": "RCT-08 / ADR-0008: the receipt’s verification token (22 characters, base64url). It is not an id or a number and grants nothing else.",
+              "example": "AbCdEfGhIjKlMnOpQrSt_-"
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Verify a receipt from its printed code or QR (unauthenticated)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicReceiptVerification"
+                },
+                "example": {
+                  "number": "RCT/2627/000001",
+                  "date": "2026-11-26",
+                  "amount": {
+                    "minor": 150000,
+                    "currency": "INR"
+                  },
+                  "propertyName": "Green Meadows",
+                  "status": "VALID"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }

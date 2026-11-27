@@ -32,6 +32,9 @@ import type {
   ConsumerDocumentService,
   PaymentService as OfflinePaymentService,
   OnlinePaymentService,
+  DocumentTemplateService,
+  ReceiptDocumentLinks,
+  ReceiptVerificationService,
 } from '@propsquare/application-receivables';
 
 // DI tokens. NestJS code always uses @Inject(TOKEN): no reliance on emitted decorator metadata,
@@ -105,6 +108,12 @@ export interface AppServices {
     readonly consumer: ConsumerDocumentService;
     /** I4 slice 4: charge heads (BIL-01), fee plans (BIL-02), assignments (BIL-03) and plan resolution (BR-BIL-02). */
     readonly catalogue: ReceivablesCatalogueService;
+    /** I5 slice 6 (RCT-04, OQ-100): the per-property document template and its image uploads. */
+    readonly templates: DocumentTemplateService;
+    /** I5 slice 6 (RCT-01, RCT-05, API-07): the receipt PDF links (staff and /me) and the staff instrument link. */
+    readonly receiptDocuments: ReceiptDocumentLinks;
+    /** I5 slice 6 (RCT-08, OQ-98): the public receipt verification (unauthenticated). */
+    readonly verification: ReceiptVerificationService;
     /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
     readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
   };

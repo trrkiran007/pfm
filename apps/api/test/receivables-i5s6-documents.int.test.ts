@@ -443,11 +443,13 @@ describe('PAY-04 / OQ-119 the instrument link over HTTP', () => {
       headers: { 'Idempotency-Key': newKey(h) },
     });
     expect(chq.status, JSON.stringify(chq.body)).toBe(201);
-    const link = await h.get(`/properties/${P}/payments/${chq.body.id}/instrument`, a.frontDesk.accessToken);
+    const link = await h.get(`/properties/${P}/payments/${chq.body.id}/instrument`, a.auditor.accessToken);
     expect(link.status, JSON.stringify(link.body)).toBe(200);
     expectDocumented('getPaymentInstrumentLink', link, 'link');
     expect(link.body.url).toContain(up.body.key);
     expect((await h.get(path, a.consumer.accessToken)).status).toBe(403);
+    // Front desk records cash only (OQ-105) and holds no payment:read: 403.
+    expect((await h.get(path, a.frontDesk.accessToken)).status).toBe(403);
     const before = Number((await denialRows(h, chq.body.id))[0]!.n);
     expect(
       (await h.get(`/properties/${P}/payments/${chq.body.id}/instrument`, await freshToken(h, b.admin))).status,

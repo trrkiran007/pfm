@@ -29,6 +29,11 @@ import {
   ReceivablesOnlinePaymentsController,
 } from './modules/receivables-online-payments.controller';
 import { InvoicesController } from './modules/invoices.controller';
+import {
+  ConsumerReceiptDocumentsController,
+  PublicReceiptVerificationController,
+  ReceiptDocumentsController,
+} from './modules/receipt-documents.controller';
 import { StatementsController } from './modules/statements.controller';
 import { ConsumerDocumentsController } from './modules/consumer-documents.controller';
 import { ReceivablesCatalogueController } from './modules/receivables-catalogue.controller';
@@ -78,6 +83,9 @@ export class AppModule {
         ReceivablesOnlinePaymentsController,
         ConsumerOnlinePaymentsController,
         RazorpayWebhookController,
+        ReceiptDocumentsController,
+        ConsumerReceiptDocumentsController,
+        PublicReceiptVerificationController,
         InvoicesController,
         StatementsController,
         ConsumerDocumentsController,

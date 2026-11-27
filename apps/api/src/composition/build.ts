@@ -76,6 +76,9 @@ import {
   NumberSeriesService,
   InvoiceRunService,
   InvoiceDocumentLinks,
+  DocumentTemplateService,
+  ReceiptDocumentLinks,
+  ReceiptVerificationService,
   ConsumerDocumentService,
   PaymentService as OfflinePaymentService,
   OnlinePaymentService,
@@ -95,6 +98,7 @@ import {
   ReceivablesBankVault,
   ReceivablesGatewayVault,
   ReceiptTokenVault,
+  PgReceiptVerificationLookup,
   FakeReceivablesObjectStore,
   S3ReceivablesObjectStore,
   parseReceivablesKek,
@@ -518,6 +522,18 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     statementExports,
     /** BR-ACC-02 / OQ-78: the consumer's reads over /me; residency's facts are read in one batched query per request. */
     consumer: new ConsumerDocumentService(receivablesDeps, consumerFacts, receivablesObjects, statementExports),
+    // I5 slice 6 (RCT-04, OQ-100, OQ-134): template images are signed by the shared platform upload signer.
+    templates: new DocumentTemplateService(receivablesDeps, instrumentUploads),
+    // I5 slice 6 (RCT-01, RCT-05, API-07): receipt PDFs and instrument photos through signed links of the object store.
+    receiptDocuments: new ReceiptDocumentLinks(receivablesDeps, receivablesObjects, consumerFacts),
+    // I5 slice 6 (RCT-08, OQ-98, OQ-120): every key version is tried; the lookup is ps_app with no tenant in context (fail
+    // closed under the ADR-0004 rules until the owner rules on the narrow read); the limiter is the receivables lookup limiter.
+    verification: new ReceiptVerificationService({
+      lookup: new PgReceiptVerificationLookup(pool),
+      hasher: new ReceiptTokenVault(receivablesKek),
+      limiter: receivablesDeps.numberLookups,
+      properties: receivablesDeps.properties,
+    }),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };
