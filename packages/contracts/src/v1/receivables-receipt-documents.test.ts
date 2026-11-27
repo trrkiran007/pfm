@@ -11,6 +11,7 @@ import {
   DocumentTemplateView,
   PublicReceiptVerificationView,
   PutDocumentTemplateBody,
+  ReceiptVerificationBody,
   TemplateImageUploadBody,
 } from './receivables-receipt-documents';
 import { codesOf, V1_ROUTES } from './routes';
@@ -49,7 +50,7 @@ describe('RCT-04 / RCT-01 / RCT-08 the slice 6 routes', () => {
     ['getReceiptPdfLink', 'get', '/properties/{propertyId}/receipts/{receiptId}/pdf', 200, true, false],
     ['getPaymentInstrumentLink', 'get', '/properties/{propertyId}/payments/{paymentId}/instrument', 200, true, false],
     ['getMyReceiptPdfLink', 'get', '/me/receipts/{receiptId}/pdf', 200, true, false],
-    ['verifyReceipt', 'get', '/public/receipts/verify/{token}', 200, false, false],
+    ['verifyReceipt', 'post', '/public/receipts/verifications', 200, false, false],
   ] as const)('%s is %s %s (%s), auth %s, idempotent %s', (operationId, method, path, status, auth, idempotent) => {
     const r = route(operationId);
     expect(r.method).toBe(method);
@@ -77,10 +78,31 @@ describe('RCT-04 / RCT-01 / RCT-08 the slice 6 routes', () => {
     const r = route('verifyReceipt');
     expect(r.clientVersionExempt ?? false).toBe(false);
     expect([...r.errors].sort()).toEqual([404, 429]);
-    const op = doc.paths[`${API_BASE_PATH}/public/receipts/verify/{token}`]!.get!;
+    const op = doc.paths[`${API_BASE_PATH}/public/receipts/verifications`]!.post!;
     expect(op.security ?? []).toEqual([]);
     expect(Object.keys(op.responses).sort()).toEqual(['200', '404', '426', '429']);
     expect(codesOf(r)).toEqual({ 404: ['NOT_FOUND'], 429: ['RATE_LIMITED'] });
+  });
+
+  it('OQ-160: the token travels in a POST body, never in a path or query; the GET route by token is gone', () => {
+    const r = route('verifyReceipt');
+    expect(r.path).not.toMatch(/\{token\}/);
+    expect(r.params).toBeUndefined();
+    expect(r.query).toBeUndefined();
+    expect(r.body).toBe(ReceiptVerificationBody);
+    expect(Boolean(r.idempotent)).toBe(false);
+    expect(Object.keys(doc.paths).filter((p) => p.includes('/public/receipts/'))).toEqual([
+      `${API_BASE_PATH}/public/receipts/verifications`,
+    ]);
+    expect(ReceiptVerificationBody.safeParse({ token: 'A'.repeat(44) }).success).toBe(true);
+    expect(ReceiptVerificationBody.safeParse({ token: 'A'.repeat(44), extra: 1 }).success).toBe(false);
+    expect(ReceiptVerificationBody.safeParse({}).success).toBe(false);
+  });
+
+  it('F7: the public route description states the five fields, the POST body and the fragment link', () => {
+    const d = route('verifyReceipt').description ?? '';
+    for (const word of ['number', 'date', 'amount', 'property name', 'status', 'POST', 'body', 'fragment', '#'])
+      expect(d, word).toContain(word);
   });
 
   it('API-07 / BIL-07: the PDF links answer 409 INVALID_STATE (pdf_not_rendered) while the worker renders, as the invoice PDF', () => {
@@ -132,7 +154,7 @@ describe('RCT-08 / ADR-0008 A2 the public verification answer has exactly five f
   });
 
   it('RCT-08: the documented response schema in OpenAPI has the same five properties and allows no others', () => {
-    const op = doc.paths[`${API_BASE_PATH}/public/receipts/verify/{token}`]!.get! as unknown as {
+    const op = doc.paths[`${API_BASE_PATH}/public/receipts/verifications`]!.post! as unknown as {
       responses: { 200: { content: { 'application/json': { schema: { $ref?: string } } } } };
     };
     const ref = op.responses[200].content['application/json'].schema.$ref!;
