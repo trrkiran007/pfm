@@ -5,10 +5,10 @@ import { drainRunPosts } from './support/e2e-worker';
 import { startHarness, type Harness } from './support/harness';
 import { todayIst } from './support/receivables-invariants';
 import { expectDocumented, expectShape } from './support/receivables-qa-s3';
-import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './support/receivables-s2';
+import { BANK, LINE, makeProperty, newGstin, newKey, postInvoice, sql, unitBody } from './support/receivables-s2';
 import { accountOf, denialRows } from './support/receivables-s3';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
-import { buildWorld, freshToken, type TenantWorld, type World } from './support/world';
+import { buildWorld, createStaff, freshToken, type TenantWorld, type World } from './support/world';
 
 /**
  * I5 slice 5 over HTTP (PAY-07, OQ-07, RCT-02, RCT-06, BR-PAY-08, BR-MNY-03 to 05, PAY-02, BR-BIL-05, BR-BIL-08, E2E-05,
@@ -34,23 +34,46 @@ const PAY = (p: string) => `/properties/${p}/payments`;
 const headers = (key: string | null): Record<string, string> => (key ? { 'Idempotency-Key': key } : {});
 const offline = (token: string, body: unknown) =>
   h.req('post', `${PAY(P)}/offline`, { token, body, headers: headers(newKey(h)) });
-const requestReversal = (token: string, paymentId: string, body: unknown, key: string | null = newKey(h), p = P) =>
-  h.req('post', `${PAY(p)}/${paymentId}/reversal-requests`, { token, body, headers: headers(key) });
+const requestReversal = (
+  token: string | null,
+  paymentId: string,
+  body: unknown,
+  key: string | null = newKey(h),
+  p = P,
+  extra: Record<string, string> = {},
+) => h.req('post', `${PAY(p)}/${paymentId}/reversal-requests`, { token, body, headers: { ...headers(key), ...extra } });
 const approve = (
-  token: string,
+  token: string | null,
   paymentId: string,
   requestId: string,
   body: unknown,
   key: string | null = newKey(h),
   p = P,
+  extra: Record<string, string> = {},
 ) =>
   h.req('post', `${PAY(p)}/${paymentId}/reversal-requests/${requestId}/approve`, {
     token,
     body,
-    headers: headers(key),
+    headers: { ...headers(key), ...extra },
   });
-const reject = (token: string, paymentId: string, requestId: string, body: unknown, p = P) =>
-  h.req('post', `${PAY(p)}/${paymentId}/reversal-requests/${requestId}/reject`, { token, body });
+const reject = (
+  token: string | null,
+  paymentId: string,
+  requestId: string,
+  body: unknown,
+  p = P,
+  extra: Record<string, string> = {},
+) => h.req('post', `${PAY(p)}/${paymentId}/reversal-requests/${requestId}/reject`, { token, body, headers: extra });
+const sendHook = (d: { rawBody: Uint8Array; signature: string | null; eventId: string | null }) =>
+  h
+    .req('post', `/webhooks/payments/razorpay/${a.tenantId}/${credentialId}`, {
+      headers: {
+        'content-type': 'application/json',
+        'x-razorpay-signature': d.signature!,
+        'x-razorpay-event-id': d.eventId!,
+      },
+    })
+    .send(Buffer.from(d.rawBody).toString('utf8'));
 const today = () => todayIst(h);
 const cash = (accountId: string, amountMinor = 118_000) => ({
   accountId,
@@ -121,7 +144,8 @@ beforeAll(async () => {
   await setLevels(h, P, admin);
   await node(h, P, admin, { name: 'Tower R' });
   await unitType(h, P, admin, 'Flat', 'flat');
-  const codes = ['R-1', 'R-2', 'R-3', 'R-4', 'R-5', 'R-6', 'R-7', 'R-8', 'R-9', 'R-10', 'R-11'];
+  // R-1 to R-11 (slice 5) and R-12 to R-24 (fix pass, contract-tester E1 to E6 and F).
+  const codes = Array.from({ length: 24 }, (_, i) => `R-${i + 1}`);
   const csv =
     [
       'code,unitType,structurePath,area,areaUom,bedrooms,status',
@@ -209,6 +233,10 @@ describe('PAY-07 / RCT-06 a reversal over HTTP', () => {
         e.type,
       ).toBe(true);
     expect(JSON.stringify(events)).not.toContain('wrong flat');
+    // OQ-157: an offline payment names no purpose or booking (both optional).
+    const reversedEvent = events.find((e) => e.type === 'receivables.payment.reversed.v1')!.payload;
+    expect(reversedEvent).not.toHaveProperty('purpose');
+    expect(reversedEvent).not.toHaveProperty('bookingId');
     const audit = await sql<{ action: string }>(
       h,
       `SELECT action FROM audit.audit_log WHERE entity_id = ANY($1::uuid[]) AND action LIKE 'receivables.%' ORDER BY occurred_at, id`,
@@ -257,7 +285,7 @@ describe('PAY-07 / RCT-06 a reversal over HTTP', () => {
     await expectBooks('cheque reversal');
   });
 
-  it('PAY-07 / PAY-13: an online capture is reversed in our books only: reversed, invoice reopened, receipt cancelled; no refund is asked of the gateway', async () => {
+  it('PAY-07 / PAY-13 / OQ-157: an online capture is reversed in our books only: reversed, invoice reopened, receipt cancelled, the gateway is not called; the event names the purpose', async () => {
     const inv = await freshInvoice('R-3');
     const ordered = await h.req('post', `${PAY(P)}/online/orders`, {
       token: a.accountant.accessToken,
@@ -278,9 +306,21 @@ describe('PAY-07 / RCT-06 a reversal over HTTP', () => {
     expect((await hook).status).toBe(200);
     expect(await invoiceOf(inv)).toMatchObject({ status: 'paid' });
     const paymentId = ordered.body.paymentId as string;
+    const callsBefore = gateway.calls.length;
     const q = pending((await requestReversal(admin, paymentId, { reason: 'Paid by mistake' })).body);
     const done = await approve(a.pm.accessToken, paymentId, q.id, { version: q.version });
     expect(done.status, JSON.stringify(done.body)).toBe(200);
+    // PAY-13 (R1): no refund, no order and no lookup is asked of the gateway by a reversal.
+    expect(gateway.calls.slice(callsBefore)).toEqual([]);
+    // OQ-157: the event carries the payment's purpose (an order for invoices), strict.
+    const [event] = await sql<{ payload: Record<string, unknown> }>(
+      h,
+      `SELECT payload FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = 'receivables.payment.reversed.v1'`,
+      [paymentId],
+    );
+    expect(event!.payload).toMatchObject({ purpose: 'invoices', channel: 'online', mode: 'online' });
+    expect(event!.payload).not.toHaveProperty('bookingId');
+    expect(REVERSAL_EVENT_SCHEMAS['receivables.payment.reversed.v1'].safeParse(event!.payload).success).toBe(true);
     expect(done.body).toMatchObject({ channel: 'online', state: 'reversed', receipt: { state: 'cancelled' } });
     expect(await invoiceOf(inv)).toMatchObject({ status: 'posted', amountPaidMinor: 0 });
     const audit = await sql<{ after: Record<string, unknown> }>(
@@ -357,7 +397,8 @@ describe('PAY-07 validation, permission, isolation, idempotency, version and sta
       const rj = await reject(token, paid.id, q.id, { version: q.version, reason: 'x' });
       expect(rj.status, label).toBe(404);
     }
-    expect(Number((await denialRows(h, paid.id))[0]!.n)).toBeGreaterThanOrEqual(2);
+    // A4 (fix pass): one denial row per attempt (two callers, three routes each).
+    expect(Number((await denialRows(h, paid.id))[0]!.n)).toBe(6);
     const unknown = await approve(a.pm.accessToken, paid.id, h.ids.next(), { version: 1 });
     expect(unknown.status).toBe(404);
     const after = await sql<{ n: string }>(
@@ -589,5 +630,392 @@ describe('@concurrency BR-BIL-05 / OQ-126 an approval racing the invoice run tha
     for (const r of recurring) expect([r.status, r.paid]).toEqual(['posted', '0']);
     expect((await accountOf(h, P, unit))!.advance).toBe('0');
     await expectBooks('approve vs run');
+  });
+});
+
+/**
+ * I5 slice 5 fix pass (contract-tester E1 to E6 and F): the coverage the slice 5 probes proved, as named tests. Synthetic data.
+ */
+async function onlineCapture(code: string) {
+  const inv = await freshInvoice(code);
+  const ordered = await h.req('post', `${PAY(P)}/online/orders`, {
+    token: a.accountant.accessToken,
+    body: { invoiceIds: [inv] },
+    headers: headers(newKey(h)),
+  });
+  expect(ordered.status, JSON.stringify(ordered.body)).toBe(201);
+  const paid = await gateway.checkout(ordered.body.checkout.orderId);
+  const delivery = gateway.webhook('payment.captured', paid.payment, WEBHOOK_SECRET);
+  expect((await sendHook(delivery)).status).toBe(200);
+  return {
+    inv,
+    paymentId: ordered.body.paymentId as string,
+    orderId: ordered.body.checkout.orderId as string,
+    paid,
+    delivery,
+  };
+}
+const ROUTES = ['requestPaymentReversal', 'approvePaymentReversal', 'rejectPaymentReversal'] as const;
+const countOf = async (table: string, p = P) =>
+  (await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.${table} WHERE property_id = $1`, [p]))[0]!
+    .n;
+
+describe('PAY-07 contract-tester coverage: isolation, roles, headers and authentication', () => {
+  it('@isolation BR-ACC-01 / NFR-08: a path through another property of the same tenant is 404 with one denial row per attempt; a request id of another payment is 404 with one denial row each', async () => {
+    const paid = await paidCash('R-12');
+    const other = await paidCash('R-13');
+    const q = pending((await requestReversal(a.accountant.accessToken, paid.id, { reason: 'x' })).body);
+    const qo = pending((await requestReversal(a.accountant.accessToken, other.id, { reason: 'x' })).body);
+    const viaP2 = [
+      await requestReversal(admin, paid.id, { reason: 'x' }, newKey(h), a.p2),
+      await approve(admin, paid.id, q.id, { version: q.version }, newKey(h), a.p2),
+      await reject(admin, paid.id, q.id, { version: q.version, reason: 'x' }, a.p2),
+    ];
+    viaP2.forEach((r, i) => expectDocumented(ROUTES[i]!, r, `other property ${i}`));
+    expect(viaP2.map((r) => [r.status, r.body.error.code])).toEqual([
+      [404, 'NOT_FOUND'],
+      [404, 'NOT_FOUND'],
+      [404, 'NOT_FOUND'],
+    ]);
+    expect(Number((await denialRows(h, paid.id))[0]!.n)).toBe(3);
+    const mismatched = [
+      await approve(a.pm.accessToken, paid.id, qo.id, { version: qo.version }),
+      await reject(a.pm.accessToken, paid.id, qo.id, { version: qo.version, reason: 'x' }),
+    ];
+    mismatched.forEach((r, i) => expectDocumented(ROUTES[i + 1]!, r, `other payment's request ${i}`));
+    expect(mismatched.map((r) => r.status)).toEqual([404, 404]);
+    expect(Number((await denialRows(h, qo.id))[0]!.n)).toBe(2);
+    for (const id of [paid.id, other.id]) {
+      const still = await h.get(`${PAY(P)}/${id}`, admin);
+      expect(still.body).toMatchObject({ state: 'success', reversalRequests: [{ state: 'pending' }] });
+    }
+  });
+
+  it('PAY-07 / BRD matrix: an accountant, front desk, auditor or consumer may not reject (403); a tenant administrator who did not request may (200)', async () => {
+    const paid = await paidCash('R-14');
+    const q = pending((await requestReversal(a.accountant.accessToken, paid.id, { reason: 'x' })).body);
+    for (const who of [a.accountant, a.frontDesk, a.auditor, a.consumer]) {
+      const r = await reject(who.accessToken, paid.id, q.id, { version: q.version, reason: 'x' });
+      expectDocumented('rejectPaymentReversal', r, `reject ${who.role}`);
+      expect([r.status, r.body.error.code], who.role).toEqual([403, 'FORBIDDEN']);
+    }
+    const byAdmin = await reject(admin, paid.id, q.id, { version: q.version, reason: 'Not needed' });
+    expectDocumented('rejectPaymentReversal', byAdmin, 'admin rejects');
+    expect(byAdmin.status, JSON.stringify(byAdmin.body)).toBe(200);
+    expect(byAdmin.body.reversalRequests).toEqual([
+      expect.objectContaining({ id: q.id, state: 'rejected', decidedBy: a.admin.userId }),
+    ]);
+  });
+
+  it('ADR-0007 / API-05: approve without a key or with a malformed key is 400; every route is 401 without a token and 426 below the client minimum; an approval key reused with another version is 422', async () => {
+    const paid = await paidCash('R-15');
+    const q = pending((await requestReversal(a.accountant.accessToken, paid.id, { reason: 'x' })).body);
+    const noKey = await approve(a.pm.accessToken, paid.id, q.id, { version: q.version }, null);
+    const badKey = await approve(a.pm.accessToken, paid.id, q.id, { version: q.version }, 'short');
+    for (const [r, label] of [
+      [noKey, 'no key'],
+      [badKey, 'bad key'],
+    ] as const)
+      expectDocumented('approvePaymentReversal', r, label);
+    expect([noKey.status, noKey.body.error.code]).toEqual([400, 'IDEMPOTENCY_KEY_REQUIRED']);
+    expect([badKey.status, badKey.body.error.code]).toEqual([400, 'IDEMPOTENCY_KEY_INVALID']);
+    const noAuth = [
+      await requestReversal(null, paid.id, { reason: 'x' }),
+      await approve(null, paid.id, q.id, { version: q.version }),
+      await reject(null, paid.id, q.id, { version: q.version, reason: 'x' }),
+    ];
+    noAuth.forEach((r, i) => expectDocumented(ROUTES[i]!, r, `401 ${i}`));
+    expect(noAuth.map((r) => [r.status, r.body.error.code])).toEqual([
+      [401, 'UNAUTHENTICATED'],
+      [401, 'UNAUTHENTICATED'],
+      [401, 'UNAUTHENTICATED'],
+    ]);
+    const old = { 'x-client-version': '0.0.1' };
+    const tooOld = [
+      await requestReversal(a.accountant.accessToken, paid.id, { reason: 'x' }, newKey(h), P, old),
+      await approve(a.pm.accessToken, paid.id, q.id, { version: q.version }, newKey(h), P, old),
+      await reject(a.pm.accessToken, paid.id, q.id, { version: q.version, reason: 'x' }, P, old),
+    ];
+    tooOld.forEach((r, i) => expectDocumented(ROUTES[i]!, r, `426 ${i}`));
+    expect(tooOld.map((r) => [r.status, r.body.error.code])).toEqual([
+      [426, 'CLIENT_UPDATE_REQUIRED'],
+      [426, 'CLIENT_UPDATE_REQUIRED'],
+      [426, 'CLIENT_UPDATE_REQUIRED'],
+    ]);
+    expect(await h.get(`${PAY(P)}/${paid.id}`, admin)).toMatchObject({ body: { state: 'success' } });
+    const k = newKey(h);
+    expect((await approve(a.pm.accessToken, paid.id, q.id, { version: q.version }, k)).status).toBe(200);
+    const reuse = await approve(a.pm.accessToken, paid.id, q.id, { version: q.version + 3 }, k);
+    expectDocumented('approvePaymentReversal', reuse, 'key reuse');
+    expect([reuse.status, reuse.body.error.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED']);
+    await expectBooks('headers');
+  });
+});
+
+describe('PAY-07 / ADR-0011 contract-tester coverage: sources, decisions and races over HTTP', () => {
+  it('ADR-0011: pending_confirmation, rejected, a received cheque, a bounced cheque and an initiated online payment cannot be requested (409 INVALID_STATE), nothing written', async () => {
+    const out: Record<string, unknown> = {};
+    await freshInvoice('R-16');
+    const acc = await acct('R-16');
+    const back = new Date(Date.parse(`${today()}T00:00:00Z`) - 40 * 86_400_000).toISOString().slice(0, 10);
+    const pend = await offline(a.accountant.accessToken, { ...cash(acc), paymentDate: back });
+    expect(pend.body.state).toBe('pending_confirmation');
+    const r1 = await requestReversal(a.accountant.accessToken, pend.body.id, { reason: 'x' });
+    out.pending = [r1.status, r1.body.error?.code];
+    const rej = await h.post(`${PAY(P)}/${pend.body.id}/reject`, a.pm.accessToken, {
+      version: pend.body.version,
+      reason: 'No',
+    });
+    expect(rej.body.state).toBe('rejected');
+    const r2 = await requestReversal(a.accountant.accessToken, pend.body.id, { reason: 'x' });
+    out.rejected = [r2.status, r2.body.error?.code];
+    await freshInvoice('R-17');
+    const chq = await offline(a.accountant.accessToken, {
+      ...cash(await acct('R-17')),
+      mode: 'cheque',
+      bankName: 'Synthetic Test Bank',
+      chequeNumber: '009901',
+      chequeDate: today(),
+    });
+    expect(chq.body.state).toBe('received');
+    const r3 = await requestReversal(a.accountant.accessToken, chq.body.id, { reason: 'x' });
+    out.received = [r3.status, r3.body.error?.code];
+    const step = (version: number, status: string) =>
+      h.req('post', `${PAY(P)}/${chq.body.id}/cheque-status`, {
+        token: a.accountant.accessToken,
+        body: { version, status, date: today(), ...(status === 'bounced' ? { reason: 'Funds insufficient' } : {}) },
+        headers: headers(newKey(h)),
+      });
+    const dep = await step(chq.body.version, 'deposited');
+    const bnc = await step(dep.body.version, 'bounced');
+    expect(bnc.body.state).toBe('bounced');
+    const r4 = await requestReversal(a.accountant.accessToken, chq.body.id, { reason: 'x' });
+    out.bounced = [r4.status, r4.body.error?.code];
+    const inv = await freshInvoice('R-18');
+    const ordered = await h.req('post', `${PAY(P)}/online/orders`, {
+      token: a.accountant.accessToken,
+      body: { invoiceIds: [inv] },
+      headers: headers(newKey(h)),
+    });
+    const r5 = await requestReversal(a.accountant.accessToken, ordered.body.paymentId, { reason: 'x' });
+    out.initiated = [r5.status, r5.body.error?.code];
+    for (const r of [r1, r2, r3, r4, r5]) expectDocumented('requestPaymentReversal', r, 'illegal source');
+    expect(out).toEqual({
+      pending: [409, 'INVALID_STATE'],
+      rejected: [409, 'INVALID_STATE'],
+      received: [409, 'INVALID_STATE'],
+      bounced: [409, 'INVALID_STATE'],
+      initiated: [409, 'INVALID_STATE'],
+    });
+    const requests = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.payment_approval WHERE kind = 'reversal' AND payment_id = ANY($1::uuid[])`,
+      [[pend.body.id, chq.body.id, ordered.body.paymentId]],
+    );
+    expect(requests[0]!.n).toBe('0');
+    await expectBooks('illegal sources');
+  });
+
+  it('OQ-07 / RCT-02: a rejected request cannot be rejected again (409 reversal_decided); a new request is then approved; an approved one cannot be rejected; no receipt number is taken', async () => {
+    const paid = await paidCash('R-19');
+    const seriesBefore = await countOf('receipt');
+    const q = pending((await requestReversal(a.accountant.accessToken, paid.id, { reason: 'x' })).body);
+    expect((await reject(a.pm.accessToken, paid.id, q.id, { version: q.version, reason: 'No' })).status).toBe(200);
+    const again = await reject(a.pm.accessToken, paid.id, q.id, { version: q.version + 1, reason: 'again' });
+    expectDocumented('rejectPaymentReversal', again, 're-reject');
+    expect([again.status, again.body.error.code, again.body.error.details]).toEqual([
+      409,
+      'INVALID_STATE',
+      [{ reason: 'reversal_decided' }],
+    ]);
+    const q2 = pending((await requestReversal(a.accountant.accessToken, paid.id, { reason: 'Really' })).body);
+    expect(q2.id).not.toBe(q.id);
+    const done = await approve(a.pm.accessToken, paid.id, q2.id, { version: q2.version });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    expect(done.body.reversalRequests.map((r: { state: string }) => r.state)).toEqual(['rejected', 'approved']);
+    const late = await reject(a.pm.accessToken, paid.id, q2.id, { version: q2.version + 1, reason: 'late' });
+    expectDocumented('rejectPaymentReversal', late, 'reject approved');
+    expect([late.status, late.body.error.code]).toEqual([409, 'INVALID_STATE']);
+    expect(await countOf('receipt')).toBe(seriesBefore);
+    const rcpt = await h.get(`/properties/${P}/receipts/${paid.receipt.id}`, admin);
+    expect(rcpt.body).toMatchObject({
+      number: paid.receipt.number,
+      state: 'cancelled',
+      cancelledCause: 'payment_reversed',
+    });
+    await expectBooks('re-decide');
+  });
+
+  it('OQ-142 / BR-PAY-02 / ADR-0006: a second capture posted to advance is reversed; after the order payment is reversed, webhook redelivery, a fresh event, order.paid and /verify change nothing', async () => {
+    const first = await onlineCapture('R-20');
+    const second = await gateway.checkout(first.orderId);
+    expect((await sendHook(gateway.webhook('payment.captured', second.payment, WEBHOOK_SECRET))).status).toBe(200);
+    const [extra] = await sql<{ id: string; review: string | null }>(
+      h,
+      `SELECT id, capture_review AS review FROM receivables.payment WHERE gateway_payment_id = $1`,
+      [second.payment.paymentId],
+    );
+    expect(extra?.review).toBe('second_capture');
+    const asked = await requestReversal(a.accountant.accessToken, extra!.id, { reason: 'Second capture returned' });
+    expectDocumented('requestPaymentReversal', asked, 'second capture');
+    const q = pending(asked.body);
+    const done = await approve(a.pm.accessToken, extra!.id, q.id, { version: q.version });
+    expectDocumented('approvePaymentReversal', done, 'second capture');
+    expect([done.status, done.body.state, done.body.advanceMinor]).toEqual([200, 'reversed', 0]);
+    expect(await invoiceOf(first.inv)).toMatchObject({ status: 'paid' });
+    const [ev] = await sql<{ payload: Record<string, unknown> }>(
+      h,
+      `SELECT payload FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = 'receivables.payment.reversed.v1'`,
+      [extra!.id],
+    );
+    expect(REVERSAL_EVENT_SCHEMAS['receivables.payment.reversed.v1'].safeParse(ev?.payload).success).toBe(true);
+    expect(ev?.payload).toMatchObject({ invoices: [], reversedMinor: '0', advanceReversedMinor: '118000' });
+    await expectBooks('second capture');
+
+    const q2 = pending(
+      (await requestReversal(a.accountant.accessToken, first.paymentId, { reason: 'Wrong flat' })).body,
+    );
+    expect((await approve(a.pm.accessToken, first.paymentId, q2.id, { version: q2.version })).status).toBe(200);
+    const [ledgerBefore, paymentsBefore] = [await countOf('ledger_entry'), await countOf('payment')];
+    const same = await sendHook(first.delivery);
+    const fresh = await sendHook(gateway.webhook('payment.captured', first.paid.payment, WEBHOOK_SECRET));
+    const orderPaid = await sendHook(gateway.webhook('order.paid', first.paid.payment, WEBHOOK_SECRET));
+    const verify = await h.req('post', `${PAY(P)}/${first.paymentId}/verify`, {
+      token: a.accountant.accessToken,
+      body: { gatewayPaymentId: first.paid.payment.paymentId, signature: first.paid.signature },
+      headers: headers(newKey(h)),
+    });
+    expectDocumented('verifyOnlinePayment', verify, 'verify after reversal');
+    expect([same.status, fresh.status, orderPaid.status, verify.status]).toEqual([200, 200, 200, 200]);
+    expect(verify.body.state).toBe('reversed');
+    expect([await countOf('ledger_entry'), await countOf('payment')]).toEqual([ledgerBefore, paymentsBefore]);
+    const now = await h.get(`${PAY(P)}/${first.paymentId}`, admin);
+    expect(now.body).toMatchObject({ state: 'reversed', receipt: { state: 'cancelled' } });
+    expect(await invoiceOf(first.inv)).toMatchObject({ status: 'posted', amountPaidMinor: 0 });
+    await expectBooks('after redelivery');
+  });
+
+  it('@concurrency PAY-07: two requests of one payment at once under different keys: one 201, one 409; one request stored', async () => {
+    const paid = await paidCash('R-21');
+    const answers = await Promise.all([
+      requestReversal(a.accountant.accessToken, paid.id, { reason: 'a' }),
+      requestReversal(admin, paid.id, { reason: 'b' }),
+    ]);
+    answers.forEach((r) => expectDocumented('requestPaymentReversal', r, 'race'));
+    expect(answers.map((r) => r.status).sort()).toEqual([201, 409]);
+    const stored = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.payment_approval WHERE kind = 'reversal' AND payment_id = $1`,
+      [paid.id],
+    );
+    expect(stored[0]!.n).toBe('1');
+  });
+});
+
+/**
+ * I5 slice 5 fix pass (OQ-155, OQ-67, OQ-04; ADR-0015): a reversal approval is a money write under the full posting gate. A
+ * property of its own (an entity change on the shared property would stop the other tests), its own property manager. Last in the
+ * file: it moves the harness clock one day forward so the successor entity takes effect.
+ */
+describe('OQ-155 a reversal approval under the posting gate, over HTTP', () => {
+  it('OQ-155: a waiting request blocks an entity change (409 ENTITY_CHANGE_BLOCKED reversal_pending); with a change pending the approval is 409 ENTITY_CHANGE_PENDING; once the successor is in force 409 INVALID_STATE entity_changed; rejections still answer 200; nothing moves; BR-MNY-04', async () => {
+    const N = await makeProperty(h, admin, 'Reversal Gate', { unitCodes: ['G-1', 'G-2'] });
+    const pm = await createStaff(h, admin, 'PROPERTY_MANAGER', [N.id], 'pm-reversal-gate');
+    const NP = (id = '') => `/properties/${N.id}/payments${id}`;
+    const pay = async (unit: string) => {
+      const inv = await postInvoice(h, admin, N.id, unitBody(N.units[unit]!, [LINE]));
+      expect(inv.status, JSON.stringify(inv.body)).toBe(201);
+      const account = (await accountOf(h, N.id, N.units[unit]!))!.id;
+      const res = await h.req('post', NP('/offline'), {
+        token: admin,
+        body: { accountId: account, mode: 'cash', amountMinor: 118_000, paymentDate: today() },
+        headers: headers(newKey(h)),
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      return { invoiceId: inv.body.id as string, payment: res.body as { id: string; receipt: { id: string } } };
+    };
+    const one = await pay('G-1');
+    const two = await pay('G-2');
+    const change = async () => {
+      const [row] = await sql<{ id: string; version: number }>(
+        h,
+        `SELECT id, version FROM receivables.collecting_entity WHERE property_id = $1 AND cancelled_at IS NULL
+          ORDER BY effective_from DESC LIMIT 1`,
+        [N.id],
+      );
+      return h.req('post', `/properties/${N.id}/collecting-entities`, {
+        token: admin,
+        body: {
+          legalName: 'Reversal Gate Successor Trust',
+          taxRegistration: newGstin(),
+          bank: BANK,
+          replacesEntityId: row!.id,
+          replacesVersion: row!.version,
+        },
+        headers: { 'Idempotency-Key': newKey(h) },
+      });
+    };
+    const ask = (paymentId: string) => requestReversal(admin, paymentId, { reason: 'Recorded twice' }, newKey(h), N.id);
+
+    // A waiting request blocks a change (OQ-155, as an uncleared cheque does).
+    const q1 = pending((await ask(one.payment.id)).body);
+    const blocked = await change();
+    expectDocumented('createCollectingEntity', blocked, 'blocked by a waiting reversal');
+    expect([blocked.status, blocked.body.error.code, blocked.body.error.details]).toEqual([
+      409,
+      'ENTITY_CHANGE_BLOCKED',
+      [{ blockers: ['reversal_pending'] }],
+    ]);
+    expect(
+      (await reject(pm.accessToken, one.payment.id, q1.id, { version: q1.version, reason: 'No' }, N.id)).status,
+    ).toBe(200);
+    const scheduled = await change();
+    expect(scheduled.status, JSON.stringify(scheduled.body)).toBe(201);
+
+    // A change pending: the approval is refused, a rejection is not.
+    const q2 = pending((await ask(one.payment.id)).body);
+    const q3 = pending((await ask(two.payment.id)).body);
+    const ledgerBefore = await countOf('ledger_entry', N.id);
+    const refused = await approve(pm.accessToken, one.payment.id, q2.id, { version: q2.version }, newKey(h), N.id);
+    expectDocumented('approvePaymentReversal', refused, 'pending change');
+    expect([refused.status, refused.body.error.code]).toEqual([409, 'ENTITY_CHANGE_PENDING']);
+    const rejectedPending = await reject(
+      pm.accessToken,
+      two.payment.id,
+      q3.id,
+      { version: q3.version, reason: 'No' },
+      N.id,
+    );
+    expect(rejectedPending.status, JSON.stringify(rejectedPending.body)).toBe(200);
+    expectDocumented('rejectPaymentReversal', rejectedPending, 'reject under a pending change');
+
+    // The successor in force: the approval is INVALID_STATE entity_changed, a rejection still answers 200.
+    h.clock.advanceMs(86_400_000);
+    const changed = await approve(pm.accessToken, one.payment.id, q2.id, { version: q2.version }, newKey(h), N.id);
+    expectDocumented('approvePaymentReversal', changed, 'entity changed');
+    expect([changed.status, changed.body.error.code, changed.body.error.details]).toEqual([
+      409,
+      'INVALID_STATE',
+      [{ reason: 'entity_changed' }],
+    ]);
+    const rejectedChanged = await reject(
+      pm.accessToken,
+      one.payment.id,
+      q2.id,
+      { version: q2.version, reason: 'Too late' },
+      N.id,
+    );
+    expect(rejectedChanged.status, JSON.stringify(rejectedChanged.body)).toBe(200);
+
+    // Nothing moved.
+    expect(await countOf('ledger_entry', N.id)).toBe(ledgerBefore);
+    for (const p of [one, two]) {
+      const view = await h.get(NP(`/${p.payment.id}`), admin);
+      expect(view.body).toMatchObject({ state: 'success', receipt: { state: 'issued' } });
+      expect((await h.get(`/properties/${N.id}/invoices/${p.invoiceId}`, admin)).body).toMatchObject({
+        status: 'paid',
+      });
+    }
+    await expectBooks('posting gate', N.id);
   });
 });

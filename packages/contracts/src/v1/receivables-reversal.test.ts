@@ -80,7 +80,8 @@ describe('PAY-07 the reversal routes', () => {
       expect(codesOf(route(id))[403]).toEqual(['FORBIDDEN', 'MODULE_DISABLED']);
     }
     expect(codesOf(route('requestPaymentReversal'))[409]).not.toContain('ENTITY_CHANGE_PENDING');
-    expect(codesOf(route('approvePaymentReversal'))[409]).not.toContain('ENTITY_CHANGE_PENDING');
+    // A4 / OQ-155 (fix pass): an approval is a money write under the full posting gate, so it documents ENTITY_CHANGE_PENDING.
+    expect(codesOf(route('approvePaymentReversal'))[409]).toContain('ENTITY_CHANGE_PENDING');
   });
 
   it('PAY-07 / PAY-13: the approve route says an online reversal moves only our books (no gateway refund)', () => {
@@ -158,5 +159,83 @@ describe('PAY-07 / OQ-128 the reversal event', () => {
 
   it('ADR-0006: the reversal registry carries payment.reversed.v1 and receipt.cancelled.v1', () => {
     expect(Object.keys(REVERSAL_EVENT_SCHEMAS).sort()).toEqual([PAYMENT_REVERSED_V1, RECEIPT_CANCELLED_V1].sort());
+  });
+});
+
+/**
+ * I5 slice 5 fix pass (OQ-155, OQ-157, contract-tester F7): the approval documents the posting gate's refusals and the entity
+ * routes the new blocker; the reversal event carries the payment's optional purpose and booking (as payment.succeeded.v1); the
+ * reversal request view states its times as date-time and its version from 1, as the other views do.
+ */
+describe('OQ-155 the reversal approval under the posting gate', () => {
+  it('OQ-155: approve documents 409 ENTITY_CHANGE_PENDING and INVALID_STATE (entity_changed); its description says so', () => {
+    expect(codesOf(route('approvePaymentReversal'))[409]).toEqual(
+      expect.arrayContaining(['ENTITY_CHANGE_PENDING', 'INVALID_STATE', 'VERSION_CONFLICT', 'CONFLICT']),
+    );
+    const d = doc.paths[`${API_BASE_PATH}${route('approvePaymentReversal').path}`]!.post!.description ?? '';
+    expect(d).toContain('ENTITY_CHANGE_PENDING');
+    expect(d).toContain('entity_changed');
+    expect(codesOf(route('rejectPaymentReversal'))[409]).not.toContain('ENTITY_CHANGE_PENDING');
+  });
+
+  it('OQ-155: the collecting-entity change routes document a waiting reversal request as a blocker (ENTITY_CHANGE_BLOCKED)', () => {
+    for (const id of ['createCollectingEntity', 'updateCollectingEntity']) {
+      const r = route(id);
+      const d = doc.paths[`${API_BASE_PATH}${r.path}`]![r.method]!.description ?? '';
+      expect(d, id).toMatch(/reversal request/i);
+      expect(codesOf(r)[409], id).toContain('ENTITY_CHANGE_BLOCKED');
+    }
+  });
+});
+
+describe('OQ-157 the reversal event names what the payment was for', () => {
+  const base = {
+    paymentId: ID,
+    accountId: ID,
+    collectingEntityId: ID,
+    channel: 'online',
+    mode: 'online',
+    requestId: ID,
+    reversedOn: '2026-11-27',
+    amountMinor: '118000',
+    reversedMinor: '118000',
+    advanceReversedMinor: '0',
+    invoices: [{ invoiceId: ID, amountMinor: '118000', state: 'posted' }],
+    creditReversedMinor: '0',
+    creditInvoices: [],
+    receiptId: ID,
+    receiptVersion: 2,
+    paymentVersion: 2,
+  };
+
+  it('OQ-157: purpose and bookingId are optional and strict: without them, with invoices, with a booking', () => {
+    expect(PaymentReversedPayloadSchema.parse(base)).toEqual(base);
+    expect(PaymentReversedPayloadSchema.parse({ ...base, purpose: 'invoices' })).toEqual({
+      ...base,
+      purpose: 'invoices',
+    });
+    const booking = { ...base, purpose: 'booking', bookingId: ID };
+    expect(PaymentReversedPayloadSchema.parse(booking)).toEqual(booking);
+    for (const bad of [{ purpose: 'refund' }, { bookingId: 'BKG-0001' }, { bookingReference: ID }])
+      expect(PaymentReversedPayloadSchema.safeParse({ ...base, ...bad }).success, JSON.stringify(bad)).toBe(false);
+  });
+
+  it('OQ-157 / OQ-147: the field names match payment.succeeded.v1 (purpose, bookingId)', () => {
+    const keys = Object.keys(PaymentReversedPayloadSchema.shape);
+    expect(keys).toEqual(expect.arrayContaining(['purpose', 'bookingId']));
+  });
+});
+
+describe('contract-tester F7 the reversal request view', () => {
+  const view = (over: Record<string, unknown>) => ({
+    ...examples.approvePaymentReversal.response,
+    reversalRequests: [{ ...examples.approvePaymentReversal.response.reversalRequests[0], ...over }],
+  });
+
+  it('F7: requestedAt and decidedAt are date-time; version is a whole number from 1', () => {
+    expect(PaymentView.safeParse(view({})).success).toBe(true);
+    for (const bad of [{ requestedAt: '2026-11-27' }, { decidedAt: 'yesterday' }, { version: 0 }])
+      expect(PaymentView.safeParse(view(bad)).success, JSON.stringify(bad)).toBe(false);
+    expect(PaymentView.safeParse(view({ decidedAt: null, decidedBy: null, state: 'pending' })).success).toBe(true);
   });
 });
