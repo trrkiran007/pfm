@@ -35,7 +35,8 @@ const order = {
   400: ['VALIDATION_FAILED'],
   403: ['FORBIDDEN', 'MODULE_DISABLED'],
   404: ['NOT_FOUND'],
-  409: ['INVALID_STATE', 'ENTITY_CHANGE_PENDING', 'CONFLICT'],
+  // OQ-151: no ENTITY_CHANGE_PENDING: an open balance already blocks an entity change, so no order request can meet one.
+  409: ['INVALID_STATE', 'CONFLICT'],
   422: ['GATEWAY_NOT_CONFIGURED', 'NO_COLLECTING_ENTITY', 'PROPERTY_ARCHIVED'],
   429: ['RATE_LIMITED'],
   503: ['GATEWAY_UNAVAILABLE'],
