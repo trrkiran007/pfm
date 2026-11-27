@@ -46,9 +46,14 @@ export interface ChangeUsage {
    * cheque received or deposited and an online payment initiated). Absent counts as none.
    */
   readonly unsettledPayments?: number;
+  /**
+   * OQ-155 (I5 slice 5 fix): reversal requests of the property waiting for a decision. An approval is a money write under the
+   * entity the payment was recorded with, so a waiting request blocks a change as an uncleared cheque does. Absent counts as none.
+   */
+  readonly pendingReversals?: number;
 }
 
-export type ChangeBlocker = 'balance' | 'advance' | 'unfinished_run' | 'unsettled_payment';
+export type ChangeBlocker = 'balance' | 'advance' | 'unfinished_run' | 'unsettled_payment' | 'reversal_pending';
 
 const invalid = (field: string, message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'Validation failed', [{ field, message }]);
@@ -168,6 +173,7 @@ export function blockersOfChange(usage: ChangeUsage): ChangeBlocker[] {
   if (usage.accountsWithAdvance > 0) out.push('advance');
   if (usage.unfinishedRuns > 0) out.push('unfinished_run');
   if ((usage.unsettledPayments ?? 0) > 0) out.push('unsettled_payment');
+  if ((usage.pendingReversals ?? 0) > 0) out.push('reversal_pending');
   return out;
 }
 

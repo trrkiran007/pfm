@@ -123,6 +123,21 @@ export function reversalDecision(input: {
   return err(domainError('FORBIDDEN', 'Your role cannot decide a payment reversal', [{ kind: 'reversal' }]));
 }
 
+/**
+ * OQ-155 / ADR-0015 addendum E: an approved reversal posts under the collecting entity the payment was recorded with. The caller
+ * entered the full posting gate first (a pending change is ENTITY_CHANGE_PENDING there); when another entity is in force the
+ * approval is INVALID_STATE `entity_changed`, as a cheque status change is. A waiting request blocks a change (`reversal_pending`
+ * of `blockersOfChange`), so this is met only by a request made while a change was already scheduled.
+ */
+export function reversalEntityCheck(input: {
+  readonly paymentEntityId: string;
+  readonly inForceEntityId: string;
+}): Result<true, DomainError> {
+  if (input.paymentEntityId !== input.inForceEntityId)
+    return err(invalidState('The collecting entity changed since this payment was recorded', 'entity_changed'));
+  return ok(true);
+}
+
 /** The whole reversal, as `bounceWithCredit` plans it with the money in effect. */
 export interface ReversalPlan {
   readonly credit: LotCreditReversal;
