@@ -390,6 +390,7 @@ export class PgPaymentRepository implements PaymentRepository {
     return out;
   }
 
+  /** OQ-07: decides a recording approval (cash limit, back-dating); a reversal request is decided only by decideReversalRequest. */
   async decideApproval(
     id: string,
     decision: { readonly decision: 'approved' | 'rejected'; readonly reason: string | null; readonly decidedAt: Date },
@@ -398,7 +399,7 @@ export class PgPaymentRepository implements PaymentRepository {
       `UPDATE receivables.payment_approval
           SET decision = $4, reason = $5, decided_by = $6, decided_at = $7, updated_at = now(), updated_by = $6,
               version = version + 1
-        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND decision IS NULL`,
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND decision IS NULL AND kind <> 'reversal'`,
       [id, this.tenantId, this.propertyId, decision.decision, decision.reason, this.actorId, decision.decidedAt],
     );
     return rowCount === 1;
