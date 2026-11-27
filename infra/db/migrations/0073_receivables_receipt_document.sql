@@ -1,5 +1,5 @@
--- 0073_receivables_receipt_document: the document row of each receipt, the template version an invoice printed, the receipt
--- renderer's lease, and the narrow verification read of RCT-08 (RCT-01, RCT-03 to RCT-06, RCT-08, OQ-98, OQ-100, OQ-108,
+-- 0073_receivables_receipt_document: the document row of each receipt, the template version an invoice printed and the receipt
+-- renderer's lease (RCT-01, RCT-03 to RCT-06, RCT-08, OQ-98, OQ-100, OQ-108,
 -- OQ-120, OQ-128, NFR-08; ADR-0004, ADR-0008 with Addendum A2; I5 slice 6). Runs as ps_migrator. Touches only the receivables
 -- schema. Forward only: 0040, 0051 and 0052 are not edited.
 
@@ -112,21 +112,9 @@ $$;
 CREATE TRIGGER invoice_template_version_once BEFORE UPDATE ON receivables.invoice
   FOR EACH ROW EXECUTE FUNCTION receivables.invoice_template_version_once();
 
--- ---------- RCT-08 / NFR-08: the public verification read ----------
--- The public page names no tenant: the token is its only input. The API computes the token's HMAC under every configured key
--- version and runs one ps_app transaction with NO tenant and NO property in context, setting only `app.receipt_verification`
--- (a comma-separated list of hex HMACs, transaction-local). This permissive policy then shows exactly the receipts whose stored
--- HMAC is in that list, for SELECT only; with a tenant in context it shows nothing beyond the tenant policy. No other table
--- gains a policy, so the transaction sees no payment, document or payer; the API reads the property name through tenancy's
--- published query under the receipt's own tenant. No ps_system scope is added (ADR-0004).
-CREATE FUNCTION receivables.receipt_verification_hmacs() RETURNS text[]
-  LANGUAGE sql STABLE PARALLEL SAFE
-  AS $$ SELECT string_to_array(NULLIF(current_setting('app.receipt_verification', true), ''), ',') $$;
-GRANT EXECUTE ON FUNCTION receivables.receipt_verification_hmacs() TO ps_app;
-
-CREATE POLICY receipt_verification ON receivables.receipt FOR SELECT TO ps_app
-  USING (
-    platform.current_tenant_id() IS NULL
-    AND platform.current_property_id() IS NULL
-    AND encode(token_hmac, 'hex') = ANY (receivables.receipt_verification_hmacs())
-  );
+-- ---------- RCT-08 / NFR-08: the public verification read (not added; owner ruling needed) ----------
+-- The public page names no tenant, so a lookup by token HMAC needs a read of receivables.receipt with no tenant in context.
+-- Under the ADR-0004 rules every receivables table has exactly the tenant_isolation and property_scope policies and nothing
+-- widens them (asserted in packages/infrastructure/receivables/test/qa-catalogue.int.test.ts and payments-schema.int.test.ts),
+-- and only ps_system bypasses RLS. A narrow verification policy, a ps_system scope, or a tenant-qualified link each need an
+-- owner ruling (I5 slice 6 report, OQ proposal), so none is added here: the lookup reads nothing until that ruling.

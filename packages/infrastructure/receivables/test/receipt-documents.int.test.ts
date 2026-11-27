@@ -419,44 +419,72 @@ describe('RCT-01 / BR-MNY-03 the receipt document row (migration 0073)', () => {
   });
 });
 
-describe('RCT-08 / OQ-120 the verification lookup (the narrow RLS path of 0073)', () => {
-  it('RCT-08: the lookup finds exactly the receipt whose HMAC matches, across tenants, and answers its five fields; another token answers nothing', async () => {
+describe('RCT-08 / OQ-120 the verification lookup (no tenant-less read until the owner rules; slice 6 OQ proposal)', () => {
+  /**
+   * A test-only lookup that knows the receipt's tenant: it proves the service answers the five stored fields from real rows.
+   * Production binds PgReceiptVerificationLookup, which reads with no tenant in context and so finds nothing under the
+   * ADR-0004 rules until the owner rules on the narrow path (a policy, a ps_system scope or a tenant-qualified link).
+   */
+  const tenantLookup = (tenantId: string) => ({
+    find: async (hmacs: readonly Uint8Array[]) =>
+      withRequestTransaction(db.appPool, { tenantId, propertyId: null, userId: null }, async ({ client }) => {
+        const { rows: found } = await client.query<{
+          property_id: string;
+          number: string;
+          issue_date: string;
+          amount_minor: bigint;
+          state: 'issued' | 'provisional' | 'cancelled';
+          token_hmac: Buffer;
+          v: number;
+        }>(
+          `SELECT property_id, number, issue_date::text AS issue_date, amount_minor, state, token_hmac,
+                  verification_hmac_key_version AS v
+             FROM receivables.receipt WHERE token_hmac = ANY($1::bytea[])`,
+          [hmacs.map((h) => Buffer.from(h))],
+        );
+        const r = found[0];
+        return r
+          ? {
+              tenantId,
+              propertyId: r.property_id,
+              number: r.number,
+              issueDate: r.issue_date,
+              amountMinor: BigInt(r.amount_minor),
+              state: r.state,
+              tokenHmac: new Uint8Array(r.token_hmac),
+              tokenHmacKeyVersion: r.v,
+            }
+          : null;
+      }),
+  });
+
+  it('RCT-08: from real rows the service answers exactly the five fields of the receipt the printed token names', async () => {
     const f = await fixture();
-    const other = await fixture();
-    const mine = await paidCash(f);
-    const theirs = await paidCash(other, 150_000n);
-    expect(await render(f, mine.receiptId)).toBe('rendered');
-    expect(await render(other, theirs.receiptId)).toBe('rendered');
-    const tokenOf = (x: Fixture) => x.rendered[0]!.document.verification!.link.split('/').pop()!;
-    const lookup = new PgReceiptVerificationLookup(db.appPool);
+    const { receiptId } = await paidCash(f);
+    expect(await render(f, receiptId)).toBe('rendered');
+    const token = f.rendered[0]!.document.verification!.link.split('/').pop()!;
     const svc = new ReceiptVerificationService({
-      lookup,
+      lookup: tenantLookup(f.w.tenant),
       hasher: vault,
       limiter: { hit: async () => ({ allowed: true }) },
       properties: {
         find: async (t, p) =>
-          (t === f.w.tenant && p === f.property) || (t === other.w.tenant && p === other.property)
-            ? { timezone: 'Asia/Kolkata', archived: false, name: t === f.w.tenant ? 'Green Meadows' : 'Meadows Club' }
+          t === f.w.tenant && p === f.property
+            ? { timezone: 'Asia/Kolkata', archived: false, name: 'Green Meadows' }
             : null,
       },
     });
-    const mineAnswer = await svc.verify(tokenOf(f), { requestId: 'v1', ip: '198.51.100.1', userAgent: null });
-    expect(mineAnswer.ok && mineAnswer.value).toEqual({
+    const answer = await svc.verify(token, { requestId: 'v1', ip: '198.51.100.1', userAgent: null });
+    expect(answer.ok && answer.value).toEqual({
       number: f.rendered[0]!.document.number,
       date: TODAY,
       amount: { minor: 118_000n, currency: 'INR' },
       propertyName: 'Green Meadows',
       status: 'VALID',
     });
-    const theirAnswer = await svc.verify(tokenOf(other), { requestId: 'v2', ip: '198.51.100.1', userAgent: null });
-    expect(theirAnswer.ok && theirAnswer.value).toMatchObject({
-      amount: { minor: 150_000n },
-      propertyName: 'Meadows Club',
-    });
-    expect(await lookup.find([vault.hmacOf('AAAAAAAAAAAAAAAAAAAAAA', 1)])).toBeNull();
   });
 
-  it('@isolation NFR-08: with a tenant in context the verification setting reveals nothing; without one, only the matching row; the policy never allows a write', async () => {
+  it('@isolation NFR-08: no ps_app session reads a receipt without a tenant in context, whatever it sets; the production lookup answers nothing; another tenant sees nothing', async () => {
     const f = await fixture();
     const other = await fixture();
     const theirs = await paidCash(other);
@@ -464,7 +492,6 @@ describe('RCT-08 / OQ-120 the verification lookup (the narrow RLS path of 0073)'
       theirs.receiptId,
     ]);
     const hex = row!.hmac.toString('hex');
-    // A tenant session (another tenant) that sets the verification setting sees none of the other tenant's receipts.
     const leaked = await withRequestTransaction(
       db.appPool,
       { tenantId: f.w.tenant, propertyId: null, userId: null },
@@ -474,23 +501,23 @@ describe('RCT-08 / OQ-120 the verification lookup (the narrow RLS path of 0073)'
       },
     );
     expect(leaked).toEqual([]);
-    // With no tenant in context, only the matching receipt is visible, and it cannot be changed through the policy.
     const client = await db.appPool.connect();
     try {
       await client.query('BEGIN');
       await client.query(`SELECT set_config('app.receipt_verification', $1, true)`, [hex]);
-      const visible = (await client.query(`SELECT id FROM receivables.receipt`)).rows.map((r) => r.id as string);
-      expect(visible).toEqual([theirs.receiptId]);
-      const updated = await client.query(`UPDATE receivables.receipt SET version = version WHERE id = $1`, [
-        theirs.receiptId,
-      ]);
-      expect(updated.rowCount).toBe(0);
+      expect((await client.query(`SELECT id FROM receivables.receipt`)).rows).toEqual([]);
+      expect(
+        (await client.query(`UPDATE receivables.receipt SET version = version WHERE id = $1`, [theirs.receiptId]))
+          .rowCount,
+      ).toBe(0);
       expect((await client.query(`SELECT 1 FROM receivables.payment`)).rows).toEqual([]);
-      expect((await client.query(`SELECT 1 FROM receivables.receipt_document`)).rows).toEqual([]);
       await client.query('ROLLBACK');
     } finally {
       client.release();
     }
+    expect(await new PgReceiptVerificationLookup(db.appPool).find([new Uint8Array(row!.hmac)])).toBeNull();
+    // The other tenant's own lookup does not find this tenant's receipt either.
+    expect(await tenantLookup(f.w.tenant).find([new Uint8Array(row!.hmac)])).toBeNull();
   });
 
   it('OQ-120: every configured key version is a candidate; a receipt made under version 1 still verifies once version 2 is current', () => {

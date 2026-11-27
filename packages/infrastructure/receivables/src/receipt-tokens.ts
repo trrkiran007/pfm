@@ -130,10 +130,11 @@ export class PgReceiptTokenRenderReader implements ReceiptTokenRenderReader {
 }
 
 /**
- * RCT-08 / NFR-08 (I5 slice 6, migration 0073): the public verification read. One ps_app transaction with no tenant and no
- * property in context that sets only `app.receipt_verification` (the candidate HMACs, hex, transaction-local and bound as a
- * parameter); the 0073 policy then shows exactly the receipts with one of those HMACs, read-only. It selects the five public
- * facts and what the tenancy read and the constant-time check need, nothing of the payer. No ps_system scope is used.
+ * RCT-08 / NFR-08 (I5 slice 6): the public verification read. One ps_app transaction with no tenant and no property in context
+ * that sets only `app.receipt_verification` (the candidate HMACs, hex, transaction-local, bound as a parameter) and selects the
+ * five public facts and what the tenancy read and the constant-time check need, nothing of the payer. No ps_system scope is
+ * used. Under the ADR-0004 rules (no policy widens tenant_isolation) it finds nothing: the narrow read this setting is meant
+ * for needs an owner ruling (I5 slice 6 report), so every token answers 404 until then (fail closed).
  */
 export class PgReceiptVerificationLookup implements ReceiptVerificationLookup {
   constructor(private readonly pool: Pool) {}
