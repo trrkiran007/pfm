@@ -38,6 +38,8 @@ const document = (over: Partial<ReceiptDocument> = {}): ReceiptDocument => ({
   amountFigures: '₹ 1,180.00',
   amountWords: 'Rupees One Thousand One Hundred Eighty only',
   settled: [{ invoiceNumber: 'GM/2627/000003', amount: '₹ 1,180.00' }],
+  settledTitle: 'Invoices settled',
+  settledEmptyText: 'None (held as advance credit)',
   balanceAfter: '₹ 0.00',
   advanceAfter: null,
   watermark: null,
@@ -59,6 +61,14 @@ async function pdfText(pdf: Uint8Array): Promise<string> {
 }
 
 describe('RCT-03 / RCT-08 the receipt PDF (production render path)', () => {
+  it('F3: the view carries the settled heading and empty text of the document unchanged', () => {
+    const v = receiptDocumentView(
+      document({ settled: [], settledTitle: 'Invoices settled when issued', settledEmptyText: 'On realisation' }),
+      null,
+    );
+    expect([v.settledTitle, v.settledEmptyText]).toEqual(['Invoices settled when issued', 'On realisation']);
+  });
+
   it('RCT-08: the view carries the QR of the verification link and the template images as base64; no token means no QR', () => {
     const v = receiptDocumentView(document(), template);
     expect(v.qr).toEqual(qrMatrix(LINK));
