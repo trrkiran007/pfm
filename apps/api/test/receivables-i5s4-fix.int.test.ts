@@ -6,7 +6,15 @@ import { expectDocumented, expectShape } from './support/receivables-qa-s3';
 import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './support/receivables-s2';
 import { denialRows } from './support/receivables-s3';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
-import { acceptInviteRaw, buildWorld, freshToken, switchTo, type TenantWorld, type World } from './support/world';
+import {
+  acceptInviteRaw,
+  buildWorld,
+  createProperty,
+  freshToken,
+  switchTo,
+  type TenantWorld,
+  type World,
+} from './support/world';
 
 /**
  * I5 slice 4 fix pass over HTTP (OQ-141 to OQ-146, PAY-01, PAY-03, PAY-08, BR-ACC-01, BR-ACC-02, API-05, NFR-07, NFR-08,
@@ -24,6 +32,7 @@ let b: TenantWorld;
 let admin: string;
 let P: string;
 let P2: string;
+let P3: string;
 let credentialId: string;
 let gateway: FakePaymentGateway;
 const units: Record<string, string> = {};
@@ -138,8 +147,9 @@ beforeAll(async () => {
   expect(cred.status, JSON.stringify(cred.body)).toBe(200);
   credentialId = cred.body.credentialId as string;
   expect(cred.body.webhookPath).toBe(`/api/v1/webhooks/payments/razorpay/${a.tenantId}/${credentialId}`);
-  // PAY-08: the second property has a collecting entity but no gateway credential.
-  await setUpProperty(P2, ['G-1'], 'Tower G');
+  // PAY-08: a third residential property of the tenant has a collecting entity but no gateway credential.
+  P3 = await createProperty(h, admin, 'Alpha Fix Third');
+  await setUpProperty(P3, ['G-1'], 'Tower G');
 }, 600_000);
 
 afterAll(async () => {
@@ -317,16 +327,16 @@ describe('F10 BR-ACC-02 the consumer’s pay and verify over HTTP', () => {
 
 describe('F10 PAY-08 / BR-ACC-01 orders over HTTP', () => {
   it('PAY-08: a collecting entity without a credential is 422 GATEWAY_NOT_CONFIGURED; nothing is created at the gateway', async () => {
-    const inv = await freshInvoice('G-1', P2);
+    const inv = await freshInvoice('G-1', P3);
     const calls = gateway.calls.length;
-    const r = await order(a.accountant.accessToken, { invoiceIds: [inv] }, newKey(h), P2);
+    const r = await order(admin, { invoiceIds: [inv] }, newKey(h), P3);
     expect([r.status, r.body.error.code]).toEqual([422, 'GATEWAY_NOT_CONFIGURED']);
     expectDocumented('createOnlinePaymentOrder', r, 'not configured');
     expect(gateway.calls.slice(calls)).toEqual([]);
   });
 
   it('BR-ACC-01: an invoice of the same tenant’s other property named under this one is 404 with a denial row', async () => {
-    const inv = await freshInvoice('G-1', P2);
+    const inv = await freshInvoice('G-1', P3);
     const r = await order(a.accountant.accessToken, { invoiceIds: [inv] });
     expect(r.status).toBe(404);
     expectDocumented('createOnlinePaymentOrder', r, 'other property');

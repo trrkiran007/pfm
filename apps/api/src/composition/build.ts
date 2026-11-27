@@ -31,7 +31,6 @@ import {
   LoggingAlertSink,
   S3PostUploadSigner,
   SystemClock,
-  SystemTenantDirectory,
   UuidV7Generator,
   type Env,
   type Logger,
@@ -99,10 +98,9 @@ import {
   FakeReceivablesObjectStore,
   S3ReceivablesObjectStore,
   parseReceivablesKek,
-  FakePaymentGateway,
+  createPaymentGateway,
   LoggingGatewayMonitor,
-  RazorpayPaymentGateway,
-  TenantScanCredentialResolver,
+  paymentGatewayChoice,
 } from '@propsquare/infrastructure-receivables';
 import type { AppServices } from './tokens';
 
@@ -128,11 +126,9 @@ export interface BuildOptions {
   /** OQ-12: tests may inject a recording notification port; production binds the fake until I7. */
   readonly notifications?: NotificationPort;
   /**
-   * I5 slice 4 (PAY-03, ADR-0016): the ps_system pool of the webhook's tenant directory (tests pass theirs; otherwise
-   * DATABASE_SYSTEM_URL, required outside development and test).
+   * I5 slice 4 (OQ-101; fix m14): tests may inject the gateway; otherwise PAYMENT_GATEWAY chooses it (the fake by default in
+   * development and test; razorpay required elsewhere, fake refused).
    */
-  readonly systemPool?: Pool;
-  /** I5 slice 4 (OQ-101): tests may inject the gateway; local and test runs bind the fake gateway, other environments Razorpay. */
   readonly paymentGateway?: PaymentGateway;
   /** I5 slice 4 (NFR-13): tests may inject a recording monitor. */
   readonly gatewayMonitor?: GatewayMonitor;
@@ -143,8 +139,6 @@ export interface Built {
   readonly pool: Pool;
   /** I5 slice 4 (OQ-101): the bound payment gateway (the fake in local and test runs). */
   readonly paymentGateway: PaymentGateway;
-  /** I5 slice 4: the ps_system pool this composition created, if any (closed by the owner of Built). */
-  readonly systemPool: Pool | null;
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
 }
@@ -475,33 +469,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
     },
   };
-  // I5 slice 4 (PAY-01 to PAY-03, OQ-101, ADR-0016): the gateway (the deterministic fake in local and test runs, Razorpay
-  // elsewhere), the webhook's tenant directory on the ps_system pool, and the NFR-13 monitor.
+  // I5 slice 4 (PAY-01 to PAY-03, OQ-101; fix m14, OQ-143): the gateway named by PAYMENT_GATEWAY (the deterministic fake by
+  // default in development and test; razorpay required elsewhere, fake refused at startup) and the NFR-13 monitor. The webhook
+  // path names its tenant, so the API holds no ps_system pool for it (ADR-0016 as reworked).
   const paymentGateway: PaymentGateway =
     opts.paymentGateway ??
-    (isLocal(env)
-      ? new FakePaymentGateway(receivablesDeps.gatewaySecrets)
-      : new RazorpayPaymentGateway(receivablesDeps.gatewaySecrets));
-  const ownSystemPool =
-    opts.systemPool === undefined && env.DATABASE_SYSTEM_URL
-      ? createPool({
-          connectionString: env.DATABASE_SYSTEM_URL,
-          max: 2,
-          connectionTimeoutMs: env.DATABASE_POOL_CONNECTION_TIMEOUT_MS,
-          applicationName: 'propsquare-api-webhook-directory',
-        })
-      : null;
-  const systemPool = opts.systemPool ?? ownSystemPool;
-  // Without the ps_system pool no webhook can be resolved: locally every webhook is unknown (404); elsewhere each delivery fails
-  // loudly (500, the gateway delivers again and the error reaches Sentry) so a missing DATABASE_SYSTEM_URL is seen at once.
-  const webhookTenants = systemPool
-    ? new SystemTenantDirectory(systemPool)
-    : {
-        activeTenantIds: async (): Promise<readonly string[]> => {
-          if (isLocal(env)) return [];
-          throw new Error('DATABASE_SYSTEM_URL must be configured for the payment webhook outside development/test');
-        },
-      };
+    createPaymentGateway(paymentGatewayChoice(env.NODE_ENV, env.PAYMENT_GATEWAY), receivablesDeps.gatewaySecrets);
   const monitorLogger = opts.logger ?? { info: () => undefined, error: () => undefined };
   const gatewayMonitor: GatewayMonitor =
     opts.gatewayMonitor ??
@@ -529,7 +502,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       new ReceiptTokenVault(receivablesKek),
       consumerFacts,
       paymentGateway,
-      new TenantScanCredentialResolver(webhookTenants, pool),
       gatewayMonitor,
     ),
     series: new NumberSeriesService(receivablesDeps),
@@ -576,7 +548,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     },
     pool,
     paymentGateway,
-    systemPool: ownSystemPool,
     otpSender,
     invitationSender,
   };

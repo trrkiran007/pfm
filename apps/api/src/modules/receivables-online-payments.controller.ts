@@ -165,16 +165,16 @@ export class ConsumerOnlinePaymentsController {
 }
 
 /**
- * PAY-03 / ADR-0016: the Razorpay webhook of one credential. Unauthenticated: the signature over the exact bytes is the only
- * proof, so the body arrives raw (create-app registers the raw parser for this route) and is never parsed before the use case
- * has checked it. Nothing of the body or the headers is logged.
+ * PAY-03 / OQ-143 / ADR-0016: the Razorpay webhook of one credential of one tenant. Unauthenticated: the signature over the exact
+ * bytes is the only proof, so the body arrives raw (create-app registers the raw parser for this route) and is never parsed before
+ * the use case has checked it. Exempt from the client-version check. Nothing of the body or the headers is logged.
  */
 @Controller({ path: 'webhooks/payments/razorpay', version: '1' })
 export class RazorpayWebhookController {
   constructor(@Inject(SERVICES) private readonly s: AppServices) {}
 
   @Public()
-  @Post(':credentialId')
+  @Post(':tenantId/:credentialId')
   @HttpCode(200)
   async receive(@Param() params: unknown, @Meta() meta: RequestMeta, @Req() req: Request) {
     const p = parse(RazorpayWebhookParams, params);
@@ -183,6 +183,7 @@ export class RazorpayWebhookController {
     unwrap(
       await this.s.receivables.online.handleWebhook(
         {
+          tenantId: p.tenantId,
           credentialId: p.credentialId,
           rawBody,
           signature: req.header(RAZORPAY_SIGNATURE_HEADER) ?? null,

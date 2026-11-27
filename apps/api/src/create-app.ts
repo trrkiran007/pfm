@@ -12,10 +12,10 @@ import { ErrorEnvelopeFilter } from './http/error-envelope.filter';
 import { requestIdMiddleware, requestIdOf } from './http/request-id';
 
 /**
- * I5 slice 4 (PAY-03, ADR-0016): the Razorpay webhook route. Its body is kept as the exact bytes (the signature covers them),
- * up to 256 KB, whatever the content type.
+ * I5 slice 4 (PAY-03, ADR-0016; fix OQ-143): the Razorpay webhook route of a tenant's credential. Its body is kept as the exact
+ * bytes (the signature covers them), up to 256 KB, whatever the content type.
  */
-const RAZORPAY_WEBHOOK_PATH = /^\/api\/v1\/webhooks\/payments\/razorpay\/[^/?]+\/?(\?|$)/;
+const RAZORPAY_WEBHOOK_PATH = /^\/api\/v1\/webhooks\/payments\/razorpay\/[^/?]+\/[^/?]+\/?(\?|$)/;
 
 /** C3: the invoice run preview route (BIL-05, BIL-08), with or without a query string, and nothing beneath it. */
 const INVOICE_RUN_PREVIEW_PATH = /^\/api\/v1\/properties\/[^/]+\/invoice-runs\/?(\?|$)/;
@@ -98,8 +98,8 @@ export async function createApp(
   app.use(clientVersionMiddleware(deps.info.minClientVersion));
   if (opts.rateLimiter) app.use(authRateLimit(opts.rateLimiter));
 
-  // I5 slice 4 (ADR-0016): the payment webhook is served at /api/v1/webhooks/payments/razorpay/{credentialId}, the path the
-  // contract has published since slice 1 (razorpayWebhookPath); no route is served at the root any more.
+  // I5 slice 4 (ADR-0016; fix OQ-143): the payment webhook is served at /api/v1/webhooks/payments/razorpay/{tenantId}/{credentialId},
+  // the path the contract publishes (razorpayWebhookPath); no route is served at the root any more.
   app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   app.useGlobalFilters(

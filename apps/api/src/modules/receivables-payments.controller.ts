@@ -20,10 +20,14 @@ import { SERVICES, type AppServices } from '../composition/tokens';
  * collecting entity (PAY-08, BR-PAY-09, OQ-97). Controllers parse, call the use case and map the result; the rules and the
  * permissions live in the application layer (CLAUDE.md section 4). No secret is returned by any route here.
  */
-/** PAY-08 (review m6): the response adds the webhook route of the credential, built from its id in the contracts. */
-const withWebhookPath = (view: GatewayCredentialView) => ({
+/**
+ * PAY-08 (review m6) / OQ-143: the response adds the webhook route of the credential, built in the contracts from the tenant the
+ * request runs in (the use case answered for that tenant) and the credential id.
+ */
+const withWebhookPath = (actor: Actor, view: GatewayCredentialView) => ({
   ...view,
-  webhookPath: view.credentialId ? razorpayWebhookPath(view.credentialId) : null,
+  webhookPath:
+    view.credentialId && actor.activeTenantId ? razorpayWebhookPath(actor.activeTenantId, view.credentialId) : null,
 });
 
 /**
@@ -83,7 +87,7 @@ export class ReceivablesPaymentsController {
   @Get(':propertyId/collecting-entities/:entityId/gateway-credential')
   async getGatewayCredential(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
     const p = parse(GatewayCredentialItemParams, params);
-    return withWebhookPath(unwrap(await this.s.receivables.gateway.get(actor, p.propertyId, p.entityId, meta)));
+    return withWebhookPath(actor, unwrap(await this.s.receivables.gateway.get(actor, p.propertyId, p.entityId, meta)));
   }
 
   /** PAY-08 / BR-PAY-09: store the credential (write-only), replacing the live one. Tenant administrator only. */
@@ -113,6 +117,6 @@ export class ReceivablesPaymentsController {
         meta,
       ),
     );
-    return withWebhookPath(r.body);
+    return withWebhookPath(actor, r.body);
   }
 }
