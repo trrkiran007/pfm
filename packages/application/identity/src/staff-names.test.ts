@@ -15,6 +15,8 @@ describe('RCT-03 staff display names (identity published query)', () => {
   it('RCT-03: answers the display names of the given users in one read; no email or mobile; an empty list reads nothing', async () => {
     const calls: { ids: readonly string[]; scope: unknown }[] = [];
     const tx = {
+      // m1: only users holding a role assignment in the tenant are named.
+      assignments: { userIdsAssignedInTenant: async (ids: readonly string[]) => new Set(ids) },
       users: {
         getMany: async (ids: readonly string[]) => {
           calls.push({ ids, scope: null });
@@ -39,5 +41,25 @@ describe('RCT-03 staff display names (identity published query)', () => {
     expect(calls).toEqual([{ ids: [A, B, C], scope: { tenantId: TENANT } }]);
     expect((await q.displayNames(TENANT, [])).size).toBe(0);
     expect(calls).toHaveLength(1);
+  });
+
+  it('m1: a user with no role assignment in the tenant (staff of another tenant, or unknown) is never named', async () => {
+    const asked: string[][] = [];
+    const tx = {
+      assignments: {
+        userIdsAssignedInTenant: async (ids: readonly string[]) => {
+          asked.push([...ids]);
+          return new Set(ids.filter((id) => id === A));
+        },
+      },
+      users: {
+        getMany: async (ids: readonly string[]) =>
+          ids.map((id) => ({ id, displayName: `Name ${id.slice(-2)}`, email: null, mobile: null })),
+      },
+    } as unknown as IdentityTx;
+    const uow: IdentityUnitOfWork = { run: async (_scope, fn) => fn(tx) };
+    const names = await createStaffNameQueries(uow).displayNames(TENANT, [A, B]);
+    expect([...names.entries()]).toEqual([[A, 'Name c1']]);
+    expect(asked).toEqual([[A, B]]);
   });
 });
