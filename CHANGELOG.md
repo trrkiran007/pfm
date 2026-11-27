@@ -16,6 +16,15 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
 - Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
 
+### Added (I5 slice 3: cheques, bounce, bounce charge, credit on receipt)
+- Cheques recorded with number, date and bank; provisional receipts watermarked "Subject to Realisation" at `received`; deposit, clearance and bounce through `POST .../payments/{paymentId}/cheque-status`, with credit on receipt on or off (PAY-04, PAY-05, BR-PAY-05, RCT-06, E2E-04, OQ-05, OQ-129, OQ-132). Migrations 0056 to 0063 (receivables).
+- A bounce reverses its allocations exactly, reopens the invoices, reverses the applied credit of its lot, cancels the receipt keeping its number and may raise a bounce-charge invoice; an unpostable charge is skipped with an alert and a charge may be waived per bounce (BR-MNY-03, BR-MNY-04, BR-MNY-05, OQ-103, OQ-126, OQ-127, OQ-131, OQ-133, ADR-0015 addendum F).
+- Instrument photo uploads through a server-issued key and signed link, Idempotency-Key required (API-07, OQ-119, OQ-134, OQ-135); `duplicateCheque` and `bounceChargeNotPostable` warnings (OQ-130, OQ-136); payment detail with cheque history and a payments list filtered by mode and state.
+- Events `receivables.cheque.bounced.v1` and `receivables.cheque.bounce-charge-skipped.v1`; `payment.succeeded.v1` requires `realisation` and `postedOn`, receipt events carry `receiptVersion` (OQ-128).
+
+### Fixed (I5 slice 3)
+- The 0050 instrument key check, invalid in PostgreSQL, is corrected forward in 0056.
+
 ### Added (I5 slice 2: offline payments, approvals, gapless receipts)
 - Offline payments (cash, bank transfer, UPI, demand draft) recorded, confirmed and rejected under the approval rules, allocated oldest due first or manually, posted with a gapless receipt number in one transaction (PAY-04, PAY-06, BR-PAY-04, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, BR-MNY-04, BR-MNY-05, OQ-114, OQ-120 to OQ-125).
 - Staff payments and receipts lists and detail, `/me/payments` and `/me/receipts` (BR-ACC-02, OQ-118); receipt series in the number-series routes (RCT-02, ADM-04, OQ-121); payment entry types on statements (BIL-13, OQ-117).
