@@ -80,7 +80,7 @@ const gatewayCredential = {
   configured: true,
   keyIdMasked: 'XXXXXXXXXXXX0001',
   updatedAt: '2026-11-26T10:00:00.000Z',
-  webhookPath: `/api/v1/webhooks/payments/razorpay/${CREDENTIAL}`,
+  webhookPath: `/api/v1/webhooks/payments/razorpay/0196f4e0-7777-7fff-8aaa-000000000000/${CREDENTIAL}`,
 };
 
 export const codes = {

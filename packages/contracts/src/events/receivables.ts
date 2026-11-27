@@ -188,6 +188,9 @@ export const PaymentSucceededPayloadSchema = z
     realisation: z.enum(['final', 'subject_to_realisation']),
     // ADR-0015 addendum F: the posting day (the ledger business date); paymentDate is the display date.
     postedOn: LocalDate,
+    // I5 slice 4 fix (OQ-147, additive): what an online payment is for and the booking it pays (I6).
+    purpose: z.enum(['invoices', 'booking']).optional(),
+    bookingId: UuidSchema.optional(),
   })
   .strict();
 export type PaymentSucceededPayload = z.infer<typeof PaymentSucceededPayloadSchema>;
@@ -302,6 +305,22 @@ export const PaymentFailedPayloadSchema = z
   })
   .strict();
 export type PaymentFailedPayload = z.infer<typeof PaymentFailedPayloadSchema>;
+
+/**
+ * I5 slice 4 fix (OQ-143, ADR-0016): a verified webhook event was stored; the worker's consumer applies it when the inline
+ * application did not (the backstop). Ids only. Strict.
+ */
+export const GATEWAY_EVENT_RECEIVED_V1 = 'receivables.gateway-event.received.v1';
+
+export const GatewayEventReceivedPayloadSchema = z
+  .object({ gatewayEventRowId: UuidSchema, credentialId: UuidSchema })
+  .strict();
+export type GatewayEventReceivedPayload = z.infer<typeof GatewayEventReceivedPayloadSchema>;
+
+/** I5 slice 4 fix: the gateway event of the webhook's backstop (ADR-0006), registered apart from the committed lists. */
+export const GATEWAY_EVENT_SCHEMAS = {
+  [GATEWAY_EVENT_RECEIVED_V1]: GatewayEventReceivedPayloadSchema,
+} as const;
 
 /** I5 slice 4: the online payment events (ADR-0006), registered apart from the committed lists. */
 export const ONLINE_PAYMENT_EVENT_SCHEMAS = {

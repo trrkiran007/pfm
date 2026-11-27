@@ -82,8 +82,8 @@ export const OnlinePaymentView = z
   })
   .openapi('OnlinePayment');
 
-/** PAY-03: the webhook route is keyed by the credential id (CLAUDE.md section 8). */
-export const RazorpayWebhookParams = z.object({ credentialId: UuidV7Schema });
+/** PAY-03 / OQ-143: the webhook route is keyed by the tenant id and the credential id (CLAUDE.md section 8). */
+export const RazorpayWebhookParams = z.object({ tenantId: UuidV7Schema, credentialId: UuidV7Schema });
 /** The raw Razorpay event (application/json); the signature covers its exact bytes. */
 export const RazorpayWebhookBody = z
   .object({ event: z.string().optional() })
@@ -99,3 +99,15 @@ export const WebhookReceipt = z
 /** The headers Razorpay sends with a webhook. */
 export const RAZORPAY_SIGNATURE_HEADER = 'x-razorpay-signature';
 export const RAZORPAY_EVENT_ID_HEADER = 'x-razorpay-event-id';
+
+/** F10: the webhook's documented request headers (the signature is checked by the server; the event id dedupes). */
+export const RazorpayWebhookHeaders = {
+  [RAZORPAY_SIGNATURE_HEADER]: z.string().optional().openapi({
+    description:
+      'HMAC-SHA256 (hex) of the exact request body under the credential’s webhook secret. Missing or wrong: 400 WEBHOOK_SIGNATURE_INVALID.',
+  }),
+  [RAZORPAY_EVENT_ID_HEADER]: z.string().optional().openapi({
+    description:
+      'Razorpay’s event id; an event is stored once per credential and event id (and once per payload). A delivery without one is kept under an id derived from the payload hash.',
+  }),
+};

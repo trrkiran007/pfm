@@ -44,7 +44,8 @@ const verify = {
   400: ['VALIDATION_FAILED'],
   403: ['FORBIDDEN', 'MODULE_DISABLED'],
   404: ['NOT_FOUND'],
-  409: ['INVALID_STATE', 'CONFLICT'],
+  // F10: a concurrent change of the payment while it posts is VERSION_CONFLICT; a lock collision is CONFLICT (retry).
+  409: ['INVALID_STATE', 'CONFLICT', 'VERSION_CONFLICT'],
   422: ['PROPERTY_ARCHIVED'],
   429: ['RATE_LIMITED'],
   503: ['GATEWAY_UNAVAILABLE'],
@@ -55,11 +56,10 @@ export const codes = {
   payMyInvoice: order,
   verifyOnlinePayment: verify,
   verifyMyOnlinePayment: verify,
+  // OQ-143: 200 once the event is stored; applying it is the server's concern (inline, else the worker's backstop).
   receiveRazorpayWebhook: {
     400: ['WEBHOOK_SIGNATURE_INVALID', 'VALIDATION_FAILED'],
     404: ['NOT_FOUND'],
-    // A lock wait or a collision while applying: the gateway delivers the event again.
-    409: ['CONFLICT'],
     429: ['RATE_LIMITED'],
   },
 };

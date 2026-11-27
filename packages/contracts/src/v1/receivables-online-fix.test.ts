@@ -81,7 +81,7 @@ describe('OQ-143 / OQ-147 the events', () => {
     ).toBe(false);
   });
 
-  it('OQ-147: payment.succeeded.v1 takes an optional purpose and booking reference; nothing else is added', () => {
+  it('OQ-147: payment.succeeded.v1 takes an optional purpose and booking id (the booking reference; no field named reference, F10); nothing else is added', () => {
     const base = {
       paymentId: T,
       accountId: T,
@@ -99,10 +99,8 @@ describe('OQ-143 / OQ-147 the events', () => {
     };
     expect(PaymentSucceededPayloadSchema.safeParse(base).success).toBe(true);
     expect(PaymentSucceededPayloadSchema.safeParse({ ...base, purpose: 'invoices' }).success).toBe(true);
-    expect(PaymentSucceededPayloadSchema.safeParse({ ...base, purpose: 'booking', bookingReference: C }).success).toBe(
-      true,
-    );
+    expect(PaymentSucceededPayloadSchema.safeParse({ ...base, purpose: 'booking', bookingId: C }).success).toBe(true);
     expect(PaymentSucceededPayloadSchema.safeParse({ ...base, purpose: 'rent' }).success).toBe(false);
-    expect(PaymentSucceededPayloadSchema.safeParse({ ...base, bookingReference: 'x' }).success).toBe(false);
+    expect(PaymentSucceededPayloadSchema.safeParse({ ...base, bookingId: 'x' }).success).toBe(false);
   });
 });

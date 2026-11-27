@@ -73,6 +73,13 @@ export interface RouteDef {
   readonly codes?: Readonly<Record<number, readonly string[]>>;
   /** C2: synthetic media-type examples: the JSON request body and the success body. */
   readonly examples?: { readonly request?: unknown; readonly response?: unknown };
+  /** F10 (I5 slice 4 fix): further documented request headers (an inbound webhook's signature and event id). */
+  readonly headers?: z.ZodRawShape;
+  /**
+   * API-05 / H-4 (I5 slice 4 fix, contract-tester D4): an inbound webhook answers every caller, so it documents neither the
+   * X-Client-Version header nor 426.
+   */
+  readonly clientVersionExempt?: boolean;
 }
 
 /** ADR-0007: the Idempotency-Key codes every idempotent write can answer (400 missing or malformed, 409 in progress, 422 reused). */
@@ -2929,20 +2936,36 @@ export const V1_ROUTES: readonly RouteDef[] = [
   }),
   {
     method: 'post',
-    path: '/webhooks/payments/razorpay/{credentialId}',
+    path: '/webhooks/payments/razorpay/{tenantId}/{credentialId}',
     operationId: 'receiveRazorpayWebhook',
     tag: 'payments',
     codes: ROD.codes.receiveRazorpayWebhook,
     examples: ROD.examples.receiveRazorpayWebhook,
     summary: 'Razorpay webhook of one gateway credential (unauthenticated; signature only)',
     description:
-      'PAY-03 / BR-PAY-02 / OQ-107 / OQ-115 / NFR-08 / NFR-13 / ADR-0016. The credential id names the tenant and property; nothing else is trusted. The X-Razorpay-Signature header (HMAC-SHA256 of the exact body under the credential’s webhook secret) is checked; a bad or missing one is 400 WEBHOOK_SIGNATURE_INVALID, changes nothing and keeps only the body’s hash. A verified event (X-Razorpay-Event-Id required) is stored before the answer, once per credential and event id, and applied once on the gateway payment id: a repeated delivery changes nothing. An unknown order, an order of another credential or a different amount is stored, answered 200 and flagged for review with an alert; it is never applied to another entity. A replaced credential keeps verifying its own orders. A lock collision while applying is 409 so the gateway delivers again. Limited per credential (429).',
-    requirements: ['PAY-03', 'BR-PAY-01', 'BR-PAY-02', 'BR-PAY-03', 'OQ-107', 'OQ-115', 'NFR-08', 'NFR-13'],
+      'PAY-03 / BR-PAY-02 / OQ-107 / OQ-115 / OQ-141 to OQ-146 / NFR-08 / NFR-13 / ADR-0016. The tenant id and the credential id name the credential: one lookup under that tenant (an unknown one is 404, limited per source address). The X-Razorpay-Signature header (HMAC-SHA256 of the exact body under the credential’s webhook secret) is checked; a bad or missing one is 400 WEBHOOK_SIGNATURE_INVALID, stores nothing, is counted and alerted, and is limited per source address. A verified event is stored (ids, amounts, statuses, method, error code and reason, fee and tax, the captured flag and our order reference; never a payer’s contact, email, VPA, card or bank details) once per credential and event id and once per payload, with its outbox event, and the answer is 200 from then on; the event is applied once on the gateway payment id, inline when it can be and otherwise by the worker. payment.failed is one attempt and never fails the order. A capture posts under the entity the order was opened with, from initiated or failed; a second capture or another amount is posted as its own payment to advance credit and flagged for review; an unknown order of ours is flagged; an order that is not ours (a shared merchant account) is ignored. Only correctly signed deliveries count against the credential’s limit (429). Exempt from the client-version check.',
+    requirements: [
+      'PAY-03',
+      'BR-PAY-01',
+      'BR-PAY-02',
+      'BR-PAY-03',
+      'OQ-107',
+      'OQ-115',
+      'OQ-141',
+      'OQ-142',
+      'OQ-143',
+      'OQ-144',
+      'OQ-146',
+      'NFR-08',
+      'NFR-13',
+    ],
     auth: false,
+    clientVersionExempt: true,
+    headers: RO.RazorpayWebhookHeaders,
     params: RO.RazorpayWebhookParams,
     body: RO.RazorpayWebhookBody,
     response: RO.WebhookReceipt,
-    errors: [400, 404, 409, 429],
+    errors: [400, 404, 429],
   },
 ];
 
@@ -2989,7 +3012,7 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
     const statuses = new Set<number>([
       ...r.errors,
       ...Object.keys(codes).map(Number),
-      426,
+      ...(r.clientVersionExempt ? [] : [426]),
       ...(r.auth ? [401] : []),
       ...(r.path.startsWith('/auth') || r.path.startsWith('/invitations') ? [429] : []),
       // ADR-0007: idempotent writes can answer a missing key (400), a reused key (422) and an in-progress key (409).
@@ -3040,7 +3063,10 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       description: [r.description, `Requirements: ${r.requirements.join(', ')}`].filter(Boolean).join('\n\n'),
       ...(r.auth ? { security: [{ bearerAuth: [] }] } : {}),
       request: {
-        headers: headers.extend(idempotencyHeader),
+        headers: (r.clientVersionExempt ? z.object({}) : headers).extend({
+          ...idempotencyHeader,
+          ...(r.headers ?? {}),
+        }),
         ...(r.params ? { params: r.params } : {}),
         ...(r.query ? { query: r.query } : {}),
         ...(r.body

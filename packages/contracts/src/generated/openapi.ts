@@ -3607,7 +3607,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/v1/webhooks/payments/razorpay/{credentialId}': {
+  '/api/v1/webhooks/payments/razorpay/{tenantId}/{credentialId}': {
     parameters: {
       query?: never;
       header?: never;
@@ -3618,9 +3618,9 @@ export interface paths {
     put?: never;
     /**
      * Razorpay webhook of one gateway credential (unauthenticated; signature only)
-     * @description PAY-03 / BR-PAY-02 / OQ-107 / OQ-115 / NFR-08 / NFR-13 / ADR-0016. The credential id names the tenant and property; nothing else is trusted. The X-Razorpay-Signature header (HMAC-SHA256 of the exact body under the credential’s webhook secret) is checked; a bad or missing one is 400 WEBHOOK_SIGNATURE_INVALID, changes nothing and keeps only the body’s hash. A verified event (X-Razorpay-Event-Id required) is stored before the answer, once per credential and event id, and applied once on the gateway payment id: a repeated delivery changes nothing. An unknown order, an order of another credential or a different amount is stored, answered 200 and flagged for review with an alert; it is never applied to another entity. A replaced credential keeps verifying its own orders. A lock collision while applying is 409 so the gateway delivers again. Limited per credential (429).
+     * @description PAY-03 / BR-PAY-02 / OQ-107 / OQ-115 / OQ-141 to OQ-146 / NFR-08 / NFR-13 / ADR-0016. The tenant id and the credential id name the credential: one lookup under that tenant (an unknown one is 404, limited per source address). The X-Razorpay-Signature header (HMAC-SHA256 of the exact body under the credential’s webhook secret) is checked; a bad or missing one is 400 WEBHOOK_SIGNATURE_INVALID, stores nothing, is counted and alerted, and is limited per source address. A verified event is stored (ids, amounts, statuses, method, error code and reason, fee and tax, the captured flag and our order reference; never a payer’s contact, email, VPA, card or bank details) once per credential and event id and once per payload, with its outbox event, and the answer is 200 from then on; the event is applied once on the gateway payment id, inline when it can be and otherwise by the worker. payment.failed is one attempt and never fails the order. A capture posts under the entity the order was opened with, from initiated or failed; a second capture or another amount is posted as its own payment to advance credit and flagged for review; an unknown order of ours is flagged; an order that is not ours (a shared merchant account) is ignored. Only correctly signed deliveries count against the credential’s limit (429). Exempt from the client-version check.
      *
-     *     Requirements: PAY-03, BR-PAY-01, BR-PAY-02, BR-PAY-03, OQ-107, OQ-115, NFR-08, NFR-13
+     *     Requirements: PAY-03, BR-PAY-01, BR-PAY-02, BR-PAY-03, OQ-107, OQ-115, OQ-141, OQ-142, OQ-143, OQ-144, OQ-146, NFR-08, NFR-13
      */
     post: operations['receiveRazorpayWebhook'];
     delete?: never;
@@ -21145,7 +21145,7 @@ export interface operations {
            *       "configured": true,
            *       "keyIdMasked": "XXXXXXXXXXXX0001",
            *       "updatedAt": "2026-11-26T10:00:00.000Z",
-           *       "webhookPath": "/api/v1/webhooks/payments/razorpay/0196f4e0-7777-7fff-8aaa-00000000000c"
+           *       "webhookPath": "/api/v1/webhooks/payments/razorpay/0196f4e0-7777-7fff-8aaa-000000000000/0196f4e0-7777-7fff-8aaa-00000000000c"
            *     }
            */
           'application/json': components['schemas']['GatewayCredential'];
@@ -21249,7 +21249,7 @@ export interface operations {
            *       "configured": true,
            *       "keyIdMasked": "XXXXXXXXXXXX0001",
            *       "updatedAt": "2026-11-26T10:00:00.000Z",
-           *       "webhookPath": "/api/v1/webhooks/payments/razorpay/0196f4e0-7777-7fff-8aaa-00000000000c"
+           *       "webhookPath": "/api/v1/webhooks/payments/razorpay/0196f4e0-7777-7fff-8aaa-000000000000/0196f4e0-7777-7fff-8aaa-00000000000c"
            *     }
            */
           'application/json': components['schemas']['GatewayCredential'];
@@ -30405,7 +30405,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, VERSION_CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -30843,7 +30843,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, VERSION_CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -30943,9 +30943,11 @@ export interface operations {
     parameters: {
       query?: never;
       header?: {
-        'x-client-version'?: string;
+        'x-razorpay-signature'?: string;
+        'x-razorpay-event-id'?: string;
       };
       path: {
+        tenantId: string;
         credentialId: string;
       };
       cookie?: never;
@@ -31013,36 +31015,8 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT. */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          /**
-           * @example {
-           *       "error": {
-           *         "code": "CONFLICT",
-           *         "message": "The request was refused; see the stable code.",
-           *         "details": [],
-           *         "requestId": "req-example-0001"
-           *       }
-           *     }
-           */
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
       /** @description Request body too large (PAYLOAD_TOO_LARGE) */
       413: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
-      426: {
         headers: {
           [name: string]: unknown;
         };

@@ -98,7 +98,8 @@ export interface PaymentSucceededPayload extends Record<string, unknown> {
    * Absent for offline payments.
    */
   readonly purpose?: 'invoices' | 'booking';
-  readonly bookingReference?: string;
+  /** The booking's id (OQ-147's booking reference; F10 forbids a field named for a reference in this event). */
+  readonly bookingId?: string;
 }
 
 export interface ReceiptIssuedPayload extends Record<string, unknown> {
