@@ -1,7 +1,7 @@
 import type { INestApplication } from '@nestjs/common';
 import { FakeInvitationSender, FakeOtpSender, Argon2PasswordHasher } from '@propsquare/infrastructure-identity';
 import { FakeUploadSigner } from '@propsquare/infrastructure-tenancy';
-import { InMemoryRateLimiter, loadEnv, UuidV7Generator } from '@propsquare/platform';
+import { InMemoryRateLimiter, loadEnv, UuidV7Generator, type Logger } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 import request from 'supertest';
 import type { Test } from 'supertest';
@@ -77,6 +77,10 @@ export interface HarnessOptions {
   corsOrigins?: readonly string[];
   /** The minimum client version the API reports (API-05). The configured default is 0.0.0 (env.example). */
   minClientVersion?: string;
+  /** I5 slice 6 fix: trust this many proxy hops (production trusts 1), so X-Forwarded-For names the source. Off by default. */
+  trustProxy?: number;
+  /** I5 slice 6 fix: the logger of the access and error log lines (a test captures them). None by default. */
+  logger?: Logger;
 }
 
 /** The whole API against a throwaway PostgreSQL: production pipeline, fake senders and clock injected. */
@@ -102,6 +106,8 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     {
       ...(opts.rateLimiter ? { rateLimiter: new InMemoryRateLimiter() } : {}),
       ...(opts.corsOrigins ? { corsOrigins: opts.corsOrigins } : {}),
+      ...(opts.trustProxy !== undefined ? { trustProxy: opts.trustProxy } : {}),
+      ...(opts.logger ? { logger: opts.logger } : {}),
     },
   );
   await app.init();

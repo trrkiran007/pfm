@@ -299,7 +299,8 @@ describe('RCT-01 / RCT-05 / API-07 the receipt PDF links, render and delivery ov
       const res = await h.get(path, token);
       expect(res.status, JSON.stringify(res.body)).toBe(200);
       expectDocumented('getReceiptPdfLink', res, 'link');
-      expect(res.body.url).toContain(`/receipts/${receiptId}.pdf`);
+      // F2: the link names the key of the recorded render (UUIDs only).
+      expect(res.body.url).toMatch(new RegExp(`/receipts/${receiptId}/[0-9a-f-]{36}\\.pdf`));
       expect(res.body.url).not.toMatch(/\/\d{6}/);
     }
     expect((await h.get(path, a.consumer.accessToken)).status).toBe(403);
@@ -458,12 +459,14 @@ describe('PAY-04 / OQ-119 the instrument link over HTTP', () => {
   });
 });
 
-describe('RCT-08 / ADR-0008 A2 the public verification route', () => {
-  const V = (token: string) => `/public/receipts/verify/${token}`;
+describe('RCT-08 / ADR-0008 A2 and B the public verification route (OQ-160: POST body)', () => {
+  const verify = (body: unknown, headers: Record<string, string> = {}) =>
+    h.req('post', '/public/receipts/verifications', { body, headers });
+  const UNKNOWN = 'AQ' + 'AbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt'.slice(0, 42);
 
   it('RCT-08: unauthenticated; an unknown or malformed token is 404 NOT_FOUND with no detail, never 401', async () => {
-    for (const token of ['AbCdEfGhIjKlMnOpQrSt_-', 'x', 'RC-2627-000001', 'A'.repeat(200)]) {
-      const res = await h.req('get', V(token), { headers: { 'x-forwarded-for': '203.0.113.50' } });
+    for (const token of [UNKNOWN, 'AbCdEfGhIjKlMnOpQrSt_-', 'x', 'RC-2627-000001', 'A'.repeat(200)]) {
+      const res = await verify({ token }, { 'x-forwarded-for': '203.0.113.50' });
       expect(res.status, token).toBe(404);
       expectDocumented('verifyReceipt', res, token);
       expect(res.body.error.code).toBe('NOT_FOUND');
@@ -484,17 +487,19 @@ describe('RCT-08 / ADR-0008 A2 the public verification route', () => {
   });
 
   it('API-05: the route is not exempt from the client-version check (426 below the minimum)', async () => {
-    const res = await h.req('get', V('AbCdEfGhIjKlMnOpQrSt_-'), { headers: { 'X-Client-Version': '0.0.1' } });
+    const res = await verify({ token: UNKNOWN }, { 'X-Client-Version': '0.0.1' });
     expect(res.status).toBe(426);
     expect(MIN_CLIENT_VERSION).not.toBe('0.0.1');
+  });
+
+  it('OQ-160: the GET route by token is gone (never released)', async () => {
+    expect((await h.req('get', `/public/receipts/verify/${UNKNOWN}`)).status).toBe(404);
   });
 
   it('NFR-07 / RCT-08: limited per source address: after 30 in a minute the answer is 429 RATE_LIMITED', async () => {
     const statuses: number[] = [];
     for (let i = 0; i < 31; i += 1)
-      statuses.push(
-        (await h.req('get', V('AbCdEfGhIjKlMnOpQrSt_-'), { headers: { 'x-forwarded-for': '198.51.100.77' } })).status,
-      );
+      statuses.push((await verify({ token: UNKNOWN }, { 'x-forwarded-for': '198.51.100.77' })).status);
     expect(statuses.slice(0, 30).every((s) => s === 404 || s === 429)).toBe(true);
     expect(statuses.at(-1)).toBe(429);
   });
