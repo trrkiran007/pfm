@@ -168,8 +168,8 @@ describe('OQ-143 / NFR-08 the webhook names its tenant: one lookup under that te
     expect(fake.txRuns).toBe(0);
   });
 
-  it('OQ-143: the stored event leaves through the outbox as receivables.gateway_event.received.v1', () => {
-    expect(GATEWAY_EVENT_RECEIVED).toBe('receivables.gateway_event.received.v1');
+  it('OQ-143: the stored event leaves through the outbox as receivables.gateway-event.received.v1', () => {
+    expect(GATEWAY_EVENT_RECEIVED).toBe('receivables.gateway-event.received.v1');
   });
 });
 

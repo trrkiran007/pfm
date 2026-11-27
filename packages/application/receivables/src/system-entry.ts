@@ -372,7 +372,7 @@ function metaOf(requestId: string): RequestMeta {
 
 /**
  * I5 slice 4 fix pass (OQ-141, OQ-143, NFR-13; ADR-0016 as reworked): the actor-less entry of online payments for the worker.
- * The backstop consumer of `receivables.gateway_event.received.v1` applies a stored event exactly as the webhook's inline fast
+ * The backstop consumer of `receivables.gateway-event.received.v1` applies a stored event exactly as the webhook's inline fast
  * path does (one inbox row per event; a transient refusal throws, so the queue retries and dead-letters it with an alert), and
  * the sweep of orders past their window runs per tenant. Reached only from the worker's composition root.
  */

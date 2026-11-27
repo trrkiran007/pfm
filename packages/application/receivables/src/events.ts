@@ -197,7 +197,7 @@ export interface PaymentFailedPayload extends Record<string, unknown> {
  * I5 slice 4 fix (OQ-143, ADR-0016): a verified webhook event was stored. Written in the transaction that stores it, so the worker's
  * consumer applies it when the inline application did not (the backstop, retried and dead-lettered). Ids only.
  */
-export const GATEWAY_EVENT_RECEIVED = 'receivables.gateway_event.received.v1';
+export const GATEWAY_EVENT_RECEIVED = 'receivables.gateway-event.received.v1';
 
 export interface GatewayEventReceivedPayload extends Record<string, unknown> {
   readonly gatewayEventRowId: string;

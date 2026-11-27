@@ -217,7 +217,14 @@ export class OnlinePaymentEngine {
     if (recorded) return { outcome: 'duplicate', paymentId: recorded.id };
     const ours = orderRefIsOurs(report.orderRef ?? null, ctx.propertyId);
     const found = report.orderId ? await tx.payments.byGatewayOrder(credentialId, report.orderId) : null;
-    if (!found) return { outcome: ours ? 'unknown_order' : 'ignored', paymentId: null };
+    if (!found) {
+      if (!ours) return { outcome: 'ignored', paymentId: null };
+      // OQ-115 / OQ-146: an order of this property opened through another credential is that credential's to apply (Razorpay
+      // sends every event to every URL of the merchant account); only our notes with no payment of ours are flagged.
+      const named = report.orderRef?.paymentId ? await tx.payments.get(report.orderRef.paymentId) : null;
+      const elsewhere = named !== null && named.gatewayCredentialId !== credentialId;
+      return { outcome: elsewhere ? 'ignored' : 'unknown_order', paymentId: null };
+    }
     // BR-MNY-01: the ledger is INR paise; money captured in another currency is flagged, never posted as paise.
     if (report.currency !== 'INR') return { outcome: 'currency_mismatch', paymentId: found.id };
     try {

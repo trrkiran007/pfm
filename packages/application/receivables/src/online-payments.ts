@@ -572,7 +572,7 @@ export class OnlinePaymentService {
    * tenant or credential is 404 under a per-source limit. The signature is checked with that credential's webhook secret (a
    * replaced credential keeps verifying its own orders, OQ-115); a bad one writes nothing, is counted and alerted (fix m4) and is
    * 400 under the same per-source limit. Only a correctly signed delivery counts against the credential's limit. The event's
-   * projection (OQ-144) and the outbox event `receivables.gateway_event.received.v1` are committed together and the answer is
+   * projection (OQ-144) and the outbox event `receivables.gateway-event.received.v1` are committed together and the answer is
    * 200 from then on: the inline application is a best-effort fast path, the worker's consumer the backstop.
    */
   async handleWebhook(delivery: WebhookDelivery, meta: RequestMeta): R<WebhookAnswer> {
