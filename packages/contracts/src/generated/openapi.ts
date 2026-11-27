@@ -2372,9 +2372,9 @@ export interface paths {
     head?: never;
     /**
      * Edit a collecting entity while it is unused (optimistic version)
-     * @description RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run or unsettled payment exists (OQ-04, architect M3). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear.
+     * @description RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run or unsettled payment exists (OQ-04, architect M3). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear. Removing the tax registration while the property’s bounce charge head is taxed succeeds with a `bounceChargeNotPostable` warning naming that head (OQ-136): a bounce then records charge_not_postable with an alert (OQ-127).
      *
-     *     Requirements: RWA-01, OQ-73
+     *     Requirements: RWA-01, OQ-73, OQ-136
      */
     patch: operations['updateCollectingEntity'];
     trace?: never;
@@ -3382,9 +3382,9 @@ export interface paths {
     put?: never;
     /**
      * A short-lived signed upload for the photo of a payment instrument
-     * @description PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments, limited per user (429). An optional Idempotency-Key header returns the same key, freshly signed, on a repeat (422 when reused for another request).
+     * @description PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments, limited per user (429). The Idempotency-Key header is required (OQ-135): a repeat returns the same key and upload link, freshly signed, so a retried request never issues a second key; the key reused for another request is 422 IDEMPOTENCY_KEY_REUSED (ADR-0007).
      *
-     *     Requirements: PAY-04, OQ-119, API-07
+     *     Requirements: PAY-04, OQ-119, API-07, OQ-135
      */
     post: operations['requestPaymentInstrumentUpload'];
     delete?: never;
@@ -5761,6 +5761,14 @@ export interface components {
       used: boolean;
       bank: components['schemas']['MaskedBankDetails'];
       version: number;
+      /** @description OQ-136: on an edit response only, when the edit removed the tax registration while the property’s bounce charge head is taxed. A warning: the edit is saved all the same, and a bounce then records charge_not_postable with an alert (OQ-127). */
+      bounceChargeNotPostable?: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        chargeHeadId: string;
+      };
     };
     CollectingEntityList: {
       items: components['schemas']['CollectingEntity'][];
@@ -28782,7 +28790,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -28810,7 +28818,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -28819,7 +28827,7 @@ export interface operations {
           /**
            * @example {
            *       "error": {
-           *         "code": "NO_COLLECTING_ENTITY",
+           *         "code": "PROPERTY_ARCHIVED",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
@@ -28843,8 +28851,9 @@ export interface operations {
   requestPaymentInstrumentUpload: {
     parameters: {
       query?: never;
-      header?: {
+      header: {
         'x-client-version'?: string;
+        'idempotency-key': string;
       };
       path: {
         propertyId: string;
@@ -28883,7 +28892,7 @@ export interface operations {
           'application/json': components['schemas']['PaymentInstrumentUpload'];
         };
       };
-      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -28940,6 +28949,25 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "IDEMPOTENCY_IN_PROGRESS",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"

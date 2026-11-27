@@ -6976,6 +6976,21 @@
           },
           "version": {
             "type": "integer"
+          },
+          "bounceChargeNotPostable": {
+            "type": "object",
+            "properties": {
+              "chargeHeadId": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+              }
+            },
+            "required": [
+              "chargeHeadId"
+            ],
+            "description": "OQ-136: on an edit response only, when the edit removed the tax registration while the property’s bounce charge head is taxed. A warning: the edit is saved all the same, and a bounce then records charge_not_postable with an alert (OQ-127)."
           }
         },
         "required": [
@@ -29005,7 +29020,7 @@
           "billing"
         ],
         "summary": "Edit a collecting entity while it is unused (optimistic version)",
-        "description": "RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run or unsettled payment exists (OQ-04, architect M3). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear.\n\nRequirements: RWA-01, OQ-73",
+        "description": "RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run or unsettled payment exists (OQ-04, architect M3). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear. Removing the tax registration while the property’s bounce charge head is taxed succeeds with a `bounceChargeNotPostable` warning naming that head (OQ-136): a bounce then records charge_not_postable with an alert (OQ-127).\n\nRequirements: RWA-01, OQ-73, OQ-136",
         "security": [
           {
             "bearerAuth": []
@@ -40393,7 +40408,7 @@
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
             "content": {
               "application/json": {
                 "schema": {
@@ -40421,7 +40436,7 @@
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED.",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -40429,7 +40444,7 @@
                 },
                 "example": {
                   "error": {
-                    "code": "NO_COLLECTING_ENTITY",
+                    "code": "PROPERTY_ARCHIVED",
                     "message": "The request was refused; see the stable code.",
                     "details": [],
                     "requestId": "req-example-0001"
@@ -40458,7 +40473,7 @@
           "payments"
         ],
         "summary": "A short-lived signed upload for the photo of a payment instrument",
-        "description": "PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments, limited per user (429). An optional Idempotency-Key header returns the same key, freshly signed, on a repeat (422 when reused for another request).\n\nRequirements: PAY-04, OQ-119, API-07",
+        "description": "PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments, limited per user (429). The Idempotency-Key header is required (OQ-135): a repeat returns the same key and upload link, freshly signed, so a retried request never issues a second key; the key reused for another request is 422 IDEMPOTENCY_KEY_REUSED (ADR-0007).\n\nRequirements: PAY-04, OQ-119, API-07, OQ-135",
         "security": [
           {
             "bearerAuth": []
@@ -40483,6 +40498,17 @@
             },
             "required": false,
             "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
             "in": "header"
           }
         ],
@@ -40521,7 +40547,7 @@
             }
           },
           "400": {
-            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -40576,6 +40602,24 @@
                 "example": {
                   "error": {
                     "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "IDEMPOTENCY_IN_PROGRESS",
                     "message": "The request was refused; see the stable code.",
                     "details": [],
                     "requestId": "req-example-0001"

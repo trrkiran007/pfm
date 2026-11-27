@@ -163,15 +163,16 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['VERSION_CONFLICT', 'INVALID_STATE', 'ENTITY_CHANGE_PENDING', 'CONFLICT'],
+    // OQ-136 (a): ENTITY_CHANGE_PENDING and NO_COLLECTING_ENTITY are not documented: a cheque status change cannot produce them.
+    409: ['VERSION_CONFLICT', 'INVALID_STATE', 'CONFLICT'],
     // OQ-127: the bounce charge's posting refusals are recorded as charge_not_postable; the bounce itself never answers them.
-    422: ['NO_COLLECTING_ENTITY', 'PROPERTY_ARCHIVED', 'AMOUNT_OUT_OF_RANGE'],
+    422: ['PROPERTY_ARCHIVED', 'AMOUNT_OUT_OF_RANGE'],
   },
   requestPaymentInstrumentUpload: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    // An optional Idempotency-Key reused for another request.
+    // OQ-135: the required Idempotency-Key reused for another request (also added by codesOf for an idempotent route).
     422: ['PROPERTY_ARCHIVED', 'IDEMPOTENCY_KEY_REUSED'],
     // Contract-tester gap 4: the per-user limit.
     429: ['RATE_LIMITED'],

@@ -1848,8 +1848,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.updateCollectingEntity,
     summary: 'Edit a collecting entity while it is unused (optimistic version)',
     description:
-      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run or unsettled payment exists (OQ-04, architect M3). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear.',
-    requirements: ['RWA-01', 'OQ-73'],
+      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run or unsettled payment exists (OQ-04, architect M3). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear. Removing the tax registration while the property’s bounce charge head is taxed succeeds with a `bounceChargeNotPostable` warning naming that head (OQ-136): a bounce then records charge_not_postable with an alert (OQ-127).',
+    requirements: ['RWA-01', 'OQ-73', 'OQ-136'],
     params: RC.CollectingEntityItemParams,
     body: RC.PatchCollectingEntityBody,
     response: RC.CollectingEntityView,
@@ -2756,13 +2756,14 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RPD.examples.requestPaymentInstrumentUpload,
     summary: 'A short-lived signed upload for the photo of a payment instrument',
     description:
-      'PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments, limited per user (429). An optional Idempotency-Key header returns the same key, freshly signed, on a repeat (422 when reused for another request).',
-    requirements: ['PAY-04', 'OQ-119', 'API-07'],
+      'PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments, limited per user (429). The Idempotency-Key header is required (OQ-135): a repeat returns the same key and upload link, freshly signed, so a retried request never issues a second key; the key reused for another request is 422 IDEMPOTENCY_KEY_REUSED (ADR-0007).',
+    requirements: ['PAY-04', 'OQ-119', 'API-07', 'OQ-135'],
     params: RC.ReceivablesParams,
     body: RP.InstrumentUploadBody,
     response: RP.InstrumentUploadView,
     status: 201,
-    errors: [400, 403, 404, 422, 429],
+    errors: [400, 403, 404, 409, 422, 429],
+    idempotent: true,
   }),
   RCV({
     method: 'get',

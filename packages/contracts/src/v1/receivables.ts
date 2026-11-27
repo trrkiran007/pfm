@@ -95,6 +95,10 @@ export const CollectingEntityView = z
     used: z.boolean().openapi({ description: 'True once a number has been issued; the entity cannot be edited.' }),
     bank: MaskedBankView,
     version: z.number().int(),
+    bounceChargeNotPostable: z.object({ chargeHeadId: UuidV7Schema }).optional().openapi({
+      description:
+        'OQ-136: on an edit response only, when the edit removed the tax registration while the property’s bounce charge head is taxed. A warning: the edit is saved all the same, and a bounce then records charge_not_postable with an alert (OQ-127).',
+    }),
   })
   .openapi('CollectingEntity');
 
