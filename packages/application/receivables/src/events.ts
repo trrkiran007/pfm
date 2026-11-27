@@ -1,3 +1,5 @@
+import type { PaymentRow } from './ports';
+
 /** Event types of the receivables context (ADR-0006, CLAUDE.md section 9). Payloads carry ids, dates and states only. */
 export const COLLECTING_ENTITY_CHANGED = 'receivables.collecting-entity.changed.v1';
 
@@ -162,7 +164,8 @@ export interface PaymentReversedPayload extends Record<string, unknown> {
   readonly accountId: string;
   readonly collectingEntityId: string;
   readonly channel: 'offline' | 'online';
-  readonly mode: string;
+  /** Architect F7: the payment's mode, typed as the contract's enum. */
+  readonly mode: PaymentRow['mode'];
   readonly requestId: string;
   /** The posting day in the property timezone (the ledger business date). */
   readonly reversedOn: string;

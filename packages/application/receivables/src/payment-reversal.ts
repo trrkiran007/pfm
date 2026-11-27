@@ -1,6 +1,6 @@
 import { abort, auditBy, must } from '@propsquare/application-kernel';
-import { receiptMachine, reversalTransition } from '@propsquare/domain-receivables';
-import { domainError } from '@propsquare/shared-kernel';
+import { receiptMachine, reversalEntityCheck, reversalTransition } from '@propsquare/domain-receivables';
+import { domainError, type Clock } from '@propsquare/shared-kernel';
 import { versionConflict } from './access';
 import { reversePaymentMoney, type MoneyReversal } from './cheque-posting';
 import {
@@ -9,7 +9,7 @@ import {
   type PaymentReversedPayload,
   type ReceiptCancelledPayload,
 } from './events';
-import type { PostingContext, PostingGate } from './posting';
+import { enterPostingGate, type PostingContext, type PostingGate } from './posting';
 import type { AccountRow, PaymentRow, ReceivablesTx, ReversalRequestRow } from './ports';
 
 /**
@@ -21,7 +21,26 @@ import type { AccountRow, PaymentRow, ReceivablesTx, ReversalRequestRow } from '
  * ledger row on the posting day. Then the payment moves to `reversed`, its receipt to `cancelled` keeping its number (the receipt
  * row last), and `payment.reversed.v1` and `receipt.cancelled.v1` (cause `payment_reversed`) leave through the outbox. An online
  * reversal moves only our books: no gateway refund is made (PAY-13 is R1).
+ *
+ * I5 slice 5 fix (OQ-155, architect M1 and m4): the approval enters the full posting gate (`enterReversalGate`) and the
+ * receipt is read and checked before any money moves.
  */
+
+/**
+ * OQ-155 / ADR-0015 (decision and addendum C): a reversal approval is a money write like any other, so it runs the one posting-gate
+ * check (the gate FOR SHARE, the issuer on the property-local day, NO_COLLECTING_ENTITY and ENTITY_CHANGE_PENDING), then posts only
+ * under the entity the payment was recorded with (INVALID_STATE `entity_changed` once another is in force, as a cheque status
+ * change). A rejection moves no money and does not enter the gate.
+ */
+export async function enterReversalGate(
+  tx: ReceivablesTx,
+  ctx: { readonly timezone: string; readonly clock: Clock },
+  payment: Pick<PaymentRow, 'collectingEntityId'>,
+): Promise<PostingGate> {
+  const gate = await enterPostingGate(tx, ctx);
+  must(reversalEntityCheck({ paymentEntityId: payment.collectingEntityId, inForceEntityId: gate.entity.id }));
+  return gate;
+}
 
 const REVERSAL_CAUSE = {
   entryType: 'payment_reversed',
@@ -44,15 +63,16 @@ export async function postReversal(
   request: ReversalRequestRow,
 ): Promise<PaymentRow> {
   const target = must(reversalTransition(payment));
-  const money = await reversePaymentMoney(tx, ctx, gate, payment, account, REVERSAL_CAUSE);
-  const moved: PaymentRow = { ...payment, state: target, version: payment.version + 1 };
-  if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
-
-  // BR-PAY-08 / RCT-06 / OQ-06: the one receipt is cancelled and keeps its number (ADR-0015 addendum E: the receipt row last).
+  // Architect m4 / BR-PAY-08: the one receipt is read and checked before any money moves; it is written last (addendum E).
   const receipt = (await tx.receipts.ofPayments([payment.id])).get(payment.id);
   if (!receipt) abort(domainError('INVALID_STATE', 'The payment has no receipt (BR-PAY-08)'));
   const state = must(receiptMachine.transition(receipt.state, 'cancelled'));
+  const money = await reversePaymentMoney(tx, ctx, gate, payment, account, REVERSAL_CAUSE);
+  const moved: PaymentRow = { ...payment, state: target, version: payment.version + 1 };
+  if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
   const now = ctx.clock.now();
+
+  // RCT-06 / OQ-06: the receipt is cancelled and keeps its number (ADR-0015 addendum E: the receipt row last).
   if (!(await tx.receipts.setState(receipt.id, { state, cancelledAt: now }, receipt.version))) abort(versionConflict());
   const receiptVersion = receipt.version + 1;
 

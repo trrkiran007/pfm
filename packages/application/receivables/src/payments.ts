@@ -65,8 +65,8 @@ import type { ConsumerFactsPort } from './consumer-documents';
 import { toMinor } from './dto';
 import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type ReceiptIssuedPayload } from './events';
 import { allocationInvoiceOf, liveAllocationRows, succeededPayload, writeEffectiveMoney } from './payment-money';
-import { postReversal } from './payment-reversal';
-import { enterPostingGate, enterPostingGateFor, type PostingContext, type PostingGate } from './posting';
+import { enterReversalGate, postReversal } from './payment-reversal';
+import { enterPostingGate, type PostingContext, type PostingGate } from './posting';
 import type {
   AccountRow,
   ChequeStatusChangeRow,
@@ -1528,8 +1528,9 @@ export class PaymentService {
   /**
    * PAY-07 / OQ-07 / RCT-06 / BR-PAY-08: a property manager or a tenant administrator (never the requester) approves a waiting
    * reversal request at its version; one posting transaction reverses exactly what the payment did and cancels its receipt
-   * keeping its number. The lock order is ADR-0015's: the idempotency claim, the posting gate FOR SHARE (under the entity the
-   * payment was recorded with), the account FOR UPDATE, the payment row FOR UPDATE, the invoices ascending id, the receipt last.
+   * keeping its number. The lock order is ADR-0015's: the idempotency claim, the posting gate FOR SHARE (the full check, OQ-155:
+   * a pending entity change is ENTITY_CHANGE_PENDING, another entity in force INVALID_STATE entity_changed), the account FOR
+   * UPDATE, the payment row FOR UPDATE, the invoices ascending id, the receipt last.
    * An online reversal moves only our books; no gateway refund is made (PAY-13 is R1). Idempotent (ADR-0007).
    */
   async approveReversal(
@@ -1564,11 +1565,11 @@ export class PaymentService {
               now: this.d.clock.now(),
             },
             async () => {
-              // ADR-0015 addendum E: an unlocked lookup first (an unknown payment is an audited 404), then the gate under the
-              // payment's own entity, the account and the payment row.
+              // ADR-0015 addendum E: an unlocked lookup first (an unknown payment is an audited 404), then the full posting gate
+              // (OQ-155: ENTITY_CHANGE_PENDING, and entity_changed when another entity is in force), the account and the payment.
               const found = await tx.payments.get(paymentId);
               if (!found) return deny({ type: 'payment', id: paymentId });
-              const gate = await enterPostingGateFor(tx, ctx, found.collectingEntityId);
+              const gate = await enterReversalGate(tx, ctx, found);
               const account = await tx.accounts.get(found.accountId, { forUpdate: true });
               if (!account) abort(domainError('INVALID_STATE', 'The account of the payment is missing'));
               const payment = await tx.payments.get(paymentId, { forUpdate: true });
