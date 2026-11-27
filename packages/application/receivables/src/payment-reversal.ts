@@ -22,8 +22,8 @@ import type { AccountRow, PaymentRow, ReceivablesTx, ReversalRequestRow } from '
  * row last), and `payment.reversed.v1` and `receipt.cancelled.v1` (cause `payment_reversed`) leave through the outbox. An online
  * reversal moves only our books: no gateway refund is made (PAY-13 is R1).
  *
- * I5 slice 5 fix (OQ-155, architect M1 and m4): the approval enters the full posting gate (`enterReversalGate`) and the
- * receipt is read and checked before any money moves.
+ * I5 slice 5 fix (OQ-155, architect M1, m3 and m4): the approval enters the full posting gate (`enterReversalGate`), the
+ * receipt is read and checked before any money moves, and a cheque's history gains its `cleared` → `reversed` step.
  */
 
 /**
@@ -71,6 +71,21 @@ export async function postReversal(
   const moved: PaymentRow = { ...payment, state: target, version: payment.version + 1 };
   if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
   const now = ctx.clock.now();
+  // Architect m3 (PAY-05): a cheque's history gains the step cleared -> reversed on the posting day, by the approver; the reason
+  // stays on the reversal request.
+  if (payment.mode === 'cheque')
+    await tx.payments.insertStatusChange({
+      id: ctx.ids.next(),
+      paymentId: payment.id,
+      fromState: payment.state,
+      toState: target,
+      statusDate: gate.today,
+      reason: null,
+      bounceChargeOutcome: null,
+      bounceChargeInvoiceId: null,
+      createdBy: ctx.actor.userId,
+      createdAt: now,
+    });
 
   // RCT-06 / OQ-06: the receipt is cancelled and keeps its number (ADR-0015 addendum E: the receipt row last).
   if (!(await tx.receipts.setState(receipt.id, { state, cancelledAt: now }, receipt.version))) abort(versionConflict());
