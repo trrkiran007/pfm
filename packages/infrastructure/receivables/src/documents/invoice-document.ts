@@ -5,6 +5,10 @@
  * JavaScript off and every request blocked renders it unchanged (OQ-78: no contact details, OQ-77: a signed-in link by id).
  */
 
+import { escapeHtml, templateFooterHtml, templateHeaderHtml, type DocumentTemplateView } from './document-html';
+
+export { escapeHtml } from './document-html';
+
 /** One charge line of the snapshot. Money is bigint paise (BR-MNY-01). */
 export interface InvoiceDocumentLine {
   readonly kind: 'charge' | 'round_off';
@@ -41,19 +45,8 @@ export interface InvoiceDocumentView {
   readonly previousBalanceMinor: bigint;
   /** OQ-77: the signed-in deep link to the invoice by its UUID, as a path (no host, no token). */
   readonly deepLink: string;
-}
-
-const ESCAPES: Readonly<Record<string, string>> = {
-  '<': '&lt;',
-  '>': '&gt;',
-  '&': '&amp;',
-  '"': '&quot;',
-  "'": '&#39;',
-};
-
-/** The one escaping function of every document value (BIL-07). Escapes `&` first in effect, since each character maps once. */
-export function escapeHtml(value: string): string {
-  return value.replace(/[<>&"']/g, (ch) => ESCAPES[ch] ?? ch);
+  /** I5 slice 6 (RCT-04, OQ-100): the template in force when the invoice was posted, or none (printed exactly as before). */
+  readonly template?: DocumentTemplateView | null;
 }
 
 /** Paise as rupees with two decimals and Indian-style thousands separators (1,179.80; -0.20). */
@@ -108,7 +101,7 @@ export function renderInvoiceHtml(v: InvoiceDocumentView): string {
 <style>${STYLE}</style>
 </head>
 <body>
-<header>
+<header>${templateHeaderHtml(v.template)}
   <h1>Tax invoice</h1>
   <p>Invoice ${e(v.number)}</p>${
     isCancelled
@@ -142,7 +135,7 @@ ${rows}
   </table>
 </section>
 <footer>
-  <p><a href="${e(v.deepLink)}">View this invoice in the app</a></p>
+  <p><a href="${e(v.deepLink)}">View this invoice in the app</a></p>${templateFooterHtml(v.template)}
 </footer>
 </body>
 </html>`;

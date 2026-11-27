@@ -15,6 +15,11 @@ export class FakeReceivablesObjectStore implements ReceivablesObjectStore {
     this.objects.set(key, { body, contentType });
   }
 
+  /** I5 slice 6 (RCT-04): the bytes stored under a key, or null. */
+  async getObject(key: string): Promise<Uint8Array | null> {
+    return this.objects.get(key)?.body ?? null;
+  }
+
   async presignGet(key: string, lifetimeSeconds: number): Promise<{ url: string; expiresAt: string }> {
     const expiresAt = new Date(this.clock.now().getTime() + lifetimeSeconds * 1000).toISOString();
     return { url: `https://objects.invalid/${key}?X-Expires=${expiresAt}&X-Signature=fake`, expiresAt };

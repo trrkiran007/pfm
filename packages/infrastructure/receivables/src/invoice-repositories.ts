@@ -223,6 +223,7 @@ export interface InvoiceDbRow {
   cancelled_at: Date | null;
   cancel_reason: string | null;
   cancelled_on: string | null;
+  document_template_version: number | null;
   created_at: Date;
   version: number;
 }
@@ -232,7 +233,7 @@ export const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_s
   collecting_entity_id, entity_legal_name, entity_tax_registration, source, status,
   issue_date::text AS issue_date, due_date::text AS due_date, subtotal_minor, tax_minor, round_off_minor, total_minor,
   amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, unit_label, pdf_key, cancelled_at, cancel_reason, created_at, version,
-  cancelled_on::text AS cancelled_on`;
+  cancelled_on::text AS cancelled_on, document_template_version`;
 
 export const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   id: r.id,
@@ -265,6 +266,7 @@ export const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   cancelledOn: r.cancelled_on,
   createdAt: r.created_at,
   version: r.version,
+  documentTemplateVersion: r.document_template_version,
 });
 
 interface LineDbRow {
@@ -478,6 +480,15 @@ export class PgInvoiceRepository implements InvoiceRepository {
       [invoiceId, this.tenantId, this.propertyId, key],
     );
     if (rowCount !== 1) throw new Error('the invoice PDF key could not be set (missing, or a different key is stored)');
+  }
+
+  /** I5 slice 6 (RCT-04, OQ-100): the template version printed, set once (the trigger of 0073 refuses another value). */
+  async setDocumentTemplateVersion(invoiceId: string, version: number): Promise<void> {
+    await this.client.query(
+      `UPDATE receivables.invoice SET document_template_version = $4
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND document_template_version IS NULL`,
+      [invoiceId, this.tenantId, this.propertyId, version],
+    );
   }
 
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<InvoiceRow | null> {

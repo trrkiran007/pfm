@@ -140,6 +140,7 @@ interface ReceiptDbRow {
   verification_hmac_key_version: number;
   payment_date: string;
   payment_state: PaymentState | null;
+  cancelled_at: Date | null;
   created_at: Date;
   version: number;
 }
@@ -152,7 +153,7 @@ const RECEIPT_COLUMNS = `r.id, r.tenant_id, r.property_id, r.payment_id, r.accou
     WHERE p.id = r.payment_id AND p.tenant_id = r.tenant_id AND p.property_id = r.property_id) AS payment_date,
   (SELECT p.state FROM receivables.payment p
     WHERE p.id = r.payment_id AND p.tenant_id = r.tenant_id AND p.property_id = r.property_id) AS payment_state,
-  r.created_at, r.version`;
+  r.cancelled_at, r.created_at, r.version`;
 
 const toReceipt = (r: ReceiptDbRow): ReceiptRow => ({
   id: r.id,
@@ -174,6 +175,8 @@ const toReceipt = (r: ReceiptDbRow): ReceiptRow => ({
   paymentDate: r.payment_date as LocalDate,
   // I5 slice 5 (RCT-06): read with the receipt so a cancelled one names its cause.
   ...(r.payment_state ? { paymentState: r.payment_state } : {}),
+  // I5 slice 6 (RCT-06): the PDF prints the property-local day of the cancellation.
+  cancelledAt: r.cancelled_at,
   createdAt: r.created_at,
   version: r.version,
 });

@@ -65,6 +65,18 @@ export class S3ReceivablesObjectStore implements ReceivablesObjectStore {
     return { url, expiresAt: new Date(signingDate.getTime() + lifetimeSeconds * 1000).toISOString() };
   }
 
+  /** I5 slice 6 (RCT-04): the bytes of one stored object (the template images a render embeds), or null when none. */
+  async getObject(key: string): Promise<Uint8Array | null> {
+    try {
+      return new Uint8Array(await this.read(key));
+    } catch (e) {
+      const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+      const name = (e as { name?: string }).name;
+      if (status === 404 || name === 'NoSuchKey' || name === 'NotFound') return null;
+      throw e;
+    }
+  }
+
   /** The stored bytes of one object (tests and re-render checks; no request path reads a document back). */
   async read(key: string): Promise<Buffer> {
     const res = await this.s3.send(new GetObjectCommand({ Bucket: this.cfg.bucket, Key: key }));

@@ -1,5 +1,11 @@
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { ReceiptTokenIssuer, ReceiptTokenRenderReader } from '@propsquare/application-receivables';
+import type {
+  ReceiptTokenHasher,
+  ReceiptTokenIssuer,
+  ReceiptTokenRenderReader,
+  ReceiptVerificationLookup,
+  VerifiableReceipt,
+} from '@propsquare/application-receivables';
 import { withRequestTransaction, type Pool } from '@propsquare/platform';
 import { open, seal } from './bank-vault';
 
@@ -31,7 +37,7 @@ export const RECEIPT_TOKEN_BYTES = 16;
  * keys of versions still stored are in `previous`, so a rotation never breaks an issued receipt (rotation configuration is
  * I8 hardening). The raw token leaves only through `issue` (to be sealed) and `unseal` (to the renderer).
  */
-export class ReceiptTokenVault implements ReceiptTokenIssuer {
+export class ReceiptTokenVault implements ReceiptTokenIssuer, ReceiptTokenHasher {
   private readonly keks: ReadonlyMap<number, Buffer>;
 
   constructor(
@@ -54,6 +60,16 @@ export class ReceiptTokenVault implements ReceiptTokenIssuer {
     return createHmac('sha256', receiptTokenKey(this.kekOf(version), version))
       .update(token)
       .digest();
+  }
+
+  /**
+   * RCT-08 / OQ-120 (I5 slice 6): the HMAC of a token under every configured key version, so the public lookup finds a receipt
+   * whatever version made it; the match is then checked under the version recorded on that receipt (`verify`).
+   */
+  candidates(token: string): { hmac: Uint8Array; version: number }[] {
+    return [...this.keks.keys()]
+      .sort((a, b) => b - a)
+      .map((version) => ({ hmac: this.hmacOf(token, version), version }));
   }
 
   /** ADR-0008: verification compares the HMAC under the version recorded on the receipt, in constant time. */
@@ -110,5 +126,52 @@ export class PgReceiptTokenRenderReader implements ReceiptTokenRenderReader {
     );
     if (!row || row.sealed === null || row.version === null) return null;
     return this.vault.unseal(new Uint8Array(row.sealed), row.version, receiptId);
+  }
+}
+
+/**
+ * RCT-08 / NFR-08 (I5 slice 6, migration 0073): the public verification read. One ps_app transaction with no tenant and no
+ * property in context that sets only `app.receipt_verification` (the candidate HMACs, hex, transaction-local and bound as a
+ * parameter); the 0073 policy then shows exactly the receipts with one of those HMACs, read-only. It selects the five public
+ * facts and what the tenancy read and the constant-time check need, nothing of the payer. No ps_system scope is used.
+ */
+export class PgReceiptVerificationLookup implements ReceiptVerificationLookup {
+  constructor(private readonly pool: Pool) {}
+
+  async find(hmacs: readonly Uint8Array[]): Promise<VerifiableReceipt | null> {
+    if (hmacs.length === 0 || hmacs.length > 16) return null;
+    const hex = hmacs.map((h) => Buffer.from(h).toString('hex'));
+    if (!hex.every((h) => /^[0-9a-f]{32,128}$/.test(h))) return null;
+    return withRequestTransaction(this.pool, { tenantId: null, propertyId: null, userId: null }, async ({ client }) => {
+      await client.query(`SELECT set_config('app.receipt_verification', $1, true)`, [hex.join(',')]);
+      const { rows } = await client.query<{
+        tenant_id: string;
+        property_id: string;
+        number: string;
+        issue_date: string;
+        amount_minor: bigint;
+        state: VerifiableReceipt['state'];
+        token_hmac: Buffer;
+        verification_hmac_key_version: number;
+      }>(
+        `SELECT tenant_id, property_id, number, issue_date::text AS issue_date, amount_minor, state, token_hmac,
+                verification_hmac_key_version
+           FROM receivables.receipt WHERE token_hmac = ANY($1::bytea[]) LIMIT 2`,
+        [hmacs.map((h) => Buffer.from(h))],
+      );
+      // receipt_token_once: one receipt per HMAC; two answers would mean a collision across versions, so none is shown.
+      if (rows.length !== 1) return null;
+      const r = rows[0]!;
+      return {
+        tenantId: r.tenant_id,
+        propertyId: r.property_id,
+        number: r.number,
+        issueDate: r.issue_date,
+        amountMinor: BigInt(r.amount_minor),
+        state: r.state,
+        tokenHmac: new Uint8Array(r.token_hmac),
+        tokenHmacKeyVersion: r.verification_hmac_key_version,
+      };
+    });
   }
 }

@@ -44,6 +44,7 @@ import { credentialInTenant, PgGatewayCredentialRepository, PgPaymentSettingsRep
 import { PgPaymentRepository, PgReceiptRepository } from './offline-payment-repositories';
 import { PgStatementExportRepository } from './statement-export-repository';
 import { PgGatewayEventRepository } from './gateway-events';
+import { PgDocumentTemplateRepository, PgReceiptDocumentRepository } from './document-repositories';
 import { PgReconciliationFindingRepository, PgReconciliationReader } from './reconciliation-repositories';
 import {
   DrizzleChangeUsageRepository,
@@ -338,6 +339,9 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       payments: new PgPaymentRepository(client, tenantId, propertyId, actor),
       receipts: new PgReceiptRepository(client, tenantId, propertyId, actor),
       gatewayEvents: new PgGatewayEventRepository(client, tenantId, propertyId, actor),
+      // I5 slice 6 (RCT-01, RCT-04, migrations 0072 and 0073).
+      documentTemplates: new PgDocumentTemplateRepository(client, this.d.ids, tenantId, propertyId, actor),
+      receiptDocuments: new PgReceiptDocumentRepository(client, tenantId, propertyId, actor),
       renderClaims: {
         take: async ({ consumer, subjectId, ownerId, leaseUntil, now }) => {
           // The claim is taken when it is free or its lease has lapsed by the injected clock (never the database clock).
