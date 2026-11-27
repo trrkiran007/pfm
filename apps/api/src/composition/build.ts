@@ -22,11 +22,13 @@ import {
   PgIdentityUnitOfWork,
   RfcTotpService,
 } from '@propsquare/infrastructure-identity';
-import { FakeUploadSigner, PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
+import { PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
 import {
   createPool,
   FakeNotificationPort,
+  FakeUploadSigner,
   InMemoryRateLimiter,
+  S3PostUploadSigner,
   SystemClock,
   UuidV7Generator,
   type Env,
@@ -217,18 +219,21 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const access = new AccessService(identityDeps, auth);
   const identityQueries = createIdentityQueries(identityDeps);
 
-  const uploads =
-    opts.uploads ??
-    (env.S3_ENDPOINT || !isLocal(env)
-      ? new S3UploadSigner({
-          endpoint: env.S3_ENDPOINT,
-          region: env.S3_REGION,
-          bucket: env.S3_BUCKET,
-          accessKeyId: env.S3_ACCESS_KEY_ID,
-          secretAccessKey: env.S3_SECRET_ACCESS_KEY,
-          serverSideEncryption: env.S3_SERVER_SIDE_ENCRYPTION,
-        })
-      : new FakeUploadSigner());
+  // OQ-134: the signed-upload store's settings; the signer is the shared platform one (tenancy adds its download links).
+  const uploadStore = {
+    endpoint: env.S3_ENDPOINT,
+    region: env.S3_REGION,
+    bucket: env.S3_BUCKET,
+    accessKeyId: env.S3_ACCESS_KEY_ID,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    serverSideEncryption: env.S3_SERVER_SIDE_ENCRYPTION,
+  };
+  const realUploads = Boolean(env.S3_ENDPOINT) || !isLocal(env);
+  const fakeUploads = opts.uploads ?? (realUploads ? null : new FakeUploadSigner());
+  const uploads = fakeUploads ?? new S3UploadSigner(uploadStore);
+  // OQ-134: receivables' instrument photos are signed by the platform signer itself, never by tenancy's adapter (a test's or
+  // the local fake is shared, so a stored upload is seen by both).
+  const instrumentUploads = fakeUploads ?? new S3PostUploadSigner(uploadStore);
 
   const tenancy = new TenancyService({
     uow: tenancyUow,
@@ -456,12 +461,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     gateway: new GatewayCredentialService(receivablesDeps),
     // I5 slice 2 (ADR-0008, OQ-120): receipt tokens are kept as an HMAC and a sealed copy, each under its own purpose key
     // derived from the receivables key (version 1; rotation configuration is I8 hardening).
-    // I5 slice 3 (OQ-119, API-07): instrument photos are signed by the same upload signer as the other signed uploads.
+    // I5 slice 3 (OQ-119, API-07, OQ-134): instrument photos are signed by the shared platform upload signer.
     offlinePayments: new OfflinePaymentService(
       receivablesDeps,
       new ReceiptTokenVault(receivablesKek),
       consumerFacts,
-      uploads,
+      instrumentUploads,
     ),
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
