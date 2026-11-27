@@ -145,7 +145,8 @@ describe('OQ-119 / API-07 POST /properties/{propertyId}/payments/instrument-uplo
       path: '/properties/{propertyId}/payments/instrument-uploads',
       status: 201,
     });
-    expect(route!.idempotent).toBeFalsy();
+    // OQ-135 (owner ruling 2026-11-27): the Idempotency-Key is required, so the route is marked idempotent.
+    expect(route!.idempotent).toBe(true);
   });
 });
 

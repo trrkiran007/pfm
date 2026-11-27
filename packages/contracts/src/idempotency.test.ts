@@ -74,6 +74,9 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // clears or reverses money and may raise a bounce charge, so a repeated request must not apply twice. Appended in route
       // order; the instrument upload signs a link and writes no money, so it is not marked.
       'POST /properties/{propertyId}/payments/{paymentId}/cheque-status',
+      // I5 slice 3 fix pass 2 (OQ-135 ruling: the instrument upload requires the key so a retry never issues a second key).
+      // Appended; the existing entries and their order are unchanged.
+      'POST /properties/{propertyId}/payments/instrument-uploads',
     ]);
   });
 });
