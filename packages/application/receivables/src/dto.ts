@@ -28,6 +28,11 @@ export interface CollectingEntityDto {
   readonly version: number;
 }
 
+/** OQ-136 (b): an entity edit's answer; the warning is present only when the edit removed the registration under a taxed head. */
+export interface CollectingEntityEditDto extends CollectingEntityDto {
+  readonly bounceChargeNotPostable?: { readonly chargeHeadId: string };
+}
+
 /** Status on `today` (property-local). An entity is in force from its start until its end (exclusive). */
 export function statusOf(
   row: Pick<CollectingEntityRow, 'effectiveFrom' | 'effectiveTo' | 'cancelledAt'>,
