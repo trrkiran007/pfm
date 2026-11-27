@@ -16,6 +16,13 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
 - Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
 
+### Added (I5 slice 5: payment reversal with approval, partial payment and advance)
+- Payment reversal with four-eyes approval: request, approve and reject routes; approval reverses allocations and applied credit, reopens invoices, writes one ledger row and cancels the receipt keeping its number; online reversals move only our books (PAY-07, RCT-06, BR-PAY-08, OQ-07, OQ-152 to OQ-158, ADR-0011 addendum D). Migrations 0070 and 0071 (receivables).
+- A reversal approval runs the full posting-gate check, and a waiting reversal request blocks a collecting-entity change (OQ-155).
+- Event `receivables.payment.reversed.v1` with optional `purpose` and `bookingId`; `receipt.cancelled.v1` cause `payment_reversed` (OQ-157).
+- Order validity window editable in payment settings (OQ-150); 409 `ENTITY_CHANGE_PENDING` dropped from the order routes (OQ-151).
+- Partial payments, overpayment advance and its application by the next invoice run proven end to end (PAY-02, BR-BIL-05, E2E-05 at API level).
+
 ### Added (I5 slice 4: online payments, webhook, server verification)
 - Online orders for staff and consumers through Razorpay hosted checkout, bounded by the partial-payment setting, with server-to-server verification; success only from a verified webhook or verification, idempotent on the gateway payment id (PAY-01, PAY-02, PAY-03, PAY-08, BR-PAY-01, BR-PAY-02, BR-PAY-09, OQ-08, OQ-101, OQ-102, OQ-111). Migrations 0064 to 0069 (receivables).
 - Webhook `POST /api/v1/webhooks/payments/razorpay/{tenantId}/{credentialId}`: stored as a projection without personal data, answered 200, applied inline with a worker backstop (OQ-143, OQ-144, ADR-0016).
