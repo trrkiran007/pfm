@@ -1,0 +1,134 @@
+import { abort, auditBy, must } from '@propsquare/application-kernel';
+import { receiptMachine, reversalTransition } from '@propsquare/domain-receivables';
+import { domainError } from '@propsquare/shared-kernel';
+import { versionConflict } from './access';
+import { reversePaymentMoney, type MoneyReversal } from './cheque-posting';
+import {
+  PAYMENT_REVERSED,
+  RECEIPT_CANCELLED,
+  type PaymentReversedPayload,
+  type ReceiptCancelledPayload,
+} from './events';
+import type { PostingContext, PostingGate } from './posting';
+import type { AccountRow, PaymentRow, ReceivablesTx, ReversalRequestRow } from './ports';
+
+/**
+ * I5 slice 5 (PAY-07, OQ-07, RCT-06, BR-PAY-08, BR-MNY-03 to 05, OQ-126, OQ-128; ADR-0011, ADR-0015 with addenda E and F): the
+ * posting of an approved reversal, inside the caller's transaction after it took the posting gate FOR SHARE, the payer's account
+ * FOR UPDATE and the payment row FOR UPDATE (in that order) and decided the request. The money is reversed exactly as a bounce
+ * reverses a cheque (`reversePaymentMoney`, reused): the lot's credit applications newest first, the allocations, the lot, the
+ * union of the touched invoices locked once in ascending id and reopened through the invoice machine, one `payment_reversed`
+ * ledger row on the posting day. Then the payment moves to `reversed`, its receipt to `cancelled` keeping its number (the receipt
+ * row last), and `payment.reversed.v1` and `receipt.cancelled.v1` (cause `payment_reversed`) leave through the outbox. An online
+ * reversal moves only our books: no gateway refund is made (PAY-13 is R1).
+ */
+
+const REVERSAL_CAUSE = {
+  entryType: 'payment_reversed',
+  creditReason: 'Payment reversed (PAY-07, OQ-126)',
+  lotReason: 'Payment reversed (PAY-07)',
+} as const;
+
+const line = (i: MoneyReversal['invoices'][number]) => ({
+  invoiceId: i.invoiceId,
+  amountMinor: i.amountMinor.toString(),
+  state: i.state,
+});
+
+export async function postReversal(
+  tx: ReceivablesTx,
+  ctx: PostingContext,
+  gate: PostingGate,
+  payment: PaymentRow,
+  account: AccountRow,
+  request: ReversalRequestRow,
+): Promise<PaymentRow> {
+  const target = must(reversalTransition(payment));
+  const money = await reversePaymentMoney(tx, ctx, gate, payment, account, REVERSAL_CAUSE);
+  const moved: PaymentRow = { ...payment, state: target, version: payment.version + 1 };
+  if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
+
+  // BR-PAY-08 / RCT-06 / OQ-06: the one receipt is cancelled and keeps its number (ADR-0015 addendum E: the receipt row last).
+  const receipt = (await tx.receipts.ofPayments([payment.id])).get(payment.id);
+  if (!receipt) abort(domainError('INVALID_STATE', 'The payment has no receipt (BR-PAY-08)'));
+  const state = must(receiptMachine.transition(receipt.state, 'cancelled'));
+  const now = ctx.clock.now();
+  if (!(await tx.receipts.setState(receipt.id, { state, cancelledAt: now }, receipt.version))) abort(versionConflict());
+  const receiptVersion = receipt.version + 1;
+
+  await tx.audit.record({
+    action: 'receivables.payment.reversed',
+    entityType: 'payment',
+    entityId: payment.id,
+    tenantId: ctx.tenantId,
+    propertyId: ctx.propertyId,
+    ...auditBy(ctx.actor, ctx.meta),
+    before: { state: payment.state },
+    // ADR-0014: ids, dates and paise only; the reasons are free text and stay on the request row.
+    after: {
+      state: target,
+      requestId: request.id,
+      reversedOn: gate.today,
+      reversedMinor: money.reversedMinor.toString(),
+      advanceReversedMinor: money.advanceMinor.toString(),
+      invoices: money.invoices.map((i) => i.invoiceId),
+      creditReversedMinor: money.creditReversedMinor.toString(),
+      creditInvoices: money.creditInvoices.map((i) => i.invoiceId),
+      gatewayRefund: false,
+    },
+  });
+  await tx.audit.record({
+    action: 'receivables.receipt.cancelled',
+    entityType: 'receipt',
+    entityId: receipt.id,
+    tenantId: ctx.tenantId,
+    propertyId: ctx.propertyId,
+    ...auditBy(ctx.actor, ctx.meta),
+    before: { state: receipt.state },
+    after: { state, number: receipt.number, cause: 'payment_reversed' },
+  });
+
+  const reversed: PaymentReversedPayload = {
+    paymentId: payment.id,
+    accountId: account.id,
+    collectingEntityId: payment.collectingEntityId,
+    channel: payment.channel,
+    mode: payment.mode,
+    requestId: request.id,
+    reversedOn: gate.today,
+    amountMinor: payment.amountMinor.toString(),
+    reversedMinor: money.reversedMinor.toString(),
+    advanceReversedMinor: money.advanceMinor.toString(),
+    invoices: money.invoices.map(line),
+    creditReversedMinor: money.creditReversedMinor.toString(),
+    creditInvoices: money.creditInvoices.map(line),
+    receiptId: receipt.id,
+    receiptVersion,
+    paymentVersion: moved.version,
+  };
+  await tx.outbox.append({
+    type: PAYMENT_REVERSED,
+    tenantId: ctx.tenantId,
+    propertyId: ctx.propertyId,
+    aggregateId: payment.id,
+    payload: reversed,
+  });
+  const cancelled: ReceiptCancelledPayload = {
+    receiptId: receipt.id,
+    paymentId: payment.id,
+    accountId: account.id,
+    state: 'cancelled',
+    amountMinor: payment.amountMinor.toString(),
+    cancelledOn: gate.today,
+    cause: 'payment_reversed',
+    receiptVersion,
+  };
+  await tx.outbox.append({
+    type: RECEIPT_CANCELLED,
+    tenantId: ctx.tenantId,
+    propertyId: ctx.propertyId,
+    aggregateId: receipt.id,
+    payload: cancelled,
+  });
+  return moved;
+}

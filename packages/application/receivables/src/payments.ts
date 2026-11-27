@@ -28,7 +28,11 @@ import {
   plannedRecorderRole,
   RECEIPT_SERIES,
   readsBounceParty,
+  receiptCancelCause,
   receiptWatermark,
+  reversalDecision,
+  reversalRequestable,
+  reversalTransition,
   ReceivablesErrorCodes,
   paidMeanwhileSplit,
   requireReason,
@@ -36,9 +40,11 @@ import {
   validateManualAllocation,
   type AllocationResult,
   type ApprovalKind,
+  type ReceiptCancelCause,
   type ReceiptWatermark,
 } from '@propsquare/domain-receivables';
 import {
+  authorize,
   coveringGrants,
   daysBetween,
   domainError,
@@ -50,6 +56,7 @@ import {
   type Actor,
   type DomainError,
   type LocalDate,
+  type Permission,
   type TenantRole,
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
@@ -58,7 +65,8 @@ import type { ConsumerFactsPort } from './consumer-documents';
 import { toMinor } from './dto';
 import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type ReceiptIssuedPayload } from './events';
 import { allocationInvoiceOf, liveAllocationRows, succeededPayload, writeEffectiveMoney } from './payment-money';
-import { enterPostingGate, type PostingContext, type PostingGate } from './posting';
+import { postReversal } from './payment-reversal';
+import { enterPostingGate, enterPostingGateFor, type PostingContext, type PostingGate } from './posting';
 import type {
   AccountRow,
   ChequeStatusChangeRow,
@@ -75,6 +83,7 @@ import type {
   ReceiptRow,
   ReceivablesDeps,
   ReceivablesTx,
+  ReversalRequestRow,
 } from './ports';
 
 export { allocationInvoiceOf } from './payment-money';
@@ -208,6 +217,17 @@ export interface ConfirmInput extends DecisionInput {
 
 export type RejectInput = DecisionInput & { readonly reason: unknown };
 
+/** I5 slice 5 (PAY-07): a reversal request carries the requester's reason (1 to 500 characters). */
+export interface RequestReversalInput {
+  readonly reason: unknown;
+}
+
+/** I5 slice 5 (PAY-07): a decision names the request's version as last read; a rejection carries its reason. */
+export interface DecideReversalInput {
+  readonly version: number;
+  readonly reason?: unknown;
+}
+
 interface IdempotencyKeyInput {
   readonly key: string;
   readonly requestHash: string;
@@ -255,6 +275,20 @@ export interface PaymentApprovalDto {
   readonly decidedAt: string | null;
 }
 
+/** I5 slice 5 (PAY-07, OQ-07): one reversal request of a payment and its decision. */
+export interface ReversalRequestDto {
+  readonly id: string;
+  readonly state: 'pending' | 'approved' | 'rejected';
+  readonly reason: string;
+  readonly requestedBy: string;
+  readonly requestedAt: string;
+  readonly decidedBy: string | null;
+  readonly decidedAt: string | null;
+  /** The decider's reason (a rejection always has one). */
+  readonly decisionReason: string | null;
+  readonly version: number;
+}
+
 export interface ReceiptRefDto {
   readonly id: string;
   /** Display only (ADR-0008). */
@@ -282,6 +316,8 @@ export interface PaymentDto {
   readonly advanceMinor: number;
   readonly allocations: readonly PaymentAllocationDto[];
   readonly approvals: readonly PaymentApprovalDto[];
+  /** I5 slice 5 (PAY-07): the reversal requests of the payment and their decisions, oldest first. */
+  readonly reversalRequests: readonly ReversalRequestDto[];
   readonly receipt: ReceiptRefDto | null;
   /** I5 slice 3 (PAY-04, PAY-05): the cheque block; null for every other mode. */
   readonly cheque: ChequeDto | null;
@@ -330,6 +366,8 @@ export interface ReceiptDto {
   readonly paymentDate: string;
   /** I5 slice 3 (BR-PAY-05, RCT-06): "Subject to Realisation" while provisional, "Cancelled" once cancelled; none issued. */
   readonly watermark: ReceiptWatermark | null;
+  /** I5 slice 5 (RCT-06, OQ-128): why a cancelled receipt was cancelled (a bounced cheque or a reversed payment); else none. */
+  readonly cancelledCause: ReceiptCancelCause | null;
   readonly version: number;
 }
 
@@ -382,6 +420,18 @@ const approvalDto = (a: PaymentApprovalRow): PaymentApprovalDto => ({
   decidedAt: a.decidedAt ? a.decidedAt.toISOString() : null,
 });
 
+const reversalRequestDto = (r: ReversalRequestRow): ReversalRequestDto => ({
+  id: r.id,
+  state: r.decision ?? 'pending',
+  reason: r.reason,
+  requestedBy: r.requestedBy,
+  requestedAt: r.requestedAt.toISOString(),
+  decidedBy: r.decidedBy,
+  decidedAt: r.decidedAt ? r.decidedAt.toISOString() : null,
+  decisionReason: r.decisionReason,
+  version: r.version,
+});
+
 const receiptRef = (r: ReceiptRow | null): ReceiptRefDto | null =>
   r ? { id: r.id, number: r.number, state: r.state } : null;
 
@@ -394,6 +444,8 @@ export function paymentView(
     readonly receipt: ReceiptRow | null;
     /** I5 slice 3 (PAY-05): the cheque's history, oldest first. */
     readonly history?: readonly ChequeStatusChangeRow[];
+    /** I5 slice 5 (PAY-07): the reversal requests, oldest first. */
+    readonly reversalRequests?: readonly ReversalRequestRow[];
   },
 ): PaymentDto {
   // I5 slice 3 (OQ-05, PAY-05): the live allocations only (a reversed one and its reversal are history, append-only); the
@@ -423,6 +475,7 @@ export function paymentView(
     advanceMinor: inEffect(row) ? toMinor(row.amountMinor - effective) : 0,
     allocations: live.map(allocationDto),
     approvals: rel.approvals.map(approvalDto),
+    reversalRequests: (rel.reversalRequests ?? []).map(reversalRequestDto),
     receipt: receiptRef(rel.receipt),
     cheque:
       row.mode === 'cheque'
@@ -456,6 +509,7 @@ export function receiptView(r: ReceiptRow): ReceiptDto {
     issuedAt: r.issuedAt.toISOString(),
     paymentDate: r.paymentDate,
     watermark: receiptWatermark(r.state),
+    cancelledCause: receiptCancelCause(r.state, r.paymentState),
     version: r.version,
   };
 }
@@ -848,6 +902,9 @@ const ctxOf = (
   clock: d.clock,
 });
 
+/** CLAUDE.md section 8: a version is a positive whole number. */
+const validVersion = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 1;
+
 const reused = () =>
   err(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'This Idempotency-Key was already used for a different request'));
 
@@ -862,19 +919,21 @@ export class PaymentService {
 
   /** The payment with its allocations, approvals, receipt and (a cheque) history, read in the caller's transaction. */
   private async detail(tx: ReceivablesTx, row: PaymentRow): Promise<PaymentDto> {
-    const [allocations, approvals, receipts, history] = await Promise.all([
+    const [allocations, approvals, receipts, history, reversals] = await Promise.all([
       tx.payments.allocationsOf([row.id]),
       tx.payments.approvalsOf([row.id]),
       tx.receipts.ofPayments([row.id]),
       row.mode === 'cheque'
         ? tx.payments.statusHistoryOf([row.id])
         : Promise.resolve(new Map<string, ChequeStatusChangeRow[]>()),
+      tx.payments.reversalRequestsOf([row.id]),
     ]);
     return paymentView(row, {
       allocations: allocations.get(row.id) ?? [],
       approvals: approvals.get(row.id) ?? [],
       receipt: receipts.get(row.id) ?? null,
       history: history.get(row.id) ?? [],
+      reversalRequests: reversals.get(row.id) ?? [],
     });
   }
 
@@ -1387,6 +1446,251 @@ export class PaymentService {
   }
 
   /**
+   * I5 slice 5 (PAY-07, OQ-07): the permission a reversal step is entered with, from the BRD matrix row "Payment reversal": an
+   * accountant `request`s and a tenant administrator `create`s a request; a property manager `approve`s and a tenant
+   * administrator `update`s (decides) one. Whichever the actor holds on the property; the first when neither (refused there).
+   */
+  private reversalPermission(actor: Actor, propertyId: string, step: 'request' | 'decide'): Permission {
+    const [first, second]: [Permission, Permission] =
+      step === 'request'
+        ? ['payment.reversal:request', 'payment.reversal:create']
+        : ['payment.reversal:approve', 'payment.reversal:update'];
+    const scope = { tenantId: actor.activeTenantId ?? '', propertyId };
+    return !authorize(actor, first, scope).ok && authorize(actor, second, scope).ok ? second : first;
+  }
+
+  /**
+   * PAY-07 / OQ-07: an accountant or a tenant administrator asks for a payment to be reversed, with a reason. Only an online or
+   * offline `success` or a `cleared` cheque (ADR-0011); one waiting request at a time (`reversal_pending`). Nothing financial
+   * moves until a property manager or a tenant administrator approves it. Idempotent (ADR-0007); audited (the reason's length
+   * only). The payment row is locked so two requests serialise.
+   */
+  async requestReversal(
+    actor: Actor,
+    propertyId: string,
+    paymentId: string,
+    input: RequestReversalInput,
+    idem: IdempotencyKeyInput,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<PaymentDto>> {
+    const permission = this.reversalPermission(actor, propertyId, 'request');
+    const e = await enter(this.d, actor, propertyId, permission, meta, { type: 'payment', id: paymentId });
+    if (!e.ok) return e;
+    const reason = requireReason(input.reason);
+    if (!reason.ok) return reason;
+    const replayed = await this.replayPayment(e.value, propertyId, actor, idem);
+    if (replayed.hit) return replayed.result;
+    const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
+    return auditDenialAfter(this.d, actor, permission, e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run(scope, async (tx) => {
+          let fresh: PaymentDto | null = null;
+          const written = await idempotentWrite(
+            tx.idempotency,
+            {
+              key: idem.key,
+              tenantId: e.value.tenantId,
+              actorId: actor.userId,
+              requestHash: idem.requestHash,
+              now: this.d.clock.now(),
+            },
+            async () => {
+              const payment = await tx.payments.get(paymentId, { forUpdate: true });
+              if (!payment) return deny({ type: 'payment', id: paymentId });
+              const requests = (await tx.payments.reversalRequestsOf([paymentId])).get(paymentId) ?? [];
+              must(reversalRequestable({ payment, pendingRequest: requests.some((r) => r.decision === null) }));
+              const id = this.d.ids.next();
+              await tx.payments.insertReversalRequest({ id, paymentId, reason: reason.value });
+              await tx.audit.record({
+                action: 'receivables.payment.reversal.requested',
+                entityType: 'payment',
+                entityId: paymentId,
+                tenantId: e.value.tenantId,
+                propertyId,
+                ...auditBy(actor, meta),
+                // ADR-0014: the reason is free text; the audit row keeps its length, never its words.
+                after: { requestId: id, state: payment.state, reasonLength: reason.value.length },
+              });
+              fresh = await this.detail(tx, payment);
+              return { status: 201, body: { paymentId } satisfies StoredPaymentAnswer };
+            },
+          );
+          const body = written.replayed
+            ? await this.rebuild(tx, written.body as StoredPaymentAnswer)
+            : (fresh as PaymentDto | null);
+          if (!body) throw new Error('the payment response was not built');
+          return ok({ status: written.status, body, replayed: written.replayed });
+        }),
+      ),
+    );
+  }
+
+  /**
+   * PAY-07 / OQ-07 / RCT-06 / BR-PAY-08: a property manager or a tenant administrator (never the requester) approves a waiting
+   * reversal request at its version; one posting transaction reverses exactly what the payment did and cancels its receipt
+   * keeping its number. The lock order is ADR-0015's: the idempotency claim, the posting gate FOR SHARE (under the entity the
+   * payment was recorded with), the account FOR UPDATE, the payment row FOR UPDATE, the invoices ascending id, the receipt last.
+   * An online reversal moves only our books; no gateway refund is made (PAY-13 is R1). Idempotent (ADR-0007).
+   */
+  async approveReversal(
+    actor: Actor,
+    propertyId: string,
+    paymentId: string,
+    requestId: string,
+    input: DecideReversalInput,
+    idem: IdempotencyKeyInput,
+    meta: RequestMeta,
+  ): R<IdempotentResponse<PaymentDto>> {
+    const permission = this.reversalPermission(actor, propertyId, 'decide');
+    const e = await enter(this.d, actor, propertyId, permission, meta, { type: 'payment', id: paymentId });
+    if (!e.ok) return e;
+    if (!validVersion(input.version)) return err(invalid('version', 'must be a positive whole number'));
+    const replayed = await this.replayPayment(e.value, propertyId, actor, idem);
+    if (replayed.hit) return replayed.result;
+    const roles = rolesOnProperty(actor, e.value.tenantId, propertyId);
+    const ctx = ctxOf(this.d, e.value, propertyId, actor, meta);
+    const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
+    return auditDenialAfter(this.d, actor, permission, e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run(scope, async (tx) => {
+          let fresh: PaymentDto | null = null;
+          const written = await idempotentWrite(
+            tx.idempotency,
+            {
+              key: idem.key,
+              tenantId: e.value.tenantId,
+              actorId: actor.userId,
+              requestHash: idem.requestHash,
+              now: this.d.clock.now(),
+            },
+            async () => {
+              // ADR-0015 addendum E: an unlocked lookup first (an unknown payment is an audited 404), then the gate under the
+              // payment's own entity, the account and the payment row.
+              const found = await tx.payments.get(paymentId);
+              if (!found) return deny({ type: 'payment', id: paymentId });
+              const gate = await enterPostingGateFor(tx, ctx, found.collectingEntityId);
+              const account = await tx.accounts.get(found.accountId, { forUpdate: true });
+              if (!account) abort(domainError('INVALID_STATE', 'The account of the payment is missing'));
+              const payment = await tx.payments.get(paymentId, { forUpdate: true });
+              if (!payment) return deny({ type: 'payment', id: paymentId });
+              const request = await this.reversalRequestOf(tx, paymentId, requestId);
+              if (!request) return deny({ type: 'payment_reversal_request', id: requestId });
+              must(
+                reversalDecision({
+                  deciderRoles: roles,
+                  deciderId: actor.userId,
+                  requestedBy: request.requestedBy,
+                  decision: 'approve',
+                  decided: request.decision,
+                }),
+              );
+              if (request.version !== input.version) abort(versionConflict());
+              must(reversalTransition(payment));
+              const now = this.d.clock.now();
+              if (
+                !(await tx.payments.decideReversalRequest(
+                  request.id,
+                  { decision: 'approved', reason: null, decidedAt: now },
+                  request.version,
+                ))
+              )
+                abort(versionConflict());
+              await tx.audit.record({
+                action: 'receivables.payment.reversal.approved',
+                entityType: 'payment',
+                entityId: paymentId,
+                tenantId: e.value.tenantId,
+                propertyId,
+                ...auditBy(actor, meta),
+                after: { requestId: request.id, decision: 'approved' },
+              });
+              const moved = await postReversal(tx, ctx, gate, payment, account, request);
+              fresh = await this.detail(tx, moved);
+              return { status: 200, body: { paymentId } satisfies StoredPaymentAnswer };
+            },
+          );
+          const body = written.replayed
+            ? await this.rebuild(tx, written.body as StoredPaymentAnswer)
+            : (fresh as PaymentDto | null);
+          if (!body) throw new Error('the payment response was not built');
+          return ok({ status: written.status, body, replayed: written.replayed });
+        }),
+      ),
+    );
+  }
+
+  /**
+   * PAY-07 / OQ-07: a property manager or a tenant administrator (never the requester) rejects a waiting reversal request at its
+   * version, with a reason. Nothing financial moves; the payment may be requested again. Versioned, audited (the reason's
+   * length only).
+   */
+  async rejectReversal(
+    actor: Actor,
+    propertyId: string,
+    paymentId: string,
+    requestId: string,
+    input: DecideReversalInput,
+    meta: RequestMeta,
+  ): R<PaymentDto> {
+    const permission = this.reversalPermission(actor, propertyId, 'decide');
+    const e = await enter(this.d, actor, propertyId, permission, meta, { type: 'payment', id: paymentId });
+    if (!e.ok) return e;
+    if (!validVersion(input.version)) return err(invalid('version', 'must be a positive whole number'));
+    const reason = requireReason(input.reason);
+    if (!reason.ok) return reason;
+    const roles = rolesOnProperty(actor, e.value.tenantId, propertyId);
+    const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
+    return auditDenialAfter(this.d, actor, permission, e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run(scope, async (tx) => {
+          const payment = await tx.payments.get(paymentId, { forUpdate: true });
+          if (!payment) return deny({ type: 'payment', id: paymentId });
+          const request = await this.reversalRequestOf(tx, paymentId, requestId);
+          if (!request) return deny({ type: 'payment_reversal_request', id: requestId });
+          must(
+            reversalDecision({
+              deciderRoles: roles,
+              deciderId: actor.userId,
+              requestedBy: request.requestedBy,
+              decision: 'reject',
+              decided: request.decision,
+            }),
+          );
+          if (request.version !== input.version) abort(versionConflict());
+          if (
+            !(await tx.payments.decideReversalRequest(
+              request.id,
+              { decision: 'rejected', reason: reason.value, decidedAt: this.d.clock.now() },
+              request.version,
+            ))
+          )
+            abort(versionConflict());
+          await tx.audit.record({
+            action: 'receivables.payment.reversal.rejected',
+            entityType: 'payment',
+            entityId: paymentId,
+            tenantId: e.value.tenantId,
+            propertyId,
+            ...auditBy(actor, meta),
+            after: { requestId: request.id, decision: 'rejected', reasonLength: reason.value.length },
+          });
+          return ok(await this.detail(tx, payment));
+        }),
+      ),
+    );
+  }
+
+  /** I5 slice 5 (PAY-07): one reversal request of this payment, or null (a request of another payment is not this one's). */
+  private async reversalRequestOf(
+    tx: ReceivablesTx,
+    paymentId: string,
+    requestId: string,
+  ): Promise<ReversalRequestRow | null> {
+    const requests = (await tx.payments.reversalRequestsOf([paymentId])).get(paymentId) ?? [];
+    return requests.find((r) => r.id === requestId) ?? null;
+  }
+
+  /**
    * OQ-119 / PAY-04 / API-07: a short-lived signed upload for the photo of a payment instrument. The key is made here (tenant,
    * property, a new UUID) and recorded, so a payment accepts it only when this property issued it. For those who record
    * offline payments (front desk included).
@@ -1526,13 +1830,15 @@ export class PaymentService {
       const page = await tx.payments.page(request, filter);
       const ids = page.items.map((p) => p.id);
       const cheques = page.items.filter((p) => p.mode === 'cheque').map((p) => p.id);
-      const [allocations, approvals, receipts, history] = await Promise.all([
+      const [allocations, approvals, receipts, history, reversals] = await Promise.all([
         tx.payments.allocationsOf(ids),
         tx.payments.approvalsOf(ids),
         tx.receipts.ofPayments(ids),
         cheques.length > 0
           ? tx.payments.statusHistoryOf(cheques)
           : Promise.resolve(new Map<string, ChequeStatusChangeRow[]>()),
+        // I5 slice 5 (PAY-07): batched like the rest (no N+1).
+        tx.payments.reversalRequestsOf(ids),
       ]);
       const items = page.items.map((p) =>
         paymentView(p, {
@@ -1540,6 +1846,7 @@ export class PaymentService {
           approvals: approvals.get(p.id) ?? [],
           receipt: receipts.get(p.id) ?? null,
           history: history.get(p.id) ?? [],
+          reversalRequests: reversals.get(p.id) ?? [],
         }),
       );
       return ok({ items, nextCursor: page.nextCursor });

@@ -1,5 +1,6 @@
 import { abort, auditBy, must, UseCaseAbort } from '@propsquare/application-kernel';
 import {
+  bounceAllowedWithReversal,
   bounceChargeDecision,
   bounceWithCredit,
   checkChequeStatusDate,
@@ -16,6 +17,7 @@ import {
   type BounceParty,
   type ChequeStatusTarget,
   type PaymentEffects,
+  type PaymentLedgerEntryType,
 } from '@propsquare/domain-receivables';
 import { domainError, type LocalDate } from '@propsquare/shared-kernel';
 import { versionConflict } from './access';
@@ -209,7 +211,8 @@ interface ReopenedLine {
   readonly state: 'posted' | 'partially_paid';
 }
 
-interface BounceOutcome {
+/** I5 slice 5 (PAY-07): the money reversal of a bounce or of an approved payment reversal, as written. */
+export interface MoneyReversal {
   readonly moneyReversed: boolean;
   readonly reversedMinor: bigint;
   readonly advanceMinor: bigint;
@@ -222,6 +225,19 @@ interface BounceOutcome {
 const reopenedState = (state: string): 'posted' | 'partially_paid' =>
   state === 'partially_paid' ? 'partially_paid' : 'posted';
 
+/** I5 slice 5 (PAY-07): what a money reversal is for: its ledger entry type and the causes named on its credit and lot rows. */
+export interface MoneyReversalCause {
+  readonly entryType: Extract<PaymentLedgerEntryType, 'cheque_bounced' | 'payment_reversed'>;
+  readonly creditReason: string;
+  readonly lotReason: string;
+}
+
+const BOUNCE_CAUSE: MoneyReversalCause = {
+  entryType: 'cheque_bounced',
+  creditReason: 'Cheque bounced (PAY-05, OQ-126)',
+  lotReason: 'Cheque bounced (PAY-05)',
+};
+
 /**
  * PAY-05 / E2E-04 / RCT-06 / OQ-126: the exact reversal of a bounced cheque. With its money in effect: the live credit
  * applications of its lot are reversed newest first (append-only rows, OQ-62), then its allocations (reversal rows) and its lot
@@ -229,14 +245,17 @@ const reopenedState = (state: string): 'posted' | 'partially_paid' =>
  * the account and the payment row) is reopened through the invoice machine once, from its final state; one `cheque_bounced`
  * ledger row carries the combined delta (ADR-0015 addendum F). Otherwise the provisional allocations are reversed and nothing
  * financial changes.
+ * I5 slice 5 (PAY-07): an approved payment reversal is the same exact reversal of money in effect, under its own `cause` (a
+ * `payment_reversed` ledger row and its own reasons on the credit and lot rows).
  */
-async function reverseBounce(
+export async function reversePaymentMoney(
   tx: ReceivablesTx,
   ctx: PostingContext,
   gate: PostingGate,
   payment: PaymentRow,
   account: AccountRow,
-): Promise<BounceOutcome> {
+  cause: MoneyReversalCause = BOUNCE_CAUSE,
+): Promise<MoneyReversal> {
   const rows = (await tx.payments.allocationsOf([payment.id])).get(payment.id) ?? [];
   const moneyInEffect = paymentMoneyInEffect({
     mode: payment.mode,
@@ -290,7 +309,7 @@ async function reverseBounce(
         reversesId: r.reversesId,
         amountMinor: r.amountMinor,
       },
-      'Cheque bounced (PAY-05, OQ-126)',
+      cause.creditReason,
     );
   const reversed = reversalRows(ctx, payment, account, rows, result.bounce.reversals);
   if (reversed.length > 0) await tx.payments.insertAllocations(reversed);
@@ -316,8 +335,9 @@ async function reverseBounce(
       accountId: account.id,
       lotId: lot.lotId,
       amountMinor: lot.amountMinor,
-      // The lot reversal names its cause; the staff's bounce reason stays on the cheque's history (never in the audit log).
-      reason: 'Cheque bounced (PAY-05)',
+      // The lot reversal names its cause; the staff's reason stays on the cheque's history or the reversal request (never in
+      // the audit log).
+      reason: cause.lotReason,
     });
   if (result.ledger) {
     const next = must(
@@ -331,7 +351,7 @@ async function reverseBounce(
       accountId: account.id,
       seq: next.seq,
       businessDate: gate.today,
-      entryType: 'cheque_bounced',
+      entryType: cause.entryType,
       refType: 'payment',
       balanceDelta: result.ledger.balanceDelta,
       advanceDelta: result.ledger.advanceDelta,
@@ -448,9 +468,14 @@ export async function changeChequeStatus(
   const now = ctx.clock.now();
 
   let cleared: PaymentEffects | null = null;
-  let bounce: BounceOutcome | null = null;
+  let bounce: MoneyReversal | null = null;
+  if (target === 'bounced') {
+    // I5 slice 5 (PAY-05, PAY-07): a reversal request waiting for a decision blocks a bounce of the same cheque.
+    const requests = (await tx.payments.reversalRequestsOf([payment.id])).get(payment.id) ?? [];
+    must(bounceAllowedWithReversal(requests.some((r) => r.decision === null)));
+  }
   if (step.allocations === 'clear_provisional') cleared = await clearProvisional(tx, ctx, gate, payment, account);
-  if (target === 'bounced') bounce = await reverseBounce(tx, ctx, gate, payment, account);
+  if (target === 'bounced') bounce = await reversePaymentMoney(tx, ctx, gate, payment, account);
 
   const moved: PaymentRow = { ...payment, state: target, version: payment.version + 1 };
   if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());

@@ -1289,6 +1289,26 @@ export interface PaymentApprovalRow {
   readonly decidedAt: Date | null;
 }
 
+/**
+ * I5 slice 5 (PAY-07, OQ-07): a reversal request, stored as a `payment_approval` row of kind `reversal` (migration 0070). The
+ * requester gives a reason; a property manager or a tenant administrator, never the requester, approves or rejects it (a
+ * rejection carries its own reason). A decided request is fixed.
+ */
+export interface ReversalRequestRow {
+  readonly id: string;
+  readonly paymentId: string;
+  /** The requester's reason, 1 to 500 characters. */
+  readonly reason: string;
+  readonly requestedBy: string;
+  readonly requestedAt: Date;
+  readonly decision: 'approved' | 'rejected' | null;
+  /** The decider's reason; required on a rejection. */
+  readonly decisionReason: string | null;
+  readonly decidedBy: string | null;
+  readonly decidedAt: Date | null;
+  readonly version: number;
+}
+
 export interface PaymentFilter {
   readonly accountId?: string | undefined;
   readonly state?: PaymentState | undefined;
@@ -1394,6 +1414,23 @@ export interface PaymentRepository {
   byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null>;
   /** I5 slice 4 fix (OQ-141): the gateway payment ids already recorded on any payment of this credential's order. */
   gatewayPaymentIdsOfOrder(credentialId: string, gatewayOrderId: string): Promise<string[]>;
+  /** I5 slice 5 (PAY-07): records a reversal request by the acting user (a `payment_approval` row of kind `reversal`). */
+  insertReversalRequest(row: {
+    readonly id: string;
+    readonly paymentId: string;
+    readonly reason: string;
+  }): Promise<void>;
+  /** I5 slice 5 (PAY-07): the reversal requests of each payment, oldest first (one query). */
+  reversalRequestsOf(paymentIds: readonly string[]): Promise<Map<string, ReversalRequestRow[]>>;
+  /**
+   * I5 slice 5 (PAY-07, OQ-07): decides an undecided reversal request at `expectedVersion` as the acting user; false when it was
+   * decided meanwhile or is stale.
+   */
+  decideReversalRequest(
+    id: string,
+    decision: { readonly decision: 'approved' | 'rejected'; readonly reason: string | null; readonly decidedAt: Date },
+    expectedVersion: number,
+  ): Promise<boolean>;
 }
 
 /** OQ-120 (F1): the sealed copy of a receipt's verification token and the version of the key that sealed it. */
@@ -1426,6 +1463,8 @@ export interface ReceiptRow {
   readonly tokenHmacKeyVersion: number;
   /** OQ-123: the payment's own date, shown on the receipt (display only; the receipt is dated `issueDate`). */
   readonly paymentDate: LocalDate;
+  /** I5 slice 5 (RCT-06): the state of the receipt's payment as read with it, so a cancelled receipt names its cause. */
+  readonly paymentState?: PaymentState;
   readonly createdAt: Date;
   readonly version: number;
 }

@@ -118,6 +118,8 @@ export interface ReceiptIssuedPayload extends Record<string, unknown> {
  * paise as digit strings only; never a receipt number, a cheque number, a bank, a reason or a name.
  */
 export const CHEQUE_BOUNCED = 'receivables.cheque.bounced.v1';
+/** I5 slice 5 (PAY-07): a payment reversed under approval (an online one in our books only; a gateway refund is PAY-13, R1). */
+export const PAYMENT_REVERSED = 'receivables.payment.reversed.v1';
 export const RECEIPT_CANCELLED = 'receivables.receipt.cancelled.v1';
 
 export interface ChequeBouncedPayload extends Record<string, unknown> {
@@ -148,6 +150,39 @@ export interface ChequeBouncedPayload extends Record<string, unknown> {
     readonly amountMinor: string;
     readonly state: 'posted' | 'partially_paid';
   }[];
+}
+
+/**
+ * I5 slice 5 (PAY-07, RCT-06, OQ-126, OQ-128): what a reversal did, ids, dates, states and digit-string paise only (never a
+ * reason, a number or a name). The credit the payment's lot gave later invoices is reversed first, then its allocations and its
+ * lot; the receipt is cancelled keeping its number. The versions let an unordered consumer keep the latest.
+ */
+export interface PaymentReversedPayload extends Record<string, unknown> {
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly collectingEntityId: string;
+  readonly channel: 'offline' | 'online';
+  readonly mode: string;
+  readonly requestId: string;
+  /** The posting day in the property timezone (the ledger business date). */
+  readonly reversedOn: string;
+  readonly amountMinor: string;
+  readonly reversedMinor: string;
+  readonly advanceReversedMinor: string;
+  readonly invoices: readonly {
+    readonly invoiceId: string;
+    readonly amountMinor: string;
+    readonly state: 'posted' | 'partially_paid';
+  }[];
+  readonly creditReversedMinor: string;
+  readonly creditInvoices: readonly {
+    readonly invoiceId: string;
+    readonly amountMinor: string;
+    readonly state: 'posted' | 'partially_paid';
+  }[];
+  readonly receiptId: string;
+  readonly receiptVersion: number;
+  readonly paymentVersion: number;
 }
 
 export interface ReceiptCancelledPayload extends Record<string, unknown> {
