@@ -71,14 +71,20 @@ export const TemplateImageUploadView = z
 export const MyReceiptParams = z.object({ receiptId: UuidV7Schema });
 export const DocumentTemplateParams = ReceivablesParams;
 
-/** RCT-08: the token from the printed code or QR. A malformed one is answered 404 exactly like an unknown one. */
-export const ReceiptVerifyParams = z.object({
-  token: z.string().max(256).openapi({
-    description:
-      'RCT-08 / ADR-0008: the receipt’s verification token (22 characters, base64url). It is not an id or a number and grants nothing else.',
-    example: 'AbCdEfGhIjKlMnOpQrSt_-',
-  }),
-});
+/**
+ * RCT-08 / OQ-160: the token from the printed code or QR, in a POST body (never a path or query, so no access log or trace
+ * holds it). Anything else (a malformed body, an extra key, a malformed or unknown token) is answered 404 exactly alike.
+ */
+export const ReceiptVerificationBody = z
+  .object({
+    token: z.string().max(256).openapi({
+      description:
+        'RCT-08 / ADR-0008 Addendum B: the receipt’s verification token (44 characters, base64url), from the printed code without spaces or from the fragment of the printed link. It is not an id or a number and grants nothing else.',
+      example: 'AQAbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt',
+    }),
+  })
+  .strict()
+  .openapi('ReceiptVerificationRequest');
 
 /** RCT-08 / ADR-0008 A2 / OQ-98: exactly five fields; nothing of the payer, the unit, the tenant or any id. */
 export const PublicReceiptVerificationView = z

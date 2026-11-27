@@ -31,7 +31,7 @@ export const codes: Readonly<Record<string, Readonly<Record<number, readonly str
   getReceiptPdfLink: pdf,
   getPaymentInstrumentLink: pdf,
   getMyReceiptPdfLink: pdf,
-  // RCT-08: an unknown or malformed token is the same 404 with no detail; the limit is per source address.
+  // RCT-08 / F4: a malformed body or token and an unknown one are the same 404 with no detail; the limit is per source address.
   verifyReceipt: { 404: ['NOT_FOUND'], 429: ['RATE_LIMITED'] },
 };
 
@@ -74,6 +74,7 @@ export const examples = {
   getPaymentInstrumentLink: { response: { ...LINK, url: LINK.url.replace('/receipts/', '/instruments/') } },
   getMyReceiptPdfLink: { response: LINK },
   verifyReceipt: {
+    request: { token: 'AQAbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt' },
     response: {
       number: 'RCT/2627/000001',
       date: '2026-11-26',

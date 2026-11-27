@@ -52,6 +52,12 @@ export interface RouteDef {
   readonly body?: z.ZodTypeAny;
   /** `text/csv` request body (CSV import); default is JSON. */
   readonly bodyType?: 'text/csv';
+  /**
+   * F4 (I5 slice 6 fix, OQ-160): the route reads its own bounded body, so no parser refuses it (no 400 or 413): a body that is
+   * not JSON, too large or of the wrong shape is answered like any other unknown input of the route (the public verification's
+   * bare 404).
+   */
+  readonly bodyReadByRoute?: boolean;
   readonly response: z.ZodTypeAny;
   /** `text/csv` response body (CSV template); default is JSON. */
   readonly responseType?: 'text/csv';
@@ -3130,18 +3136,19 @@ export const V1_ROUTES: readonly RouteDef[] = [
     errors: [400, 403, 404, 409],
   }),
   {
-    method: 'get',
-    path: '/public/receipts/verify/{token}',
+    method: 'post',
+    path: '/public/receipts/verifications',
     operationId: 'verifyReceipt',
     tag: 'public',
     codes: RRCD.codes.verifyReceipt,
     examples: RRCD.examples.verifyReceipt,
     summary: 'Verify a receipt from its printed code or QR (unauthenticated)',
     description:
-      'RCT-08 / OQ-98 / ADR-0008 Addendum A2. No sign-in: the token printed on the receipt is the only input, and it grants nothing else (no PDF, no payer data, no session). The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. An unknown or malformed token is 404 NOT_FOUND with no detail. Limited per source address (429). The client-version check applies as on every route (the plan exempts only the payment webhook).',
-    requirements: ['RCT-08', 'OQ-98', 'OQ-15', 'ADR-0008', 'NFR-08'],
+      'RCT-08 / OQ-98 / OQ-159 / OQ-160 / ADR-0008 Addenda A2 and B. No sign-in: the token printed on the receipt is the only input, sent in the POST body as `{ "token": "..." }` (never in a path or query), and it grants nothing else (no PDF, no payer data, no session). The printed link and QR open the web page `<web origin>/verify/receipts#<token>` with the token in the URL fragment, which browsers never send to a server; the page posts it here. The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. Every request counts against its source address first (429). A malformed body, an extra key, a malformed token, a token of another key or tenant, or an unknown one is the same 404 NOT_FOUND with no detail. Not idempotent-keyed (a read). The client-version check applies as on every route (the plan exempts only the payment webhook).',
+    requirements: ['RCT-08', 'OQ-98', 'OQ-15', 'OQ-159', 'OQ-160', 'ADR-0008', 'NFR-08'],
     auth: false,
-    params: RRC.ReceiptVerifyParams,
+    body: RRC.ReceiptVerificationBody,
+    bodyReadByRoute: true,
     response: RRC.PublicReceiptVerificationView,
     errors: [404, 429],
   },
@@ -3196,7 +3203,7 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       // ADR-0007: idempotent writes can answer a missing key (400), a reused key (422) and an in-progress key (409).
       ...(r.idempotent ? [400, 409, 422] : []),
       // T1: a body the JSON parser refuses as too large is answered 413 PAYLOAD_TOO_LARGE on every route that takes a body.
-      ...(r.body ? [413] : []),
+      ...(r.body && !r.bodyReadByRoute ? [413] : []),
     ]);
     const idempotencyHeader: z.ZodRawShape = r.idempotent
       ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema }
