@@ -54,7 +54,9 @@ describe('PAY-01 / PAY-03 the online routes', () => {
     const r = route('receiveRazorpayWebhook');
     expect(r.auth).toBe(false);
     expect(r.idempotent).toBeFalsy();
-    expect(`${API_BASE_PATH}${r.path}`.replace('{credentialId}', ID)).toBe(razorpayWebhookPath(ID));
+    expect(`${API_BASE_PATH}${r.path}`.replace('{tenantId}', ID).replace('{credentialId}', ID)).toBe(
+      razorpayWebhookPath(ID, ID),
+    );
     expect(codesOf(r)[400]).toContain('WEBHOOK_SIGNATURE_INVALID');
     const op = doc.paths[`${API_BASE_PATH}${r.path}`]!.post!;
     expect(op.security ?? []).toEqual([]);
