@@ -298,7 +298,8 @@ functions with one test per legal and illegal transition.
   true from the start of the day after `due_date` in the property timezone while state is `posted`
   or `partially_paid` (BR-BIL-06). Reminders and ageing use `is_overdue`, so partially paid past-due
   invoices are included.
-- **Payment (online):** `initiated` → `success` | `failed`; `success` → `reversed`.
+- **Payment (online):** `initiated` → `success` | `failed`; `failed` → `success` only from a verified gateway
+  capture (ADR-0011 addendum C, OQ-141); `success` → `reversed`.
 - **Payment (offline, non-cheque):** recorded as `success`, or as `pending_confirmation` when it is
   front-desk cash above the per-property limit (BR-PAY-07) or back-dated beyond the configured
   30 days (BR-PAY-06); `pending_confirmation` → `success` | `rejected` (terminal, reason required).
