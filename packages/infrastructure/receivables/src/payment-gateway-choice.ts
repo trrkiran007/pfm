@@ -6,18 +6,15 @@ import { RazorpayPaymentGateway } from './razorpay-gateway';
 export type PaymentGatewayChoice = 'fake' | 'razorpay';
 
 /**
- * m14: development and test default to the deterministic fake; anywhere else PAYMENT_GATEWAY must be set and `fake` is refused,
- * so a deployment never takes payments against the fake by an unset variable. Names only in the error, never a value.
+ * m14: development and test default to the deterministic fake; anywhere else the default is razorpay and `fake` is refused at
+ * startup, so a deployment never takes payments against the fake. Names only in the error, never a value.
  */
 export function paymentGatewayChoice(
   nodeEnv: string,
   configured: PaymentGatewayChoice | undefined,
 ): PaymentGatewayChoice {
   const local = nodeEnv === 'development' || nodeEnv === 'test';
-  if (configured === undefined) {
-    if (local) return 'fake';
-    throw new Error('PAYMENT_GATEWAY must be set (razorpay) outside development and test');
-  }
+  if (configured === undefined) return local ? 'fake' : 'razorpay';
   if (configured === 'fake' && !local) throw new Error('PAYMENT_GATEWAY=fake is refused outside development and test');
   return configured;
 }

@@ -79,8 +79,8 @@ Orders that are never paid (OQ-141)
 
 Adapter selection (m14)
 
-- `PAYMENT_GATEWAY` is `fake` or `razorpay`. Unset means the fake in development and test; elsewhere it must be `razorpay`, and
-  `fake` or unset refuses to start (API and worker).
+- `PAYMENT_GATEWAY` is `fake` or `razorpay`. Unset means the fake in development and test and `razorpay` elsewhere; `fake` refuses
+  to start outside development and test (API and worker).
 
 ## Consequences
 

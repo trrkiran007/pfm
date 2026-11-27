@@ -127,7 +127,7 @@ export interface BuildOptions {
   readonly notifications?: NotificationPort;
   /**
    * I5 slice 4 (OQ-101; fix m14): tests may inject the gateway; otherwise PAYMENT_GATEWAY chooses it (the fake by default in
-   * development and test; razorpay required elsewhere, fake refused).
+   * development and test; razorpay elsewhere, fake refused there).
    */
   readonly paymentGateway?: PaymentGateway;
   /** I5 slice 4 (NFR-13): tests may inject a recording monitor. */
@@ -470,7 +470,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     },
   };
   // I5 slice 4 (PAY-01 to PAY-03, OQ-101; fix m14, OQ-143): the gateway named by PAYMENT_GATEWAY (the deterministic fake by
-  // default in development and test; razorpay required elsewhere, fake refused at startup) and the NFR-13 monitor. The webhook
+  // default in development and test; razorpay elsewhere, fake refused there at startup) and the NFR-13 monitor. The webhook
   // path names its tenant, so the API holds no ps_system pool for it (ADR-0016 as reworked).
   const paymentGateway: PaymentGateway =
     opts.paymentGateway ??

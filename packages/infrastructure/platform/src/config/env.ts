@@ -109,7 +109,7 @@ export const EnvSchema = z.object({
   RECONCILE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(604_800_000).default(86_400_000),
   /**
    * I5 slice 4 fix (architect m14, OQ-101): the payment gateway adapter, `fake` or `razorpay`. Unset means the fake in development
-   * and test; elsewhere it must be `razorpay` (the composition roots refuse `fake` or unset at startup).
+   * and test; elsewhere `razorpay` (the composition roots refuse `fake` outside development and test at startup).
    */
   PAYMENT_GATEWAY: z.enum(['fake', 'razorpay']).optional(),
   /** I5 slice 4 fix (OQ-141): how often online orders past their window are asked of the gateway, per tenant. */
