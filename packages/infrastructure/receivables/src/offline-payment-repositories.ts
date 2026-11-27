@@ -52,6 +52,10 @@ interface PaymentDbRow {
   cheque_number: string | null;
   cheque_date: string | null;
   credit_on_receipt: boolean | null;
+  gateway_credential_id: string | null;
+  gateway_order_id: string | null;
+  gateway_payment_id: string | null;
+  order_invoice_ids: string[] | null;
   posted_at: Date | null;
   created_at: Date;
   version: number;
@@ -60,7 +64,8 @@ interface PaymentDbRow {
 const PAYMENT_COLUMNS = `p.id, p.tenant_id, p.property_id, p.account_id, p.collecting_entity_id, p.channel, p.mode, p.state,
   p.amount_minor, p.payment_date::text AS payment_date, p.reference, p.bank_name, p.instrument_upload_key, p.recorded_by,
   p.cash_limit_minor, p.backdate_limit_days, p.manual_allocation, p.cheque_number, p.cheque_date::text AS cheque_date,
-  p.credit_on_receipt, p.posted_at, p.created_at, p.version`;
+  p.credit_on_receipt, p.gateway_credential_id, p.gateway_order_id, p.gateway_payment_id, p.order_invoice_ids, p.posted_at,
+  p.created_at, p.version`;
 
 const toPayment = (r: PaymentDbRow): PaymentRow => ({
   id: r.id,
@@ -85,6 +90,10 @@ const toPayment = (r: PaymentDbRow): PaymentRow => ({
   chequeNumber: r.cheque_number,
   chequeDate: r.cheque_date as LocalDate | null,
   creditOnReceipt: r.credit_on_receipt,
+  gatewayCredentialId: r.gateway_credential_id,
+  gatewayOrderId: r.gateway_order_id,
+  gatewayPaymentId: r.gateway_payment_id,
+  orderInvoiceIds: r.order_invoice_ids,
   postedAt: r.posted_at,
   createdAt: r.created_at,
   version: r.version,
@@ -171,8 +180,10 @@ export class PgPaymentRepository implements PaymentRepository {
       `INSERT INTO receivables.payment (
          id, tenant_id, property_id, account_id, collecting_entity_id, channel, mode, state, amount_minor, payment_date,
          reference, bank_name, instrument_upload_key, recorded_by, cash_limit_minor, backdate_limit_days, manual_allocation,
-         posted_at, created_at, created_by, updated_by, cheque_number, cheque_date, credit_on_receipt)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, $21, $22, $23)`,
+         posted_at, created_at, created_by, updated_by, cheque_number, cheque_date, credit_on_receipt, gateway_credential_id,
+         gateway_order_id, gateway_payment_id, order_invoice_ids)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, $21, $22, $23,
+               $24, $25, $26, $27)`,
       [
         row.id,
         this.tenantId,
@@ -199,8 +210,23 @@ export class PgPaymentRepository implements PaymentRepository {
         row.chequeNumber ?? null,
         row.chequeDate ?? null,
         row.creditOnReceipt ?? null,
+        row.gatewayCredentialId ?? null,
+        row.gatewayOrderId ?? null,
+        row.gatewayPaymentId ?? null,
+        row.orderInvoiceIds ? JSON.stringify(row.orderInvoiceIds) : null,
       ],
     );
+  }
+
+  /** I5 slice 4 (PAY-03, OQ-107): the online payment of a gateway order in this property, read without a lock. */
+  async byGatewayOrder(gatewayOrderId: string): Promise<PaymentRow | null> {
+    const { rows } = await this.client.query<PaymentDbRow>(
+      `SELECT ${PAYMENT_COLUMNS} FROM receivables.payment p
+        WHERE p.tenant_id = $1 AND p.property_id = $2 AND p.gateway_order_id = $3 AND p.deleted_at IS NULL
+        ORDER BY p.id LIMIT 1`,
+      [this.tenantId, this.propertyId, gatewayOrderId],
+    );
+    return rows[0] ? toPayment(rows[0]) : null;
   }
 
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<PaymentRow | null> {
@@ -215,7 +241,7 @@ export class PgPaymentRepository implements PaymentRepository {
   async update(row: PaymentRow, expectedVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.payment SET state = $4, posted_at = $5, version = $6, updated_at = now(), updated_by = $7,
-              credit_on_receipt = $9
+              credit_on_receipt = $9, gateway_payment_id = $10
         WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $8`,
       [
         row.id,
@@ -227,6 +253,7 @@ export class PgPaymentRepository implements PaymentRepository {
         this.actorId,
         expectedVersion,
         row.creditOnReceipt ?? null,
+        row.gatewayPaymentId ?? null,
       ],
     );
     return rowCount === 1;

@@ -13,3 +13,7 @@ export * from './documents/statement-document';
 export * from './fake-object-store';
 export * from './gateway-vault';
 export * from './receipt-tokens';
+export * from './gateway-events';
+export * from './razorpay-gateway';
+export * from './fake-payment-gateway';
+export * from './gateway-monitor';

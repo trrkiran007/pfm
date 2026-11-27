@@ -305,28 +305,17 @@ describe('PAY-01 / BR-PAY-01 an online order is created at the gateway and store
     const f = await fixture();
     const a = await invoice(f);
     const k = idem();
+    const accountant = f.staff('ACCOUNTANT');
     const first = value(
-      await f.svc.createOrder(
-        f.staff('ACCOUNTANT'),
-        f.property,
-        { invoiceIds: [a.id], amountMinor: null },
-        k,
-        f.w.meta,
-      ),
+      await f.svc.createOrder(accountant, f.property, { invoiceIds: [a.id], amountMinor: null }, k, f.w.meta),
     );
     const again = value(
-      await f.svc.createOrder(
-        f.staff('ACCOUNTANT'),
-        f.property,
-        { invoiceIds: [a.id], amountMinor: null },
-        k,
-        f.w.meta,
-      ),
+      await f.svc.createOrder(accountant, f.property, { invoiceIds: [a.id], amountMinor: null }, k, f.w.meta),
     );
     expect(again).toMatchObject({ replayed: true, body: { paymentId: first.body.paymentId } });
     expect(f.gateway.calls.filter((c) => c === 'createOrder')).toHaveLength(1);
     const reuse = await f.svc.createOrder(
-      f.staff('ACCOUNTANT'),
+      accountant,
       f.property,
       { invoiceIds: [a.id], amountMinor: null },
       { key: k.key, requestHash: 'another' },
