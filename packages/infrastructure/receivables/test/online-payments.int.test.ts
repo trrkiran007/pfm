@@ -15,7 +15,6 @@ import { UuidV7Generator } from '@propsquare/platform';
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakePaymentGateway } from '../src/fake-payment-gateway';
-import { TenantScanCredentialResolver } from '../src/gateway-events';
 import { razorpayWebhookSignature } from '../src/razorpay-gateway';
 import { ReceiptTokenVault } from '../src/receipt-tokens';
 import { startDb, type TestDb } from './support/db';
@@ -51,8 +50,6 @@ const uploads: InstrumentUploadSigner = {
 let keySeq = 0;
 const key = () => `onl-${ids.next()}-${++keySeq}`;
 const idem = (k = key()) => ({ key: k, requestHash: `h-${k}` });
-/** Every tenant the tests create; the resolver's tenant directory (the API suite proves the ps_system directory itself). */
-const tenants: string[] = [];
 
 interface Fixture {
   readonly w: TestWorld;
@@ -84,7 +81,6 @@ async function putCredential(w: TestWorld, property: string, entityId: string, s
 
 async function fixture(opts: { partial?: boolean; minimum?: bigint | null; world?: TestWorld } = {}): Promise<Fixture> {
   const w = opts.world ?? makeWorld(db, IST_DAY);
-  if (!tenants.includes(w.tenant)) tenants.push(w.tenant);
   const property = w.property();
   const created = value(await w.create(property)).body;
   const unit = ids.next();
@@ -96,8 +92,7 @@ async function fixture(opts: { partial?: boolean; minimum?: bigint | null; world
     count: (m) => void monitor.counts.push(m),
     alert: (name, attrs) => void monitor.alerts.push({ name, attrs: { ...attrs } }),
   };
-  const resolver = new TenantScanCredentialResolver({ activeTenantIds: async () => [...tenants].sort() }, db.appPool);
-  const svc = new OnlinePaymentService(w.deps, vault, noFacts, gateway, resolver, sink);
+  const svc = new OnlinePaymentService(w.deps, vault, noFacts, gateway, sink);
   if (opts.partial !== undefined || opts.minimum !== undefined) {
     const settings = new PaymentSettingsService(w.deps);
     const current = value(await settings.get(w.admin, property, w.meta));
@@ -160,7 +155,11 @@ const deliver = (
   f: Fixture,
   d: { rawBody: Uint8Array; signature: string; eventId: string },
   credentialId = f.credentialId,
-) => f.svc.handleWebhook({ credentialId, rawBody: d.rawBody, signature: d.signature, eventId: d.eventId }, f.w.meta);
+) =>
+  f.svc.handleWebhook(
+    { tenantId: f.w.tenant, credentialId, rawBody: d.rawBody, signature: d.signature, eventId: d.eventId },
+    f.w.meta,
+  );
 
 /** Hosted checkout through the fake, then the signed payment.captured webhook for it. */
 async function payAndDeliver(
@@ -380,7 +379,6 @@ describe('PAY-01 / BR-PAY-01 an online order is created at the gateway and store
 
   it('PAY-08: an entity with no live credential is GATEWAY_NOT_CONFIGURED; an unreachable gateway is GATEWAY_UNAVAILABLE, nothing stored', async () => {
     const w = makeWorld(db, IST_DAY);
-    tenants.push(w.tenant);
     const property = w.property();
     value(await w.create(property));
     const unit = ids.next();
@@ -396,14 +394,10 @@ describe('PAY-01 / BR-PAY-01 an online order is created at the gateway and store
       ),
     ).body;
     const gateway = new FakePaymentGateway(w.deps.gatewaySecrets);
-    const svc = new OnlinePaymentService(
-      w.deps,
-      vault,
-      noFacts,
-      gateway,
-      new TenantScanCredentialResolver({ activeTenantIds: async () => tenants }, db.appPool),
-      { count: () => undefined, alert: () => undefined },
-    );
+    const svc = new OnlinePaymentService(w.deps, vault, noFacts, gateway, {
+      count: () => undefined,
+      alert: () => undefined,
+    });
     const none = await svc.createOrder(
       w.actor('ACCOUNTANT', property),
       property,
@@ -509,7 +503,7 @@ describe('PAY-03 / BR-PAY-02 / E2E-03 the verified webhook posts the payment onc
     });
   });
 
-  it('PAY-03 / NFR-13: a bad signature is WEBHOOK_SIGNATURE_INVALID, stores its hash only, changes nothing and is counted', async () => {
+  it('PAY-03 / NFR-13 / m4: a bad signature is WEBHOOK_SIGNATURE_INVALID, stores nothing, changes nothing and is counted', async () => {
     const f = await fixture();
     const inv = await invoice(f);
     const o = value(await order(f, [inv.id])).body;
@@ -518,63 +512,52 @@ describe('PAY-03 / BR-PAY-02 / E2E-03 the verified webhook posts the payment onc
     const r = await deliver(f, forged);
     expect(!r.ok && r.error.code).toBe('WEBHOOK_SIGNATURE_INVALID');
     expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'initiated' });
-    const [e] = await eventsOf(f.credentialId);
-    expect(e).toMatchObject({
-      signature_valid: false,
-      gateway_event_id: null,
-      event_type: null,
-      payload: null,
-      processed_at: null,
-    });
-    expect(e!.payload_hash).toMatch(/^[0-9a-f]{64}$/);
+    expect(await eventsOf(f.credentialId)).toEqual([]);
     expect(f.monitor.counts).toEqual(['receivables_webhook_verification_failed']);
     // A missing signature is refused the same way.
     const unsigned = await f.svc.handleWebhook(
-      { credentialId: f.credentialId, rawBody: forged.rawBody, signature: null, eventId: forged.eventId },
+      {
+        tenantId: f.w.tenant,
+        credentialId: f.credentialId,
+        rawBody: forged.rawBody,
+        signature: null,
+        eventId: forged.eventId,
+      },
       f.w.meta,
     );
     expect(!unsigned.ok && unsigned.error.code).toBe('WEBHOOK_SIGNATURE_INVALID');
     await expectBooks(f, 'bad signature');
   });
 
-  it('PAY-03: a payment.failed webhook moves initiated to failed with payment.failed.v1 and the failure count; a later failure changes nothing', async () => {
+  it('PAY-03 / OQ-141: a payment.failed webhook is an attempt: recorded and counted; the order stays initiated, no payment.failed.v1', async () => {
     const f = await fixture();
     const inv = await invoice(f);
     const o = value(await order(f, [inv.id])).body;
     const failed = await f.gateway.checkout(o.checkout.orderId, { status: 'failed' });
     const d = f.gateway.webhook('payment.failed', failed.payment, WEBHOOK_SECRET);
-    expect(value(await deliver(f, d))).toEqual({ status: 200, outcome: 'failed' });
-    expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'failed', posted_at: null });
-    const out = await outboxOf(o.paymentId);
-    expect(out.map((e) => e.type)).toEqual(['receivables.payment.failed.v1']);
-    expect(out[0]!.payload).toEqual({
-      paymentId: o.paymentId,
-      accountId: o.accountId,
-      collectingEntityId: f.entityId,
-      channel: 'online',
-      amountMinor: '118000',
-      failedOn: TODAY,
-    });
+    expect(value(await deliver(f, d))).toEqual({ status: 200, outcome: 'attempt_failed' });
+    expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'initiated', posted_at: null });
+    expect(await outboxOf(o.paymentId)).toEqual([]);
     expect(f.monitor.counts).toEqual(['receivables_online_payment_failed']);
     const second = await f.gateway.checkout(o.checkout.orderId, { status: 'failed' });
     expect(value(await deliver(f, f.gateway.webhook('payment.failed', second.payment, WEBHOOK_SECRET)))).toEqual({
       status: 200,
-      outcome: 'duplicate',
+      outcome: 'attempt_failed',
     });
     expect(await invoiceRow(inv.id)).toMatchObject({ status: 'posted', paid: '0' });
     await expectBooks(f, 'failed');
   });
 
-  it('OQ-107: a capture after the payment failed is never applied; it is flagged for review and alerted (OQ proposal)', async () => {
+  it('OQ-141: a capture after a failed attempt is applied normally; nothing is flagged', async () => {
     const f = await fixture();
     const inv = await invoice(f);
     const o = value(await order(f, [inv.id])).body;
     const failed = await f.gateway.checkout(o.checkout.orderId, { status: 'failed' });
     await deliver(f, f.gateway.webhook('payment.failed', failed.payment, WEBHOOK_SECRET));
     const { answer } = await payAndDeliver(f, o.checkout.orderId);
-    expect(value(answer).outcome).toBe('captured_after_failure');
-    expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'failed' });
-    expect(f.monitor.alerts.map((a) => a.attrs.outcome)).toEqual(['captured_after_failure']);
+    expect(value(answer).outcome).toBe('applied');
+    expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'success' });
+    expect(f.monitor.alerts).toEqual([]);
     await expectBooks(f, 'captured after failure');
   });
 
@@ -588,6 +571,8 @@ describe('PAY-03 / BR-PAY-02 / E2E-03 the verified webhook posts the payment onc
         amountMinor: 118_000n,
         currency: 'INR',
         status: 'captured',
+        // OQ-146: our own notes (this property) with no payment of ours; notes of another merchant's order are ignored.
+        orderRef: { paymentId: ids.next(), propertyId: f.property },
       },
       WEBHOOK_SECRET,
     );
@@ -602,7 +587,7 @@ describe('PAY-03 / BR-PAY-02 / E2E-03 the verified webhook posts the payment onc
     ]);
   });
 
-  it('OQ-107: an amount captured that differs from the order is never applied; flagged and alerted', async () => {
+  it('OQ-107 / OQ-142: an amount captured that differs from the order never settles the order; flagged and alerted', async () => {
     const f = await fixture();
     const inv = await invoice(f);
     const o = value(await order(f, [inv.id])).body;
@@ -614,7 +599,7 @@ describe('PAY-03 / BR-PAY-02 / E2E-03 the verified webhook posts the payment onc
     await expectBooks(f, 'amount mismatch');
   });
 
-  it('OQ-115 / OQ-107: a replaced credential keeps verifying and applying its own orders; another credential never applies them', async () => {
+  it('OQ-115 / OQ-146: a replaced credential keeps verifying and applying its own orders; another credential ignores them', async () => {
     const f = await fixture();
     const inv = await invoice(f);
     const o = value(await order(f, [inv.id])).body;
@@ -622,9 +607,9 @@ describe('PAY-03 / BR-PAY-02 / E2E-03 the verified webhook posts the payment onc
     const paid = await f.gateway.checkout(o.checkout.orderId);
     // The order's own (now replaced) credential URL, signed with its own secret: applied (OQ-115).
     const own = f.gateway.webhook('payment.captured', paid.payment, WEBHOOK_SECRET);
-    // The same order at the new credential's URL, signed with the new secret: foreign, never applied (OQ-107).
+    // The same order at the new credential's URL, signed with the new secret: not its order, ignored, never applied (OQ-146).
     const foreign = f.gateway.webhook('payment.captured', paid.payment, 'SYNTH-WEBHOOK-SECRET-0002');
-    expect(value(await deliver(f, foreign, replacement)).outcome).toBe('foreign_order');
+    expect(value(await deliver(f, foreign, replacement)).outcome).toBe('ignored');
     expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'initiated' });
     expect(value(await deliver(f, own)).outcome).toBe('applied');
     expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'success' });
@@ -790,6 +775,8 @@ describe('BR-PAY-03 an invoice paid meanwhile: the online payment becomes advanc
     const notifier = new ReceivablesNotifier({
       uow: f.w.deps.uow,
       notifications: { send: async (r) => (sent.push(r), { outcome: 'sent' }) as never },
+      contacts: f.w.parties,
+      clock: f.w.deps.clock,
     });
     const [ev] = await rows<{ id: string }>(
       `SELECT id FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = 'receivables.payment.succeeded.v1'`,
@@ -915,10 +902,10 @@ describe('@concurrency BR-PAY-02 / RCT-02 races', () => {
     const paid = await f.gateway.checkout(o.checkout.orderId);
     const d = f.gateway.webhook('payment.captured', paid.payment, WEBHOOK_SECRET);
     const answers = await Promise.all(Array.from({ length: 20 }, () => deliver(f, d)));
-    // A delivery that lost a lock race is a retryable 409 (the gateway delivers again); none is applied twice.
+    // OQ-143: every delivery is 200 once stored; one that lost a lock race is left to the backstop; none is applied twice.
     const outcomes = answers.map((a) => (a.ok ? a.value.outcome : a.error.code));
     expect(outcomes.filter((x) => x === 'applied')).toHaveLength(1);
-    for (const x of outcomes) expect(['applied', 'duplicate', 'CONFLICT']).toContain(x);
+    for (const x of outcomes) expect(['applied', 'duplicate', 'stored']).toContain(x);
     expect(await receiptsOf(o.paymentId)).toHaveLength(1);
     expect((await ledgerOf(account)).filter((l) => l.entry_type === 'payment_received')).toHaveLength(1);
     expect(await eventsOf(f.credentialId)).toHaveLength(1);
@@ -1023,8 +1010,11 @@ describe('@concurrency BR-PAY-02 / RCT-02 races', () => {
         ),
       ),
     ]);
-    // A webhook that lost a lock race is delivered again, as the gateway does.
-    for (let i = 0; i < deliveries.length; i++) if (!results[i]!.ok) value(await deliver(f, deliveries[i]!));
+    // A webhook left stored after a lock race is delivered again, as the gateway does (or the backstop applies it).
+    for (let i = 0; i < deliveries.length; i++) {
+      const r = results[i]!;
+      if (!r.ok || (r.value as { outcome?: string }).outcome === 'stored') value(await deliver(f, deliveries[i]!));
+    }
     const numbers = await rows<{ sequence_no: number }>(
       `SELECT sequence_no FROM receivables.receipt WHERE property_id = $1 ORDER BY sequence_no`,
       [f.property],
@@ -1042,9 +1032,10 @@ describe('@isolation NFR-08 the webhook of one tenant never touches another', ()
     const inv = await invoice(b);
     const ob = value(await order(b, [inv.id])).body;
     const paid = await b.gateway.checkout(ob.checkout.orderId);
-    // Signed with A's secret at A's URL (a merchant forwarding another's event): RLS keeps B's order out of A's scope.
+    // Signed with A's secret at A's URL (a merchant forwarding another's event): RLS keeps B's order out of A's scope, and
+    // its notes name B's property, so A ignores it (OQ-146).
     const d = b.gateway.webhook('payment.captured', paid.payment, WEBHOOK_SECRET);
-    expect(value(await deliver(a, d)).outcome).toBe('unknown_order');
+    expect(value(await deliver(a, d)).outcome).toBe('ignored');
     expect(await paymentRow(ob.paymentId)).toMatchObject({ state: 'initiated' });
     expect(await eventsOf(b.credentialId)).toEqual([]);
     const stored = await rows<{ tenant_id: string; property_id: string }>(
@@ -1052,18 +1043,6 @@ describe('@isolation NFR-08 the webhook of one tenant never touches another', ()
       [a.credentialId],
     );
     expect(stored).toEqual([{ tenant_id: a.w.tenant, property_id: a.property }]);
-  });
-
-  it('@isolation NFR-08: the resolver names only the credential’s tenant, property and entity; an unknown id resolves to nothing', async () => {
-    const a = await fixture();
-    const resolver = new TenantScanCredentialResolver({ activeTenantIds: async () => [...tenants] }, db.appPool);
-    expect(await resolver.resolve(a.credentialId)).toEqual({
-      tenantId: a.w.tenant,
-      propertyId: a.property,
-      collectingEntityId: a.entityId,
-    });
-    expect(await resolver.resolve(ids.next())).toBeNull();
-    expect(await resolver.resolve('not-a-uuid')).toBeNull();
   });
 
   it('@isolation NFR-08: ps_app cannot read another tenant’s gateway events (RLS, forced)', async () => {
