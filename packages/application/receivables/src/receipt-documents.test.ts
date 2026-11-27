@@ -1,6 +1,6 @@
 import type { NotificationRequest } from '@propsquare/application-kernel';
 import type { ReceiptDocument } from '@propsquare/domain-receivables';
-import type { Actor } from '@propsquare/shared-kernel';
+import type { Actor, LocalDate, Uuid } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
 import { ReceivablesNotifier } from './notifier';
 import {
@@ -63,11 +63,11 @@ const receiptRow = (over: Partial<ReceiptRow> = {}): ReceiptRow => ({
   financialYear: 2026,
   state: 'issued',
   amountMinor: 118_000n,
-  issueDate: '2026-11-23',
+  issueDate: '2026-11-23' as LocalDate,
   issuedAt: ISSUED_AT,
   tokenHmac: Uint8Array.of(1, 2, 3),
   tokenHmacKeyVersion: 1,
-  paymentDate: '2026-11-22',
+  paymentDate: '2026-11-22' as LocalDate,
   paymentState: 'success',
   cancelledAt: null,
   createdAt: ISSUED_AT,
@@ -161,7 +161,7 @@ function txOf(w: World): ReceivablesTx {
     {
       accountId: ACCOUNT,
       seq: 1,
-      businessDate: '2026-11-01',
+      businessDate: '2026-11-01' as LocalDate,
       entryType: 'invoice_posted',
       refType: 'invoice',
       balanceDelta: 118_000n,
@@ -173,7 +173,7 @@ function txOf(w: World): ReceivablesTx {
     {
       accountId: ACCOUNT,
       seq: 2,
-      businessDate: '2026-11-23',
+      businessDate: '2026-11-23' as LocalDate,
       entryType: 'payment_received',
       refType: 'payment',
       balanceDelta: -118_000n,
@@ -268,7 +268,7 @@ function service(w: World) {
       },
     },
     clock: { now: () => new Date('2026-11-23T05:00:30Z') },
-    ids: { next: () => `0196f4d0-5555-7aaa-8bbb-${String(++n).padStart(12, '0')}` },
+    ids: { next: () => `0196f4d0-5555-7aaa-8bbb-${String(++n).padStart(12, '0')}` as Uuid },
     tokens: { tokenForRender: async () => w.token },
     sources: {
       property: async () => ({

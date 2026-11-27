@@ -1,14 +1,39 @@
-import type { NotificationPort, NotificationRequest } from '@propsquare/application-kernel';
+import type { NotificationChannel, NotificationPort, NotificationRequest } from '@propsquare/application-kernel';
 import type { Clock } from '@propsquare/shared-kernel';
 import type { BillingParties, ReceivablesUnitOfWork } from './ports';
 import { INVOICE_POSTED, PAYMENT_SUCCEEDED } from './events';
+import { RECEIPT_RENDERED, type ReceiptDeliveryOutcome } from './receipt-documents';
 
 /** The consumer name the receivables notifier records in the inbox (ADR-0006, one name for the context). */
 export const RECEIVABLES_NOTIFIER_CONSUMER = 'receivables.notifier';
 /** The stable template key of the resident's invoice notice (the templates themselves arrive in I7). */
 export const INVOICE_ISSUED_TEMPLATE = 'receivables.invoice.issued';
 
-export type ReceivablesNotifyOutcome = 'sent' | 'duplicate' | 'no_recipient' | 'opening' | 'not_paid_meanwhile';
+export type ReceivablesNotifyOutcome =
+  'sent' | 'duplicate' | 'no_recipient' | 'opening' | 'not_paid_meanwhile' | 'skipped_no_channel' | 'stale';
+
+/** RCT-05: the stable template keys of the payer's receipt notice, per state (the templates arrive in I7). */
+export const RECEIPT_TEMPLATE_KEYS = {
+  issued: 'receivables.receipt.issued',
+  provisional: 'receivables.receipt.provisional',
+  cancelled: 'receivables.receipt.cancelled',
+} as const;
+
+/** The channels the notification port carries (OQ-12); a plan channel outside them (WhatsApp until I7) is not used. */
+const PORT_CHANNELS: readonly NotificationChannel[] = ['in_app', 'email', 'sms', 'push'];
+
+export interface ReceiptRenderedInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly payload: {
+    readonly receiptId: string;
+    readonly paymentId: string;
+    readonly accountId: string;
+    readonly state: 'provisional' | 'issued' | 'cancelled';
+    readonly receiptVersion: number;
+  };
+}
 
 /** BR-PAY-03: the stable template key of the payer's notice that an online payment became advance credit (templates in I7). */
 export const PAYMENT_PAID_MEANWHILE_TEMPLATE = 'receivables.payment.paid-meanwhile';
@@ -42,7 +67,7 @@ export class ReceivablesNotifier {
 
   /** The event types the notifier subscribes to. */
   static get eventTypes(): readonly string[] {
-    return [INVOICE_POSTED, PAYMENT_SUCCEEDED];
+    return [INVOICE_POSTED, PAYMENT_SUCCEEDED, RECEIPT_RENDERED];
   }
 
   constructor(
@@ -56,6 +81,11 @@ export class ReceivablesNotifier {
        */
       readonly contacts?: Pick<BillingParties, 'primaryOccupants'>;
       readonly clock?: Clock;
+      /**
+       * I5 slice 6 (RCT-05, OQ-108): the channels the tenant's plan enables (tenancy's published query). Without it no channel is
+       * enabled, so a receipt notice is recorded `skipped_no_channel` (the receipt stays under /me).
+       */
+      readonly channels?: { enabled(tenantId: string): Promise<readonly string[]> };
     },
   ) {}
 
@@ -144,6 +174,50 @@ export class ReceivablesNotifier {
       await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
       if (!relevant) return 'not_paid_meanwhile';
       return sends.length > 0 ? 'sent' : 'no_recipient';
+    });
+  }
+
+  /**
+   * RCT-05 / OQ-12 / OQ-108 (I5 slice 6): a rendered receipt goes to its payer (the member stored with the receipt's facts) on
+   * each channel the tenant's plan enables that the port carries, once per receipt version (an older version than the one
+   * delivered sends nothing). With no such channel nothing is sent and `skipped_no_channel` is recorded; with no payer,
+   * `no_recipient`. The receipt is always listed under /me whatever happens here. The data carries ids and the state only.
+   */
+  async handleReceiptRendered(input: ReceiptRenderedInput): Promise<ReceivablesNotifyOutcome> {
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    const enabled = this.d.channels ? await this.d.channels.enabled(input.tenantId) : [];
+    const channels = PORT_CHANNELS.filter((c) => enabled.includes(c)).sort(
+      (a, b) => enabled.indexOf(a) - enabled.indexOf(b),
+    );
+    return this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
+      const doc = await tx.receiptDocuments.get(input.payload.receiptId);
+      const record = async (outcome: ReceiptDeliveryOutcome | null, answer: ReceivablesNotifyOutcome) => {
+        if (outcome)
+          await tx.receiptDocuments.markDelivered(input.payload.receiptId, input.payload.receiptVersion, outcome);
+        await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
+        return answer;
+      };
+      if (!doc || (doc.deliveredReceiptVersion !== null && doc.deliveredReceiptVersion >= input.payload.receiptVersion))
+        return record(null, 'stale');
+      const payer = doc.facts.payerMemberId;
+      if (!payer) return record('no_recipient', 'no_recipient');
+      if (channels.length === 0) return record('skipped_no_channel', 'skipped_no_channel');
+      for (const channel of channels)
+        await this.d.notifications.send({
+          tenantId: input.tenantId,
+          propertyId: input.propertyId,
+          recipient: { memberId: payer },
+          templateKey: RECEIPT_TEMPLATE_KEYS[input.payload.state],
+          channel,
+          data: {
+            receiptId: input.payload.receiptId,
+            state: input.payload.state,
+            receiptVersion: input.payload.receiptVersion,
+          },
+          idempotencyKey: input.eventId,
+        });
+      return record('sent', 'sent');
     });
   }
 }

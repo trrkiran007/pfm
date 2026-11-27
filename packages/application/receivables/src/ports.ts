@@ -1,3 +1,4 @@
+import type { DocumentTemplateRepository, ReceiptDocumentRepository } from './receipt-documents';
 import type {
   AccessDenialLog,
   AuditRecorder,
@@ -331,6 +332,10 @@ export interface ReceivablesTx {
   readonly gatewayEvents: GatewayEventRepository;
   /** I4 slice 7 fix 2 (F5 rework): the render leases of the document consumers (migration 0040). */
   readonly renderClaims: RenderClaimRepository;
+  /** I5 slice 6 (RCT-04, OQ-100): the per-property document template, append-only versions, and its image uploads. */
+  readonly documentTemplates: DocumentTemplateRepository;
+  /** I5 slice 6 (RCT-01, RCT-03, RCT-05): each receipt's document row (stored facts, render and delivery). */
+  readonly receiptDocuments: ReceiptDocumentRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
   readonly inbox: {
     seen(consumer: string, eventId: string): Promise<boolean>;
@@ -1193,6 +1198,11 @@ export interface ReceivablesObjectStore {
   putObject(key: string, body: Uint8Array, contentType: 'application/pdf'): Promise<void>;
   /** A short-lived GET link to the object; the store refuses it after `lifetimeSeconds` (API-07). */
   presignGet(key: string, lifetimeSeconds: number): Promise<{ readonly url: string; readonly expiresAt: string }>;
+  /**
+   * I5 slice 6 (RCT-04): the stored bytes of one object (the template images a render embeds), or null when none is stored.
+   * Optional: stores bound only where documents are signed for download need not read; a render without it prints no image.
+   */
+  getObject?(key: string): Promise<Uint8Array | null>;
 }
 
 // ---------- I5 slice 2: offline payments, allocations, approvals and receipts (PAY-04, PAY-06, RCT-01, RCT-02) ----------
@@ -1465,6 +1475,8 @@ export interface ReceiptRow {
   readonly paymentDate: LocalDate;
   /** I5 slice 5 (RCT-06): the state of the receipt's payment as read with it, so a cancelled receipt names its cause. */
   readonly paymentState?: PaymentState;
+  /** I5 slice 6 (RCT-06): the instant the receipt was cancelled (the PDF prints the property-local day); null otherwise. */
+  readonly cancelledAt?: Date | null;
   readonly createdAt: Date;
   readonly version: number;
 }
