@@ -3,7 +3,7 @@ import { invoicePdfKey } from './storage-keys';
 import { releaseRenderClaim, takeRenderClaim } from './render-claim';
 import { TEMPLATE_IMAGE_MAX_BYTES, templateVersionInForce } from '@propsquare/domain-receivables';
 import type { InvoiceLineRow, InvoiceRow, ReceivablesObjectStore, ReceivablesUnitOfWork } from './ports';
-import type { DocumentTemplateContent, TemplateImage, TemplateImageRow } from './receipt-documents';
+import type { DocumentTemplateContent, TemplateImage, TemplateImageRow } from './document-ports';
 
 /** The inbox name of the invoice PDF consumer (ADR-0006): one name for this consumer, its own retry budget in the worker. */
 export const INVOICE_PDF_CONSUMER = 'receivables.invoice-pdf-renderer';

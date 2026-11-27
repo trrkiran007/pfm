@@ -1,3 +1,4 @@
+import type { ReceiptState } from '@propsquare/domain-receivables';
 import type { PaymentRow } from './ports';
 
 /** Event types of the receivables context (ADR-0006, CLAUDE.md section 9). Payloads carry ids, dates and states only. */
@@ -245,4 +246,16 @@ export const GATEWAY_EVENT_RECEIVED = 'receivables.gateway-event.received.v1';
 export interface GatewayEventReceivedPayload extends Record<string, unknown> {
   readonly gatewayEventRowId: string;
   readonly credentialId: string;
+}
+
+/** RCT-05: written when a receipt version is rendered; the notifier delivers it to the payer (ADR-0006, no dual write). */
+export const RECEIPT_RENDERED = 'receivables.receipt.rendered.v1';
+
+export interface ReceiptRenderedPayload extends Record<string, unknown> {
+  readonly receiptId: string;
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly state: ReceiptState;
+  readonly receiptVersion: number;
+  readonly templateVersion: number | null;
 }

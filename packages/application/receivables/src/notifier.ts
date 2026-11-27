@@ -1,8 +1,8 @@
 import type { NotificationChannel, NotificationPort, NotificationRequest } from '@propsquare/application-kernel';
 import type { Clock } from '@propsquare/shared-kernel';
 import type { BillingParties, ReceivablesUnitOfWork } from './ports';
-import { INVOICE_POSTED, PAYMENT_SUCCEEDED } from './events';
-import { RECEIPT_RENDERED, type ReceiptDeliveryOutcome } from './receipt-documents';
+import { INVOICE_POSTED, PAYMENT_SUCCEEDED, RECEIPT_RENDERED } from './events';
+import type { ReceiptDeliveryOutcome } from './document-ports';
 
 /** The consumer name the receivables notifier records in the inbox (ADR-0006, one name for the context). */
 export const RECEIVABLES_NOTIFIER_CONSUMER = 'receivables.notifier';

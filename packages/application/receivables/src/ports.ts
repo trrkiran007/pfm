@@ -1,4 +1,4 @@
-import type { DocumentTemplateRepository, ReceiptDocumentRepository } from './receipt-documents';
+import type { DocumentTemplateRepository, ReceiptDocumentRepository } from './document-ports';
 import type {
   AccessDenialLog,
   AuditRecorder,
