@@ -29,6 +29,9 @@ export interface ReceiptDocumentView {
   readonly amountFigures: string;
   readonly amountWords: string;
   readonly settled: readonly { readonly invoiceNumber: string; readonly amount: string }[];
+  /** F3: the heading of the settled list and the text printed when it is empty (from the domain document). */
+  readonly settledTitle: string;
+  readonly settledEmptyText: string;
   readonly balanceAfter: string | null;
   readonly advanceAfter: string | null;
   readonly watermark: 'Subject to Realisation' | 'Cancelled' | null;
@@ -90,7 +93,7 @@ ${v.watermark ? `<div class="watermark">${e(v.watermark)}</div>` : ''}
   ${templateHeaderHtml(v.template)}
   <h1>Receipt</h1>
   <p>Receipt ${e(v.number)} &middot; Date ${e(v.date)}</p>
-  ${v.cancelNote ? `<p>${e(v.cancelNote)}</p>` : ''}
+  ${v.cancelNote ? `<p class="cancel-note">${e(v.cancelNote)}</p>` : ''}
   <p>${e(v.propertyName)}</p>
   ${v.propertyAddress.map((line) => `<p>${e(line)}</p>`).join('')}
   <p>Issued by ${e(v.issuerName)}${v.taxRegistration ? ` &middot; GST ${e(v.taxRegistration)}` : ''}</p>
@@ -106,8 +109,9 @@ ${v.watermark ? `<div class="watermark">${e(v.watermark)}</div>` : ''}
   <p>Payment date ${e(v.paymentDate)} &middot; Mode ${e(v.modeLabel)}${v.reference ? ` &middot; Reference ${e(v.reference)}` : ''}${v.bankName ? ` &middot; Bank ${e(v.bankName)}` : ''}</p>
 </section>
 <section>
-  <h2>Invoices settled</h2>
-  ${v.settled.length === 0 ? '<p>None (held as advance credit)</p>' : `<table><thead><tr><th>Invoice</th><th class="num">Amount</th></tr></thead><tbody>\n${settled}\n</tbody></table>`}
+  <h2>${e(v.settledTitle)}</h2>
+  ${v.settled.length === 0 ? `<p>${e(v.settledEmptyText)}</p>` : `<table><thead><tr><th>Invoice</th><th class="num">Amount</th></tr></thead><tbody>\n${settled}\n</tbody></table>`}
+  ${v.cancelNote ? `<p>${e(v.cancelNote)}</p>` : ''}
   ${v.balanceAfter === null ? '<p>Balance after payment: on realisation</p>' : `<p>Balance after payment ${e(v.balanceAfter)}</p>`}
   ${v.advanceAfter === null ? '' : `<p>Advance credit ${e(v.advanceAfter)}</p>`}
   <p>Collected by ${e(v.collectorName)}</p>
