@@ -1,4 +1,10 @@
-import { appError, AppErrorCodes, SYSTEM_ACTOR_ID, type RequestMeta } from '@propsquare/application-kernel';
+import {
+  appError,
+  AppErrorCodes,
+  SYSTEM_ACTOR_ID,
+  systemRequest,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
 import { localDateInZone, type Actor, type DomainError, type LocalDate, type Result } from '@propsquare/shared-kernel';
 import { billingPeriodContaining, ReceivablesErrorCodes } from '@propsquare/domain-receivables';
 import type { IdempotentResponse } from '@propsquare/application-kernel';
@@ -8,7 +14,10 @@ import type { RunPreviewInput } from './invoice-runs';
 /** I4 slice 6 (R-01): the nightly reconciliation is actor-less too, so it is reached through this subpath only. */
 export { InvoiceReconciliation, type PropertyReconciliation, type ReconciliationAlertSink } from './reconciliation';
 import type { InvoiceRunDto } from './dto';
-import type { ReceivablesDeps } from './ports';
+import { OnlinePaymentEngine, type SweepSummary } from './online-engine';
+import type { ReceiptTokenIssuer } from './payments';
+import type { GatewayEventOutcome, GatewayMonitor, PaymentGateway, ReceivablesDeps } from './ports';
+export type { SweepSummary } from './online-engine';
 
 /**
  * I4 slice 5 (R3, CLAUDE.md section 5 and 9): the actor-less entry point of the scheduler's planning and posting (Slice 6).
@@ -359,4 +368,36 @@ function systemActorOf(tenantId: string, propertyId: string): Actor {
 
 function metaOf(requestId: string): RequestMeta {
   return { requestId, ip: null, userAgent: null };
+}
+
+/**
+ * I5 slice 4 fix pass (OQ-141, OQ-143, NFR-13; ADR-0016 as reworked): the actor-less entry of online payments for the worker.
+ * The backstop consumer of `receivables.gateway_event.received.v1` applies a stored event exactly as the webhook's inline fast
+ * path does (one inbox row per event; a transient refusal throws, so the queue retries and dead-letters it with an alert), and
+ * the sweep of orders past their window runs per tenant. Reached only from the worker's composition root.
+ */
+export class OnlinePaymentSystemEntry {
+  private readonly engine: OnlinePaymentEngine;
+
+  constructor(d: ReceivablesDeps, tokens: ReceiptTokenIssuer, gateway: PaymentGateway, monitor: GatewayMonitor) {
+    this.engine = new OnlinePaymentEngine(d, tokens, gateway, monitor);
+  }
+
+  async applyStoredEvent(
+    tenantId: string,
+    propertyId: string,
+    gatewayEventRowId: string,
+    requestId: string,
+  ): Promise<GatewayEventOutcome> {
+    const scope = { tenantId, propertyId };
+    const timezone = await this.engine.timezoneOf(scope);
+    const applied = await this.engine.applyStored(scope, timezone, gatewayEventRowId, systemRequest(requestId));
+    if (applied.processed && applied.credentialId)
+      this.engine.afterApply(scope, applied.credentialId, applied, gatewayEventRowId);
+    return applied.outcome;
+  }
+
+  sweepTenant(tenantId: string, requestId: string): Promise<SweepSummary> {
+    return this.engine.sweepTenant(tenantId, requestId);
+  }
 }

@@ -5,28 +5,26 @@ import {
   AppErrorCodes,
   auditBy,
   idempotentWrite,
-  isContention,
-  must,
-  SYSTEM_ACTOR_ID,
-  UseCaseAbort,
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import {
-  DEFAULT_PAYMENT_SETTINGS,
-  gatewayOutcomeOf,
-  onlineOutcomeTransition,
-  orderAmount,
-  type OrderInvoice,
-} from '@propsquare/domain-receivables';
-import { domainError, err, isUuid, localDateInZone, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
-import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
+import { DEFAULT_PAYMENT_SETTINGS, orderAmount, type OrderInvoice } from '@propsquare/domain-receivables';
+import { domainError, err, isUuid, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
+import { auditDenialAfter, enter, type Entered } from './access';
 import { canViewAccount, type ConsumerFacts } from './consumer-access';
 import type { ConsumerFactsPort } from './consumer-documents';
 import { toMinor } from './dto';
-import { PAYMENT_FAILED, type PaymentFailedPayload } from './events';
+import { GATEWAY_EVENT_RECEIVED, type GatewayEventReceivedPayload } from './events';
+import {
+  GATEWAY_EVENT_APPLY_FAILED_METRIC,
+  GATEWAY_UNAVAILABLE_ALERT,
+  OnlinePaymentEngine,
+  WEBHOOK_UNKNOWN_CREDENTIAL_METRIC,
+  WEBHOOK_VERIFICATION_FAILED_ALERT,
+  WEBHOOK_VERIFICATION_FAILED_METRIC,
+} from './online-engine';
 import { liveAllocationRows } from './payment-money';
-import { postPayment, type ReceiptRefDto, type ReceiptTokenIssuer } from './payments';
+import type { ReceiptRefDto, ReceiptTokenIssuer } from './payments';
 import { enterPostingGate, type PostingContext } from './posting';
 import type {
   GatewayEventOutcome,
@@ -39,8 +37,22 @@ import type {
   ReceiptRow,
   ReceivablesDeps,
   ReceivablesTx,
-  WebhookCredentialResolver,
 } from './ports';
+
+export {
+  GATEWAY_EVENT_APPLY_FAILED_METRIC,
+  GATEWAY_EVENT_REVIEW_ALERT,
+  GATEWAY_EVENT_UNPROCESSED_ALERT,
+  GATEWAY_UNAVAILABLE_ALERT,
+  GATEWAY_WEBHOOK_CONSUMER,
+  ONLINE_ORDER_FAILED_METRIC,
+  PAYMENT_FAILED_METRIC,
+  PAYMENT_SUCCEEDED_METRIC,
+  UNPROCESSED_EVENT_ALERT_MINUTES,
+  WEBHOOK_UNKNOWN_CREDENTIAL_METRIC,
+  WEBHOOK_VERIFICATION_FAILED_ALERT,
+  WEBHOOK_VERIFICATION_FAILED_METRIC,
+} from './online-engine';
 
 /**
  * I5 slice 4 (PAY-01 to PAY-03, PAY-08, BR-PAY-01 to BR-PAY-03, BR-PAY-09, BR-ACC-01, BR-ACC-02, OQ-08, OQ-101, OQ-102, OQ-107,
@@ -50,22 +62,16 @@ import type {
  * Success comes only from a signature-verified webhook or a server-to-server fetch of the payment (PAY-03); both reach one
  * idempotent application on the gateway payment id (BR-PAY-02), which posts in one transaction in the ADR-0015 lock order. What
  * no longer fits the order's invoices then becomes advance and the payer is notified (BR-PAY-03). No gateway call happens inside
- * a transaction (ADR-0007).
+ * a transaction (ADR-0007). The fix pass (OQ-141 to OQ-147, ADR-0016 as reworked) moved the one application of gateway truth
+ * into the engine (online-engine.ts), shared with the worker's backstop and the sweep.
  */
 
-/** The inbox consumer of applied gateway events (ADR-0006). */
-export const GATEWAY_WEBHOOK_CONSUMER = 'receivables.gateway-webhook';
-/** API-02 / NFR-07: per-user order and verification limits, per-credential webhook limit. */
+/** API-02 / NFR-07: per-user order and verification limits; per-credential limit of correctly signed webhooks (OQ-143). */
 export const ONLINE_ORDERS_PER_HOUR = 60;
 export const ONLINE_VERIFICATIONS_PER_HOUR = 120;
 export const WEBHOOKS_PER_MINUTE = 600;
-
-/** NFR-13 metric and alert names (ids and outcomes only). */
-export const WEBHOOK_VERIFICATION_FAILED_METRIC = 'receivables_webhook_verification_failed';
-export const PAYMENT_FAILED_METRIC = 'receivables_online_payment_failed';
-export const PAYMENT_SUCCEEDED_METRIC = 'receivables_online_payment_succeeded';
-export const GATEWAY_EVENT_REVIEW_ALERT = 'receivables_gateway_event_review';
-export const GATEWAY_UNAVAILABLE_ALERT = 'receivables_gateway_unavailable';
+/** OQ-143 / NFR-07: unknown tenants or credentials and bad signatures, per source address. */
+export const WEBHOOK_SOURCE_FAILURES_PER_MINUTE = 60;
 
 /** The stable codes of the online routes (documented per operation in the contract). */
 export const OnlinePaymentErrorCodes = {
@@ -76,15 +82,6 @@ export const OnlinePaymentErrorCodes = {
   /** PAY-03 / NFR-13: the webhook signature does not verify with the credential's webhook secret. */
   WEBHOOK_SIGNATURE_INVALID: 'WEBHOOK_SIGNATURE_INVALID',
 } as const;
-
-const REVIEW: ReadonlySet<GatewayEventOutcome> = new Set([
-  'unknown_order',
-  'foreign_order',
-  'amount_mismatch',
-  'second_capture',
-  'captured_after_failure',
-  'refused',
-]);
 
 const invalid = (field: string, message: string): DomainError =>
   domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
@@ -135,8 +132,9 @@ export interface VerifyOnlinePaymentInput {
   readonly signature?: unknown;
 }
 
-/** The headers of one webhook delivery that the use case reads. */
+/** The path and headers of one webhook delivery that the use case reads (OQ-143: the path names the tenant). */
 export interface WebhookDelivery {
+  readonly tenantId: string;
   readonly credentialId: string;
   readonly rawBody: Uint8Array;
   readonly signature: string | null;
@@ -147,16 +145,6 @@ export interface WebhookAnswer {
   readonly status: 200;
   readonly outcome: GatewayEventOutcome | 'stored';
 }
-
-/** The system actor of the webhook: its audit rows are of the `system` kind (it has no grant and passes no permission check). */
-const WEBHOOK_ACTOR: Actor = {
-  userId: SYSTEM_ACTOR_ID,
-  sessionId: SYSTEM_ACTOR_ID,
-  isPlatformAdmin: false,
-  activeTenantId: null,
-  activePropertyId: null,
-  grants: [],
-};
 
 function onlineView(
   row: PaymentRow,
@@ -185,21 +173,22 @@ function onlineView(
   };
 }
 
-/** What one application of a gateway report did, and the payment it touched (for the metrics after the commit). */
-interface Applied {
-  readonly outcome: GatewayEventOutcome;
-  readonly paymentId: string | null;
-}
+/** A synthetic event id for a signed delivery that carries none (fix m3): `sha256-` and the first 57 hex of the payload hash. */
+const syntheticEventId = (payloadHash: string): string => `sha256-${payloadHash.slice(0, 57)}`;
+const EVENT_ID = /^[A-Za-z0-9_-]{1,64}$/;
 
 export class OnlinePaymentService {
+  private readonly engine: OnlinePaymentEngine;
+
   constructor(
     private readonly d: ReceivablesDeps,
-    private readonly tokens: ReceiptTokenIssuer,
+    tokens: ReceiptTokenIssuer,
     private readonly facts: ConsumerFactsPort,
     private readonly gateway: PaymentGateway,
-    private readonly resolver: WebhookCredentialResolver,
     private readonly monitor: GatewayMonitor,
-  ) {}
+  ) {
+    this.engine = new OnlinePaymentEngine(d, tokens, gateway, monitor);
+  }
 
   // ---------- Orders (PAY-01, PAY-02, BR-PAY-01) ----------
 
@@ -401,6 +390,11 @@ export class OnlinePaymentService {
               gatewayOrderId: order.orderId,
               gatewayPaymentId: null,
               orderInvoiceIds: amount.invoiceIds,
+              // OQ-147 / OQ-145: an I5 order pays invoices; who opened it decides who hears of a paid-meanwhile advance.
+              purpose: 'invoices',
+              bookingReference: null,
+              openedBy: facts ? 'consumer' : 'staff',
+              captureReview: null,
               postedAt: null,
               createdAt: now,
               version: 1,
@@ -519,45 +513,36 @@ export class OnlinePaymentService {
     );
     if (!read.ok) return read;
     const { payment, credential } = read.value;
-    if (payment.state === 'initiated') {
-      if (
-        signature !== null &&
-        !(await this.gateway.checkoutSignatureValid(
-          credential,
-          payment.gatewayOrderId as string,
-          gatewayPaymentId,
-          signature as string,
-        ))
-      )
-        return err(invalid('signature', 'does not match this order and payment'));
-      let fetched: GatewayPayment | null;
-      try {
-        fetched = await this.gateway.fetchPayment(credential, gatewayPaymentId);
-      } catch {
-        this.monitor.alert(GATEWAY_UNAVAILABLE_ALERT, { tenantId: e.tenantId, propertyId, call: 'fetch_payment' });
-        return err(unavailable());
-      }
-      // PAY-03: only the gateway's own answer counts, and only for this order.
-      if (!fetched || fetched.orderId !== payment.gatewayOrderId)
-        return err(invalid('gatewayPaymentId', 'is not a payment of this order at the gateway'));
-      const outcome = gatewayOutcomeOf(fetched.status);
-      if (outcome !== null) {
-        const report = await abortable(async () =>
-          ok(
-            await this.applyReport(
-              { tenantId: e.tenantId, propertyId },
-              credential.id,
-              fetched,
-              outcome,
-              actor,
-              meta,
-              null,
-            ),
-          ),
-        );
-        if (!report.ok) return report;
-        this.afterApply({ tenantId: e.tenantId, propertyId }, credential.id, report.value, null);
-      }
+    if (
+      signature !== null &&
+      !(await this.gateway.checkoutSignatureValid(
+        credential,
+        payment.gatewayOrderId as string,
+        gatewayPaymentId,
+        signature as string,
+      ))
+    )
+      return err(invalid('signature', 'does not match this order and payment'));
+    let fetched: GatewayPayment | null;
+    try {
+      fetched = await this.gateway.fetchPayment(credential, gatewayPaymentId);
+    } catch {
+      this.monitor.alert(GATEWAY_UNAVAILABLE_ALERT, { tenantId: e.tenantId, propertyId, call: 'fetch_payment' });
+      return err(unavailable());
+    }
+    // PAY-03: only the gateway's own answer counts, and only for this order.
+    if (!fetched || fetched.orderId !== payment.gatewayOrderId)
+      return err(invalid('gatewayPaymentId', 'is not a payment of this order at the gateway'));
+    // OQ-142: a capture goes through the same application and flagging as the webhook, whatever the payment's state; a failed
+    // attempt never fails the order (OQ-141) and any other status waits.
+    if (fetched.status === 'captured') {
+      const scopeOf = { tenantId: e.tenantId, propertyId };
+      const report = fetched;
+      const applied = await abortable(async () =>
+        ok(await this.engine.applyCapture(scopeOf, e.timezone, credential.id, report, actor, meta, 'verify')),
+      );
+      if (!applied.ok) return applied;
+      this.engine.afterApply(scopeOf, credential.id, applied.value, null);
     }
     return abortable(() =>
       this.d.uow.run(scope, async (tx) => {
@@ -579,45 +564,51 @@ export class OnlinePaymentService {
     );
   }
 
-  // ---------- Webhook (PAY-03, BR-PAY-02, OQ-107, OQ-115, NFR-08, NFR-13) ----------
+  // ---------- Webhook (PAY-03, BR-PAY-02, OQ-107, OQ-115, OQ-143, OQ-144, NFR-08, NFR-13) ----------
 
   /**
-   * PAY-03 / BR-PAY-02 / ADR-0016: one webhook delivery. The credential id names the tenant and property through the narrow
-   * `ps_system` lookup; everything else runs in that tenant's RLS transactions. The signature is checked with that credential's
-   * webhook secret (a replaced credential keeps verifying its own orders, OQ-115). A bad signature is 400: only its hash is
-   * stored and the failure is counted. A verified event is stored raw and committed first (unique per credential and gateway
-   * event id), then applied in its own transaction with its inbox row; a duplicate delivery changes nothing.
+   * PAY-03 / BR-PAY-02 / OQ-143 / ADR-0016 (reworked): one webhook delivery at `/webhooks/payments/razorpay/{tenantId}/{credentialId}`.
+   * The credential is one lookup under the named tenant's RLS (no cross-tenant read, whatever the tenant's status). An unknown
+   * tenant or credential is 404 under a per-source limit. The signature is checked with that credential's webhook secret (a
+   * replaced credential keeps verifying its own orders, OQ-115); a bad one writes nothing, is counted and alerted (fix m4) and is
+   * 400 under the same per-source limit. Only a correctly signed delivery counts against the credential's limit. The event's
+   * projection (OQ-144) and the outbox event `receivables.gateway_event.received.v1` are committed together and the answer is
+   * 200 from then on: the inline application is a best-effort fast path, the worker's consumer the backstop.
    */
   async handleWebhook(delivery: WebhookDelivery, meta: RequestMeta): R<WebhookAnswer> {
-    const { credentialId } = delivery;
-    if (!isUuid(credentialId)) return err(domainError('NOT_FOUND', 'Not found'));
+    const { tenantId, credentialId } = delivery;
+    const found =
+      isUuid(tenantId) && isUuid(credentialId)
+        ? await this.d.uow.gatewayCredentialInTenant(tenantId, credentialId)
+        : null;
+    if (!found) {
+      if (isUuid(tenantId) && isUuid(credentialId))
+        this.monitor.count(WEBHOOK_UNKNOWN_CREDENTIAL_METRIC, { tenantId, credentialId });
+      return this.sourceFailure(meta, domainError('NOT_FOUND', 'Not found'));
+    }
+    const scope = { tenantId, propertyId: found.propertyId };
+    const reading = await this.gateway.readWebhook(found.credential, delivery.rawBody, delivery.signature);
+    if (!reading.valid) {
+      // NFR-13: a forged or corrupted delivery changes nothing and writes no row; it is counted and alerted.
+      const attrs = { ...scope, credentialId };
+      this.monitor.count(WEBHOOK_VERIFICATION_FAILED_METRIC, attrs);
+      this.monitor.alert(WEBHOOK_VERIFICATION_FAILED_ALERT, attrs);
+      return this.sourceFailure(
+        meta,
+        domainError(OnlinePaymentErrorCodes.WEBHOOK_SIGNATURE_INVALID, 'The webhook signature does not verify'),
+      );
+    }
     const hit = await this.d.numberLookups.hit(`webhook:${credentialId}`, WEBHOOKS_PER_MINUTE, 60);
     if (!hit.allowed) return limited('1m', WEBHOOKS_PER_MINUTE);
-    const resolved = await this.resolver.resolve(credentialId);
-    if (!resolved) return err(domainError('NOT_FOUND', 'Not found'));
-    const scope = { tenantId: resolved.tenantId, propertyId: resolved.propertyId };
+    // Fix m5: the property timezone before any transaction of the application.
+    const timezone = await this.engine.timezoneOf(scope);
+    const eventId =
+      delivery.eventId !== null && EVENT_ID.test(delivery.eventId)
+        ? delivery.eventId
+        : syntheticEventId(reading.payloadHash);
 
+    // Transaction 1: the projection and its outbox event, committed before the answer (ADR-0006, OQ-143).
     const stored = await this.d.uow.run({ ...scope, userId: null }, async (tx) => {
-      const credential = await tx.gatewayCredentials.get(credentialId);
-      if (!credential) return null;
-      const reading = await this.gateway.readWebhook(credential, delivery.rawBody, delivery.signature);
-      const now = this.d.clock.now();
-      if (!reading.valid) {
-        // NFR-13: a forged or corrupted delivery changes nothing; its hash is kept, never its body.
-        await tx.gatewayEvents.record({
-          id: this.d.ids.next(),
-          credentialId,
-          gatewayEventId: null,
-          eventType: null,
-          signatureValid: false,
-          payloadHash: reading.payloadHash,
-          payload: null,
-          receivedAt: now,
-        });
-        return { valid: false as const };
-      }
-      const eventId = delivery.eventId;
-      if (eventId === null || !/^[A-Za-z0-9_-]{1,64}$/.test(eventId)) return { valid: true as const, eventId: null };
       const recorded = await tx.gatewayEvents.record({
         id: this.d.ids.next(),
         credentialId,
@@ -626,234 +617,42 @@ export class OnlinePaymentService {
         signatureValid: true,
         payloadHash: reading.payloadHash,
         payload: reading.event?.body ?? null,
-        receivedAt: now,
+        receivedAt: this.d.clock.now(),
       });
-      return { valid: true as const, eventId, row: recorded.row, event: reading.event };
+      if (recorded.inserted) {
+        const payload: GatewayEventReceivedPayload = { gatewayEventRowId: recorded.row.id, credentialId };
+        await tx.outbox.append({
+          type: GATEWAY_EVENT_RECEIVED,
+          tenantId,
+          propertyId: scope.propertyId,
+          aggregateId: recorded.row.id,
+          payload,
+        });
+      }
+      return recorded.row;
     });
-    if (!stored) return err(domainError('NOT_FOUND', 'Not found'));
-    if (!stored.valid) {
-      this.monitor.count(WEBHOOK_VERIFICATION_FAILED_METRIC, { ...scope, credentialId });
-      return err(
-        domainError(OnlinePaymentErrorCodes.WEBHOOK_SIGNATURE_INVALID, 'The webhook signature does not verify'),
-      );
-    }
-    if (stored.eventId === null || !('row' in stored)) return err(invalid('x-razorpay-event-id', 'is required'));
-    if (stored.row.processedAt !== null) return ok({ status: 200, outcome: 'duplicate' });
+    if (stored.processedAt !== null) return ok({ status: 200, outcome: 'duplicate' });
 
-    // The raw event is committed; now it is applied once, with its inbox row (ADR-0006).
-    const row = stored.row;
-    const event = stored.event;
-    // A lock wait or a collision rolls the application back and answers 409, so the gateway delivers again (ADR-0016).
-    const done = await abortable(async () =>
-      ok(
-        await this.d.uow.run({ ...scope, userId: null }, async (tx) => {
-          if (await tx.inbox.seen(GATEWAY_WEBHOOK_CONSUMER, row.id))
-            return { outcome: 'duplicate', paymentId: null } as Applied;
-          let applied: Applied;
-          const payment = event?.payment ?? null;
-          const outcome =
-            payment && (event!.eventType === 'payment.captured' || event!.eventType === 'order.paid')
-              ? 'success'
-              : payment && event!.eventType === 'payment.failed'
-                ? 'failed'
-                : null;
-          if (!payment || outcome === null) applied = { outcome: 'ignored', paymentId: null };
-          else applied = await this.applyIn(tx, scope, credentialId, payment, outcome, WEBHOOK_ACTOR, meta, row.id);
-          await tx.gatewayEvents.markProcessed(row.id, {
-            outcome: applied.outcome,
-            needsReview: REVIEW.has(applied.outcome),
-            processedAt: this.d.clock.now(),
-          });
-          await tx.inbox.record(GATEWAY_WEBHOOK_CONSUMER, row.id, scope.tenantId);
-          return applied;
-        }),
-      ),
-    );
-    if (!done.ok) return done;
-    const result = done.value;
-    this.afterApply(scope, credentialId, result, row.id);
-    return ok({ status: 200, outcome: result.outcome });
-  }
-
-  // ---------- The one idempotent application (BR-PAY-02) ----------
-
-  private async applyReport(
-    scope: { readonly tenantId: string; readonly propertyId: string },
-    credentialId: string,
-    report: GatewayPayment,
-    outcome: 'success' | 'failed',
-    actor: Actor,
-    meta: RequestMeta,
-    eventRowId: string | null,
-  ): Promise<Applied> {
-    return this.d.uow.run({ ...scope, userId: actor.userId === SYSTEM_ACTOR_ID ? null : actor.userId }, (tx) =>
-      this.applyIn(tx, scope, credentialId, report, outcome, actor, meta, eventRowId),
-    );
-  }
-
-  /**
-   * BR-PAY-02 / ADR-0015 addendum E: in the caller's transaction, a gateway report applied to the payment of its order. The
-   * payment is found by the order without a lock, then the gate FOR SHARE, the account FOR UPDATE, the payment FOR UPDATE (its
-   * state re-read), the invoices, the receipt series last. A report for an unknown order, an order of another credential or a
-   * different amount is never applied (flagged for review, OQ-107). A deterministic refusal of the posting is recorded as
-   * `refused` (its savepoint rolled back); contention is rethrown so the gateway redelivers.
-   */
-  private async applyIn(
-    tx: ReceivablesTx,
-    scope: { readonly tenantId: string; readonly propertyId: string },
-    credentialId: string,
-    report: GatewayPayment,
-    outcome: 'success' | 'failed',
-    actor: Actor,
-    meta: RequestMeta,
-    eventRowId: string | null,
-  ): Promise<Applied> {
-    if (!report.orderId) return { outcome: 'unknown_order', paymentId: null };
-    const found = await tx.payments.byGatewayOrder(report.orderId);
-    if (!found) return { outcome: 'unknown_order', paymentId: null };
-    // OQ-107 / OQ-115: an order is applied only through the credential that created it, never to another entity.
-    if (found.gatewayCredentialId !== credentialId) return { outcome: 'foreign_order', paymentId: found.id };
-    if (outcome === 'success' && (report.currency !== 'INR' || report.amountMinor !== found.amountMinor))
-      return { outcome: 'amount_mismatch', paymentId: found.id };
-    const property = await this.d.properties.find(scope.tenantId, scope.propertyId);
-    if (!property) throw new Error('the property of a gateway event is missing');
-    const ctx: PostingContext = {
-      tenantId: scope.tenantId,
-      propertyId: scope.propertyId,
-      timezone: property.timezone,
-      actor,
-      meta,
-      ids: this.d.ids,
-      clock: this.d.clock,
-    };
+    // The fast path: applied now when it can be; any failure leaves the event to the worker's backstop.
     try {
-      return await tx.savepoint(async () => {
-        if (outcome === 'failed') return this.applyFailure(tx, ctx, found.id, report);
-        return this.applyCapture(tx, ctx, found, report, eventRowId);
-      });
-    } catch (e) {
-      if (e instanceof UseCaseAbort && !isContention(e.error) && e.error.code !== 'VERSION_CONFLICT')
-        return { outcome: 'refused', paymentId: found.id };
-      throw e;
+      const applied = await this.engine.applyStored(scope, timezone, stored.id, meta);
+      if (applied.processed) this.engine.afterApply(scope, credentialId, applied, stored.id);
+      return ok({ status: 200, outcome: applied.outcome });
+    } catch {
+      this.monitor.count(GATEWAY_EVENT_APPLY_FAILED_METRIC, { ...scope, credentialId, call: 'inline' });
+      return ok({ status: 200, outcome: 'stored' });
     }
   }
 
-  private async applyCapture(
-    tx: ReceivablesTx,
-    ctx: PostingContext,
-    found: PaymentRow,
-    report: GatewayPayment,
-    eventRowId: string | null,
-  ): Promise<Applied> {
-    const gate = await enterPostingGate(tx, ctx);
-    const account = await tx.accounts.get(found.accountId, { forUpdate: true });
-    if (!account) throw new Error('the account of an online payment is missing');
-    const payment = await tx.payments.get(found.id, { forUpdate: true });
-    if (!payment) throw new Error('the online payment disappeared');
-    if (payment.state === 'success')
-      return {
-        outcome: payment.gatewayPaymentId === report.paymentId ? 'duplicate' : 'second_capture',
-        paymentId: payment.id,
-      };
-    if (payment.state !== 'initiated') return { outcome: 'captured_after_failure', paymentId: payment.id };
-    const to = must(onlineOutcomeTransition(payment, 'success'));
-    const now = ctx.clock.now();
-    const moved: PaymentRow = {
-      ...payment,
-      state: to,
-      postedAt: now,
-      gatewayPaymentId: report.paymentId,
-      version: payment.version + 1,
-    };
-    if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
-    await tx.audit.record({
-      action: 'receivables.payment.captured',
-      entityType: 'payment',
-      entityId: payment.id,
-      tenantId: ctx.tenantId,
-      propertyId: ctx.propertyId,
-      ...auditBy(ctx.actor, ctx.meta),
-      after: {
-        source: eventRowId ? 'webhook' : 'verify',
-        gatewayEventId: eventRowId,
-        amountMinor: payment.amountMinor.toString(),
-      },
-    });
-    // BR-PAY-03: the order's invoices as they stand now; what no longer fits becomes the payment's advance lot.
-    await postPayment(
-      tx,
-      ctx,
-      gate,
-      this.tokens,
-      moved,
-      account,
-      'validation',
-      undefined,
-      payment.orderInvoiceIds ?? [],
+  /** OQ-143 / NFR-07: an unknown or forged delivery counts against its source address; over the limit it is RATE_LIMITED. */
+  private async sourceFailure(meta: RequestMeta, error: DomainError): R<WebhookAnswer> {
+    const hit = await this.d.numberLookups.hit(
+      `webhook-source:${meta.ip ?? 'unknown'}`,
+      WEBHOOK_SOURCE_FAILURES_PER_MINUTE,
+      60,
     );
-    return { outcome: 'applied', paymentId: payment.id };
-  }
-
-  private async applyFailure(
-    tx: ReceivablesTx,
-    ctx: PostingContext,
-    paymentId: string,
-    report: GatewayPayment,
-  ): Promise<Applied> {
-    void report;
-    const payment = await tx.payments.get(paymentId, { forUpdate: true });
-    if (!payment) throw new Error('the online payment disappeared');
-    // A failed attempt after success (the payer retried and paid) or a second failure changes nothing.
-    if (payment.state === 'failed') return { outcome: 'duplicate', paymentId };
-    if (payment.state !== 'initiated') return { outcome: 'ignored', paymentId };
-    const to = must(onlineOutcomeTransition(payment, 'failed'));
-    const moved: PaymentRow = { ...payment, state: to, version: payment.version + 1 };
-    if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
-    const today = localDateInZone(ctx.clock.now(), ctx.timezone);
-    await tx.audit.record({
-      action: 'receivables.payment.failed',
-      entityType: 'payment',
-      entityId: paymentId,
-      tenantId: ctx.tenantId,
-      propertyId: ctx.propertyId,
-      ...auditBy(ctx.actor, ctx.meta),
-      after: { state: 'failed' },
-    });
-    const payload: PaymentFailedPayload = {
-      paymentId,
-      accountId: payment.accountId,
-      collectingEntityId: payment.collectingEntityId,
-      channel: 'online',
-      amountMinor: payment.amountMinor.toString(),
-      failedOn: today,
-    };
-    await tx.outbox.append({
-      type: PAYMENT_FAILED,
-      tenantId: ctx.tenantId,
-      propertyId: ctx.propertyId,
-      aggregateId: paymentId,
-      payload,
-    });
-    return { outcome: 'failed', paymentId };
-  }
-
-  /** NFR-13 after the commit: the success and failure counts (the failure rate) and the review alert (OQ-107). */
-  private afterApply(
-    scope: { readonly tenantId: string; readonly propertyId: string },
-    credentialId: string,
-    applied: Applied,
-    eventRowId: string | null,
-  ): void {
-    const attrs = { ...scope, credentialId };
-    if (applied.outcome === 'applied') this.monitor.count(PAYMENT_SUCCEEDED_METRIC, attrs);
-    if (applied.outcome === 'failed') this.monitor.count(PAYMENT_FAILED_METRIC, attrs);
-    if (REVIEW.has(applied.outcome))
-      this.monitor.alert(GATEWAY_EVENT_REVIEW_ALERT, {
-        ...attrs,
-        outcome: applied.outcome,
-        ...(eventRowId ? { gatewayEventRowId: eventRowId } : {}),
-        ...(applied.paymentId ? { paymentId: applied.paymentId } : {}),
-      });
+    if (!hit.allowed) return limited('1m', WEBHOOK_SOURCE_FAILURES_PER_MINUTE);
+    return err(error);
   }
 
   // ---------- Reads ----------

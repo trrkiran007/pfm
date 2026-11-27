@@ -128,6 +128,11 @@ export interface PaymentSettingsRepository {
    * caller takes the posting gate first, which creates it (ADR-0015).
    */
   save(settings: PaymentSettings, expectedVersion: number): Promise<boolean>;
+  /**
+   * I5 slice 4 fix (OQ-141): the stored validity of an online order in minutes (`online_order_validity_minutes`, default 1440),
+   * or null when the property has no billing row yet (the default applies).
+   */
+  onlineOrderValidityMinutes(): Promise<number | null>;
 }
 
 /** One stored collecting entity (no bank plaintext: `sealed` is opened only to mask a read). */
@@ -412,6 +417,29 @@ export interface ReceivablesUnitOfWork {
     tenantId: string,
     updatedBefore: Date,
   ): Promise<{ readonly id: string; readonly propertyId: string; readonly version: number }[]>;
+  /**
+   * I5 slice 4 fix (OQ-143, ADR-0016): the webhook's one lookup. The credential of this id in the named tenant, read in a
+   * transaction whose RLS context names that tenant (property unset), whatever its status or the tenant's status; null when the
+   * tenant holds no such credential.
+   */
+  gatewayCredentialInTenant(
+    tenantId: string,
+    credentialId: string,
+  ): Promise<{ readonly propertyId: string; readonly credential: GatewayCredentialRow } | null>;
+  /**
+   * I5 slice 4 fix (OQ-141): the tenant's online payments still `initiated` that were created before the instant (a tenant-scoped
+   * read, oldest first, at most `limit`). The sweep checks each property's own window.
+   */
+  initiatedOnlineOrders(
+    tenantId: string,
+    createdBefore: Date,
+    limit: number,
+  ): Promise<{ readonly id: string; readonly propertyId: string }[]>;
+  /** I5 slice 4 fix (OQ-143, NFR-13): the tenant's signed gateway events not processed since before the instant, per property. */
+  unprocessedGatewayEvents(
+    tenantId: string,
+    receivedBefore: Date,
+  ): Promise<{ readonly propertyId: string; readonly count: number; readonly oldestReceivedAt: Date }[]>;
   /** Read-only lookup of a key's stored claim before the transaction opens (ADR-0007). */
   storedIdempotency(
     scope: { tenantId: string; propertyId: string },
@@ -1220,6 +1248,15 @@ export interface PaymentRow {
   readonly gatewayOrderId?: string | null;
   readonly gatewayPaymentId?: string | null;
   readonly orderInvoiceIds?: readonly string[] | null;
+  /**
+   * I5 slice 4 fix (OQ-147, OQ-145, OQ-142, migration 0066): what an online payment is for (`invoices` in I5; `booking` arrives
+   * in I6 with its booking reference), whether staff or the consumer opened the order, and, for a capture posted as its own
+   * payment straight to advance, why (`amount_mismatch` or `second_capture`; flagged for review). Null offline.
+   */
+  readonly purpose?: 'invoices' | 'booking' | null;
+  readonly bookingReference?: string | null;
+  readonly openedBy?: 'staff' | 'consumer' | null;
+  readonly captureReview?: 'amount_mismatch' | 'second_capture' | null;
   readonly postedAt: Date | null;
   readonly createdAt: Date;
   readonly version: number;
@@ -1347,8 +1384,15 @@ export interface PaymentRepository {
   insertInstrumentUpload(row: InstrumentUploadRow): Promise<void>;
   /** I5 slice 3 (OQ-119): the issued upload of this key in the property, and whether a payment uses it; null when none. */
   instrumentUpload(key: string): Promise<{ readonly id: string; readonly used: boolean } | null>;
-  /** I5 slice 4 (PAY-03, OQ-107): the online payment of this gateway order in the property, or null (no lock). */
-  byGatewayOrder(gatewayOrderId: string): Promise<PaymentRow | null>;
+  /**
+   * I5 slice 4 (PAY-03, OQ-107; fix m11): the order's own online payment for this credential and gateway order in the property
+   * (never a capture posted as its own payment), or null (no lock).
+   */
+  byGatewayOrder(credentialId: string, gatewayOrderId: string): Promise<PaymentRow | null>;
+  /** I5 slice 4 fix (BR-PAY-02): the payment of the property that recorded this gateway payment of the credential, or null. */
+  byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null>;
+  /** I5 slice 4 fix (OQ-141): the gateway payment ids already recorded on any payment of this credential's order. */
+  gatewayPaymentIdsOfOrder(credentialId: string, gatewayOrderId: string): Promise<string[]>;
 }
 
 /** OQ-120 (F1): the sealed copy of a receipt's verification token and the version of the key that sealed it. */
@@ -1428,14 +1472,50 @@ export interface GatewayPayment {
   readonly currency: string;
   /** Razorpay: `created`, `authorized`, `captured`, `refunded` or `failed`. */
   readonly status: string;
+  /**
+   * I5 slice 4 fix (OQ-146): our own order notes as the gateway echoes them (the payment id and property we wrote at order
+   * creation), or null. Only UUIDs are read; nothing else of the notes.
+   */
+  readonly orderRef?: { readonly paymentId: string | null; readonly propertyId: string | null } | null;
 }
 
-/** One webhook event as the adapter reads it: its type and the payment it carries (null when it carries none). */
+/**
+ * I5 slice 4 fix (OQ-144, BR-PAY-09): what is stored of a verified event: ids, amounts (paise as JSON integers), currencies,
+ * statuses, the method, the error code and reason, the fee and tax, the captured flag and our own order reference. Never a
+ * payer's contact, email, VPA, card, bank account or name; the payload hash covers the whole body.
+ */
+export interface GatewayEventProjection {
+  readonly event: string;
+  readonly accountId: string | null;
+  readonly createdAt: number | null;
+  readonly payment: {
+    readonly id: string;
+    readonly orderId: string | null;
+    readonly amount: number;
+    readonly currency: string;
+    readonly status: string;
+    readonly method: string | null;
+    readonly errorCode: string | null;
+    readonly errorReason: string | null;
+    readonly fee: number | null;
+    readonly tax: number | null;
+    readonly captured: boolean | null;
+    readonly orderRef: { readonly paymentId: string | null; readonly propertyId: string | null } | null;
+  } | null;
+  readonly order: {
+    readonly id: string;
+    readonly amount: number;
+    readonly currency: string;
+    readonly status: string;
+  } | null;
+}
+
+/** One webhook event as the adapter reads it: its type, the payment it carries (null when none) and the stored projection. */
 export interface GatewayWebhookEvent {
   readonly eventType: string;
   readonly payment: GatewayPayment | null;
-  /** The parsed JSON body, stored raw for review (a valid signature only). */
-  readonly body: unknown;
+  /** The projection stored for review and for a later application (a valid signature only, OQ-144). */
+  readonly body: GatewayEventProjection;
 }
 
 /**
@@ -1468,6 +1548,11 @@ export interface PaymentGateway {
   ): Promise<GatewayOrder>;
   fetchPayment(credential: GatewayCredentialRow, gatewayPaymentId: string): Promise<GatewayPayment | null>;
   fetchOrder(credential: GatewayCredentialRow, gatewayOrderId: string): Promise<GatewayOrder | null>;
+  /** I5 slice 4 fix (OQ-141): the payments the gateway holds for an order (attempts included), or null for an unknown order. */
+  fetchOrderPayments(
+    credential: GatewayCredentialRow,
+    gatewayOrderId: string,
+  ): Promise<readonly GatewayPayment[] | null>;
   readWebhook(
     credential: GatewayCredentialRow,
     rawBody: Uint8Array,
@@ -1481,16 +1566,6 @@ export interface PaymentGateway {
   ): Promise<boolean>;
 }
 
-/**
- * PAY-03 / NFR-08 / ADR-0016: the one cross-tenant read of the webhook. A credential id names its tenant, property and collecting
- * entity and nothing else (the `ps_system` lookup); every further query runs in a tenant RLS transaction.
- */
-export interface WebhookCredentialResolver {
-  resolve(
-    credentialId: string,
-  ): Promise<{ readonly tenantId: string; readonly propertyId: string; readonly collectingEntityId: string } | null>;
-}
-
 /** NFR-13: the payment metrics and alerts. Names and ids only; never an amount of a person, a name, a token or a secret. */
 export interface GatewayMonitor {
   count(metric: string, attrs: Readonly<Record<string, string>>): void;
@@ -1500,21 +1575,23 @@ export interface GatewayMonitor {
 /** PAY-03 / OQ-107: what applying a gateway event did; the review outcomes are flagged and alerted. */
 export type GatewayEventOutcome =
   | 'applied'
-  | 'failed'
+  | 'attempt_failed'
   | 'duplicate'
   | 'ignored'
   | 'unknown_order'
-  | 'foreign_order'
   | 'amount_mismatch'
   | 'second_capture'
-  | 'captured_after_failure'
+  | 'currency_mismatch'
   | 'refused';
 
 /** One raw gateway event as stored (migration 0065). A delivery with a bad signature keeps its hash only. */
 export interface GatewayEventRow {
   readonly id: string;
   readonly credentialId: string;
-  /** Razorpay's `X-Razorpay-Event-Id`; null for a delivery whose signature failed. */
+  /**
+   * Razorpay's `X-Razorpay-Event-Id`, or (fix m3) a synthetic `sha256-…` id from the payload hash when a signed delivery has
+   * none. Bad signatures are not stored at all (fix m4).
+   */
   readonly gatewayEventId: string | null;
   readonly eventType: string | null;
   readonly signatureValid: boolean;
@@ -1529,12 +1606,14 @@ export interface GatewayEventRow {
 
 export interface GatewayEventRepository {
   /**
-   * Stores a delivery. A verified event already stored for the credential (same gateway event id) is not stored again: the
-   * stored row is answered with `inserted` false.
+   * Stores a verified delivery. An event already stored for the credential (the same gateway event id, or the same payload hash,
+   * fix m3) is not stored again: the stored row is answered with `inserted` false.
    */
   record(
     row: Omit<GatewayEventRow, 'processedAt' | 'outcome' | 'needsReview'>,
   ): Promise<{ readonly row: GatewayEventRow; readonly inserted: boolean }>;
+  /** Fix m12: the stored event locked FOR UPDATE for its application (its processed time re-read under the lock), or null. */
+  lockForApply(id: string): Promise<GatewayEventRow | null>;
   /** Marks a verified event processed with its outcome, once; false when it was processed already. */
   markProcessed(
     id: string,

@@ -195,5 +195,8 @@ export function succeededPayload(
     realisation: paymentRealisation({ mode: payment.mode, state: payment.state }),
     // ADR-0015 addendum F: the posting day (the ledger business date); paymentDate stays a display field.
     postedOn,
+    // I5 slice 4 fix (OQ-147): an online payment names what it is for (additive, optional).
+    ...(payment.purpose ? { purpose: payment.purpose } : {}),
+    ...(payment.bookingReference ? { bookingReference: payment.bookingReference } : {}),
   };
 }

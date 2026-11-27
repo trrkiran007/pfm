@@ -1,5 +1,6 @@
-import type { NotificationPort } from '@propsquare/application-kernel';
-import type { ReceivablesUnitOfWork } from './ports';
+import type { NotificationPort, NotificationRequest } from '@propsquare/application-kernel';
+import type { Clock } from '@propsquare/shared-kernel';
+import type { BillingParties, ReceivablesUnitOfWork } from './ports';
 import { INVOICE_POSTED, PAYMENT_SUCCEEDED } from './events';
 
 /** The consumer name the receivables notifier records in the inbox (ADR-0006, one name for the context). */
@@ -44,7 +45,15 @@ export class ReceivablesNotifier {
     return [INVOICE_POSTED, PAYMENT_SUCCEEDED];
   }
 
-  constructor(private readonly d: { readonly uow: ReceivablesUnitOfWork; readonly notifications: NotificationPort }) {}
+  constructor(
+    private readonly d: {
+      readonly uow: ReceivablesUnitOfWork;
+      readonly notifications: NotificationPort;
+      /** I5 slice 4 fix (OQ-145): the primary billing contact of a unit account (residency's published query). */
+      readonly contacts: Pick<BillingParties, 'primaryOccupants'>;
+      readonly clock: Clock;
+    },
+  ) {}
 
   async handleInvoicePosted(input: InvoicePostedInput): Promise<ReceivablesNotifyOutcome> {
     return this.d.uow.run({ tenantId: input.tenantId, propertyId: input.propertyId, userId: null }, async (tx) => {
@@ -77,32 +86,60 @@ export class ReceivablesNotifier {
   }
 
   /**
-   * BR-PAY-03 (I5 slice 4): an online payment whose invoices were paid meanwhile became advance credit, so its payer is told. The
-   * payer is the user who opened the order. Any other succeeded payment sends nothing. The data carries ids and paise only.
+   * BR-PAY-03 / OQ-145 (I5 slice 4 fix): an online payment whose invoices were paid meanwhile became advance credit, so the
+   * account's primary billing contact (the member of a member account, or a unit's primary occupant now) and the staff member who
+   * opened the order are told; a consumer who opened their own order is reached as the billing contact. Any other succeeded
+   * payment sends nothing. This consumer runs on the outbox event, never inside the posting transaction; the contact is read
+   * before its transaction. The data carries ids and paise only.
    */
   async handlePaymentSucceeded(input: PaymentSucceededInput): Promise<ReceivablesNotifyOutcome> {
-    return this.d.uow.run({ tenantId: input.tenantId, propertyId: input.propertyId, userId: null }, async (tx) => {
-      if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
-      const advance = /^\d+$/.test(input.payload.advanceMinor) ? BigInt(input.payload.advanceMinor) : 0n;
-      if (input.payload.channel !== 'online' || advance === 0n) {
-        await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
-        return 'not_paid_meanwhile';
-      }
-      const payment = await tx.payments.get(input.payload.paymentId);
-      if (!payment || payment.recordedBy === null) {
-        await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
-        return 'no_recipient';
-      }
-      await this.d.notifications.send({
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    const advance = /^\d+$/.test(input.payload.advanceMinor) ? BigInt(input.payload.advanceMinor) : 0n;
+    const relevant = input.payload.channel === 'online' && advance > 0n;
+    const read = relevant
+      ? await this.d.uow.run(scope, async (tx) => {
+          const payment = await tx.payments.get(input.payload.paymentId);
+          const account = payment ? await tx.accounts.get(payment.accountId) : null;
+          return { payment, account };
+        })
+      : { payment: null, account: null };
+    let contact: string | null = read.account?.memberId ?? null;
+    if (!contact && read.account?.unitId) {
+      const occupants = await this.d.contacts.primaryOccupants(
+        input.tenantId,
+        input.propertyId,
+        [read.account.unitId],
+        this.d.clock.now(),
+      );
+      contact = occupants.find((o) => o.unitId === read.account?.unitId)?.memberId ?? null;
+    }
+    const payment = read.payment;
+    const data = { paymentId: input.payload.paymentId, advanceMinor: advance.toString() };
+    const sends: NotificationRequest[] = [];
+    if (payment && contact)
+      sends.push({
+        tenantId: input.tenantId,
+        propertyId: input.propertyId,
+        recipient: { memberId: contact },
+        templateKey: PAYMENT_PAID_MEANWHILE_TEMPLATE,
+        data,
+        idempotencyKey: `${input.eventId}:billing-contact`,
+      });
+    if (payment && payment.openedBy === 'staff' && payment.recordedBy)
+      sends.push({
         tenantId: input.tenantId,
         propertyId: input.propertyId,
         recipient: { userId: payment.recordedBy },
         templateKey: PAYMENT_PAID_MEANWHILE_TEMPLATE,
-        data: { paymentId: payment.id, advanceMinor: advance.toString() },
-        idempotencyKey: input.eventId,
+        data,
+        idempotencyKey: `${input.eventId}:opener`,
       });
+    return this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
+      for (const send of sends) await this.d.notifications.send(send);
       await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
-      return 'sent';
+      if (!relevant) return 'not_paid_meanwhile';
+      return sends.length > 0 ? 'sent' : 'no_recipient';
     });
   }
 }

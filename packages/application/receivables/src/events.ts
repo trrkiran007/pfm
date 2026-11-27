@@ -93,6 +93,12 @@ export interface PaymentSucceededPayload extends Record<string, unknown> {
   readonly realisation: 'final' | 'subject_to_realisation';
   /** ADR-0015 addendum E / F: the posting day in the property timezone (the ledger business date); `paymentDate` is display. */
   readonly postedOn: string;
+  /**
+   * I5 slice 4 fix (OQ-147, additive): what an online payment is for (`invoices`; `booking` from I6) and the booking it pays.
+   * Absent for offline payments.
+   */
+  readonly purpose?: 'invoices' | 'booking';
+  readonly bookingReference?: string;
 }
 
 export interface ReceiptIssuedPayload extends Record<string, unknown> {
@@ -185,4 +191,15 @@ export interface PaymentFailedPayload extends Record<string, unknown> {
   readonly amountMinor: string;
   /** The property-local day the failure was applied. */
   readonly failedOn: string;
+}
+
+/**
+ * I5 slice 4 fix (OQ-143, ADR-0016): a verified webhook event was stored. Written in the transaction that stores it, so the worker's
+ * consumer applies it when the inline application did not (the backstop, retried and dead-lettered). Ids only.
+ */
+export const GATEWAY_EVENT_RECEIVED = 'receivables.gateway_event.received.v1';
+
+export interface GatewayEventReceivedPayload extends Record<string, unknown> {
+  readonly gatewayEventRowId: string;
+  readonly credentialId: string;
 }
