@@ -1,4 +1,5 @@
 import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { DEFAULT_ONLINE_ORDER_VALIDITY_MINUTES, validOnlineOrderValidity } from './online-payment';
 
 /**
  * Per-property payment settings (PAY-02, BR-PAY-05, BR-PAY-06, BR-PAY-07, OQ-05, OQ-08, OQ-103). Stored as data with the defaults
@@ -20,6 +21,8 @@ export interface PaymentSettings {
   readonly bounceChargeHeadId: string | null;
   /** PAY-05 / OQ-103: the fixed bounce charge, paise. */
   readonly bounceChargeMinor: bigint | null;
+  /** OQ-150 / OQ-141: how long an online order stays payable before the sweep may fail it. Default 1440 minutes (24 hours). */
+  readonly onlineOrderValidityMinutes: number;
 }
 
 export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = Object.freeze({
@@ -30,6 +33,7 @@ export const DEFAULT_PAYMENT_SETTINGS: PaymentSettings = Object.freeze({
   backdateLimitDays: 30,
   bounceChargeHeadId: null,
   bounceChargeMinor: null,
+  onlineOrderValidityMinutes: DEFAULT_ONLINE_ORDER_VALIDITY_MINUTES,
 });
 
 /** The largest backdate window the settings accept (a year). */
@@ -72,6 +76,10 @@ export function mergePaymentSettings(
     return err(invalid('bounceChargeMinor', 'must be a whole number of paise of at least 1, or none'));
   if ((head === null) !== (amount === null))
     return err(invalid('bounceChargeMinor', 'a bounce charge needs both a charge head and an amount, or neither'));
+  // OQ-150: whole minutes from 15 to 10,080 (7 days), as migration 0069 checks.
+  const validity = next.onlineOrderValidityMinutes;
+  if (typeof validity !== 'number' || !validOnlineOrderValidity(validity))
+    return err(invalid('onlineOrderValidityMinutes', 'must be a whole number of minutes from 15 to 10080'));
 
   return ok({
     partialPaymentsEnabled: next.partialPaymentsEnabled as boolean,
@@ -81,5 +89,6 @@ export function mergePaymentSettings(
     backdateLimitDays: next.backdateLimitDays as number,
     bounceChargeHeadId: head as string | null,
     bounceChargeMinor: amount as bigint | null,
+    onlineOrderValidityMinutes: validity,
   });
 }
