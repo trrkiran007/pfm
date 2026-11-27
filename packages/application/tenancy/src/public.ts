@@ -3,6 +3,7 @@
  * layer depend on THIS file only. Queries are read-only and may be stale.
  */
 import type {
+  Address,
   DefaultChargeHead,
   FlagState,
   ModuleCode,
@@ -28,6 +29,8 @@ export interface PropertyBrief {
   readonly timezone: string;
   /** The property template has units (flats, parking); residency uses it for member numbers (MEM-04). */
   readonly hasUnits: boolean;
+  /** I5 slice 6 (RCT-03, additive): the property's postal address, printed on receipts. */
+  readonly address?: Address;
 }
 
 export interface TenantBrief {
@@ -47,6 +50,17 @@ export interface TenancyQueries {
   getFlags(tenantId: string): Promise<FlagState>;
   /** I4 slice 4 (BIL-01): the property's timezone and template charge heads; null for an unknown property. */
   getBillingProfile(tenantId: string, propertyId: string): Promise<BillingProfile | null>;
+  /** I5 slice 6 (RCT-05, OQ-108): the notification channels the tenant's plan enables, in plan order; none when unknown. */
+  getEnabledChannels(tenantId: string): Promise<readonly string[]>;
 }
 
-export type { DefaultChargeHead, FlagState, ModuleCode, PlanLimits, PropertyStatus, TemplateCode, TenantSettings };
+export type {
+  Address,
+  DefaultChargeHead,
+  FlagState,
+  ModuleCode,
+  PlanLimits,
+  PropertyStatus,
+  TemplateCode,
+  TenantSettings,
+};

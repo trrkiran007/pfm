@@ -42,3 +42,6 @@ export interface UserProfile {
   readonly hasPassword: boolean;
   readonly mfaEnabled: boolean;
 }
+
+/** I5 slice 6 (RCT-03): staff display names by user id (a published query; see staff-names.ts). */
+export type { StaffNameQueries } from './staff-names';
