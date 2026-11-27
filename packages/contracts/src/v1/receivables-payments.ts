@@ -297,14 +297,18 @@ const ReversalRequestView = z
     state: z.enum(['pending', 'approved', 'rejected']),
     reason: z.string().openapi({ description: 'The requester’s reason.' }),
     requestedBy: UuidV7Schema,
-    requestedAt: z.string(),
+    requestedAt: z.string().datetime(),
     decidedBy: UuidV7Schema.nullable(),
-    decidedAt: z.string().nullable(),
+    decidedAt: z.string().datetime().nullable(),
     decisionReason: z
       .string()
       .nullable()
       .openapi({ description: 'The decider’s reason (a rejection always has one).' }),
-    version: z.number().int().openapi({ description: 'The request’s version: the approve and reject bodies name it.' }),
+    version: z
+      .number()
+      .int()
+      .min(1)
+      .openapi({ description: 'The request’s version: the approve and reject bodies name it.' }),
   })
   .openapi('PaymentReversalRequest');
 

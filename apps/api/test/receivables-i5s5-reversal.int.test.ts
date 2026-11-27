@@ -991,7 +991,10 @@ describe('OQ-155 a reversal approval under the posting gate, over HTTP', () => {
 
     // The successor in force: the approval is INVALID_STATE entity_changed, a rejection still answers 200.
     h.clock.advanceMs(86_400_000);
-    const changed = await approve(pm.accessToken, one.payment.id, q2.id, { version: q2.version }, newKey(h), N.id);
+    // The day on, the earlier access tokens have expired: sign the two in again.
+    const pmNext = await freshToken(h, pm);
+    const adminNext = await freshToken(h, a.admin);
+    const changed = await approve(pmNext, one.payment.id, q2.id, { version: q2.version }, newKey(h), N.id);
     expectDocumented('approvePaymentReversal', changed, 'entity changed');
     expect([changed.status, changed.body.error.code, changed.body.error.details]).toEqual([
       409,
@@ -999,7 +1002,7 @@ describe('OQ-155 a reversal approval under the posting gate, over HTTP', () => {
       [{ reason: 'entity_changed' }],
     ]);
     const rejectedChanged = await reject(
-      pm.accessToken,
+      pmNext,
       one.payment.id,
       q2.id,
       { version: q2.version, reason: 'Too late' },
@@ -1010,9 +1013,9 @@ describe('OQ-155 a reversal approval under the posting gate, over HTTP', () => {
     // Nothing moved.
     expect(await countOf('ledger_entry', N.id)).toBe(ledgerBefore);
     for (const p of [one, two]) {
-      const view = await h.get(NP(`/${p.payment.id}`), admin);
+      const view = await h.get(NP(`/${p.payment.id}`), adminNext);
       expect(view.body).toMatchObject({ state: 'success', receipt: { state: 'issued' } });
-      expect((await h.get(`/properties/${N.id}/invoices/${p.invoiceId}`, admin)).body).toMatchObject({
+      expect((await h.get(`/properties/${N.id}/invoices/${p.invoiceId}`, adminNext)).body).toMatchObject({
         status: 'paid',
       });
     }

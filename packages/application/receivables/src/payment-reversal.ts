@@ -140,6 +140,9 @@ export async function postReversal(
     receiptId: receipt.id,
     receiptVersion,
     paymentVersion: moved.version,
+    // OQ-157 (additive, optional, as payment.succeeded.v1 after OQ-147): what the payment was for and the booking it paid.
+    ...(payment.purpose ? { purpose: payment.purpose } : {}),
+    ...(payment.bookingReference ? { bookingId: payment.bookingReference } : {}),
   };
   await tx.outbox.append({
     type: PAYMENT_REVERSED,

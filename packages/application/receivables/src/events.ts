@@ -186,6 +186,10 @@ export interface PaymentReversedPayload extends Record<string, unknown> {
   readonly receiptId: string;
   readonly receiptVersion: number;
   readonly paymentVersion: number;
+  /** OQ-157 (additive): what the payment was for (`invoices`; `booking` from I6), as `payment.succeeded.v1`. */
+  readonly purpose?: 'invoices' | 'booking';
+  /** OQ-157: the booking it paid (the booking reference; named bookingId as in `payment.succeeded.v1`). */
+  readonly bookingId?: string;
 }
 
 export interface ReceiptCancelledPayload extends Record<string, unknown> {

@@ -2342,7 +2342,7 @@ export interface paths {
     put?: never;
     /**
      * Create the first collecting entity, or schedule a change for the next property-local day
-     * @description RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances, unfinished runs or unsettled payments (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). A change names replacesEntityId and replacesVersion (OQ-86). A prefix that another entity of the tenant holds, or will carry forward, under the registration is 409 CONFLICT on field prefix, as is having no default left to choose (OQ-83). Idempotent (ADR-0007).
+     * @description RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances, unfinished runs, unsettled payments or a payment reversal request waiting for a decision (ENTITY_CHANGE_BLOCKED, blocker reversal_pending, OQ-155) or while another change is pending (ENTITY_CHANGE_PENDING). A change names replacesEntityId and replacesVersion (OQ-86). A prefix that another entity of the tenant holds, or will carry forward, under the registration is 409 CONFLICT on field prefix, as is having no default left to choose (OQ-83). Idempotent (ADR-0007).
      *
      *     Requirements: RWA-01, OQ-67, OQ-73, ADM-04, OQ-69
      */
@@ -2372,7 +2372,7 @@ export interface paths {
     head?: never;
     /**
      * Edit a collecting entity while it is unused (optimistic version)
-     * @description RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run or unsettled payment exists (OQ-04, architect M3). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear. Removing the tax registration while the property’s bounce charge head is taxed succeeds with a `bounceChargeNotPostable` warning naming that head (OQ-136): a bounce then records charge_not_postable with an alert (OQ-127).
+     * @description RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run, unsettled payment or a payment reversal request waiting for a decision exists (OQ-04, architect M3, OQ-155). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear. Removing the tax registration while the property’s bounce charge head is taxed succeeds with a `bounceChargeNotPostable` warning naming that head (OQ-136): a bounce then records charge_not_postable with an alert (OQ-127).
      *
      *     Requirements: RWA-01, OQ-73, OQ-136
      */
@@ -3662,9 +3662,9 @@ export interface paths {
     put?: never;
     /**
      * Approve a waiting reversal request; the payment is reversed and its receipt cancelled
-     * @description PAY-07 / OQ-07 / RCT-06 / BR-PAY-08 / BR-MNY-03 to 05 / OQ-126 / ADR-0015. By a property manager or a tenant administrator, never the requester (403), at the request’s version as last read; a decided request is 409 INVALID_STATE. One posting transaction under the entity the payment was recorded with: the posting gate, the account, the payment, the invoices it touched in ascending id, the receipt last. It reverses exactly what the payment did, append-only: the credit its advance lot gave later invoices first, newest first, then its allocations and its lot; every invoice is reopened through the invoice machine; one payment_reversed ledger row on the posting day. The receipt is cancelled and keeps its number (cause payment_reversed). An online reversal moves only our books: no gateway refund is made (PAY-13 is R1); staff refund the payer outside the system. Idempotent (ADR-0007).
+     * @description PAY-07 / OQ-07 / RCT-06 / BR-PAY-08 / BR-MNY-03 to 05 / OQ-126 / ADR-0015. By a property manager or a tenant administrator, never the requester (403), at the request’s version as last read; a decided request is 409 INVALID_STATE. A money write under the full posting gate (OQ-155): while a collecting-entity change is pending it is 409 ENTITY_CHANGE_PENDING, and once another entity is in force than the one the payment was recorded with it is 409 INVALID_STATE (reason entity_changed); a rejection is still allowed. One posting transaction under the entity the payment was recorded with: the posting gate, the account, the payment, the invoices it touched in ascending id, the receipt last. It reverses exactly what the payment did, append-only: the credit its advance lot gave later invoices first, newest first, then its allocations and its lot; every invoice is reopened through the invoice machine; one payment_reversed ledger row on the posting day. The receipt is cancelled and keeps its number (cause payment_reversed). An online reversal moves only our books: no gateway refund is made (PAY-13 is R1); staff refund the payer outside the system. Idempotent (ADR-0007).
      *
-     *     Requirements: PAY-07, OQ-07, RCT-06, BR-PAY-08, BR-MNY-03, BR-MNY-04, BR-MNY-05, OQ-126, PAY-13
+     *     Requirements: PAY-07, OQ-07, RCT-06, BR-PAY-08, BR-MNY-03, BR-MNY-04, BR-MNY-05, OQ-126, PAY-13, OQ-155
      */
     post: operations['approvePaymentReversal'];
     delete?: never;
@@ -7002,12 +7002,14 @@ export interface components {
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       requestedBy: string;
+      /** Format: date-time */
       requestedAt: string;
       /**
        * Format: uuid
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       decidedBy: string | null;
+      /** Format: date-time */
       decidedAt: string | null;
       /** @description The decider’s reason (a rejection always has one). */
       decisionReason: string | null;
@@ -31542,7 +31544,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, CONFLICT, ENTITY_CHANGE_PENDING, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;

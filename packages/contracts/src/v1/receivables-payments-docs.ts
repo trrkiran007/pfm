@@ -192,8 +192,10 @@ export const codes = {
     // Contract-tester gap 4: the per-user limit.
     429: ['RATE_LIMITED'],
   },
-  // I5 slice 5 (PAY-07, OQ-07): the reversal routes. No ENTITY_CHANGE_PENDING or NO_COLLECTING_ENTITY: a reversal posts under
-  // the entity the payment was recorded with, whatever change is pending.
+  // I5 slice 5 (PAY-07, OQ-07): the reversal routes. A request and a rejection move no money and never meet the posting gate.
+  // I5 slice 5 fix (OQ-155): an approval runs the full posting-gate check, so it documents ENTITY_CHANGE_PENDING (a change
+  // pending) beside INVALID_STATE (entity_changed). NO_COLLECTING_ENTITY cannot be met: a payment exists only under an entity,
+  // whose gate row the property keeps.
   requestPaymentReversal: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
@@ -205,7 +207,7 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['INVALID_STATE', 'VERSION_CONFLICT', 'CONFLICT'],
+    409: ['INVALID_STATE', 'VERSION_CONFLICT', 'CONFLICT', 'ENTITY_CHANGE_PENDING'],
     422: ['PROPERTY_ARCHIVED', 'AMOUNT_OUT_OF_RANGE'],
   },
   rejectPaymentReversal: {

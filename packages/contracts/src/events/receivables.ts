@@ -352,6 +352,9 @@ export const PaymentReversedPayloadSchema = z
     receiptId: UuidSchema,
     receiptVersion: z.number().int().min(1),
     paymentVersion: z.number().int().min(1),
+    // I5 slice 5 fix (OQ-157, additive): what the payment was for and the booking it paid, named as in payment.succeeded.v1.
+    purpose: z.enum(['invoices', 'booking']).optional(),
+    bookingId: UuidSchema.optional(),
   })
   .strict();
 export type PaymentReversedPayload = z.infer<typeof PaymentReversedPayloadSchema>;
