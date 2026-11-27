@@ -31,7 +31,9 @@ describe('OQ-150 the order validity window through the payment settings', () => 
     const svc = new PaymentSettingsService(w.deps);
     const before = value(await svc.get(w.admin, property, w.meta));
     expect(before.onlineOrderValidityMinutes).toBe(1440);
-    const saved = value(await svc.update(w.admin, property, { onlineOrderValidityMinutes: 45 }, before.version, w.meta));
+    const saved = value(
+      await svc.update(w.admin, property, { onlineOrderValidityMinutes: 45 }, before.version, w.meta),
+    );
     expect(saved.onlineOrderValidityMinutes).toBe(45);
     expect(await stored(property)).toEqual({ m: 45, version: saved.version });
     expect(value(await svc.get(w.admin, property, w.meta)).onlineOrderValidityMinutes).toBe(45);
