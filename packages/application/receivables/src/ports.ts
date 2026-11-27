@@ -1,4 +1,4 @@
-import type { DocumentTemplateRepository, ReceiptDocumentRepository } from './document-ports';
+import type { DocumentTemplateRepository, ImageFingerprint, ReceiptDocumentRepository } from './document-ports';
 import type {
   AccessDenialLog,
   AuditRecorder,
@@ -365,6 +365,11 @@ export interface RenderClaimRepository {
     readonly now: Date;
   }): Promise<boolean>;
   release(input: { readonly consumer: string; readonly subjectId: string; readonly ownerId: string }): Promise<void>;
+  /**
+   * I5 slice 6 fix (F2): whether this owner still holds the claim (a lapsed lease taken over by another render is not held), read
+   * in the recording transaction so a render that lost its claim records nothing.
+   */
+  holds(input: { readonly consumer: string; readonly subjectId: string; readonly ownerId: string }): Promise<boolean>;
 }
 
 /** I4 slice 7 (BIL-13): one statement export as stored (migration 0036). */
@@ -720,6 +725,8 @@ export interface InvoiceRepository {
   ): Promise<{ readonly accountId: string; readonly feePlanId: string }[]>;
   /** One invoice of the property; `forUpdate` takes the row lock. */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<InvoiceRow | null>;
+  /** I5 slice 6 fix (m3): the display numbers of the given invoices (one query; a draft has none and is absent). */
+  numbersOf(invoiceIds: readonly string[]): Promise<Map<string, string>>;
   /** The lines of the given invoices in position order (one query, no N+1). */
   linesOf(invoiceIds: readonly string[]): Promise<Map<string, InvoiceLineRow[]>>;
   /** API-08: one keyset page, limit + 1 rows, optionally filtered by account and state. */
@@ -756,6 +763,8 @@ export interface LedgerRepository {
   append(record: LedgerRecord): Promise<void>;
   /** The rows of one account in sequence order (the recomputation of BR-MNY-04). */
   list(accountId: string): Promise<LedgerRecord[]>;
+  /** I5 slice 6 fix (m3): the first ledger row of a payment on the account (the money it moved), or null; one query. */
+  paymentEffectOf(accountId: string, paymentId: string): Promise<LedgerRecord | null>;
 }
 
 /**
@@ -1206,7 +1215,12 @@ export interface ReceivablesObjectStore {
    * I5 slice 6 (RCT-04): the stored bytes of one object (the template images a render embeds), or null when none is stored.
    * Optional: stores bound only where documents are signed for download need not read; a render without it prints no image.
    */
-  getObject?(key: string): Promise<Uint8Array | null>;
+  getObject?(key: string, expected?: ImageFingerprint | null): Promise<Uint8Array | null>;
+  /**
+   * I5 slice 6 fix (m2): the SHA-256 and size of the stored bytes, or null when none is stored; recorded when a template names an
+   * image, so a later render reads the image only as it was then (`getObject` answers null for other bytes under the key).
+   */
+  fingerprintOf?(key: string): Promise<ImageFingerprint | null>;
 }
 
 // ---------- I5 slice 2: offline payments, allocations, approvals and receipts (PAY-04, PAY-06, RCT-01, RCT-02) ----------

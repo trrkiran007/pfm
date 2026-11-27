@@ -10,8 +10,9 @@ import {
   buildReceiptDocument,
   DEFAULT_SIGNED_LINK_SECONDS,
   footerTextOf,
-  isVerificationToken,
+  parseVerificationToken,
   publicVerificationOf,
+  composeVerificationToken,
   receiptCancelCause,
   TEMPLATE_IMAGE_MAX_BYTES,
   templateImageAcceptable,
@@ -43,12 +44,14 @@ import { releaseRenderClaim, takeRenderClaim } from './render-claim';
 import { liveAllocationRows } from './payment-money';
 import type { InstrumentUploadSigner, ReceiptTokenRenderReader } from './payments';
 import { RECEIPT_RENDERED, type ReceiptRenderedPayload } from './events';
+import { templateImageOf } from './template-images';
+export { templateImageOf } from './template-images';
 import type {
   DocumentTemplateContent,
   DocumentTemplateRow,
+  ImageFingerprint,
   ReceiptDocumentRow,
   StoredReceiptFacts,
-  TemplateImage,
   TemplateImageRow,
 } from './document-ports';
 export * from './document-ports';
@@ -56,7 +59,6 @@ export { RECEIPT_RENDERED, type ReceiptRenderedPayload } from './events';
 import type {
   MemberRef,
   NumberLookupCounter,
-  PropertyDirectory,
   R,
   ReceiptRow,
   ReceivablesDeps,
@@ -81,9 +83,12 @@ function uuid(name: string, value: string): string {
   return value;
 }
 
-/** receivables/{tenantId}/{propertyId}/receipts/{receiptId}.pdf: the rendered PDF of one receipt (RCT-01). */
-export function receiptPdfKey(tenantId: string, propertyId: string, receiptId: string): string {
-  return `receivables/${uuid('tenantId', tenantId)}/${uuid('propertyId', propertyId)}/receipts/${uuid('receiptId', receiptId)}.pdf`;
+/**
+ * receivables/{tenantId}/{propertyId}/receipts/{receiptId}/{renderId}.pdf: the PDF of one render of a receipt (RCT-01; F2 of the
+ * slice 6 fix). Every render writes its own key, so a stalled older render can never overwrite the object a newer one recorded.
+ */
+export function receiptPdfRenderKey(tenantId: string, propertyId: string, receiptId: string, renderId: string): string {
+  return `receivables/${uuid('tenantId', tenantId)}/${uuid('propertyId', propertyId)}/receipts/${uuid('receiptId', receiptId)}/${uuid('renderId', renderId)}.pdf`;
 }
 
 /** receivables/{tenantId}/{propertyId}/templates/{imageId}: one uploaded template image (RCT-04). */
@@ -143,7 +148,14 @@ export interface ReceiptDocumentDeps {
   readonly webBaseUrl: string;
   /** Ids and outcomes only (CLAUDE.md section 10). */
   readonly log?: (line: Record<string, unknown>) => void;
+  /** m4 / NFR-13: the alert sink; a first render later than RCT-01's 60 seconds after issue raises `receipt_render_slow`. */
+  readonly alerts?: { alert(name: string, context: Readonly<Record<string, unknown>>): void };
 }
+
+/** RCT-01: a receipt's PDF is available within 60 seconds of its issue. */
+export const RECEIPT_RENDER_TARGET_MS = 60_000;
+/** OQ-161: what a copy prints for a name whose subject was erased (the ADR-0014 key is shredded). */
+const ERASED_NAME = '—';
 
 export interface ReceiptRenderInput {
   readonly tenantId: string;
@@ -208,12 +220,13 @@ export class ReceiptDocumentService {
         await release();
         return 'not_found';
       }
-      const { receipt, doc } = reads;
+      const { receipt } = reads;
+      const prior = reads.doc;
       if (
-        doc &&
-        doc.pdfKey !== null &&
-        doc.renderedReceiptVersion !== null &&
-        doc.renderedReceiptVersion >= receipt.version
+        prior &&
+        prior.pdfKey !== null &&
+        prior.renderedReceiptVersion !== null &&
+        prior.renderedReceiptVersion >= receipt.version
       )
         return await this.d.uow.run(scope, async (tx): Promise<ReceiptRenderOutcome> => {
           await tx.inbox.lock(`${RECEIPT_PDF_RENDERER}:${input.receiptId}`);
@@ -228,12 +241,18 @@ export class ReceiptDocumentService {
         await release();
         return 'not_found';
       }
-      const stored = doc ?? (await this.gather(input, reads, place));
-      const names = await this.namesOf(input, stored.facts);
+      // F2: the facts are persisted first (names sealed at issue, OQ-161), then every render prints the persisted row, so two
+      // renders never print two gatherings.
+      const doc = prior ?? (await this.persistFacts(scope, input, reads, place));
+      if (!doc) {
+        await release();
+        return 'not_found';
+      }
+      const names = await this.d.uow.run(scope, (tx) => openNames(tx, input.receiptId, doc.facts));
       const token = await this.d.tokens.tokenForRender(scope, input.receiptId);
-      const template = stored.templateVersion === null ? null : await this.templateOf(scope, stored.templateVersion);
+      const template = doc.templateVersion === null ? null : await this.templateOf(scope, doc.templateVersion);
       const document = buildReceiptDocument(
-        factsOf(receipt, reads.payment, stored.facts, names),
+        factsOf(receipt, reads.payment, doc.facts, names),
         {
           state: receipt.state,
           receiptVersion: receipt.version,
@@ -246,19 +265,24 @@ export class ReceiptDocumentService {
         token ? { code: verificationCodeOf(token), link: verificationLinkOf(this.d.webBaseUrl, token) } : null,
       );
       if (!document.ok) throw new Error(`the receipt document could not be built (${document.error.code})`);
-      // No transaction is open while the PDF is rendered and stored (F5 rework).
+      // No transaction is open while the PDF is rendered and stored (F5 rework). F2: a key of its own for this render.
       const pdf = await this.d.renderer.renderReceipt(document.value, template);
-      const key = receiptPdfKey(input.tenantId, input.propertyId, input.receiptId);
+      const key = receiptPdfRenderKey(input.tenantId, input.propertyId, input.receiptId, this.d.ids.next());
       await this.d.objects.putObject(key, pdf, 'application/pdf');
+      const renderedAt = this.d.clock.now();
       const outcome = await this.d.uow.run(scope, async (tx): Promise<ReceiptRenderOutcome> => {
         await tx.inbox.lock(`${RECEIPT_PDF_RENDERER}:${input.receiptId}`);
+        // F2: a render whose lease lapsed and was taken over records nothing; the delivery is retried and then finds the
+        // receipt current (its object stays under its own key and replaces nothing).
+        if (!(await tx.renderClaims.holds({ consumer: RECEIPT_PDF_RENDERER, subjectId: input.receiptId, ownerId })))
+          return 'in_progress';
         await tx.renderClaims.release({ consumer: RECEIPT_PDF_RENDERER, subjectId: input.receiptId, ownerId });
         if (await tx.inbox.seen(inboxConsumer, input.eventId)) return 'duplicate';
-        if (!doc) await tx.receiptDocuments.insert(stored);
+        // The key and the version move together, and only forward (the monotonic guard, migration 0074).
         const marked = await tx.receiptDocuments.markRendered(input.receiptId, {
           pdfKey: key,
           receiptVersion: receipt.version,
-          renderedAt: this.d.clock.now(),
+          renderedAt,
         });
         if (marked) {
           const payload: ReceiptRenderedPayload = {
@@ -267,7 +291,7 @@ export class ReceiptDocumentService {
             accountId: receipt.accountId,
             state: receipt.state,
             receiptVersion: receipt.version,
-            templateVersion: stored.templateVersion,
+            templateVersion: doc.templateVersion,
           };
           await tx.outbox.append({
             type: RECEIPT_RENDERED,
@@ -280,6 +304,9 @@ export class ReceiptDocumentService {
         await tx.inbox.record(inboxConsumer, input.eventId, input.tenantId);
         return marked ? 'rendered' : 'current';
       });
+      // m4 / RCT-01: the first render's latency from issue (ids and the number of milliseconds only).
+      const firstRender = outcome === 'rendered' && doc.renderedReceiptVersion === null;
+      const renderLatencyMs = firstRender ? renderedAt.getTime() - receipt.issuedAt.getTime() : undefined;
       this.d.log?.({
         msg: 'receipt rendered',
         tenantId: input.tenantId,
@@ -287,12 +314,49 @@ export class ReceiptDocumentService {
         receiptId: input.receiptId,
         receiptVersion: receipt.version,
         outcome,
+        ...(renderLatencyMs === undefined ? {} : { renderLatencyMs }),
       });
+      if (renderLatencyMs !== undefined && renderLatencyMs > RECEIPT_RENDER_TARGET_MS)
+        this.d.alerts?.alert('receipt_render_slow', {
+          tenantId: input.tenantId,
+          propertyId: input.propertyId,
+          receiptId: input.receiptId,
+          renderLatencyMs,
+        });
       return outcome;
     } catch (e) {
       await release().catch(() => undefined);
       throw e;
     }
+  }
+
+  /**
+   * RCT-03 / OQ-161 / F2: gathers the facts of the first render (published queries, with no transaction open), seals the payer's
+   * and the collector's names under their ADR-0014 subject keys bound to the receipt id, writes the row once and answers the row
+   * as persisted (another render's row, when it was first).
+   */
+  private async persistFacts(
+    scope: { readonly tenantId: string; readonly propertyId: string; readonly userId: null },
+    input: ReceiptRenderInput,
+    reads: ReceiptReads,
+    place: { readonly name: string; readonly addressLines: readonly string[] },
+  ): Promise<ReceiptDocumentRow | null> {
+    const gathered = await this.gather(input, reads, place);
+    const names = await this.namesAtIssue(input, gathered.facts);
+    return this.d.uow.run(scope, async (tx) => {
+      const { payerMemberId, collectorUserId } = gathered.facts;
+      const payerNameSealed =
+        payerMemberId && names.payer ? await tx.billTo.seal(payerMemberId, names.payer, input.receiptId) : null;
+      const collectorNameSealed =
+        collectorUserId && names.collector
+          ? await tx.billTo.seal(collectorUserId, names.collector, input.receiptId)
+          : null;
+      await tx.receiptDocuments.insert({
+        ...gathered,
+        facts: { ...gathered.facts, payerNameSealed, collectorNameSealed },
+      });
+      return tx.receiptDocuments.get(input.receiptId);
+    });
   }
 
   /** RCT-03: the facts gathered at the first render (published queries; the entity and the template from this schema). */
@@ -331,7 +395,8 @@ export class ReceiptDocumentService {
     };
   }
 
-  private async namesOf(
+  /** OQ-161: the names read through the published queries once, at the first render (they are sealed and stored then). */
+  private async namesAtIssue(
     input: ReceiptRenderInput,
     facts: StoredReceiptFacts,
   ): Promise<{ readonly payer: string | null; readonly collector: string | null }> {
@@ -360,17 +425,26 @@ export class ReceiptDocumentService {
     return {
       version: found.row.version,
       footerText: found.row.footerText,
-      logo: await this.imageOf(found.logo),
-      signature: await this.imageOf(found.signature),
+      logo: await templateImageOf(this.d.objects, found.logo, found.row.logoFingerprint ?? null),
+      signature: await templateImageOf(this.d.objects, found.signature, found.row.signatureFingerprint ?? null),
     };
   }
+}
 
-  private async imageOf(row: TemplateImageRow | null): Promise<TemplateImage | null> {
-    if (!row || !this.d.objects.getObject) return null;
-    const bytes = await this.d.objects.getObject(row.key);
-    if (!bytes || bytes.length === 0 || bytes.length > TEMPLATE_IMAGE_MAX_BYTES) return null;
-    return { contentType: row.contentType, bytes };
-  }
+/** OQ-161: opens the names sealed at issue; an erased subject (its key shredded) prints a dash. */
+async function openNames(
+  tx: ReceivablesTx,
+  receiptId: string,
+  facts: StoredReceiptFacts,
+): Promise<{ readonly payer: string | null; readonly collector: string | null }> {
+  const open = async (subject: string | null, sealed: string | null | undefined) => {
+    if (!subject || !sealed) return null;
+    return (await tx.billTo.open(subject, sealed, receiptId)) ?? ERASED_NAME;
+  };
+  return {
+    payer: await open(facts.payerMemberId, facts.payerNameSealed),
+    collector: await open(facts.collectorUserId, facts.collectorNameSealed),
+  };
 }
 
 /** Everything a render reads from this schema, in one snapshot transaction; null when the receipt is not the scope's. */
@@ -383,17 +457,22 @@ async function readReceipt(tx: ReceivablesTx, receiptId: string): Promise<Receip
     tx.receiptDocuments.get(receiptId),
   ]);
   if (!payment || !account) return null;
-  const rows = liveAllocationRows((await tx.payments.allocationsOf([payment.id])).get(payment.id) ?? []);
+  const all = (await tx.payments.allocationsOf([payment.id])).get(payment.id) ?? [];
+  // F3: a cancelled receipt prints what it settled when it was issued (its original rows, never the reversals); any other
+  // receipt prints its live allocations net of reversals.
+  const rows = receipt.state === 'cancelled' ? all.filter((r) => r.reversesId === null) : liveAllocationRows(all);
   const byInvoice = new Map<string, bigint>();
   for (const r of rows) byInvoice.set(r.invoiceId, (byInvoice.get(r.invoiceId) ?? 0n) + r.amountMinor);
+  const owed = [...byInvoice].filter(([, amountMinor]) => amountMinor > 0n);
+  // m3: the numbers in one read, the payment's ledger row in one read.
+  const numbers = owed.length === 0 ? new Map<string, string>() : await tx.invoices.numbersOf(owed.map(([id]) => id));
   const settled: { invoiceNumber: string; amountMinor: bigint }[] = [];
-  for (const [invoiceId, amountMinor] of byInvoice) {
-    if (amountMinor <= 0n) continue;
-    const invoice = await tx.invoices.get(invoiceId);
-    if (invoice?.number) settled.push({ invoiceNumber: invoice.number, amountMinor });
+  for (const [invoiceId, amountMinor] of owed) {
+    const invoiceNumber = numbers.get(invoiceId);
+    if (invoiceNumber) settled.push({ invoiceNumber, amountMinor });
   }
   // The payment's first ledger row is the money it moved (a cheque before clearing has none yet; a reversal is a later row).
-  const effect = (await tx.ledger.list(account.id)).find((l) => l.refType === 'payment' && l.refId === payment.id);
+  const effect = await tx.ledger.paymentEffectOf(account.id, payment.id);
   const entity = doc ? null : await tx.entities.get(receipt.collectingEntityId);
   const templateVersions = doc ? [] : await tx.documentTemplates.versions();
   return {
@@ -537,50 +616,60 @@ async function keyAndLifetime(tx: ReceivablesTx, receiptId: string) {
 
 // ---------- Public verification (RCT-08, OQ-98, ADR-0008 A2) ----------
 
-/** OQ-120: the HMACs of a token under every configured key version, and the constant-time check under one version. */
-export interface ReceiptTokenHasher {
-  candidates(token: string): readonly { readonly hmac: Uint8Array; readonly version: number }[];
+/**
+ * OQ-159 / OQ-120: the infrastructure's token crypto. `open` decrypts the tenant from the token's prefix under the key of the
+ * token's own version (a version not configured opens under the current key to a stand-in tenant, so every token costs the same)
+ * and answers the HMAC of the whole token under that version; `verify` is the constant-time check under a stored version.
+ */
+export interface ReceiptTokenCodec {
+  open(token: string): { readonly tenantId: string; readonly hmac: Uint8Array; readonly keyVersion: number };
   verify(token: string, hmac: Uint8Array, version: number): boolean;
 }
 
 /** The fields the public lookup reads of the one receipt whose HMAC matches (ADR-0008: nothing of the payer). */
 export interface VerifiableReceipt {
-  readonly tenantId: string;
-  readonly propertyId: string;
   readonly number: string;
   readonly issueDate: string;
   readonly amountMinor: bigint;
   readonly state: ReceiptState;
+  /** OQ-159: the property name from the receipt's stored facts (same transaction); null until the receipt is rendered. */
+  readonly propertyName: string | null;
   readonly tokenHmac: Uint8Array;
   readonly tokenHmacKeyVersion: number;
 }
 
-/** RCT-08 / NFR-08: the narrow lookup by HMAC (the RLS path of migration 0073); null when no receipt matches. */
+/**
+ * RCT-08 / NFR-08 / OQ-159: the lookup by HMAC in one ordinary tenant-scoped transaction (ADR-0004: no policy exception, no
+ * ps_system); null when no receipt of that tenant matches.
+ */
 export interface ReceiptVerificationLookup {
-  find(hmacs: readonly Uint8Array[]): Promise<VerifiableReceipt | null>;
+  find(tenantId: string, hmac: Uint8Array): Promise<VerifiableReceipt | null>;
 }
 
 /** NFR-07: verifications per source address per minute. */
 export const RECEIPT_VERIFICATIONS_PER_MINUTE = 30;
 
+/** F4: a well-formed token that names nothing; a malformed input is looked up as this, so it costs what any token costs. */
+const STAND_IN_TOKEN = composeVerificationToken(1, new Uint8Array(16), new Uint8Array(16));
+
 const unknownToken = () => err(domainError(AppErrorCodes.NOT_FOUND, 'Not found'));
 
 /**
- * RCT-08 / OQ-98 / ADR-0008 A2: the public verification of a receipt's token. No actor: the token is the only input and grants
- * nothing else. Every request counts against its source address; an unknown, malformed or mismatched token is the same 404 with
- * no detail. The answer is exactly the five fields of the receipt the token names.
+ * RCT-08 / OQ-98 / OQ-159 / OQ-160 / ADR-0008 A2 and B: the public verification of a receipt's token. No actor: the token is the
+ * only input and grants nothing else. Every request counts against its source address before its body is read (`readToken`
+ * parses it then); a malformed body or token, a token of another tenant or key, or an unknown one is the same 404 with no
+ * detail after the same work. The answer is exactly the five fields of the receipt the token names.
  */
 export class ReceiptVerificationService {
   constructor(
     private readonly d: {
       readonly lookup: ReceiptVerificationLookup;
-      readonly hasher: ReceiptTokenHasher;
+      readonly codec: ReceiptTokenCodec;
       readonly limiter: NumberLookupCounter;
-      readonly properties: PropertyDirectory;
     },
   ) {}
 
-  async verify(token: string, meta: RequestMeta): R<PublicReceiptVerification> {
+  async verify(readToken: () => unknown, meta: RequestMeta): R<PublicReceiptVerification> {
     const hit = await this.d.limiter.hit(
       `receipt-verify:${meta.ip ?? 'unknown'}`,
       RECEIPT_VERIFICATIONS_PER_MINUTE,
@@ -592,13 +681,14 @@ export class ReceiptVerificationService {
           { window: '1m', limit: RECEIPT_VERIFICATIONS_PER_MINUTE },
         ]),
       );
-    if (!isVerificationToken(token)) return unknownToken();
-    const candidates = this.d.hasher.candidates(token);
-    const row = await this.d.lookup.find(candidates.map((c) => c.hmac));
-    if (!row || !this.d.hasher.verify(token, row.tokenHmac, row.tokenHmacKeyVersion)) return unknownToken();
-    const property = await this.d.properties.find(row.tenantId, row.propertyId);
-    if (!property) return unknownToken();
-    return ok(publicVerificationOf(row, property.name));
+    const raw = readToken();
+    const wellFormed = parseVerificationToken(raw) !== null;
+    const token = wellFormed ? (raw as string) : STAND_IN_TOKEN;
+    const opened = this.d.codec.open(token);
+    const row = await this.d.lookup.find(opened.tenantId, opened.hmac);
+    const matches = row !== null && this.d.codec.verify(token, row.tokenHmac, row.tokenHmacKeyVersion);
+    if (!wellFormed || !matches || row.propertyName === null) return unknownToken();
+    return ok(publicVerificationOf(row, row.propertyName));
   }
 }
 
@@ -653,6 +743,8 @@ export class DocumentTemplateService {
   constructor(
     private readonly d: ReceivablesDeps,
     private readonly uploads?: InstrumentUploadSigner,
+    /** m2: the store that fingerprints a named image (without it an image cannot be frozen, so none is accepted). */
+    private readonly objects?: Pick<ReceivablesObjectStore, 'fingerprintOf'>,
   ) {}
 
   async get(actor: Actor, propertyId: string, meta: RequestMeta): R<DocumentTemplateDto> {
@@ -685,6 +777,10 @@ export class DocumentTemplateService {
       logo: input.logoImageId ? await tx.documentTemplates.image(input.logoImageId) : null,
       signature: input.signatureImageId ? await tx.documentTemplates.image(input.signatureImageId) : null,
     }));
+    const fingerprints: { logo: ImageFingerprint | null; signature: ImageFingerprint | null } = {
+      logo: null,
+      signature: null,
+    };
     for (const [field, purpose, id, row] of [
       ['logoImageId', 'logo', input.logoImageId, images.logo],
       ['signatureImageId', 'signature', input.signatureImageId, images.signature],
@@ -697,6 +793,11 @@ export class DocumentTemplateService {
       if (!row || row.purpose !== purpose) return err(refused);
       const object = this.uploads?.inspectObject ? await this.uploads.inspectObject(row.key) : null;
       if (!templateImageAcceptable(object, row.contentType)) return err(refused);
+      // m2: frozen once named: the bytes' SHA-256 and size are recorded with the version and checked at every render.
+      const fingerprint = this.objects?.fingerprintOf ? await this.objects.fingerprintOf(row.key) : null;
+      if (!fingerprint || fingerprint.sizeBytes <= 0 || fingerprint.sizeBytes > TEMPLATE_IMAGE_MAX_BYTES)
+        return err(refused);
+      fingerprints[purpose] = fingerprint;
     }
     const now = this.d.clock.now();
     const next: DocumentTemplateRow = {
@@ -704,6 +805,8 @@ export class DocumentTemplateService {
       footerText: footer.value,
       logoImageId: input.logoImageId,
       signatureImageId: input.signatureImageId,
+      logoFingerprint: fingerprints.logo,
+      signatureFingerprint: fingerprints.signature,
       createdAt: now,
     };
     return this.d.uow.run(scope, async (tx) => {

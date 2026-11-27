@@ -5,12 +5,21 @@ import type { TemplateImagePurpose, TemplateImageType } from '@propsquare/domain
  * their own so that ports.ts and the use cases import them without a cycle. Bound in infrastructure; proved over PostgreSQL.
  */
 
+/** m2 (I5 slice 6 fix): the SHA-256 (hex) and size of an object's bytes. */
+export interface ImageFingerprint {
+  readonly sha256: string;
+  readonly sizeBytes: number;
+}
+
 /** RCT-04 / OQ-100: one version of the property's template (append-only; the highest version is in force). */
 export interface DocumentTemplateRow {
   readonly version: number;
   readonly footerText: string | null;
   readonly logoImageId: string | null;
   readonly signatureImageId: string | null;
+  /** m2 (I5 slice 6 fix): the bytes of each named image as they were when this version was written (frozen once named). */
+  readonly logoFingerprint?: ImageFingerprint | null;
+  readonly signatureFingerprint?: ImageFingerprint | null;
   readonly createdAt: Date;
 }
 
@@ -34,8 +43,10 @@ export interface DocumentTemplateRepository {
 }
 
 /**
- * RCT-03: the facts of a receipt gathered once, at its first render, and stored with its document row. No name is stored: the
- * payer and the collector are kept as ids and their names are read through the published queries at each render.
+ * RCT-03 / OQ-161: the facts of a receipt gathered once, at its first render, and stored with its document row. The payer's and
+ * the collector's names are printed as they were at issue: each is sealed under its ADR-0014 subject key (the member's, the
+ * user's) bound to the receipt id, exactly as an invoice seals its bill-to name (OQ-78), and opened at every render; after
+ * erasure the key is gone and the copy prints a dash.
  */
 export interface StoredReceiptFacts {
   readonly propertyName: string;
@@ -45,6 +56,9 @@ export interface StoredReceiptFacts {
   readonly unitLabel: string | null;
   readonly payerMemberId: string | null;
   readonly collectorUserId: string | null;
+  /** OQ-161: the sealed names (base64); null when there is no name or the subject's key was already shredded at issue. */
+  readonly payerNameSealed?: string | null;
+  readonly collectorNameSealed?: string | null;
 }
 
 export type ReceiptDeliveryOutcome = 'sent' | 'skipped_no_channel' | 'no_recipient';

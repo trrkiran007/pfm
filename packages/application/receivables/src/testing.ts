@@ -664,7 +664,7 @@ export class FakeReceivables {
       // I4 slice 7 (BIL-13): the statement exports are proved over PostgreSQL (apps/worker/test).
       statementExports: unmodelledRuns() as ReceivablesTx['statementExports'],
       inbox: { seen: async () => false, record: async () => undefined, lock: async () => undefined },
-      renderClaims: { take: async () => true, release: async () => undefined },
+      renderClaims: { take: async () => true, release: async () => undefined, holds: async () => true },
       // I5 slice 6 (RCT-01, RCT-04): the template and receipt documents are proved over PostgreSQL (infrastructure and API suites).
       documentTemplates: unsupportedInFake('documentTemplates'),
       receiptDocuments: unsupportedInFake('receiptDocuments'),

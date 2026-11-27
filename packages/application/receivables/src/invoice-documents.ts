@@ -1,9 +1,10 @@
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { invoicePdfKey } from './storage-keys';
 import { releaseRenderClaim, takeRenderClaim } from './render-claim';
-import { TEMPLATE_IMAGE_MAX_BYTES, templateVersionInForce } from '@propsquare/domain-receivables';
+import { templateVersionInForce } from '@propsquare/domain-receivables';
+import { templateImageOf } from './template-images';
 import type { InvoiceLineRow, InvoiceRow, ReceivablesObjectStore, ReceivablesUnitOfWork } from './ports';
-import type { DocumentTemplateContent, TemplateImage, TemplateImageRow } from './document-ports';
+import type { DocumentTemplateContent } from './document-ports';
 
 /** The inbox name of the invoice PDF consumer (ADR-0006): one name for this consumer, its own retry budget in the worker. */
 export const INVOICE_PDF_CONSUMER = 'receivables.invoice-pdf-renderer';
@@ -198,8 +199,12 @@ export class InvoiceDocumentService {
                 ? {
                     version: read.template.version,
                     footerText: read.template.footerText,
-                    logo: await this.imageOf(read.logo),
-                    signature: await this.imageOf(read.signature),
+                    logo: await templateImageOf(this.d.objects, read.logo, read.template.logoFingerprint ?? null),
+                    signature: await templateImageOf(
+                      this.d.objects,
+                      read.signature,
+                      read.template.signatureFingerprint ?? null,
+                    ),
                   }
                 : null,
             };
@@ -225,13 +230,5 @@ export class InvoiceDocumentService {
       );
       throw e;
     }
-  }
-
-  /** RCT-04: one template image's bytes for the renderer (bounded), or null when the store has none or cannot read. */
-  private async imageOf(row: TemplateImageRow | null): Promise<TemplateImage | null> {
-    if (!row || !this.d.objects.getObject) return null;
-    const bytes = await this.d.objects.getObject(row.key);
-    if (!bytes || bytes.length === 0 || bytes.length > TEMPLATE_IMAGE_MAX_BYTES) return null;
-    return { contentType: row.contentType, bytes };
   }
 }

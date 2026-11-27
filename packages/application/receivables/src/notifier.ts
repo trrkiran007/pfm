@@ -215,7 +215,8 @@ export class ReceivablesNotifier {
             state: input.payload.state,
             receiptVersion: input.payload.receiptVersion,
           },
-          idempotencyKey: input.eventId,
+          // C3: one key per channel, so an adapter that dedupes on the key alone still sends every channel once.
+          idempotencyKey: `${input.eventId}:${channel}`,
         });
       return record('sent', 'sent');
     });

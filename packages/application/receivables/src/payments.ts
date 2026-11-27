@@ -105,7 +105,11 @@ export type { ChequeStatusInput } from './cheque-posting';
  * alone, each with the version of its key. The raw token is never stored in clear, logged, returned or put in an event.
  */
 export interface ReceiptTokenIssuer {
-  issue(receiptId: string): Promise<{
+  /** OQ-159: the token carries the receipt's tenant (encrypted), so the public lookup runs under that tenant's RLS. */
+  issue(
+    receiptId: string,
+    tenantId: string,
+  ): Promise<{
     readonly hmac: Uint8Array;
     readonly hmacKeyVersion: number;
     readonly sealed: Uint8Array;
@@ -799,7 +803,7 @@ export async function postPayment(
   const startYear = seriesStartYear(financialYearOf(today, gate.settings.financialYearStartMonth));
   const series = await receiptSeriesFor(tx, ctx, gate.entity, startYear);
   const receiptId = ctx.ids.next();
-  const token = await tokens.issue(receiptId);
+  const token = await tokens.issue(receiptId, ctx.tenantId);
   const number = await tx.numbering.allocate(series.id, now);
   const formatted = must(
     formatNumber({
