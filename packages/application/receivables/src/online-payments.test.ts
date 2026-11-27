@@ -3,20 +3,9 @@ import type { Actor, Grant } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
 import { PAYMENT_FAILED, PAYMENT_SUCCEEDED } from './events';
 import { PAYMENT_PAID_MEANWHILE_TEMPLATE, ReceivablesNotifier } from './notifier';
-import {
-  GATEWAY_WEBHOOK_CONSUMER,
-  OnlinePaymentErrorCodes,
-  OnlinePaymentService,
-  WEBHOOKS_PER_MINUTE,
-} from './online-payments';
+import { GATEWAY_WEBHOOK_CONSUMER, OnlinePaymentErrorCodes, OnlinePaymentService } from './online-payments';
 import type { ReceiptTokenIssuer } from './payments';
-import type {
-  GatewayMonitor,
-  PaymentGateway,
-  PaymentRow,
-  ReceivablesUnitOfWork,
-  WebhookCredentialResolver,
-} from './ports';
+import type { GatewayMonitor, PaymentGateway, PaymentRow, ReceivablesUnitOfWork } from './ports';
 import { FakeReceivables, META, PROPERTY, TENANT } from './testing';
 
 /**
@@ -28,7 +17,6 @@ import { FakeReceivables, META, PROPERTY, TENANT } from './testing';
 const USER = '0195f3a0-0000-7000-8000-0000000000a1';
 const INVOICE = '0195f3a0-0000-7000-8000-0000000000e1';
 const PAYMENT = '0195f3a0-0000-7000-8000-0000000000d1';
-const CREDENTIAL = '0195f3a0-0000-7000-8000-0000000000c9';
 const actor = (role: Grant['role']): Actor => ({
   userId: USER,
   sessionId: '0195f3a0-0000-7000-8000-0000000000a2',
@@ -43,21 +31,15 @@ const tokens: ReceiptTokenIssuer = {
 const facts = { consumerFacts: async () => ({ memberId: null, activeUnitIds: new Set<string>() }) };
 const idem = { key: 'k-online-0001', requestHash: 'h1' };
 
-function service(opts: { allowed?: boolean; resolved?: boolean } = {}) {
+function service(opts: { allowed?: boolean } = {}) {
   const fake = new FakeReceivables();
-  const calls = { gateway: 0, resolver: 0, limiter: [] as string[], counts: [] as string[], alerts: [] as string[] };
+  const calls = { gateway: 0, limiter: [] as string[], counts: [] as string[], alerts: [] as string[] };
   const gateway = new Proxy({} as PaymentGateway, {
     get: () => async () => {
       calls.gateway += 1;
       throw new Error('the gateway is not reached in these tests');
     },
   });
-  const resolver: WebhookCredentialResolver = {
-    resolve: async () => {
-      calls.resolver += 1;
-      return opts.resolved ? { tenantId: TENANT, propertyId: PROPERTY, collectingEntityId: CREDENTIAL } : null;
-    },
-  };
   const monitor: GatewayMonitor = {
     count: (m) => void calls.counts.push(m),
     alert: (a) => void calls.alerts.push(a),
@@ -71,7 +53,7 @@ function service(opts: { allowed?: boolean; resolved?: boolean } = {}) {
       },
     },
   };
-  return { fake, calls, svc: new OnlinePaymentService(deps, tokens, facts, gateway, resolver, monitor) };
+  return { fake, calls, svc: new OnlinePaymentService(deps, tokens, facts, gateway, monitor) };
 }
 
 describe('PAY-01 / OQ-110 / OQ-105 who may open an online order (refused before any transaction or gateway call)', () => {
@@ -179,43 +161,6 @@ describe('PAY-03 server verification: the refusals before any transaction or gat
 });
 
 describe('PAY-03 / NFR-08 the webhook before any tenant transaction', () => {
-  const delivery = (credentialId = CREDENTIAL) => ({
-    credentialId,
-    rawBody: new TextEncoder().encode('{}'),
-    signature: 'a'.repeat(64),
-    eventId: 'evt_SYNTH0000000001',
-  });
-
-  it('NFR-08: a credential id that is not a UUID is NOT_FOUND; nothing is resolved, opened or called', async () => {
-    const { fake, calls, svc } = service({ resolved: true });
-    const r = await svc.handleWebhook(delivery('../../etc'), META);
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.code).toBe('NOT_FOUND');
-    expect(calls.resolver).toBe(0);
-    expect(fake.txRuns).toBe(0);
-    expect(calls.gateway).toBe(0);
-  });
-
-  it('NFR-08: an unknown credential is NOT_FOUND; no tenant transaction opens and the gateway adapter is not called', async () => {
-    const { fake, calls, svc } = service({ resolved: false });
-    const r = await svc.handleWebhook(delivery(), META);
-    expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.code).toBe('NOT_FOUND');
-    expect(calls.resolver).toBe(1);
-    expect(fake.txRuns).toBe(0);
-    expect(calls.gateway).toBe(0);
-  });
-
-  it('NFR-07: the per-credential webhook limit answers RATE_LIMITED before the credential is resolved', async () => {
-    const { calls, svc } = service({ allowed: false, resolved: true });
-    const r = await svc.handleWebhook(delivery(), META);
-    expect(r.ok).toBe(false);
-    if (!r.ok)
-      expect(r.error).toMatchObject({ code: 'RATE_LIMITED', details: [{ window: '1m', limit: WEBHOOKS_PER_MINUTE }] });
-    expect(calls.limiter).toEqual([`webhook:${CREDENTIAL}`]);
-    expect(calls.resolver).toBe(0);
-  });
-
   it('PAY-03: the stable codes and the inbox consumer of the webhook are fixed', () => {
     expect(OnlinePaymentErrorCodes).toEqual({
       GATEWAY_NOT_CONFIGURED: 'GATEWAY_NOT_CONFIGURED',
@@ -241,11 +186,14 @@ describe('BR-PAY-03 the payer is told when an online payment became advance (not
           payments: {
             get: async () => (payment ? ({ id: PAYMENT, recordedBy: USER, ...payment } as PaymentRow) : null),
           },
+          accounts: { get: async () => null },
         }),
     } as unknown as ReceivablesUnitOfWork;
     const n = new ReceivablesNotifier({
       uow,
       notifications: { send: async (r) => (sent.push(r), { outcome: 'sent' }) as never },
+      contacts: { primaryOccupants: async () => [] },
+      clock: { now: () => new Date('2026-11-27T10:00:00.000Z') },
     });
     return { n, sent, inbox };
   }
@@ -260,8 +208,8 @@ describe('BR-PAY-03 the payer is told when an online payment became advance (not
     expect(ReceivablesNotifier.eventTypes).toContain(PAYMENT_SUCCEEDED);
   });
 
-  it('BR-PAY-03: an online payment with advance tells the user who opened the order, with ids and paise only', async () => {
-    const { n, sent } = notifier({});
+  it('BR-PAY-03 / OQ-145: an online payment with advance tells the staff member who opened the order, with ids and paise only', async () => {
+    const { n, sent } = notifier({ openedBy: 'staff' });
     expect(await n.handlePaymentSucceeded(input('online', '118000'))).toBe('sent');
     expect(sent).toEqual([
       {
@@ -270,7 +218,7 @@ describe('BR-PAY-03 the payer is told when an online payment became advance (not
         recipient: { userId: USER },
         templateKey: PAYMENT_PAID_MEANWHILE_TEMPLATE,
         data: { paymentId: PAYMENT, advanceMinor: '118000' },
-        idempotencyKey: 'e-1',
+        idempotencyKey: 'e-1:opener',
       },
     ]);
   });
@@ -284,7 +232,7 @@ describe('BR-PAY-03 the payer is told when an online payment became advance (not
   });
 
   it('ADR-0006: a repeated delivery of the event sends nothing more', async () => {
-    const { n, sent } = notifier({});
+    const { n, sent } = notifier({ openedBy: 'staff' });
     await n.handlePaymentSucceeded(input('online', '118000', 'e-4'));
     expect(await n.handlePaymentSucceeded(input('online', '118000', 'e-4'))).toBe('duplicate');
     expect(sent).toHaveLength(1);
