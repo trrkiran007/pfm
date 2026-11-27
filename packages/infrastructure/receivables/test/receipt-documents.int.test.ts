@@ -257,6 +257,26 @@ describe('RCT-01 / RCT-03 / RCT-06 the receipt renderer over PostgreSQL', () => 
     expect(doc!.rendered_at.getTime() - doc!.issued_at.getTime()).toBeLessThanOrEqual(60_000);
   });
 
+  it('OQ-120: a receipt without a sealed token copy (issued before 0052) still renders, without a link or code, and nothing fails', async () => {
+    const f = await fixture();
+    const { receiptId } = await paidCash(f);
+    // Forge the pre-0052 shape as the superuser (the guard and token triggers are bypassed for this test row only).
+    const c = await db.superPool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(`SET LOCAL session_replication_role = replica`);
+      await c.query(
+        `UPDATE receivables.receipt SET verification_sealed = NULL, verification_seal_key_version = NULL WHERE id = $1`,
+        [receiptId],
+      );
+      await c.query('COMMIT');
+    } finally {
+      c.release();
+    }
+    expect(await render(f, receiptId)).toBe('rendered');
+    expect(f.rendered[0]!.document.verification).toBeNull();
+  });
+
   it('@isolation NFR-08: a render job naming a receipt of another tenant renders nothing (not_found) and writes nothing', async () => {
     const f = await fixture();
     const other = await fixture();
