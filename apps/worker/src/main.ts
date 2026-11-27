@@ -15,14 +15,7 @@ import {
 } from '@propsquare/platform';
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
-import { OnlinePaymentSystemEntry } from '@propsquare/application-receivables/system-entry';
-import {
-  createPaymentGateway,
-  LoggingGatewayMonitor,
-  parseReceivablesKek,
-  paymentGatewayChoice,
-  ReceiptTokenVault,
-} from '@propsquare/infrastructure-receivables';
+import { parseReceivablesKek, paymentGatewayChoice } from '@propsquare/infrastructure-receivables';
 import { Queue, Worker } from 'bullmq';
 import { buildDispatcher, renderServicesOf, type WorkerDeps } from './composition/build';
 import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
@@ -36,6 +29,7 @@ import { receivablesRunJobs } from './receivables/run-jobs';
 import { receivablesRunServices } from './composition/receivables-runs';
 import { receivablesWorkerDeps } from './composition/receivables-deps';
 import { onlinePaymentJobs } from './receivables/online-jobs';
+import { onlinePaymentSystem } from './composition/online-payments';
 import { deadLetterOnExhausted, domainEventDeadLetterOnFailed, eventProcessor } from './event-processor';
 import { stopDocumentWorkers } from './shutdown';
 
@@ -134,12 +128,7 @@ async function main(): Promise<void> {
     clock: new SystemClock(),
     receivablesKek,
   });
-  const onlinePayments = new OnlinePaymentSystemEntry(
-    onlineDeps,
-    new ReceiptTokenVault(receivablesKek),
-    createPaymentGateway(gatewayChoice, onlineDeps.gatewaySecrets),
-    new LoggingGatewayMonitor(logger, alerts),
-  );
+  const onlinePayments = onlinePaymentSystem(onlineDeps, receivablesKek, gatewayChoice, logger, alerts);
   const composition: WorkerDeps = {
     pool: appPool,
     kek,
