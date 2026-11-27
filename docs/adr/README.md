@@ -13,7 +13,7 @@ template are in ADR-0000. Unresolved items live in `../OPEN_QUESTIONS.md`.
 | [0005](0005-inter-context-communication.md) | Inter-context and client communication | Accepted | 2026-11-21 |
 | [0006](0006-transactional-outbox-and-bullmq.md) | Transactional outbox, BullMQ and the paid-booking saga | Accepted | 2026-11-21 |
 | [0007](0007-data-consistency-and-financial-integrity.md) | Data consistency and financial integrity | Accepted | 2026-11-21 |
-| [0008](0008-sequential-numbers-vs-public-identifiers.md) | Sequential document numbers are never identifiers | Accepted (addendum A) | 2026-11-21 |
+| [0008](0008-sequential-numbers-vs-public-identifiers.md) | Sequential document numbers are never identifiers | Accepted (addenda A and B) | 2026-11-21 |
 | [0009](0009-hosting-akamai-lke-mumbai.md) | Hosting on Akamai Cloud (Linode) Mumbai with LKE | Accepted (conditional on staging gate; addendum A) | 2026-11-21 |
 | [0010](0010-observability-and-security-baseline.md) | Observability and security baseline | Accepted | 2026-11-21 |
 | [0011](0011-payment-and-invoice-state-machine-rulings.md) | Payment and invoice state machine rulings | Accepted (addenda A to D) | 2026-11-21 |
@@ -21,7 +21,7 @@ template are in ADR-0000. Unresolved items live in `../OPEN_QUESTIONS.md`.
 | [0013](0013-authentication-sessions-and-tokens.md) | Authentication, sessions and tokens | Accepted | 2026-11-22 |
 | [0014](0014-audit-log-with-crypto-shredding.md) | Audit log with crypto-shredding of personal data | Accepted | 2026-11-22 |
 | [0016](0016-payment-webhook-ingestion-and-tenant-resolution.md) | Payment webhook ingestion and tenant resolution | Accepted (OQ-141 to OQ-148) | 2026-11-27 |
-| [0017](0017-receipt-documents-template-and-verification.md) | Receipt documents, the document template and public verification | Proposed (verification read awaits a ruling) | 2026-11-27 |
+| [0017](0017-receipt-documents-template-and-verification.md) | Receipt documents, the document template and public verification | Accepted | 2026-11-28 |
 
 ## Reading order for a new session
 
