@@ -20,10 +20,27 @@ ALTER TABLE receivables.payment
         AND order_invoice_ids IS NULL)),
   -- PAY-03: an online payment is success (or later reversed) only with the gateway payment the gateway reported.
   ADD CONSTRAINT payment_online_success_has_gateway_payment CHECK (
-    channel <> 'online' OR state NOT IN ('success', 'reversed') OR gateway_payment_id IS NOT NULL),
-  ADD CONSTRAINT payment_gateway_credential_same_property
-    FOREIGN KEY (tenant_id, property_id, gateway_credential_id)
-    REFERENCES receivables.gateway_credential (tenant_id, property_id, id);
+    channel <> 'online' OR state NOT IN ('success', 'reversed') OR gateway_payment_id IS NOT NULL);
+
+-- The credential belongs to the payment's tenant and property. Checked by a trigger rather than a foreign key so that this
+-- migration applies on a stream that replays the migrations without 0046 (the I5 slice 1 forward-apply test); the function
+-- body resolves the table only when it runs. A credential is never deleted (0046), so the reference cannot dangle.
+CREATE FUNCTION receivables.gateway_credential_reference_check() RETURNS trigger
+  LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.gateway_credential_id IS NOT NULL AND NOT EXISTS (
+    SELECT 1 FROM receivables.gateway_credential c
+     WHERE c.tenant_id = NEW.tenant_id AND c.property_id = NEW.property_id AND c.id = NEW.gateway_credential_id)
+  THEN
+    RAISE EXCEPTION 'receivables.%: the gateway credential is not one of this property', TG_TABLE_NAME
+      USING ERRCODE = 'foreign_key_violation';
+  END IF;
+  RETURN NEW;
+END
+$$;
+
+CREATE TRIGGER payment_gateway_credential_reference BEFORE INSERT ON receivables.payment
+  FOR EACH ROW EXECUTE FUNCTION receivables.gateway_credential_reference_check();
 
 -- One payment per gateway order of a credential, and BR-PAY-02: one per gateway payment of a credential.
 CREATE UNIQUE INDEX payment_gateway_order_once ON receivables.payment (gateway_credential_id, gateway_order_id)

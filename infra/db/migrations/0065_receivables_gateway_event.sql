@@ -35,11 +35,11 @@ CREATE TABLE receivables.gateway_event (
     signature_valid OR (gateway_event_id IS NULL AND event_type IS NULL AND payload IS NULL AND processed_at IS NULL)),
   CONSTRAINT gateway_event_verified_has_id CHECK (NOT signature_valid OR gateway_event_id IS NOT NULL),
   CONSTRAINT gateway_event_processed_shape CHECK ((processed_at IS NULL) = (outcome IS NULL)),
-  UNIQUE (tenant_id, property_id, id),
-  CONSTRAINT gateway_event_credential_same_property
-    FOREIGN KEY (tenant_id, property_id, gateway_credential_id)
-    REFERENCES receivables.gateway_credential (tenant_id, property_id, id)
+  UNIQUE (tenant_id, property_id, id)
 );
+-- The credential belongs to the event's tenant and property (the 0064 check, a trigger for the reason given there).
+CREATE TRIGGER gateway_event_credential_reference BEFORE INSERT ON receivables.gateway_event
+  FOR EACH ROW EXECUTE FUNCTION receivables.gateway_credential_reference_check();
 -- BR-PAY-02: one row per verified gateway event of a credential (each credential is one merchant account, PAY-08).
 CREATE UNIQUE INDEX gateway_event_once ON receivables.gateway_event (gateway_credential_id, gateway_event_id)
   WHERE gateway_event_id IS NOT NULL;
