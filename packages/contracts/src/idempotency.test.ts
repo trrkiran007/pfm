@@ -84,6 +84,9 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/payments/{paymentId}/verify',
       'POST /me/invoices/{invoiceId}/pay',
       'POST /me/payments/{paymentId}/verify',
+      // I5 slice 5 (ADR-0007, PAY-07, OQ-113, OQ-152): requesting and approving a payment reversal are keyed writes.
+      'POST /properties/{propertyId}/payments/{paymentId}/reversal-requests',
+      'POST /properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/approve',
     ]);
   });
 });
