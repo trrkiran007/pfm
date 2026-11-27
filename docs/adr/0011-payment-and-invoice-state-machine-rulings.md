@@ -106,3 +106,15 @@ The follow-ups listed above were accepted with their proposed defaults:
 - An explicit, audited reversal of a credit application is a cause of `paid` → `partially_paid` |
   `posted` and `partially_paid` → `posted`, alongside payment reversal and cheque bounce. No new state
   or transition is added.
+
+## Addendum C (2026-11-27, owner ruling OQ-141; I5 slice 4 fix pass)
+
+- Razorpay reports `payment.failed` per attempt and the payer may retry on the same order, so an attempt failure is recorded and
+  counted and never moves the order. An online payment moves `initiated` → `failed` only when a sweep confirms through the
+  gateway that the order is unpaid after its validity window (stored setting `online_order_validity_minutes`, default 24 hours);
+  only then is `payment.failed.v1` emitted.
+- A verified gateway capture (signed webhook, server verification or the sweep) moves an online payment `failed` → `success`,
+  posted normally (OQ-142: under the entity and receipt series the order was opened with). This transition is reached only from
+  gateway truth: the domain exposes it as `gatewayCaptureTransition` beside the unchanged generic machine, and the database
+  guard of migration 0066 admits it for online payments.
+- Online machine: `initiated` → `success` | `failed`; `failed` → `success` (capture only); `success` → `reversed`.
