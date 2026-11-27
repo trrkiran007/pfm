@@ -121,7 +121,7 @@ beforeAll(async () => {
   await setLevels(h, P, admin);
   await node(h, P, admin, { name: 'Tower R' });
   await unitType(h, P, admin, 'Flat', 'flat');
-  const codes = ['R-1', 'R-2', 'R-3', 'R-4', 'R-5', 'R-6', 'R-7', 'R-8', 'R-9', 'R-10'];
+  const codes = ['R-1', 'R-2', 'R-3', 'R-4', 'R-5', 'R-6', 'R-7', 'R-8', 'R-9', 'R-10', 'R-11'];
   const csv =
     [
       'code,unitType,structurePath,area,areaUom,bedrooms,status',
@@ -533,5 +533,61 @@ describe('E2E-05 partial payment and advance (API level, the I4 run engine)', ()
     // Dues: 70,800 + the run invoice 118,000; no advance.
     expect(await balances()).toEqual({ balance: '188800', advance: '0' });
     await expectBooks('E2E-05 after the reversal');
+  });
+});
+
+describe('@concurrency BR-BIL-05 / OQ-126 an approval racing the invoice run that applies the same lot', () => {
+  it('@concurrency BR-BIL-05 / OQ-126 / ADR-0015: the run posting and the approval serialise on the account lock; the approval commits, the run invoice ends unpaid, the books balance', async () => {
+    const unit = units['R-11']!;
+    await freshInvoice('R-11');
+    const account = await acct('R-11');
+    const paid = await offline(a.accountant.accessToken, cash(account, 168_000)); // 50,000 advance
+    expect(paid.body).toMatchObject({ advanceMinor: 50_000 });
+    const headRes = await h.post(`/properties/${P}/charge-heads`, admin, {
+      name: `Race head ${h.ids.next().slice(-6)}`,
+      taxRateBp: 0,
+      ledgerCode: 'GL-4101',
+      allocationPriority: 951,
+    });
+    expect(headRes.status, JSON.stringify(headRes.body)).toBe(201);
+    const plan = await h.post(`/properties/${P}/fee-plans`, admin, {
+      name: `Race plan ${h.ids.next().slice(-6)}`,
+      cycle: 'monthly',
+      lines: [{ kind: 'fixed', chargeHeadId: headRes.body.id, amountMinor: 30_000 }],
+    });
+    expect(plan.status, JSON.stringify(plan.body)).toBe(201);
+    const assigned = await h.post(`/properties/${P}/fee-plan-assignments`, admin, {
+      feePlanId: plan.body.id,
+      targetType: 'unit',
+      targetId: unit,
+    });
+    expect(assigned.status, JSON.stringify(assigned.body)).toBe(201);
+    const q = pending((await requestReversal(a.accountant.accessToken, paid.body.id, { reason: 'Duplicate' })).body);
+    const run = await h.req('post', `/properties/${P}/invoice-runs`, {
+      token: admin,
+      body: { kind: 'recurring', period: today() },
+      headers: headers(newKey(h)),
+    });
+    expect(run.status, JSON.stringify(run.body)).toBe(201);
+    const posted = await h.req('post', `/properties/${P}/invoice-runs/${run.body.id as string}/post`, {
+      token: admin,
+      body: { version: run.body.version },
+      headers: headers(newKey(h)),
+    });
+    expect(posted.status, JSON.stringify(posted.body)).toBe(202);
+    const [approved] = await Promise.allSettled([
+      approve(a.pm.accessToken, paid.body.id, q.id, { version: q.version }),
+      drainRunPosts(h, P),
+    ]);
+    expect(approved.status).toBe('fulfilled');
+    if (approved.status === 'fulfilled') expect(approved.value.status, JSON.stringify(approved.value.body)).toBe(200);
+    const recurring = await sql<{ status: string; paid: string }>(
+      h,
+      `SELECT status, amount_paid_minor::text AS paid FROM receivables.invoice WHERE account_id = $1 AND source = 'recurring'`,
+      [account],
+    );
+    for (const r of recurring) expect([r.status, r.paid]).toEqual(['posted', '0']);
+    expect((await accountOf(h, P, unit))!.advance).toBe('0');
+    await expectBooks('approve vs run');
   });
 });
