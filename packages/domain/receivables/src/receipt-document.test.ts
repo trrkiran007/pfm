@@ -4,6 +4,9 @@ import {
   formatIndianRupees,
   isVerificationToken,
   maskedReference,
+  parseVerificationToken,
+  composeVerificationToken,
+  VERIFICATION_TOKEN_LENGTH,
   publicVerificationOf,
   RECEIPT_VERIFICATION_STATUSES,
   verificationCodeOf,
@@ -45,7 +48,8 @@ const state = (over: Partial<ReceiptDocumentState> = {}): ReceiptDocumentState =
   ...over,
 });
 
-const TOKEN = 'AbCdEfGhIjKlMnOpQrSt_-';
+/** OQ-159: a key-version byte, the 16-byte encrypted tenant block and 128 random bits, base64url: 44 characters (synthetic). */
+const TOKEN = 'AQ' + 'AbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt'.slice(0, 42);
 
 describe('RCT-08 verification status and token (ADR-0008 A2, OQ-98)', () => {
   it('RCT-08: issued is VALID, provisional is SUBJECT_TO_REALISATION, cancelled is CANCELLED', () => {
@@ -55,14 +59,17 @@ describe('RCT-08 verification status and token (ADR-0008 A2, OQ-98)', () => {
     expect([...RECEIPT_VERIFICATION_STATUSES]).toEqual(['VALID', 'CANCELLED', 'SUBJECT_TO_REALISATION']);
   });
 
-  it('RCT-08: a token is 22 base64url characters (128 bits); anything else is malformed', () => {
+  it('RCT-08 / OQ-159: a token is 44 base64url characters (33 bytes: key version, encrypted tenant, 128 random bits); anything else is malformed', () => {
+    expect(VERIFICATION_TOKEN_LENGTH).toBe(44);
     expect(isVerificationToken(TOKEN)).toBe(true);
     for (const bad of [
       '',
       'short',
+      'AbCdEfGhIjKlMnOpQrSt_-',
       `${TOKEN}A`,
-      'AbCdEfGhIjKlMnOpQrSt_=',
-      'AbCdEfGhIjKlMnOpQrSt /',
+      `${TOKEN.slice(0, 43)}=`,
+      `${TOKEN.slice(0, 43)} `,
+      `${TOKEN.slice(0, 43)}/`,
       'RC/2627/000007',
       7,
       null,
@@ -70,15 +77,37 @@ describe('RCT-08 verification status and token (ADR-0008 A2, OQ-98)', () => {
       expect(isVerificationToken(bad), String(bad)).toBe(false);
   });
 
-  it('RCT-08: the printed code groups the token in fours; the link names the token only (never an id or number)', () => {
-    expect(verificationCodeOf(TOKEN)).toBe('AbCd EfGh IjKl MnOp QrSt _-');
+  it('OQ-159: a token parses into its key version, the 16-byte encrypted tenant block and the 16 random bytes, and composes back', () => {
+    const block = Uint8Array.from({ length: 16 }, (_, i) => 200 + i);
+    const random = Uint8Array.from({ length: 16 }, (_, i) => i * 7);
+    const token = composeVerificationToken(1, block, random);
+    expect(token).toHaveLength(44);
+    expect(isVerificationToken(token)).toBe(true);
+    const parsed = parseVerificationToken(token);
+    expect(parsed).not.toBeNull();
+    expect(parsed!.keyVersion).toBe(1);
+    expect([...parsed!.tenantBlock]).toEqual([...block]);
+    expect([...parsed!.random]).toEqual([...random]);
+    expect(parseVerificationToken(composeVerificationToken(255, block, random))!.keyVersion).toBe(255);
+    // Malformed: not 44 characters of the alphabet, or a key version byte of 0 (never issued).
+    expect(parseVerificationToken('AbCdEfGhIjKlMnOpQrSt_-')).toBeNull();
+    expect(parseVerificationToken(`${token.slice(0, 43)}=`)).toBeNull();
+    expect(parseVerificationToken(composeVerificationToken(0, block, random))).toBeNull();
+    expect(() => composeVerificationToken(1, block.slice(1), random)).toThrow();
+    expect(() => composeVerificationToken(256, block, random)).toThrow();
+  });
+
+  it('RCT-08 / OQ-160: the printed code groups the token in fours; the link carries the token in the URL fragment only', () => {
+    expect(verificationCodeOf(TOKEN).split(' ')).toHaveLength(11);
     expect(verificationCodeOf(TOKEN).replace(/ /g, '')).toBe(TOKEN);
     expect(verificationLinkOf('https://app.example.test/', TOKEN)).toBe(
-      `https://app.example.test/verify/receipts/${TOKEN}`,
+      `https://app.example.test/verify/receipts#${TOKEN}`,
     );
     expect(verificationLinkOf('https://app.example.test', TOKEN)).toBe(
-      `https://app.example.test/verify/receipts/${TOKEN}`,
+      `https://app.example.test/verify/receipts#${TOKEN}`,
     );
+    // A browser never sends the fragment: the part before '#' names no token.
+    expect(verificationLinkOf('https://app.example.test', TOKEN).split('#')[0]).not.toContain(TOKEN);
   });
 
   it('RCT-08 / ADR-0008 A2: the public answer has exactly five fields: number, date, amount, property name, status', () => {
@@ -141,7 +170,9 @@ describe('RCT-03 receipt document builder (pure, from the stored snapshot)', () 
       advanceAfter: null,
       watermark: null,
       cancelNote: null,
-      verification: { code: 'AbCd EfGh IjKl MnOp QrSt _-', link: 'https://x.test/v' },
+      verification: { code: verificationCodeOf(TOKEN), link: 'https://x.test/v' },
+      settledTitle: 'Invoices settled',
+      settledEmptyText: 'None (held as advance credit)',
     });
   });
 
@@ -157,6 +188,49 @@ describe('RCT-03 receipt document builder (pure, from the stored snapshot)', () 
     expect(r.ok && r.value.reference).toBe('••••3456');
     expect(r.ok && r.value.bankName).toBe('Synthetic Bank');
     expect(r.ok && r.value.verification).toBeNull();
+  });
+
+  it('F3 / BR-PAY-05: a provisional receipt prints "On realisation" where nothing is settled yet, never advance credit', () => {
+    const r = buildReceiptDocument(
+      facts({ mode: 'cheque', chequeNumber: '00123456', bankName: 'Synthetic Bank', reference: null }),
+      state({ state: 'provisional', settled: [], balanceAfterMinor: null, advanceAfterMinor: 50_000n }),
+      null,
+    );
+    expect(r.ok && r.value).toMatchObject({
+      settled: [],
+      settledTitle: 'Invoices settled',
+      settledEmptyText: 'On realisation',
+      advanceAfter: null,
+      balanceAfter: null,
+    });
+  });
+
+  it('F3 / RCT-06: a cancelled receipt prints what it settled when issued, under its own heading, beside the cancel note', () => {
+    const r = buildReceiptDocument(
+      facts(),
+      state({
+        state: 'cancelled',
+        cancelCause: 'payment_reversed',
+        cancelledOn: '2026-11-25',
+        settled: [{ invoiceNumber: 'GM/2627/000003', amountMinor: 118_050n }],
+      }),
+      null,
+    );
+    expect(r.ok && r.value).toMatchObject({
+      settled: [{ invoiceNumber: 'GM/2627/000003', amount: '₹ 1,180.50' }],
+      settledTitle: 'Invoices settled when issued',
+      settledEmptyText: 'None (held as advance credit)',
+      cancelNote: 'Cancelled on 2026-11-25: the payment was reversed',
+    });
+  });
+
+  it('F3: an issued receipt keeps the plain heading and the advance-credit text when nothing was settled', () => {
+    const r = buildReceiptDocument(facts(), state({ settled: [], advanceAfterMinor: 118_050n }), null);
+    expect(r.ok && r.value).toMatchObject({
+      settledTitle: 'Invoices settled',
+      settledEmptyText: 'None (held as advance credit)',
+      advanceAfter: '₹ 1,180.50',
+    });
   });
 
   it('RCT-06: a cancelled receipt carries "Cancelled" with its cause and date; the number is kept', () => {
