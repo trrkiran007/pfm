@@ -97,7 +97,7 @@ describe('OQ-144 the stored projection of a verified event', () => {
       'payer@example.invalid',
       '+910000000000',
       'payer@upi',
-      '0000000000',
+      '000000000000',
       'Synthetic Payer',
       'SYNTHBANK',
       'last4',

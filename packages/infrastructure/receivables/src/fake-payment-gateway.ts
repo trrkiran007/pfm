@@ -35,7 +35,10 @@ export interface FakeDelivery {
 const fakeId = (prefix: string): string => `${prefix}_${randomBytes(8).toString('hex').toUpperCase().slice(0, 14)}`;
 
 export class FakePaymentGateway implements PaymentGateway {
-  readonly orders = new Map<string, GatewayOrder & { readonly credentialId: string }>();
+  readonly orders = new Map<
+    string,
+    GatewayOrder & { readonly credentialId: string; readonly notes: Readonly<Record<string, string>> }
+  >();
   readonly payments = new Map<string, GatewayPayment>();
   private readonly credentials = new Map<string, GatewayCredentialRow>();
   /** Calls the use cases made, by name (the tests bound them). */
@@ -67,7 +70,12 @@ export class FakePaymentGateway implements PaymentGateway {
 
   async createOrder(
     credential: GatewayCredentialRow,
-    input: { readonly amountMinor: bigint; readonly currency: 'INR'; readonly receipt: string },
+    input: {
+      readonly amountMinor: bigint;
+      readonly currency: 'INR';
+      readonly receipt: string;
+      readonly notes?: Readonly<Record<string, string>>;
+    },
   ): Promise<GatewayOrder> {
     this.enter('createOrder');
     // The adapter authenticates with the key secret: the fake opens it the same way (a wrong vault key throws).
@@ -79,7 +87,7 @@ export class FakePaymentGateway implements PaymentGateway {
       currency: input.currency,
       status: 'created',
     };
-    this.orders.set(order.orderId, { ...order, credentialId: credential.id });
+    this.orders.set(order.orderId, { ...order, credentialId: credential.id, notes: { ...(input.notes ?? {}) } });
     return order;
   }
 
@@ -98,9 +106,22 @@ export class FakePaymentGateway implements PaymentGateway {
     await this.secrets(credential);
     const order = this.orders.get(gatewayOrderId);
     if (!order || order.credentialId !== credential.id) return null;
-    const { credentialId: _c, ...rest } = order;
+    const { credentialId: _c, notes: _n, ...rest } = order;
     void _c;
+    void _n;
     return rest;
+  }
+
+  /** OQ-141: the order's payments in the order they were made (Razorpay lists attempts too); null for an unknown order. */
+  async fetchOrderPayments(
+    credential: GatewayCredentialRow,
+    gatewayOrderId: string,
+  ): Promise<readonly GatewayPayment[] | null> {
+    this.enter('fetchOrderPayments');
+    await this.secrets(credential);
+    const order = this.orders.get(gatewayOrderId);
+    if (!order || order.credentialId !== credential.id) return null;
+    return [...this.payments.values()].filter((p) => p.orderId === gatewayOrderId);
   }
 
   async readWebhook(
@@ -133,12 +154,18 @@ export class FakePaymentGateway implements PaymentGateway {
     if (!order) throw new Error(`fake gateway: no order ${orderId}`);
     const credential = this.credentials.get(order.credentialId);
     if (!credential) throw new Error('fake gateway: the order has no credential');
+    // OQ-146: Razorpay copies the order's notes onto its payments; ours name the payment id and the property.
+    const orderRef =
+      order.notes.paymentId || order.notes.propertyId
+        ? { paymentId: order.notes.paymentId ?? null, propertyId: order.notes.propertyId ?? null }
+        : null;
     const payment: GatewayPayment = {
       paymentId: fakeId('pay'),
       orderId,
       amountMinor: opts.amountMinor ?? order.amountMinor,
       currency: 'INR',
       status: opts.status ?? 'captured',
+      ...(orderRef ? { orderRef } : {}),
     };
     this.payments.set(payment.paymentId, payment);
     if (payment.status === 'captured') this.orders.set(orderId, { ...order, status: 'paid' });
@@ -172,10 +199,17 @@ export class FakePaymentGateway implements PaymentGateway {
             status: payment.status,
             order_id: payment.orderId,
             method: 'upi',
+            captured: payment.status === 'captured',
+            fee: 0,
+            tax: 0,
             vpa: 'synthetic.payer@upi',
             email: 'payer@example.invalid',
             contact: '+910000000000',
-            notes: { paymentId: 'synthetic' },
+            notes: {
+              ...(payment.orderRef?.paymentId ? { paymentId: payment.orderRef.paymentId } : {}),
+              ...(payment.orderRef?.propertyId ? { propertyId: payment.orderRef.propertyId } : {}),
+              comment: 'Synthetic payer note',
+            },
           },
         },
         ...(eventType === 'order.paid' && payment.orderId

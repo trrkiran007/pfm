@@ -56,6 +56,10 @@ interface PaymentDbRow {
   gateway_order_id: string | null;
   gateway_payment_id: string | null;
   order_invoice_ids: string[] | null;
+  purpose: 'invoices' | 'booking' | null;
+  booking_reference: string | null;
+  opened_by: 'staff' | 'consumer' | null;
+  capture_review: 'amount_mismatch' | 'second_capture' | null;
   posted_at: Date | null;
   created_at: Date;
   version: number;
@@ -64,8 +68,8 @@ interface PaymentDbRow {
 const PAYMENT_COLUMNS = `p.id, p.tenant_id, p.property_id, p.account_id, p.collecting_entity_id, p.channel, p.mode, p.state,
   p.amount_minor, p.payment_date::text AS payment_date, p.reference, p.bank_name, p.instrument_upload_key, p.recorded_by,
   p.cash_limit_minor, p.backdate_limit_days, p.manual_allocation, p.cheque_number, p.cheque_date::text AS cheque_date,
-  p.credit_on_receipt, p.gateway_credential_id, p.gateway_order_id, p.gateway_payment_id, p.order_invoice_ids, p.posted_at,
-  p.created_at, p.version`;
+  p.credit_on_receipt, p.gateway_credential_id, p.gateway_order_id, p.gateway_payment_id, p.order_invoice_ids, p.purpose,
+  p.booking_reference, p.opened_by, p.capture_review, p.posted_at, p.created_at, p.version`;
 
 const toPayment = (r: PaymentDbRow): PaymentRow => ({
   id: r.id,
@@ -94,6 +98,10 @@ const toPayment = (r: PaymentDbRow): PaymentRow => ({
   gatewayOrderId: r.gateway_order_id,
   gatewayPaymentId: r.gateway_payment_id,
   orderInvoiceIds: r.order_invoice_ids,
+  purpose: r.purpose,
+  bookingReference: r.booking_reference,
+  openedBy: r.opened_by,
+  captureReview: r.capture_review,
   postedAt: r.posted_at,
   createdAt: r.created_at,
   version: r.version,
@@ -181,9 +189,9 @@ export class PgPaymentRepository implements PaymentRepository {
          id, tenant_id, property_id, account_id, collecting_entity_id, channel, mode, state, amount_minor, payment_date,
          reference, bank_name, instrument_upload_key, recorded_by, cash_limit_minor, backdate_limit_days, manual_allocation,
          posted_at, created_at, created_by, updated_by, cheque_number, cheque_date, credit_on_receipt, gateway_credential_id,
-         gateway_order_id, gateway_payment_id, order_invoice_ids)
+         gateway_order_id, gateway_payment_id, order_invoice_ids, purpose, booking_reference, opened_by, capture_review)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, $21, $22, $23,
-               $24, $25, $26, $27)`,
+               $24, $25, $26, $27, $28, $29, $30, $31)`,
       [
         row.id,
         this.tenantId,
@@ -214,19 +222,49 @@ export class PgPaymentRepository implements PaymentRepository {
         row.gatewayOrderId ?? null,
         row.gatewayPaymentId ?? null,
         row.orderInvoiceIds ? JSON.stringify(row.orderInvoiceIds) : null,
+        row.purpose ?? null,
+        row.bookingReference ?? null,
+        row.openedBy ?? null,
+        row.captureReview ?? null,
       ],
     );
   }
 
-  /** I5 slice 4 (PAY-03, OQ-107): the online payment of a gateway order in this property, read without a lock. */
-  async byGatewayOrder(gatewayOrderId: string): Promise<PaymentRow | null> {
+  /**
+   * I5 slice 4 (PAY-03, OQ-107; fix m11): the order's own online payment for this credential and gateway order in this property
+   * (never a capture posted as its own payment), read without a lock.
+   */
+  async byGatewayOrder(credentialId: string, gatewayOrderId: string): Promise<PaymentRow | null> {
     const { rows } = await this.client.query<PaymentDbRow>(
       `SELECT ${PAYMENT_COLUMNS} FROM receivables.payment p
-        WHERE p.tenant_id = $1 AND p.property_id = $2 AND p.gateway_order_id = $3 AND p.deleted_at IS NULL
-        ORDER BY p.id LIMIT 1`,
-      [this.tenantId, this.propertyId, gatewayOrderId],
+        WHERE p.tenant_id = $1 AND p.property_id = $2 AND p.gateway_credential_id = $3 AND p.gateway_order_id = $4
+          AND p.capture_review IS NULL AND p.deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, credentialId, gatewayOrderId],
     );
     return rows[0] ? toPayment(rows[0]) : null;
+  }
+
+  /** I5 slice 4 fix (BR-PAY-02): the payment of this property that recorded the credential's gateway payment, or null. */
+  async byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null> {
+    const { rows } = await this.client.query<PaymentDbRow>(
+      `SELECT ${PAYMENT_COLUMNS} FROM receivables.payment p
+        WHERE p.tenant_id = $1 AND p.property_id = $2 AND p.gateway_credential_id = $3 AND p.gateway_payment_id = $4
+          AND p.deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, credentialId, gatewayPaymentId],
+    );
+    return rows[0] ? toPayment(rows[0]) : null;
+  }
+
+  /** I5 slice 4 fix (OQ-141): the gateway payment ids recorded on any payment of the credential's order. */
+  async gatewayPaymentIdsOfOrder(credentialId: string, gatewayOrderId: string): Promise<string[]> {
+    const { rows } = await this.client.query<{ gateway_payment_id: string }>(
+      `SELECT gateway_payment_id FROM receivables.payment
+        WHERE tenant_id = $1 AND property_id = $2 AND gateway_credential_id = $3 AND gateway_order_id = $4
+          AND gateway_payment_id IS NOT NULL AND deleted_at IS NULL
+        ORDER BY id`,
+      [this.tenantId, this.propertyId, credentialId, gatewayOrderId],
+    );
+    return rows.map((r) => r.gateway_payment_id);
   }
 
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<PaymentRow | null> {

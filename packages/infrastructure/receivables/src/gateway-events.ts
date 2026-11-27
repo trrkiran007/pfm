@@ -1,11 +1,5 @@
-import type {
-  GatewayEventOutcome,
-  GatewayEventRepository,
-  GatewayEventRow,
-  WebhookCredentialResolver,
-} from '@propsquare/application-receivables';
-import { withTenantTransaction, type Pool, type PoolClient } from '@propsquare/platform';
-import { isUuid } from '@propsquare/shared-kernel';
+import type { GatewayEventOutcome, GatewayEventRepository, GatewayEventRow } from '@propsquare/application-receivables';
+import type { PoolClient } from '@propsquare/platform';
 
 /**
  * I5 slice 4 (PAY-03, BR-PAY-02, OQ-107, NFR-13; migration 0065): the raw gateway events of the webhook. Each statement runs on
@@ -53,12 +47,13 @@ export class PgGatewayEventRepository implements GatewayEventRepository {
   async record(
     row: Omit<GatewayEventRow, 'processedAt' | 'outcome' | 'needsReview'>,
   ): Promise<{ readonly row: GatewayEventRow; readonly inserted: boolean }> {
-    // BR-PAY-02: a verified event already stored for the credential is answered as stored (the partial unique index).
+    // BR-PAY-02 / fix m3: a verified event already stored for the credential, under the same gateway event id or the same
+    // payload hash (either partial unique index), is answered as stored.
     const { rows } = await this.client.query<GatewayEventDbRow>(
       `INSERT INTO receivables.gateway_event (id, tenant_id, property_id, gateway_credential_id, gateway_event_id, event_type,
          signature_valid, payload_hash, payload, received_at, created_by, updated_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
-       ON CONFLICT (gateway_credential_id, gateway_event_id) WHERE gateway_event_id IS NOT NULL DO NOTHING
+       ON CONFLICT DO NOTHING
        RETURNING ${COLUMNS}`,
       [
         row.id,
@@ -77,12 +72,24 @@ export class PgGatewayEventRepository implements GatewayEventRepository {
     if (rows[0]) return { row: toRow(rows[0]), inserted: true };
     const existing = await this.client.query<GatewayEventDbRow>(
       `SELECT ${COLUMNS} FROM receivables.gateway_event
-        WHERE tenant_id = $1 AND property_id = $2 AND gateway_credential_id = $3 AND gateway_event_id = $4`,
-      [this.tenantId, this.propertyId, row.credentialId, row.gatewayEventId],
+        WHERE tenant_id = $1 AND property_id = $2 AND gateway_credential_id = $3 AND signature_valid
+          AND (gateway_event_id = $4 OR payload_hash = $5)
+        ORDER BY received_at, id LIMIT 1`,
+      [this.tenantId, this.propertyId, row.credentialId, row.gatewayEventId, row.payloadHash],
     );
     const found = existing.rows[0];
     if (!found) throw new Error('a stored gateway event could not be read back');
     return { row: toRow(found), inserted: false };
+  }
+
+  /** Fix m12: the event locked FOR UPDATE for its application; its processed time is read under the lock. */
+  async lockForApply(id: string): Promise<GatewayEventRow | null> {
+    const { rows } = await this.client.query<GatewayEventDbRow>(
+      `SELECT ${COLUMNS} FROM receivables.gateway_event
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND signature_valid FOR UPDATE`,
+      [id, this.tenantId, this.propertyId],
+    );
+    return rows[0] ? toRow(rows[0]) : null;
   }
 
   async markProcessed(
@@ -96,49 +103,5 @@ export class PgGatewayEventRepository implements GatewayEventRepository {
       [id, this.tenantId, this.propertyId, result.processedAt, result.outcome, result.needsReview, this.actorId],
     );
     return rowCount === 1;
-  }
-}
-
-/** The tenants the resolver may look in: the scheduler's tenant directory (ps_system, tenant ids only, migration 0024). */
-export interface TenantIdSource {
-  activeTenantIds(): Promise<readonly string[]>;
-}
-
-/**
- * PAY-03 / NFR-08 / ADR-0016: the webhook's tenant resolution with no new cross-tenant grant. The only cross-tenant read is the
- * existing ps_system enumeration of tenant ids (migration 0024, ids and status only); the credential is then looked up as ps_app
- * in each tenant's own RLS transaction, its tenant named explicitly, until the tenant that owns it is found. Only the tenant, the
- * property and the collecting entity of the credential leave this adapter. Tenants are probed one at a time, in id order.
- */
-export class TenantScanCredentialResolver implements WebhookCredentialResolver {
-  constructor(
-    private readonly tenants: TenantIdSource,
-    private readonly appPool: Pool,
-  ) {}
-
-  async resolve(
-    credentialId: string,
-  ): Promise<{ readonly tenantId: string; readonly propertyId: string; readonly collectingEntityId: string } | null> {
-    if (!isUuid(credentialId)) return null;
-    for (const tenantId of await this.tenants.activeTenantIds()) {
-      const found = await this.probe(tenantId, credentialId);
-      if (found) return found;
-    }
-    return null;
-  }
-
-  private probe(tenantId: string, credentialId: string) {
-    // CLAUDE.md section 6: a ps_app transaction whose RLS context names the tenant (property unset), bound values only.
-    return withTenantTransaction(this.appPool, { tenantId }, async ({ client }) => {
-      const { rows } = await client.query<{ tenant_id: string; property_id: string; collecting_entity_id: string }>(
-        `SELECT tenant_id, property_id, collecting_entity_id FROM receivables.gateway_credential
-          WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL`,
-        [credentialId, tenantId],
-      );
-      const r = rows[0];
-      return r
-        ? { tenantId: r.tenant_id, propertyId: r.property_id, collectingEntityId: r.collecting_entity_id }
-        : null;
-    });
   }
 }

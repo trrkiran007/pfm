@@ -310,10 +310,28 @@ describe('OQ-141 an attempt failure never fails the order; the sweep fails it pa
     await expectBooks(f, 'sweep capture');
   });
 
-  it('ADR-0011 addendum C / OQ-142 / ADR-0015 addendum E: a failed order no longer blocks an entity change; its late capture posts under the entity it was opened with', async () => {
+  it('ADR-0011 addendum C / OQ-142 / ADR-0015 addendum E: a failed order no longer blocks an entity change; its late capture posts under the entity it was opened with (paid meanwhile: advance)', async () => {
     const f = await fixture();
     const inv = await invoice(f);
     const o = await order(f, [inv.id]);
+    // The invoice is paid in cash meanwhile, so no balance blocks the change (ADR-0015 addendum A).
+    value(
+      await f.offline.recordOffline(
+        f.staff('ACCOUNTANT'),
+        f.property,
+        {
+          accountId: await accountId(f),
+          mode: 'cash',
+          amountMinor: 118_000n,
+          paymentDate: '2026-11-27' as LocalDate,
+          reference: null,
+          bankName: null,
+          allocations: null,
+        },
+        idem(),
+        f.w.meta,
+      ),
+    );
     f.w.setTime('2026-11-28T10:30:00');
     await f.system.sweepTenant(f.w.tenant, 'sweep-e');
     expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'failed' });
@@ -339,6 +357,8 @@ describe('OQ-141 an attempt failure never fails the order; the sweep fails it pa
     expect(await paymentRow(o.paymentId)).toMatchObject({ state: 'success', collecting_entity_id: f.entityId });
     const [receipt] = await receiptsOf(o.paymentId);
     expect(receipt!.collecting_entity_id).toBe(f.entityId);
+    // BR-PAY-03: the invoice was paid meanwhile, so the late capture is the payment's advance.
+    expect(await lotsOf(o.paymentId)).toEqual([{ original: '118000', origin: 'payment_overpayment' }]);
     await expectBooks(f, 'late capture');
   });
 });
@@ -445,7 +465,7 @@ describe('OQ-142 captured money always reaches the ledger', () => {
     }
     const [e] = await eventsOf(f.credentialId);
     expect(e).toMatchObject({ processed_at: null, outcome: null });
-    expect(await outboxTypes(e!.id)).toEqual(['receivables.gateway_event.received.v1']);
+    expect(await outboxTypes(e!.id)).toEqual(['receivables.gateway-event.received.v1']);
     expect(f.monitor.counts).toContain('receivables_gateway_event_apply_failed');
     f.w.setTime('2026-11-27T10:16:00');
     await f.system.sweepTenant(f.w.tenant, 'sweep-age');

@@ -40,7 +40,7 @@ import {
 } from './catalogue-repositories';
 import { PgInvoiceRunItemRepository, PgInvoiceRunRepository } from './invoice-run-repositories';
 import { PgParkingBillingRepository } from './parking-billing-repository';
-import { PgGatewayCredentialRepository, PgPaymentSettingsRepository } from './payment-repositories';
+import { credentialInTenant, PgGatewayCredentialRepository, PgPaymentSettingsRepository } from './payment-repositories';
 import { PgPaymentRepository, PgReceiptRepository } from './offline-payment-repositories';
 import { PgStatementExportRepository } from './statement-export-repository';
 import { PgGatewayEventRepository } from './gateway-events';
@@ -203,6 +203,46 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
         [updatedBefore, tenantId],
       );
       return rows.map((r) => ({ id: r.id, propertyId: r.property_id, version: r.version }));
+    });
+  }
+
+  /** I5 slice 4 fix (OQ-143, ADR-0016): the webhook's one lookup, in a transaction whose RLS context names the tenant. */
+  async gatewayCredentialInTenant(tenantId: string, credentialId: string) {
+    return withTenantTransaction(this.d.pool, { tenantId }, ({ client }) =>
+      credentialInTenant(client, tenantId, credentialId),
+    );
+  }
+
+  /** I5 slice 4 fix (OQ-141): the tenant's online payments still initiated, created before the instant (a tenant-scoped read). */
+  async initiatedOnlineOrders(
+    tenantId: string,
+    createdBefore: Date,
+    limit: number,
+  ): Promise<{ readonly id: string; readonly propertyId: string }[]> {
+    return withTenantTransaction(this.d.pool, { tenantId }, async ({ client }) => {
+      const { rows } = await client.query<{ id: string; property_id: string }>(
+        `SELECT id, property_id FROM receivables.payment
+          WHERE tenant_id = $1 AND channel = 'online' AND state = 'initiated' AND created_at < $2 AND deleted_at IS NULL
+          ORDER BY created_at, id LIMIT $3`,
+        [tenantId, createdBefore, limit],
+      );
+      return rows.map((r) => ({ id: r.id, propertyId: r.property_id }));
+    });
+  }
+
+  /** I5 slice 4 fix (OQ-143, NFR-13): the tenant's signed events unprocessed since before the instant, per property. */
+  async unprocessedGatewayEvents(
+    tenantId: string,
+    receivedBefore: Date,
+  ): Promise<{ readonly propertyId: string; readonly count: number; readonly oldestReceivedAt: Date }[]> {
+    return withTenantTransaction(this.d.pool, { tenantId }, async ({ client }) => {
+      const { rows } = await client.query<{ property_id: string; n: string; oldest: Date }>(
+        `SELECT property_id, count(*)::text AS n, min(received_at) AS oldest FROM receivables.gateway_event
+          WHERE tenant_id = $1 AND signature_valid AND processed_at IS NULL AND received_at < $2
+          GROUP BY property_id ORDER BY property_id`,
+        [tenantId, receivedBefore],
+      );
+      return rows.map((r) => ({ propertyId: r.property_id, count: Number(r.n), oldestReceivedAt: r.oldest }));
     });
   }
 

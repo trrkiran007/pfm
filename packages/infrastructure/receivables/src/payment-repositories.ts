@@ -53,6 +53,16 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
     };
   }
 
+  /** I5 slice 4 fix (OQ-141, migration 0069): the stored validity of an online order in minutes, or null with no billing row. */
+  async onlineOrderValidityMinutes(): Promise<number | null> {
+    const { rows } = await this.client.query<{ m: number }>(
+      `SELECT online_order_validity_minutes AS m FROM receivables.property_billing
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL`,
+      [this.tenantId, this.propertyId],
+    );
+    return rows[0] ? rows[0].m : null;
+  }
+
   async save(settings: PaymentSettings, expectedVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.property_billing
@@ -110,6 +120,24 @@ const toRow = (r: CredentialDbRow): GatewayCredentialRow => ({
 
 const COLUMNS = `id, collecting_entity_id, provider, key_id, kek_version, wrapped_dek, key_secret_sealed,
   webhook_secret_sealed, status, replaced_by, updated_at, version`;
+
+/**
+ * I5 slice 4 fix (OQ-143, ADR-0016): a credential of the tenant by id, on a connection whose RLS context names that tenant (property
+ * unset): the webhook's one lookup. Whatever its status (a replaced credential keeps verifying its own orders, OQ-115).
+ */
+export async function credentialInTenant(
+  client: PoolClient,
+  tenantId: string,
+  credentialId: string,
+): Promise<{ readonly propertyId: string; readonly credential: GatewayCredentialRow } | null> {
+  const { rows } = await client.query<CredentialDbRow & { property_id: string }>(
+    `SELECT property_id, ${COLUMNS} FROM receivables.gateway_credential
+      WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL`,
+    [tenantId, credentialId],
+  );
+  const r = rows[0];
+  return r ? { propertyId: r.property_id, credential: toRow(r) } : null;
+}
 
 /** PAY-08 (I5 slice 1): the gateway credentials of the property, in the receivables schema under the tenant and property policies. */
 export class PgGatewayCredentialRepository implements GatewayCredentialRepository {

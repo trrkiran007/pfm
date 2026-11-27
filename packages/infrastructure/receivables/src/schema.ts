@@ -63,6 +63,8 @@ export const propertyBilling = receivablesSchema.table('property_billing', {
   backdateLimitDays: smallint('backdate_limit_days').notNull().default(30),
   bounceChargeHeadId: uuid('bounce_charge_head_id'),
   bounceChargeMinor: bigint('bounce_charge_minor', { mode: 'bigint' }),
+  // I5 slice 4 fix (migration 0069, OQ-141): the validity window of an online order, minutes.
+  onlineOrderValidityMinutes: integer('online_order_validity_minutes').notNull().default(1440),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),

@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type {
   GatewayCredentialRow,
+  GatewayEventProjection,
   GatewayOrder,
   GatewayPayment,
   GatewaySecretVault,
@@ -40,7 +41,26 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v.length > 
 const paise = (v: unknown): bigint | null =>
   typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : null;
 
-/** A Razorpay `payment` entity read for ids, amount, currency and status only (no instrument, contact or email field). */
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuid = (v: unknown): string | null => (typeof v === 'string' && UUID.test(v) ? v : null);
+const whole = (v: unknown): number | null => (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0 ? v : null);
+/** A short code-like text (method, error code, error reason): letters, digits and `_ . -`, never free text. */
+const code = (v: unknown): string | null => (typeof v === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(v) ? v : null);
+
+/**
+ * OQ-146: our own order reference from Razorpay `notes` (the payment id and property we wrote at order creation). Only those two
+ * keys are read and only as UUIDs; nothing else of the notes is ever kept. Null when neither is there.
+ */
+export function readOrderRef(
+  notes: unknown,
+): { readonly paymentId: string | null; readonly propertyId: string | null } | null {
+  if (!isRecord(notes)) return null;
+  const paymentId = uuid(notes.paymentId);
+  const propertyId = uuid(notes.propertyId);
+  return paymentId || propertyId ? { paymentId, propertyId } : null;
+}
+
+/** A Razorpay `payment` entity read for ids, amount, currency, status and our order reference (no instrument, contact or email). */
 export function readRazorpayPayment(entity: unknown): GatewayPayment | null {
   if (!isRecord(entity)) return null;
   const id = str(entity.id);
@@ -48,7 +68,15 @@ export function readRazorpayPayment(entity: unknown): GatewayPayment | null {
   const currency = str(entity.currency);
   const status = str(entity.status);
   if (!id || amount === null || !currency || !status) return null;
-  return { paymentId: id, orderId: str(entity.order_id), amountMinor: amount, currency, status };
+  const orderRef = readOrderRef(entity.notes);
+  return {
+    paymentId: id,
+    orderId: str(entity.order_id),
+    amountMinor: amount,
+    currency,
+    status,
+    ...(orderRef ? { orderRef } : {}),
+  };
 }
 
 /** A Razorpay `order` entity read for its id, amount, currency and status. */
@@ -63,9 +91,10 @@ export function readRazorpayOrder(entity: unknown): GatewayOrder | null {
 }
 
 /**
- * BR-PAY-09 / ADR-0016: what is kept of a verified Razorpay event: its type, account, creation time and the gateway ids, amounts,
- * currencies and statuses of the payment and order it carries. Everything else (a payer's contact, email, VPA, card or bank
- * fields, notes) is dropped before anything is stored; the payload hash covers the whole raw body.
+ * BR-PAY-09 / OQ-144 / ADR-0016: what is kept of a verified Razorpay event: its type, account and creation time; the payment's
+ * and order's ids, amounts, currencies and statuses; the payment's method, error code and reason, fee and tax, captured flag and
+ * our own order reference. Everything else (a payer's contact, email, VPA, card, bank account, names, free text and the rest of
+ * the notes) is dropped before anything is stored; the payload hash covers the whole raw body.
  */
 export function readRazorpayEvent(raw: Uint8Array): GatewayWebhookEvent | null {
   let parsed: unknown;
@@ -80,29 +109,37 @@ export function readRazorpayEvent(raw: Uint8Array): GatewayWebhookEvent | null {
   const payload = isRecord(parsed.payload) ? parsed.payload : {};
   const paymentEntity = isRecord(payload.payment) ? payload.payment.entity : undefined;
   const orderEntity = isRecord(payload.order) ? payload.order.entity : undefined;
-  const payment = readRazorpayPayment(paymentEntity);
+  const read = readRazorpayPayment(paymentEntity);
   const order = readRazorpayOrder(orderEntity);
-  return {
-    eventType,
-    payment,
-    body: {
-      event: eventType,
-      accountId: str(parsed.account_id),
-      createdAt: typeof parsed.created_at === 'number' ? parsed.created_at : null,
-      payment: payment
-        ? {
-            id: payment.paymentId,
-            orderId: payment.orderId,
-            amount: Number(payment.amountMinor),
-            currency: payment.currency,
-            status: payment.status,
-          }
-        : null,
-      order: order
-        ? { id: order.orderId, amount: Number(order.amountMinor), currency: order.currency, status: order.status }
-        : null,
-    },
+  // OQ-146: the order's notes carry our reference too (order.paid); the payment's own notes win when both are there.
+  const orderRef = read?.orderRef ?? (isRecord(orderEntity) ? readOrderRef(orderEntity.notes) : null);
+  const payment = read ? { ...read, ...(orderRef ? { orderRef } : {}) } : null;
+  const p = isRecord(paymentEntity) ? paymentEntity : {};
+  const body: GatewayEventProjection = {
+    event: eventType,
+    accountId: str(parsed.account_id),
+    createdAt: typeof parsed.created_at === 'number' ? parsed.created_at : null,
+    payment: payment
+      ? {
+          id: payment.paymentId,
+          orderId: payment.orderId,
+          amount: Number(payment.amountMinor),
+          currency: payment.currency,
+          status: payment.status,
+          method: code(p.method),
+          errorCode: code(p.error_code),
+          errorReason: code(p.error_reason),
+          fee: whole(p.fee),
+          tax: whole(p.tax),
+          captured: typeof p.captured === 'boolean' ? p.captured : null,
+          orderRef: orderRef ?? null,
+        }
+      : null,
+    order: order
+      ? { id: order.orderId, amount: Number(order.amountMinor), currency: order.currency, status: order.status }
+      : null,
   };
+  return { eventType, payment, body };
 }
 
 /** The webhook reading both adapters share: the signature over the raw bytes, then the minimal event. */
@@ -221,6 +258,17 @@ export class RazorpayPaymentGateway implements PaymentGateway {
   async fetchOrder(credential: GatewayCredentialRow, gatewayOrderId: string): Promise<GatewayOrder | null> {
     const json = await this.call(credential, 'GET', `/orders/${encodeURIComponent(gatewayOrderId)}`);
     return json === null ? null : readRazorpayOrder(json);
+  }
+
+  /** OQ-141: the order's payments (attempts included), `GET /orders/{id}/payments`; null for an unknown order. */
+  async fetchOrderPayments(
+    credential: GatewayCredentialRow,
+    gatewayOrderId: string,
+  ): Promise<readonly GatewayPayment[] | null> {
+    const json = await this.call(credential, 'GET', `/orders/${encodeURIComponent(gatewayOrderId)}/payments`);
+    if (json === null) return null;
+    const items = isRecord(json) && Array.isArray(json.items) ? json.items : [];
+    return items.map(readRazorpayPayment).filter((x): x is GatewayPayment => x !== null);
   }
 
   async readWebhook(
