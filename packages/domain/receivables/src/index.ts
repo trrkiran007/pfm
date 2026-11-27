@@ -30,3 +30,4 @@ export * from './payment-settings';
 export * from './payment-posting';
 export * from './cheque';
 export * from './online-payment';
+export * from './payment-reversal';

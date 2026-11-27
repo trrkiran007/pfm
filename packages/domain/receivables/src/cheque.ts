@@ -119,7 +119,7 @@ export function chequeStepEffects(
 /**
  * BR-MNY-04 / R-01 / OQ-05: whether a payment's money is in effect now (its allocations, ledger row and advance lot stand). A
  * non-cheque payment: once posted. A cheque: at received or deposited only with credit on receipt, once cleared always, never
- * once bounced or before it is received.
+ * once bounced or before it is received. A reversed payment (I5 slice 5, PAY-07): never.
  */
 export function paymentMoneyInEffect(p: {
   readonly mode: string;
@@ -127,9 +127,11 @@ export function paymentMoneyInEffect(p: {
   readonly posted: boolean;
   readonly creditOnReceipt: boolean | null;
 }): boolean {
+  // I5 slice 5 (PAY-07): a reversed payment's money was reversed exactly; none of it is in effect any more.
+  if (p.state === 'reversed') return false;
   if (p.mode !== 'cheque') return p.posted;
   if (p.state === 'received' || p.state === 'deposited') return p.creditOnReceipt === true;
-  return p.state === 'cleared' || p.state === 'reversed';
+  return p.state === 'cleared';
 }
 
 /** One allocation row of a payment as stored (append-only): positive, or a reversal (negative, naming what it reverses). */
@@ -622,9 +624,11 @@ export function paymentRealisation(p: {
 /**
  * Architect m4 (R-01, OQ-06): the receipt state a payment's state implies, for the nightly check. A cheque received or deposited
  * has a provisional receipt, a cleared one an issued receipt, a bounced one a cancelled receipt; a posted non-cheque payment an
- * issued receipt. Null where the state implies none yet (waiting, rejected) or a later slice decides it (reversed).
+ * issued receipt. Null where the state implies none yet (waiting, rejected). I5 slice 5 (PAY-07, RCT-06, BR-PAY-08): a reversed
+ * payment keeps its receipt, cancelled.
  */
 export function expectedReceiptState(p: { readonly mode: string; readonly state: PaymentState }): ReceiptState | null {
+  if (p.state === 'reversed') return 'cancelled';
   if (p.mode === 'cheque') {
     if (p.state === 'received' || p.state === 'deposited') return 'provisional';
     if (p.state === 'cleared') return 'issued';
