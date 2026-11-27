@@ -156,3 +156,108 @@ export function paidMeanwhileSplit(
   if (!allocation.ok) return allocation;
   return ok({ allocation: allocation.value, paidMeanwhileMinor: allocation.value.advanceMinor });
 }
+
+// ---------- I5 slice 4 fix pass (OQ-141, OQ-142, OQ-146; ADR-0011 addendum C) ----------
+
+/** OQ-141: the default validity of an online order (the stored setting `online_order_validity_minutes`), 24 hours. */
+export const DEFAULT_ONLINE_ORDER_VALIDITY_MINUTES = 1440;
+/** OQ-141: the window a property may store, from 15 minutes to 7 days. */
+export const MIN_ONLINE_ORDER_VALIDITY_MINUTES = 15;
+export const MAX_ONLINE_ORDER_VALIDITY_MINUTES = 10_080;
+
+/** OQ-141: whether a stored validity window is accepted (whole minutes within the bounds). */
+export function validOnlineOrderValidity(minutes: number): boolean {
+  return (
+    Number.isSafeInteger(minutes) &&
+    minutes >= MIN_ONLINE_ORDER_VALIDITY_MINUTES &&
+    minutes <= MAX_ONLINE_ORDER_VALIDITY_MINUTES
+  );
+}
+
+/** OQ-141: an order is past its window from the instant `createdAt + validity` (the clock is passed in). */
+export function onlineOrderExpired(createdAt: Date, now: Date, validityMinutes: number): boolean {
+  return now.getTime() >= createdAt.getTime() + validityMinutes * 60_000;
+}
+
+/**
+ * ADR-0011 addendum C (OQ-141): a verified gateway capture (webhook, server verification or the sweep) moves an online payment
+ * from `initiated`, or from `failed` (a payer who paid after the order was failed), to `success`. Anything else is INVALID_STATE.
+ */
+export function gatewayCaptureTransition(payment: {
+  readonly channel: 'offline' | 'online';
+  readonly state: PaymentState;
+}): Result<'success', DomainError> {
+  if (payment.channel !== 'online') return err(invalidState('Only an online payment takes a gateway capture'));
+  if (payment.state === 'initiated' || payment.state === 'failed') return ok('success');
+  return err(invalidState(`An online payment in ${payment.state} takes no capture`));
+}
+
+/**
+ * OQ-141: what a webhook event means for an order. `payment.failed` is one attempt (the payer may retry on the same order), so it
+ * never fails the order; `payment.captured` and `order.paid` carry a capture. Every other event is recorded and not acted on.
+ */
+export function gatewayEventKind(eventType: string, carriesPayment: boolean): 'capture' | 'attempt_failed' | 'other' {
+  if (!carriesPayment) return 'other';
+  if (eventType === 'payment.captured' || eventType === 'order.paid') return 'capture';
+  if (eventType === 'payment.failed') return 'attempt_failed';
+  return 'other';
+}
+
+/**
+ * OQ-142: what one verified capture of an order does. The capture already recorded on the payment is a duplicate (BR-PAY-02).
+ * A different amount or currency, or another capture of an order already paid or reversed, is posted as its own online payment
+ * straight to advance credit and flagged for review. Otherwise the order's payment posts.
+ */
+export function captureDisposition(input: {
+  readonly state: PaymentState;
+  readonly recordedGatewayPaymentId: string | null;
+  readonly orderAmountMinor: bigint;
+  readonly captured: { readonly paymentId: string; readonly amountMinor: bigint; readonly currency: string };
+}): 'post_order' | 'duplicate' | 'amount_mismatch' | 'second_capture' {
+  if (input.recordedGatewayPaymentId !== null && input.recordedGatewayPaymentId === input.captured.paymentId)
+    return 'duplicate';
+  if (input.captured.currency !== 'INR' || input.captured.amountMinor !== input.orderAmountMinor)
+    return 'amount_mismatch';
+  if (input.state === 'initiated' || input.state === 'failed') return 'post_order';
+  return 'second_capture';
+}
+
+/**
+ * OQ-141: the sweep of an order past its window, from the gateway's own answer. A captured payment not yet posted is applied
+ * (the first in the gateway's list); an authorized one waits (the gateway may still capture it); otherwise the order is unpaid
+ * and fails (a later capture still posts, addendum C).
+ */
+export function sweepDecision(input: {
+  readonly orderStatus: string | null;
+  readonly payments: readonly { readonly paymentId: string; readonly status: string }[];
+  readonly postedGatewayPaymentIds: readonly string[];
+}):
+  | { readonly kind: 'capture'; readonly paymentId: string }
+  | { readonly kind: 'wait'; readonly reason: 'authorized' }
+  | { readonly kind: 'fail' } {
+  const captured = input.payments.find(
+    (p) => p.status === 'captured' && !input.postedGatewayPaymentIds.includes(p.paymentId),
+  );
+  if (captured) return { kind: 'capture', paymentId: captured.paymentId };
+  if (input.payments.some((p) => p.status === 'authorized')) return { kind: 'wait', reason: 'authorized' };
+  return { kind: 'fail' };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * OQ-146: one merchant account may serve several properties and Razorpay sends every event to every configured URL. An order is
+ * ours only when its notes (which we write at order creation) name a payment id and this property.
+ */
+export function orderRefIsOurs(
+  ref: { readonly paymentId?: string | null; readonly propertyId?: string | null } | null,
+  propertyId: string,
+): boolean {
+  if (!ref) return false;
+  return (
+    typeof ref.paymentId === 'string' &&
+    UUID.test(ref.paymentId) &&
+    typeof ref.propertyId === 'string' &&
+    ref.propertyId.toLowerCase() === propertyId.toLowerCase()
+  );
+}
