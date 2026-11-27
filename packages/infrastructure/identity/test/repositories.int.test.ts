@@ -336,6 +336,25 @@ describe('IAM-05 role assignments (RLS: tenant, own grants)', () => {
     expect(await inTenant(T1, (tx) => tx.assignments.countActiveStaffUsers())).toBeGreaterThanOrEqual(0);
   });
 
+  it('m1 (I5 slice 6 fix, RCT-03): userIdsAssignedInTenant answers only the given users with a staff assignment (past or present) in the tenant in context', async () => {
+    const T = '0193a1c2-7b4e-7c1d-9f00-0000000000ce';
+    const staff = await user();
+    const former = await user();
+    const consumer = await user();
+    const elsewhere = await user();
+    await inTenant(T, async (tx) => {
+      await tx.assignments.insert(assignment(staff.id, T, 'FRONT_DESK', P1));
+      await tx.assignments.insert(assignment(former.id, T, 'ACCOUNTANT', P1));
+      await tx.assignments.insert(assignment(consumer.id, T, 'CONSUMER', P1));
+    });
+    await inTenant(T2, (tx) => tx.assignments.insert(assignment(elsewhere.id, T2, 'FRONT_DESK', P1)));
+    await inTenant(T, (tx) => tx.assignments.revokeForUserInTenant(former.id, T, staff.id));
+    const asked = [staff.id, former.id, consumer.id, elsewhere.id, ids.next()];
+    const got = await inTenant(T, (tx) => tx.assignments.userIdsAssignedInTenant(asked));
+    expect([...got].sort()).toEqual([staff.id, former.id].sort());
+    expect((await inTenant(T, (tx) => tx.assignments.userIdsAssignedInTenant([]))).size).toBe(0);
+  });
+
   it('IAM-05: listUsersInTenant filters staff/consumers and visible properties, groups assignments and paginates by user', async () => {
     const T = '0193a1c2-7b4e-7c1d-9f00-0000000000dd';
     const users = [await user(), await user(), await user(), await user()];
