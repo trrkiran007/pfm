@@ -285,6 +285,29 @@ export const ChequeBounceChargeSkippedPayloadSchema = z
 export type ChequeBounceChargeSkippedPayload = z.infer<typeof ChequeBounceChargeSkippedPayloadSchema>;
 export type ReceiptCancelledPayload = z.infer<typeof ReceiptCancelledPayloadSchema>;
 
+/**
+ * I5 slice 4 (PAY-03, NFR-13): an online payment the gateway reported failed (`initiated` -> `failed`). Ids, the property-local
+ * day and digit-string paise only; never a gateway error text, an instrument detail or a name. Strict.
+ */
+export const PAYMENT_FAILED_V1 = 'receivables.payment.failed.v1';
+
+export const PaymentFailedPayloadSchema = z
+  .object({
+    paymentId: UuidSchema,
+    accountId: UuidSchema,
+    collectingEntityId: UuidSchema,
+    channel: z.literal('online'),
+    amountMinor: Digits,
+    failedOn: LocalDate,
+  })
+  .strict();
+export type PaymentFailedPayload = z.infer<typeof PaymentFailedPayloadSchema>;
+
+/** I5 slice 4: the online payment events (ADR-0006), registered apart from the committed lists. */
+export const ONLINE_PAYMENT_EVENT_SCHEMAS = {
+  [PAYMENT_FAILED_V1]: PaymentFailedPayloadSchema,
+} as const;
+
 /** The cheque events (ADR-0006), registered apart from the committed lists. */
 export const CHEQUE_EVENT_SCHEMAS = {
   [CHEQUE_BOUNCED_V1]: ChequeBouncedPayloadSchema,

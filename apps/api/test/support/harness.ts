@@ -87,7 +87,15 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
   const invites = new FakeInvitationSender();
   const uploads = new FakeUploadSigner();
   const env = loadEnv({ NODE_ENV: 'test', DATABASE_URL: db.url('ps_app'), REDIS_URL: 'redis://127.0.0.1:6399' });
-  const built = await buildServices({ env, clock, otpSender: otp, invitationSender: invites, uploads });
+  // I5 slice 4 (ADR-0016): the webhook's tenant directory reads through the test database's ps_system pool.
+  const built = await buildServices({
+    env,
+    clock,
+    otpSender: otp,
+    invitationSender: invites,
+    uploads,
+    systemPool: db.systemPool,
+  });
   const app = await createApp(
     {
       readiness: { database: async () => true, redis: async () => true },

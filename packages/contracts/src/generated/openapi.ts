@@ -3519,6 +3519,116 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/payments/online/orders': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Open an online payment order (Razorpay hosted checkout) for open invoices of one account
+     * @description PAY-01 / BR-PAY-01 / PAY-02 / OQ-08 / OQ-102 / OQ-110. By a tenant administrator, property manager or accountant (front desk records cash only, OQ-105). The invoices belong to one billable account and are posted or partially paid with something open (what a cheque holds provisionally is not open, OQ-132). With partial payment off the amount is exactly their open total; with it on, from the configured minimum (1 paise when none, OQ-111) to the open total. The order is created at the gateway through the live credential of the collecting entity in force (PAY-08; none is 422 GATEWAY_NOT_CONFIGURED; the gateway unreachable is 503 GATEWAY_UNAVAILABLE and nothing is stored) and the payment is stored initiated. The answer carries only what hosted checkout needs, never a secret (BR-PAY-09). Limited per user (429). Idempotent (ADR-0007); a replay answers the payment as it is now.
+     *
+     *     Requirements: PAY-01, PAY-02, PAY-08, BR-PAY-01, BR-PAY-09, OQ-08, OQ-102, OQ-111, OQ-132
+     */
+    post: operations['createOnlinePaymentOrder'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/payments/{paymentId}/verify': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Verify an online payment with the gateway, server to server
+     * @description PAY-03 / BR-PAY-01 / BR-PAY-02 / BR-PAY-03. The gateway payment id from hosted checkout is fetched from the gateway; the client’s claim is never trusted (an optional checkout signature is checked first, a mismatch is 400). Captured posts the payment through the same idempotent application as the webhook (one payment, one receipt, whichever arrives first); failed moves it to failed; any other status leaves it initiated. A payment of another order is 400; an offline payment is 409 INVALID_STATE. By a tenant administrator, property manager or accountant. Limited per user (429). Idempotent (ADR-0007).
+     *
+     *     Requirements: PAY-03, BR-PAY-01, BR-PAY-02, BR-PAY-03
+     */
+    post: operations['verifyOnlinePayment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/invoices/{invoiceId}/pay': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pay one of the consumer’s own invoices online (Razorpay hosted checkout)
+     * @description PAY-01 / BR-ACC-02 / BR-PAY-01 / PAY-02. An invoice of the consumer’s own member account or of a unit they occupy now; another invoice is an audited 404. The property is the propertyId query or the active one. The amount rules, the gateway and the answer are those of createOnlinePaymentOrder. Idempotent (ADR-0007).
+     *
+     *     Requirements: PAY-01, PAY-02, BR-ACC-02, BR-PAY-01, BR-PAY-09
+     */
+    post: operations['payMyInvoice'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/payments/{paymentId}/verify': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Verify the consumer’s own online payment with the gateway after checkout
+     * @description PAY-03 / BR-ACC-02. As verifyOnlinePayment, for an online payment of the consumer’s own accounts; another is an audited 404. Idempotent (ADR-0007).
+     *
+     *     Requirements: PAY-03, BR-ACC-02, BR-PAY-02
+     */
+    post: operations['verifyMyOnlinePayment'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/webhooks/payments/razorpay/{credentialId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Razorpay webhook of one gateway credential (unauthenticated; signature only)
+     * @description PAY-03 / BR-PAY-02 / OQ-107 / OQ-115 / NFR-08 / NFR-13 / ADR-0016. The credential id names the tenant and property; nothing else is trusted. The X-Razorpay-Signature header (HMAC-SHA256 of the exact body under the credential’s webhook secret) is checked; a bad or missing one is 400 WEBHOOK_SIGNATURE_INVALID, changes nothing and keeps only the body’s hash. A verified event (X-Razorpay-Event-Id required) is stored before the answer, once per credential and event id, and applied once on the gateway payment id: a repeated delivery changes nothing. An unknown order, an order of another credential or a different amount is stored, answered 200 and flagged for review with an alert; it is never applied to another entity. A replaced credential keeps verifying its own orders. A lock collision while applying is 409 so the gateway delivers again. Limited per credential (429).
+     *
+     *     Requirements: PAY-03, BR-PAY-01, BR-PAY-02, BR-PAY-03, OQ-107, OQ-115, NFR-08, NFR-13
+     */
+    post: operations['receiveRazorpayWebhook'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7187,6 +7297,76 @@ export interface components {
     ConsumerPaymentList: {
       items: components['schemas']['ConsumerPayment'][];
       pageInfo: components['schemas']['PageInfo'];
+    };
+    OnlinePayment: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      paymentId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string;
+      /** @enum {string} */
+      state: 'initiated' | 'success' | 'failed' | 'reversed';
+      amountMinor: number;
+      /** @enum {string} */
+      currency: 'INR';
+      invoiceIds: string[];
+      /** @description Exactly what hosted checkout needs; never a secret (BR-PAY-09). */
+      checkout: {
+        /** @enum {string} */
+        provider: 'razorpay';
+        /** @description The public key id hosted checkout opens with (not a secret). */
+        keyId: string;
+        /** @example pay_SYNTH00000001 */
+        orderId: string;
+      };
+      allocatedMinor: number;
+      /** @description BR-PAY-03: what no longer fitted the invoices at application time (paid meanwhile) and became advance credit. */
+      advanceMinor: number;
+      receipt: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        id: string;
+        /** @description Display only (ADR-0008). */
+        number: string;
+        /** @enum {string} */
+        state: 'provisional' | 'issued' | 'cancelled';
+      } | null;
+      /** Format: date-time */
+      createdAt: string;
+      version: number;
+    };
+    CreateOnlineOrderBody: {
+      invoiceIds: string[];
+      /** @description BR-PAY-01 / PAY-02 / OQ-08: omitted pays the open total of the invoices; a part only when partial payment is on, from the configured minimum (1 paise when none, OQ-111) to the open total. */
+      amountMinor?: number;
+    };
+    VerifyOnlinePaymentBody: {
+      /** @example pay_SYNTH00000001 */
+      gatewayPaymentId: string;
+      signature?: string;
+    };
+    PayMyInvoiceBody: {
+      amountMinor?: number;
+    };
+    WebhookReceipt: {
+      /** @enum {boolean} */
+      received: true;
+    };
+    /** @description The Razorpay event as sent; verified against X-Razorpay-Signature. */
+    RazorpayWebhookBody: {
+      event?: string;
     };
   };
   responses: never;
@@ -29875,6 +30055,1017 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  createOnlinePaymentOrder: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "invoiceIds": [
+         *         "0196f4e0-7777-7fff-8aaa-000000000023"
+         *       ]
+         *     }
+         */
+        'application/json': components['schemas']['CreateOnlineOrderBody'];
+      };
+    };
+    responses: {
+      /** @description Open an online payment order (Razorpay hosted checkout) for open invoices of one account */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "paymentId": "0196f4e0-7777-7fff-8aaa-000000000041",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "state": "initiated",
+           *       "amountMinor": 118000,
+           *       "currency": "INR",
+           *       "invoiceIds": [
+           *         "0196f4e0-7777-7fff-8aaa-000000000023"
+           *       ],
+           *       "checkout": {
+           *         "provider": "razorpay",
+           *         "keyId": "rzp_test_SYNTH0001",
+           *         "orderId": "order_SYNTH00000001"
+           *       },
+           *       "allocatedMinor": 0,
+           *       "advanceMinor": 0,
+           *       "receipt": null,
+           *       "createdAt": "2026-11-27T10:00:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['OnlinePayment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: GATEWAY_NOT_CONFIGURED, NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "GATEWAY_NOT_CONFIGURED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Service unavailable, retry later (GATEWAY_UNAVAILABLE). Operation codes: GATEWAY_UNAVAILABLE. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "GATEWAY_UNAVAILABLE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  verifyOnlinePayment: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        paymentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "gatewayPaymentId": "pay_SYNTH00000001"
+         *     }
+         */
+        'application/json': components['schemas']['VerifyOnlinePaymentBody'];
+      };
+    };
+    responses: {
+      /** @description Verify an online payment with the gateway, server to server */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "paymentId": "0196f4e0-7777-7fff-8aaa-000000000041",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "state": "success",
+           *       "amountMinor": 118000,
+           *       "currency": "INR",
+           *       "invoiceIds": [
+           *         "0196f4e0-7777-7fff-8aaa-000000000023"
+           *       ],
+           *       "checkout": {
+           *         "provider": "razorpay",
+           *         "keyId": "rzp_test_SYNTH0001",
+           *         "orderId": "order_SYNTH00000001"
+           *       },
+           *       "allocatedMinor": 118000,
+           *       "advanceMinor": 0,
+           *       "receipt": {
+           *         "id": "0196f4e0-7777-7fff-8aaa-000000000042",
+           *         "number": "RCT/2627/000001",
+           *         "state": "issued"
+           *       },
+           *       "createdAt": "2026-11-27T10:00:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['OnlinePayment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Service unavailable, retry later (GATEWAY_UNAVAILABLE). Operation codes: GATEWAY_UNAVAILABLE. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "GATEWAY_UNAVAILABLE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  payMyInvoice: {
+    parameters: {
+      query?: {
+        propertyId?: string;
+      };
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        invoiceId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /** @example {} */
+        'application/json': components['schemas']['PayMyInvoiceBody'];
+      };
+    };
+    responses: {
+      /** @description Pay one of the consumer’s own invoices online (Razorpay hosted checkout) */
+      201: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "paymentId": "0196f4e0-7777-7fff-8aaa-000000000041",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "state": "initiated",
+           *       "amountMinor": 118000,
+           *       "currency": "INR",
+           *       "invoiceIds": [
+           *         "0196f4e0-7777-7fff-8aaa-000000000023"
+           *       ],
+           *       "checkout": {
+           *         "provider": "razorpay",
+           *         "keyId": "rzp_test_SYNTH0001",
+           *         "orderId": "order_SYNTH00000001"
+           *       },
+           *       "allocatedMinor": 0,
+           *       "advanceMinor": 0,
+           *       "receipt": null,
+           *       "createdAt": "2026-11-27T10:00:00.000Z",
+           *       "version": 1
+           *     }
+           */
+          'application/json': components['schemas']['OnlinePayment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: GATEWAY_NOT_CONFIGURED, NO_COLLECTING_ENTITY, PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "GATEWAY_NOT_CONFIGURED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Service unavailable, retry later (GATEWAY_UNAVAILABLE). Operation codes: GATEWAY_UNAVAILABLE. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "GATEWAY_UNAVAILABLE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  verifyMyOnlinePayment: {
+    parameters: {
+      query?: {
+        propertyId?: string;
+      };
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        paymentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "gatewayPaymentId": "pay_SYNTH00000001"
+         *     }
+         */
+        'application/json': components['schemas']['VerifyOnlinePaymentBody'];
+      };
+    };
+    responses: {
+      /** @description Verify the consumer’s own online payment with the gateway after checkout */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "paymentId": "0196f4e0-7777-7fff-8aaa-000000000041",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "state": "success",
+           *       "amountMinor": 118000,
+           *       "currency": "INR",
+           *       "invoiceIds": [
+           *         "0196f4e0-7777-7fff-8aaa-000000000023"
+           *       ],
+           *       "checkout": {
+           *         "provider": "razorpay",
+           *         "keyId": "rzp_test_SYNTH0001",
+           *         "orderId": "order_SYNTH00000001"
+           *       },
+           *       "allocatedMinor": 118000,
+           *       "advanceMinor": 0,
+           *       "receipt": {
+           *         "id": "0196f4e0-7777-7fff-8aaa-000000000042",
+           *         "number": "RCT/2627/000001",
+           *         "state": "issued"
+           *       },
+           *       "createdAt": "2026-11-27T10:00:00.000Z",
+           *       "version": 2
+           *     }
+           */
+          'application/json': components['schemas']['OnlinePayment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Service unavailable, retry later (GATEWAY_UNAVAILABLE). Operation codes: GATEWAY_UNAVAILABLE. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "GATEWAY_UNAVAILABLE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  receiveRazorpayWebhook: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        credentialId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "event": "payment.captured"
+         *     }
+         */
+        'application/json': components['schemas']['RazorpayWebhookBody'];
+      };
+    };
+    responses: {
+      /** @description Razorpay webhook of one gateway credential (unauthenticated; signature only) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "received": true
+           *     }
+           */
+          'application/json': components['schemas']['WebhookReceipt'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: WEBHOOK_SIGNATURE_INVALID, VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "WEBHOOK_SIGNATURE_INVALID",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: CONFLICT. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

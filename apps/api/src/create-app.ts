@@ -11,6 +11,12 @@ import { clientVersionMiddleware } from './http/client-version';
 import { ErrorEnvelopeFilter } from './http/error-envelope.filter';
 import { requestIdMiddleware, requestIdOf } from './http/request-id';
 
+/**
+ * I5 slice 4 (PAY-03, ADR-0016): the Razorpay webhook route. Its body is kept as the exact bytes (the signature covers them),
+ * up to 256 KB, whatever the content type.
+ */
+const RAZORPAY_WEBHOOK_PATH = /^\/api\/v1\/webhooks\/payments\/razorpay\/[^/?]+\/?(\?|$)/;
+
 /** C3: the invoice run preview route (BIL-05, BIL-08), with or without a query string, and nothing beneath it. */
 const INVOICE_RUN_PREVIEW_PATH = /^\/api\/v1\/properties\/[^/]+\/invoice-runs\/?(\?|$)/;
 
@@ -42,6 +48,11 @@ export async function createApp(
   // C3 / BIL-08: a preview of an invoice run may carry 5,000 targets, so that one route takes a 1 MB JSON body (the
   // documented maximum of 5,000 targets is not refused as too large). Every other route keeps the default limit. The
   // first parser that reads the body marks it parsed, so the default parser below then skips it.
+  // PAY-03: the webhook's raw body first, so no JSON parser touches it before its signature is checked.
+  app.useBodyParser('raw', {
+    limit: '256kb',
+    type: (req: IncomingMessage) => req.method === 'POST' && RAZORPAY_WEBHOOK_PATH.test(req.url ?? ''),
+  });
   app.useBodyParser('json', {
     limit: '1mb',
     type: (req: IncomingMessage) =>
@@ -87,8 +98,9 @@ export async function createApp(
   app.use(clientVersionMiddleware(deps.info.minClientVersion));
   if (opts.rateLimiter) app.use(authRateLimit(opts.rateLimiter));
 
-  // Webhooks stay at the root (section 11) and are not versioned by the client's API version.
-  app.setGlobalPrefix('api', { exclude: ['webhooks/{*path}'] });
+  // I5 slice 4 (ADR-0016): the payment webhook is served at /api/v1/webhooks/payments/razorpay/{credentialId}, the path the
+  // contract has published since slice 1 (razorpayWebhookPath); no route is served at the root any more.
+  app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   app.useGlobalFilters(
     new ErrorEnvelopeFilter((error, requestId) => opts.logger?.error({ err: error, requestId }, 'unhandled error')),

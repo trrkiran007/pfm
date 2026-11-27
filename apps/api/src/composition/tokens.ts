@@ -31,6 +31,7 @@ import type {
   StatementService,
   ConsumerDocumentService,
   PaymentService as OfflinePaymentService,
+  OnlinePaymentService,
 } from '@propsquare/application-receivables';
 
 // DI tokens. NestJS code always uses @Inject(TOKEN): no reliance on emitted decorator metadata,
@@ -84,6 +85,8 @@ export interface AppServices {
     readonly gateway: GatewayCredentialService;
     /** I5 slice 2 (PAY-04, PAY-06, RCT-01, RCT-02, BR-PAY-06/07): offline payments, decisions, receipts and the /me reads. */
     readonly offlinePayments: OfflinePaymentService;
+    /** I5 slice 4 (PAY-01 to PAY-03): online orders, server verification and the Razorpay webhook. */
+    readonly online: OnlinePaymentService;
     readonly series: NumberSeriesService;
     /** I4 slice 2: ad-hoc invoices, cancellation (BIL-08, BIL-10) and the billable accounts (BR-MNY-04). */
     readonly invoices: InvoiceService;

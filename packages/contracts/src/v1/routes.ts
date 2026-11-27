@@ -28,6 +28,8 @@ import * as RDX from './receivables-documents';
 import * as RDD from './receivables-documents-docs';
 import * as RP from './receivables-payments';
 import * as RPD from './receivables-payments-docs';
+import * as RO from './receivables-online';
+import * as ROD from './receivables-online-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -2851,6 +2853,97 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RP.ReceiptList,
     errors: [400, 403, 404],
   }),
+  // I5 slice 4 (PAY-01 to PAY-03, PAY-08, BR-PAY-01 to BR-PAY-03): online orders, server verification and the Razorpay webhook,
+  // appended so that the existing route order is unchanged.
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/online/orders',
+    operationId: 'createOnlinePaymentOrder',
+    tag: 'payments',
+    codes: ROD.codes.createOnlinePaymentOrder,
+    examples: ROD.examples.createOnlinePaymentOrder,
+    summary: 'Open an online payment order (Razorpay hosted checkout) for open invoices of one account',
+    description:
+      'PAY-01 / BR-PAY-01 / PAY-02 / OQ-08 / OQ-102 / OQ-110. By a tenant administrator, property manager or accountant (front desk records cash only, OQ-105). The invoices belong to one billable account and are posted or partially paid with something open (what a cheque holds provisionally is not open, OQ-132). With partial payment off the amount is exactly their open total; with it on, from the configured minimum (1 paise when none, OQ-111) to the open total. The order is created at the gateway through the live credential of the collecting entity in force (PAY-08; none is 422 GATEWAY_NOT_CONFIGURED; the gateway unreachable is 503 GATEWAY_UNAVAILABLE and nothing is stored) and the payment is stored initiated. The answer carries only what hosted checkout needs, never a secret (BR-PAY-09). Limited per user (429). Idempotent (ADR-0007); a replay answers the payment as it is now.',
+    requirements: ['PAY-01', 'PAY-02', 'PAY-08', 'BR-PAY-01', 'BR-PAY-09', 'OQ-08', 'OQ-102', 'OQ-111', 'OQ-132'],
+    params: RC.ReceivablesParams,
+    body: RO.CreateOnlineOrderBody,
+    response: RO.OnlinePaymentView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/verify',
+    operationId: 'verifyOnlinePayment',
+    tag: 'payments',
+    codes: ROD.codes.verifyOnlinePayment,
+    examples: ROD.examples.verifyOnlinePayment,
+    summary: 'Verify an online payment with the gateway, server to server',
+    description:
+      'PAY-03 / BR-PAY-01 / BR-PAY-02 / BR-PAY-03. The gateway payment id from hosted checkout is fetched from the gateway; the client’s claim is never trusted (an optional checkout signature is checked first, a mismatch is 400). Captured posts the payment through the same idempotent application as the webhook (one payment, one receipt, whichever arrives first); failed moves it to failed; any other status leaves it initiated. A payment of another order is 400; an offline payment is 409 INVALID_STATE. By a tenant administrator, property manager or accountant. Limited per user (429). Idempotent (ADR-0007).',
+    requirements: ['PAY-03', 'BR-PAY-01', 'BR-PAY-02', 'BR-PAY-03'],
+    params: RO.OnlinePaymentItemParams,
+    body: RO.VerifyOnlinePaymentBody,
+    response: RO.OnlinePaymentView,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/me/invoices/{invoiceId}/pay',
+    operationId: 'payMyInvoice',
+    tag: 'me',
+    codes: ROD.codes.payMyInvoice,
+    examples: ROD.examples.payMyInvoice,
+    summary: 'Pay one of the consumer’s own invoices online (Razorpay hosted checkout)',
+    description:
+      'PAY-01 / BR-ACC-02 / BR-PAY-01 / PAY-02. An invoice of the consumer’s own member account or of a unit they occupy now; another invoice is an audited 404. The property is the propertyId query or the active one. The amount rules, the gateway and the answer are those of createOnlinePaymentOrder. Idempotent (ADR-0007).',
+    requirements: ['PAY-01', 'PAY-02', 'BR-ACC-02', 'BR-PAY-01', 'BR-PAY-09'],
+    params: RO.MyInvoicePayParams,
+    query: RDX.ConsumerPropertyQuery,
+    body: RO.PayMyInvoiceBody,
+    response: RO.OnlinePaymentView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/me/payments/{paymentId}/verify',
+    operationId: 'verifyMyOnlinePayment',
+    tag: 'me',
+    codes: ROD.codes.verifyMyOnlinePayment,
+    examples: ROD.examples.verifyMyOnlinePayment,
+    summary: 'Verify the consumer’s own online payment with the gateway after checkout',
+    description:
+      'PAY-03 / BR-ACC-02. As verifyOnlinePayment, for an online payment of the consumer’s own accounts; another is an audited 404. Idempotent (ADR-0007).',
+    requirements: ['PAY-03', 'BR-ACC-02', 'BR-PAY-02'],
+    params: RO.MyPaymentParams,
+    query: RDX.ConsumerPropertyQuery,
+    body: RO.VerifyOnlinePaymentBody,
+    response: RO.OnlinePaymentView,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+    idempotent: true,
+  }),
+  {
+    method: 'post',
+    path: '/webhooks/payments/razorpay/{credentialId}',
+    operationId: 'receiveRazorpayWebhook',
+    tag: 'payments',
+    codes: ROD.codes.receiveRazorpayWebhook,
+    examples: ROD.examples.receiveRazorpayWebhook,
+    summary: 'Razorpay webhook of one gateway credential (unauthenticated; signature only)',
+    description:
+      'PAY-03 / BR-PAY-02 / OQ-107 / OQ-115 / NFR-08 / NFR-13 / ADR-0016. The credential id names the tenant and property; nothing else is trusted. The X-Razorpay-Signature header (HMAC-SHA256 of the exact body under the credential’s webhook secret) is checked; a bad or missing one is 400 WEBHOOK_SIGNATURE_INVALID, changes nothing and keeps only the body’s hash. A verified event (X-Razorpay-Event-Id required) is stored before the answer, once per credential and event id, and applied once on the gateway payment id: a repeated delivery changes nothing. An unknown order, an order of another credential or a different amount is stored, answered 200 and flagged for review with an alert; it is never applied to another entity. A replaced credential keeps verifying its own orders. A lock collision while applying is 409 so the gateway delivers again. Limited per credential (429).',
+    requirements: ['PAY-03', 'BR-PAY-01', 'BR-PAY-02', 'BR-PAY-03', 'OQ-107', 'OQ-115', 'NFR-08', 'NFR-13'],
+    auth: false,
+    params: RO.RazorpayWebhookParams,
+    body: RO.RazorpayWebhookBody,
+    response: RO.WebhookReceipt,
+    errors: [400, 404, 409, 429],
+  },
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */
@@ -2872,6 +2965,7 @@ const ERROR_TEXT: Record<number, string> = {
   423: 'Account locked after repeated failures (ACCOUNT_LOCKED)',
   426: 'Client too old (CLIENT_UPDATE_REQUIRED)',
   429: 'Rate limited (RATE_LIMITED)',
+  503: 'Service unavailable, retry later (GATEWAY_UNAVAILABLE)',
 };
 
 /** C2: an error envelope example for one stable code. The message is translatable, so the example is generic. */
