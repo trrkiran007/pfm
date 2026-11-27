@@ -30,6 +30,8 @@ import * as RP from './receivables-payments';
 import * as RPD from './receivables-payments-docs';
 import * as RO from './receivables-online';
 import * as ROD from './receivables-online-docs';
+import * as RRC from './receivables-receipt-documents';
+import * as RRCD from './receivables-receipt-documents-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -3030,6 +3032,119 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RP.PaymentView,
     errors: [400, 403, 404, 409, 422],
   }),
+  // I5 slice 6 (RCT-01, RCT-03 to RCT-05, RCT-08, OQ-98, OQ-100, API-07): the document template, the receipt and instrument links
+  // and the public verification, appended so that the earlier routes keep their order. Tagged `documents`, `me` and `public`.
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/document-template',
+    operationId: 'getDocumentTemplate',
+    tag: 'documents',
+    codes: RRCD.codes.getDocumentTemplate,
+    examples: RRCD.examples.getDocumentTemplate,
+    summary: 'The receipt and invoice template of the property (logo, signature image, footer text)',
+    description:
+      'RCT-04 / OQ-100. Staff with billing_setup:read (the BRD matrix row of billing settings). Version 0 with nothing set until the first change. Images are named by their UUID; no object key is shown.',
+    requirements: ['RCT-04', 'OQ-100'],
+    params: RRC.DocumentTemplateParams,
+    response: RRC.DocumentTemplateView,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'put',
+    path: '/properties/{propertyId}/document-template',
+    operationId: 'putDocumentTemplate',
+    tag: 'documents',
+    codes: RRCD.codes.putDocumentTemplate,
+    examples: RRCD.examples.putDocumentTemplate,
+    summary: 'Change the receipt and invoice template of the property',
+    description:
+      'RCT-04 / OQ-100. Staff with billing_setup:update (tenant administrator, accountant). The whole template at the version last read (0 for the first; stale is 409 VERSION_CONFLICT). Each image id must name a logo or signature upload of this property whose stored object is a PNG or JPEG of at most 512 KiB of the type it was issued for (400 otherwise). Every change is a new version: receipts issued from now on and invoices posted from now on print it; a document already issued keeps the version it printed, and posted invoice PDFs are never re-rendered for a template change. Audited.',
+    requirements: ['RCT-04', 'OQ-100', 'API-07'],
+    params: RRC.DocumentTemplateParams,
+    body: RRC.PutDocumentTemplateBody,
+    response: RRC.DocumentTemplateView,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/document-template/image-uploads',
+    operationId: 'requestDocumentTemplateImageUpload',
+    tag: 'documents',
+    codes: RRCD.codes.requestDocumentTemplateImageUpload,
+    examples: RRCD.examples.requestDocumentTemplateImageUpload,
+    summary: 'A short-lived signed upload for the template logo or signature image',
+    description:
+      'RCT-04 / OQ-100 / API-07. Staff with billing_setup:update. The server makes the key (tenant, property and a new UUID, never a number) and records it; the answer names the image by its id. PNG or JPEG up to 512 KiB, link valid for 10 minutes, limited per user (429). The Idempotency-Key header is required (the OQ-135 precedent): a repeat returns the same image id with a fresh link; the key reused for another request is 422 IDEMPOTENCY_KEY_REUSED (ADR-0007).',
+    requirements: ['RCT-04', 'OQ-100', 'API-07', 'OQ-135'],
+    params: RRC.DocumentTemplateParams,
+    body: RRC.TemplateImageUploadBody,
+    response: RRC.TemplateImageUploadView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422, 429],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/receipts/{receiptId}/pdf',
+    operationId: 'getReceiptPdfLink',
+    tag: 'documents',
+    codes: RRCD.codes.getReceiptPdfLink,
+    examples: RRCD.examples.getReceiptPdfLink,
+    summary: 'A signed link to the rendered PDF of one receipt',
+    description:
+      'RCT-01 / RCT-03 / API-07 / ADR-0008. Staff with receipt:read. The link is short-lived (the property setting) and names the receipt by its UUID, never a number. The PDF shows the receipt as it stands now (Subject to Realisation while a cheque is not cleared, Cancelled with its cause once cancelled; the number is kept). While the worker has not rendered it the answer is 409 INVALID_STATE with the detail reason pdf_not_rendered (a receipt is rendered within 60 seconds, RCT-01). Another tenant’s or property’s receipt is 404 and is logged once.',
+    requirements: ['RCT-01', 'RCT-03', 'RCT-06', 'API-07', 'ADR-0008'],
+    params: RP.ReceiptItemParams,
+    response: RDX.SignedLinkView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payments/{paymentId}/instrument',
+    operationId: 'getPaymentInstrumentLink',
+    tag: 'documents',
+    codes: RRCD.codes.getPaymentInstrumentLink,
+    examples: RRCD.examples.getPaymentInstrumentLink,
+    summary: 'A signed link to the instrument photo of one payment (staff only)',
+    description:
+      'PAY-04 / OQ-119 / API-07. Staff with payment:read. The object key is the one stored on the payment, derived from the payment id, never from the request. A payment recorded without a photo is 409 INVALID_STATE with the detail reason no_instrument. Another tenant’s or property’s payment is 404 and is logged once.',
+    requirements: ['PAY-04', 'OQ-119', 'API-07'],
+    params: RP.PaymentItemParams,
+    response: RDX.SignedLinkView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/me/receipts/{receiptId}/pdf',
+    operationId: 'getMyReceiptPdfLink',
+    tag: 'me',
+    codes: RRCD.codes.getMyReceiptPdfLink,
+    examples: RRCD.examples.getMyReceiptPdfLink,
+    summary: 'A signed link to the PDF of a receipt of the consumer’s own account',
+    description:
+      'RCT-05 / BR-ACC-02 / API-07. The receipt of an account the consumer may see (their member account, a unit they occupy now); any other is 404 and is logged once. The same rule as staff: 409 INVALID_STATE with the detail pdf_not_rendered until the PDF is rendered.',
+    requirements: ['RCT-05', 'BR-ACC-02', 'API-07'],
+    params: RRC.MyReceiptParams,
+    query: RDX.ConsumerPropertyQuery,
+    response: RDX.SignedLinkView,
+    errors: [400, 403, 404, 409],
+  }),
+  {
+    method: 'get',
+    path: '/public/receipts/verify/{token}',
+    operationId: 'verifyReceipt',
+    tag: 'public',
+    codes: RRCD.codes.verifyReceipt,
+    examples: RRCD.examples.verifyReceipt,
+    summary: 'Verify a receipt from its printed code or QR (unauthenticated)',
+    description:
+      'RCT-08 / OQ-98 / ADR-0008 Addendum A2. No sign-in: the token printed on the receipt is the only input, and it grants nothing else (no PDF, no payer data, no session). The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. An unknown or malformed token is 404 NOT_FOUND with no detail. Limited per source address (429). The client-version check applies as on every route (the plan exempts only the payment webhook).',
+    requirements: ['RCT-08', 'OQ-98', 'OQ-15', 'ADR-0008', 'NFR-08'],
+    auth: false,
+    params: RRC.ReceiptVerifyParams,
+    response: RRC.PublicReceiptVerificationView,
+    errors: [404, 429],
+  },
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */

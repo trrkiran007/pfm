@@ -1,7 +1,13 @@
 import { z } from '../zod';
 import { UuidSchema } from '../common';
 import type { EventEnvelope } from './envelope';
-import { INVOICE_CANCELLED_V1, INVOICE_POSTED_V1, STATEMENT_REQUESTED_V1 } from './receivables';
+import {
+  INVOICE_CANCELLED_V1,
+  INVOICE_POSTED_V1,
+  RECEIPT_CANCELLED_V1,
+  RECEIPT_ISSUED_V1,
+  STATEMENT_REQUESTED_V1,
+} from './receivables';
 
 /**
  * BIL-07 / BIL-13 (ADR-0006, I5 slice 0): the dedicated render queue. A render request is derived from an outbox event by the
@@ -10,7 +16,17 @@ import { INVOICE_CANCELLED_V1, INVOICE_POSTED_V1, STATEMENT_REQUESTED_V1 } from 
  */
 export const RENDER_QUEUE = 'receivables-render';
 
-export const RENDER_KINDS = ['invoice_posted', 'invoice_cancelled', 'statement'] as const;
+/**
+ * I5 slice 6 (RCT-01, RCT-06, OQ-128): `receipt_issued` (a receipt issued, provisional or final, so a cheque clearing renders
+ * again) and `receipt_cancelled`, appended. The processor renders the receipt's current state, never the event's.
+ */
+export const RENDER_KINDS = [
+  'invoice_posted',
+  'invoice_cancelled',
+  'statement',
+  'receipt_issued',
+  'receipt_cancelled',
+] as const;
 
 /** A W3C trace context `traceparent` (version 00): the trace id and parent span id of the outbox event (CLAUDE.md section 10). */
 export const W3C_TRACEPARENT = /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
@@ -20,7 +36,7 @@ export const RenderRequestSchema = z
     kind: z.enum(RENDER_KINDS),
     tenantId: UuidSchema,
     propertyId: UuidSchema,
-    /** The invoice id for the invoice kinds, the statement export id for `statement`. */
+    /** The invoice id for the invoice kinds, the statement export id for `statement`, the receipt id for the receipt kinds. */
     subjectId: UuidSchema,
     /** The outbox event that asked for the render; the job id and the inbox key of the render. */
     eventId: UuidSchema,
@@ -58,6 +74,14 @@ function requestOf(event: EventEnvelope): RenderRequest | null {
     case STATEMENT_REQUESTED_V1:
       return typeof payload.statementExportId === 'string'
         ? { ...base, kind: 'statement', subjectId: payload.statementExportId }
+        : null;
+    case RECEIPT_ISSUED_V1:
+      return typeof payload.receiptId === 'string'
+        ? { ...base, kind: 'receipt_issued', subjectId: payload.receiptId }
+        : null;
+    case RECEIPT_CANCELLED_V1:
+      return typeof payload.receiptId === 'string'
+        ? { ...base, kind: 'receipt_cancelled', subjectId: payload.receiptId }
         : null;
     default:
       return null;
