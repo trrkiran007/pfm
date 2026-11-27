@@ -1,13 +1,27 @@
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { ReceivablesUnitOfWork } from './ports';
-import { INVOICE_POSTED } from './events';
+import { INVOICE_POSTED, PAYMENT_SUCCEEDED } from './events';
 
 /** The consumer name the receivables notifier records in the inbox (ADR-0006, one name for the context). */
 export const RECEIVABLES_NOTIFIER_CONSUMER = 'receivables.notifier';
 /** The stable template key of the resident's invoice notice (the templates themselves arrive in I7). */
 export const INVOICE_ISSUED_TEMPLATE = 'receivables.invoice.issued';
 
-export type ReceivablesNotifyOutcome = 'sent' | 'duplicate' | 'no_recipient' | 'opening';
+export type ReceivablesNotifyOutcome = 'sent' | 'duplicate' | 'no_recipient' | 'opening' | 'not_paid_meanwhile';
+
+/** BR-PAY-03: the stable template key of the payer's notice that an online payment became advance credit (templates in I7). */
+export const PAYMENT_PAID_MEANWHILE_TEMPLATE = 'receivables.payment.paid-meanwhile';
+
+export interface PaymentSucceededInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly payload: {
+    readonly paymentId: string;
+    readonly channel: 'offline' | 'online';
+    readonly advanceMinor: string;
+  };
+}
 
 export interface InvoicePostedInput {
   readonly eventId: string;
@@ -27,7 +41,7 @@ export class ReceivablesNotifier {
 
   /** The event types the notifier subscribes to. */
   static get eventTypes(): readonly string[] {
-    return [INVOICE_POSTED];
+    return [INVOICE_POSTED, PAYMENT_SUCCEEDED];
   }
 
   constructor(private readonly d: { readonly uow: ReceivablesUnitOfWork; readonly notifications: NotificationPort }) {}
@@ -55,6 +69,36 @@ export class ReceivablesNotifier {
           dueDate: invoice.dueDate,
           totalMinor: invoice.totalMinor.toString(),
         },
+        idempotencyKey: input.eventId,
+      });
+      await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
+      return 'sent';
+    });
+  }
+
+  /**
+   * BR-PAY-03 (I5 slice 4): an online payment whose invoices were paid meanwhile became advance credit, so its payer is told. The
+   * payer is the user who opened the order. Any other succeeded payment sends nothing. The data carries ids and paise only.
+   */
+  async handlePaymentSucceeded(input: PaymentSucceededInput): Promise<ReceivablesNotifyOutcome> {
+    return this.d.uow.run({ tenantId: input.tenantId, propertyId: input.propertyId, userId: null }, async (tx) => {
+      if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
+      const advance = /^\d+$/.test(input.payload.advanceMinor) ? BigInt(input.payload.advanceMinor) : 0n;
+      if (input.payload.channel !== 'online' || advance === 0n) {
+        await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
+        return 'not_paid_meanwhile';
+      }
+      const payment = await tx.payments.get(input.payload.paymentId);
+      if (!payment || payment.recordedBy === null) {
+        await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
+        return 'no_recipient';
+      }
+      await this.d.notifications.send({
+        tenantId: input.tenantId,
+        propertyId: input.propertyId,
+        recipient: { userId: payment.recordedBy },
+        templateKey: PAYMENT_PAID_MEANWHILE_TEMPLATE,
+        data: { paymentId: payment.id, advanceMinor: advance.toString() },
         idempotencyKey: input.eventId,
       });
       await tx.inbox.record(this.consumer, input.eventId, input.tenantId);

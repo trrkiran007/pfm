@@ -170,3 +170,19 @@ export interface ChequeBounceChargeSkippedPayload extends Record<string, unknown
     'charge_head_inactive' | 'unit_not_billable' | 'member_archived' | 'party_mismatch' | 'charge_not_postable';
   readonly errorCode: string | null;
 }
+
+/**
+ * I5 slice 4 (PAY-03, NFR-13): an online payment the gateway reported failed (`initiated` -> `failed`). Ids, the property-local
+ * day and paise as digit strings only; never a gateway error text, an instrument detail or a name.
+ */
+export const PAYMENT_FAILED = 'receivables.payment.failed.v1';
+
+export interface PaymentFailedPayload extends Record<string, unknown> {
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly collectingEntityId: string;
+  readonly channel: 'online';
+  readonly amountMinor: string;
+  /** The property-local day the failure was applied. */
+  readonly failedOn: string;
+}

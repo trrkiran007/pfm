@@ -30,6 +30,7 @@ import {
   readsBounceParty,
   receiptWatermark,
   ReceivablesErrorCodes,
+  paidMeanwhileSplit,
   requireReason,
   seriesStartYear,
   validateManualAllocation,
@@ -635,7 +636,7 @@ export interface PostedPayment {
  * receipt series, locked last; the events leave through the outbox. `onStale` decides how a manual allocation that no longer
  * fits is answered (400 when recording, 409 when a confirmation finds the invoices changed).
  */
-async function postPayment(
+export async function postPayment(
   tx: ReceivablesTx,
   ctx: PostingContext,
   gate: PostingGate,
@@ -644,6 +645,11 @@ async function postPayment(
   account: AccountRow,
   onStale: 'validation' | 'conflict',
   override?: AllocationOverride,
+  /**
+   * I5 slice 4 (BR-PAY-03): an online payment settles only the invoices its order was created for, as they stand now, oldest due
+   * first; what no longer fits (paid, cancelled or held meanwhile) becomes its `payment_overpayment` advance.
+   */
+  within?: readonly string[],
 ): Promise<PostedPayment> {
   // OQ-123 / ADR-0015 addendum E: the receipt date, its financial year and the ledger business date are the posting day in
   // the property timezone; payment_date stays a display field on the payment and the receipt.
@@ -662,9 +668,20 @@ async function postPayment(
   const provisional = await tx.payments.provisionalOutstanding(open.map((o) => o.invoice.id));
   const invoices = open.map((o) => allocationInvoiceOf(o.invoice, o.lines, provisional.get(o.invoice.id) ?? 0n));
   const manual = override === undefined ? payment.manualAllocation : override === 'oldest_due' ? null : override;
-  const chosen = manual
-    ? validateManualAllocation({ amountMinor: payment.amountMinor, invoices, requested: manual })
-    : allocate(payment.amountMinor, invoices);
+  const split =
+    within === undefined
+      ? null
+      : paidMeanwhileSplit(
+          payment.amountMinor,
+          invoices.filter((i) => within.includes(i.invoiceId)),
+        );
+  const chosen = split
+    ? split.ok
+      ? ok(split.value.allocation)
+      : split
+    : manual
+      ? validateManualAllocation({ amountMinor: payment.amountMinor, invoices, requested: manual })
+      : allocate(payment.amountMinor, invoices);
   // Architect M4: the recorded intent that went stale is a documented conflict; an explicit override is checked as input.
   if (!chosen.ok && manual && override === undefined && onStale === 'conflict')
     abort(

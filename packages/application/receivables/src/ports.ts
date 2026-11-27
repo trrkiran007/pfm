@@ -322,6 +322,8 @@ export interface ReceivablesTx {
   readonly payments: PaymentRepository;
   /** I5 slice 2 (RCT-01, RCT-02, BR-PAY-08): one receipt per posted payment. */
   readonly receipts: ReceiptRepository;
+  /** I5 slice 4 (PAY-03, BR-PAY-02, OQ-107): the raw gateway events received on the webhook (migration 0065). */
+  readonly gatewayEvents: GatewayEventRepository;
   /** I4 slice 7 fix 2 (F5 rework): the render leases of the document consumers (migration 0040). */
   readonly renderClaims: RenderClaimRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
@@ -1210,6 +1212,14 @@ export interface PaymentRow {
    * decides when the cheque's money takes effect. Null for other modes and for a cheque still waiting for confirmation.
    */
   readonly creditOnReceipt?: boolean | null;
+  /**
+   * I5 slice 4 (PAY-01, PAY-03, BR-PAY-02, migration 0064): an online payment's gateway credential and order, the invoices the
+   * order was created for, and the gateway payment id once the gateway reports one (unique per credential). None offline.
+   */
+  readonly gatewayCredentialId?: string | null;
+  readonly gatewayOrderId?: string | null;
+  readonly gatewayPaymentId?: string | null;
+  readonly orderInvoiceIds?: readonly string[] | null;
   readonly postedAt: Date | null;
   readonly createdAt: Date;
   readonly version: number;
@@ -1337,6 +1347,8 @@ export interface PaymentRepository {
   insertInstrumentUpload(row: InstrumentUploadRow): Promise<void>;
   /** I5 slice 3 (OQ-119): the issued upload of this key in the property, and whether a payment uses it; null when none. */
   instrumentUpload(key: string): Promise<{ readonly id: string; readonly used: boolean } | null>;
+  /** I5 slice 4 (PAY-03, OQ-107): the online payment of this gateway order in the property, or null (no lock). */
+  byGatewayOrder(gatewayOrderId: string): Promise<PaymentRow | null>;
 }
 
 /** OQ-120 (F1): the sealed copy of a receipt's verification token and the version of the key that sealed it. */
@@ -1394,5 +1406,138 @@ export interface ReceiptRepository {
     id: string,
     next: { readonly state: ReceiptState; readonly cancelledAt: Date | null },
     expectedVersion: number,
+  ): Promise<boolean>;
+}
+
+// ---------- I5 slice 4: online payments (PAY-01 to PAY-03, PAY-08, BR-PAY-01 to BR-PAY-03, BR-PAY-09, OQ-101, OQ-107, OQ-115) ----------
+
+/** A gateway order as the gateway reports it (Razorpay `order`): amounts in paise. */
+export interface GatewayOrder {
+  readonly orderId: string;
+  readonly amountMinor: bigint;
+  readonly currency: string;
+  /** Razorpay: `created`, `attempted` or `paid`. */
+  readonly status: string;
+}
+
+/** A gateway payment as the gateway reports it (Razorpay `payment`); only ids, the amount and the status, never instrument data. */
+export interface GatewayPayment {
+  readonly paymentId: string;
+  readonly orderId: string | null;
+  readonly amountMinor: bigint;
+  readonly currency: string;
+  /** Razorpay: `created`, `authorized`, `captured`, `refunded` or `failed`. */
+  readonly status: string;
+}
+
+/** One webhook event as the adapter reads it: its type and the payment it carries (null when it carries none). */
+export interface GatewayWebhookEvent {
+  readonly eventType: string;
+  readonly payment: GatewayPayment | null;
+  /** The parsed JSON body, stored raw for review (a valid signature only). */
+  readonly body: unknown;
+}
+
+/**
+ * PAY-03 / NFR-13: what the adapter read of a webhook body. `payloadHash` is the SHA-256 (hex) of the raw bytes, kept for every
+ * delivery; the body itself only when the signature is valid. `event` is null for a valid signature over a body that is not a
+ * Razorpay event.
+ */
+export type GatewayWebhookReading =
+  | { readonly valid: false; readonly payloadHash: string }
+  | { readonly valid: true; readonly payloadHash: string; readonly event: GatewayWebhookEvent | null };
+
+/**
+ * PAY-01 / PAY-03 / PAY-08 / BR-PAY-09: the payment gateway (Razorpay, hosted checkout). Each call takes the stored credential
+ * with its sealed secrets; the adapter opens them inside the call and never returns, logs or keeps them. A call that cannot reach
+ * the gateway, times out or is refused throws (the use case answers GATEWAY_UNAVAILABLE); `fetch*` answer null for an id the
+ * gateway does not know. The webhook signature (HMAC-SHA256 of the raw body under the webhook secret) and the checkout signature
+ * (HMAC-SHA256 of `order_id|payment_id` under the key secret) are checked here, never in the domain.
+ */
+export interface PaymentGateway {
+  createOrder(
+    credential: GatewayCredentialRow,
+    input: {
+      readonly amountMinor: bigint;
+      readonly currency: 'INR';
+      /** Our payment id (Razorpay's `receipt`, at most 40 characters). */
+      readonly receipt: string;
+      /** Ids only (CLAUDE.md section 10). */
+      readonly notes: Readonly<Record<string, string>>;
+    },
+  ): Promise<GatewayOrder>;
+  fetchPayment(credential: GatewayCredentialRow, gatewayPaymentId: string): Promise<GatewayPayment | null>;
+  fetchOrder(credential: GatewayCredentialRow, gatewayOrderId: string): Promise<GatewayOrder | null>;
+  readWebhook(
+    credential: GatewayCredentialRow,
+    rawBody: Uint8Array,
+    signature: string | null,
+  ): Promise<GatewayWebhookReading>;
+  checkoutSignatureValid(
+    credential: GatewayCredentialRow,
+    gatewayOrderId: string,
+    gatewayPaymentId: string,
+    signature: string,
+  ): Promise<boolean>;
+}
+
+/**
+ * PAY-03 / NFR-08 / ADR-0016: the one cross-tenant read of the webhook. A credential id names its tenant, property and collecting
+ * entity and nothing else (the `ps_system` lookup); every further query runs in a tenant RLS transaction.
+ */
+export interface WebhookCredentialResolver {
+  resolve(
+    credentialId: string,
+  ): Promise<{ readonly tenantId: string; readonly propertyId: string; readonly collectingEntityId: string } | null>;
+}
+
+/** NFR-13: the payment metrics and alerts. Names and ids only; never an amount of a person, a name, a token or a secret. */
+export interface GatewayMonitor {
+  count(metric: string, attrs: Readonly<Record<string, string>>): void;
+  alert(name: string, attrs: Readonly<Record<string, string>>): void;
+}
+
+/** PAY-03 / OQ-107: what applying a gateway event did; the review outcomes are flagged and alerted. */
+export type GatewayEventOutcome =
+  | 'applied'
+  | 'failed'
+  | 'duplicate'
+  | 'ignored'
+  | 'unknown_order'
+  | 'foreign_order'
+  | 'amount_mismatch'
+  | 'second_capture'
+  | 'captured_after_failure'
+  | 'refused';
+
+/** One raw gateway event as stored (migration 0065). A delivery with a bad signature keeps its hash only. */
+export interface GatewayEventRow {
+  readonly id: string;
+  readonly credentialId: string;
+  /** Razorpay's `X-Razorpay-Event-Id`; null for a delivery whose signature failed. */
+  readonly gatewayEventId: string | null;
+  readonly eventType: string | null;
+  readonly signatureValid: boolean;
+  readonly payloadHash: string;
+  /** The parsed body of a verified event; never stored for a bad signature. */
+  readonly payload: unknown;
+  readonly receivedAt: Date;
+  readonly processedAt: Date | null;
+  readonly outcome: GatewayEventOutcome | null;
+  readonly needsReview: boolean;
+}
+
+export interface GatewayEventRepository {
+  /**
+   * Stores a delivery. A verified event already stored for the credential (same gateway event id) is not stored again: the
+   * stored row is answered with `inserted` false.
+   */
+  record(
+    row: Omit<GatewayEventRow, 'processedAt' | 'outcome' | 'needsReview'>,
+  ): Promise<{ readonly row: GatewayEventRow; readonly inserted: boolean }>;
+  /** Marks a verified event processed with its outcome, once; false when it was processed already. */
+  markProcessed(
+    id: string,
+    result: { readonly outcome: GatewayEventOutcome; readonly needsReview: boolean; readonly processedAt: Date },
   ): Promise<boolean>;
 }
