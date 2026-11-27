@@ -69,6 +69,7 @@ const paymentSettings = {
   backdateLimitDays: 30,
   bounceChargeHeadId: null,
   bounceChargeMinor: null,
+  onlineOrderValidityMinutes: 1440,
   version: 1,
 };
 

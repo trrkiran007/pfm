@@ -5977,6 +5977,7 @@ export interface components {
        */
       bounceChargeHeadId: string | null;
       bounceChargeMinor: number | null;
+      onlineOrderValidityMinutes: number;
       version: number;
     };
     PatchPaymentSettings: {
@@ -5991,6 +5992,7 @@ export interface components {
        */
       bounceChargeHeadId?: string | null;
       bounceChargeMinor?: number | null;
+      onlineOrderValidityMinutes?: number;
       /** @description Current version of the record (optimistic locking). */
       version: number;
     };
@@ -20885,6 +20887,7 @@ export interface operations {
            *       "backdateLimitDays": 30,
            *       "bounceChargeHeadId": null,
            *       "bounceChargeMinor": null,
+           *       "onlineOrderValidityMinutes": 1440,
            *       "version": 1
            *     }
            */
@@ -20987,6 +20990,7 @@ export interface operations {
            *       "backdateLimitDays": 30,
            *       "bounceChargeHeadId": null,
            *       "bounceChargeMinor": null,
+           *       "onlineOrderValidityMinutes": 1440,
            *       "version": 2
            *     }
            */
@@ -30183,7 +30187,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -30620,7 +30624,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;

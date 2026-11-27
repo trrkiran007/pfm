@@ -7341,6 +7341,11 @@
             "minimum": 1,
             "maximum": 9007199254740991
           },
+          "onlineOrderValidityMinutes": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 10080
+          },
           "version": {
             "type": "integer"
           }
@@ -7353,6 +7358,7 @@
           "backdateLimitDays",
           "bounceChargeHeadId",
           "bounceChargeMinor",
+          "onlineOrderValidityMinutes",
           "version"
         ]
       },
@@ -7399,6 +7405,11 @@
             ],
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "onlineOrderValidityMinutes": {
+            "type": "integer",
+            "minimum": 15,
+            "maximum": 10080
           },
           "version": {
             "type": "integer",
@@ -30052,6 +30063,7 @@
                   "backdateLimitDays": 30,
                   "bounceChargeHeadId": null,
                   "bounceChargeMinor": null,
+                  "onlineOrderValidityMinutes": 1440,
                   "version": 1
                 }
               }
@@ -30179,6 +30191,7 @@
                   "backdateLimitDays": 30,
                   "bounceChargeHeadId": null,
                   "bounceChargeMinor": null,
+                  "onlineOrderValidityMinutes": 1440,
                   "version": 2
                 }
               }
@@ -42292,7 +42305,7 @@
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
             "content": {
               "application/json": {
                 "schema": {
@@ -42817,7 +42830,7 @@
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, ENTITY_CHANGE_PENDING, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
             "content": {
               "application/json": {
                 "schema": {

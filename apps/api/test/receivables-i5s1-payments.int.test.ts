@@ -52,6 +52,7 @@ describe('PAY-02 / BR-PAY-06 / BR-PAY-07 / OQ-103 payment settings', () => {
       backdateLimitDays: 30,
       bounceChargeHeadId: null,
       bounceChargeMinor: null,
+      onlineOrderValidityMinutes: 1440,
       version: 1,
     });
     expectDocumented('getPaymentSettings', res, 'getPaymentSettings');

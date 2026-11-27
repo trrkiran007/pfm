@@ -206,6 +206,8 @@ const PaymentSettingsFields = z.object({
   backdateLimitDays: z.number().int().min(0).max(365),
   bounceChargeHeadId: UuidV7Schema.nullable(),
   bounceChargeMinor: z.number().int().min(1).max(MAX_SAFE_PAISE).nullable(),
+  /** I5 slice 5 (OQ-150, OQ-141, additive): how long an online order stays payable, whole minutes from 15 to 7 days. */
+  onlineOrderValidityMinutes: z.number().int().min(15).max(10080),
 });
 
 export const PatchPaymentSettingsBody = PaymentSettingsFields.partial()
