@@ -1519,9 +1519,9 @@ export interface GatewayWebhookEvent {
 }
 
 /**
- * PAY-03 / NFR-13: what the adapter read of a webhook body. `payloadHash` is the SHA-256 (hex) of the raw bytes, kept for every
- * delivery; the body itself only when the signature is valid. `event` is null for a valid signature over a body that is not a
- * Razorpay event.
+ * PAY-03 / NFR-13: what the adapter read of a webhook body. `payloadHash` is the SHA-256 (hex) of the raw bytes (the dedupe key
+ * of a verified event, m3); the projection only when the signature is valid. `event` is null for a valid signature over a body
+ * that is not a Razorpay event.
  */
 export type GatewayWebhookReading =
   | { readonly valid: false; readonly payloadHash: string }
@@ -1584,7 +1584,10 @@ export type GatewayEventOutcome =
   | 'currency_mismatch'
   | 'refused';
 
-/** One raw gateway event as stored (migration 0065). A delivery with a bad signature keeps its hash only. */
+/**
+ * One verified gateway event as stored (migrations 0065 and 0067): its projection (OQ-144), never the raw body. Since the fix
+ * pass a delivery with a bad signature is not stored at all (m4); the 0065 shape for such rows stays in the schema.
+ */
 export interface GatewayEventRow {
   readonly id: string;
   readonly credentialId: string;

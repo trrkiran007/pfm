@@ -2,8 +2,9 @@ import type { GatewayEventOutcome, GatewayEventRepository, GatewayEventRow } fro
 import type { PoolClient } from '@propsquare/platform';
 
 /**
- * I5 slice 4 (PAY-03, BR-PAY-02, OQ-107, NFR-13; migration 0065): the raw gateway events of the webhook. Each statement runs on
- * the transaction's own connection and names the tenant and the property beside RLS (ADR-0004).
+ * I5 slice 4 (PAY-03, BR-PAY-02, OQ-107, NFR-13; migrations 0065 and 0067): the verified gateway events of the webhook, kept as
+ * their projection (OQ-144). Each statement runs on the transaction's own connection and names the tenant and the property beside
+ * RLS (ADR-0004).
  */
 interface GatewayEventDbRow {
   id: string;

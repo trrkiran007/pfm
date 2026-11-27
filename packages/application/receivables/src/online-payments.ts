@@ -59,9 +59,10 @@ export {
  * OQ-111, OQ-115; ADR-0006, ADR-0007, ADR-0011, ADR-0015, ADR-0016): online payments through hosted checkout.
  *
  * An order is created through the gateway with the live credential of the collecting entity in force and stored `initiated`.
- * Success comes only from a signature-verified webhook or a server-to-server fetch of the payment (PAY-03); both reach one
- * idempotent application on the gateway payment id (BR-PAY-02), which posts in one transaction in the ADR-0015 lock order. What
- * no longer fits the order's invoices then becomes advance and the payer is notified (BR-PAY-03). No gateway call happens inside
+ * Success comes only from gateway truth: a signature-verified webhook, a server-to-server fetch of the payment, or the sweep's
+ * fetch of the order (PAY-03, OQ-141); all reach one idempotent application on the gateway payment id (BR-PAY-02), which posts in
+ * one transaction in the ADR-0015 lock order. What no longer fits the order's invoices then becomes advance and the billing
+ * contact and the staff opener are notified (BR-PAY-03, OQ-145). No gateway call happens inside
  * a transaction (ADR-0007). The fix pass (OQ-141 to OQ-147, ADR-0016 as reworked) moved the one application of gateway truth
  * into the engine (online-engine.ts), shared with the worker's backstop and the sweep.
  */
