@@ -356,6 +356,15 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
           );
           return rows.length === 1;
         },
+        holds: async ({ consumer, subjectId, ownerId }) => {
+          // F2: the claim is still this owner's (a lapsed lease another render took over is not).
+          const { rows } = await client.query(
+            `SELECT 1 FROM receivables.render_claim
+              WHERE tenant_id = $1 AND property_id = $2 AND consumer = $3 AND subject_id = $4 AND owner_id = $5`,
+            [tenantId, propertyId, consumer, subjectId, ownerId],
+          );
+          return rows.length === 1;
+        },
         release: async ({ consumer, subjectId, ownerId }) => {
           await client.query(
             `DELETE FROM receivables.render_claim

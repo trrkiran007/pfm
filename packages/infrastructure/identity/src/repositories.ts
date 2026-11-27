@@ -308,6 +308,21 @@ export class DrizzleRoleAssignmentRepository implements RoleAssignmentRepository
       .returning();
     return rows.map(toAssignment);
   }
+  /** I5 slice 6 fix (m1): of these users, those with a staff assignment (active or not) in the tenant in context. */
+  async userIdsAssignedInTenant(userIds: readonly string[]): Promise<Set<string>> {
+    if (userIds.length === 0) return new Set();
+    const rows = await this.db
+      .selectDistinct({ userId: s.roleAssignment.userId })
+      .from(s.roleAssignment)
+      .where(
+        and(
+          inArray(s.roleAssignment.userId, [...userIds]),
+          ne(s.roleAssignment.role, 'CONSUMER'),
+          sql`${s.roleAssignment.tenantId} = platform.current_tenant_id()`,
+        ),
+      );
+    return new Set(rows.map((r) => r.userId));
+  }
   async countActiveStaffUsers() {
     const [r] = await this.db
       .select({ n: sql<number>`count(DISTINCT ${s.roleAssignment.userId})::int` })

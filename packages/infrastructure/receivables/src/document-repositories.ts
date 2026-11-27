@@ -38,6 +38,12 @@ export class PgDocumentTemplateRepository implements DocumentTemplateRepository 
       footerText: r.footer_text,
       logoImageId: r.logo_image_id,
       signatureImageId: r.signature_image_id,
+      logoFingerprint:
+        r.logo_sha256 && r.logo_size_bytes ? { sha256: r.logo_sha256, sizeBytes: r.logo_size_bytes } : null,
+      signatureFingerprint:
+        r.signature_sha256 && r.signature_size_bytes
+          ? { sha256: r.signature_sha256, sizeBytes: r.signature_size_bytes }
+          : null,
       createdAt: r.created_at,
     };
   }
@@ -70,8 +76,9 @@ export class PgDocumentTemplateRepository implements DocumentTemplateRepository 
          SELECT COALESCE(max(template_version), 0) AS v FROM receivables.document_template
           WHERE tenant_id = $2 AND property_id = $3)
        INSERT INTO receivables.document_template (id, tenant_id, property_id, template_version, footer_text, logo_image_id,
-         signature_image_id, created_at, updated_at, created_by, updated_by)
-       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $9 FROM latest WHERE latest.v = $10
+         signature_image_id, created_at, updated_at, created_by, updated_by, logo_sha256, logo_size_bytes, signature_sha256,
+         signature_size_bytes)
+       SELECT $1, $2, $3, $4, $5, $6, $7, $8, $8, $9, $9, $11, $12, $13, $14 FROM latest WHERE latest.v = $10
        ON CONFLICT ON CONSTRAINT document_template_version_once DO NOTHING
        RETURNING true AS inserted`,
       [
@@ -85,6 +92,11 @@ export class PgDocumentTemplateRepository implements DocumentTemplateRepository 
         row.createdAt,
         this.actorId,
         expectedVersion,
+        // m2 (migration 0075): the bytes of each named image as they are now.
+        row.logoFingerprint?.sha256 ?? null,
+        row.logoFingerprint?.sizeBytes ?? null,
+        row.signatureFingerprint?.sha256 ?? null,
+        row.signatureFingerprint?.sizeBytes ?? null,
       ],
     );
     return rows.length === 1;
@@ -123,9 +135,14 @@ interface TemplateDbRow {
   footer_text: string | null;
   logo_image_id: string | null;
   signature_image_id: string | null;
+  logo_sha256: string | null;
+  logo_size_bytes: number | null;
+  signature_sha256: string | null;
+  signature_size_bytes: number | null;
   created_at: Date;
 }
-const TEMPLATE_COLUMNS = 'template_version, footer_text, logo_image_id, signature_image_id, created_at';
+const TEMPLATE_COLUMNS =
+  'template_version, footer_text, logo_image_id, signature_image_id, logo_sha256, logo_size_bytes, signature_sha256, signature_size_bytes, created_at';
 
 interface ReceiptDocumentDbRow {
   receipt_id: string;

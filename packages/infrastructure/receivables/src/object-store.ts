@@ -1,6 +1,7 @@
 import { GetObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import type { ReceivablesObjectStore } from '@propsquare/application-receivables';
+import type { ImageFingerprint, ReceivablesObjectStore } from '@propsquare/application-receivables';
+import { fingerprintMatches, fingerprintOfBytes } from './fake-object-store';
 import { createS3Client } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 
@@ -65,16 +66,26 @@ export class S3ReceivablesObjectStore implements ReceivablesObjectStore {
     return { url, expiresAt: new Date(signingDate.getTime() + lifetimeSeconds * 1000).toISOString() };
   }
 
-  /** I5 slice 6 (RCT-04): the bytes of one stored object (the template images a render embeds), or null when none. */
-  async getObject(key: string): Promise<Uint8Array | null> {
+  /**
+   * I5 slice 6 (RCT-04): the bytes of one stored object (the template images a render embeds), or null when none; with
+   * `expected` (m2), only while they are still the bytes fingerprinted when the template named them.
+   */
+  async getObject(key: string, expected?: ImageFingerprint | null): Promise<Uint8Array | null> {
     try {
-      return new Uint8Array(await this.read(key));
+      const body = new Uint8Array(await this.read(key));
+      return !expected || fingerprintMatches(body, expected) ? body : null;
     } catch (e) {
       const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
       const name = (e as { name?: string }).name;
       if (status === 404 || name === 'NoSuchKey' || name === 'NotFound') return null;
       throw e;
     }
+  }
+
+  /** m2: the SHA-256 and size of one stored object, or null when none. */
+  async fingerprintOf(key: string): Promise<ImageFingerprint | null> {
+    const body = await this.getObject(key);
+    return body ? fingerprintOfBytes(body) : null;
   }
 
   /** The stored bytes of one object (tests and re-render checks; no request path reads a document back). */

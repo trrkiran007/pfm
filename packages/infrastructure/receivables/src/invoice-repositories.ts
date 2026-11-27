@@ -491,6 +491,17 @@ export class PgInvoiceRepository implements InvoiceRepository {
     );
   }
 
+  /** I5 slice 6 fix (m3): the display numbers of the given invoices in one query (a draft has none). */
+  async numbersOf(invoiceIds: readonly string[]): Promise<Map<string, string>> {
+    if (invoiceIds.length === 0) return new Map();
+    const { rows } = await this.client.query<{ id: string; number: string }>(
+      `SELECT id, number FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND id = ANY($3::uuid[]) AND number IS NOT NULL AND deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, [...invoiceIds]],
+    );
+    return new Map(rows.map((r) => [r.id, r.number]));
+  }
+
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<InvoiceRow | null> {
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
@@ -679,20 +690,48 @@ export class PgLedgerRepository implements LedgerRepository {
         ORDER BY seq`,
       [this.tenantId, this.propertyId, accountId],
     );
-    return rows.map((r) => ({
-      accountId: r.account_id,
-      seq: Number(r.seq),
-      businessDate: r.business_date as LocalDate,
-      entryType: r.entry_type,
-      refType: r.ref_type,
-      balanceDelta: r.balance_delta,
-      advanceDelta: r.advance_delta,
-      balanceAfter: r.balance_after,
-      advanceAfter: r.advance_after,
-      refId: r.ref_id,
-    }));
+    return rows.map(ledgerRecordOf);
+  }
+
+  /** I5 slice 6 fix (m3): the first ledger row of a payment on the account (the money it moved), one query. */
+  async paymentEffectOf(accountId: string, paymentId: string): Promise<LedgerRecord | null> {
+    const { rows } = await this.client.query<LedgerDbRow>(
+      `SELECT account_id, seq, business_date::text AS business_date, entry_type, ref_type, balance_delta, advance_delta,
+              balance_after, advance_after, ref_id
+         FROM receivables.ledger_entry
+        WHERE tenant_id = $1 AND property_id = $2 AND account_id = $3 AND ref_type = 'payment' AND ref_id = $4
+        ORDER BY seq LIMIT 1`,
+      [this.tenantId, this.propertyId, accountId, paymentId],
+    );
+    return rows[0] ? ledgerRecordOf(rows[0]) : null;
   }
 }
+
+interface LedgerDbRow {
+  account_id: string;
+  seq: bigint;
+  business_date: string;
+  entry_type: LedgerRecord['entryType'];
+  ref_type: LedgerRecord['refType'];
+  balance_delta: bigint;
+  advance_delta: bigint;
+  balance_after: bigint;
+  advance_after: bigint;
+  ref_id: string;
+}
+
+const ledgerRecordOf = (r: LedgerDbRow): LedgerRecord => ({
+  accountId: r.account_id,
+  seq: Number(r.seq),
+  businessDate: r.business_date as LocalDate,
+  entryType: r.entry_type,
+  refType: r.ref_type,
+  balanceDelta: r.balance_delta,
+  advanceDelta: r.advance_delta,
+  balanceAfter: r.balance_after,
+  advanceAfter: r.advance_after,
+  refId: r.ref_id,
+});
 
 /**
  * BR-MNY-05 / ADR-0007: the next number of a series, taken on the caller's connection. The series row is the last lock
