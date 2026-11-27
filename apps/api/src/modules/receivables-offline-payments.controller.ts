@@ -18,7 +18,7 @@ import {
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { ApiError } from '../http/api-error';
 import { CurrentActor, Meta } from '../http/decorators';
-import { Idempotent, IdempotencyKey, requiredIdempotencyKey, type BoundIdempotency } from '../http/idempotency';
+import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
 import { parse, unwrap } from '../http/result';
 import { pageInfo, parseList, shape } from '../http/shape';
 import { SERVICES, type AppServices } from '../composition/tokens';
@@ -81,27 +81,28 @@ export class ReceivablesOfflinePaymentsController {
     return r.body;
   }
 
-  /** OQ-119 / API-07: a short-lived signed upload for the photo of a payment instrument (the server makes the key). */
+  /**
+   * OQ-119 / API-07: a short-lived signed upload for the photo of a payment instrument (the server makes the key). OQ-135: the
+   * Idempotency-Key is required (ADR-0007), so a retried request returns the same key instead of issuing a second one.
+   */
   @Post(':propertyId/payments/instrument-uploads')
   @HttpCode(201)
+  @Idempotent({ hashedByController: true })
   async requestInstrumentUpload(
     @CurrentActor() actor: Actor,
     @Param() params: unknown,
     @Body() body: unknown,
     @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
     @Req() req: Request,
   ) {
     const p = parse(ReceivablesParams, params);
     const b = parse(InstrumentUploadBody, body);
-    // Contract-tester gap 4 (ADR-0007): an optional Idempotency-Key; when sent it is validated like every other key.
-    const raw = req.headers['idempotency-key'];
-    const header = Array.isArray(raw) ? raw[0] : raw;
-    const idem =
-      header === undefined
-        ? undefined
-        : { key: requiredIdempotencyKey(header), requestHash: this.keyedHash(req, body) };
     return unwrap(
-      await this.s.receivables.offlinePayments.requestInstrumentUpload(actor, p.propertyId, b.contentType, meta, idem),
+      await this.s.receivables.offlinePayments.requestInstrumentUpload(actor, p.propertyId, b.contentType, meta, {
+        key: idem.key,
+        requestHash: this.keyedHash(req, body),
+      }),
     );
   }
 
