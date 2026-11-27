@@ -28,11 +28,13 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
       backdate_limit_days: number;
       bounce_charge_head_id: string | null;
       bounce_charge_minor: string | null;
+      online_order_validity_minutes: number;
       version: number;
     }>(
       `SELECT partial_payments_enabled, partial_minimum_minor::text AS partial_minimum_minor, credit_on_receipt,
               front_desk_cash_limit_minor::text AS front_desk_cash_limit_minor, backdate_limit_days,
-              bounce_charge_head_id::text AS bounce_charge_head_id, bounce_charge_minor::text AS bounce_charge_minor, version
+              bounce_charge_head_id::text AS bounce_charge_head_id, bounce_charge_minor::text AS bounce_charge_minor,
+              online_order_validity_minutes, version
          FROM receivables.property_billing
         WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL`,
       [this.tenantId, this.propertyId],
@@ -49,6 +51,8 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
         backdateLimitDays: r.backdate_limit_days,
         bounceChargeHeadId: r.bounce_charge_head_id,
         bounceChargeMinor: r.bounce_charge_minor === null ? null : BigInt(r.bounce_charge_minor),
+        // OQ-150 (migration 0069): the online order validity window.
+        onlineOrderValidityMinutes: r.online_order_validity_minutes,
       },
     };
   }
@@ -68,7 +72,8 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
       `UPDATE receivables.property_billing
           SET partial_payments_enabled = $4, partial_minimum_minor = $5, credit_on_receipt = $6,
               front_desk_cash_limit_minor = $7, backdate_limit_days = $8, bounce_charge_head_id = $9,
-              bounce_charge_minor = $10, updated_at = now(), updated_by = $11, version = version + 1
+              bounce_charge_minor = $10, online_order_validity_minutes = $12, updated_at = now(), updated_by = $11,
+              version = version + 1
         WHERE tenant_id = $1 AND property_id = $2 AND version = $3 AND deleted_at IS NULL`,
       [
         this.tenantId,
@@ -82,6 +87,7 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
         settings.bounceChargeHeadId,
         settings.bounceChargeMinor === null ? null : String(settings.bounceChargeMinor),
         this.actorId,
+        settings.onlineOrderValidityMinutes,
       ],
     );
     return rowCount === 1;
