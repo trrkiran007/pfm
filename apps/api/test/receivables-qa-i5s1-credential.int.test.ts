@@ -132,7 +132,7 @@ describe('OQ-73 QA probe: gateway credential permissions per role', () => {
     const live = (await credentialRows(entityP1)).filter((r) => r.status === 'live');
     expect(live).toHaveLength(1);
     expect(view.body.credentialId).toBe(live[0]!.id);
-    expect(view.body.webhookPath).toBe(`/api/v1/webhooks/payments/razorpay/${live[0]!.id}`);
+    expect(view.body.webhookPath).toBe(`/api/v1/webhooks/payments/razorpay/${a.tenantId}/${live[0]!.id}`);
   });
 
   it('PAY-08: a short key id (8 characters or fewer) is fully masked', async () => {

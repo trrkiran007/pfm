@@ -20,6 +20,18 @@ function call(path: string, version: string | undefined, minimum = '1.2.0') {
 }
 
 describe('H-4 webhooks bypass the client-version check', () => {
+  it('H-4 / OQ-143 (D4, m8): the versioned /api/v1/webhooks/ paths are exempt too, however old the client', () => {
+    for (const v of ['0.0.1', 'banana', undefined]) {
+      const r = call(
+        '/api/v1/webhooks/payments/razorpay/0193a1c2-7b4e-7c1d-9f00-0000000000a0/0193a1c2-7b4e-7c1d-9f00-0000000000a1',
+        v,
+      );
+      expect(r.next, String(v)).toHaveBeenCalledOnce();
+      expect(r.status).toBeUndefined();
+    }
+    expect(call('/api/v1/webhooksx/a', '0.0.1').status).toBe(426);
+  });
+
   it.each(['0.0.1', 'banana', '', '1.1.9'])(
     'H-4: /webhooks/payments/razorpay/{id} passes for client version "%s"',
     (v) => {
@@ -35,7 +47,7 @@ describe('H-4 webhooks bypass the client-version check', () => {
   });
 
   it('H-4: only paths UNDER /webhooks/ are exempt (look-alike prefixes are not)', () => {
-    for (const p of ['/webhooks', '/webhooksx/a', '/api/v1/webhooks/x', '/x/webhooks/a']) {
+    for (const p of ['/webhooks', '/webhooksx/a', '/x/webhooks/a']) {
       const r = call(p, '0.0.1');
       expect(r.status, p).toBe(426);
     }

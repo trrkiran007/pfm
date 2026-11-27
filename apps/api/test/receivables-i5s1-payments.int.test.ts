@@ -210,7 +210,7 @@ describe('PAY-08 / BR-PAY-09 / OQ-97 gateway credential (write-only)', () => {
     const res = await putCredential(propertyId(), entity, a.admin.accessToken);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body).toMatchObject({ configured: true, provider: 'razorpay', keyIdMasked: 'XXXXXXXXXXXXXXXX0001' });
-    expect(res.body.webhookPath).toBe(`/api/v1/webhooks/payments/razorpay/${res.body.credentialId}`);
+    expect(res.body.webhookPath).toBe(`/api/v1/webhooks/payments/razorpay/${a.tenantId}/${res.body.credentialId}`);
     expect(JSON.stringify(res.body)).not.toContain(KEY_SECRET);
     expect(JSON.stringify(res.body)).not.toContain(WEBHOOK_SECRET);
     expectDocumented('putGatewayCredential', res, 'putGatewayCredential');

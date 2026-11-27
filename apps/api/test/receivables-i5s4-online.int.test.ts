@@ -1,4 +1,4 @@
-import { ONLINE_PAYMENT_EVENT_SCHEMAS, PaymentSucceededPayloadSchema } from '@propsquare/contracts';
+import { PaymentSucceededPayloadSchema } from '@propsquare/contracts';
 import type { FakePaymentGateway } from '@propsquare/infrastructure-receivables';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { drainMemberInvitations } from './support/consumers';
@@ -15,8 +15,8 @@ import { acceptInviteRaw, buildWorld, freshToken, switchTo, type TenantWorld, ty
  * E2E-03, OQ-101, OQ-105, OQ-107, NFR-08, NFR-13; ADR-0007, ADR-0016): the staff order and the consumer's pay route, the
  * server verification, and the Razorpay webhook with its raw body and signature, through the fake gateway (Razorpay's signing
  * scheme, synthetic secrets). E2E-03 at API level. Every route: happy path, validation, permission per role, tenant and property
- * isolation (404 with a denial row), idempotent replay and key reuse, illegal transition. The webhook's tenant resolution runs
- * through the ps_system tenant directory. Every answer is checked against the documented statuses and codes.
+ * isolation (404 with a denial row), idempotent replay and key reuse, illegal transition. The webhook path names its tenant
+ * (OQ-143; one lookup under that tenant's RLS). Every answer is checked against the documented statuses and codes.
  */
 let h: Harness;
 let w: World;
@@ -54,11 +54,15 @@ const verifyMine = (token: string, paymentId: string, body: unknown, key: string
     query: { propertyId: P },
     headers: key ? { 'Idempotency-Key': key } : {},
   });
-const webhook = (credential: string, d: { rawBody: Uint8Array; signature: string | null; eventId: string | null }) => {
+const webhook = (
+  credential: string,
+  d: { rawBody: Uint8Array; signature: string | null; eventId: string | null },
+  tenantId: string = a.tenantId,
+) => {
   const headers: Record<string, string> = { 'content-type': 'application/json' };
   if (d.signature !== null) headers['x-razorpay-signature'] = d.signature;
   if (d.eventId !== null) headers['x-razorpay-event-id'] = d.eventId;
-  let r = h.req('post', `/webhooks/payments/razorpay/${credential}`, { headers });
+  let r = h.req('post', `/webhooks/payments/razorpay/${tenantId}/${credential}`, { headers });
   r = r.send(Buffer.from(d.rawBody).toString('utf8'));
   return r;
 };
@@ -348,8 +352,8 @@ describe('PAY-03 POST /properties/{propertyId}/payments/{paymentId}/verify', () 
   });
 });
 
-describe('PAY-03 / NFR-08 / NFR-13 POST /api/v1/webhooks/payments/razorpay/{credentialId}', () => {
-  it('PAY-03 / NFR-13: a bad or missing signature is 400 WEBHOOK_SIGNATURE_INVALID and changes nothing; no event id is 400', async () => {
+describe('PAY-03 / NFR-08 / NFR-13 POST /api/v1/webhooks/payments/razorpay/{tenantId}/{credentialId}', () => {
+  it('PAY-03 / NFR-13: a bad or missing signature is 400 WEBHOOK_SIGNATURE_INVALID and changes nothing; no event id is stored (m3)', async () => {
     const inv = await freshInvoice('O-4');
     const o = await order(a.accountant.accessToken, { invoiceIds: [inv] });
     const paid = await gateway.checkout(o.body.checkout.orderId);
@@ -361,10 +365,11 @@ describe('PAY-03 / NFR-08 / NFR-13 POST /api/v1/webhooks/payments/razorpay/{cred
     const unsigned = await webhook(credentialId, { ...forged, signature: null });
     expect(unsigned.status).toBe(400);
     const good = gateway.webhook('payment.captured', paid.payment, WEBHOOK_SECRET);
-    const noId = await webhook(credentialId, { ...good, eventId: null });
-    expect(noId.status).toBe(400);
-    expectDocumented('receiveRazorpayWebhook', noId, 'no event id');
     expect((await invoiceOf(inv)).status).toBe('posted');
+    // m3: a signed delivery without an event id is stored under an id derived from its payload hash, and applied.
+    const noId = await webhook(credentialId, { ...good, eventId: null });
+    expect(noId.status).toBe(200);
+    expectDocumented('receiveRazorpayWebhook', noId, 'no event id');
   });
 
   it('NFR-08: an unknown credential is 404; no tenant data is touched', async () => {
@@ -384,7 +389,7 @@ describe('PAY-03 / NFR-08 / NFR-13 POST /api/v1/webhooks/payments/razorpay/{cred
     expectDocumented('receiveRazorpayWebhook', res, 'unknown credential');
   });
 
-  it('@isolation NFR-08: tenant B’s credential URL never applies tenant A’s order (ps_system tenant directory, then B’s RLS)', async () => {
+  it('@isolation NFR-08: tenant B’s credential URL never applies tenant A’s order (one lookup under B, then B’s RLS; OQ-146 ignored)', async () => {
     const admB = await freshToken(h, b.admin);
     const pB = b.p1;
     const entB = await expectStatus(
@@ -405,7 +410,7 @@ describe('PAY-03 / NFR-08 / NFR-13 POST /api/v1/webhooks/payments/razorpay/{cred
     const o = await order(a.accountant.accessToken, { invoiceIds: [inv] });
     const paid = await gateway.checkout(o.body.checkout.orderId);
     const d = gateway.webhook('payment.captured', paid.payment, 'SYNTH-WH-SECRET-BETA');
-    const res = await webhook(credB.body.credentialId, d);
+    const res = await webhook(credB.body.credentialId, d, b.tenantId);
     expect(res.status).toBe(200);
     expect((await invoiceOf(inv)).status).toBe('posted');
     const stored = await sql<{ tenant_id: string; outcome: string; needs_review: boolean }>(
@@ -413,7 +418,7 @@ describe('PAY-03 / NFR-08 / NFR-13 POST /api/v1/webhooks/payments/razorpay/{cred
       `SELECT tenant_id, outcome, needs_review FROM receivables.gateway_event WHERE gateway_credential_id = $1`,
       [credB.body.credentialId],
     );
-    expect(stored).toEqual([{ tenant_id: b.tenantId, outcome: 'unknown_order', needs_review: true }]);
+    expect(stored).toEqual([{ tenant_id: b.tenantId, outcome: 'ignored', needs_review: false }]);
   });
 
   it('@concurrency BR-PAY-02: 10 deliveries of one webhook at once over HTTP give one receipt and one ledger row', async () => {
@@ -439,18 +444,19 @@ describe('PAY-03 / NFR-08 / NFR-13 POST /api/v1/webhooks/payments/razorpay/{cred
     await expectBooks('10 deliveries');
   });
 
-  it('PAY-03: a failed payment emits payment.failed.v1, strict to its contract', async () => {
+  it('PAY-03 / OQ-141: a failed attempt is recorded, emits nothing and leaves the order open (payment.failed.v1 comes from the sweep, worker suite)', async () => {
     const inv = await freshInvoice('O-4');
     const o = await order(a.accountant.accessToken, { invoiceIds: [inv] });
     const failed = await gateway.checkout(o.body.checkout.orderId, { status: 'failed' });
     const res = await webhook(credentialId, gateway.webhook('payment.failed', failed.payment, WEBHOOK_SECRET));
     expect(res.status).toBe(200);
-    const [e] = await sql<{ type: string; payload: unknown }>(
-      h,
-      `SELECT type, payload FROM receivables.outbox_event WHERE aggregate_id = $1`,
-      [o.body.paymentId],
-    );
-    expect(e!.type).toBe('receivables.payment.failed.v1');
-    expect(ONLINE_PAYMENT_EVENT_SCHEMAS['receivables.payment.failed.v1'].safeParse(e!.payload).success).toBe(true);
+    const events = await sql<{ type: string }>(h, `SELECT type FROM receivables.outbox_event WHERE aggregate_id = $1`, [
+      o.body.paymentId,
+    ]);
+    expect(events).toEqual([]);
+    const [p] = await sql<{ state: string }>(h, `SELECT state FROM receivables.payment WHERE id = $1`, [
+      o.body.paymentId,
+    ]);
+    expect(p!.state).toBe('initiated');
   });
 });
