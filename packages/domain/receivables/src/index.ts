@@ -31,3 +31,5 @@ export * from './payment-posting';
 export * from './cheque';
 export * from './online-payment';
 export * from './payment-reversal';
+export * from './receipt-document';
+export * from './document-template';
