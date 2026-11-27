@@ -13,6 +13,19 @@ const LINE = '0196f4e0-7777-7fff-8aaa-000000000024';
 const STAFF = '0196f4e0-7777-7fff-8aaa-000000000025';
 
 const receiptRef = { id: RECEIPT, number: 'RCT/2627/000001', state: 'issued' };
+const REQUEST = '0196f4e0-7777-7fff-8aaa-000000000026';
+const DECIDER = '0196f4e0-7777-7fff-8aaa-000000000027';
+const reversalRequest = {
+  id: REQUEST,
+  state: 'pending',
+  reason: 'Recorded against the wrong flat',
+  requestedBy: STAFF,
+  requestedAt: '2026-11-27T10:00:00.000Z',
+  decidedBy: null,
+  decidedAt: null,
+  decisionReason: null,
+  version: 1,
+};
 const payment = {
   id: PAYMENT,
   propertyId: PROPERTY,
@@ -32,6 +45,7 @@ const payment = {
   advanceMinor: 32000,
   allocations: [{ invoiceId: INVOICE, amountMinor: 118000, lines: [{ lineId: LINE, amountMinor: 118000 }] }],
   approvals: [],
+  reversalRequests: [],
   receipt: receiptRef,
   cheque: null,
   instrumentUploadKey: null,
@@ -65,6 +79,7 @@ const receipt = {
   issuedAt: '2026-11-26T10:00:00.000Z',
   paymentDate: '2026-11-26',
   watermark: null,
+  cancelledCause: null,
   version: 1,
 };
 
@@ -177,6 +192,29 @@ export const codes = {
     // Contract-tester gap 4: the per-user limit.
     429: ['RATE_LIMITED'],
   },
+  // I5 slice 5 (PAY-07, OQ-07): the reversal routes. No ENTITY_CHANGE_PENDING or NO_COLLECTING_ENTITY: a reversal posts under
+  // the entity the payment was recorded with, whatever change is pending.
+  requestPaymentReversal: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['INVALID_STATE', 'CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  approvePaymentReversal: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['INVALID_STATE', 'VERSION_CONFLICT', 'CONFLICT'],
+    422: ['PROPERTY_ARCHIVED', 'AMOUNT_OUT_OF_RANGE'],
+  },
+  rejectPaymentReversal: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['INVALID_STATE', 'VERSION_CONFLICT', 'CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
   listPayments: read,
   getPayment: read,
   listReceipts: read,
@@ -226,6 +264,47 @@ export const examples = {
       fields: { key: `receivables/${TENANT}/${PROPERTY}/instruments/${PAYMENT}`, 'Content-Type': 'image/jpeg' },
       expiresAt: '2026-11-26T10:10:00.000Z',
       maxBytes: 5242880,
+    },
+  },
+  requestPaymentReversal: {
+    request: { reason: 'Recorded against the wrong flat' },
+    response: { ...payment, reversalRequests: [reversalRequest] },
+  },
+  approvePaymentReversal: {
+    request: { version: 1 },
+    response: {
+      ...payment,
+      state: 'reversed',
+      allocatedMinor: 0,
+      advanceMinor: 0,
+      allocations: [],
+      receipt: { ...receiptRef, state: 'cancelled' },
+      reversalRequests: [
+        {
+          ...reversalRequest,
+          state: 'approved',
+          decidedBy: DECIDER,
+          decidedAt: '2026-11-27T11:00:00.000Z',
+          version: 2,
+        },
+      ],
+      version: 2,
+    },
+  },
+  rejectPaymentReversal: {
+    request: { version: 1, reason: 'Not a duplicate' },
+    response: {
+      ...payment,
+      reversalRequests: [
+        {
+          ...reversalRequest,
+          state: 'rejected',
+          decidedBy: DECIDER,
+          decidedAt: '2026-11-27T11:00:00.000Z',
+          decisionReason: 'Not a duplicate',
+          version: 2,
+        },
+      ],
     },
   },
   listPayments: { response: page(payment) },

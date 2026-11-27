@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from
 import type { Request } from 'express';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
+  ApproveReversalBody,
   ChequeStatusBody,
   ConfirmPaymentBody,
   ConsumerListQuery,
@@ -14,6 +15,9 @@ import {
   ReceivablesParams,
   RecordOfflinePaymentBody,
   RejectPaymentBody,
+  RejectReversalBody,
+  RequestReversalBody,
+  ReversalRequestParams,
 } from '@propsquare/contracts';
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { ApiError } from '../http/api-error';
@@ -185,6 +189,86 @@ export class ReceivablesOfflinePaymentsController {
         p.propertyId,
         p.paymentId,
         { version: b.version, kind: b.kind, reason: b.reason },
+        meta,
+      ),
+    );
+  }
+
+  /** I5 slice 5 (PAY-07, OQ-07): request the reversal of a payment with a reason. Idempotency-Key required. */
+  @Post(':propertyId/payments/:paymentId/reversal-requests')
+  @Idempotent({ hashedByController: true })
+  async requestReversal(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+    @Req() req: Request,
+  ) {
+    const p = parse(PaymentItemParams, params);
+    const b = parse(RequestReversalBody, body);
+    const r = unwrap(
+      await this.s.receivables.offlinePayments.requestReversal(
+        actor,
+        p.propertyId,
+        p.paymentId,
+        { reason: b.reason },
+        { key: idem.key, requestHash: this.keyedHash(req, body) },
+        meta,
+      ),
+    );
+    return r.body;
+  }
+
+  /**
+   * I5 slice 5 (PAY-07, OQ-07, RCT-06): approve a waiting reversal request at its version; the payment is reversed and its receipt
+   * cancelled (no gateway refund, PAY-13 is R1). Idempotency-Key required.
+   */
+  @Post(':propertyId/payments/:paymentId/reversal-requests/:requestId/approve')
+  @HttpCode(200)
+  @Idempotent({ hashedByController: true })
+  async approveReversal(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+    @Req() req: Request,
+  ) {
+    const p = parse(ReversalRequestParams, params);
+    const b = parse(ApproveReversalBody, body);
+    const r = unwrap(
+      await this.s.receivables.offlinePayments.approveReversal(
+        actor,
+        p.propertyId,
+        p.paymentId,
+        p.requestId,
+        { version: b.version },
+        { key: idem.key, requestHash: this.keyedHash(req, body) },
+        meta,
+      ),
+    );
+    return r.body;
+  }
+
+  /** I5 slice 5 (PAY-07, OQ-07): reject a waiting reversal request at its version, with a reason. */
+  @Post(':propertyId/payments/:paymentId/reversal-requests/:requestId/reject')
+  @HttpCode(200)
+  async rejectReversal(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReversalRequestParams, params);
+    const b = parse(RejectReversalBody, body);
+    return unwrap(
+      await this.s.receivables.offlinePayments.rejectReversal(
+        actor,
+        p.propertyId,
+        p.paymentId,
+        p.requestId,
+        { version: b.version, reason: b.reason },
         meta,
       ),
     );

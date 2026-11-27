@@ -182,6 +182,36 @@ export const RejectPaymentBody = z
   .strict()
   .openapi('RejectPayment');
 
+/** I5 slice 5 (PAY-07): a reversal request names its reason (1 to 500 characters after trimming). */
+export const RequestReversalBody = z
+  .object({
+    reason: z.string().trim().min(1).max(500).openapi({
+      description:
+        'PAY-07: why the payment is reversed; 1 to 500 characters after trimming. Shown to staff, never audited.',
+      example: 'Recorded against the wrong flat',
+    }),
+  })
+  .strict()
+  .openapi('RequestPaymentReversal');
+
+/** I5 slice 5 (PAY-07, OQ-07): an approval names the request's version as last read. */
+export const ApproveReversalBody = z.object({ version: VersionSchema }).strict().openapi('ApprovePaymentReversal');
+
+/** I5 slice 5 (PAY-07, OQ-07): a rejection names the request's version and its reason. */
+export const RejectReversalBody = z
+  .object({
+    version: VersionSchema,
+    reason: z.string().trim().min(1).max(500).openapi({
+      description: 'OQ-07: 1 to 500 characters after trimming leading and trailing spaces.',
+      example: 'Not a duplicate',
+    }),
+  })
+  .strict()
+  .openapi('RejectPaymentReversal');
+
+/** I5 slice 5 (PAY-07): a reversal request is addressed by its payment and its own id (ADR-0008: never a number). */
+export const ReversalRequestParams = PaymentItemParams.extend({ requestId: UuidV7Schema });
+
 export const PaymentListQuery = ListParamsSchema.extend({
   accountId: UuidV7Schema.optional(),
   state: PaymentStateSchema.optional(),
@@ -260,6 +290,24 @@ const ApprovalView = z
   })
   .openapi('PaymentApproval');
 
+/** I5 slice 5 (PAY-07, OQ-07): one reversal request of a payment and its decision. */
+const ReversalRequestView = z
+  .object({
+    id: UuidV7Schema,
+    state: z.enum(['pending', 'approved', 'rejected']),
+    reason: z.string().openapi({ description: 'The requester’s reason.' }),
+    requestedBy: UuidV7Schema,
+    requestedAt: z.string(),
+    decidedBy: UuidV7Schema.nullable(),
+    decidedAt: z.string().nullable(),
+    decisionReason: z
+      .string()
+      .nullable()
+      .openapi({ description: 'The decider’s reason (a rejection always has one).' }),
+    version: z.number().int().openapi({ description: 'The request’s version: the approve and reject bodies name it.' }),
+  })
+  .openapi('PaymentReversalRequest');
+
 const ReceiptRefView = z
   .object({
     id: UuidV7Schema,
@@ -291,6 +339,10 @@ export const PaymentView = z
     advanceMinor: z.number().int(),
     allocations: z.array(AllocationView),
     approvals: z.array(ApprovalView),
+    reversalRequests: z.array(ReversalRequestView).openapi({
+      description:
+        'I5 slice 5 (PAY-07): the reversal requests of the payment with their decisions, oldest first. Additive: clients tolerate unknown fields.',
+    }),
     receipt: ReceiptRefView.nullable(),
     cheque: ChequeView.nullable().openapi({
       description: 'PAY-04 / PAY-05: the cheque fields and history; null for other modes.',
@@ -340,6 +392,10 @@ export const ReceiptView = z
     watermark: z.enum(['subject_to_realisation', 'cancelled']).nullable().openapi({
       description:
         'BR-PAY-05 / RCT-06: "Subject to Realisation" while provisional (a cheque not cleared), "Cancelled" once cancelled (the number is kept); none when issued.',
+    }),
+    cancelledCause: z.enum(['cheque_bounced', 'payment_reversed']).nullable().openapi({
+      description:
+        'I5 slice 5 (RCT-06, OQ-128): why a cancelled receipt was cancelled: a bounced cheque or a reversed payment; null unless cancelled.',
     }),
     version: z.number().int(),
   })

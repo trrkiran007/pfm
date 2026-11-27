@@ -322,6 +322,46 @@ export const GATEWAY_EVENT_SCHEMAS = {
   [GATEWAY_EVENT_RECEIVED_V1]: GatewayEventReceivedPayloadSchema,
 } as const;
 
+/**
+ * I5 slice 5 (PAY-07, RCT-06, OQ-126, OQ-128): a payment reversed under an approved request: what the reversal did (the credit
+ * its lot gave later invoices first, then its allocations and its lot), ids, dates, states and digit-string paise only; never a
+ * reason, a receipt number, a bank or a name. The receipt and payment versions let an unordered consumer keep the latest. An
+ * online reversal moves only our books (no gateway refund, PAY-13 is R1). Strict.
+ */
+export const PAYMENT_REVERSED_V1 = 'receivables.payment.reversed.v1';
+
+const ReopenedLine = z
+  .object({ invoiceId: UuidSchema, amountMinor: Digits, state: z.enum(['posted', 'partially_paid']) })
+  .strict();
+
+export const PaymentReversedPayloadSchema = z
+  .object({
+    paymentId: UuidSchema,
+    accountId: UuidSchema,
+    collectingEntityId: UuidSchema,
+    channel: z.enum(['offline', 'online']),
+    mode: z.enum(['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft', 'online']),
+    requestId: UuidSchema,
+    reversedOn: LocalDate,
+    amountMinor: Digits,
+    reversedMinor: Digits,
+    advanceReversedMinor: Digits,
+    invoices: z.array(ReopenedLine),
+    creditReversedMinor: Digits,
+    creditInvoices: z.array(ReopenedLine),
+    receiptId: UuidSchema,
+    receiptVersion: z.number().int().min(1),
+    paymentVersion: z.number().int().min(1),
+  })
+  .strict();
+export type PaymentReversedPayload = z.infer<typeof PaymentReversedPayloadSchema>;
+
+/** I5 slice 5: the reversal events (ADR-0006), registered apart from the committed lists. */
+export const REVERSAL_EVENT_SCHEMAS = {
+  [PAYMENT_REVERSED_V1]: PaymentReversedPayloadSchema,
+  [RECEIPT_CANCELLED_V1]: ReceiptCancelledPayloadSchema,
+} as const;
+
 /** I5 slice 4: the online payment events (ADR-0006), registered apart from the committed lists. */
 export const ONLINE_PAYMENT_EVENT_SCHEMAS = {
   [PAYMENT_FAILED_V1]: PaymentFailedPayloadSchema,

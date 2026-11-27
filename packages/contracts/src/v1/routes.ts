@@ -2967,6 +2967,58 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RO.WebhookReceipt,
     errors: [400, 404, 429],
   },
+  // I5 slice 5 (PAY-07, OQ-07, RCT-06, BR-PAY-08): the reversal routes, appended so that the earlier routes keep their order.
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/reversal-requests',
+    operationId: 'requestPaymentReversal',
+    tag: 'payments',
+    codes: RPD.codes.requestPaymentReversal,
+    examples: RPD.examples.requestPaymentReversal,
+    summary: 'Request the reversal of a payment, with a reason',
+    description:
+      'PAY-07 / OQ-07 / ADR-0011. By an accountant or a tenant administrator (the BRD matrix: request). Only an online or offline success or a cleared cheque can be reversed; anything else is 409 INVALID_STATE. One request waits at a time: a second one is 409 INVALID_STATE (reversal_pending), and while it waits the cheque cannot bounce. Nothing financial moves until a property manager or a tenant administrator, never the requester, approves it. The reason (1 to 500 characters after trimming) is shown to staff and never written to the audit log or an event. The answer is the payment with its reversal requests. Idempotent (ADR-0007); the stored first answer holds ids only.',
+    requirements: ['PAY-07', 'OQ-07', 'RCT-06', 'BR-PAY-08'],
+    params: RP.PaymentItemParams,
+    body: RP.RequestReversalBody,
+    response: RP.PaymentView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/approve',
+    operationId: 'approvePaymentReversal',
+    tag: 'payments',
+    codes: RPD.codes.approvePaymentReversal,
+    examples: RPD.examples.approvePaymentReversal,
+    summary: 'Approve a waiting reversal request; the payment is reversed and its receipt cancelled',
+    description:
+      'PAY-07 / OQ-07 / RCT-06 / BR-PAY-08 / BR-MNY-03 to 05 / OQ-126 / ADR-0015. By a property manager or a tenant administrator, never the requester (403), at the request’s version as last read; a decided request is 409 INVALID_STATE. One posting transaction under the entity the payment was recorded with: the posting gate, the account, the payment, the invoices it touched in ascending id, the receipt last. It reverses exactly what the payment did, append-only: the credit its advance lot gave later invoices first, newest first, then its allocations and its lot; every invoice is reopened through the invoice machine; one payment_reversed ledger row on the posting day. The receipt is cancelled and keeps its number (cause payment_reversed). An online reversal moves only our books: no gateway refund is made (PAY-13 is R1); staff refund the payer outside the system. Idempotent (ADR-0007).',
+    requirements: ['PAY-07', 'OQ-07', 'RCT-06', 'BR-PAY-08', 'BR-MNY-03', 'BR-MNY-04', 'BR-MNY-05', 'OQ-126', 'PAY-13'],
+    params: RP.ReversalRequestParams,
+    body: RP.ApproveReversalBody,
+    response: RP.PaymentView,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/reject',
+    operationId: 'rejectPaymentReversal',
+    tag: 'payments',
+    codes: RPD.codes.rejectPaymentReversal,
+    examples: RPD.examples.rejectPaymentReversal,
+    summary: 'Reject a waiting reversal request with a reason',
+    description:
+      'PAY-07 / OQ-07. By a property manager or a tenant administrator, never the requester (403), at the request’s version as last read, with a reason (1 to 500 characters after trimming, never audited). Nothing financial moves; the payment may be requested again. A decided request is 409 INVALID_STATE.',
+    requirements: ['PAY-07', 'OQ-07'],
+    params: RP.ReversalRequestParams,
+    body: RP.RejectReversalBody,
+    response: RP.PaymentView,
+    errors: [400, 403, 404, 409, 422],
+  }),
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */

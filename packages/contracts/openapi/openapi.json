@@ -9953,6 +9953,75 @@
           "decidedAt"
         ]
       },
+      "PaymentReversalRequest": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "rejected"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "description": "The requester’s reason."
+          },
+          "requestedBy": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "requestedAt": {
+            "type": "string"
+          },
+          "decidedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "decisionReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The decider’s reason (a rejection always has one)."
+          },
+          "version": {
+            "type": "integer",
+            "description": "The request’s version: the approve and reject bodies name it."
+          }
+        },
+        "required": [
+          "id",
+          "state",
+          "reason",
+          "requestedBy",
+          "requestedAt",
+          "decidedBy",
+          "decidedAt",
+          "decisionReason",
+          "version"
+        ]
+      },
       "ReceiptRef": {
         "type": [
           "object",
@@ -10262,6 +10331,13 @@
               "$ref": "#/components/schemas/PaymentApproval"
             }
           },
+          "reversalRequests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentReversalRequest"
+            },
+            "description": "I5 slice 5 (PAY-07): the reversal requests of the payment with their decisions, oldest first. Additive: clients tolerate unknown fields."
+          },
           "receipt": {
             "$ref": "#/components/schemas/ReceiptRef"
           },
@@ -10342,6 +10418,7 @@
           "advanceMinor",
           "allocations",
           "approvals",
+          "reversalRequests",
           "receipt",
           "cheque",
           "instrumentUploadKey",
@@ -10746,6 +10823,17 @@
             ],
             "description": "BR-PAY-05 / RCT-06: \"Subject to Realisation\" while provisional (a cheque not cleared), \"Cancelled\" once cancelled (the number is kept); none when issued."
           },
+          "cancelledCause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "cheque_bounced",
+              "payment_reversed"
+            ],
+            "description": "I5 slice 5 (RCT-06, OQ-128): why a cancelled receipt was cancelled: a bounced cheque or a reversed payment; null unless cancelled."
+          },
           "version": {
             "type": "integer"
           }
@@ -10765,6 +10853,7 @@
           "issuedAt",
           "paymentDate",
           "watermark",
+          "cancelledCause",
           "version"
         ]
       },
@@ -11103,6 +11192,58 @@
           }
         },
         "description": "The Razorpay event as sent; verified against X-Razorpay-Signature."
+      },
+      "RequestPaymentReversal": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "PAY-07: why the payment is reversed; 1 to 500 characters after trimming. Shown to staff, never audited.",
+            "example": "Recorded against the wrong flat"
+          }
+        },
+        "required": [
+          "reason"
+        ],
+        "additionalProperties": false
+      },
+      "ApprovePaymentReversal": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "RejectPaymentReversal": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500,
+            "description": "OQ-07: 1 to 500 characters after trimming leading and trailing spaces.",
+            "example": "Not a duplicate"
+          }
+        },
+        "required": [
+          "version",
+          "reason"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {}
@@ -39802,6 +39943,7 @@
                     }
                   ],
                   "approvals": [],
+                  "reversalRequests": [],
                   "receipt": {
                     "id": "0196f4e0-7777-7fff-8aaa-000000000022",
                     "number": "RCT/2627/000001",
@@ -40050,6 +40192,7 @@
                     }
                   ],
                   "approvals": [],
+                  "reversalRequests": [],
                   "receipt": {
                     "id": "0196f4e0-7777-7fff-8aaa-000000000022",
                     "number": "RCT/2627/000001",
@@ -40285,6 +40428,7 @@
                       "decidedAt": "2026-11-26T11:00:00.000Z"
                     }
                   ],
+                  "reversalRequests": [],
                   "receipt": null,
                   "cheque": null,
                   "instrumentUploadKey": null,
@@ -40521,6 +40665,7 @@
                   "advanceMinor": 0,
                   "allocations": [],
                   "approvals": [],
+                  "reversalRequests": [],
                   "receipt": {
                     "id": "0196f4e0-7777-7fff-8aaa-000000000022",
                     "number": "RCT/2627/000001",
@@ -41081,6 +41226,7 @@
                         }
                       ],
                       "approvals": [],
+                      "reversalRequests": [],
                       "receipt": {
                         "id": "0196f4e0-7777-7fff-8aaa-000000000022",
                         "number": "RCT/2627/000001",
@@ -41285,6 +41431,7 @@
                     }
                   ],
                   "approvals": [],
+                  "reversalRequests": [],
                   "receipt": {
                     "id": "0196f4e0-7777-7fff-8aaa-000000000022",
                     "number": "RCT/2627/000001",
@@ -41500,6 +41647,7 @@
                       "issuedAt": "2026-11-26T10:00:00.000Z",
                       "paymentDate": "2026-11-26",
                       "watermark": null,
+                      "cancelledCause": null,
                       "version": 1
                     }
                   ],
@@ -41677,6 +41825,7 @@
                   "issuedAt": "2026-11-26T10:00:00.000Z",
                   "paymentDate": "2026-11-26",
                   "watermark": null,
+                  "cancelledCause": null,
                   "version": 1
                 }
               }
@@ -42059,6 +42208,7 @@
                       "issuedAt": "2026-11-26T10:00:00.000Z",
                       "paymentDate": "2026-11-26",
                       "watermark": null,
+                      "cancelledCause": null,
                       "version": 1
                     }
                   ],
@@ -43327,6 +43477,790 @@
                     "details": [],
                     "requestId": "req-example-0001"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments/{paymentId}/reversal-requests": {
+      "post": {
+        "operationId": "requestPaymentReversal",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Request the reversal of a payment, with a reason",
+        "description": "PAY-07 / OQ-07 / ADR-0011. By an accountant or a tenant administrator (the BRD matrix: request). Only an online or offline success or a cleared cheque can be reversed; anything else is 409 INVALID_STATE. One request waits at a time: a second one is 409 INVALID_STATE (reversal_pending), and while it waits the cheque cannot bounce. Nothing financial moves until a property manager or a tenant administrator, never the requester, approves it. The reason (1 to 500 characters after trimming) is shown to staff and never written to the audit log or an event. The answer is the payment with its reversal requests. Idempotent (ADR-0007); the stored first answer holds ids only.\n\nRequirements: PAY-07, OQ-07, RCT-06, BR-PAY-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestPaymentReversal"
+              },
+              "example": {
+                "reason": "Recorded against the wrong flat"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Request the reversal of a payment, with a reason",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                  "channel": "offline",
+                  "mode": "cash",
+                  "state": "success",
+                  "amountMinor": 150000,
+                  "currency": "INR",
+                  "paymentDate": "2026-11-26",
+                  "reference": "CASH-0001",
+                  "bankName": null,
+                  "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                  "approvalLimits": {
+                    "cashLimitMinor": 2000000,
+                    "backdateLimitDays": 30
+                  },
+                  "allocatedMinor": 118000,
+                  "advanceMinor": 32000,
+                  "allocations": [
+                    {
+                      "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                      "amountMinor": 118000,
+                      "lines": [
+                        {
+                          "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+                          "amountMinor": 118000
+                        }
+                      ]
+                    }
+                  ],
+                  "approvals": [],
+                  "reversalRequests": [
+                    {
+                      "id": "0196f4e0-7777-7fff-8aaa-000000000026",
+                      "state": "pending",
+                      "reason": "Recorded against the wrong flat",
+                      "requestedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                      "requestedAt": "2026-11-27T10:00:00.000Z",
+                      "decidedBy": null,
+                      "decidedAt": null,
+                      "decisionReason": null,
+                      "version": 1
+                    }
+                  ],
+                  "receipt": {
+                    "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                    "number": "RCT/2627/000001",
+                    "state": "issued"
+                  },
+                  "cheque": null,
+                  "instrumentUploadKey": null,
+                  "postedAt": "2026-11-26T10:00:00.000Z",
+                  "createdAt": "2026-11-26T10:00:00.000Z",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/approve": {
+      "post": {
+        "operationId": "approvePaymentReversal",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Approve a waiting reversal request; the payment is reversed and its receipt cancelled",
+        "description": "PAY-07 / OQ-07 / RCT-06 / BR-PAY-08 / BR-MNY-03 to 05 / OQ-126 / ADR-0015. By a property manager or a tenant administrator, never the requester (403), at the request’s version as last read; a decided request is 409 INVALID_STATE. One posting transaction under the entity the payment was recorded with: the posting gate, the account, the payment, the invoices it touched in ascending id, the receipt last. It reverses exactly what the payment did, append-only: the credit its advance lot gave later invoices first, newest first, then its allocations and its lot; every invoice is reopened through the invoice machine; one payment_reversed ledger row on the posting day. The receipt is cancelled and keeps its number (cause payment_reversed). An online reversal moves only our books: no gateway refund is made (PAY-13 is R1); staff refund the payer outside the system. Idempotent (ADR-0007).\n\nRequirements: PAY-07, OQ-07, RCT-06, BR-PAY-08, BR-MNY-03, BR-MNY-04, BR-MNY-05, OQ-126, PAY-13",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "requestId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApprovePaymentReversal"
+              },
+              "example": {
+                "version": 1
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Approve a waiting reversal request; the payment is reversed and its receipt cancelled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                  "channel": "offline",
+                  "mode": "cash",
+                  "state": "reversed",
+                  "amountMinor": 150000,
+                  "currency": "INR",
+                  "paymentDate": "2026-11-26",
+                  "reference": "CASH-0001",
+                  "bankName": null,
+                  "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                  "approvalLimits": {
+                    "cashLimitMinor": 2000000,
+                    "backdateLimitDays": 30
+                  },
+                  "allocatedMinor": 0,
+                  "advanceMinor": 0,
+                  "allocations": [],
+                  "approvals": [],
+                  "reversalRequests": [
+                    {
+                      "id": "0196f4e0-7777-7fff-8aaa-000000000026",
+                      "state": "approved",
+                      "reason": "Recorded against the wrong flat",
+                      "requestedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                      "requestedAt": "2026-11-27T10:00:00.000Z",
+                      "decidedBy": "0196f4e0-7777-7fff-8aaa-000000000027",
+                      "decidedAt": "2026-11-27T11:00:00.000Z",
+                      "decisionReason": null,
+                      "version": 2
+                    }
+                  ],
+                  "receipt": {
+                    "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                    "number": "RCT/2627/000001",
+                    "state": "cancelled"
+                  },
+                  "cheque": null,
+                  "instrumentUploadKey": null,
+                  "postedAt": "2026-11-26T10:00:00.000Z",
+                  "createdAt": "2026-11-26T10:00:00.000Z",
+                  "version": 2
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, CONFLICT, IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED, AMOUNT_OUT_OF_RANGE, IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/reject": {
+      "post": {
+        "operationId": "rejectPaymentReversal",
+        "tags": [
+          "payments"
+        ],
+        "summary": "Reject a waiting reversal request with a reason",
+        "description": "PAY-07 / OQ-07. By a property manager or a tenant administrator, never the requester (403), at the request’s version as last read, with a reason (1 to 500 characters after trimming, never audited). Nothing financial moves; the payment may be requested again. A decided request is 409 INVALID_STATE.\n\nRequirements: PAY-07, OQ-07",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "requestId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectPaymentReversal"
+              },
+              "example": {
+                "version": 1,
+                "reason": "Not a duplicate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Reject a waiting reversal request with a reason",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Payment"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "collectingEntityId": "0196f4e0-7777-7fff-8aaa-000000000003",
+                  "channel": "offline",
+                  "mode": "cash",
+                  "state": "success",
+                  "amountMinor": 150000,
+                  "currency": "INR",
+                  "paymentDate": "2026-11-26",
+                  "reference": "CASH-0001",
+                  "bankName": null,
+                  "recordedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                  "approvalLimits": {
+                    "cashLimitMinor": 2000000,
+                    "backdateLimitDays": 30
+                  },
+                  "allocatedMinor": 118000,
+                  "advanceMinor": 32000,
+                  "allocations": [
+                    {
+                      "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                      "amountMinor": 118000,
+                      "lines": [
+                        {
+                          "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+                          "amountMinor": 118000
+                        }
+                      ]
+                    }
+                  ],
+                  "approvals": [],
+                  "reversalRequests": [
+                    {
+                      "id": "0196f4e0-7777-7fff-8aaa-000000000026",
+                      "state": "rejected",
+                      "reason": "Recorded against the wrong flat",
+                      "requestedBy": "0196f4e0-7777-7fff-8aaa-000000000025",
+                      "requestedAt": "2026-11-27T10:00:00.000Z",
+                      "decidedBy": "0196f4e0-7777-7fff-8aaa-000000000027",
+                      "decidedAt": "2026-11-27T11:00:00.000Z",
+                      "decisionReason": "Not a duplicate",
+                      "version": 2
+                    }
+                  ],
+                  "receipt": {
+                    "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                    "number": "RCT/2627/000001",
+                    "state": "issued"
+                  },
+                  "cheque": null,
+                  "instrumentUploadKey": null,
+                  "postedAt": "2026-11-26T10:00:00.000Z",
+                  "createdAt": "2026-11-26T10:00:00.000Z",
+                  "version": 1
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }
