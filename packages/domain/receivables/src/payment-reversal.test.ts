@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { expectedReceiptState, paymentMoneyInEffect, type PaymentAllocationFact } from './cheque';
+import { blockersOfChange } from './collecting-entity';
 import type { DecidablePayment, PaymentState } from './payment-machine';
 import {
   bounceAllowedWithReversal,
   receiptCancelCause,
   reversalDecision,
+  reversalEntityCheck,
   reversalPlan,
   reversalRequestable,
   reversalTransition,
@@ -281,5 +283,37 @@ describe('RCT-06 / R-01 a reversed payment and its receipt', () => {
     expect(receiptCancelCause('issued', 'success')).toBeNull();
     expect(receiptCancelCause('provisional', 'received')).toBeNull();
     expect(receiptCancelCause('cancelled', undefined)).toBeNull();
+  });
+});
+
+describe('OQ-155 / OQ-67 / ADR-0015 a reversal is a money write under the posting gate', () => {
+  it('OQ-155: a waiting reversal request blocks a collecting-entity change (its own blocker, as an unsettled cheque does)', () => {
+    expect(
+      blockersOfChange({ accountsWithBalance: 0, accountsWithAdvance: 0, unfinishedRuns: 0, pendingReversals: 1 }),
+    ).toEqual(['reversal_pending']);
+    expect(
+      blockersOfChange({
+        accountsWithBalance: 0,
+        accountsWithAdvance: 0,
+        unfinishedRuns: 0,
+        unsettledPayments: 1,
+        pendingReversals: 2,
+      }),
+    ).toEqual(['unsettled_payment', 'reversal_pending']);
+    expect(
+      blockersOfChange({ accountsWithBalance: 0, accountsWithAdvance: 0, unfinishedRuns: 0, pendingReversals: 0 }),
+    ).toEqual([]);
+  });
+
+  it('OQ-155: an approval posts only under the entity the payment was recorded with; another entity in force is INVALID_STATE entity_changed', () => {
+    const E1 = '0195f3a0-0000-7000-8000-0000000000e1';
+    const E2 = '0195f3a0-0000-7000-8000-0000000000e2';
+    expect(reversalEntityCheck({ paymentEntityId: E1, inForceEntityId: E1 })).toEqual({ ok: true, value: true });
+    const changed = reversalEntityCheck({ paymentEntityId: E1, inForceEntityId: E2 });
+    expect(changed.ok).toBe(false);
+    if (!changed.ok) {
+      expect(changed.error.code).toBe('INVALID_STATE');
+      expect(changed.error.details).toEqual([{ reason: 'entity_changed' }]);
+    }
   });
 });
