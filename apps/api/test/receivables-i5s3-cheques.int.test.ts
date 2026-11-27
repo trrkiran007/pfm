@@ -28,7 +28,9 @@ const offline = (token: string | null, body: unknown, key: string | null = newKe
   h.req('post', `${PAY(p)}/offline`, { token, body, headers: key ? { 'Idempotency-Key': key } : {} });
 const chequeStatus = (token: string | null, id: string, body: unknown, key: string | null = newKey(h), p = P) =>
   h.req('post', `${PAY(p)}/${id}/cheque-status`, { token, body, headers: key ? { 'Idempotency-Key': key } : {} });
-const upload = (token: string | null, body: unknown, p = P) => h.post(`${PAY(p)}/instrument-uploads`, token, body);
+// OQ-135 (owner ruling 2026-11-27): the upload requires an Idempotency-Key, so every call of the route sends a fresh one.
+const upload = (token: string | null, body: unknown, p = P) =>
+  h.req('post', `${PAY(p)}/instrument-uploads`, { token, body, headers: { 'Idempotency-Key': newKey(h) } });
 const today = () => todayIst(h);
 const cheque = (accountId: string, over: Record<string, unknown> = {}) => ({
   accountId,
