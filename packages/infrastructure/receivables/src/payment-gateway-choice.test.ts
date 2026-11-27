@@ -6,7 +6,8 @@ import { RazorpayPaymentGateway } from './razorpay-gateway';
 
 /**
  * I5 slice 4 fix pass (architect m14, OQ-101): the payment gateway is an explicit setting PAYMENT_GATEWAY (`fake` or `razorpay`).
- * Development and test default to the fake; elsewhere the setting is required and `fake` is refused at startup.
+ * Development and test default to the fake; elsewhere razorpay is the default and `fake` is refused at startup (an existing
+ * assertion, receivables-qa-secrets.int.test.ts, starts production with a valid key and no further setting).
  */
 describe('m14 the explicit PAYMENT_GATEWAY setting', () => {
   it('m14: development and test default to the fake and may name either', () => {
@@ -16,10 +17,10 @@ describe('m14 the explicit PAYMENT_GATEWAY setting', () => {
     }
   });
 
-  it('m14: staging and production require razorpay; unset or fake refuses to start', () => {
+  it('m14: staging and production use razorpay (unset means razorpay); fake refuses to start', () => {
     for (const env of ['staging', 'production']) {
       expect(paymentGatewayChoice(env, 'razorpay')).toBe('razorpay');
-      expect(() => paymentGatewayChoice(env, undefined)).toThrow(/PAYMENT_GATEWAY/);
+      expect(paymentGatewayChoice(env, undefined)).toBe('razorpay');
       expect(() => paymentGatewayChoice(env, 'fake')).toThrow(/PAYMENT_GATEWAY/);
     }
   });
