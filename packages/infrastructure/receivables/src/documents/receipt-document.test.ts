@@ -8,7 +8,7 @@ import { renderReceiptHtml, type DocumentTemplateView, type ReceiptDocumentView 
  * or JPEG only); the QR is drawn as inline SVG from the matrix the worker computed; nothing is fetched.
  */
 const HOSTILE = `<script>alert("x")</script> <img src=x onerror=alert(1)> </style><b>&amp;</b> 'quote' "dq"`;
-const TOKEN_LINK = 'https://app.example.test/verify/receipts/AbCdEfGhIjKlMnOpQrSt_-';
+const TOKEN_LINK = 'https://app.example.test/verify/receipts#AQAbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt';
 
 const view = (over: Partial<ReceiptDocumentView> = {}): ReceiptDocumentView => ({
   receiptId: '0196f4d0-5555-7aaa-8bbb-0000000000a1',
@@ -28,6 +28,8 @@ const view = (over: Partial<ReceiptDocumentView> = {}): ReceiptDocumentView => (
   amountFigures: '₹ 1,180.00',
   amountWords: 'Rupees One Thousand One Hundred Eighty only',
   settled: [{ invoiceNumber: 'GM/2627/000003', amount: '₹ 1,180.00' }],
+  settledTitle: 'Invoices settled',
+  settledEmptyText: 'None (held as advance credit)',
   balanceAfter: '₹ 0.00',
   advanceAfter: null,
   watermark: null,
@@ -82,6 +84,35 @@ describe('RCT-03 receipt HTML', () => {
     expect(cancelled).toContain('class="watermark"');
     expect(cancelled).toContain('Cancelled on 2026-11-25: the payment was reversed');
     expect(cancelled).toContain('RC/2627/000007');
+  });
+
+  it('F3 / RCT-06: a cancelled receipt prints what it settled when issued, under its heading, next to the cancel note', () => {
+    const html = renderReceiptHtml(
+      view({
+        watermark: 'Cancelled',
+        cancelNote: 'Cancelled on 2026-11-25: the payment was reversed',
+        settledTitle: 'Invoices settled when issued',
+      }),
+    );
+    expect(html).toContain('<h2>Invoices settled when issued</h2>');
+    expect(html).toContain('GM/2627/000003');
+    const section = html.slice(html.indexOf('<h2>Invoices settled when issued</h2>'));
+    expect(section.indexOf('Cancelled on 2026-11-25: the payment was reversed')).toBeGreaterThan(-1);
+    expect(section.indexOf('Cancelled on 2026-11-25')).toBeLessThan(section.indexOf('</section>'));
+  });
+
+  it('F3 / BR-PAY-05: a provisional receipt with nothing settled prints "On realisation", never advance credit', () => {
+    const html = renderReceiptHtml(
+      view({
+        watermark: 'Subject to Realisation',
+        settled: [],
+        settledEmptyText: 'On realisation',
+        balanceAfter: null,
+      }),
+    );
+    expect(html).toContain('<p>On realisation</p>');
+    expect(html).not.toContain('advance credit');
+    expect(renderReceiptHtml(view({ settled: [] }))).toContain('None (held as advance credit)');
   });
 
   it('RCT-08: the verification code and link are printed with the QR as inline SVG (one dark module per 1); no link without a token', () => {
