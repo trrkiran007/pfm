@@ -21,11 +21,61 @@ export function verificationStatusOf(state: ReceiptState): ReceiptVerificationSt
   return 'CANCELLED';
 }
 
-/** ADR-0008: a token is 16 bytes from a CSPRNG, base64url without padding: exactly 22 characters of that alphabet. */
-const TOKEN_RE = /^[A-Za-z0-9_-]{22}$/;
+/**
+ * ADR-0008 Addendum B / OQ-159: a token is 33 bytes, base64url without padding (44 characters): one key-version byte, the
+ * tenant's UUID encrypted as one AES-256 block under a purpose key of that version (16 bytes), and 128 bits from a CSPRNG. The
+ * crypto lives in infrastructure; this module only shapes, splits and joins the bytes.
+ */
+export const VERIFICATION_TOKEN_LENGTH = 44;
+const TOKEN_BYTES = 33;
+const TOKEN_RE = /^[A-Za-z0-9_-]{44}$/;
+const B64URL = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
 
 export function isVerificationToken(value: unknown): value is string {
   return typeof value === 'string' && TOKEN_RE.test(value);
+}
+
+/** The parts of a well-formed token; the tenant block is still encrypted. */
+export interface VerificationTokenParts {
+  readonly keyVersion: number;
+  readonly tenantBlock: Uint8Array;
+  readonly random: Uint8Array;
+}
+
+/** OQ-159: splits a token into its parts; null for anything malformed (length, alphabet, or key version 0). */
+export function parseVerificationToken(value: unknown): VerificationTokenParts | null {
+  if (!isVerificationToken(value)) return null;
+  const bytes = new Uint8Array(TOKEN_BYTES);
+  // 44 characters of 6 bits are exactly 33 bytes: four characters make three bytes.
+  for (let i = 0, o = 0; i < value.length; i += 4, o += 3) {
+    const n =
+      (B64URL.indexOf(value[i]!) << 18) |
+      (B64URL.indexOf(value[i + 1]!) << 12) |
+      (B64URL.indexOf(value[i + 2]!) << 6) |
+      B64URL.indexOf(value[i + 3]!);
+    bytes[o] = (n >> 16) & 0xff;
+    bytes[o + 1] = (n >> 8) & 0xff;
+    bytes[o + 2] = n & 0xff;
+  }
+  const keyVersion = bytes[0]!;
+  if (keyVersion === 0) return null;
+  return { keyVersion, tenantBlock: bytes.slice(1, 17), random: bytes.slice(17, 33) };
+}
+
+/** OQ-159: joins the parts into the printed token (the inverse of parseVerificationToken). */
+export function composeVerificationToken(keyVersion: number, tenantBlock: Uint8Array, random: Uint8Array): string {
+  if (!Number.isInteger(keyVersion) || keyVersion < 0 || keyVersion > 255) throw new Error('a key version is one byte');
+  if (tenantBlock.length !== 16 || random.length !== 16) throw new Error('a token carries two 16-byte parts');
+  const bytes = new Uint8Array(TOKEN_BYTES);
+  bytes[0] = keyVersion;
+  bytes.set(tenantBlock, 1);
+  bytes.set(random, 17);
+  let out = '';
+  for (let i = 0; i < TOKEN_BYTES; i += 3) {
+    const n = (bytes[i]! << 16) | (bytes[i + 1]! << 8) | bytes[i + 2]!;
+    out += B64URL[(n >> 18) & 63]! + B64URL[(n >> 12) & 63]! + B64URL[(n >> 6) & 63]! + B64URL[n & 63]!;
+  }
+  return out;
 }
 
 /** RCT-08: the code printed under the QR, the token in groups of four (the public page drops the spaces). */
@@ -33,9 +83,12 @@ export function verificationCodeOf(token: string): string {
   return (token.match(/.{1,4}/g) ?? []).join(' ');
 }
 
-/** RCT-08: the public verification page of a token on the web app's origin. It names the token only (ADR-0008 point 5). */
+/**
+ * RCT-08 / OQ-160: the public verification page of a token on the web app's origin, the token in the URL fragment, which a
+ * browser never sends to a server (so no access log, proxy or trace sees it). It names the token only (ADR-0008 point 5).
+ */
 export function verificationLinkOf(webBaseUrl: string, token: string): string {
-  return `${webBaseUrl.replace(/\/+$/, '')}/verify/receipts/${token}`;
+  return `${webBaseUrl.replace(/\/+$/, '')}/verify/receipts#${token}`;
 }
 
 /** The five fields of the public answer (ADR-0008 A2): nothing else of the receipt, its payer or its tenant. */
@@ -147,7 +200,10 @@ export interface ReceiptDocumentState {
   readonly cancelCause: ReceiptCancelCause | null;
   /** The property-local day of the cancellation, when known. */
   readonly cancelledOn: string | null;
-  /** The invoices the payment settled (live allocations net of reversals), with their display numbers. */
+  /**
+   * The invoices the payment settled, with their display numbers: the live allocations net of reversals, or on a cancelled
+   * receipt (F3) the original allocations it settled when it was issued.
+   */
   readonly settled: readonly { readonly invoiceNumber: string; readonly amountMinor: bigint }[];
   /** The account balance and advance right after the payment's ledger row; null while no ledger row exists (a cheque). */
   readonly balanceAfterMinor: bigint | null;
@@ -173,6 +229,10 @@ export interface ReceiptDocument {
   readonly amountFigures: string;
   readonly amountWords: string;
   readonly settled: readonly { readonly invoiceNumber: string; readonly amount: string }[];
+  /** F3: "Invoices settled", or "Invoices settled when issued" on a cancelled receipt (its original allocations). */
+  readonly settledTitle: string;
+  /** F3: printed when nothing is settled: "On realisation" on a provisional receipt, else "None (held as advance credit)". */
+  readonly settledEmptyText: string;
   readonly balanceAfter: string | null;
   readonly advanceAfter: string | null;
   /** BR-PAY-05 / RCT-06: "Subject to Realisation" (provisional) or "Cancelled"; null for an issued receipt. */
@@ -224,11 +284,15 @@ export function buildReceiptDocument(
     amountFigures: formatIndianRupees(facts.amountMinor),
     amountWords: words.value,
     settled: state.settled.map((s) => ({ invoiceNumber: s.invoiceNumber, amount: formatIndianRupees(s.amountMinor) })),
+    settledTitle: state.state === 'cancelled' ? 'Invoices settled when issued' : 'Invoices settled',
+    settledEmptyText: state.state === 'provisional' ? 'On realisation' : 'None (held as advance credit)',
     balanceAfter:
       state.state === 'provisional' || state.balanceAfterMinor === null
         ? null
         : formatIndianRupees(state.balanceAfterMinor),
-    advanceAfter: advance !== null && advance > 0n ? formatIndianRupees(advance) : null,
+    // F3: a provisional receipt holds nothing as advance yet (the money moves on realisation).
+    advanceAfter:
+      state.state !== 'provisional' && advance !== null && advance > 0n ? formatIndianRupees(advance) : null,
     watermark:
       state.state === 'provisional' ? 'Subject to Realisation' : state.state === 'cancelled' ? 'Cancelled' : null,
     cancelNote: cancelNoteOf(state),
