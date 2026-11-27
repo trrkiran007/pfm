@@ -7,6 +7,7 @@ import type {
   OpenInvoice,
   PaymentAllocationRow,
   PaymentApprovalRow,
+  ReversalRequestRow,
   PaymentFilter,
   PaymentLotRow,
   PaymentRepository,
@@ -138,6 +139,7 @@ interface ReceiptDbRow {
   token_hmac: Buffer;
   verification_hmac_key_version: number;
   payment_date: string;
+  payment_state: PaymentState | null;
   created_at: Date;
   version: number;
 }
@@ -148,6 +150,8 @@ const RECEIPT_COLUMNS = `r.id, r.tenant_id, r.property_id, r.payment_id, r.accou
   r.verification_hmac_key_version,
   (SELECT p.payment_date::text FROM receivables.payment p
     WHERE p.id = r.payment_id AND p.tenant_id = r.tenant_id AND p.property_id = r.property_id) AS payment_date,
+  (SELECT p.state FROM receivables.payment p
+    WHERE p.id = r.payment_id AND p.tenant_id = r.tenant_id AND p.property_id = r.property_id) AS payment_state,
   r.created_at, r.version`;
 
 const toReceipt = (r: ReceiptDbRow): ReceiptRow => ({
@@ -168,6 +172,8 @@ const toReceipt = (r: ReceiptDbRow): ReceiptRow => ({
   tokenHmac: new Uint8Array(r.token_hmac),
   tokenHmacKeyVersion: r.verification_hmac_key_version,
   paymentDate: r.payment_date as LocalDate,
+  // I5 slice 5 (RCT-06): read with the receipt so a cancelled one names its cause.
+  ...(r.payment_state ? { paymentState: r.payment_state } : {}),
   createdAt: r.created_at,
   version: r.version,
 });
@@ -363,6 +369,8 @@ export class PgPaymentRepository implements PaymentRepository {
     }>(
       `SELECT id, payment_id, kind, decision, reason, decided_by, decided_at FROM receivables.payment_approval
         WHERE tenant_id = $1 AND property_id = $2 AND payment_id = ANY($3::uuid[])
+          -- I5 slice 5 (PAY-07): reversal requests have their own read (reversalRequestsOf).
+          AND kind <> 'reversal'
         ORDER BY payment_id, CASE kind WHEN 'cash_limit' THEN 1 WHEN 'backdate' THEN 2 ELSE 3 END, id`,
       [this.tenantId, this.propertyId, [...paymentIds]],
     );
@@ -392,6 +400,86 @@ export class PgPaymentRepository implements PaymentRepository {
               version = version + 1
         WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND decision IS NULL`,
       [id, this.tenantId, this.propertyId, decision.decision, decision.reason, this.actorId, decision.decidedAt],
+    );
+    return rowCount === 1;
+  }
+
+  /** I5 slice 5 (PAY-07, migration 0070): a reversal request by the acting user, with its reason. */
+  async insertReversalRequest(row: {
+    readonly id: string;
+    readonly paymentId: string;
+    readonly reason: string;
+  }): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.payment_approval (id, tenant_id, property_id, payment_id, kind, request_reason, created_by,
+                                                 updated_by)
+       VALUES ($1, $2, $3, $4, 'reversal', $5, $6, $6)`,
+      [row.id, this.tenantId, this.propertyId, row.paymentId, row.reason, this.actorId],
+    );
+  }
+
+  /** I5 slice 5 (PAY-07): the reversal requests of each payment, oldest first (one query). */
+  async reversalRequestsOf(paymentIds: readonly string[]): Promise<Map<string, ReversalRequestRow[]>> {
+    const out = new Map<string, ReversalRequestRow[]>();
+    if (paymentIds.length === 0) return out;
+    const { rows } = await this.client.query<{
+      id: string;
+      payment_id: string;
+      request_reason: string;
+      created_by: string;
+      created_at: Date;
+      decision: 'approved' | 'rejected' | null;
+      reason: string | null;
+      decided_by: string | null;
+      decided_at: Date | null;
+      version: number;
+    }>(
+      `SELECT id, payment_id, request_reason, created_by, created_at, decision, reason, decided_by, decided_at, version
+         FROM receivables.payment_approval
+        WHERE tenant_id = $1 AND property_id = $2 AND payment_id = ANY($3::uuid[]) AND kind = 'reversal'
+        ORDER BY payment_id, created_at, id`,
+      [this.tenantId, this.propertyId, [...paymentIds]],
+    );
+    for (const r of rows) {
+      const list = out.get(r.payment_id) ?? [];
+      list.push({
+        id: r.id,
+        paymentId: r.payment_id,
+        reason: r.request_reason,
+        requestedBy: r.created_by,
+        requestedAt: r.created_at,
+        decision: r.decision,
+        decisionReason: r.reason,
+        decidedBy: r.decided_by,
+        decidedAt: r.decided_at,
+        version: r.version,
+      });
+      out.set(r.payment_id, list);
+    }
+    return out;
+  }
+
+  /** I5 slice 5 (PAY-07, OQ-07): decides an undecided reversal request at its version; false when decided meanwhile or stale. */
+  async decideReversalRequest(
+    id: string,
+    decision: { readonly decision: 'approved' | 'rejected'; readonly reason: string | null; readonly decidedAt: Date },
+    expectedVersion: number,
+  ): Promise<boolean> {
+    const { rowCount } = await this.client.query(
+      `UPDATE receivables.payment_approval
+          SET decision = $4, reason = $5, decided_by = $6, decided_at = $7, updated_at = now(), updated_by = $6,
+              version = version + 1
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND kind = 'reversal' AND decision IS NULL AND version = $8`,
+      [
+        id,
+        this.tenantId,
+        this.propertyId,
+        decision.decision,
+        decision.reason,
+        this.actorId,
+        decision.decidedAt,
+        expectedVersion,
+      ],
     );
     return rowCount === 1;
   }

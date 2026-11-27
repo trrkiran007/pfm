@@ -562,8 +562,8 @@ describe('PAY-02 / BR-BIL-05 / E2E-05 partial payment and advance against the le
 describe('RCT-02 receipts stay gapless with cancelled receipts mixed in', () => {
   it('RCT-02 / RCT-06: five payments, two reversed: five consecutive numbers, the reversed two cancelled and kept', async () => {
     const f = await fixture();
-    const account = await accountOf(f);
     for (let i = 0; i < 5; i += 1) await invoice(f);
+    const account = await accountOf(f);
     const paid = [];
     for (let i = 0; i < 5; i += 1) paid.push(value(await record(f, offline(account))));
     await reverse(f, paid[1]!.body.id);
@@ -689,6 +689,8 @@ describe('0070 the database guards of a reversal request', () => {
     } catch (e) {
       await client.query('ROLLBACK').catch(() => undefined);
       throw e;
+    } finally {
+      client.release();
     }
   };
   const insertReversal = (
