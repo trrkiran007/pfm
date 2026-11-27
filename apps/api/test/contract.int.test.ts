@@ -6,6 +6,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { REPO_ROOT } from './support/db';
+
+/**
+ * A4 (OQ-143, API-05): the routes exempt from the client-version check, read from the route table's clientVersionExempt flag
+ * (the versioned webhook paths the middleware exempts); the version-check test asserts the set is exactly the webhook route.
+ */
+const VERSION_EXEMPT = new Set(V1_ROUTES.filter((r) => r.clientVersionExempt).map((r) => r.operationId));
 import { DEVICE, MIN_CLIENT_VERSION, startHarness, TEST_PASSWORD, type Harness } from './support/harness';
 import {
   acceptInviteRaw,
@@ -121,7 +127,7 @@ describe('API-03 the contract and the running API describe the same routes', () 
       expect(Boolean(op?.security?.length), `${r.operationId} security`).toBe(r.auth);
       expect(Object.keys(op?.responses ?? {})).toContain(String(r.status ?? 200));
       if (r.auth) expect(Object.keys(op?.responses ?? {})).toContain('401');
-      expect(Object.keys(op?.responses ?? {})).toContain('426');
+      if (!VERSION_EXEMPT.has(r.operationId)) expect(Object.keys(op?.responses ?? {})).toContain('426');
     }
     expect(new Set(V1_ROUTES.map((r) => r.operationId)).size).toBe(V1_ROUTES.length);
   });
@@ -352,7 +358,8 @@ describe('API-03 producer/consumer: real responses satisfy the contract schemas 
 
 describe('API-05 client version', () => {
   it('API-05: the version check applies to every versioned route and not to health', async () => {
-    for (const r of V1_ROUTES) {
+    expect([...VERSION_EXEMPT]).toEqual(['receiveRazorpayWebhook']);
+    for (const r of V1_ROUTES.filter((x) => !VERSION_EXEMPT.has(x.operationId))) {
       const res = await h.req(r.method, fillPath(r.path), {
         headers: { 'x-client-version': '1.1.9' },
         body: r.method === 'get' || r.method === 'delete' ? undefined : {},
