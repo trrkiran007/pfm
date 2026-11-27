@@ -2,7 +2,11 @@
 // The job names ids and a kind; the processor opens nothing itself: the receivables services open their own transactions with the
 // RLS context of the job's tenant and property before any query, and no transaction is held while a document is rendered.
 import { RENDER_QUEUE, RenderRequestSchema, type RenderRequest } from '@propsquare/contracts';
-import type { InvoiceDocumentService, StatementExportService } from '@propsquare/application-receivables';
+import type {
+  InvoiceDocumentService,
+  ReceiptDocumentService,
+  StatementExportService,
+} from '@propsquare/application-receivables';
 import { recordDeadLetter, type AlertSink, type Pool } from '@propsquare/platform';
 import type { IdGenerator } from '@propsquare/shared-kernel';
 import { DelayedError, UnrecoverableError } from 'bullmq';
@@ -22,6 +26,8 @@ export interface RenderJobLike {
 export interface RenderProcessorDeps {
   readonly invoices: Pick<InvoiceDocumentService, 'renderPosted' | 'renderCancelled'>;
   readonly statements?: Pick<StatementExportService, 'renderRequested'>;
+  /** I5 slice 6 (RCT-01, RCT-06): the receipt renderer (renders the receipt's current state). */
+  readonly receipts?: Pick<ReceiptDocumentService, 'renderIssued' | 'renderCancelled'>;
   /** Ids, kind, outcome and the render time only (CLAUDE.md section 10). */
   readonly log: (line: Record<string, unknown>) => void;
   readonly busyDelayMs?: number;
@@ -52,7 +58,7 @@ export function renderProcessor(deps: RenderProcessorDeps): (job: RenderJobLike,
       kind: request.kind,
       tenantId: request.tenantId,
       propertyId: request.propertyId,
-      ...(request.kind === 'statement' ? { statementExportId: request.subjectId } : { invoiceId: request.subjectId }),
+      ...subjectOf(request),
       eventId: request.eventId,
       // I5 slice 0 fix F7: the trace id only (the 32-hex trace of the traceparent), never the traceparent string.
       ...(request.traceparent ? { traceId: request.traceparent.slice(3, 35) } : {}),
@@ -72,7 +78,20 @@ async function renderOnce(deps: RenderProcessorDeps, r: RenderRequest): Promise<
     case 'statement':
       if (!deps.statements) throw new Error('no statement renderer is bound in this composition (BIL-13)');
       return deps.statements.renderRequested({ ...scope, exportId: r.subjectId });
+    case 'receipt_issued':
+    case 'receipt_cancelled': {
+      if (!deps.receipts) throw new Error('no receipt renderer is bound in this composition (RCT-01)');
+      const input = { ...scope, receiptId: r.subjectId };
+      return r.kind === 'receipt_issued' ? deps.receipts.renderIssued(input) : deps.receipts.renderCancelled(input);
+    }
   }
+}
+
+/** The id field of the log line for the job's subject (CLAUDE.md section 10: ids only). */
+function subjectOf(r: RenderRequest): Record<string, string> {
+  if (r.kind === 'statement') return { statementExportId: r.subjectId };
+  if (r.kind === 'receipt_issued' || r.kind === 'receipt_cancelled') return { receiptId: r.subjectId };
+  return { invoiceId: r.subjectId };
 }
 
 /**

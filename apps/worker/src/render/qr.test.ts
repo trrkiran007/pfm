@@ -231,7 +231,7 @@ describe('RCT-08 the QR matrix reads back', () => {
       [0, 0],
       [rows.length - 7, 0],
       [0, rows.length - 7],
-    ])
+    ] as const satisfies readonly (readonly [number, number])[])
       expect(rows.slice(y0, y0 + 7).map((r) => r.slice(x0, x0 + 7))).toEqual([
         '1111111',
         '1000001',

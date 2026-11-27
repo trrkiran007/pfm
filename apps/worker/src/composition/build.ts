@@ -1,5 +1,6 @@
 // Composition root of the worker: the only place where the residency and identity consumers are bound to their adapters (CLAUDE.md §4).
 import {
+  createStaffNameQueries,
   MemberInvitationRequest,
   JoinApprovalGrant,
   type InvitationSender,
@@ -19,9 +20,13 @@ import {
   DEFAULT_SIGNED_LINK_SECONDS,
   InvoiceDocumentService,
   InvoiceRunPoster,
+  ReceiptDocumentService,
   ReceivablesNotifier,
   StatementExportService,
   type InvoicePdfRenderer,
+  type ReceiptFactSources,
+  type ReceiptPdfRenderer,
+  type ReceiptTokenRenderReader,
   type ReceivablesObjectStore,
   type StatementPdfRenderer,
 } from '@propsquare/application-receivables';
@@ -39,6 +44,7 @@ import { InvoiceRunPostHandler } from '../receivables/invoice-run-post.handler';
 import {
   InvoicePostedNotificationHandler,
   PaymentSucceededNotificationHandler,
+  ReceiptRenderedNotificationHandler,
 } from '../receivables/notification-handler';
 import { receivablesWorkerDeps } from './receivables-deps';
 import { GatewayEventReceivedHandler, type StoredGatewayEventApplier } from '../receivables/gateway-event.handler';
@@ -70,7 +76,7 @@ export interface WorkerDeps {
    * a composition without them does not register the consumer.
    */
   readonly invoicePdf?: {
-    readonly renderer: InvoicePdfRenderer & StatementPdfRenderer;
+    readonly renderer: InvoicePdfRenderer & StatementPdfRenderer & Partial<ReceiptPdfRenderer>;
     readonly objects: ReceivablesObjectStore;
     readonly log: (line: Record<string, unknown>) => void;
     /** BIL-07: the shutdown hook of the renderer's headless browser (main awaits it on SIGTERM and SIGINT). */
@@ -81,6 +87,12 @@ export interface WorkerDeps {
    * backstop). Production always passes it (main.ts); a composition without it does not register the consumer.
    */
   readonly gatewayEvents?: StoredGatewayEventApplier;
+  /**
+   * I5 slice 6 (RCT-08, OQ-120): the renderer-only read of receipt tokens and the web origin of the verification page. Production
+   * always passes both (main.ts); a composition without them renders no receipt (the render queue's receipt jobs then fail).
+   */
+  readonly receiptTokens?: ReceiptTokenRenderReader;
+  readonly webBaseUrl?: string;
 }
 
 /** Every event consumer of the worker, registered once. */
@@ -164,10 +176,14 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     notifications: deps.notifications,
     contacts: receivablesParties,
     clock: deps.clock,
+    // I5 slice 6 (RCT-05, OQ-108): the plan's channels (tenancy's published query).
+    channels: { enabled: (t) => receivablesTenancy.getEnabledChannels(t) },
   });
   dispatcher.register(new InvoicePostedNotificationHandler(receivablesNotifier));
   // I5 slice 4 (BR-PAY-03): the payer of an online payment that became advance is told (notification port fake until I7).
   dispatcher.register(new PaymentSucceededNotificationHandler(receivablesNotifier));
+  // I5 slice 6 (RCT-05): a rendered receipt goes to its payer on the enabled channels (notification port fake until I7).
+  dispatcher.register(new ReceiptRenderedNotificationHandler(receivablesNotifier));
   // I5 slice 4 fix (OQ-143): the backstop of the payment webhook applies a stored event the inline fast path did not.
   if (deps.gatewayEvents) dispatcher.register(new GatewayEventReceivedHandler(deps.gatewayEvents));
   return dispatcher;
@@ -180,6 +196,7 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
 export function renderServicesOf(deps: WorkerDeps): {
   readonly invoices: InvoiceDocumentService;
   readonly statements: StatementExportService | undefined;
+  readonly receipts: ReceiptDocumentService | undefined;
 } {
   if (!deps.invoicePdf) throw new Error('the render queue needs the document deps (BIL-07)');
   const uow = new PgReceivablesUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
@@ -195,7 +212,48 @@ export function renderServicesOf(deps: WorkerDeps): {
     receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
     { objects: deps.invoicePdf.objects, renderer: deps.invoicePdf.renderer, linkSeconds: DEFAULT_SIGNED_LINK_SECONDS },
   );
-  return { invoices, statements };
+  // I5 slice 6 (RCT-01, RCT-03): the receipt renderer, on the same deps, the token reader and the published facts.
+  const renderer = deps.invoicePdf.renderer;
+  const receipts =
+    deps.receiptTokens && deps.webBaseUrl && renderer.renderReceipt
+      ? new ReceiptDocumentService({
+          uow,
+          objects: deps.invoicePdf.objects,
+          renderer: { renderReceipt: (d, t) => renderer.renderReceipt!(d, t) },
+          clock: deps.clock,
+          ids: deps.ids,
+          tokens: deps.receiptTokens,
+          sources: receiptFactSources(deps),
+          webBaseUrl: deps.webBaseUrl,
+          log: deps.invoicePdf.log,
+        })
+      : undefined;
+  return { invoices, statements, receipts };
+}
+
+/** RCT-03: the published facts a receipt prints (tenancy, property-registry and residency through the receivables deps, identity). */
+function receiptFactSources(deps: WorkerDeps): ReceiptFactSources {
+  const auditDeps = { pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock };
+  const tenancy = createTenancyQueries(new PgTenancyUnitOfWork(auditDeps));
+  const parties = receivablesWorkerDeps(auditDeps).parties;
+  const staff = createStaffNameQueries(new PgIdentityUnitOfWork(auditDeps));
+  return {
+    property: async (t, p) => {
+      const brief = (await tenancy.getProperties(t, [p]))[0];
+      if (!brief) return null;
+      const a = brief.address;
+      const addressLines = a
+        ? [a.line1, a.line2 ?? '', `${a.city}, ${a.state} ${a.postalCode}`, a.country].filter(
+            (l) => l.trim().length > 0,
+          )
+        : [];
+      return { name: brief.name, timezone: brief.timezone, addressLines };
+    },
+    units: async (t, p, unitIds) => (await parties.units(t, p, unitIds)).map((u) => ({ id: u.id, code: u.code })),
+    members: (t, p, memberIds) => parties.members(t, p, memberIds),
+    primaryOccupants: (t, p, unitIds, asOf) => parties.primaryOccupants(t, p, unitIds, asOf),
+    collectorNames: (t, userIds) => staff.displayNames(t, userIds),
+  };
 }
 
 /** The identity port bound to the tenancy context's published queries (ADR-0005). */

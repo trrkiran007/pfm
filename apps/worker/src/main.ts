@@ -15,7 +15,12 @@ import {
 } from '@propsquare/platform';
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
-import { parseReceivablesKek, paymentGatewayChoice } from '@propsquare/infrastructure-receivables';
+import {
+  parseReceivablesKek,
+  paymentGatewayChoice,
+  PgReceiptTokenRenderReader,
+  ReceiptTokenVault,
+} from '@propsquare/infrastructure-receivables';
 import { Queue, Worker } from 'bullmq';
 import { buildDispatcher, renderServicesOf, type WorkerDeps } from './composition/build';
 import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
@@ -141,6 +146,9 @@ async function main(): Promise<void> {
     // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
     invoicePdf: documents,
     gatewayEvents: onlinePayments,
+    // I5 slice 6 (RCT-08, OQ-120): only the receipt renderer unseals a receipt's token; the link is on the web origin.
+    receiptTokens: new PgReceiptTokenRenderReader(appPool, new ReceiptTokenVault(receivablesKek)),
+    webBaseUrl: env.WEB_BASE_URL,
   };
   const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
@@ -173,6 +181,7 @@ async function main(): Promise<void> {
     renderProcessor({
       invoices: renderServices.invoices,
       statements: renderServices.statements,
+      receipts: renderServices.receipts,
       log: (line) => logger.info(line),
     }),
     { connection, concurrency: 2 },

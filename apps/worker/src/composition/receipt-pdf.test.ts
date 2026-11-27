@@ -1,8 +1,7 @@
 import type { DocumentTemplateContent } from '@propsquare/application-receivables';
-import type { ReceiptDocument } from '@propsquare/domain-receivables';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { describe, expect, it } from 'vitest';
-import { ChromiumInvoicePdfRenderer, receiptDocumentView } from './invoice-pdf';
+import { ChromiumInvoicePdfRenderer, receiptDocumentView, type ReceiptDocument } from './invoice-pdf';
 import { ChromiumPdfRenderer, type RenderObservation } from './pdf-renderer';
 import { qrMatrix } from '../render/qr';
 

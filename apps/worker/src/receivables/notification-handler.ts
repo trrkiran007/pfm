@@ -5,6 +5,8 @@ import {
   parseEventPayloadLeniently,
   PAYMENT_SUCCEEDED_V1,
   PaymentSucceededPayloadSchema,
+  RECEIPT_RENDERED_V1,
+  ReceiptRenderedPayloadSchema,
   type EventEnvelope,
 } from '@propsquare/contracts';
 import type { EventHandler } from '../dispatcher';
@@ -59,6 +61,36 @@ export class PaymentSucceededNotificationHandler implements EventHandler {
         paymentId: parsed.data.paymentId,
         channel: parsed.data.channel,
         advanceMinor: parsed.data.advanceMinor,
+      },
+    });
+  }
+}
+
+/**
+ * RCT-05 / OQ-12 / OQ-108 (I5 slice 6): the receivables notifier consumes receipt.rendered.v1 to deliver the receipt to its payer
+ * on the enabled channels. Parsed leniently (OQ-128); a malformed payload throws so the queue retries and then dead-letters it.
+ */
+export class ReceiptRenderedNotificationHandler implements EventHandler {
+  readonly consumer = RECEIVABLES_NOTIFIER_CONSUMER;
+  readonly eventType = RECEIPT_RENDERED_V1;
+  readonly attempts = NOTIFICATION_ATTEMPTS;
+
+  constructor(private readonly notifier: Pick<ReceivablesNotifier, 'handleReceiptRendered'>) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = parseEventPayloadLeniently(ReceiptRenderedPayloadSchema, event.payload);
+    if (!parsed.success) throw new Error(`malformed ${RECEIPT_RENDERED_V1} payload for event ${event.id}`);
+    if (event.propertyId === null) throw new Error('a receipt event must name its property');
+    await this.notifier.handleReceiptRendered({
+      eventId: event.id,
+      tenantId: event.tenantId,
+      propertyId: event.propertyId,
+      payload: {
+        receiptId: parsed.data.receiptId,
+        paymentId: parsed.data.paymentId,
+        accountId: parsed.data.accountId,
+        state: parsed.data.state,
+        receiptVersion: parsed.data.receiptVersion,
       },
     });
   }
