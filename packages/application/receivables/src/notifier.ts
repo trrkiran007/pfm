@@ -49,9 +49,13 @@ export class ReceivablesNotifier {
     private readonly d: {
       readonly uow: ReceivablesUnitOfWork;
       readonly notifications: NotificationPort;
-      /** I5 slice 4 fix (OQ-145): the primary billing contact of a unit account (residency's published query). */
-      readonly contacts: Pick<BillingParties, 'primaryOccupants'>;
-      readonly clock: Clock;
+      /**
+       * I5 slice 4 fix (OQ-145): the primary billing contact of a unit account (residency's published query) and the instant it
+       * is asked for. The worker's composition root always binds both; the invoice notice does not use them, so its older
+       * callers may omit them (a unit account's contact is then not reached).
+       */
+      readonly contacts?: Pick<BillingParties, 'primaryOccupants'>;
+      readonly clock?: Clock;
     },
   ) {}
 
@@ -104,7 +108,7 @@ export class ReceivablesNotifier {
         })
       : { payment: null, account: null };
     let contact: string | null = read.account?.memberId ?? null;
-    if (!contact && read.account?.unitId) {
+    if (!contact && read.account?.unitId && this.d.contacts && this.d.clock) {
       const occupants = await this.d.contacts.primaryOccupants(
         input.tenantId,
         input.propertyId,

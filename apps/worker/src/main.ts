@@ -15,6 +15,14 @@ import {
 } from '@propsquare/platform';
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
+import { OnlinePaymentSystemEntry } from '@propsquare/application-receivables/system-entry';
+import {
+  createPaymentGateway,
+  LoggingGatewayMonitor,
+  parseReceivablesKek,
+  paymentGatewayChoice,
+  ReceiptTokenVault,
+} from '@propsquare/infrastructure-receivables';
 import { Queue, Worker } from 'bullmq';
 import { buildDispatcher, renderServicesOf, type WorkerDeps } from './composition/build';
 import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
@@ -27,6 +35,7 @@ import { receivablesScheduledJobs } from './receivables/jobs';
 import { receivablesRunJobs } from './receivables/run-jobs';
 import { receivablesRunServices } from './composition/receivables-runs';
 import { receivablesWorkerDeps } from './composition/receivables-deps';
+import { onlinePaymentJobs } from './receivables/online-jobs';
 import { deadLetterOnExhausted, domainEventDeadLetterOnFailed, eventProcessor } from './event-processor';
 import { stopDocumentWorkers } from './shutdown';
 
@@ -38,6 +47,11 @@ function pepperOf(configured: string | undefined, nodeEnv: string): string {
   if (configured) return configured;
   if (nodeEnv === 'development' || nodeEnv === 'test') return DEV_PEPPER;
   throw new Error('AUTH_OTP_PEPPER must be configured outside development/test');
+}
+/** I5 slice 4 fix: the receivables key-encryption key's development fallback, the API's (base64 of 32 bytes of 11). */
+const DEV_RECEIVABLES_KEK = Buffer.alloc(32, 11).toString('base64');
+function refuseMissing(name: string): never {
+  throw new Error(`${name} must be configured outside development/test`);
 }
 function auditKek(configured: string | undefined, nodeEnv: string): Buffer {
   if (configured) return parseKek(configured);
@@ -77,6 +91,11 @@ async function main(): Promise<void> {
     else logger.warn({ role: m.role }, 'Invitation delivery adapter not configured');
   });
   const kek = auditKek(env.AUDIT_KEK, env.NODE_ENV);
+  // I5 slice 4 fix (OQ-141, OQ-143, m14): the receivables key (gateway secrets, receipt tokens) and the explicit gateway choice.
+  const receivablesKek = parseReceivablesKek(
+    env.RECEIVABLES_KEK ?? (dev ? DEV_RECEIVABLES_KEK : refuseMissing('RECEIVABLES_KEK')),
+  );
+  const gatewayChoice = paymentGatewayChoice(env.NODE_ENV, env.PAYMENT_GATEWAY);
   // BKG-10 / BKG-04: a job slot must not be shorter than the tick that enqueues it, or a slot would be skipped.
   if (
     Math.min(
@@ -86,10 +105,11 @@ async function main(): Promise<void> {
       env.RUN_SCHEDULE_INTERVAL_MS,
       env.RUN_SWEEP_INTERVAL_MS,
       env.RECONCILE_INTERVAL_MS,
+      env.ONLINE_ORDER_SWEEP_INTERVAL_MS,
     ) < env.SCHEDULER_TICK_MS
   )
     throw new Error(
-      'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
+      'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS, ONLINE_ORDER_SWEEP_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
     );
   // BIL-07: the document deps (Chromium and the object store of the S3 settings); the shutdown below closes the browser.
   const documents = invoicePdfDeps(
@@ -105,6 +125,21 @@ async function main(): Promise<void> {
     (line) => logger.info(line),
     env.WEB_BASE_URL,
   );
+  const alerts = new LoggingAlertSink(logger);
+  // I5 slice 4 fix (OQ-141, OQ-143, ADR-0016): the online payment system entry: the webhook's backstop and the order sweep.
+  const onlineDeps = receivablesWorkerDeps({
+    pool: appPool,
+    kek,
+    ids: new UuidV7Generator(),
+    clock: new SystemClock(),
+    receivablesKek,
+  });
+  const onlinePayments = new OnlinePaymentSystemEntry(
+    onlineDeps,
+    new ReceiptTokenVault(receivablesKek),
+    createPaymentGateway(gatewayChoice, onlineDeps.gatewaySecrets),
+    new LoggingGatewayMonitor(logger, alerts),
+  );
   const composition: WorkerDeps = {
     pool: appPool,
     kek,
@@ -116,6 +151,7 @@ async function main(): Promise<void> {
     notifications: new FakeNotificationPort(),
     // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
     invoicePdf: documents,
+    gatewayEvents: onlinePayments,
   };
   const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
@@ -139,7 +175,6 @@ async function main(): Promise<void> {
     },
   });
 
-  const alerts = new LoggingAlertSink(logger);
   const ids = new UuidV7Generator();
   const recordExhausted = deadLetterOnExhausted({ systemPool, queue: DOMAIN_EVENTS_QUEUE, ids, alerts });
   // I5 slice 0 (BIL-07, BIL-13): the render queue; a render that exhausts its attempts is dead-lettered once and alerted.
@@ -201,6 +236,8 @@ async function main(): Promise<void> {
         },
         receivablesRunServices(receivablesWorkerDeps({ pool: appPool, kek, ids, clock: new SystemClock() }), alerts),
       ),
+      // OQ-141 / NFR-13: online orders past their window are asked of the gateway; unprocessed webhook events are alerted.
+      ...onlinePaymentJobs({ sweepEveryMs: env.ONLINE_ORDER_SWEEP_INTERVAL_MS }, onlinePayments),
       // ADR-0007: the receivables idempotency keys are purged with the same retention and interval as the bookings keys.
       ...receivablesScheduledJobs({
         batchSize: env.BOOKINGS_JOB_BATCH_SIZE,

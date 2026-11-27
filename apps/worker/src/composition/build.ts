@@ -41,6 +41,7 @@ import {
   PaymentSucceededNotificationHandler,
 } from '../receivables/notification-handler';
 import { receivablesWorkerDeps } from './receivables-deps';
+import { GatewayEventReceivedHandler, type StoredGatewayEventApplier } from '../receivables/gateway-event.handler';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 
 export interface WorkerDeps {
@@ -75,6 +76,11 @@ export interface WorkerDeps {
     /** BIL-07: the shutdown hook of the renderer's headless browser (main awaits it on SIGTERM and SIGINT). */
     readonly close?: () => Promise<void>;
   };
+  /**
+   * I5 slice 4 fix (OQ-143, ADR-0016): the online payment system entry that applies stored gateway events (the webhook's
+   * backstop). Production always passes it (main.ts); a composition without it does not register the consumer.
+   */
+  readonly gatewayEvents?: StoredGatewayEventApplier;
 }
 
 /** Every event consumer of the worker, registered once. */
@@ -146,10 +152,24 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   dispatcher.register(new InvoiceRunPostHandler(runPoster));
   // I5 slice 0 (BIL-07, BIL-13): the documents are not rendered by domain-event consumers any more; they render through the
   // render queue (apps/worker/src/render), so one event never renders a document twice (see renderServicesOf).
-  const receivablesNotifier = new ReceivablesNotifier({ uow: receivablesUow, notifications: deps.notifications });
+  // OQ-145: the paid-meanwhile notice reads the primary billing contact through residency's published query.
+  const receivablesParties = receivablesWorkerDeps({
+    pool: deps.pool,
+    kek: deps.kek,
+    ids: deps.ids,
+    clock: deps.clock,
+  }).parties;
+  const receivablesNotifier = new ReceivablesNotifier({
+    uow: receivablesUow,
+    notifications: deps.notifications,
+    contacts: receivablesParties,
+    clock: deps.clock,
+  });
   dispatcher.register(new InvoicePostedNotificationHandler(receivablesNotifier));
   // I5 slice 4 (BR-PAY-03): the payer of an online payment that became advance is told (notification port fake until I7).
   dispatcher.register(new PaymentSucceededNotificationHandler(receivablesNotifier));
+  // I5 slice 4 fix (OQ-143): the backstop of the payment webhook applies a stored event the inline fast path did not.
+  if (deps.gatewayEvents) dispatcher.register(new GatewayEventReceivedHandler(deps.gatewayEvents));
   return dispatcher;
 }
 

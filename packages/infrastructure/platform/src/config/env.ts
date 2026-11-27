@@ -107,6 +107,13 @@ export const EnvSchema = z.object({
   RUN_STALE_AFTER_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(1_800_000),
   /** R-01: how often the nightly reconciliation runs (it never corrects a value; it records findings). */
   RECONCILE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(604_800_000).default(86_400_000),
+  /**
+   * I5 slice 4 fix (architect m14, OQ-101): the payment gateway adapter, `fake` or `razorpay`. Unset means the fake in development
+   * and test; elsewhere it must be `razorpay` (the composition roots refuse `fake` or unset at startup).
+   */
+  PAYMENT_GATEWAY: z.enum(['fake', 'razorpay']).optional(),
+  /** I5 slice 4 fix (OQ-141): how often online orders past their window are asked of the gateway, per tenant. */
+  ONLINE_ORDER_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(300_000),
 });
 export type Env = z.infer<typeof EnvSchema>;
 
