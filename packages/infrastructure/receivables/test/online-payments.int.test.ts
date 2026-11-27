@@ -1142,6 +1142,33 @@ describe('Migrations 0064 and 0065 (BR-MNY-03, BR-PAY-02, NFR-13)', () => {
     expect(p).toEqual({ sys: false, del: false });
   });
 
+  it('0064 / 0065: a payment or an event naming a credential of another property is refused (23503)', async () => {
+    const f = await fixture();
+    const g = await fixture({ world: f.w });
+    const inv = await invoice(f);
+    const o = value(await order(f, [inv.id])).body;
+    const [p] = await rows<Record<string, unknown>>(`SELECT * FROM receivables.payment WHERE id = $1`, [o.paymentId]);
+    const e = await sqlState(
+      db.superPool.query(
+        `INSERT INTO receivables.payment (id, tenant_id, property_id, account_id, collecting_entity_id, channel, mode, state,
+           amount_minor, payment_date, gateway_credential_id, gateway_order_id, order_invoice_ids)
+         VALUES ($1, $2, $3, $4, $5, 'online', 'online', 'initiated', 1, $6, $7, 'order_FOREIGN00001', '["x"]')`,
+        [ids.next(), f.w.tenant, f.property, p!.account_id, p!.collecting_entity_id, TODAY, g.credentialId],
+      ),
+    );
+    expect(e.code).toBe('23503');
+    const hash = razorpayWebhookSignature(new Uint8Array([2]), 'y');
+    const ev = await sqlState(
+      db.superPool.query(
+        `INSERT INTO receivables.gateway_event (id, tenant_id, property_id, gateway_credential_id, signature_valid, payload_hash,
+           received_at)
+         VALUES ($1, $2, $3, $4, false, $5, now())`,
+        [ids.next(), f.w.tenant, f.property, g.credentialId, hash],
+      ),
+    );
+    expect(ev.code).toBe('23503');
+  });
+
   it('0065: a delivery with a bad signature cannot carry a body, a type or an event id', async () => {
     const f = await fixture();
     const hash = razorpayWebhookSignature(new Uint8Array([1]), 'x');
