@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { HeadObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { createPresignedPost } from '@aws-sdk/s3-presigned-post';
 import { createS3Client } from './s3-client';
@@ -85,6 +86,18 @@ export class FakeUploadSigner {
   }
   async inspectObject(key: string): Promise<{ contentType: string; sizeBytes: number } | null> {
     return this.objects.get(key) ?? null;
+  }
+  /**
+   * I5 slice 6 fix (m2): the fingerprint of the fake object (the fake keeps no bytes, so it fingerprints the key, type and size
+   * it was told about; a second `stored` with another size or type is another fingerprint), or null when nothing is stored.
+   */
+  async fingerprintOf(key: string): Promise<{ sha256: string; sizeBytes: number } | null> {
+    const o = this.objects.get(key);
+    if (!o) return null;
+    return {
+      sha256: createHash('sha256').update(`${key}|${o.contentType}|${o.sizeBytes}`).digest('hex'),
+      sizeBytes: o.sizeBytes,
+    };
   }
   /** Test helper: the object now exists in the store under `key`. */
   stored(key: string, object: { contentType: string; sizeBytes: number }): void {

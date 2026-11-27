@@ -1,4 +1,5 @@
 // Process bootstrap for the API. Ports are bound to adapters in ./composition/build (CLAUDE.md §4).
+import { trustProxyFor } from './http/trust-proxy';
 import {
   createLogger,
   createRedis,
@@ -48,7 +49,8 @@ async function main(): Promise<void> {
     {
       logger,
       rateLimiter,
-      trustProxy: env.NODE_ENV === 'production' || env.NODE_ENV === 'staging' ? 1 : false,
+      // m6: exactly one hop in production and staging (http/trust-proxy.ts, unit-tested).
+      trustProxy: trustProxyFor(env.NODE_ENV),
       corsOrigins: env.CORS_ORIGINS,
     },
   );

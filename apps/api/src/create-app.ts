@@ -8,6 +8,7 @@ import { authRateLimit } from './http/rate-limit.middleware';
 import { pinoHttp } from 'pino-http';
 import { AppModule, type AppDependencies } from './app.module';
 import { clientVersionMiddleware } from './http/client-version';
+import { boundedPublicBody } from './http/public-body';
 import { ErrorEnvelopeFilter } from './http/error-envelope.filter';
 import { requestIdMiddleware, requestIdOf } from './http/request-id';
 
@@ -48,6 +49,8 @@ export async function createApp(
   // C3 / BIL-08: a preview of an invoice run may carry 5,000 targets, so that one route takes a 1 MB JSON body (the
   // documented maximum of 5,000 targets is not refused as too large). Every other route keeps the default limit. The
   // first parser that reads the body marks it parsed, so the default parser below then skips it.
+  // OQ-160 / F4: the public verification reads its own bounded body first, so no parser refuses it (no 400 or 413).
+  app.use(boundedPublicBody());
   // PAY-03: the webhook's raw body first, so no JSON parser touches it before its signature is checked.
   app.useBodyParser('raw', {
     limit: '256kb',

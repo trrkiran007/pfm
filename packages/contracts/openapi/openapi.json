@@ -11464,6 +11464,21 @@
           "status"
         ],
         "additionalProperties": false
+      },
+      "ReceiptVerificationRequest": {
+        "type": "object",
+        "properties": {
+          "token": {
+            "type": "string",
+            "maxLength": 256,
+            "description": "RCT-08 / ADR-0008 Addendum B: the receipt’s verification token (44 characters, base64url), from the printed code without spaces or from the fragment of the printed link. It is not an id or a number and grants nothing else.",
+            "example": "AQAbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt"
+          }
+        },
+        "required": [
+          "token"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {}
@@ -45501,26 +45516,15 @@
         }
       }
     },
-    "/api/v1/public/receipts/verify/{token}": {
-      "get": {
+    "/api/v1/public/receipts/verifications": {
+      "post": {
         "operationId": "verifyReceipt",
         "tags": [
           "public"
         ],
         "summary": "Verify a receipt from its printed code or QR (unauthenticated)",
-        "description": "RCT-08 / OQ-98 / ADR-0008 Addendum A2. No sign-in: the token printed on the receipt is the only input, and it grants nothing else (no PDF, no payer data, no session). The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. An unknown or malformed token is 404 NOT_FOUND with no detail. Limited per source address (429). The client-version check applies as on every route (the plan exempts only the payment webhook).\n\nRequirements: RCT-08, OQ-98, OQ-15, ADR-0008, NFR-08",
+        "description": "RCT-08 / OQ-98 / OQ-159 / OQ-160 / ADR-0008 Addenda A2 and B. No sign-in: the token printed on the receipt is the only input, sent in the POST body as `{ \"token\": \"...\" }` (never in a path or query), and it grants nothing else (no PDF, no payer data, no session). The printed link and QR open the web page `<web origin>/verify/receipts#<token>` with the token in the URL fragment, which browsers never send to a server; the page posts it here. The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. Every request counts against its source address first (429). A malformed body, an extra key, a malformed token, a token of another key or tenant, or an unknown one is the same 404 NOT_FOUND with no detail. Not idempotent-keyed (a read). The client-version check applies as on every route (the plan exempts only the payment webhook).\n\nRequirements: RCT-08, OQ-98, OQ-15, OQ-159, OQ-160, ADR-0008, NFR-08",
         "parameters": [
-          {
-            "schema": {
-              "type": "string",
-              "maxLength": 256,
-              "description": "RCT-08 / ADR-0008: the receipt’s verification token (22 characters, base64url). It is not an id or a number and grants nothing else.",
-              "example": "AbCdEfGhIjKlMnOpQrSt_-"
-            },
-            "required": true,
-            "name": "token",
-            "in": "path"
-          },
           {
             "schema": {
               "type": "string",
@@ -45531,6 +45535,19 @@
             "in": "header"
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReceiptVerificationRequest"
+              },
+              "example": {
+                "token": "AQAbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Verify a receipt from its printed code or QR (unauthenticated)",

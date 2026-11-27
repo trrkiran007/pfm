@@ -7,7 +7,7 @@ import {
   PaymentItemParams,
   PutDocumentTemplateBody,
   ReceiptItemParams,
-  ReceiptVerifyParams,
+  ReceiptVerificationBody,
   TemplateImageUploadBody,
 } from '@propsquare/contracts';
 import type { Actor } from '@propsquare/shared-kernel';
@@ -108,18 +108,33 @@ export class ConsumerReceiptDocumentsController {
 }
 
 /**
- * RCT-08 / OQ-98 / ADR-0008 A2: the public verification of a receipt. Unauthenticated: the token is the only input. Exactly five
- * fields; an unknown or malformed token is 404 with no detail; limited per source address. Nothing of the token is logged.
+ * RCT-08 / OQ-98 / OQ-159 / OQ-160 / ADR-0008 A2 and B: the public verification of a receipt. Unauthenticated: the token, in the
+ * POST body, is the only input. The body arrives as bounded text (http/public-body.ts) and is parsed only when the use case asks,
+ * after it has counted the source; anything that is not `{ "token": "<string>" }` as JSON is the same 404 as an unknown token.
+ * Exactly five fields. Nothing of the token is logged.
  */
 @Controller({ path: 'public/receipts', version: '1' })
 export class PublicReceiptVerificationController {
   constructor(@Inject(SERVICES) private readonly s: AppServices) {}
 
   @Public()
-  @Get('verify/:token')
-  async verify(@Param() params: unknown, @Meta() meta: RequestMeta) {
-    const p = parse(ReceiptVerifyParams, params);
-    const v = unwrap(await this.s.receivables.verification.verify(p.token, meta));
+  @Post('verifications')
+  @HttpCode(200)
+  async verify(@Req() req: Request, @Meta() meta: RequestMeta) {
+    const raw: unknown = req.body;
+    const json = /^application\/json\b/i.test(req.headers['content-type'] ?? '');
+    const readToken = (): string | null => {
+      if (!json || typeof raw !== 'string') return null;
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return null;
+      }
+      const body = ReceiptVerificationBody.safeParse(parsed);
+      return body.success ? body.data.token : null;
+    };
+    const v = unwrap(await this.s.receivables.verification.verify(readToken, meta));
     return {
       number: v.number,
       date: v.date,

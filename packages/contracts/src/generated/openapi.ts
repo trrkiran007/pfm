@@ -3811,22 +3811,22 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  '/api/v1/public/receipts/verify/{token}': {
+  '/api/v1/public/receipts/verifications': {
     parameters: {
       query?: never;
       header?: never;
       path?: never;
       cookie?: never;
     };
+    get?: never;
+    put?: never;
     /**
      * Verify a receipt from its printed code or QR (unauthenticated)
-     * @description RCT-08 / OQ-98 / ADR-0008 Addendum A2. No sign-in: the token printed on the receipt is the only input, and it grants nothing else (no PDF, no payer data, no session). The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. An unknown or malformed token is 404 NOT_FOUND with no detail. Limited per source address (429). The client-version check applies as on every route (the plan exempts only the payment webhook).
+     * @description RCT-08 / OQ-98 / OQ-159 / OQ-160 / ADR-0008 Addenda A2 and B. No sign-in: the token printed on the receipt is the only input, sent in the POST body as `{ "token": "..." }` (never in a path or query), and it grants nothing else (no PDF, no payer data, no session). The printed link and QR open the web page `<web origin>/verify/receipts#<token>` with the token in the URL fragment, which browsers never send to a server; the page posts it here. The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. Every request counts against its source address first (429). A malformed body, an extra key, a malformed token, a token of another key or tenant, or an unknown one is the same 404 NOT_FOUND with no detail. Not idempotent-keyed (a read). The client-version check applies as on every route (the plan exempts only the payment webhook).
      *
-     *     Requirements: RCT-08, OQ-98, OQ-15, ADR-0008, NFR-08
+     *     Requirements: RCT-08, OQ-98, OQ-15, OQ-159, OQ-160, ADR-0008, NFR-08
      */
-    get: operations['verifyReceipt'];
-    put?: never;
-    post?: never;
+    post: operations['verifyReceipt'];
     delete?: never;
     options?: never;
     head?: never;
@@ -7722,6 +7722,13 @@ export interface components {
        * @enum {string}
        */
       status: 'VALID' | 'CANCELLED' | 'SUBJECT_TO_REALISATION';
+    };
+    ReceiptVerificationRequest: {
+      /**
+       * @description RCT-08 / ADR-0008 Addendum B: the receipt’s verification token (44 characters, base64url), from the printed code without spaces or from the fragment of the printed link. It is not an id or a number and grants nothing else.
+       * @example AQAbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt
+       */
+      token: string;
     };
   };
   responses: never;
@@ -32897,12 +32904,19 @@ export interface operations {
       header?: {
         'x-client-version'?: string;
       };
-      path: {
-        token: string;
-      };
+      path?: never;
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "token": "AQAbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt"
+         *     }
+         */
+        'application/json': components['schemas']['ReceiptVerificationRequest'];
+      };
+    };
     responses: {
       /** @description Verify a receipt from its printed code or QR (unauthenticated) */
       200: {

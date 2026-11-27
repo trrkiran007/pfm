@@ -5,8 +5,8 @@ import {
   ReceivablesNotifier,
   type DocumentTemplateContent,
   type InvoiceDocumentSnapshot,
+  type ReceiptPdfRenderer,
 } from '@propsquare/application-receivables';
-import type { ReceiptDocument } from '@propsquare/domain-receivables';
 import { PublicReceiptVerificationView } from '@propsquare/contracts';
 import {
   FakeReceivablesObjectStore,
@@ -40,6 +40,9 @@ const logger = createLogger({
   level: 'debug',
   destination: { write: (line: string) => void logLines.push(line) },
 });
+
+/** The domain document the renderer prints (apps/api does not declare the domain package; no package change). */
+type ReceiptDocument = Parameters<ReceiptPdfRenderer['renderReceipt']>[0];
 
 let h: Harness;
 let w: World;
