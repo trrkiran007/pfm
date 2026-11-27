@@ -1,4 +1,5 @@
 import {
+  CollectingEntityService,
   PaymentService,
   PaymentSettingsService,
   type RecordOfflinePaymentInput,
@@ -9,7 +10,7 @@ import type { Actor, LocalDate } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ReceiptTokenVault } from '../src/receipt-tokens';
 import { startDb, type TestDb } from './support/db';
-import { makeWorld, RECEIVABLES_KEY, value, type TestWorld } from './support/world';
+import { BANK, makeWorld, RECEIVABLES_KEY, value, type TestWorld } from './support/world';
 
 /**
  * I5 slice 5 over PostgreSQL as ps_app with RLS (PAY-07, OQ-07, RCT-02, RCT-06, BR-PAY-08, BR-MNY-03 to 05, PAY-02, BR-BIL-05,
@@ -519,9 +520,10 @@ describe('PAY-07 / OQ-07 the request and the decision', () => {
     expect(!unknownRequest.ok && unknownRequest.error.code).toBe('NOT_FOUND');
     const denials = await rows<{ n: string }>(
       `SELECT count(*)::text AS n FROM audit.audit_log WHERE action = 'access.denied' AND actor_user_id = ANY($1::uuid[])`,
-      [[elsewhere.userId, f.pm.userId]],
+      [[elsewhere.userId, foreign.userId, f.pm.userId]],
     );
-    expect(Number(denials[0]!.n)).toBeGreaterThanOrEqual(2);
+    // A4 (fix pass): one denial row per attempt (another property, another tenant, an unknown request).
+    expect(Number(denials[0]!.n)).toBe(3);
     expect((await receiptOf(paid.body.id)).state).toBe('issued');
   });
 });
@@ -791,5 +793,210 @@ describe('0070 the database guards of a reversal request', () => {
     expect(read.reversalRequests).toHaveLength(1);
     const receipts = value(await f.svc.listReceipts(f.staff('AUDITOR'), f.property, { limit: 10 }, {}, f.w.meta));
     expect(receipts.items.map((r) => r.cancelledCause)).toEqual([null]);
+  });
+});
+
+/** I5 slice 5 fix pass (OQ-155): a schedule of a collecting-entity change through the production use case. */
+async function changeEntity(f: Fixture) {
+  const [entity] = await rows<{ id: string; version: number }>(
+    `SELECT id, version FROM receivables.collecting_entity WHERE property_id = $1 AND cancelled_at IS NULL
+      ORDER BY effective_from DESC LIMIT 1`,
+    [f.property],
+  );
+  return new CollectingEntityService(f.w.deps).create(
+    f.w.admin,
+    f.property,
+    {
+      legalName: 'Successor Synthetic Trust',
+      taxRegistration: null,
+      bank: BANK,
+      replacesEntityId: entity!.id,
+      replacesVersion: entity!.version,
+      idempotency: { key: key(), requestHash: 'h' },
+    },
+    f.w.meta,
+  );
+}
+
+describe('OQ-155 / OQ-67 / ADR-0015 a reversal approval is a money write under the full posting gate', () => {
+  it('OQ-155: a waiting reversal request blocks a collecting-entity change (ENTITY_CHANGE_BLOCKED, reversal_pending, nothing written); once rejected the change is scheduled', async () => {
+    const f = await fixture();
+    await invoice(f);
+    const paid = value(await record(f, offline(await accountOf(f))));
+    const q = pendingOf(value(await request(f, paid.body.id)).body);
+    const before = await rows<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.collecting_entity WHERE property_id = $1`,
+      [f.property],
+    );
+    const blocked = await changeEntity(f);
+    expect(blocked.ok).toBe(false);
+    if (!blocked.ok) {
+      expect(blocked.error.code).toBe('ENTITY_CHANGE_BLOCKED');
+      expect(blocked.error.details).toEqual([{ blockers: ['reversal_pending'] }]);
+    }
+    expect(
+      await rows<{ n: string }>(
+        `SELECT count(*)::text AS n FROM receivables.collecting_entity WHERE property_id = $1`,
+        [f.property],
+      ),
+    ).toEqual(before);
+    value(await reject(f, paid.body.id, q.id, q.version));
+    expect((await changeEntity(f)).ok).toBe(true);
+    await expectBooks(f, 'blocked change');
+  });
+
+  it('OQ-155: with a change pending the approval is ENTITY_CHANGE_PENDING and nothing moves; a rejection is still allowed; BR-MNY-04', async () => {
+    const f = await fixture();
+    const inv = await invoice(f);
+    const account = await accountOf(f);
+    const paid = value(await record(f, offline(account)));
+    value(await changeEntity(f));
+    const q = pendingOf(value(await request(f, paid.body.id)).body);
+    const ledgerBefore = await ledgerOf(account);
+    const r = await approve(f, paid.body.id, q.id, q.version);
+    expect(!r.ok && r.error.code).toBe('ENTITY_CHANGE_PENDING');
+    expect(await invoiceRow(inv.id)).toMatchObject({ status: 'paid' });
+    expect(await ledgerOf(account)).toEqual(ledgerBefore);
+    expect((await receiptOf(paid.body.id)).state).toBe('issued');
+    const stillPending = value(await f.svc.get(f.pm, f.property, paid.body.id, f.w.meta));
+    expect(stillPending.reversalRequests.map((x) => x.state)).toEqual(['pending']);
+    const rejected = value(await reject(f, paid.body.id, q.id, q.version));
+    expect(rejected).toMatchObject({ state: 'success', reversalRequests: [{ state: 'rejected' }] });
+    await expectBooks(f, 'pending change');
+  });
+
+  it('OQ-155: once the successor is in force the approval is INVALID_STATE entity_changed and nothing moves; a rejection is still allowed; BR-MNY-04', async () => {
+    const f = await fixture();
+    const inv = await invoice(f);
+    const account = await accountOf(f);
+    const paid = value(await record(f, offline(account)));
+    value(await changeEntity(f));
+    const q = pendingOf(value(await request(f, paid.body.id)).body);
+    f.w.setTime('2026-11-24T10:00:00');
+    const ledgerBefore = await ledgerOf(account);
+    const r = await approve(f, paid.body.id, q.id, q.version);
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.error.code).toBe('INVALID_STATE');
+      expect(r.error.details).toEqual([{ reason: 'entity_changed' }]);
+    }
+    expect(await invoiceRow(inv.id)).toMatchObject({ status: 'paid' });
+    expect(await ledgerOf(account)).toEqual(ledgerBefore);
+    expect((await receiptOf(paid.body.id)).state).toBe('issued');
+    value(await reject(f, paid.body.id, q.id, q.version));
+    await expectBooks(f, 'entity changed');
+  });
+});
+
+describe('architect m1 / OQ-07 a reversal request is decided only as a reversal', () => {
+  it('OQ-07: the generic approval decision (decideApproval) cannot touch a reversal row; the request stays pending', async () => {
+    const f = await fixture();
+    await invoice(f);
+    const paid = value(await record(f, offline(await accountOf(f))));
+    const q = pendingOf(value(await request(f, paid.body.id)).body);
+    const decided = await f.w.deps.uow.run(
+      { tenantId: f.w.tenant, propertyId: f.property, userId: f.pm.userId },
+      (tx) => tx.payments.decideApproval(q.id, { decision: 'approved', reason: null, decidedAt: new Date() }),
+    );
+    expect(decided).toBe(false);
+    const [row] = await rows<{ decision: string | null; version: number }>(
+      `SELECT decision, version FROM receivables.payment_approval WHERE id = $1`,
+      [q.id],
+    );
+    expect(row).toEqual({ decision: null, version: q.version });
+  });
+
+  it('0071: a payment is not reversed under a reversal approval decided before the payment last changed (23514)', async () => {
+    const f = await fixture();
+    await invoice(f);
+    const paid = value(await record(f, offline(await accountOf(f))));
+    const q = pendingOf(value(await request(f, paid.body.id)).body);
+    const client = await db.appPool.connect();
+    try {
+      await client.query('BEGIN');
+      await client.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)`, [
+        f.w.tenant,
+        f.property,
+      ]);
+      await client.query(
+        `UPDATE receivables.payment_approval
+            SET decision = 'approved', decided_by = $2, decided_at = now() - interval '1 day',
+                updated_at = now() - interval '1 day', updated_by = $2, version = version + 1
+          WHERE id = $1`,
+        [q.id, f.pm.userId],
+      );
+      const stale = await sqlError(
+        client.query(`UPDATE receivables.payment SET state = 'reversed', version = version + 1 WHERE id = $1`, [
+          paid.body.id,
+        ]),
+      );
+      expect(stale.code).toBe('23514');
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+  });
+});
+
+describe('architect m3 / PAY-05 a cheque reversal is a step of the cheque history', () => {
+  it('PAY-05 / PAY-07: a reversed cheque has the step cleared -> reversed dated the posting day, no reason, by the approver; the cheque register shows it', async () => {
+    const f = await fixture({ credit: false });
+    await invoice(f);
+    const account = await accountOf(f);
+    const chq = value(
+      await record(
+        f,
+        offline(account, {
+          mode: 'cheque',
+          bankName: 'Synthetic Test Bank',
+          chequeNumber: '000778',
+          chequeDate: TODAY,
+        }),
+      ),
+    );
+    let version = chq.body.version;
+    for (const status of ['deposited', 'cleared'] as const)
+      version = value(
+        await f.svc.chequeStatus(
+          f.accountant,
+          f.property,
+          chq.body.id,
+          { version, status, date: TODAY },
+          idem(),
+          f.w.meta,
+        ),
+      ).body.version;
+    await reverse(f, chq.body.id);
+    const history = await rows<{
+      from_state: string | null;
+      to_state: string;
+      status_date: string;
+      reason: string | null;
+      by: string;
+    }>(
+      `SELECT from_state, to_state, status_date::text AS status_date, reason, created_by AS by
+         FROM receivables.payment_status_change WHERE payment_id = $1 ORDER BY created_at, id`,
+      [chq.body.id],
+    );
+    expect(history.map((h) => [h.from_state, h.to_state])).toEqual([
+      [null, 'received'],
+      ['received', 'deposited'],
+      ['deposited', 'cleared'],
+      ['cleared', 'reversed'],
+    ]);
+    expect(history.at(-1)).toMatchObject({ status_date: TODAY, reason: null, by: f.pm.userId });
+    const register = value(
+      await f.svc.list(f.staff('AUDITOR'), f.property, { limit: 10 }, { mode: 'cheque' }, f.w.meta),
+    );
+    const listed = register.items.find((p) => p.id === chq.body.id)!;
+    expect(listed.state).toBe('reversed');
+    expect(listed.cheque?.history.at(-1)).toMatchObject({
+      fromState: 'cleared',
+      toState: 'reversed',
+      statusDate: TODAY,
+      reason: null,
+      by: f.pm.userId,
+    });
+    await expectBooks(f, 'cheque history');
   });
 });
