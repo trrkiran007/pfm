@@ -17,3 +17,4 @@ export * from './gateway-events';
 export * from './razorpay-gateway';
 export * from './fake-payment-gateway';
 export * from './gateway-monitor';
+export * from './payment-gateway-choice';
