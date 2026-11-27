@@ -77,6 +77,8 @@ export interface FakeState {
   settings: SettingsRecord[];
   accounts: { balance: number; advance: number }[];
   runs: number;
+  /** OQ-155 (I5 slice 5 fix): reversal requests of PROPERTY waiting for a decision (the requests are proved over PostgreSQL). */
+  pendingReversals: number;
   idem: {
     tenantId: string;
     key: string;
@@ -113,6 +115,7 @@ const cloneState = (s: FakeState): FakeState => ({
   settings: s.settings.map((r) => ({ ...r })),
   accounts: s.accounts.map((a) => ({ ...a })),
   runs: s.runs,
+  pendingReversals: s.pendingReversals,
   idem: s.idem.map((r) => ({ ...r })),
   audit: [...s.audit],
   auditProtected: [...s.auditProtected],
@@ -126,6 +129,7 @@ const emptyState = (): FakeState => ({
   settings: [],
   accounts: [],
   runs: 0,
+  pendingReversals: 0,
   idem: [],
   audit: [],
   auditProtected: [],
@@ -639,6 +643,7 @@ export class FakeReceivables {
         accountsWithBalance: accounts.filter((a) => a.balance > 0).length,
         accountsWithAdvance: accounts.filter((a) => a.advance > 0).length,
         unfinishedRuns: propertyId === PROPERTY ? s.runs : 0,
+        pendingReversals: propertyId === PROPERTY ? s.pendingReversals : 0,
       }),
     };
     return {
