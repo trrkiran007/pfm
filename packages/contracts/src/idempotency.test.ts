@@ -77,6 +77,13 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // I5 slice 3 fix pass 2 (OQ-135 ruling: the instrument upload requires the key so a retry never issues a second key).
       // Appended; the existing entries and their order are unchanged.
       'POST /properties/{propertyId}/payments/instrument-uploads',
+      // I5 slice 4 (ADR-0007, PAY-01, PAY-03, OQ-113 ruling: the list may gain new entries, existing ones unchanged): an online
+      // order creates a payment at the gateway and a verification may post one, so a repeated request must not do either twice.
+      // Appended in route order; the webhook is idempotent on the gateway event and payment ids, not on a header.
+      'POST /properties/{propertyId}/payments/online/orders',
+      'POST /properties/{propertyId}/payments/{paymentId}/verify',
+      'POST /me/invoices/{invoiceId}/pay',
+      'POST /me/payments/{paymentId}/verify',
     ]);
   });
 });
