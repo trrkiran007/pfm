@@ -87,6 +87,9 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // I5 slice 5 (ADR-0007, PAY-07, OQ-113, OQ-152): requesting and approving a payment reversal are keyed writes.
       'POST /properties/{propertyId}/payments/{paymentId}/reversal-requests',
       'POST /properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/approve',
+      // I5 slice 6 (ADR-0007, RCT-04, OQ-100, OQ-113; the OQ-135 precedent): a template image upload issues and records a key,
+      // so a retried request must return the same key, freshly signed. Appended; the existing entries are unchanged.
+      'POST /properties/{propertyId}/document-template/image-uploads',
     ]);
   });
 });
