@@ -23,6 +23,7 @@ import {
 } from '@propsquare/infrastructure-receivables';
 import { Queue, Worker } from 'bullmq';
 import { buildDispatcher, renderServicesOf, type WorkerDeps } from './composition/build';
+import { assertVerificationLinkFitsQr } from './render/qr';
 import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
 import { renderDeadLetterOnFailed, renderProcessor } from './render/processor';
 import { invoicePdfDeps } from './composition/invoice-pdf';
@@ -125,6 +126,8 @@ async function main(): Promise<void> {
     env.WEB_BASE_URL,
   );
   const alerts = new LoggingAlertSink(logger);
+  // Architect m5 (RCT-08): refuse to start when the longest verification link of this web origin cannot be drawn as the QR.
+  assertVerificationLinkFitsQr(env.WEB_BASE_URL);
   // I5 slice 4 fix (OQ-141, OQ-143, ADR-0016): the online payment system entry: the webhook's backstop and the order sweep.
   const onlineDeps = receivablesWorkerDeps({
     pool: appPool,
@@ -149,6 +152,8 @@ async function main(): Promise<void> {
     // I5 slice 6 (RCT-08, OQ-120): only the receipt renderer unseals a receipt's token; the link is on the web origin.
     receiptTokens: new PgReceiptTokenRenderReader(appPool, new ReceiptTokenVault(receivablesKek)),
     webBaseUrl: env.WEB_BASE_URL,
+    // m4 / NFR-13: a first receipt render later than 60 seconds after issue alerts (receipt_render_slow).
+    alerts,
   };
   const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);

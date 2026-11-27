@@ -93,6 +93,8 @@ export interface WorkerDeps {
    */
   readonly receiptTokens?: ReceiptTokenRenderReader;
   readonly webBaseUrl?: string;
+  /** I5 slice 6 fix (m4, NFR-13): the alert sink of the receipt render latency (receipt_render_slow); main passes it. */
+  readonly alerts?: { alert(name: string, context: Readonly<Record<string, unknown>>): void };
 }
 
 /** Every event consumer of the worker, registered once. */
@@ -226,6 +228,7 @@ export function renderServicesOf(deps: WorkerDeps): {
           sources: receiptFactSources(deps),
           webBaseUrl: deps.webBaseUrl,
           log: deps.invoicePdf.log,
+          ...(deps.alerts ? { alerts: deps.alerts } : {}),
         })
       : undefined;
   return { invoices, statements, receipts };

@@ -19,6 +19,7 @@ import {
   templateVersionInForce,
   verificationCodeOf,
   verificationLinkOf,
+  VERIFICATION_TOKEN_LENGTH,
   type PublicReceiptVerification,
   type ReceiptDocument,
   type ReceiptDocumentFacts,
@@ -150,6 +151,14 @@ export interface ReceiptDocumentDeps {
   readonly log?: (line: Record<string, unknown>) => void;
   /** m4 / NFR-13: the alert sink; a first render later than RCT-01's 60 seconds after issue raises `receipt_render_slow`. */
   readonly alerts?: { alert(name: string, context: Readonly<Record<string, unknown>>): void };
+}
+
+/**
+ * Architect m5 (OQ-160): the longest verification link a receipt can print on this web origin (every token has the same
+ * length), so the worker can check at boot that it fits the QR.
+ */
+export function longestVerificationLinkOf(webBaseUrl: string): string {
+  return verificationLinkOf(webBaseUrl, 'A'.repeat(VERIFICATION_TOKEN_LENGTH));
 }
 
 /** RCT-01: a receipt's PDF is available within 60 seconds of its issue. */

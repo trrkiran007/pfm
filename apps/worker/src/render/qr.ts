@@ -1,3 +1,5 @@
+import { longestVerificationLinkOf } from '@propsquare/application-receivables';
+
 /**
  * I5 slice 6 (RCT-08): a small QR Code encoder for the receipt PDF's verification link (ISO/IEC 18004). Byte mode, error
  * correction level M, versions 1 to 10 (up to 213 bytes, far more than the link needs), the smallest version that fits, and the
@@ -295,4 +297,19 @@ export function qrMatrix(text: string): string[] {
     }
   }
   return best!.map((row) => row.map((d) => (d ? '1' : '0')).join(''));
+}
+
+/**
+ * Architect m5 (RCT-08, OQ-160): the worker refuses to start when the longest verification link of its web origin cannot be drawn
+ * as a level M QR of version 10 (the receipts would otherwise fail to render).
+ */
+export function assertVerificationLinkFitsQr(webBaseUrl: string): void {
+  const bytes = new TextEncoder().encode(longestVerificationLinkOf(webBaseUrl)).length;
+  try {
+    qrVersionFor(bytes);
+  } catch {
+    throw new Error(
+      `WEB_BASE_URL is too long for the receipt QR: its verification link takes ${bytes} bytes, a level M QR holds 213`,
+    );
+  }
 }
