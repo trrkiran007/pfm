@@ -656,7 +656,10 @@ export class DocumentTemplateService {
   ) {}
 
   async get(actor: Actor, propertyId: string, meta: RequestMeta): R<DocumentTemplateDto> {
-    const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, { type: 'document_template', id: propertyId });
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:read', meta, {
+      type: 'document_template',
+      id: propertyId,
+    });
     if (!e.ok) return e;
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) =>
       ok(templateView(propertyId, await tx.documentTemplates.latest())),
@@ -669,7 +672,10 @@ export class DocumentTemplateService {
     input: PutDocumentTemplateInput,
     meta: RequestMeta,
   ): R<DocumentTemplateDto> {
-    const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'document_template', id: propertyId });
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, {
+      type: 'document_template',
+      id: propertyId,
+    });
     if (!e.ok) return e;
     const footer = footerTextOf(input.footerText);
     if (!footer.ok) return footer;
@@ -728,7 +734,10 @@ export class DocumentTemplateService {
     meta: RequestMeta,
     idem: { readonly key: string; readonly requestHash: string },
   ): R<TemplateImageUploadDto> {
-    const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'document_template', id: propertyId });
+    const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, {
+      type: 'document_template',
+      id: propertyId,
+    });
     if (!e.ok) return e;
     const signer = this.uploads;
     if (!signer) throw new Error('the template upload signer is not bound');
