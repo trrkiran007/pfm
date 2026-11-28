@@ -2,6 +2,7 @@ import type { LocalDate } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
 import {
   COLLECTION_MODES,
+  MAX_COLLECTION_LINES,
   summariseDailyCollections,
   type CollectionPaymentFact,
   type DailyCollections,
@@ -33,13 +34,18 @@ function fact(over: Partial<CollectionPaymentFact> = {}): CollectionPaymentFact 
     state: 'success',
     amountMinor: 100_000n,
     recordedBy: A,
-    recordedAt: ist('2026-11-27T10:00:00'),
-    receipt: { issueDate: DAY, cancelledAt: null },
+    pendingSince: null,
+    rejectedAt: null,
+    receipt: { issueDate: DAY, cancelledOn: null },
     ...over,
   };
 }
 const online = (over: Partial<CollectionPaymentFact> = {}) =>
   fact({ channel: 'online', mode: 'online', recordedBy: null, ...over });
+/** OQ-169: a payment recorded waiting for confirmation at `since` and still waiting (no receipt, no rejection). */
+const waitingSince = (since: Date, over: Partial<CollectionPaymentFact> = {}) =>
+  fact({ state: 'pending_confirmation', receipt: null, pendingSince: since, ...over });
+const ZERO = { count: 0, amountMinor: 0n };
 
 function run(payments: readonly CollectionPaymentFact[], date: LocalDate = DAY): DailyCollections {
   const r = summariseDailyCollections({ date, timeZone: IST, payments });
@@ -54,7 +60,7 @@ const staff = (userId: string) => ({ kind: 'staff' as const, userId });
 function expectConsistent(s: DailyCollections, payments: readonly CollectionPaymentFact[]) {
   const sum = (xs: readonly { amountMinor: bigint }[]) => xs.reduce((t, x) => t + x.amountMinor, 0n);
   const count = (xs: readonly { count: number }[]) => xs.reduce((t, x) => t + x.count, 0);
-  for (const part of ['collected', 'reversed', 'pending'] as const) {
+  for (const part of ['collected', 'subjectToRealisation', 'reversed', 'pending'] as const) {
     expect(sum(s.cells.map((c) => c[part])), part).toBe(s.totals[part].amountMinor);
     expect(count(s.cells.map((c) => c[part])), part).toBe(s.totals[part].count);
     expect(sum(s.byMode.map((c) => c[part])), part).toBe(s.totals[part].amountMinor);
@@ -72,6 +78,10 @@ function expectConsistent(s: DailyCollections, payments: readonly CollectionPaym
   const collected = payments.filter((p) => p.receipt?.issueDate === s.date);
   expect(s.totals.collected.amountMinor).toBe(collected.reduce((t, p) => t + p.amountMinor, 0n));
   expect(s.totals.collected.count).toBe(collected.length);
+  // OQ-167: the figure subject to realisation is the cheque part of collected, in every row.
+  const cheques = collected.filter((p) => p.mode === 'cheque');
+  expect(s.totals.subjectToRealisation.amountMinor).toBe(cheques.reduce((t, p) => t + p.amountMinor, 0n));
+  for (const c of s.cells) expect(c.subjectToRealisation).toEqual(c.mode === 'cheque' ? c.collected : ZERO);
 }
 
 describe('PAY-10 daily collection summary by mode and collector', () => {
@@ -92,6 +102,7 @@ describe('PAY-10 daily collection summary by mode and collector', () => {
     expect(s.date).toBe(DAY);
     expect(s.totals).toEqual({
       collected: { count: 0, amountMinor: 0n },
+      subjectToRealisation: { count: 0, amountMinor: 0n },
       reversed: { count: 0, amountMinor: 0n },
       pending: { count: 0, amountMinor: 0n },
       netMinor: 0n,
@@ -180,13 +191,13 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
   });
 
   it('ADR-0015 E: a back-dated payment counts on its posting day, not on its payment date', () => {
-    const p = fact({ receipt: { issueDate: '2026-11-28' as LocalDate, cancelledAt: null } });
+    const p = fact({ receipt: { issueDate: '2026-11-28' as LocalDate, cancelledOn: null } });
     expect(run([p]).totals.collected.count).toBe(0);
     expect(run([p], '2026-11-28' as LocalDate).totals.collected.count).toBe(1);
   });
 
   it('BR-PAY-06 / BR-PAY-07: a payment waiting for confirmation is shown apart on the day it was recorded and never counted', () => {
-    const waiting = fact({ state: 'pending_confirmation', receipt: null, amountMinor: 2_500_000n });
+    const waiting = waitingSince(ist('2026-11-27T10:00:00'), { amountMinor: 2_500_000n });
     const s = run([waiting, fact({ amountMinor: 1_000n })]);
     expect(s.totals.collected).toEqual({ count: 1, amountMinor: 1_000n });
     expect(s.totals.netMinor).toBe(1_000n);
@@ -196,20 +207,26 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
     expect(s.pendingLines).toEqual([
       { paymentId: waiting.paymentId, mode: 'cash', collector: staff(A), amountMinor: 2_500_000n },
     ]);
-    // Recorded another day: not shown on this one.
-    const earlier = fact({ state: 'pending_confirmation', receipt: null, recordedAt: ist('2026-11-26T10:00:00') });
-    expect(run([earlier]).totals.pending.count).toBe(0);
-    expect(run([earlier], '2026-11-26' as LocalDate).totals.pending.count).toBe(1);
+    // OQ-169: recorded the day after, it was not pending at this day's end.
+    const later = waitingSince(ist('2026-11-28T10:00:00'));
+    expect(run([later]).totals.pending.count).toBe(0);
+    expect(run([later], '2026-11-28' as LocalDate).totals.pending.count).toBe(1);
   });
 
   it('OQ-07 / ADR-0011 C: rejected, failed and initiated payments have no receipt and are not shown at all', () => {
     const s = run([
-      fact({ state: 'rejected', receipt: null }),
+      fact({
+        state: 'rejected',
+        receipt: null,
+        pendingSince: ist('2026-11-26T10:00:00'),
+        rejectedAt: ist('2026-11-26T12:00:00'),
+      }),
       online({ state: 'failed', receipt: null }),
       online({ state: 'initiated', receipt: null }),
     ]);
     expect(s.totals).toEqual({
       collected: { count: 0, amountMinor: 0n },
+      subjectToRealisation: { count: 0, amountMinor: 0n },
       reversed: { count: 0, amountMinor: 0n },
       pending: { count: 0, amountMinor: 0n },
       netMinor: 0n,
@@ -222,7 +239,7 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
       state: 'reversed',
       mode: 'upi',
       amountMinor: 40_000n,
-      receipt: { issueDate: DAY, cancelledAt: ist('2026-11-28T11:00:00') },
+      receipt: { issueDate: DAY, cancelledOn: '2026-11-28' as LocalDate },
     });
     const original = run([reversed]);
     expect(original.totals.collected).toEqual({ count: 1, amountMinor: 40_000n });
@@ -251,7 +268,7 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
       state: 'bounced',
       recordedBy: B,
       amountMinor: 75_000n,
-      receipt: { issueDate: '2026-11-20' as LocalDate, cancelledAt: ist('2026-11-27T16:00:00') },
+      receipt: { issueDate: '2026-11-20' as LocalDate, cancelledOn: DAY },
     });
     const payments = [bounced, fact({ amountMinor: 100_000n })];
     const s = run(payments);
@@ -274,7 +291,7 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
   });
 
   it('PAY-07: a payment collected and reversed on the same day shows both lines, netting to zero', () => {
-    const p = fact({ state: 'reversed', receipt: { issueDate: DAY, cancelledAt: ist('2026-11-27T18:00:00') } });
+    const p = fact({ state: 'reversed', receipt: { issueDate: DAY, cancelledOn: DAY } });
     const s = run([p]);
     expect(s.totals.collected).toEqual({ count: 1, amountMinor: 100_000n });
     expect(s.totals.reversed).toEqual({ count: 1, amountMinor: -100_000n });
@@ -287,7 +304,7 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
     const r = summariseDailyCollections({
       date: DAY,
       timeZone: IST,
-      payments: [fact({ state: 'success', receipt: { issueDate: DAY, cancelledAt: ist('2026-11-27T12:00:00') } })],
+      payments: [fact({ state: 'success', receipt: { issueDate: DAY, cancelledOn: DAY } })],
     });
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.code).toBe('INVALID_STATE');
@@ -295,40 +312,31 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
 });
 
 describe('BR-MNY-06 the day is the property-local day', () => {
-  it('BR-MNY-06: a reversal at 00:00:00 IST belongs to that day and one at 23:59:59 IST to the same day', () => {
-    const at = (wall: string) =>
-      fact({ state: 'reversed', receipt: { issueDate: '2026-11-01' as LocalDate, cancelledAt: ist(wall) } });
-    const first = at('2026-11-27T00:00:00');
-    const last = at('2026-11-27T23:59:59');
-    const before = at('2026-11-26T23:59:59');
-    const after = at('2026-11-28T00:00:00');
-    const s = run([first, last, before, after]);
-    expect(s.reversals.map((l) => l.paymentId).sort()).toEqual([first.paymentId, last.paymentId].sort());
-    // 00:00 IST is 18:30 UTC of the day before: a UTC day would have put it on the 26th.
-    expect(first.receipt!.cancelledAt!.toISOString()).toBe('2026-11-26T18:30:00.000Z');
+  it('OQ-173 / ADR-0015 E: a reversal or bounce falls on its stored posting day (the gate day), whatever the zone given', () => {
+    const r = fact({ state: 'reversed', receipt: { issueDate: '2026-11-01' as LocalDate, cancelledOn: DAY } });
+    for (const timeZone of [IST, 'UTC', 'America/Los_Angeles', 'Pacific/Kiritimati']) {
+      const s = summariseDailyCollections({ date: DAY, timeZone, payments: [r] });
+      expect(s.ok && s.value.reversals.map((l) => l.paymentId), timeZone).toEqual([r.paymentId]);
+      const next = summariseDailyCollections({ date: '2026-11-28' as LocalDate, timeZone, payments: [r] });
+      expect(next.ok && next.value.reversals, timeZone).toEqual([]);
+    }
   });
 
-  it('BR-MNY-06: a payment recorded at 00:00:00 and one at 23:59:59 IST wait on that day; 18:29:59 UTC the day before does not', () => {
-    const pending = (at: Date) => fact({ state: 'pending_confirmation', receipt: null, recordedAt: at });
+  it("OQ-169 / BR-MNY-06: pending at the day's end: recorded at 00:00:00 or 23:59:59 IST or the day before and still waiting; 00:00:00 IST the next day is not", () => {
     const s = run([
-      pending(ist('2026-11-27T00:00:00')),
-      pending(ist('2026-11-27T23:59:59')),
-      pending(new Date('2026-11-26T18:29:59Z')),
-      pending(new Date('2026-11-27T18:30:00Z')),
+      waitingSince(ist('2026-11-27T00:00:00')),
+      waitingSince(ist('2026-11-27T23:59:59')),
+      waitingSince(new Date('2026-11-26T18:29:59Z')),
+      waitingSince(new Date('2026-11-27T18:30:00Z')),
     ]);
-    expect(s.totals.pending.count).toBe(2);
+    expect(s.totals.pending.count).toBe(3);
   });
 
   it('BR-MNY-06: another time zone moves the boundary (UTC property)', () => {
-    const r = summariseDailyCollections({
-      date: DAY,
-      timeZone: 'UTC',
-      payments: [
-        fact({ state: 'pending_confirmation', receipt: null, recordedAt: ist('2026-11-27T02:00:00') }),
-        fact({ state: 'pending_confirmation', receipt: null, recordedAt: ist('2026-11-28T02:00:00') }),
-      ],
-    });
-    expect(r.ok && r.value.totals.pending.count).toBe(1);
+    const facts = [waitingSince(ist('2026-11-27T02:00:00')), waitingSince(ist('2026-11-28T02:00:00'))];
+    const utc = summariseDailyCollections({ date: '2026-11-26' as LocalDate, timeZone: 'UTC', payments: facts });
+    expect(utc.ok && utc.value.totals.pending.count).toBe(1);
+    expect(run(facts, '2026-11-26' as LocalDate).totals.pending.count).toBe(0);
   });
 });
 
@@ -361,9 +369,177 @@ describe('BR-MNY-01 integer arithmetic only', () => {
       fact({ recordedBy: B, mode: 'upi' }),
       online(),
       fact({ recordedBy: A }),
-      fact({ mode: 'cheque', state: 'bounced', receipt: { issueDate: DAY, cancelledAt: ist('2026-11-27T20:00:00') } }),
-      fact({ state: 'pending_confirmation', receipt: null }),
+      fact({ mode: 'cheque', state: 'bounced', receipt: { issueDate: DAY, cancelledOn: DAY } }),
+      waitingSince(ist('2026-11-27T09:00:00')),
     ];
     expect(run([...payments].reverse())).toEqual(run(payments));
+  });
+});
+
+describe('OQ-167 a cheque counts on its received day, subject to realisation', () => {
+  it('OQ-167: a cheque received on the day is inside collected and shown again as subject to realisation, in every row', () => {
+    const chq = fact({ mode: 'cheque', state: 'received', recordedBy: B, amountMinor: 75_000n });
+    const payments = [chq, fact({ amountMinor: 10_000n }), online({ amountMinor: 5_000n })];
+    const s = run(payments);
+    expect(s.totals.collected).toEqual({ count: 3, amountMinor: 90_000n });
+    expect(s.totals.subjectToRealisation).toEqual({ count: 1, amountMinor: 75_000n });
+    expect(modeOf(s, 'cheque').subjectToRealisation).toEqual({ count: 1, amountMinor: 75_000n });
+    expect(modeOf(s, 'cash').subjectToRealisation).toEqual(ZERO);
+    expect(
+      s.byCollector.find((c) => c.collector.kind === 'staff' && c.collector.userId === B)!.subjectToRealisation,
+    ).toEqual({ count: 1, amountMinor: 75_000n });
+    expect(s.cells.find((c) => c.mode === 'cheque')!.subjectToRealisation).toEqual({ count: 1, amountMinor: 75_000n });
+    // netMinor is unchanged by the figure: it is a part of collected, not an addition to it.
+    expect(s.totals.netMinor).toBe(90_000n);
+    expectConsistent(s, payments);
+  });
+
+  it('OQ-167: the received day keeps the cheque whatever happens later (deposited, cleared, bounced); the bounce is a negative line of its own day', () => {
+    for (const state of ['received', 'deposited', 'cleared'] as const) {
+      const s = run([fact({ mode: 'cheque', state })]);
+      expect(s.totals.subjectToRealisation.count, state).toBe(1);
+    }
+    const bounced = fact({
+      mode: 'cheque',
+      state: 'bounced',
+      receipt: { issueDate: DAY, cancelledOn: '2026-11-29' as LocalDate },
+    });
+    const received = run([bounced]);
+    expect(received.totals.subjectToRealisation).toEqual({ count: 1, amountMinor: 100_000n });
+    expect(received.totals.reversed).toEqual(ZERO);
+    const bounceDay = run([bounced], '2026-11-29' as LocalDate);
+    expect(bounceDay.totals.collected).toEqual(ZERO);
+    expect(bounceDay.totals.subjectToRealisation).toEqual(ZERO);
+    expect(bounceDay.reversals.map((l) => [l.cause, l.amountMinor])).toEqual([['cheque_bounced', -100_000n]]);
+  });
+
+  it('OQ-167: collected less the figure subject to realisation is what the other modes collected (the part that is compared with the ledger)', () => {
+    const payments = [
+      fact({ mode: 'cheque', state: 'received', amountMinor: 70_000n }),
+      fact({ mode: 'cash', amountMinor: 1_000n }),
+      fact({ mode: 'upi', amountMinor: 2_000n }),
+      online({ amountMinor: 4_000n }),
+    ];
+    const s = run(payments);
+    expect(s.totals.collected.amountMinor - s.totals.subjectToRealisation.amountMinor).toBe(7_000n);
+  });
+});
+
+describe('OQ-168 front desk sees its own collections only', () => {
+  it("OQ-168: with a collector given, only that staff member's rows count: no other collector, no gateway, no other's pending or reversal line", () => {
+    const payments = [
+      fact({ recordedBy: A, amountMinor: 1_000n }),
+      fact({ recordedBy: A, mode: 'upi', amountMinor: 2_000n }),
+      fact({ recordedBy: B, amountMinor: 4_000n }),
+      online({ amountMinor: 8_000n }),
+      online({ recordedBy: A, amountMinor: 16_000n }),
+      fact({ recordedBy: null, amountMinor: 32_000n }),
+      waitingSince(ist('2026-11-27T09:00:00'), { recordedBy: B, amountMinor: 64_000n }),
+      waitingSince(ist('2026-11-27T09:00:00'), { recordedBy: A, amountMinor: 128_000n }),
+      fact({ recordedBy: B, state: 'reversed', receipt: { issueDate: '2026-11-20' as LocalDate, cancelledOn: DAY } }),
+      fact({
+        recordedBy: A,
+        state: 'reversed',
+        amountMinor: 256n,
+        receipt: { issueDate: '2026-11-20' as LocalDate, cancelledOn: DAY },
+      }),
+    ];
+    const r = summariseDailyCollections({ date: DAY, timeZone: IST, payments, collector: A });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const s = r.value;
+    expect(s.byCollector.map((c) => c.collector)).toEqual([staff(A)]);
+    expect(s.cells.every((c) => c.collector.kind === 'staff' && c.collector.userId === A)).toBe(true);
+    expect(s.totals.collected).toEqual({ count: 2, amountMinor: 3_000n });
+    expect(s.totals.pending).toEqual({ count: 1, amountMinor: 128_000n });
+    expect(s.totals.reversed).toEqual({ count: 1, amountMinor: -256n });
+    expect(s.pendingLines.map((l) => l.collector)).toEqual([staff(A)]);
+    expect(s.reversals.map((l) => l.collector)).toEqual([staff(A)]);
+    expect(s.byMode.map((m) => m.mode)).toEqual([...COLLECTION_MODES]);
+  });
+});
+
+describe('OQ-169 the pending list is as at the end of the day', () => {
+  const since = ist('2026-11-25T11:00:00');
+
+  it("OQ-169: a payment recorded on an earlier day and still waiting at this day's end is listed on every day until decided", () => {
+    const w = waitingSince(since);
+    for (const d of ['2026-11-25', '2026-11-26', '2026-11-27'] as LocalDate[])
+      expect(
+        run([w], d).pendingLines.map((l) => l.paymentId),
+        d,
+      ).toEqual([w.paymentId]);
+    expect(run([w], '2026-11-24' as LocalDate).pendingLines).toEqual([]);
+  });
+
+  it('OQ-169: confirmed later, it stays pending on the earlier days and is collected (not pending) from its posting day', () => {
+    const confirmed = fact({ pendingSince: since, receipt: { issueDate: DAY, cancelledOn: null } });
+    expect(run([confirmed], '2026-11-26' as LocalDate).totals.pending.count).toBe(1);
+    expect(run([confirmed], '2026-11-26' as LocalDate).totals.collected.count).toBe(0);
+    const onDay = run([confirmed]);
+    expect(onDay.totals.pending.count).toBe(0);
+    expect(onDay.totals.collected.count).toBe(1);
+    expect(run([confirmed], '2026-11-28' as LocalDate).totals.pending.count).toBe(0);
+  });
+
+  it('OQ-169: rejected later, it stays pending on the earlier days and is gone from the rejection day', () => {
+    const rejected = fact({
+      state: 'rejected',
+      receipt: null,
+      pendingSince: since,
+      rejectedAt: ist('2026-11-27T23:59:59'),
+    });
+    expect(run([rejected], '2026-11-26' as LocalDate).totals.pending.count).toBe(1);
+    expect(run([rejected]).totals.pending.count).toBe(0);
+  });
+
+  it('OQ-169: a past day is reproducible: its sheet is the same before and after the later decision', () => {
+    const before = waitingSince(since, { paymentId: '0196f4e0-7777-7fff-8aaa-00000000c0de' });
+    const confirmed = { ...before, state: 'success' as const, receipt: { issueDate: DAY, cancelledOn: null } };
+    const rejected = { ...before, state: 'rejected' as const, rejectedAt: ist('2026-11-27T09:00:00') };
+    const d = '2026-11-26' as LocalDate;
+    expect(run([confirmed], d)).toEqual(run([before], d));
+    expect(run([rejected], d)).toEqual(run([before], d));
+  });
+
+  it('OQ-169: an inconsistent history is refused: waiting without a start, rejected with a receipt', () => {
+    for (const p of [
+      fact({ state: 'pending_confirmation', receipt: null, pendingSince: null }),
+      fact({ state: 'pending_confirmation', pendingSince: since }),
+      fact({ state: 'success', pendingSince: since, rejectedAt: ist('2026-11-26T09:00:00') }),
+      fact({ state: 'rejected', receipt: null, pendingSince: null, rejectedAt: ist('2026-11-26T09:00:00') }),
+    ]) {
+      const r = summariseDailyCollections({ date: DAY, timeZone: IST, payments: [p] });
+      expect(r.ok, JSON.stringify({ state: p.state, since: p.pendingSince, rejectedAt: p.rejectedAt })).toBe(false);
+      if (!r.ok) expect(r.error.code).toBe('INVALID_STATE');
+    }
+  });
+});
+
+describe('PAY-10 limits and refusals (architect m5, m7)', () => {
+  it('m5: an unknown mode is refused (VALIDATION_FAILED), never guessed into a bucket', () => {
+    const r = summariseDailyCollections({
+      date: DAY,
+      timeZone: IST,
+      payments: [fact({ mode: 'barter' as unknown as CollectionPaymentFact['mode'] })],
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('VALIDATION_FAILED');
+  });
+
+  it(`m7: at most MAX_COLLECTION_LINES (${MAX_COLLECTION_LINES}) reversal lines and pending lines each; one more is COLLECTION_LINES_LIMIT`, () => {
+    expect(MAX_COLLECTION_LINES).toBe(1000);
+    const pend = (n: number) => Array.from({ length: n }, () => waitingSince(ist('2026-11-27T09:00:00')));
+    const rev = (n: number) =>
+      Array.from({ length: n }, () =>
+        fact({ state: 'reversed', receipt: { issueDate: '2026-11-01' as LocalDate, cancelledOn: DAY } }),
+      );
+    expect(summariseDailyCollections({ date: DAY, timeZone: IST, payments: pend(MAX_COLLECTION_LINES) }).ok).toBe(true);
+    expect(summariseDailyCollections({ date: DAY, timeZone: IST, payments: rev(MAX_COLLECTION_LINES) }).ok).toBe(true);
+    for (const payments of [pend(MAX_COLLECTION_LINES + 1), rev(MAX_COLLECTION_LINES + 1)]) {
+      const r = summariseDailyCollections({ date: DAY, timeZone: IST, payments });
+      expect(r.ok).toBe(false);
+      if (!r.ok) expect(r.error.code).toBe('COLLECTION_LINES_LIMIT');
+    }
   });
 });
