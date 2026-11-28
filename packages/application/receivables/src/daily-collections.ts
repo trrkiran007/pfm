@@ -79,6 +79,12 @@ export interface DailyCollectionsDto {
     readonly collector: CollectorDto;
     readonly amountMinor: number;
   }[];
+  /**
+   * I5 slice 9 fix (PAY-09, PAY-10, OQ-08, owner ruling R4): the convenience fees payers bore on the day's online captures, their own
+   * line outside collected (never allocated, never advance). Present only while `pay.convenience_fee` is on and for the
+   * unrestricted readers (front desk's own bucket holds no online payment); absent otherwise, so the answer is as before.
+   */
+  readonly convenienceFees?: { readonly count: number; readonly amountMinor: number };
 }
 
 export interface DailyCollectionsQuery {
@@ -139,8 +145,19 @@ export class DailyCollectionsService {
       );
     const timeZone = e.value.timezone;
     const date = query.date ?? localDateInZone(this.d.clock.now(), timeZone);
-    const facts = await this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, (tx) =>
-      tx.collections.dayFacts(date, timeZone),
+    // R4: the fee line is read in the same transaction as the facts, only while the fee flag is on (read before it opens).
+    const withFees = e.value.unrestricted && (await this.d.flags.isEnabled(e.value.tenantId, 'pay.convenience_fee'));
+    const { facts, fees } = await this.d.uow.run(
+      { tenantId: e.value.tenantId, propertyId, userId: actor.userId },
+      async (tx) => ({
+        facts: await tx.collections.dayFacts(date, timeZone),
+        fees:
+          withFees && tx.collections.dayConvenienceFees
+            ? await tx.collections.dayConvenienceFees(date, timeZone)
+            : withFees
+              ? { count: 0, amountMinor: 0n }
+              : null,
+      }),
     );
     const summary = summariseDailyCollections({
       date,
@@ -203,6 +220,7 @@ export class DailyCollectionsService {
         collector: collector(l.collector),
         amountMinor: toMinor(l.amountMinor),
       })),
+      ...(fees ? { convenienceFees: { count: fees.count, amountMinor: toMinor(fees.amountMinor) } } : {}),
     });
   }
 }

@@ -1,6 +1,9 @@
-import { abortable, appError, AppErrorCodes, auditBy, type RequestMeta } from '@propsquare/application-kernel';
+import { abort, abortable, appError, AppErrorCodes, auditBy, type RequestMeta } from '@propsquare/application-kernel';
 import {
+  DEFAULT_SETTLEMENT_LAG_DAYS,
+  isSettlementLagDays,
   matchSettlement,
+  settlementWindow,
   SETTLEMENT_OUTCOMES,
   type SettlementLine,
   type SettlementOutcome,
@@ -18,28 +21,55 @@ import {
   type LocalDate,
   type Result,
 } from '@propsquare/shared-kernel';
-import { auditDenialAfter, enter } from './access';
+import { auditDenialAfter, enter, versionConflict } from './access';
 import { toMinor } from './dto';
 import type { SettlementImportRow, SettlementLineRow } from './p1-ports';
-import type { R, ReceivablesDeps } from './ports';
+import type { R, ReceivablesDeps, ReceivablesUnitOfWork } from './ports';
+
+export { DEFAULT_SETTLEMENT_LAG_DAYS };
 
 /**
  * I5 slice 9 (PAY-11, OQ-99, Q-12, NFR-07, NFR-13; ADR-0008): gateway settlement report import and matching behind
  * `pay.settlement_import` (404 FEATURE_DISABLED when off). Staff upload the gateway's settlement report through a short-lived
  * signed upload under a UUID key of this tenant and property, then import it for one collecting entity (one merchant account,
- * PAY-08) and a period of property-local days. The file is parsed in infrastructure; its `payment` lines are matched by gateway
- * payment id to our captured online payments of that entity and its other lines ignored; our payments of the period that no line
- * names are missing. The outcomes are stored with the import and every flagged one is alerted (NFR-13); nothing is ever corrected
- * and no payment state changes. Idempotent on the file: the same bytes imported again answer the first import. No file content,
- * name or amount line reaches a log. Permission (no BRD matrix row; IAM-05 pins the matrix, so no resource is added): the
+ * PAY-08) and a period of settlement days (R6: the property-local days on which the gateway settled). The file is parsed in
+ * infrastructure; its `payment` lines are matched by gateway payment id to our captured online payments of that entity; settlement
+ * and transfer totals pass and every other line is flagged (R7); our payments that should have settled in the period (captured up
+ * to the stored settlement lag before its end) and that no line names are missing, and the later ones are awaiting settlement
+ * (R6). The outcomes are stored with the import and a flagged import leaves an outbox event whose consumer alerts (C6, NFR-13);
+ * nothing is ever corrected and no payment state changes. Idempotent on the file: the same bytes imported again with the same
+ * entity and period answer the first import (200); with another entity or period, or another file under a used upload key, 409
+ * INVALID_STATE (C2, C3). No file content, name or amount line reaches a log. Permission (no BRD matrix row; IAM-05 pins the matrix, so no resource is added): the
  * "Payments" row read as `payment:update` to import (tenant admin, property manager, accountant, who "reconcile") and
  * `payment:read` to read (those three and the auditor); front desk and the consumer hold neither unrestricted (slice 9 report).
  */
 
-/** NFR-13: raised after an import with any flagged outcome (ids and counts only). */
+/** NFR-13: raised by the alert consumer of an import with any flagged outcome (ids and counts only). */
 export const SETTLEMENT_UNMATCHED_ALERT = 'receivables_settlement_unmatched';
+/**
+ * I5 slice 9 fix (C6, ADR-0006): written in the import's transaction when any outcome is flagged, so a crash after the commit
+ * cannot lose the alert; its consumer raises SETTLEMENT_UNMATCHED_ALERT once per event (inbox). Ids and counts only.
+ */
+export const SETTLEMENT_UNMATCHED = 'receivables.settlement.unmatched.v1';
+export const SETTLEMENT_ALERT_CONSUMER = 'receivables.settlement-alerter';
+
+export interface SettlementUnmatchedPayload extends Record<string, unknown> {
+  readonly importId: string;
+  readonly collectingEntityId: string;
+  readonly flagged: number;
+  readonly counts: {
+    readonly amountMismatch: number;
+    readonly unknown: number;
+    readonly missing: number;
+    readonly duplicateLine: number;
+    readonly nonPaymentEntry: number;
+  };
+}
+
 /** NFR-07: settlement uploads one user may ask for per hour (the shared limiter). */
 export const SETTLEMENT_UPLOADS_PER_HOUR = 30;
+/** I5 slice 9 fix (C4, NFR-07): imports one user may ask for per hour, limited like the upload. */
+export const SETTLEMENT_IMPORTS_PER_HOUR = 30;
 /** The largest report accepted: 5 MiB and 10,000 lines (the signed upload enforces the size again at the store). */
 export const SETTLEMENT_FILE_MAX_BYTES = 5 * 1024 * 1024;
 export const MAX_SETTLEMENT_LINES = 10_000;
@@ -75,9 +105,15 @@ export interface SettlementFiles {
   read(key: string, maxBytes: number): Promise<Uint8Array | null>;
 }
 
-/** Infrastructure parses the gateway's report format (Zod allowed there) and hashes the bytes. */
+/**
+ * Infrastructure parses the gateway's report format (Zod allowed there) and hashes the bytes. C4: given `maxLines`, the parser
+ * stops after `maxLines + 1` non-empty data rows, so an oversized report is refused without being read whole.
+ */
 export interface SettlementReportParser {
-  parse(bytes: Uint8Array): Result<{ readonly sha256: string; readonly lines: readonly SettlementLine[] }, DomainError>;
+  parse(
+    bytes: Uint8Array,
+    maxLines?: number,
+  ): Result<{ readonly sha256: string; readonly lines: readonly SettlementLine[] }, DomainError>;
 }
 
 export interface SettlementAlertSink {
@@ -106,9 +142,11 @@ export interface SettlementImportDto {
   readonly collectingEntityId: string;
   readonly periodFrom: string;
   readonly periodTo: string;
+  /** R6: the settlement lag (days) the import was matched with. */
+  readonly settlementLagDays: number;
   readonly lineCount: number;
   readonly counts: Readonly<Record<SettlementOutcome, number>>;
-  /** Outcomes other than matched and ignored (NFR-13: alerted). */
+  /** Outcomes other than matched, ignored and awaiting_settlement (NFR-13: alerted). */
   readonly flagged: number;
   readonly importedBy: string;
   readonly importedAt: string;
@@ -139,6 +177,7 @@ export const settlementImportDto = (row: SettlementImportRow): SettlementImportD
   collectingEntityId: row.collectingEntityId,
   periodFrom: row.periodFrom,
   periodTo: row.periodTo,
+  settlementLagDays: row.settlementLagDays,
   lineCount: row.lineCount,
   counts: { ...row.counts },
   flagged: row.flagged,
@@ -183,12 +222,22 @@ interface ImportOutcome {
   readonly fresh: boolean;
 }
 
+const lagInvalid = () =>
+  err(
+    domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+      { field: 'settlementLagDays', message: 'must be a whole number of days from 0 to 30' },
+    ]),
+  );
+
+/** C2 / C3: the file was imported before with other parameters, or the upload key served another import (409, the first named). */
+const alreadyImported = (reason: 'file_imported_with_other_parameters' | 'upload_key_used', importId: string) =>
+  abort(appError(AppErrorCodes.INVALID_STATE, 'This settlement report was already imported', [{ reason, importId }]));
+
 export class SettlementImportService {
   constructor(
     private readonly d: ReceivablesDeps,
     private readonly files: SettlementFiles,
     private readonly parser: SettlementReportParser,
-    private readonly alerts: SettlementAlertSink,
   ) {}
 
   private flagOn(tenantId: string): Promise<boolean> {
@@ -241,39 +290,74 @@ export class SettlementImportService {
     const e = await enter(this.d, actor, propertyId, 'payment:update', meta, { type: 'settlement_import' });
     if (!e.ok) return e;
     if (!(await this.flagOn(e.value.tenantId))) return disabled();
+    // C4 / NFR-07: imports are limited per user like the upload, before the file is read.
+    const hit = await this.d.numberLookups.hit(
+      `settlement-import:${e.value.tenantId}:${actor.userId}`,
+      SETTLEMENT_IMPORTS_PER_HOUR,
+      3600,
+    );
+    if (!hit.allowed)
+      return err(
+        appError(AppErrorCodes.RATE_LIMITED, 'Too many settlement imports; try again later', [
+          { window: '1h', limit: SETTLEMENT_IMPORTS_PER_HOUR },
+        ]),
+      );
     const checked = checkInput(input, e.value.tenantId, propertyId);
     if ('code' in checked) return err(checked);
     // The file is read and parsed with no transaction open (CLAUDE.md section 5); nothing of its content is logged.
     const bytes = await this.files.read(input.uploadKey, SETTLEMENT_FILE_MAX_BYTES);
     if (!bytes || bytes.length === 0)
       return err(invalid('uploadKey', 'nothing of at most 5 MiB was uploaded under this key'));
-    const parsed = this.parser.parse(bytes);
+    // C4: the parser stops after MAX + 1 rows, so a larger report is refused without being read whole.
+    const parsed = this.parser.parse(bytes, MAX_SETTLEMENT_LINES);
     if (!parsed.ok) return parsed;
     if (parsed.value.lines.length > MAX_SETTLEMENT_LINES)
       return err(invalid('file', `a report has at most ${MAX_SETTLEMENT_LINES} lines`));
     const { sha256, lines } = parsed.value;
     const tenantId = e.value.tenantId;
     const scope = { tenantId, propertyId, userId: actor.userId };
-    const result = await auditDenialAfter(this.d, actor, 'payment:update', e.value, propertyId, meta, () =>
+    // C2 / C3: an earlier import of these bytes with the same entity and period is the answer (200); anything else is 409.
+    const earlierAnswer = (earlier: SettlementImportRow): ImportOutcome => {
+      if (
+        earlier.fileSha256 === sha256 &&
+        earlier.collectingEntityId === input.collectingEntityId &&
+        earlier.periodFrom === checked.from &&
+        earlier.periodTo === checked.to
+      )
+        return { status: 200, row: earlier, fresh: false };
+      return alreadyImported(
+        earlier.fileSha256 === sha256 ? 'file_imported_with_other_parameters' : 'upload_key_used',
+        earlier.id,
+      );
+    };
+    const result = await auditDenialAfter(this.d, actor, 'payment:update', e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run(scope, async (tx): Promise<Result<ImportOutcome, DomainError>> => {
           const entity = await tx.entities.get(input.collectingEntityId);
-          if (!entity) return err(invalid('collectingEntityId', 'is not a collecting entity of this property'));
-          const earlier = await tx.settlements.byFile(sha256);
-          if (earlier) return ok({ status: 200, row: earlier, fresh: false });
+          // C5: another property's or tenant's collecting entity is an audited 404 (BR-ACC-01), like any record of theirs.
+          if (!entity) return deny({ type: 'collecting_entity', id: input.collectingEntityId });
+          const earlier = (await tx.settlements.byFile(sha256)) ?? (await tx.settlements.byUploadKey(input.uploadKey));
+          if (earlier) return ok(earlierAnswer(earlier));
+          // R6: the period is settlement days; the captures that settle in it are those up to the lag before it.
+          const lagDays = (await tx.paymentSettings.settlementLagDays())?.days ?? DEFAULT_SETTLEMENT_LAG_DAYS;
+          const window = settlementWindow(checked.from, checked.to, lagDays);
           const named = [
             ...new Set(lines.flatMap((l) => (l.type === 'payment' && l.gatewayPaymentId ? [l.gatewayPaymentId] : []))),
           ];
           const inPeriod = await tx.settlements.capturedOnline({
             collectingEntityId: entity.id,
-            from: checked.from,
-            to: checked.to,
+            from: window.capturedFrom,
+            to: window.capturedTo,
             timeZone: e.value.timezone,
           });
-          const byName = named.length > 0 ? await tx.settlements.byGatewayIds(entity.id, named) : [];
+          const byName = named.length > 0 ? await tx.settlements.byGatewayIds(entity.id, named, e.value.timezone) : [];
           const payments = new Map<string, SettlementPayment>();
           for (const p of [...inPeriod, ...byName]) payments.set(p.paymentId, p);
-          const matching = matchSettlement({ lines, payments: [...payments.values()] });
+          const matching = matchSettlement({
+            lines,
+            payments: [...payments.values()],
+            awaitingFrom: window.awaitingFrom,
+          });
           const id = this.d.ids.next();
           const row: SettlementImportRow = {
             id,
@@ -284,6 +368,7 @@ export class SettlementImportService {
             fileSha256: sha256,
             periodFrom: checked.from,
             periodTo: checked.to,
+            settlementLagDays: lagDays,
             lineCount: lines.length,
             counts: matching.counts,
             flagged: matching.flagged,
@@ -309,10 +394,10 @@ export class SettlementImportService {
             };
           });
           if (!(await tx.settlements.insert(row, rows))) {
-            // The same file was imported meanwhile: that import is the answer (one import per file).
-            const raced = await tx.settlements.byFile(sha256);
+            // The same file or upload key was imported meanwhile: that import decides the answer (one import per file and key).
+            const raced = (await tx.settlements.byFile(sha256)) ?? (await tx.settlements.byUploadKey(input.uploadKey));
             if (!raced) throw new Error('a settlement import conflicted with none');
-            return ok({ status: 200, row: raced, fresh: false });
+            return ok(earlierAnswer(raced));
           }
           await tx.audit.record({
             ...auditBy(actor, meta),
@@ -325,30 +410,34 @@ export class SettlementImportService {
               collectingEntityId: entity.id,
               periodFrom: checked.from,
               periodTo: checked.to,
+              settlementLagDays: lagDays,
               lineCount: lines.length,
               flagged: matching.flagged,
               counts: { ...matching.counts },
             },
           });
+          // C6 / NFR-13: a flagged import is alerted by the consumer of this event, written with the import (no dual write).
+          if (matching.flagged > 0) {
+            const payload: SettlementUnmatchedPayload = {
+              importId: id,
+              collectingEntityId: entity.id,
+              flagged: matching.flagged,
+              counts: {
+                amountMismatch: matching.counts.amount_mismatch,
+                unknown: matching.counts.unknown,
+                missing: matching.counts.missing,
+                duplicateLine: matching.counts.duplicate_line,
+                nonPaymentEntry: matching.counts.non_payment_entry,
+              },
+            };
+            await tx.outbox.append({ type: SETTLEMENT_UNMATCHED, tenantId, propertyId, aggregateId: id, payload });
+          }
           return ok({ status: 201, row, fresh: true });
         }),
       ),
     );
     if (!result.ok) return result;
-    const { row, status, fresh } = result.value;
-    // NFR-13: a flagged outcome is alerted, never corrected (ids and counts only).
-    if (fresh && row.flagged > 0)
-      this.alerts.alert(SETTLEMENT_UNMATCHED_ALERT, {
-        tenantId,
-        propertyId,
-        importId: row.id,
-        flagged: row.flagged,
-        amountMismatch: row.counts.amount_mismatch,
-        unknown: row.counts.unknown,
-        missing: row.counts.missing,
-        duplicateLine: row.counts.duplicate_line,
-      });
-    return ok({ status, body: settlementImportDto(row) });
+    return ok({ status: result.value.status, body: settlementImportDto(result.value.row) });
   }
 
   /** PAY-11: the imports of the property, newest first (cursor pagination). */
@@ -416,5 +505,105 @@ export class SettlementImportService {
         }),
       ),
     );
+  }
+}
+
+/** R6: the settlement lag of a property as the API shows it, with the billing row's version it shares. */
+export interface SettlementLagDto {
+  readonly settlementLagDays: number;
+  readonly version: number;
+}
+
+/**
+ * I5 slice 9 fix (PAY-11, owner ruling R6, OQ-110): the stored per-property settlement lag (days from capture to settlement,
+ * default 3) behind `pay.settlement_import`. A column of the property's billing row, so a change checks and bumps the version the
+ * payment and billing settings share (409 VERSION_CONFLICT on a stale one). Read by the payment settings readers; changed by tenant
+ * admin and property manager. Audited.
+ */
+export class SettlementLagService {
+  constructor(private readonly d: ReceivablesDeps) {}
+
+  async get(actor: Actor, propertyId: string, meta: RequestMeta): R<SettlementLagDto> {
+    const e = await enter(this.d, actor, propertyId, 'payment_settings:read', meta, { type: 'payment_settings' });
+    if (!e.ok) return e;
+    if (!(await this.d.flags.isEnabled(e.value.tenantId, 'pay.settlement_import'))) return disabled();
+    return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const stored = await tx.paymentSettings.settlementLagDays();
+      return ok({ settlementLagDays: stored?.days ?? DEFAULT_SETTLEMENT_LAG_DAYS, version: stored?.version ?? 1 });
+    });
+  }
+
+  async update(
+    actor: Actor,
+    propertyId: string,
+    days: number,
+    expectedVersion: number,
+    meta: RequestMeta,
+  ): R<SettlementLagDto> {
+    const e = await enter(this.d, actor, propertyId, 'payment_settings:update', meta, { type: 'payment_settings' });
+    if (!e.ok) return e;
+    if (!(await this.d.flags.isEnabled(e.value.tenantId, 'pay.settlement_import'))) return disabled();
+    if (!isSettlementLagDays(days)) return lagInvalid();
+    return auditDenialAfter(this.d, actor, 'payment_settings:update', e.value, propertyId, meta, () =>
+      abortable(() =>
+        this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          // The posting gate first (it creates the billing row when absent), then the shared version (ADR-0015).
+          const gate = await tx.settings.lockGateForUpdate();
+          if (gate.version !== expectedVersion) abort(versionConflict());
+          const before = (await tx.paymentSettings.settlementLagDays())?.days ?? DEFAULT_SETTLEMENT_LAG_DAYS;
+          if (!(await tx.paymentSettings.saveSettlementLagDays(days, expectedVersion))) abort(versionConflict());
+          await tx.audit.record({
+            ...auditBy(actor, meta),
+            action: 'receivables.settlement_lag.updated',
+            entityType: 'payment_settings',
+            entityId: propertyId,
+            tenantId: e.value.tenantId,
+            propertyId,
+            before: { settlementLagDays: before },
+            after: { settlementLagDays: days },
+          });
+          return ok({ settlementLagDays: days, version: expectedVersion + 1 });
+        }),
+      ),
+    );
+  }
+}
+
+/** One delivered `receivables.settlement.unmatched.v1` event (ids and counts only). */
+export interface SettlementUnmatchedInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly payload: SettlementUnmatchedPayload;
+}
+
+/**
+ * I5 slice 9 fix (C6, NFR-13, ADR-0006): the consumer that raises the unmatched alert of an import. At least once: the alert is
+ * raised before the inbox row is written, so a crash between the two raises it again on redelivery and never loses it; an event
+ * already in the inbox raises nothing.
+ */
+export class SettlementUnmatchedAlerter {
+  constructor(private readonly d: { readonly uow: ReceivablesUnitOfWork; readonly alerts: SettlementAlertSink }) {}
+
+  async handle(input: SettlementUnmatchedInput): Promise<'alerted' | 'duplicate'> {
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    return this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(SETTLEMENT_ALERT_CONSUMER, input.eventId)) return 'duplicate' as const;
+      const c = input.payload.counts;
+      this.d.alerts.alert(SETTLEMENT_UNMATCHED_ALERT, {
+        tenantId: input.tenantId,
+        propertyId: input.propertyId,
+        importId: input.payload.importId,
+        collectingEntityId: input.payload.collectingEntityId,
+        flagged: input.payload.flagged,
+        amountMismatch: c.amountMismatch,
+        unknown: c.unknown,
+        missing: c.missing,
+        duplicateLine: c.duplicateLine,
+        nonPaymentEntry: c.nonPaymentEntry,
+      });
+      await tx.inbox.record(SETTLEMENT_ALERT_CONSUMER, input.eventId, input.tenantId);
+      return 'alerted' as const;
+    });
   }
 }

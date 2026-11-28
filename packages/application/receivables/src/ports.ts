@@ -156,6 +156,13 @@ export interface PaymentSettingsRepository {
   convenienceFees(): Promise<{ readonly fees: ConvenienceFees; readonly version: number } | null>;
   /** I5 slice 9 (PAY-09): optimistic write of the fee rules; false when the stored version is not `expectedVersion`. */
   saveConvenienceFees(fees: ConvenienceFees, expectedVersion: number): Promise<boolean>;
+  /**
+   * I5 slice 9 fix (PAY-11, R6, migration 0086): the settlement lag in days (a column of the billing row, so it shares the version),
+   * or null when the property has no billing row yet (the default 3 days at version 1).
+   */
+  settlementLagDays(): Promise<{ readonly days: number; readonly version: number } | null>;
+  /** R6: optimistic write of the lag; false when the stored version is not `expectedVersion`. */
+  saveSettlementLagDays(days: number, expectedVersion: number): Promise<boolean>;
 }
 
 /** One stored collecting entity (no bank plaintext: `sealed` is opened only to mask a read). */
@@ -1321,6 +1328,12 @@ export interface PaymentRow {
    */
   readonly convenienceFeeMinor?: bigint;
   readonly convenienceFeeMethod?: ConvenienceFeeMethod | null;
+  /**
+   * I5 slice 9 fix (PAY-09, C1, migration 0088): the method the gateway reported for the capture (a code, never instrument data),
+   * fixed once set; null before the capture or when the gateway names none. A capture by another method than the fee's is
+   * shown for review as `method_mismatch` (the fee is never rewritten).
+   */
+  readonly capturedMethod?: string | null;
   readonly postedAt: Date | null;
   readonly createdAt: Date;
   readonly version: number;
@@ -1613,6 +1626,8 @@ export interface GatewayPayment {
    * creation), or null. Only UUIDs are read; nothing else of the notes.
    */
   readonly orderRef?: { readonly paymentId: string | null; readonly propertyId: string | null } | null;
+  /** I5 slice 9 fix (C1): the method of the payment as the gateway reports it (`card`, `upi`, ...), or null. A code only. */
+  readonly method?: string | null;
 }
 
 /**

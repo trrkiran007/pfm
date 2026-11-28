@@ -22,6 +22,8 @@ export interface SettlementImportRow {
   readonly fileSha256: string;
   readonly periodFrom: LocalDate;
   readonly periodTo: LocalDate;
+  /** I5 slice 9 fix (R6, migration 0086): the property's settlement lag the import was matched with (days). */
+  readonly settlementLagDays: number;
   readonly lineCount: number;
   readonly counts: Readonly<Record<SettlementOutcome, number>>;
   readonly flagged: number;
@@ -49,7 +51,12 @@ export interface SettlementLineRow {
 export interface SettlementRepository {
   /** The import of a file already imported in this property (its content hash), or null. */
   byFile(fileSha256: string): Promise<SettlementImportRow | null>;
-  /** Writes an import and its lines; false (nothing written) when the same file was imported meanwhile (unique hash). */
+  /** I5 slice 9 fix (C3, migration 0085): the import made from an upload key, or null (a key is used for one import only). */
+  byUploadKey(uploadKey: string): Promise<SettlementImportRow | null>;
+  /**
+   * Writes an import and its lines; false (nothing written) when the same file or the same upload key was imported meanwhile (the
+   * unique hash and, C3, the unique upload key).
+   */
   insert(row: SettlementImportRow, lines: readonly SettlementLineRow[]): Promise<boolean>;
   get(id: string): Promise<SettlementImportRow | null>;
   /** Newest first, cursor pagination. */
@@ -63,7 +70,7 @@ export interface SettlementRepository {
   /**
    * Our captured online payments (state `success` or `reversed`, a gateway payment id) of the collecting entity's gateway
    * credentials whose capture fell on a property-local day from `from` to `to`; the expected amount is the order amount
-   * (amount plus convenience fee, PAY-09).
+   * (amount plus convenience fee, PAY-09) and `capturedOn` the property-local day of the capture (R6).
    */
   capturedOnline(input: {
     readonly collectingEntityId: string;
@@ -72,7 +79,11 @@ export interface SettlementRepository {
     readonly timeZone: string;
   }): Promise<SettlementPayment[]>;
   /** Our captured online payments of the entity's credentials with one of these gateway payment ids (any day). */
-  byGatewayIds(collectingEntityId: string, gatewayPaymentIds: readonly string[]): Promise<SettlementPayment[]>;
+  byGatewayIds(
+    collectingEntityId: string,
+    gatewayPaymentIds: readonly string[],
+    timeZone: string,
+  ): Promise<SettlementPayment[]>;
 }
 
 // ---------- RCT-07 duplicate copies of receipts (migration 0082) ----------
@@ -88,6 +99,8 @@ export interface ReceiptReprintRow {
   readonly requestedBy: string;
   /** The receipt version at the request (display; the copy prints the state when it renders). */
   readonly receiptVersion: number;
+  /** I5 slice 9 fix (C8, migration 0087): the receipt version the copy printed, recorded with its render; null until rendered. */
+  readonly renderedReceiptVersion: number | null;
   readonly pdfKey: string | null;
   readonly renderedAt: Date | null;
   readonly deliveryOutcome: ReceiptDeliveryOutcome | null;
@@ -99,8 +112,11 @@ export interface ReceiptReprintRepository {
   get(id: string): Promise<ReceiptReprintRow | null>;
   /** The copies of one receipt, newest first (at most `limit`). */
   ofReceipt(receiptId: string, limit: number): Promise<ReceiptReprintRow[]>;
-  /** Records the render once (only while no key is recorded); false when it was recorded already. */
-  markRendered(id: string, pdfKey: string, renderedAt: Date): Promise<boolean>;
+  /**
+   * Records the render once (only while no key is recorded) with the receipt version it printed (C8); false when it was recorded
+   * already.
+   */
+  markRendered(id: string, pdfKey: string, renderedAt: Date, renderedReceiptVersion: number): Promise<boolean>;
   /** Records a re-send's delivery once; false when it was recorded already. */
   markDelivered(id: string, outcome: ReceiptDeliveryOutcome): Promise<boolean>;
 }

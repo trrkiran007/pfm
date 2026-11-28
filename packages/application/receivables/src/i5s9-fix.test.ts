@@ -52,7 +52,11 @@ function harness(opts: { deny?: (key: string) => boolean; off?: string[]; bytes?
     },
   };
   const files: SettlementFiles = {
-    presignUpload: async () => ({ url: 'https://store.test/upload', fields: {}, expiresAt: '2026-11-28T10:10:00.000Z' }),
+    presignUpload: async () => ({
+      url: 'https://store.test/upload',
+      fields: {},
+      expiresAt: '2026-11-28T10:10:00.000Z',
+    }),
     read: async () => {
       calls.files += 1;
       return opts.bytes ?? null;
@@ -194,13 +198,18 @@ describe('PAY-11 R6: the stored settlement lag (payment settings, shared version
     },
   );
 
-  it.each([-1, 31, 1.5, Number.NaN])('R6: a lag of %s days is refused (VALIDATION_FAILED) before any transaction', async (days) => {
-    const { fake, lag } = harness();
-    const r = await lag.update(actor('PROPERTY_MANAGER'), PROPERTY, days, 1, META);
-    expect(!r.ok && r.error.code).toBe('VALIDATION_FAILED');
-    expect(!r.ok && r.error.details).toEqual([{ field: 'settlementLagDays', message: 'must be a whole number of days from 0 to 30' }]);
-    expect(fake.txRuns).toBe(0);
-  });
+  it.each([-1, 31, 1.5, Number.NaN])(
+    'R6: a lag of %s days is refused (VALIDATION_FAILED) before any transaction',
+    async (days) => {
+      const { fake, lag } = harness();
+      const r = await lag.update(actor('PROPERTY_MANAGER'), PROPERTY, days, 1, META);
+      expect(!r.ok && r.error.code).toBe('VALIDATION_FAILED');
+      expect(!r.ok && r.error.details).toEqual([
+        { field: 'settlementLagDays', message: 'must be a whole number of days from 0 to 30' },
+      ]);
+      expect(fake.txRuns).toBe(0);
+    },
+  );
 });
 
 describe('PAY-11 C6: the unmatched alert leaves through the outbox', () => {

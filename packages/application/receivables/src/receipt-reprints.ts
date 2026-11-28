@@ -1,7 +1,16 @@
-import { abort, abortable, appError, AppErrorCodes, auditBy, type RequestMeta } from '@propsquare/application-kernel';
+import {
+  abort,
+  abortable,
+  appError,
+  AppErrorCodes,
+  auditBy,
+  idempotentWrite,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
 import { DEFAULT_SIGNED_LINK_SECONDS } from '@propsquare/domain-receivables';
 import { domainError, err, isUuid, ok, type Actor } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter } from './access';
+import type { IdempotencyKeyInput } from './credit';
 import { presignDocumentLink, type SignedDocumentLink } from './document-links';
 import type { ReceiptDeliveryOutcome } from './document-ports';
 import { RECEIPT_REPRINT_REQUESTED, type ReceiptReprintRequestedPayload } from './events';
@@ -10,6 +19,11 @@ import type { R, ReceivablesDeps, ReceivablesObjectStore } from './ports';
 
 /** NFR-07: duplicate copies (re-prints and re-sends together) one user may ask for per hour (the shared limiter). */
 export const RECEIPT_REPRINTS_PER_HOUR = 30;
+/**
+ * I5 slice 9 fix (coordinator default C7, 2026-11-29; recorded constant like OQ-172): re-sends of one receipt per hour, across
+ * users, so a payer is never flooded. A re-print is not counted.
+ */
+export const RECEIPT_RESENDS_PER_RECEIPT_PER_HOUR = 5;
 /** The copies of one receipt a list shows (newest first). */
 export const RECEIPT_REPRINT_LIST_LIMIT = 50;
 
@@ -24,6 +38,8 @@ export interface ReceiptReprintDto {
   readonly deliveryOutcome: ReceiptDeliveryOutcome | null;
   readonly requestedAt: string;
   readonly renderedAt: string | null;
+  /** I5 slice 9 fix (C8): the receipt version the copy printed; null until rendered. */
+  readonly renderedReceiptVersion: number | null;
 }
 
 const disabled = () =>
@@ -43,17 +59,20 @@ const dtoOf = (row: ReceiptReprintRow): ReceiptReprintDto => ({
   deliveryOutcome: row.deliveryOutcome,
   requestedAt: row.createdAt.toISOString(),
   renderedAt: row.renderedAt ? row.renderedAt.toISOString() : null,
+  renderedReceiptVersion: row.renderedReceiptVersion,
 });
 
 /**
  * I5 slice 9 (RCT-07, OQ-161, Q-12; ADR-0006, ADR-0008): staff re-print or re-send a receipt behind `rct.duplicate_reprint` (404
  * FEATURE_DISABLED when off). Every copy is marked "Duplicate", is rendered by the worker from the facts and names persisted at
  * the first render (never a new number), under a key of its own; a re-send goes to the payer through the notification port on the
- * enabled channels. Permission: the BRD matrix's receipts row (R for every staff role, R own for the consumer) read as
- * `receipt:read` unrestricted, so every staff role may ask and the consumer's own grant may not (no resource is added: IAM-05 pins
- * the matrix; whether the auditor should be excluded is an owner question, slice 9 report). The request is audited, rate limited per user and refused while the receipt's first render is not done (409
- * `pdf_not_rendered`) or, for a re-send, when the receipt has no payer to reach (409 `no_recipient`). The consumer's own
- * re-download under /me is unchanged (it never makes a copy).
+ * enabled channels. Permission (owner ruling R3, 2026-11-29): asking a copy is `receipt.copy:create`, held by the staff roles that
+ * act on receipts (tenant admin, property manager, accountant, front desk); the auditor and the consumer hold none. Reading the
+ * copies and their links stays `receipt:read` (every staff role, the auditor included). The request is audited, rate limited per
+ * user and, for a re-send, per receipt (C7: 5 an hour), honours an optional Idempotency-Key (C7, a repeat answers the first copy),
+ * and is refused while the receipt's first render is not done (409 `pdf_not_rendered`) or, for a re-send, when the receipt has no
+ * payer to reach (409 `no_recipient`). A cancelled receipt may be re-sent (C8: the copy prints Cancelled and Duplicate). The
+ * consumer's own re-download under /me is unchanged (it never makes a copy).
  */
 export class ReceiptReprintService {
   constructor(
@@ -67,8 +86,9 @@ export class ReceiptReprintService {
     receiptId: string,
     kind: ReceiptReprintKind,
     meta: RequestMeta,
+    idem: IdempotencyKeyInput | null = null,
   ): R<ReceiptReprintDto> {
-    const e = await enter(this.d, actor, propertyId, 'receipt:read', meta, {
+    const e = await enter(this.d, actor, propertyId, 'receipt.copy:create', meta, {
       type: 'receipt',
       id: receiptId,
     });
@@ -87,8 +107,22 @@ export class ReceiptReprintService {
           { window: '1h', limit: RECEIPT_REPRINTS_PER_HOUR },
         ]),
       );
+    // C7: the re-sends of one receipt across users (the payer is never flooded).
+    if (kind === 'resend') {
+      const perReceipt = await this.d.numberLookups.hit(
+        `receipt-resend:${e.value.tenantId}:${receiptId}`,
+        RECEIPT_RESENDS_PER_RECEIPT_PER_HOUR,
+        3600,
+      );
+      if (!perReceipt.allowed)
+        return err(
+          appError(AppErrorCodes.RATE_LIMITED, 'This receipt was re-sent too often; try again later', [
+            { window: '1h', limit: RECEIPT_RESENDS_PER_RECEIPT_PER_HOUR, scope: 'receipt' },
+          ]),
+        );
+    }
     const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
-    return auditDenialAfter(this.d, actor, 'receipt:read', e.value, propertyId, meta, (deny) =>
+    return auditDenialAfter(this.d, actor, 'receipt.copy:create', e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run(scope, async (tx) => {
           const receipt = await tx.receipts.get(receiptId);
@@ -102,36 +136,54 @@ export class ReceiptReprintService {
                 { reason: 'no_recipient' },
               ]),
             );
-          const row: ReceiptReprintRow = {
-            id: this.d.ids.next(),
-            receiptId,
-            kind,
-            requestedBy: actor.userId,
-            receiptVersion: receipt.version,
-            pdfKey: null,
-            renderedAt: null,
-            deliveryOutcome: null,
-            createdAt: this.d.clock.now(),
+          const write = async () => {
+            const row: ReceiptReprintRow = {
+              id: this.d.ids.next(),
+              receiptId,
+              kind,
+              requestedBy: actor.userId,
+              receiptVersion: receipt.version,
+              renderedReceiptVersion: null,
+              pdfKey: null,
+              renderedAt: null,
+              deliveryOutcome: null,
+              createdAt: this.d.clock.now(),
+            };
+            await tx.receiptReprints.insert(row);
+            await tx.audit.record({
+              ...auditBy(actor, meta),
+              action: kind === 'print' ? 'receivables.receipt.reprinted' : 'receivables.receipt.resent',
+              entityType: 'receipt',
+              entityId: receiptId,
+              tenantId: e.value.tenantId,
+              propertyId,
+              after: { reprintId: row.id, kind, receiptVersion: receipt.version },
+            });
+            const payload: ReceiptReprintRequestedPayload = { reprintId: row.id, receiptId, kind };
+            await tx.outbox.append({
+              type: RECEIPT_REPRINT_REQUESTED,
+              tenantId: e.value.tenantId,
+              propertyId,
+              aggregateId: receiptId,
+              payload,
+            });
+            return { status: 202, body: dtoOf(row) };
           };
-          await tx.receiptReprints.insert(row);
-          await tx.audit.record({
-            ...auditBy(actor, meta),
-            action: kind === 'print' ? 'receivables.receipt.reprinted' : 'receivables.receipt.resent',
-            entityType: 'receipt',
-            entityId: receiptId,
-            tenantId: e.value.tenantId,
-            propertyId,
-            after: { reprintId: row.id, kind, receiptVersion: receipt.version },
-          });
-          const payload: ReceiptReprintRequestedPayload = { reprintId: row.id, receiptId, kind };
-          await tx.outbox.append({
-            type: RECEIPT_REPRINT_REQUESTED,
-            tenantId: e.value.tenantId,
-            propertyId,
-            aggregateId: receiptId,
-            payload,
-          });
-          return ok(dtoOf(row));
+          // C7 / ADR-0007: with an Idempotency-Key a repeat answers the first copy (no second copy, no second audit).
+          const done = idem
+            ? await idempotentWrite(
+                tx.idempotency,
+                {
+                  key: idem.key,
+                  tenantId: e.value.tenantId,
+                  actorId: actor.userId,
+                  requestHash: idem.requestHash,
+                  now: this.d.clock.now(),
+                },
+                write,
+              )
+            : await write();
+          return ok(done.body);
         }),
       ),
     );

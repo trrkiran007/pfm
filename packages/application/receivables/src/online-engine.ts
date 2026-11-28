@@ -11,6 +11,7 @@ import {
 } from '@propsquare/application-kernel';
 import {
   captureDisposition,
+  captureMethodReview,
   DEFAULT_ONLINE_ORDER_VALIDITY_MINUTES,
   gatewayCaptureTransition,
   gatewayEventKind,
@@ -90,6 +91,11 @@ export const SYSTEM_GATEWAY_ACTOR: Actor = {
 export interface Applied {
   readonly outcome: GatewayEventOutcome;
   readonly paymentId: string | null;
+  /**
+   * I5 slice 9 fix (C1): an applied capture by another method than the one its convenience fee was computed for; posted as usual
+   * (the fee is never rewritten), flagged for review and alerted.
+   */
+  readonly review?: 'method_mismatch';
 }
 
 export interface PropertyScope {
@@ -173,7 +179,7 @@ export class OnlinePaymentEngine {
       else applied = { outcome: 'ignored', paymentId: null };
       await tx.gatewayEvents.markProcessed(row.id, {
         outcome: applied.outcome,
-        needsReview: REVIEW_OUTCOMES.has(applied.outcome),
+        needsReview: REVIEW_OUTCOMES.has(applied.outcome) || applied.review !== undefined,
         processedAt: this.d.clock.now(),
       });
       await tx.inbox.record(GATEWAY_WEBHOOK_CONSUMER, row.id, scope.tenantId);
@@ -245,11 +251,15 @@ export class OnlinePaymentEngine {
         const now = ctx.clock.now();
         if (disposition === 'post_order') {
           const to = must(gatewayCaptureTransition(payment));
+          // C1: the method the gateway reports is recorded with the capture; another method than the fee's is reviewed.
+          const capturedMethod = report.method ?? null;
+          const review = captureMethodReview(payment.convenienceFeeMethod ?? null, capturedMethod);
           const moved: PaymentRow = {
             ...payment,
             state: to,
             postedAt: now,
             gatewayPaymentId: report.paymentId,
+            capturedMethod,
             version: payment.version + 1,
           };
           if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
@@ -275,7 +285,11 @@ export class OnlinePaymentEngine {
             undefined,
             payment.orderInvoiceIds ?? [],
           );
-          return { outcome: 'applied', paymentId: payment.id } as Applied;
+          return (
+            review
+              ? { outcome: 'applied', paymentId: payment.id, review }
+              : { outcome: 'applied', paymentId: payment.id }
+          ) as Applied;
         }
         // OQ-142: captured money always reaches the ledger: its own payment, straight to advance, flagged for review.
         const extra: PaymentRow = {
@@ -344,10 +358,10 @@ export class OnlinePaymentEngine {
     const attrs = { ...scope, credentialId };
     if (applied.outcome === 'applied') this.monitor.count(PAYMENT_SUCCEEDED_METRIC, attrs);
     if (applied.outcome === 'attempt_failed') this.monitor.count(PAYMENT_FAILED_METRIC, attrs);
-    if (REVIEW_OUTCOMES.has(applied.outcome))
+    if (REVIEW_OUTCOMES.has(applied.outcome) || applied.review !== undefined)
       this.monitor.alert(GATEWAY_EVENT_REVIEW_ALERT, {
         ...attrs,
-        outcome: applied.outcome,
+        outcome: applied.review ?? applied.outcome,
         ...(eventRowId ? { gatewayEventRowId: eventRowId } : {}),
         ...(applied.paymentId ? { paymentId: applied.paymentId } : {}),
       });

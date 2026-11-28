@@ -12,6 +12,7 @@ import {
   type RequestMeta,
 } from '@propsquare/application-kernel';
 import {
+  captureMethodReview,
   allocate,
   inAllocationOrder,
   approvalsSatisfied,
@@ -306,7 +307,8 @@ export interface ReceiptRefDto {
 export interface PaymentGatewayDto {
   readonly orderId: string | null;
   readonly paymentId: string | null;
-  readonly captureReview: 'amount_mismatch' | 'second_capture' | null;
+  /** I5 slice 9 fix (C1): `method_mismatch` when an order's fee method differs from the captured method (posted as usual). */
+  readonly captureReview: 'amount_mismatch' | 'second_capture' | 'method_mismatch' | null;
   /**
    * I5 slice 9 (PAY-09, OQ-08): present only when the payer bore a convenience fee: the fee as its own line, its method and the
    * order amount at the gateway. Never allocated and never advance.
@@ -1911,7 +1913,9 @@ export class PaymentService {
               ? {
                   orderId: row.gatewayOrderId ?? null,
                   paymentId: row.gatewayPaymentId ?? null,
-                  captureReview: row.captureReview ?? null,
+                  captureReview:
+                    row.captureReview ??
+                    captureMethodReview(row.convenienceFeeMethod ?? null, row.capturedMethod ?? null),
                   ...((row.convenienceFeeMinor ?? 0n) > 0n
                     ? {
                         convenienceFee: {

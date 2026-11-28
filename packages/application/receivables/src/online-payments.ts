@@ -132,6 +132,14 @@ export interface OnlinePaymentDto {
   readonly receipt: ReceiptRefDto | null;
   readonly createdAt: string;
   readonly version: number;
+  /**
+   * I5 slice 9 fix (PAY-09, OQ-08, owner ruling R4): present only when the payer bore a convenience fee: the fee as its own line,
+   * the order amount at the gateway (the amount plus the fee) and (C1) the checkout restriction to the method the fee was
+   * computed for (a method, never an amount). Absent otherwise, so every answer without a fee is as before.
+   */
+  readonly convenienceFee?: { readonly method: ConvenienceFeeMethod | null; readonly amountMinor: number };
+  readonly orderAmountMinor?: number;
+  readonly checkoutRestriction?: { readonly method: ConvenienceFeeMethod };
 }
 
 export interface CreateOnlineOrderInput {
@@ -205,6 +213,21 @@ function onlineView(
     receipt: rel.receipt ? { id: rel.receipt.id, number: rel.receipt.number, state: rel.receipt.state } : null,
     createdAt: row.createdAt.toISOString(),
     version: row.version,
+    ...feeFieldsOf(row),
+  };
+}
+
+/** R4 / C1: the optional fee fields of an online payment with a payer-borne fee; none otherwise. */
+function feeFieldsOf(
+  row: PaymentRow,
+): Pick<OnlinePaymentDto, 'convenienceFee' | 'orderAmountMinor' | 'checkoutRestriction'> {
+  const fee = row.convenienceFeeMinor ?? 0n;
+  if (fee <= 0n) return {};
+  const method = row.convenienceFeeMethod ?? null;
+  return {
+    convenienceFee: { method, amountMinor: toMinor(fee) },
+    orderAmountMinor: toMinor(row.amountMinor + fee),
+    ...(method ? { checkoutRestriction: { method } } : {}),
   };
 }
 
