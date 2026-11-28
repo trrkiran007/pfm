@@ -6,13 +6,25 @@ import { useEffect, type ReactNode } from 'react';
 import { canUseBilling, canUseConsumerBilling } from '../../lib/billing/access';
 import { canUsePayments } from '../../lib/payments/access';
 import { t } from '../../lib/i18n';
-import { useSession } from '../../lib/session';
+import { SessionProvider, useSession } from '../../lib/session';
 import { useActiveProperty } from '../../lib/use-property';
 
 const STAFF_OF_AMENITIES = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'FRONT_DESK', 'ACCOUNTANT', 'AUDITOR'] as const;
 
-/** Shell: context switcher (IAM-06, ORG-08) + navigation. The selected property scopes all screens. */
+/**
+ * I5 slice 8 fix (architect m6): the app shell brings its own session provider (the root layout has none, so the public receipt
+ * verification page runs without one).
+ */
 export default function AppLayout({ children }: { children: ReactNode }) {
+  return (
+    <SessionProvider>
+      <AppShell>{children}</AppShell>
+    </SessionProvider>
+  );
+}
+
+/** Shell: context switcher (IAM-06, ORG-08) + navigation. The selected property scopes all screens. */
+function AppShell({ children }: { children: ReactNode }) {
   const { status, me, contexts, switchTo, signOut } = useSession();
   const prop = useActiveProperty();
   const router = useRouter();

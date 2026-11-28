@@ -56,3 +56,18 @@ export function verifyOutcomeOf(status: number, body: unknown): VerifyOutcome {
     status: b.status as VerificationStatus,
   };
 }
+
+/**
+ * OQ-160 (I5 slice 8 fix, architect m6): reads the token from the fragment, then replaces the fragment away with
+ * history.replaceState (path and query kept), so the token stays in neither the address bar nor the history entry.
+ */
+export function readFragmentToken(win: {
+  readonly location: { readonly hash: string; readonly pathname: string; readonly search: string };
+  readonly history: { replaceState(data: unknown, unused: string, url?: string): void };
+}): string | null {
+  const hash = win.location.hash;
+  if (!hash) return null;
+  const token = tokenFromHash(hash);
+  win.history.replaceState(null, '', `${win.location.pathname}${win.location.search}`);
+  return token;
+}

@@ -11,7 +11,13 @@ import { todayIn } from '../../../../lib/format';
 import { createAttempt } from '../../../../lib/idempotency';
 import { useAccounts } from '../../../../lib/payments/accounts';
 import { canReadPayments, canRecordPayments, recordsCashOnly } from '../../../../lib/payments/access';
-import { offlineBody, type OfflineDraft, type OfflineMode } from '../../../../lib/payments/forms';
+import {
+  allocationTiming,
+  offlineBody,
+  previewQuery,
+  type OfflineDraft,
+  type OfflineMode,
+} from '../../../../lib/payments/forms';
 import { itemState, listState } from '../../../../lib/payments/view-state';
 import { t } from '../../../../lib/i18n';
 
@@ -68,7 +74,8 @@ function Record({ ctx }: { ctx: BillingCtx }) {
     const { data, error: err } = await api.GET('/api/v1/properties/{propertyId}/payments/offline/allocation-preview', {
       params: {
         path: { propertyId },
-        query: { accountId: checked.body.accountId, amountMinor: checked.body.amountMinor },
+        // Architect m5: the mode and date let the server say whether the payment would wait for approval.
+        query: previewQuery(checked.body),
       },
     });
     if (data) setPreview(data);
@@ -225,9 +232,21 @@ function Record({ ctx }: { ctx: BillingCtx }) {
 }
 
 function PreviewCard({ preview }: { preview: Preview }) {
+  const timing = allocationTiming(preview.approvalsRequired);
   return (
     <Card title={t('payments.record.previewTitle')}>
       <p className="mb-2 text-sm">{t('payments.record.previewHelp')}</p>
+      {timing === 'on_confirmation' && (
+        <Notice kind="info">
+          <span className="flex flex-wrap items-center gap-2">
+            {t('payments.record.onConfirmation')}
+            {(preview.approvalsRequired ?? []).map((k) => (
+              <EnumBadge key={k} prefix="payments.approvalKind" value={k} />
+            ))}
+          </span>
+        </Notice>
+      )}
+      {timing === 'now' && <p className="mb-2 text-sm">{t('payments.record.atOnce')}</p>}
       <PageStates state={listState(preview.invoices, null)} error={null} empty={t('payments.record.noOpenInvoices')} />
       {preview.invoices.length > 0 && (
         <ScrollRegion label={t('payments.record.previewTitle')}>

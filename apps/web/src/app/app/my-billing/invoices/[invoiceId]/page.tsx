@@ -15,10 +15,10 @@ import {
 import { Button, Card, Field, Notice } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { canUseConsumerBilling } from '../../../../../lib/billing/access';
-import { FAKE_CHECKOUT_URL } from '../../../../../lib/client-info';
+import { FAKE_CHECKOUT_URL, RAZORPAY_CHECKOUT_ENABLED } from '../../../../../lib/client-info';
 import { errorCodeOf } from '../../../../../lib/errors';
 import { createAttempt } from '../../../../../lib/idempotency';
-import { checkoutTarget } from '../../../../../lib/payments/checkout';
+import { checkoutMode, startPayment } from '../../../../../lib/payments/checkout';
 import { payAmountOf } from '../../../../../lib/payments/forms';
 import { useSession } from '../../../../../lib/session';
 import { t } from '../../../../../lib/i18n';
@@ -169,8 +169,13 @@ function MyInvoice({ ctx }: { ctx: BillingCtx }) {
 /**
  * PAY-01 / PAY-02 / BR-PAY-01 / OQ-102 (I5 slice 8): pay this invoice through hosted checkout (one order for its account). A
  * blank amount pays what is open; a part only when the property allows it, within the server's bounds (its error is shown as
- * it comes). The client never marks the invoice paid: the return page asks the server.
+ * it comes). The client never marks the invoice paid: the server's verify step does. I5 slice 8 fix (owner ruling Q1): whether
+ * a checkout can be launched is decided before any order is created (the fake step of local and test builds, or Razorpay
+ * Standard Checkout where the build enables it); with none the card says so and offers no payment, and without a tenant in the
+ * session nothing is created.
  */
+const CHECKOUT_MODE = checkoutMode({ fakeCheckoutBase: FAKE_CHECKOUT_URL, razorpayEnabled: RAZORPAY_CHECKOUT_ENABLED });
+
 function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: string }) {
   const { me } = useSession();
   const [amount, setAmount] = useState('');
@@ -187,33 +192,35 @@ function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: str
     if (!parsed.ok) return setNotice(t('payments.form.invalidAmount'));
     const body = parsed.amountMinor === undefined ? {} : { amountMinor: parsed.amountMinor };
     setBusy(true);
-    const res = await keyed(
-      attempt.current,
-      (key) =>
-        api.POST('/api/v1/me/invoices/{invoiceId}/pay', {
-          params: { path: { invoiceId }, query: { propertyId }, header: { 'idempotency-key': key } },
-          body,
-        }),
-      body,
-      invoiceId,
-    );
-    if (!res?.data) {
-      setBusy(false);
-      return setError(res?.error ?? { error: { code: 'NETWORK' } });
-    }
-    const target = checkoutTarget({
+    const outcome = await startPayment({
+      mode: CHECKOUT_MODE,
+      tenantId: me?.context.tenantId,
       fakeCheckoutBase: FAKE_CHECKOUT_URL,
-      orderId: res.data.checkout.orderId,
-      tenantId: me?.context.tenantId ?? '',
-      paymentId: res.data.paymentId,
       webOrigin: window.location.origin,
+      post: () =>
+        keyed(
+          attempt.current,
+          (key) =>
+            api.POST('/api/v1/me/invoices/{invoiceId}/pay', {
+              params: { path: { invoiceId }, query: { propertyId }, header: { 'idempotency-key': key } },
+              body,
+            }),
+          body,
+          invoiceId,
+        ),
     });
-    if (!target) {
-      setBusy(false);
-      return setNotice(t('payments.pay.unavailable'));
-    }
-    window.location.assign(target);
+    if (outcome.kind === 'go') return window.location.assign(outcome.url);
+    setBusy(false);
+    if (outcome.kind === 'error') setError(outcome.error);
+    else setNotice(t('payments.pay.unavailable'));
   }
+
+  if (CHECKOUT_MODE === null)
+    return (
+      <Card title={t('payments.pay.title')}>
+        <Notice kind="info">{t('payments.pay.unavailable')}</Notice>
+      </Card>
+    );
 
   return (
     <Card title={t('payments.pay.title')}>

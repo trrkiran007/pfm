@@ -56,3 +56,8 @@ export function receiptListQuery(form: { number: string; state: string }, page: 
   if (page.limit !== undefined) q.limit = page.limit;
   return q;
 }
+
+/** PAY-07 / OQ-07 (I5 slice 8 fix, Q5): the reversal queue: the server's waiting requests, one cursor page at a time. */
+export function reversalQueueQuery(cursor?: string): PaymentListQuery {
+  return { reversalRequest: 'pending', limit: 50, ...(cursor ? { cursor } : {}) };
+}

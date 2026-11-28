@@ -66,6 +66,27 @@ export function offlineBody(d: OfflineDraft): Checked<RecordBody> {
   return { ok: true, body };
 }
 
+/**
+ * PAY-06 / BR-PAY-06 / BR-PAY-07 (I5 slice 8 fix, architect m5): the preview query of a checked record body: the account and
+ * amount, and the mode and date so the server can say whether the payment would wait for approval.
+ */
+export function previewQuery(body: RecordBody): {
+  accountId: string;
+  amountMinor: number;
+  mode: RecordBody['mode'];
+  paymentDate: string;
+} {
+  return { accountId: body.accountId, amountMinor: body.amountMinor, mode: body.mode, paymentDate: body.paymentDate };
+}
+
+/** Architect m5: the allocation takes effect on confirmation when the server names an approval; at once when it names none. */
+export function allocationTiming(
+  approvalsRequired: readonly string[] | null | undefined,
+): 'on_confirmation' | 'now' | 'unknown' {
+  if (!approvalsRequired) return 'unknown';
+  return approvalsRequired.length > 0 ? 'on_confirmation' : 'now';
+}
+
 /** PAY-02 / BR-PAY-01: the consumer's amount; blank pays the open total (the server decides it and every bound). */
 export function payAmountOf(text: string): { ok: true; amountMinor: number | undefined } | { ok: false } {
   if (!text.trim()) return { ok: true, amountMinor: undefined };

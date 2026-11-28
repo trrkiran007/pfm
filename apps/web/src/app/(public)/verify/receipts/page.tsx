@@ -1,18 +1,20 @@
 'use client';
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { Money } from '../../../components/billing-ui';
-import { Placeholder } from '../../../components/booking-ui';
-import { Button, Field, Notice } from '../../../components/ui';
-import { publicApi } from '../../../lib/public-api';
-import { enumLabel } from '../../../lib/payments/labels';
-import { tokenFromHash, verifyOutcomeOf, type VerifyOutcome } from '../../../lib/payments/verify';
-import { t } from '../../../lib/i18n';
+import { Money } from '../../../../components/billing-ui';
+import { Placeholder } from '../../../../components/booking-ui';
+import { Button, Field, Notice } from '../../../../components/ui';
+import { publicApi } from '../../../../lib/public-api';
+import { enumLabel } from '../../../../lib/payments/labels';
+import { readFragmentToken, tokenFromHash, verifyOutcomeOf, type VerifyOutcome } from '../../../../lib/payments/verify';
+import { t } from '../../../../lib/i18n';
 
 /**
  * RCT-08 / OQ-98 / OQ-159 / OQ-160 / OQ-165 / ADR-0008 A2 and B: the public receipt verification page. No sign-in. The token is
  * read from the URL fragment (it never reaches a server log) or typed from the printed code, and sent in a POST body only. The
  * answer shows exactly the receipt number, date, amount, property name and status, or one "not found" message. No analytics.
+ * I5 slice 8 fix (architect m6): the page lives in the (public) route group, outside every session provider, so it refreshes no
+ * session and makes no token request; the fragment is cleared with history.replaceState once read.
  */
 export default function VerifyReceiptPage() {
   const [outcome, setOutcome] = useState<VerifyOutcome | null>(null);
@@ -37,7 +39,8 @@ export default function VerifyReceiptPage() {
   }, []);
 
   useEffect(() => {
-    const token = tokenFromHash(window.location.hash);
+    // Architect m6: the fragment is cleared once read (history.replaceState), so the token stays in no address bar or history.
+    const token = readFragmentToken(window);
     setStarted(true);
     if (token) void check(token);
   }, [check]);
