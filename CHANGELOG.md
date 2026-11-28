@@ -16,6 +16,16 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
 - Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
 
+### Added (I5 slice 9: P1 convenience fee, settlement import, receipt copies, behind flags)
+- Convenience fee per property and online method, absorbed by default or payer-borne, its own line on the order, payment, receipt and daily summary; flag `pay.convenience_fee` off at platform level until the fee's tax treatment is ruled (PAY-09, OQ-08, Q-12, OQ-186 to OQ-189).
+- Settlement report import and matching with the settlement lag and line types, idempotent on the file, unmatched lines alerted through the outbox, never a payment change; flag `pay.settlement_import` (PAY-11, NFR-13, OQ-190 to OQ-192).
+- Staff re-print and re-send of a receipt marked "Duplicate", no new number, rendered at low priority, idempotent and capped; flag `rct.duplicate_reprint` (RCT-07, OQ-161, OQ-193 to OQ-196).
+- Migrations 0080 to 0088; OpenAPI additive.
+
+### Fixed (I5 slice 9)
+- Rate-limit tests no longer straddle a fixed window (NFR-07, OQ-185).
+- The worker logs an event no consumer handles instead of acknowledging it silently (ADR-0006).
+
 ### Added (I5 slice 8: payment screens, checkout, public verification, browser journeys)
 - Staff payment screens: record with the server's allocation preview, approvals, cheque register, reversals (server filter `reversalRequest=pending`), payment and receipt detail, receipt number search, daily collections, payment settings and the write-only gateway credential, the document template (PAY-01 to PAY-10, RCT-01 to RCT-08, OQ-180, OQ-181).
 - Consumer online payment through Razorpay Standard Checkout or the local fake checkout, decided before any order, always verified by the server; my payments and my receipts (PAY-01, PAY-03, OQ-177, OQ-179).
