@@ -6,6 +6,7 @@ import { useCallback, useEffect, useState } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { BillingGate, Money, type BillingCtx } from '../../../../../components/billing-ui';
 import { EnumBadge, PageStates, PdfButton } from '../../../../../components/payments-ui';
+import { ReceiptCopies } from '../../../../../components/payments-p1-ui';
 import { Card, Notice } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { useAccounts } from '../../../../../lib/payments/accounts';
@@ -88,6 +89,8 @@ function ReceiptDetail({ ctx }: { ctx: BillingCtx }) {
           />
         </div>
       </Card>
+      {/* I5 slice 9 (RCT-07, flag rct.duplicate_reprint): re-print and re-send; hidden while the flag is off. */}
+      <ReceiptCopies propertyId={propertyId} receiptId={receiptId} />
     </div>
   );
 }

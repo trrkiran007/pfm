@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { BillingGate, ErrorNotice, keyed, type BillingCtx } from '../../../../components/billing-ui';
 import { PageStates } from '../../../../components/payments-ui';
+import { ConvenienceFeesCard } from '../../../../components/payments-p1-ui';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { createAttempt } from '../../../../lib/idempotency';
@@ -201,6 +202,8 @@ function SettingsScreen({ ctx }: { ctx: BillingCtx }) {
           </form>
         )}
       </Card>
+      {/* I5 slice 9 (PAY-09, flag pay.convenience_fee): hidden while the flag is off. */}
+      <ConvenienceFeesCard propertyId={propertyId} canEdit={canEdit} />
       <Credentials propertyId={propertyId} canEdit={canEditGatewayCredential(ctx.roles)} />
     </div>
   );

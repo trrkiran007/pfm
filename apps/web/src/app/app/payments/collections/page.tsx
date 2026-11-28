@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { BillingGate, type BillingCtx } from '../../../../components/billing-ui';
 import { EnumBadge, PageStates, ScrollRegion, SignedMoney } from '../../../../components/payments-ui';
+import { DayFeeLine } from '../../../../components/payments-p1-ui';
 import { Button, Card, Field, Notice } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { isIsoDay } from '../../../../lib/billing/query';
@@ -67,7 +68,7 @@ function Collections({ ctx }: { ctx: BillingCtx }) {
         </form>
       </Card>
       <PageStates state={itemState(daily, error)} error={error} onReload={() => void load()} />
-      {daily && <Summary daily={daily} />}
+      {daily && <Summary daily={daily} propertyId={ctx.propertyId} />}
     </div>
   );
 }
@@ -109,7 +110,7 @@ function FigureHead({ first }: { first: string }) {
   );
 }
 
-function Summary({ daily }: { daily: Daily }) {
+function Summary({ daily, propertyId }: { daily: Daily; propertyId: string }) {
   const c = daily.currency;
   return (
     <>
@@ -138,6 +139,8 @@ function Summary({ daily }: { daily: Daily }) {
             <SignedMoney minor={daily.totals.pending.amountMinor} currency={c} /> ({daily.totals.pending.count})
           </dd>
         </dl>
+        {/* I5 slice 9 (PAY-09, OQ-08, flag pay.convenience_fee): the day's fees, their own line outside collected. */}
+        <DayFeeLine propertyId={propertyId} date={daily.date} />
       </Card>
       <Card title={t('payments.collections.byMode')}>
         <ScrollRegion label={t('payments.collections.byMode')}>

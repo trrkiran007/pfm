@@ -47,6 +47,8 @@ const TRANSLATED = new Set([
   'CONFLICT',
   'CLIENT_UPDATE_REQUIRED',
   'IDEMPOTENCY_KEY_INVALID',
+  // I5 slice 9 (Q-12): a P1 route while its flag is off (the screens hide themselves; a stray answer reads well).
+  'FEATURE_DISABLED',
 ]);
 
 /** The stable `error.code` of an API error envelope, if there is one. */

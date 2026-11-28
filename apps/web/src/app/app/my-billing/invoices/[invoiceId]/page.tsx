@@ -12,7 +12,7 @@ import {
   keyed,
   type BillingCtx,
 } from '../../../../../components/billing-ui';
-import { Button, Card, Field, Notice } from '../../../../../components/ui';
+import { Button, Card, Field, Notice, Select } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { canUseConsumerBilling } from '../../../../../lib/billing/access';
 import { FAKE_CHECKOUT_URL, RAZORPAY_CHECKOUT_ENABLED } from '../../../../../lib/client-info';
@@ -20,10 +20,12 @@ import { errorCodeOf } from '../../../../../lib/errors';
 import { createAttempt } from '../../../../../lib/idempotency';
 import { checkoutMode, startPayment } from '../../../../../lib/payments/checkout';
 import { payAmountOf } from '../../../../../lib/payments/forms';
+import { FEE_METHODS, quoteOf, type FeeMethod } from '../../../../../lib/payments/p1';
 import { useSession } from '../../../../../lib/session';
 import { t } from '../../../../../lib/i18n';
 
 type Invoice = ResponseOf<'/api/v1/me/invoices/{invoiceId}', 'get'>;
+type Quote = ResponseOf<'/api/v1/me/invoices/{invoiceId}/pay-quote', 'get'>;
 
 /**
  * BIL-07 / BR-ACC-02: one invoice. Every figure is the server's. The PDF comes through a short-lived signed link; until the
@@ -183,6 +185,28 @@ function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: str
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const attempt = useRef(createAttempt());
+  // I5 slice 9 (PAY-09, API-04, flag pay.convenience_fee): the server's fee per method for this amount; none while the flag is
+  // off (the card is then exactly as before).
+  const [quote, setQuote] = useState<Quote | null>(null);
+  const [method, setMethod] = useState<FeeMethod | ''>('');
+  const loadQuote = useCallback(
+    async (text: string) => {
+      const parsed = payAmountOf(text);
+      if (!parsed.ok) return;
+      const res = await api
+        .GET('/api/v1/me/invoices/{invoiceId}/pay-quote', {
+          params: {
+            path: { invoiceId },
+            query: { propertyId, ...(parsed.amountMinor === undefined ? {} : { amountMinor: parsed.amountMinor }) },
+          },
+        })
+        .catch(() => null);
+      setQuote(res?.data ?? null);
+    },
+    [invoiceId, propertyId],
+  );
+  useEffect(() => void loadQuote(''), [loadQuote]);
+  const line = method ? quoteOf(quote, method) : null;
 
   async function pay(e: FormEvent) {
     e.preventDefault();
@@ -190,7 +214,11 @@ function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: str
     setNotice(null);
     const parsed = payAmountOf(amount);
     if (!parsed.ok) return setNotice(t('payments.form.invalidAmount'));
-    const body = parsed.amountMinor === undefined ? {} : { amountMinor: parsed.amountMinor };
+    if (quote?.methodRequired && !method) return setNotice(t('payments.pay.methodRequired'));
+    const body = {
+      ...(parsed.amountMinor === undefined ? {} : { amountMinor: parsed.amountMinor }),
+      ...(quote && method ? { method } : {}),
+    };
     setBusy(true);
     const outcome = await startPayment({
       mode: CHECKOUT_MODE,
@@ -231,7 +259,30 @@ function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: str
           inputMode="decimal"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
+          onBlur={() => void loadQuote(amount)}
         />
+        {quote && (
+          <>
+            <Select
+              label={t('payments.pay.method')}
+              value={method}
+              onChange={(e) => setMethod(e.target.value as FeeMethod | '')}
+            >
+              <option value="">{t('payments.pay.chooseMethod')}</option>
+              {FEE_METHODS.map((m) => (
+                <option key={m} value={m}>
+                  {t(`payments.fees.method.${m}`)}
+                </option>
+              ))}
+            </Select>
+            {line && (
+              <p aria-live="polite">
+                {t('payments.pay.fee')} <Money minor={line.convenienceFeeMinor} currency={quote.currency} /> ·{' '}
+                {t('payments.pay.total')} <Money minor={line.orderAmountMinor} currency={quote.currency} />
+              </p>
+            )}
+          </>
+        )}
         {notice && <Notice kind="info">{notice}</Notice>}
         {error !== null && <ErrorNotice error={error} />}
         <div>

@@ -32,6 +32,8 @@ function Hub({ ctx }: { ctx: BillingCtx }) {
     { href: '/app/payments/reversals', label: t('payments.hub.reversals'), show: canReadPayments(r) },
     { href: '/app/payments/receipts', label: t('payments.hub.receipts'), show: canReadReceipts(r) },
     { href: '/app/payments/collections', label: t('payments.hub.collections'), show: canReadCollections(r) },
+    // I5 slice 9 (PAY-11, flag pay.settlement_import): the screen says when the feature is not enabled.
+    { href: '/app/payments/settlements', label: t('payments.hub.settlements'), show: canReadPayments(r) },
     { href: '/app/payments/settings', label: t('payments.hub.settings'), show: canReadPaymentSettings(r) },
     { href: '/app/payments/template', label: t('payments.hub.template'), show: canReadDocumentTemplate(r) },
   ].filter((s) => s.show);
