@@ -110,6 +110,7 @@ import {
   paymentGatewayChoice,
 } from '@propsquare/infrastructure-receivables';
 import type { FakeCheckoutPort } from '../http/fake-checkout';
+import { bindsFakeCheckout } from './fake-checkout-binding';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
@@ -588,7 +589,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     },
     pool,
     paymentGateway,
-    ...(paymentGateway instanceof FakePaymentGateway && isLocal(env)
+    ...(bindsFakeCheckout(env.NODE_ENV, paymentGateway) && paymentGateway instanceof FakePaymentGateway
       ? { fakeCheckout: fakeCheckoutOf(paymentGateway) }
       : {}),
     otpSender,
@@ -600,6 +601,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
 function fakeCheckoutOf(gateway: FakePaymentGateway): FakeCheckoutPort {
   return {
     deliveries: [],
+    deferWebhooks: false,
     order: (orderId) => gateway.orderOf(orderId),
     async complete(orderId, outcome) {
       const paid = await gateway.checkout(orderId, { status: outcome });

@@ -37,7 +37,12 @@ const fakeId = (prefix: string): string => `${prefix}_${randomBytes(8).toString(
 export class FakePaymentGateway implements PaymentGateway {
   readonly orders = new Map<
     string,
-    GatewayOrder & { readonly credentialId: string; readonly notes: Readonly<Record<string, string>> }
+    GatewayOrder & {
+      readonly credentialId: string;
+      /** I5 slice 8 fix (OQ-101, D2): the tenant of the credential the order was created under, as the repository read it. */
+      readonly tenantId: string | null;
+      readonly notes: Readonly<Record<string, string>>;
+    }
   >();
   readonly payments = new Map<string, GatewayPayment>();
   private readonly credentials = new Map<string, GatewayCredentialRow>();
@@ -87,7 +92,12 @@ export class FakePaymentGateway implements PaymentGateway {
       currency: input.currency,
       status: 'created',
     };
-    this.orders.set(order.orderId, { ...order, credentialId: credential.id, notes: { ...(input.notes ?? {}) } });
+    this.orders.set(order.orderId, {
+      ...order,
+      credentialId: credential.id,
+      tenantId: credential.tenantId ?? null,
+      notes: { ...(input.notes ?? {}) },
+    });
     return order;
   }
 
@@ -106,8 +116,9 @@ export class FakePaymentGateway implements PaymentGateway {
     await this.secrets(credential);
     const order = this.orders.get(gatewayOrderId);
     if (!order || order.credentialId !== credential.id) return null;
-    const { credentialId: _c, notes: _n, ...rest } = order;
+    const { credentialId: _c, tenantId: _t, notes: _n, ...rest } = order;
     void _c;
+    void _t;
     void _n;
     return rest;
   }
@@ -173,14 +184,28 @@ export class FakePaymentGateway implements PaymentGateway {
     return { payment, signature: razorpayCheckoutSignature(orderId, payment.paymentId, keySecret) };
   }
 
-  /** I5 slice 8 (OQ-101): an order as the local checkout step shows it (amount and the credential it was created under). */
-  orderOf(
-    orderId: string,
-  ): { readonly amountMinor: bigint; readonly currency: string; readonly credentialId: string } | null {
+  /**
+   * I5 slice 8 (OQ-101): an order as the local checkout step shows it: the amount, the credential it was created under and that
+   * credential's tenant (fix D2: the webhook's tenant never comes from the browser), and whether a capture already paid it (fix
+   * D1: hosted checkout refuses a paid order).
+   */
+  orderOf(orderId: string): {
+    readonly amountMinor: bigint;
+    readonly currency: string;
+    readonly credentialId: string;
+    readonly tenantId: string | null;
+    readonly paid: boolean;
+  } | null {
     const order = this.orders.get(orderId);
-    return order
-      ? { amountMinor: order.amountMinor, currency: order.currency, credentialId: order.credentialId }
-      : null;
+    if (!order) return null;
+    const paid = [...this.payments.values()].some((p) => p.orderId === orderId && p.status === 'captured');
+    return {
+      amountMinor: order.amountMinor,
+      currency: order.currency,
+      credentialId: order.credentialId,
+      tenantId: order.tenantId,
+      paid,
+    };
   }
 
   /**

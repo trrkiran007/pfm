@@ -13,6 +13,7 @@ import {
 } from '@propsquare/application-kernel';
 import {
   allocate,
+  inAllocationOrder,
   approvalsSatisfied,
   chequeDuplicateKeyOf,
   chequeStepEffects,
@@ -322,6 +323,11 @@ export interface AllocationPreviewDto {
   }>;
   readonly allocatedMinor: number;
   readonly advanceMinor: number;
+  /**
+   * I5 slice 8 fix (architect m5, BR-PAY-06, BR-PAY-07, OQ-07): the approvals the payment would wait for if this user recorded it
+   * now with the given mode and date (empty: it would post at once); null when the request named no mode or no date.
+   */
+  readonly approvalsRequired: ReadonlyArray<'cash_limit' | 'backdate'> | null;
 }
 
 export interface PaymentDto {
@@ -1917,7 +1923,13 @@ export class PaymentService {
   async previewAllocation(
     actor: Actor,
     propertyId: string,
-    input: { readonly accountId: string; readonly amountMinor: bigint },
+    input: {
+      readonly accountId: string;
+      readonly amountMinor: bigint;
+      /** I5 slice 8 fix (architect m5): with the date, the answer says whether the payment would wait for approval. */
+      readonly mode?: RecordOfflinePaymentInput['mode'] | undefined;
+      readonly paymentDate?: LocalDate | undefined;
+    },
     meta: RequestMeta,
   ): R<AllocationPreviewDto> {
     const e = await enter(
@@ -1931,6 +1943,15 @@ export class PaymentService {
     );
     if (!e.ok) return e;
     if (input.amountMinor < 1n) return err(invalid('amountMinor', 'must be a positive whole number of paise'));
+    const roles = rolesOnProperty(actor, e.value.tenantId, propertyId);
+    // OQ-105: as the record, front desk previews cash only (refused before any transaction).
+    if (input.mode !== undefined && plannedRecorderRole(roles) === 'FRONT_DESK' && input.mode !== 'cash')
+      return err(domainError('FORBIDDEN', 'Front desk may record cash payments only', [{ mode: input.mode }]));
+    if (input.paymentDate !== undefined) {
+      if (!isLocalDate(input.paymentDate)) return err(invalid('paymentDate', 'must be a real calendar day YYYY-MM-DD'));
+      if (daysBetween(input.paymentDate, localDateInZone(this.d.clock.now(), e.value.timezone)) < 0)
+        return err(invalid('paymentDate', 'cannot be in the future'));
+    }
     return auditDenialAfter(this.d, actor, 'payment:create', e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
@@ -1944,14 +1965,27 @@ export class PaymentService {
           const result = must(allocate(input.amountMinor, invoices));
           const share = new Map(result.invoices.map((x) => [x.invoiceId, x.amountMinor] as const));
           const byId = new Map(open.map((o) => [o.invoice.id, o.invoice] as const));
-          // The order the allocation reads them in (BR-PAY-04): due date, then number order, then id.
-          const ordered = [...invoices].sort(
-            (x, y) =>
-              (x.dueDate < y.dueDate ? -1 : x.dueDate > y.dueDate ? 1 : 0) ||
-              x.numberOrder - y.numberOrder ||
-              (x.invoiceId < y.invoiceId ? -1 : x.invoiceId > y.invoiceId ? 1 : 0),
-          );
+          // The order the allocation reads them in (BR-PAY-04), the domain's own (architect m3: no second copy here).
+          const ordered = inAllocationOrder(invoices);
           const allocated = result.invoices.reduce((sum, x) => sum + x.amountMinor, 0n);
+          // Architect m5 (BR-PAY-06, BR-PAY-07): the record's own plan, on the settings in force and the property-local today.
+          let approvalsRequired: AllocationPreviewDto['approvalsRequired'] = null;
+          if (input.mode !== undefined && input.paymentDate !== undefined) {
+            const settings = (await tx.paymentSettings.get())?.settings ?? DEFAULT_PAYMENT_SETTINGS;
+            const plan = planOfflinePayment({
+              mode: input.mode,
+              recorderRole: roles,
+              amountMinor: input.amountMinor,
+              paymentDate: input.paymentDate,
+              today: localDateInZone(this.d.clock.now(), e.value.timezone),
+              frontDeskCashLimitMinor: settings.frontDeskCashLimitMinor,
+              backdateLimitDays: settings.backdateLimitDays,
+            });
+            if (!plan.ok) return err(plan.error);
+            approvalsRequired = plan.value.approvals.filter(
+              (k): k is 'cash_limit' | 'backdate' => k === 'cash_limit' || k === 'backdate',
+            );
+          }
           return ok({
             accountId: account.id,
             amountMinor: toMinor(input.amountMinor),
@@ -1967,6 +2001,7 @@ export class PaymentService {
               })),
             allocatedMinor: toMinor(allocated),
             advanceMinor: toMinor(result.advanceMinor),
+            approvalsRequired,
           });
         }),
       ),

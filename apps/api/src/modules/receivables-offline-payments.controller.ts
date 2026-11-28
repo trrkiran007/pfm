@@ -291,7 +291,7 @@ export class ReceivablesOfflinePaymentsController {
         actor,
         p.propertyId,
         { limit: q.limit, cursor: q.cursor },
-        { accountId: q.accountId, state: q.state, mode: q.mode },
+        { accountId: q.accountId, state: q.state, mode: q.mode, reversalRequest: q.reversalRequest },
         meta,
       ),
     );
@@ -312,14 +312,21 @@ export class ReceivablesOfflinePaymentsController {
   ) {
     const p = parse(ReceivablesParams, params);
     const q = parse(AllocationPreviewQuery, query);
-    return unwrap(
+    const preview = unwrap(
       await this.s.receivables.offlinePayments.previewAllocation(
         actor,
         p.propertyId,
-        { accountId: q.accountId, amountMinor: BigInt(q.amountMinor) },
+        {
+          accountId: q.accountId,
+          amountMinor: BigInt(q.amountMinor),
+          mode: q.mode,
+          paymentDate: q.paymentDate as LocalDate | undefined,
+        },
         meta,
       ),
     );
+    // API-08 (I5 slice 8 fix, architect m4): fields projects the answer as on every read.
+    return project(preview, parseList(q.fields));
   }
 
   /** BR-ACC-01 / API-08: one payment with its allocations, approvals and receipt. */

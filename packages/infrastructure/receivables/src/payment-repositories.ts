@@ -96,6 +96,7 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
 
 interface CredentialDbRow {
   id: string;
+  tenant_id: string;
   collecting_entity_id: string;
   provider: 'razorpay';
   key_id: string;
@@ -111,6 +112,7 @@ interface CredentialDbRow {
 
 const toRow = (r: CredentialDbRow): GatewayCredentialRow => ({
   id: r.id,
+  tenantId: r.tenant_id,
   collectingEntityId: r.collecting_entity_id,
   provider: r.provider,
   keyId: r.key_id,
@@ -124,7 +126,7 @@ const toRow = (r: CredentialDbRow): GatewayCredentialRow => ({
   version: r.version,
 });
 
-const COLUMNS = `id, collecting_entity_id, provider, key_id, kek_version, wrapped_dek, key_secret_sealed,
+const COLUMNS = `id, tenant_id, collecting_entity_id, provider, key_id, kek_version, wrapped_dek, key_secret_sealed,
   webhook_secret_sealed, status, replaced_by, updated_at, version`;
 
 /**

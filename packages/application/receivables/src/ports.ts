@@ -92,6 +92,11 @@ export interface GatewaySecretVault {
 /** PAY-08: one stored gateway credential. `live` is the one in use; a replaced credential keeps its row (never deleted). */
 export interface GatewayCredentialRow {
   readonly id: string;
+  /**
+   * I5 slice 8 fix (OQ-101, contract-tester D2): the owning tenant as the repository reads it. Not used by the application; the
+   * fake gateway's local checkout step takes the webhook's tenant from the order's credential, never from the browser.
+   */
+  readonly tenantId?: string;
   readonly collectingEntityId: string;
   readonly provider: 'razorpay';
   readonly keyId: string;
@@ -1345,6 +1350,8 @@ export interface PaymentFilter {
   readonly state?: PaymentState | undefined;
   /** I5 slice 3 (PAY-05): the cheque register filters by mode. */
   readonly mode?: PaymentRow['mode'] | undefined;
+  /** I5 slice 8 fix (coordinator default Q5, PAY-07): only payments with a reversal request waiting for a decision. */
+  readonly reversalRequest?: 'pending' | undefined;
 }
 
 /** I5 slice 3 (PAY-05, migration 0057): one step of a cheque's state history (append-only). */

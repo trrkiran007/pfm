@@ -321,6 +321,10 @@ export class PgPaymentRepository implements PaymentRepository {
           AND ($4::uuid IS NULL OR p.account_id = $4::uuid)
           AND ($5::text IS NULL OR p.state = $5::text)
           AND ($7::text IS NULL OR p.mode = $7::text)
+          -- I5 slice 8 fix (Q5, PAY-07): a waiting reversal request (0070's partial unique index on the undecided request).
+          AND ($8::boolean IS NULL OR p.id IN (
+            SELECT a.payment_id FROM receivables.payment_approval a
+             WHERE a.tenant_id = $1 AND a.property_id = $2 AND a.kind = 'reversal' AND a.decision IS NULL))
         ORDER BY p.id DESC LIMIT $6`,
       [
         this.tenantId,
@@ -330,6 +334,7 @@ export class PgPaymentRepository implements PaymentRepository {
         filter.state ?? null,
         request.limit + 1,
         filter.mode ?? null,
+        filter.reversalRequest === 'pending' ? true : null,
       ],
     );
     return pageOf(rows, request.limit, toPayment);
