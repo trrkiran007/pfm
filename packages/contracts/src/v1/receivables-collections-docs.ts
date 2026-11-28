@@ -8,8 +8,18 @@ const PAYMENT_REVERSED = '0196f4e0-7777-7fff-8aaa-000000000031';
 const PAYMENT_PENDING = '0196f4e0-7777-7fff-8aaa-000000000032';
 
 const zero = { count: 0, amountMinor: 0 };
-const fig = (collected: number, count: number, reversed = 0, rcount = 0, pending = 0, pcount = 0) => ({
+const fig = (
+  collected: number,
+  count: number,
+  reversed = 0,
+  rcount = 0,
+  pending = 0,
+  pcount = 0,
+  cheques = 0,
+  ccount = 0,
+) => ({
   collected: { count, amountMinor: collected },
+  subjectToRealisation: { count: ccount, amountMinor: cheques },
   reversed: { count: rcount, amountMinor: reversed },
   netMinor: collected + reversed,
   pending: { count: pcount, amountMinor: pending },
@@ -23,6 +33,8 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
+    // Architect m7: more than 1000 reversal or pending lines on the day.
+    422: ['COLLECTION_LINES_LIMIT'],
     429: ['RATE_LIMITED'],
   },
 };
@@ -34,24 +46,31 @@ export const examples = {
       date: '2026-11-27',
       timezone: 'Asia/Kolkata',
       currency: 'INR' as const,
-      totals: fig(318000, 7, -20000, 1, 2500000, 1),
+      totals: fig(318000, 7, -20000, 1, 2500000, 1, 75000, 2),
       byMode: [
         { mode: 'cash', ...fig(75000, 2, 0, 0, 2500000, 1) },
-        { mode: 'cheque', ...fig(75000, 2) },
+        { mode: 'cheque', ...fig(75000, 2, 0, 0, 0, 0, 75000, 2) },
         { mode: 'bank_transfer', ...fig(20000, 1, -20000, 1) },
         { mode: 'upi', ...fig(30000, 1) },
-        { mode: 'demand_draft', collected: zero, reversed: zero, netMinor: 0, pending: zero },
+        {
+          mode: 'demand_draft',
+          collected: zero,
+          subjectToRealisation: zero,
+          reversed: zero,
+          netMinor: 0,
+          pending: zero,
+        },
         { mode: 'online', ...fig(118000, 1) },
       ],
       byCollector: [
-        { collector: accountant, ...fig(175000, 5, -20000, 1) },
+        { collector: accountant, ...fig(175000, 5, -20000, 1, 0, 0, 75000, 2) },
         { collector: frontDesk, ...fig(25000, 1, 0, 0, 2500000, 1) },
         { collector: gateway, ...fig(118000, 1) },
       ],
       cells: [
         { mode: 'cash', collector: accountant, ...fig(50000, 1) },
         { mode: 'cash', collector: frontDesk, ...fig(25000, 1, 0, 0, 2500000, 1) },
-        { mode: 'cheque', collector: accountant, ...fig(75000, 2) },
+        { mode: 'cheque', collector: accountant, ...fig(75000, 2, 0, 0, 0, 0, 75000, 2) },
         { mode: 'bank_transfer', collector: accountant, ...fig(20000, 1, -20000, 1) },
         { mode: 'upi', collector: accountant, ...fig(30000, 1) },
         { mode: 'online', collector: gateway, ...fig(118000, 1) },

@@ -1,7 +1,7 @@
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
 import { ReceivablesParams } from './receivables';
-import { DocumentNumberFilterSchema } from './receivables-invoices';
+import { DocumentNumberFilterSchema, documentNumberFilterDescription } from './receivables-invoices';
 import { ListParamsSchema, paginated, ReadParamsSchema, VersionSchema } from './shared';
 
 /**
@@ -224,10 +224,9 @@ export const PaymentListQuery = ListParamsSchema.extend({
 export const ReceiptListQuery = ListParamsSchema.extend({
   accountId: UuidV7Schema.optional(),
   state: ReceiptStateSchema.optional(),
-  /** I5 slice 7 (ADR-0008 A1, OQ-116, RCT-02): an exact match on the display number, as the invoice filter (N1). */
+  /** I5 slice 7 (ADR-0008 A1 and C, OQ-116, OQ-170, RCT-02): an exact match on the display number, as the invoice filter (N1). */
   number: DocumentNumberFilterSchema.optional().openapi({
-    description:
-      'ADR-0008 A1: an exact match on the display number with its series prefix, inside this property; a search of this list only, never a lookup key. Limited per user (429).',
+    description: documentNumberFilterDescription('receipt'),
     example: 'RCT/2627/000001',
   }),
 })

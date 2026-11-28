@@ -173,10 +173,15 @@ describe('OQ-170 / ADR-0008 C the number search accepts the number without its s
   it('OQ-170: the OpenAPI parameter of both lists documents the prefix-less form and carries the widened pattern', () => {
     for (const path of ['/properties/{propertyId}/invoices', '/properties/{propertyId}/receipts']) {
       const op = doc.paths[`${API_BASE_PATH}${path}`]!.get! as unknown as {
-        parameters: { name: string; in: string; description?: string; schema?: { pattern?: string } }[];
+        parameters: {
+          name: string;
+          in: string;
+          description?: string;
+          schema?: { pattern?: string; description?: string };
+        }[];
       };
       const p = op.parameters.find((x) => x.in === 'query' && x.name === 'number')!;
-      expect(p.description ?? '', path).toMatch(/without (its|the) series prefix/i);
+      expect(p.description ?? p.schema?.description ?? '', path).toMatch(/without (its|the) series prefix/i);
       expect(p.schema?.pattern, path).toBe('^(?:[A-Z0-9-]{1,4}\\/)?[0-9]{4}\\/[0-9]{6}$');
     }
   });

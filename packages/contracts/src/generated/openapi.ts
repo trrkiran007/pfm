@@ -3464,9 +3464,9 @@ export interface paths {
     };
     /**
      * The daily collection summary of the property by mode and by collector, for cash handover
-     * @description PAY-10 / OQ-99. One property-local day (today in the property time zone when `date` is omitted, BR-MNY-06), in integer minor units with the currency: totals, every mode, every collector (the staff member who recorded the payment, with the display name; online payments under the gateway with no user) and the mode x collector cells. A payment counts on the day its receipt was issued (the posting day; a cheque when received, BR-PAY-05); a reversal or a bounce is a separate negative line on the day it posted, never by changing the original day; a payment waiting for confirmation is shown apart on the day it was recorded and never counted; rejected, failed and initiated payments are not shown. Staff who read payments (tenant admin, property manager, accountant, auditor; BRD matrix "Payments"); another property or tenant is 404 (audited). Limited per user (429 RATE_LIMITED, NFR-07).
+     * @description PAY-10 / OQ-99. One property-local day (today in the property time zone when `date` is omitted, BR-MNY-06), in integer minor units with the currency: totals, every mode, every collector (the staff member who recorded the payment, with the display name; online payments under the gateway with no user) and the mode x collector cells. A payment counts on the day its receipt was issued (the posting day); a cheque counts on the day it was received and is shown again inside collected as its own figure, subject to realisation (OQ-167). A reversal or a bounce is a separate negative line on its stored posting day (the business date of its ledger entries, OQ-173), keeping the payment's mode and collector, never by changing the original day. The pending list is as at the end of the day (OQ-169): every payment waiting for confirmation then, including ones recorded on earlier days, shown apart and never counted, and the same after a later confirmation or rejection; rejected, failed and initiated payments are not shown otherwise. Read by the staff who read payments (tenant admin, property manager, accountant, auditor) and, for its own collections only, by front desk (OQ-168: its own collector bucket, with totals from its own rows; no other collector, no gateway); the consumer is 403; another property or tenant is 404 (audited). At most 1000 reversal and 1000 pending lines (422 COLLECTION_LINES_LIMIT). Limited per tenant and user (429 RATE_LIMITED, NFR-07).
      *
-     *     Requirements: PAY-10, OQ-99, BR-MNY-01, BR-MNY-06, BR-ACC-01, API-08, NFR-07
+     *     Requirements: PAY-10, OQ-99, OQ-167, OQ-168, OQ-169, OQ-173, BR-MNY-01, BR-MNY-06, BR-ACC-01, API-08, NFR-07
      */
     get: operations['getDailyCollections'];
     put?: never;
@@ -7517,15 +7517,21 @@ export interface components {
       items: components['schemas']['Receipt'][];
       pageInfo: components['schemas']['PageInfo'];
     };
-    /** @description Payments whose receipt was issued on the day (positive). */
+    /** @description Payments whose receipt was issued on the day (non-negative). */
     CollectionAmount: {
+      count: number;
+      amountMinor: number;
+    };
+    /** @description Reversals and bounces that posted on the day (non-positive amount; the day is the stored posting day, OQ-173; the original day is never changed). */
+    CollectionNegativeAmount: {
       count: number;
       amountMinor: number;
     };
     CollectionFigures: {
       collected: components['schemas']['CollectionAmount'];
-      reversed: components['schemas']['CollectionAmount'] & unknown;
-      /** @description collected + reversed; pending is never part of it. */
+      subjectToRealisation: components['schemas']['CollectionAmount'] & unknown;
+      reversed: components['schemas']['CollectionNegativeAmount'];
+      /** @description collected + reversed (may be negative); pending is never part of it. */
       netMinor: number;
       pending: components['schemas']['CollectionAmount'] & unknown;
     };
@@ -7551,6 +7557,7 @@ export interface components {
       propertyId: string;
       /**
        * Format: date
+       * @description The property-local day, YYYY-MM-DD.
        * @example 2026-11-27
        */
       date: string;
@@ -7567,8 +7574,9 @@ export interface components {
          */
         mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
         collected: components['schemas']['CollectionAmount'];
-        reversed: components['schemas']['CollectionAmount'] & unknown;
-        /** @description collected + reversed; pending is never part of it. */
+        subjectToRealisation: components['schemas']['CollectionAmount'] & unknown;
+        reversed: components['schemas']['CollectionNegativeAmount'];
+        /** @description collected + reversed (may be negative); pending is never part of it. */
         netMinor: number;
         pending: components['schemas']['CollectionAmount'] & unknown;
       }[];
@@ -7576,8 +7584,9 @@ export interface components {
       byCollector: {
         collector: components['schemas']['Collector'];
         collected: components['schemas']['CollectionAmount'];
-        reversed: components['schemas']['CollectionAmount'] & unknown;
-        /** @description collected + reversed; pending is never part of it. */
+        subjectToRealisation: components['schemas']['CollectionAmount'] & unknown;
+        reversed: components['schemas']['CollectionNegativeAmount'];
+        /** @description collected + reversed (may be negative); pending is never part of it. */
         netMinor: number;
         pending: components['schemas']['CollectionAmount'] & unknown;
       }[];
@@ -7590,12 +7599,13 @@ export interface components {
         mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
         collector: components['schemas']['Collector'];
         collected: components['schemas']['CollectionAmount'];
-        reversed: components['schemas']['CollectionAmount'] & unknown;
-        /** @description collected + reversed; pending is never part of it. */
+        subjectToRealisation: components['schemas']['CollectionAmount'] & unknown;
+        reversed: components['schemas']['CollectionNegativeAmount'];
+        /** @description collected + reversed (may be negative); pending is never part of it. */
         netMinor: number;
         pending: components['schemas']['CollectionAmount'] & unknown;
       }[];
-      /** @description PAY-05 / PAY-07: the negative lines of the day, by payment id. */
+      /** @description PAY-05 / PAY-07: the negative lines of the day, by payment id; each keeps the payment's mode and collector (OQ-171). At most 1000 (else 422 COLLECTION_LINES_LIMIT). */
       reversals: {
         /**
          * Format: uuid
@@ -7613,7 +7623,7 @@ export interface components {
         /** @description Negative. */
         amountMinor: number;
       }[];
-      /** @description The payments waiting for confirmation, by payment id; never counted. */
+      /** @description OQ-169: the payments waiting for confirmation at the end of the day (including ones recorded on earlier days), by payment id; never counted. Rebuilt from the stored approval history, so a past day answers the same after a later confirmation or rejection. At most 1000 (else 422 COLLECTION_LINES_LIMIT). */
       pending: {
         /**
          * Format: uuid
@@ -30227,6 +30237,10 @@ export interface operations {
            *           "count": 7,
            *           "amountMinor": 318000
            *         },
+           *         "subjectToRealisation": {
+           *           "count": 2,
+           *           "amountMinor": 75000
+           *         },
            *         "reversed": {
            *           "count": 1,
            *           "amountMinor": -20000
@@ -30244,6 +30258,10 @@ export interface operations {
            *             "count": 2,
            *             "amountMinor": 75000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
            *           "reversed": {
            *             "count": 0,
            *             "amountMinor": 0
@@ -30257,6 +30275,10 @@ export interface operations {
            *         {
            *           "mode": "cheque",
            *           "collected": {
+           *             "count": 2,
+           *             "amountMinor": 75000
+           *           },
+           *           "subjectToRealisation": {
            *             "count": 2,
            *             "amountMinor": 75000
            *           },
@@ -30276,6 +30298,10 @@ export interface operations {
            *             "count": 1,
            *             "amountMinor": 20000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
            *           "reversed": {
            *             "count": 1,
            *             "amountMinor": -20000
@@ -30292,6 +30318,10 @@ export interface operations {
            *             "count": 1,
            *             "amountMinor": 30000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
            *           "reversed": {
            *             "count": 0,
            *             "amountMinor": 0
@@ -30305,6 +30335,10 @@ export interface operations {
            *         {
            *           "mode": "demand_draft",
            *           "collected": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "subjectToRealisation": {
            *             "count": 0,
            *             "amountMinor": 0
            *           },
@@ -30323,6 +30357,10 @@ export interface operations {
            *           "collected": {
            *             "count": 1,
            *             "amountMinor": 118000
+           *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
            *           },
            *           "reversed": {
            *             "count": 0,
@@ -30346,6 +30384,10 @@ export interface operations {
            *             "count": 5,
            *             "amountMinor": 175000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 2,
+           *             "amountMinor": 75000
+           *           },
            *           "reversed": {
            *             "count": 1,
            *             "amountMinor": -20000
@@ -30366,6 +30408,10 @@ export interface operations {
            *             "count": 1,
            *             "amountMinor": 25000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
            *           "reversed": {
            *             "count": 0,
            *             "amountMinor": 0
@@ -30385,6 +30431,10 @@ export interface operations {
            *           "collected": {
            *             "count": 1,
            *             "amountMinor": 118000
+           *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
            *           },
            *           "reversed": {
            *             "count": 0,
@@ -30409,6 +30459,10 @@ export interface operations {
            *             "count": 1,
            *             "amountMinor": 50000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
            *           "reversed": {
            *             "count": 0,
            *             "amountMinor": 0
@@ -30430,6 +30484,10 @@ export interface operations {
            *             "count": 1,
            *             "amountMinor": 25000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
            *           "reversed": {
            *             "count": 0,
            *             "amountMinor": 0
@@ -30448,6 +30506,10 @@ export interface operations {
            *             "displayName": "Synthetic Accountant"
            *           },
            *           "collected": {
+           *             "count": 2,
+           *             "amountMinor": 75000
+           *           },
+           *           "subjectToRealisation": {
            *             "count": 2,
            *             "amountMinor": 75000
            *           },
@@ -30472,6 +30534,10 @@ export interface operations {
            *             "count": 1,
            *             "amountMinor": 20000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
            *           "reversed": {
            *             "count": 1,
            *             "amountMinor": -20000
@@ -30493,6 +30559,10 @@ export interface operations {
            *             "count": 1,
            *             "amountMinor": 30000
            *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
            *           "reversed": {
            *             "count": 0,
            *             "amountMinor": 0
@@ -30513,6 +30583,10 @@ export interface operations {
            *           "collected": {
            *             "count": 1,
            *             "amountMinor": 118000
+           *           },
+           *           "subjectToRealisation": {
+           *             "count": 0,
+           *             "amountMinor": 0
            *           },
            *           "reversed": {
            *             "count": 0,
@@ -30612,6 +30686,25 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: COLLECTION_LINES_LIMIT. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "COLLECTION_LINES_LIMIT",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"

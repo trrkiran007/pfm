@@ -4,13 +4,18 @@ import { PaymentDaySchema } from './receivables-payments';
 import { ReadParamsSchema } from './shared';
 
 /**
- * Receivables contract, I5 slice 7 (PAY-10, OQ-99; BR-MNY-01, BR-MNY-06; ADR-0011, ADR-0015 E): the daily collection summary of
- * a property, for cash handover. Integer minor units with the currency (paise; negative only for reversed amounts); the day
- * is property-local. Payments are counted on the day their receipt was issued (the posting day; a cheque when received);
- * reversals and bounces are separate negative lines on the day they posted; payments waiting for confirmation are shown
- * apart and never counted. Collectors are named by user id and staff display name only; no payer, unit or document number.
+ * Receivables contract, I5 slice 7 (PAY-10, OQ-99; BR-MNY-01, BR-MNY-06; ADR-0011, ADR-0015 E; fix pass OQ-167 to OQ-173): the
+ * daily collection summary of a property, for cash handover. Integer minor units with the currency (paise; negative only for
+ * reversed amounts); the day is property-local. Payments are counted on the day their receipt was issued (the posting day; a
+ * cheque when received, shown again as subject to realisation); reversals and bounces are separate negative lines on the
+ * day they posted; payments waiting for confirmation at the day's end are shown apart and never counted. Collectors are
+ * named by user id and staff display name only; no payer, unit or document number. Contract-tester M3: every amount is a
+ * safe integer with the sign its description states.
  */
-const Minor = z.number().int();
+const SAFE = Number.MAX_SAFE_INTEGER;
+const Minor = z.number().int().min(-SAFE).max(SAFE);
+const NonNegative = z.number().int().min(0).max(SAFE);
+const NonPositive = z.number().int().min(-SAFE).max(0);
 const ModeSchema = z
   .enum(['cash', 'cheque', 'bank_transfer', 'upi', 'demand_draft', 'online'])
   .openapi({ description: 'PAY-10: the payment mode; online is every hosted-checkout method.' });
@@ -24,7 +29,14 @@ export const DailyCollectionsQuery = ReadParamsSchema.extend({
   .strict()
   .openapi('DailyCollectionsQuery');
 
-const AmountView = z.object({ count: z.number().int().min(0), amountMinor: Minor }).openapi('CollectionAmount');
+const AmountView = z
+  .object({ count: z.number().int().min(0), amountMinor: NonNegative })
+  .openapi('CollectionAmount', { description: 'A count and a non-negative amount in minor units.' });
+const NegativeAmountView = z
+  .object({ count: z.number().int().min(0), amountMinor: NonPositive })
+  .openapi('CollectionNegativeAmount', {
+    description: 'A count and a non-positive amount in minor units (reversals).',
+  });
 
 const CollectorView = z
   .object({
@@ -41,21 +53,29 @@ const CollectorView = z
   .openapi('Collector');
 
 const figures = {
-  collected: AmountView.openapi({ description: 'Payments whose receipt was issued on the day (positive).' }),
-  reversed: AmountView.openapi({
-    description: 'Reversals and bounces that posted on the day (negative amount; the original day is never changed).',
+  collected: AmountView.openapi({ description: 'Payments whose receipt was issued on the day (non-negative).' }),
+  subjectToRealisation: AmountView.openapi({
+    description:
+      'OQ-167: the cheques inside collected, received on the day (their provisional receipt, "Subject to Realisation"); a part of collected, never added to it. The received day keeps them whatever follows; a bounce is a negative line of its own day. Left out when the summary is compared with the ledger (a cheque reaches the ledger at received only with credit on receipt on, else at clearance).',
   }),
-  netMinor: Minor.openapi({ description: 'collected + reversed; pending is never part of it.' }),
+  reversed: NegativeAmountView.openapi({
+    description:
+      'Reversals and bounces that posted on the day (non-positive amount; the day is the stored posting day, OQ-173; the original day is never changed).',
+  }),
+  netMinor: Minor.openapi({ description: 'collected + reversed (may be negative); pending is never part of it.' }),
   pending: AmountView.openapi({
     description:
-      'Payments waiting for confirmation recorded on the day (BR-PAY-06, BR-PAY-07): shown apart, never counted.',
+      'OQ-169: payments waiting for confirmation at the end of the day (BR-PAY-06, BR-PAY-07), recorded that day or before and not yet confirmed or rejected by then: shown apart, never counted.',
   }),
 };
 
 export const DailyCollectionsView = z
   .object({
     propertyId: UuidV7Schema,
-    date: z.string().openapi({ format: 'date', example: '2026-11-27' }),
+    date: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .openapi({ format: 'date', example: '2026-11-27', description: 'The property-local day, YYYY-MM-DD.' }),
     timezone: z.string().openapi({ example: 'Asia/Kolkata' }),
     currency: z.literal('INR'),
     totals: z.object(figures).openapi('CollectionFigures'),
@@ -75,12 +95,27 @@ export const DailyCollectionsView = z
           mode: ModeSchema,
           collector: CollectorView,
           cause: z.enum(['payment_reversed', 'cheque_bounced']),
-          amountMinor: Minor.openapi({ description: 'Negative.' }),
+          amountMinor: z.number().int().min(-SAFE).max(-1).openapi({ description: 'Negative.' }),
         }),
       )
-      .openapi({ description: 'PAY-05 / PAY-07: the negative lines of the day, by payment id.' }),
+      .max(1000)
+      .openapi({
+        description:
+          "PAY-05 / PAY-07: the negative lines of the day, by payment id; each keeps the payment's mode and collector (OQ-171). At most 1000 (else 422 COLLECTION_LINES_LIMIT).",
+      }),
     pending: z
-      .array(z.object({ paymentId: UuidV7Schema, mode: ModeSchema, collector: CollectorView, amountMinor: Minor }))
-      .openapi({ description: 'The payments waiting for confirmation, by payment id; never counted.' }),
+      .array(
+        z.object({
+          paymentId: UuidV7Schema,
+          mode: ModeSchema,
+          collector: CollectorView,
+          amountMinor: z.number().int().min(1).max(SAFE),
+        }),
+      )
+      .max(1000)
+      .openapi({
+        description:
+          'OQ-169: the payments waiting for confirmation at the end of the day (including ones recorded on earlier days), by payment id; never counted. Rebuilt from the stored approval history, so a past day answers the same after a later confirmation or rejection. At most 1000 (else 422 COLLECTION_LINES_LIMIT).',
+      }),
   })
   .openapi('DailyCollections');

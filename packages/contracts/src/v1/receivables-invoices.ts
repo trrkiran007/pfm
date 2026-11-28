@@ -142,12 +142,21 @@ export const InvoiceView = z
 export const InvoiceList = paginated('InvoiceList', InvoiceView);
 
 /**
- * N1 / ADR-0008 A1: the one format a document-number filter accepts: the series prefix (1 to 4 capitals, digits or hyphens),
- * the financial-year code and the six-digit sequence, exactly as printed. I5 slice 7 (OQ-116): the receipt list reuses it.
+ * N1 / ADR-0008 A1 and C: the formats a document-number filter accepts: the full number as printed (the series prefix of 1 to
+ * 4 capitals, digits or hyphens, the financial-year code and the six-digit sequence), or (OQ-170) the number without its
+ * series prefix, `YYYY/NNNNNN`. Either is an exact match on the stored display number; never a partial match. I5 slice 7
+ * (OQ-116): the receipt list reuses it.
  */
 export const DocumentNumberFilterSchema = z
   .string()
-  .regex(/^[A-Z0-9-]{1,4}\/[0-9]{4}\/[0-9]{6}$/, 'must be a document number such as INV/2627/000001');
+  .regex(
+    /^(?:[A-Z0-9-]{1,4}\/)?[0-9]{4}\/[0-9]{6}$/,
+    'must be a document number such as INV/2627/000001, or the number without its series prefix such as 2627/000001',
+  );
+
+/** OQ-170 / ADR-0008 C: the description of the number query of the staff invoice and receipt lists. */
+export const documentNumberFilterDescription = (kind: 'invoice' | 'receipt'): string =>
+  `ADR-0008 A1 and C (OQ-170): an exact match on the ${kind} display number, either in full (PREFIX/YYYY/NNNNNN) or without its series prefix (YYYY/NNNNNN, matched exactly against the part after the prefix; documents of more than one series of the property may then match, and all are listed), inside this property; never a partial match; a search of this list only, never a lookup key. Shares one budget per tenant and user with the other staff number search (429).`;
 
 /**
  * The staff list: cursor pages, filtered by account and state. `number` is a document-number filter (N1, ADR-0008):
@@ -160,7 +169,10 @@ export const InvoiceListQuery = z.object({
   include: z.string().max(200).optional(),
   accountId: UuidV7Schema.optional(),
   status: z.enum(['draft', 'posted', 'partially_paid', 'paid', 'cancelled']).optional(),
-  number: DocumentNumberFilterSchema.optional(),
+  number: DocumentNumberFilterSchema.optional().openapi({
+    description: documentNumberFilterDescription('invoice'),
+    example: 'INV/2627/000001',
+  }),
   /** BR-BIL-06: `true` lists the overdue ones (posted or partly paid past the due date), `false` the rest. */
   isOverdue: z
     .enum(['true', 'false'])
