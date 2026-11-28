@@ -16,6 +16,13 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
 - Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
 
+### Added (I5 slice 8: payment screens, checkout, public verification, browser journeys)
+- Staff payment screens: record with the server's allocation preview, approvals, cheque register, reversals (server filter `reversalRequest=pending`), payment and receipt detail, receipt number search, daily collections, payment settings and the write-only gateway credential, the document template (PAY-01 to PAY-10, RCT-01 to RCT-08, OQ-180, OQ-181).
+- Consumer online payment through Razorpay Standard Checkout or the local fake checkout, decided before any order, always verified by the server; my payments and my receipts (PAY-01, PAY-03, OQ-177, OQ-179).
+- Public `/verify/receipts` page outside any session, token from the fragment in a POST body, fragment cleared (RCT-08, OQ-160, OQ-182).
+- Seed: a synthetic fake gateway credential per collecting entity; staff payment detail names the gateway ids (PAY-03, OQ-178).
+- Browser journeys E2E-03, E2E-04 and E2E-05 at 360 and 1280 px with keyboard and axe (NFR-15, OQ-176).
+
 ### Added (I5 slice 7: daily collections and receipt number search)
 - Daily collection summary `GET .../collections/daily` by mode, collector and both, with cheques subject to realisation shown apart, reversals and bounces on their posting day, and pending payments as at the day's end (PAY-10, OQ-167, OQ-169, OQ-171, OQ-173).
 - Front desk sees its own collections through a new self-scoped `collections` grant (OQ-168).
