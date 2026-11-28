@@ -29,6 +29,8 @@ export const Resources = [
   'billing_setup',
   'payment_settings',
   'collections',
+  // I5 slice 9 fix (RCT-07, owner ruling R3 2026-11-29): a duplicate copy of a receipt (re-print or re-send). Appended.
+  'receipt.copy',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
@@ -209,6 +211,16 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     ACCOUNTANT: 'R',
     FRONT_DESK: 'R own_collections',
     AUDITOR: 'R',
+    CONSUMER: '',
+  }, // I5 slice 9 fix (RCT-07, owner ruling R3 2026-11-29): the staff roles that act on receipts make a duplicate copy (re-print or
+  // re-send); the auditor reads receipts and their copies (receipt:read) and makes none; the consumer re-downloads their own
+  // receipt (unchanged) and makes no copy.
+  'receipt.copy': {
+    TENANT_ADMIN: 'C',
+    PROPERTY_MANAGER: 'C',
+    ACCOUNTANT: 'C',
+    FRONT_DESK: 'C',
+    AUDITOR: '',
     CONSUMER: '',
   },
 };

@@ -6,8 +6,12 @@ import { ReceivablesErrorCodes } from './errors';
  * payment method the fee is absorbed by the property (the default: the payer pays the chosen amount, nothing changes) or passed to
  * the payer as a fixed amount and/or a percentage of the chosen amount (basis points, rounded half-up to the paisa). OQ-08: the
  * order amount is the chosen amount plus the payer-borne fee, the fee recorded as its own line; it is never allocated to an
- * invoice and never becomes advance. Tax on the fee is not computed: OQ-08 leaves its tax treatment open (stopped, reported).
- * Pure: no clock, no I/O; money is bigint paise and a JavaScript number is refused.
+ * invoice and never becomes advance. Pure: no clock, no I/O; money is bigint paise and a JavaScript number is refused.
+ *
+ * TAX (owner ruling R2, 2026-11-29, DEFERRED): the fee is gross. No tax is computed and no tax column exists, because OQ-08 leaves
+ * the tax treatment of the fee open ("PAY-09 stays behind its feature flag until tax treatment is confirmed"). The flag
+ * `pay.convenience_fee` is therefore off by default (R1, migration 0083) and the fee cannot go live until the owner confirms the
+ * tax treatment (open OQ and launch item proposed in the slice 9 fix report).
  */
 
 /** The online methods hosted checkout offers (PAY-01) that a fee can differ by. */
@@ -135,4 +139,18 @@ export function mergeConvenienceFees(
     next[method] = { bearer: rule.bearer, fixedMinor: rule.fixedMinor, percentBp: rule.percentBp };
   }
   return ok(next);
+}
+
+/**
+ * I5 slice 9 fix (coordinator default C1, 2026-11-29): the review a capture needs when its payer bore a fee computed for one method
+ * and the gateway reports another (or a method outside the four, such as EMI or pay later). The capture still posts as usual and
+ * the fee is never rewritten; only `method_mismatch` is recorded for review and alerted. No review without a fee method or without
+ * a reported method.
+ */
+export function captureMethodReview(
+  feeMethod: ConvenienceFeeMethod | null,
+  capturedMethod: string | null,
+): 'method_mismatch' | null {
+  if (feeMethod === null || capturedMethod === null) return null;
+  return capturedMethod === feeMethod ? null : 'method_mismatch';
 }
