@@ -253,7 +253,8 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
       amountMinor: 75_000n,
       receipt: { issueDate: '2026-11-20' as LocalDate, cancelledAt: ist('2026-11-27T16:00:00') },
     });
-    const s = run([bounced, fact({ amountMinor: 100_000n })]);
+    const payments = [bounced, fact({ amountMinor: 100_000n })];
+    const s = run(payments);
     expect(s.reversals).toEqual([
       {
         paymentId: bounced.paymentId,
@@ -269,7 +270,7 @@ describe('PAY-10 / ADR-0011 which payments count on the day, by state', () => {
       netMinor: -75_000n,
     });
     expect(s.totals.netMinor).toBe(25_000n);
-    expectConsistent(s, [bounced]);
+    expectConsistent(s, payments);
   });
 
   it('PAY-07: a payment collected and reversed on the same day shows both lines, netting to zero', () => {
