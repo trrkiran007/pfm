@@ -86,6 +86,7 @@ import {
   OnlinePaymentService,
   ConvenienceFeeService,
   SettlementImportService,
+  SettlementLagService,
   ReceiptReprintService,
   type GatewayMonitor,
   type PaymentGateway,
@@ -564,12 +565,13 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     // I5 slice 9 (Q-12): the P1 use cases behind their flags. Settlement reports are uploaded through the shared platform signer
     // and read back from the receivables object store (the same bucket settings); copies are signed by the receivables store.
     convenienceFees: new ConvenienceFeeService(receivablesDeps),
+    // I5 slice 9 fix (C6): the unmatched alert leaves through the outbox; the worker's consumer raises it.
     settlements: new SettlementImportService(
       receivablesDeps,
       objectStoreSettlementFiles(instrumentUploads, receivablesObjects),
       new RazorpaySettlementReportParser(),
-      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
     ),
+    settlementLag: new SettlementLagService(receivablesDeps),
     reprints: new ReceiptReprintService(receivablesDeps, receivablesObjects),
     verification: new ReceiptVerificationService({
       lookup: new PgReceiptVerificationLookup(pool),

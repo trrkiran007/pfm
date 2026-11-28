@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   ConsumerPropertyQuery,
@@ -6,6 +6,7 @@ import {
   DailyConvenienceFeesQuery,
   MyInvoicePayParams,
   PatchConvenienceFeesBody,
+  PatchSettlementLagBody,
   PayQuoteQuery,
   ReceiptItemParams,
   ReceiptReprintParams,
@@ -15,11 +16,13 @@ import {
   SettlementImportListQuery,
   SettlementImportParams,
   SettlementImportReadQuery,
+  SettlementLagReadQuery,
   SettlementLineListQuery,
 } from '@propsquare/contracts';
 import type { Actor, LocalDate } from '@propsquare/shared-kernel';
-import type { Response } from 'express';
+import type { Request, Response } from 'express';
 import { ApiError } from '../http/api-error';
+import { requiredIdempotencyKey } from '../http/idempotency';
 import { CurrentActor, Meta } from '../http/decorators';
 import { parse, unwrap } from '../http/result';
 import { pageInfo, parseList, shape } from '../http/shape';
@@ -84,6 +87,33 @@ export class ReceivablesP1Controller {
   }
 
   // ---------- PAY-11 ----------
+
+  /** I5 slice 9 fix (R6): the stored settlement lag at the shared settings version. */
+  @Get(':propertyId/payment-settings/settlement-lag')
+  async getSettlementLag(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const q = parse(SettlementLagReadQuery, query);
+    return project({ ...unwrap(await this.s.receivables.settlementLag.get(actor, p.propertyId, meta)) }, q.fields);
+  }
+
+  @Patch(':propertyId/payment-settings/settlement-lag')
+  async updateSettlementLag(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const b = parse(PatchSettlementLagBody, body);
+    return unwrap(
+      await this.s.receivables.settlementLag.update(actor, p.propertyId, b.settlementLagDays, b.version, meta),
+    );
+  }
 
   @Post(':propertyId/settlements/uploads')
   @HttpCode(201)
@@ -166,18 +196,44 @@ export class ReceivablesP1Controller {
 
   // ---------- RCT-07 ----------
 
+  /**
+   * I5 slice 9 fix (C7, ADR-0007): an optional Idempotency-Key, validated like a required one when present (400
+   * IDEMPOTENCY_KEY_INVALID), with the keyed request hash of the receivables writes (OQ-85); none when absent.
+   */
+  private optionalKey(req: Request): { readonly key: string; readonly requestHash: string } | null {
+    const raw = req.header('idempotency-key');
+    if (raw === undefined) return null;
+    const key = requiredIdempotencyKey(raw);
+    return {
+      key,
+      requestHash: this.s.receivables.requestHash({ method: req.method, route: req.path, body: req.body ?? {} }),
+    };
+  }
+
   @Post(':propertyId/receipts/:receiptId/reprints')
   @HttpCode(202)
-  async requestReceiptReprint(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
+  async requestReceiptReprint(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Meta() meta: RequestMeta,
+    @Req() req: Request,
+  ) {
     const p = parse(ReceiptItemParams, params);
-    return unwrap(await this.s.receivables.reprints.request(actor, p.propertyId, p.receiptId, 'print', meta));
+    const idem = this.optionalKey(req);
+    return unwrap(await this.s.receivables.reprints.request(actor, p.propertyId, p.receiptId, 'print', meta, idem));
   }
 
   @Post(':propertyId/receipts/:receiptId/resend')
   @HttpCode(202)
-  async resendReceipt(@CurrentActor() actor: Actor, @Param() params: unknown, @Meta() meta: RequestMeta) {
+  async resendReceipt(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Meta() meta: RequestMeta,
+    @Req() req: Request,
+  ) {
     const p = parse(ReceiptItemParams, params);
-    return unwrap(await this.s.receivables.reprints.request(actor, p.propertyId, p.receiptId, 'resend', meta));
+    const idem = this.optionalKey(req);
+    return unwrap(await this.s.receivables.reprints.request(actor, p.propertyId, p.receiptId, 'resend', meta, idem));
   }
 
   @Get(':propertyId/receipts/:receiptId/reprints')

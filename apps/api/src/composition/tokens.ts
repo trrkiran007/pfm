@@ -38,6 +38,7 @@ import type {
   DailyCollectionsService,
   ConvenienceFeeService,
   SettlementImportService,
+  SettlementLagService,
   ReceiptReprintService,
 } from '@propsquare/application-receivables';
 
@@ -122,6 +123,8 @@ export interface AppServices {
     readonly convenienceFees: ConvenienceFeeService;
     /** I5 slice 9 (PAY-11, flag pay.settlement_import): settlement report uploads, imports and their outcomes. */
     readonly settlements: SettlementImportService;
+    /** I5 slice 9 fix (PAY-11, R6): the stored settlement lag. */
+    readonly settlementLag: SettlementLagService;
     /** I5 slice 9 (RCT-07, flag rct.duplicate_reprint): receipt re-prints and re-sends. */
     readonly reprints: ReceiptReprintService;
     /** I5 slice 6 (RCT-08, OQ-98): the public receipt verification (unauthenticated). */
