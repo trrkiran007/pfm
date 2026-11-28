@@ -9,8 +9,9 @@ import {
   ReceiptReprintService,
   ReceivablesNotifier,
   RECEIPT_DUPLICATE_TEMPLATE,
-  SETTLEMENT_UNMATCHED_ALERT,
+  SETTLEMENT_UNMATCHED,
   SettlementImportService,
+  SettlementLagService,
   type GatewayMonitor,
   type ReceivablesDeps,
   type RecordOfflinePaymentInput,
@@ -432,7 +433,8 @@ describe('PAY-09 convenience fee over PostgreSQL (migration 0080)', () => {
     });
     const s = value(await daily.summary(f.accountant, f.property, { date: TODAY }, f.w.meta));
     expect(s.totals.collected).toEqual({ count: 1, amountMinor: 118_000 });
-    expect('convenienceFees' in s).toBe(false);
+    // I5 slice 9 fix (owner ruling R4): the summary also carries the day's fee line while the flag is on.
+    expect(s.convenienceFees).toEqual({ count: 1, amountMinor: 2_360 });
     const frontDesk = await fees.dayFees(f.w.actor('FRONT_DESK', f.property), f.property, { date: TODAY }, f.w.meta);
     expect(!frontDesk.ok && frontDesk.error.code).toBe('FORBIDDEN');
   });
@@ -464,9 +466,18 @@ describe('PAY-11 settlement import over PostgreSQL (migration 0081)', () => {
     const f = await fixture();
     const store = new Map<string, Uint8Array>();
     const files = settlementFiles(store);
-    const svc = new SettlementImportService(f.w.deps, files, new RazorpaySettlementReportParser(), {
-      alert: (name, attrs) => void f.alerts.push({ name, attrs: { ...attrs } }),
-    });
+    // I5 slice 9 fix: the alert leaves through the outbox (C6); the lag is 0 here so a capture of the period is expected in it (R6).
+    const svc = new SettlementImportService(f.w.deps, files, new RazorpaySettlementReportParser());
+    const lag = new SettlementLagService(f.w.deps);
+    value(
+      await lag.update(
+        f.w.admin,
+        f.property,
+        0,
+        value(await lag.get(f.w.admin, f.property, f.w.meta)).version,
+        f.w.meta,
+      ),
+    );
     const captured: { paymentId: string; gatewayPaymentId: string }[] = [];
     for (let i = 0; i < 3; i++) {
       const inv = await invoice(f);
@@ -496,7 +507,7 @@ describe('PAY-11 settlement import over PostgreSQL (migration 0081)', () => {
     return { f, svc, files, captured, upload, input };
   }
 
-  it('PAY-11: a report is matched to our captured payments: matched, amount_mismatch, unknown, missing and ignored, stored in order; flagged ones alerted; no payment changes', async () => {
+  it('PAY-11: a report is matched to our captured payments: matched, amount_mismatch, unknown, missing and non_payment_entry, stored in order; flagged ones alerted; no payment changes', async () => {
     const { f, svc, captured, upload, input } = await setup();
     const [a, b] = captured;
     const file = csv([
@@ -513,8 +524,17 @@ describe('PAY-11 settlement import over PostgreSQL (migration 0081)', () => {
     expect(r.status).toBe(201);
     expect(r.body).toMatchObject({
       lineCount: 4,
-      flagged: 3,
-      counts: { matched: 1, amount_mismatch: 1, unknown: 1, missing: 1, duplicate_line: 0, ignored: 1 },
+      flagged: 4,
+      counts: {
+        matched: 1,
+        amount_mismatch: 1,
+        unknown: 1,
+        missing: 1,
+        duplicate_line: 0,
+        ignored: 0,
+        awaiting_settlement: 0,
+        non_payment_entry: 1,
+      },
     });
     const lines = value(
       await svc.lines(f.accountant, f.property, r.body.id, { limit: 20, cursor: null, outcome: null }, f.w.meta),
@@ -523,7 +543,7 @@ describe('PAY-11 settlement import over PostgreSQL (migration 0081)', () => {
       [1, 2, 'matched', a!.paymentId],
       [2, 3, 'amount_mismatch', b!.paymentId],
       [3, 4, 'unknown', null],
-      [4, 5, 'ignored', null],
+      [4, 5, 'non_payment_entry', null],
       [5, null, 'missing', captured[2]!.paymentId],
     ]);
     expect(lines.items[1]).toMatchObject({
@@ -536,19 +556,19 @@ describe('PAY-11 settlement import over PostgreSQL (migration 0081)', () => {
       await svc.lines(f.accountant, f.property, r.body.id, { limit: 20, cursor: null, outcome: 'missing' }, f.w.meta),
     );
     expect(flaggedOnly.items.map((l) => l.outcome)).toEqual(['missing']);
-    // NFR-13: alerted once with ids and counts only.
-    const alert = f.alerts.filter((x) => x.name === SETTLEMENT_UNMATCHED_ALERT);
-    expect(alert).toHaveLength(1);
-    expect(alert[0]!.attrs).toEqual({
-      tenantId: f.w.tenant,
-      propertyId: f.property,
-      importId: r.body.id,
-      flagged: 3,
-      amountMismatch: 1,
-      unknown: 1,
-      missing: 1,
-      duplicateLine: 0,
-    });
+    // NFR-13 / C6: one alert event with ids and counts only (its consumer alerts).
+    const alert = await rows<{ payload: Record<string, unknown> }>(
+      `SELECT payload FROM receivables.outbox_event WHERE aggregate_id = $1 AND type = $2`,
+      [r.body.id, SETTLEMENT_UNMATCHED],
+    );
+    expect(alert.map((x) => x.payload)).toEqual([
+      {
+        importId: r.body.id,
+        collectingEntityId: f.entityId,
+        flagged: 4,
+        counts: { amountMismatch: 1, unknown: 1, missing: 1, duplicateLine: 0, nonPaymentEntry: 1 },
+      },
+    ]);
     // Never auto-corrected: every payment is as it was.
     expect(
       await rows(`SELECT id, state, version FROM receivables.payment WHERE property_id = $1 ORDER BY id`, [f.property]),
@@ -569,7 +589,12 @@ describe('PAY-11 settlement import over PostgreSQL (migration 0081)', () => {
       [f.property],
     );
     expect(n!.n).toBe('1');
-    expect(f.alerts.filter((x) => x.name === SETTLEMENT_UNMATCHED_ALERT)).toHaveLength(0);
+    expect(
+      await rows(`SELECT 1 FROM receivables.outbox_event WHERE property_id = $1 AND type = $2`, [
+        f.property,
+        SETTLEMENT_UNMATCHED,
+      ]),
+    ).toEqual([]);
     const other = value(await svc.importReport(f.accountant, f.property, input(await upload(csv([]))), f.w.meta));
     expect(other.status).toBe(201);
     expect(other.body.counts.missing).toBe(3);
@@ -615,9 +640,6 @@ describe('PAY-11 settlement import over PostgreSQL (migration 0081)', () => {
       other.w.deps,
       settlementFiles(new Map()),
       new RazorpaySettlementReportParser(),
-      {
-        alert: () => undefined,
-      },
     );
     const g = await otherSvc.get(other.accountant, other.property, r.body.id, other.w.meta);
     expect(!g.ok && g.error.code).toBe('NOT_FOUND');
