@@ -52,7 +52,11 @@ export class ReceivablesOnlinePaymentsController {
       await this.s.receivables.online.createOrder(
         actor,
         p.propertyId,
-        { invoiceIds: b.invoiceIds, amountMinor: b.amountMinor === undefined ? null : BigInt(b.amountMinor) },
+        {
+          invoiceIds: b.invoiceIds,
+          amountMinor: b.amountMinor === undefined ? null : BigInt(b.amountMinor),
+          method: b.method ?? null,
+        },
         { key: idem.key, requestHash: this.keyedHash(req, body) },
         meta,
       ),
@@ -127,7 +131,7 @@ export class ConsumerOnlinePaymentsController {
         actor,
         this.propertyOf(actor, query),
         p.invoiceId,
-        { amountMinor: b.amountMinor === undefined ? null : BigInt(b.amountMinor) },
+        { amountMinor: b.amountMinor === undefined ? null : BigInt(b.amountMinor), method: b.method ?? null },
         { key: idem.key, requestHash: this.keyedHash(req, body) },
         meta,
       ),

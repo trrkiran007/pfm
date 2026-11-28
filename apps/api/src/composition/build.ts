@@ -84,6 +84,9 @@ import {
   ConsumerDocumentService,
   PaymentService as OfflinePaymentService,
   OnlinePaymentService,
+  ConvenienceFeeService,
+  SettlementImportService,
+  ReceiptReprintService,
   type GatewayMonitor,
   type PaymentGateway,
   UnitInvoiceQuery,
@@ -108,6 +111,8 @@ import {
   FakePaymentGateway,
   LoggingGatewayMonitor,
   paymentGatewayChoice,
+  objectStoreSettlementFiles,
+  RazorpaySettlementReportParser,
 } from '@propsquare/infrastructure-receivables';
 import type { FakeCheckoutPort } from '../http/fake-checkout';
 import { bindsFakeCheckout } from './fake-checkout-binding';
@@ -148,6 +153,8 @@ export interface Built {
   readonly pool: Pool;
   /** I5 slice 4 (OQ-101): the bound payment gateway (the fake in local and test runs). */
   readonly paymentGateway: PaymentGateway;
+  /** I5 slice 9 (PAY-11, RCT-07): the receivables object store (the in-memory fake in local runs without an endpoint). */
+  readonly receivablesObjects: ReceivablesObjectStore;
   /**
    * I5 slice 8 (OQ-101, E2E-03): the fake gateway's local checkout step; bound only when the fake gateway is bound in development
    * or test, absent otherwise (so it can never be served where real payments are taken).
@@ -554,6 +561,16 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       { collectorNames: (t, userIds) => staffNames.displayNames(t, userIds) },
       opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
     ),
+    // I5 slice 9 (Q-12): the P1 use cases behind their flags. Settlement reports are uploaded through the shared platform signer
+    // and read back from the receivables object store (the same bucket settings); copies are signed by the receivables store.
+    convenienceFees: new ConvenienceFeeService(receivablesDeps),
+    settlements: new SettlementImportService(
+      receivablesDeps,
+      objectStoreSettlementFiles(instrumentUploads, receivablesObjects),
+      new RazorpaySettlementReportParser(),
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    ),
+    reprints: new ReceiptReprintService(receivablesDeps, receivablesObjects),
     verification: new ReceiptVerificationService({
       lookup: new PgReceiptVerificationLookup(pool),
       codec: new ReceiptTokenVault(receivablesKek),
@@ -589,6 +606,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     },
     pool,
     paymentGateway,
+    receivablesObjects,
     ...(bindsFakeCheckout(env.NODE_ENV, paymentGateway) && paymentGateway instanceof FakePaymentGateway
       ? { fakeCheckout: fakeCheckoutOf(paymentGateway) }
       : {}),

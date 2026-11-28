@@ -189,7 +189,7 @@ describe('PAY-09 convenience fee over HTTP (flag pay.convenience_fee)', () => {
     const inv = await freshInvoice();
     const missing = await order(admin, { invoiceIds: [inv] });
     expect(missing.status).toBe(400);
-    expectDocumented('createOnlineOrder', missing, 'no method');
+    expectDocumented('createOnlinePaymentOrder', missing, 'no method');
     const res = await order(admin, { invoiceIds: [inv], method: 'card' });
     expect(res.status, JSON.stringify(res.body)).toBe(201);
     expectShape('OnlinePayment', res.body, 'order');
