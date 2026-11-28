@@ -120,6 +120,18 @@ button:focus{outline:3px solid #0f766e;outline-offset:2px}
 </html>`;
 }
 
+/** The origins (scheme, host, port) of the allowed returns, for the page's form-action. */
+const returnOrigins = (origins: readonly string[]): string =>
+  origins
+    .flatMap((o) => {
+      try {
+        return [new URL(o).origin];
+      } catch {
+        return [];
+      }
+    })
+    .join(' ');
+
 const plain = (res: Response, status: number, text: string): void => {
   res.status(status).type('text/plain; charset=utf-8').send(text);
 };
@@ -144,7 +156,11 @@ export function fakeCheckoutHandler(opts: {
       res
         .status(200)
         .set('Cache-Control', 'no-store')
-        .set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'")
+        // form-action also governs the redirect after the submit: the allowed web origins are named beside 'self'.
+        .set(
+          'Content-Security-Policy',
+          `default-src 'none'; style-src 'unsafe-inline'; form-action 'self' ${returnOrigins(opts.returnOrigins)}`,
+        )
         .type('text/html; charset=utf-8')
         .send(
           page({ orderId, amount: rupees(order.amountMinor, order.currency), tenantId, returnTo: returnTo.toString() }),

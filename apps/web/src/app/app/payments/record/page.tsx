@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRef, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { BillingGate, ErrorNotice, Money, keyed, type BillingCtx } from '../../../../components/billing-ui';
-import { EnumBadge, PageStates, SignedUpload } from '../../../../components/payments-ui';
+import { EnumBadge, PageStates, ScrollRegion, SignedUpload } from '../../../../components/payments-ui';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { todayIn } from '../../../../lib/format';
@@ -230,7 +230,7 @@ function PreviewCard({ preview }: { preview: Preview }) {
       <p className="mb-2 text-sm">{t('payments.record.previewHelp')}</p>
       <PageStates state={listState(preview.invoices, null)} error={null} empty={t('payments.record.noOpenInvoices')} />
       {preview.invoices.length > 0 && (
-        <div className="overflow-x-auto">
+        <ScrollRegion label={t('payments.record.previewTitle')}>
           <table className="w-full text-left text-sm">
             <caption className="sr-only">{t('payments.record.previewTitle')}</caption>
             <thead>
@@ -264,7 +264,7 @@ function PreviewCard({ preview }: { preview: Preview }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       )}
       <dl className="mt-3 grid gap-1 text-sm sm:grid-cols-2">
         <dt>{t('payments.field.allocated')}</dt>

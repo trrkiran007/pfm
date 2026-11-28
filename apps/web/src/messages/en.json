@@ -1051,5 +1051,7 @@
   "payments.verify.rateLimited": "Too many checks from here. Wait a minute and try again.",
   "payments.verify.updateRequired": "This page is out of date. Reload it to check the receipt.",
   "payments.verify.code": "Code printed on the receipt",
-  "payments.verify.check": "Verify"
+  "payments.verify.check": "Verify",
+  "payments.tableOf": "{name} (table)",
+  "audit.table": "Audit entries (table)"
 }

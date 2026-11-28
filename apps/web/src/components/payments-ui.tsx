@@ -248,3 +248,17 @@ export function ChequeHistory({
     </ol>
   );
 }
+
+/** A table that may scroll sideways at 360 px: the scroll region is focusable and named, so it is reachable by keyboard. */
+export function ScrollRegion({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div
+      role="region"
+      aria-label={t('payments.tableOf', { name: label })}
+      tabIndex={0}
+      className="overflow-x-auto rounded-md focus:outline focus:outline-2 focus:outline-teal-600 focus:ring-2 focus:ring-teal-600"
+    >
+      {children}
+    </div>
+  );
+}

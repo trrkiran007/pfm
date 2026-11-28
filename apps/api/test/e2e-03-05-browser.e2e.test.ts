@@ -324,7 +324,7 @@ describe('E2E-04 browser: offline payments, a cheque for two invoices bounced', 
       await page.getByLabel(j.m('payments.field.account')).selectOption({ label: `Unit ${chequeFlat}` });
       await page.getByLabel(j.m('payments.field.mode')).selectOption({ value: 'cheque' });
       await page.getByLabel(j.m('payments.field.amountRupees')).fill('2360');
-      await page.getByLabel(j.m('payments.field.bankName')).fill('Synthetic Test Bank');
+      await page.getByLabel(j.m('payments.field.bankName'), { exact: true }).fill('Synthetic Test Bank');
       await page.getByLabel(j.m('payments.field.chequeNumber')).fill(chequeNo);
       await page.getByLabel(j.m('payments.field.chequeDate')).fill(j.todayIst());
       await page.getByRole('button', { name: j.m('payments.record.preview'), exact: true }).click();

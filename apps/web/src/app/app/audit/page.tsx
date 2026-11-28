@@ -44,7 +44,12 @@ export default function AuditPage() {
       ) : items.length === 0 ? (
         <p>{t('common.empty')}</p>
       ) : (
-        <div className="overflow-x-auto">
+        <div
+          role="region"
+          aria-label={t('audit.table')}
+          tabIndex={0}
+          className="overflow-x-auto rounded-md focus:outline focus:outline-2 focus:outline-teal-600 focus:ring-2 focus:ring-teal-600"
+        >
           <table className="w-full text-left text-sm">
             <thead>
               <tr className="border-b border-slate-200 dark:border-slate-800">

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { BillingGate, type BillingCtx } from '../../../../components/billing-ui';
-import { EnumBadge, PageStates, SignedMoney } from '../../../../components/payments-ui';
+import { EnumBadge, PageStates, ScrollRegion, SignedMoney } from '../../../../components/payments-ui';
 import { Button, Card, Field, Notice } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { isIsoDay } from '../../../../lib/billing/query';
@@ -140,7 +140,7 @@ function Summary({ daily }: { daily: Daily }) {
         </dl>
       </Card>
       <Card title={t('payments.collections.byMode')}>
-        <div className="overflow-x-auto">
+        <ScrollRegion label={t('payments.collections.byMode')}>
           <table className="w-full text-left text-sm">
             <caption className="sr-only">{t('payments.collections.byMode')}</caption>
             <FigureHead first={t('payments.field.mode')} />
@@ -155,12 +155,12 @@ function Summary({ daily }: { daily: Daily }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </ScrollRegion>
       </Card>
       <Card title={t('payments.collections.byCollector')}>
         <PageStates state={listState(daily.byCollector, null)} error={null} empty={t('payments.collections.none')} />
         {daily.byCollector.length > 0 && (
-          <div className="overflow-x-auto">
+          <ScrollRegion label={t('payments.collections.byCollector')}>
             <table className="w-full text-left text-sm">
               <caption className="sr-only">{t('payments.collections.byCollector')}</caption>
               <FigureHead first={t('payments.collections.collectorHead')} />
@@ -175,13 +175,13 @@ function Summary({ daily }: { daily: Daily }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollRegion>
         )}
       </Card>
       <Card title={t('payments.collections.cells')}>
         <PageStates state={listState(daily.cells, null)} error={null} empty={t('payments.collections.none')} />
         {daily.cells.length > 0 && (
-          <div className="overflow-x-auto">
+          <ScrollRegion label={t('payments.collections.cells')}>
             <table className="w-full text-left text-sm">
               <caption className="sr-only">{t('payments.collections.cells')}</caption>
               <FigureHead first={t('payments.collections.cellHead')} />
@@ -196,7 +196,7 @@ function Summary({ daily }: { daily: Daily }) {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollRegion>
         )}
       </Card>
       <Card title={t('payments.collections.reversals')}>
