@@ -159,7 +159,10 @@ describe('PAY-11 R7 line types', () => {
   });
 
   it('R7: an entry type the report adds later is flagged for review, never silently passed', () => {
-    const r = matchSettlement({ lines: [line({ lineNo: 2, type: 'credit_note', gatewayPaymentId: null })], payments: [] });
+    const r = matchSettlement({
+      lines: [line({ lineNo: 2, type: 'credit_note', gatewayPaymentId: null })],
+      payments: [],
+    });
     expect(r.results[0]!.outcome).toBe('non_payment_entry');
     expect(r.flagged).toBe(1);
   });

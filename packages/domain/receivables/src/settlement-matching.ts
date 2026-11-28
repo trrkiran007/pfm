@@ -56,7 +56,8 @@ export function settlementWindow(
   periodTo: LocalDate,
   lagDays: number,
 ): { readonly capturedFrom: LocalDate; readonly capturedTo: LocalDate; readonly awaitingFrom: LocalDate } {
-  if (!isSettlementLagDays(lagDays)) throw new RangeError(`the settlement lag must be 0 to ${MAX_SETTLEMENT_LAG_DAYS} days`);
+  if (!isSettlementLagDays(lagDays))
+    throw new RangeError(`the settlement lag must be 0 to ${MAX_SETTLEMENT_LAG_DAYS} days`);
   return {
     capturedFrom: addDays(periodFrom, -lagDays),
     capturedTo: periodTo,
@@ -131,7 +132,12 @@ export function matchSettlement(input: {
     const base = { lineNo: l.lineNo, gatewayPaymentId: l.gatewayPaymentId, reportedMinor: reported };
     if (l.type !== 'payment') {
       const passes = (PASSING_SETTLEMENT_ENTRY_TYPES as readonly string[]).includes(l.type);
-      results.push({ ...base, paymentId: null, outcome: passes ? 'ignored' : 'non_payment_entry', expectedMinor: null });
+      results.push({
+        ...base,
+        paymentId: null,
+        outcome: passes ? 'ignored' : 'non_payment_entry',
+        expectedMinor: null,
+      });
       continue;
     }
     const id = l.gatewayPaymentId;
