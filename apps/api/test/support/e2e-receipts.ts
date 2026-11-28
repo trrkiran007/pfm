@@ -38,11 +38,18 @@ export interface ReceiptWorker {
   linkOf(receiptId: string): string | undefined;
   /** What the port fake received for a receipt (channel and template only). */
   deliveriesOf(tenantId: string, receiptId: string): Array<{ channel: string; templateKey: string }>;
+  /** I5 slice 9 (RCT-07): renders every copy named by an unhandled receipt.reprint-requested event of the property. */
+  renderCopies(propertyId: string): Promise<ReceiptRenderOutcome[]>;
+  /** I5 slice 9 (RCT-07): delivers every unhandled receipt.reprint-rendered event of the property (a re-send reaches the payer). */
+  deliverCopies(propertyId: string): Promise<string[]>;
+  /** I5 slice 9 (RCT-07): the duplicate marks printed by the renders of a receipt, in render order (null for an original). */
+  marksOf(receiptId: string): Array<string | null>;
 }
 
 export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
   const s = h.built.services;
   const links = new Map<string, string>();
+  const marks = new Map<string, Array<string | null>>();
   const handled = new Set<string>();
   const port = s.notifications as FakeNotificationPort;
   const renderer = new ReceiptDocumentService({
@@ -52,6 +59,11 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
       renderReceipt: async (document) => {
         const d = document as unknown as { receiptId?: string; verification?: { link?: string } | null };
         if (d.receiptId && d.verification?.link) links.set(d.receiptId, d.verification.link);
+        if (d.receiptId)
+          marks.set(d.receiptId, [
+            ...(marks.get(d.receiptId) ?? []),
+            (document as unknown as { duplicateMark?: string }).duplicateMark ?? null,
+          ]);
         return new TextEncoder().encode('%PDF-1.4\n%synthetic receipt\n%%EOF\n');
       },
     },
@@ -131,6 +143,39 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
       }
       return out;
     },
+    async renderCopies(propertyId) {
+      const out: ReceiptRenderOutcome[] = [];
+      for (const r of await rows(propertyId, ['receivables.receipt.reprint-requested.v1'])) {
+        if (handled.has(r.id)) continue;
+        handled.add(r.id);
+        out.push(
+          await renderer.renderReprint({
+            tenantId: r.tenant_id,
+            propertyId: r.property_id,
+            reprintId: String(r.payload.reprintId),
+            eventId: r.id,
+          }),
+        );
+      }
+      return out;
+    },
+    async deliverCopies(propertyId) {
+      const out: string[] = [];
+      for (const r of await rows(propertyId, ['receivables.receipt.reprint-rendered.v1'])) {
+        if (handled.has(r.id)) continue;
+        handled.add(r.id);
+        out.push(
+          await notifier.handleReprintRendered({
+            eventId: r.id,
+            tenantId: r.tenant_id,
+            propertyId: r.property_id,
+            payload: r.payload as { reprintId: string; receiptId: string; kind: 'print' | 'resend' },
+          }),
+        );
+      }
+      return out;
+    },
+    marksOf: (receiptId) => [...(marks.get(receiptId) ?? [])],
     linkOf: (receiptId) => links.get(receiptId),
     deliveriesOf: (tenantId, receiptId) =>
       port
