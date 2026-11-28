@@ -20,3 +20,4 @@ export * from './fake-payment-gateway';
 export * from './gateway-monitor';
 export * from './payment-gateway-choice';
 export * from './document-repositories';
+export * from './collections-repository';

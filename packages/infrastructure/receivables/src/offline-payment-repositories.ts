@@ -822,6 +822,7 @@ export class PgReceiptRepository implements ReceiptRepository {
           AND ($3::uuid IS NULL OR r.id < $3::uuid)
           AND ($4::uuid IS NULL OR r.account_id = $4::uuid)
           AND ($5::text IS NULL OR r.state = $5::text)
+          AND ($7::text IS NULL OR r.number = $7::text)
         ORDER BY r.id DESC LIMIT $6`,
       [
         this.tenantId,
@@ -830,6 +831,8 @@ export class PgReceiptRepository implements ReceiptRepository {
         filter.accountId ?? null,
         filter.state ?? null,
         request.limit + 1,
+        // I5 slice 7 (ADR-0008 A1, OQ-116): an exact match on the display number, inside this property only.
+        filter.number ?? null,
       ],
     );
     return pageOf(rows, request.limit, toReceipt);

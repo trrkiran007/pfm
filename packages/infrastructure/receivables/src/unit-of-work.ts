@@ -24,6 +24,7 @@ import {
 } from '@propsquare/platform';
 import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
 import { ReceivablesErrorCodes } from '@propsquare/domain-receivables';
+import { PgCollectionsReader } from './collections-repository';
 import {
   PgAccountRepository,
   PgCreditRepository,
@@ -338,6 +339,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       gatewayCredentials: new PgGatewayCredentialRepository(client, tenantId, propertyId, actor),
       payments: new PgPaymentRepository(client, tenantId, propertyId, actor),
       receipts: new PgReceiptRepository(client, tenantId, propertyId, actor),
+      // I5 slice 7 (PAY-10, migration 0077): the day's collection facts in one statement.
+      collections: new PgCollectionsReader(client, tenantId, propertyId),
       gatewayEvents: new PgGatewayEventRepository(client, tenantId, propertyId, actor),
       // I5 slice 6 (RCT-01, RCT-04, migrations 0072 and 0073).
       documentTemplates: new PgDocumentTemplateRepository(client, this.d.ids, tenantId, propertyId, actor),
