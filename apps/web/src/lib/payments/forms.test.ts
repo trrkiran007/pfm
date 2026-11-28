@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   afterSettingsAnswer,
+  allocationTiming,
   credentialBody,
   offlineBody,
   payAmountOf,
+  previewQuery,
   reasonOf,
   settingsDraftOf,
   settingsPatch,
@@ -150,5 +152,27 @@ describe('PAY-08 / BR-PAY-09 the write-only credential form', () => {
       ok: false,
       errors: ['payments.credential.keyIdRequired', 'payments.credential.keySecretRequired'],
     });
+  });
+});
+
+describe('PAY-06 / BR-PAY-06 / BR-PAY-07 the record screen preview (architect m5)', () => {
+  it('PAY-06: the preview names the account, the amount, the mode and the date, so the server can say whether approval is needed', () => {
+    const checked = offlineBody(blank);
+    expect(checked.ok).toBe(true);
+    if (!checked.ok) return;
+    expect(previewQuery(checked.body)).toEqual({
+      accountId: ACCOUNT,
+      amountMinor: 118000,
+      mode: 'cash',
+      paymentDate: '2026-11-26',
+    });
+  });
+
+  it('BR-PAY-07 / OQ-07: the allocation is labelled "on confirmation" when the server names an approval; at once when it names none', () => {
+    expect(allocationTiming(['cash_limit'])).toBe('on_confirmation');
+    expect(allocationTiming(['backdate'])).toBe('on_confirmation');
+    expect(allocationTiming([])).toBe('now');
+    expect(allocationTiming(null)).toBe('unknown');
+    expect(allocationTiming(undefined)).toBe('unknown');
   });
 });

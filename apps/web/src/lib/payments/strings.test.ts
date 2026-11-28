@@ -21,7 +21,7 @@ const PAGES = [
   ...filesUnder(join(SRC, 'app', 'app', 'payments')),
   ...filesUnder(join(SRC, 'app', 'app', 'my-billing', 'payments')),
   ...filesUnder(join(SRC, 'app', 'app', 'my-billing', 'receipts')),
-  ...filesUnder(join(SRC, 'app', 'verify')),
+  ...filesUnder(join(SRC, 'app', '(public)', 'verify')),
 ];
 const SOURCES = [
   ...PAGES,

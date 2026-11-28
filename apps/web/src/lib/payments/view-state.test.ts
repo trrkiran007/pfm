@@ -3,7 +3,7 @@ import { itemState, listState, pdfOutcome } from './view-state';
 
 /** CLAUDE.md section 16: every screen has its loading, empty and error states. */
 describe('NFR-15 / CLAUDE.md 16 loading, empty and error states of the payment screens', () => {
-  it('a list is loading until it answers, an error when the first page failed, empty with no item, else ready', () => {
+  it('NFR-15: a list is loading until it answers, an error when the first page failed, empty with no item, else ready', () => {
     expect(listState(null, null)).toBe('loading');
     expect(listState(null, { error: { code: 'NETWORK' } })).toBe('error');
     expect(listState([], null)).toBe('empty');
@@ -12,7 +12,7 @@ describe('NFR-15 / CLAUDE.md 16 loading, empty and error states of the payment s
     expect(listState([1], { error: { code: 'NETWORK' } })).toBe('ready');
   });
 
-  it('a single record is loading, an error or ready', () => {
+  it('NFR-15: a single record is loading, an error or ready', () => {
     expect(itemState(null, null)).toBe('loading');
     expect(itemState(null, { error: { code: 'NOT_FOUND' } })).toBe('error');
     expect(itemState({ id: 'x' }, null)).toBe('ready');

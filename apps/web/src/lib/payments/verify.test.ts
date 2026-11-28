@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { tokenFromHash, verifyOutcomeOf } from './verify';
+import { readFragmentToken, tokenFromHash, verifyOutcomeOf } from './verify';
 
 const TOKEN = 'AQAbCdEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt';
 
@@ -38,5 +38,29 @@ describe('RCT-08 / ADR-0008 A2 the verification answer', () => {
     expect(verifyOutcomeOf(426, { error: { code: 'CLIENT_UPDATE_REQUIRED' } })).toEqual({ kind: 'update_required' });
     expect(verifyOutcomeOf(500, {})).toEqual({ kind: 'error' });
     expect(verifyOutcomeOf(0, null)).toEqual({ kind: 'error' });
+  });
+});
+
+describe('RCT-08 / OQ-160 (architect m6) the fragment is cleared once read', () => {
+  it('OQ-160: the token is read, then the fragment is replaced away with history.replaceState (path and query kept)', () => {
+    const calls: unknown[][] = [];
+    const win = {
+      location: { hash: `#${TOKEN}`, pathname: '/verify/receipts', search: '' },
+      history: { replaceState: (...args: unknown[]) => calls.push(args) },
+    };
+    expect(readFragmentToken(win)).toBe(TOKEN);
+    expect(calls).toEqual([[null, '', '/verify/receipts']]);
+  });
+
+  it('OQ-160: with no fragment nothing is replaced; a malformed one is still cleared', () => {
+    const calls: unknown[][] = [];
+    const win = (hash: string) => ({
+      location: { hash, pathname: '/verify/receipts', search: '?x=1' },
+      history: { replaceState: (...args: unknown[]) => calls.push(args) },
+    });
+    expect(readFragmentToken(win(''))).toBeNull();
+    expect(calls).toEqual([]);
+    expect(readFragmentToken(win('#%E0%A4%A'))).toBeNull();
+    expect(calls).toEqual([[null, '', '/verify/receipts?x=1']]);
   });
 });

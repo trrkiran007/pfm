@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { paymentListQuery, receiptListQuery } from './query';
+import { paymentListQuery, receiptListQuery, reversalQueueQuery } from './query';
 
 describe('PAY-05 / API-08 the payment list query', () => {
   it('only known states and modes are sent; mode=cheque is the cheque register', () => {
@@ -21,5 +21,12 @@ describe('RCT-02 / ADR-0008 A1 and C / OQ-170 the receipt number search', () => 
       limit: 50,
     });
     expect(receiptListQuery({ number: '', state: 'void' })).toEqual({});
+  });
+});
+
+describe('PAY-07 / OQ-07 the reversal queue query (coordinator default Q5)', () => {
+  it('PAY-07: the queue asks the server for the waiting requests, one normal cursor page at a time', () => {
+    expect(reversalQueueQuery()).toEqual({ reversalRequest: 'pending', limit: 50 });
+    expect(reversalQueueQuery('c2')).toEqual({ reversalRequest: 'pending', limit: 50, cursor: 'c2' });
   });
 });
