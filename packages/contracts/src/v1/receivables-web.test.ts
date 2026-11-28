@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { generateOpenApiDocument } from '../openapi-registry';
-import { AllocationPreviewQuery, AllocationPreviewView, PaymentView } from './receivables-payments';
+import {
+  AllocationPreviewQuery,
+  AllocationPreviewView,
+  PaymentDetailView,
+  PaymentList,
+  PaymentListQuery,
+  PaymentView,
+} from './receivables-payments';
 import { examples } from './receivables-payments-docs';
 import { codesOf, V1_ROUTES } from './routes';
 
@@ -68,22 +75,104 @@ describe('PAY-06 the allocation preview route', () => {
 });
 
 describe('PAY-01 / PAY-03 the gateway ids on the staff payment detail', () => {
-  it('PAY-03: the payment view may carry the gateway order and payment ids (null offline); the field is optional, so a list may leave it out', () => {
+  it('PAY-03: the staff payment detail may carry the gateway order and payment ids (null offline); only the detail schema has the field', () => {
     const base = examples.getPayment.response;
-    expect(PaymentView.safeParse(base).success).toBe(true);
-    expect(PaymentView.safeParse({ ...base, gateway: null }).success).toBe(true);
+    expect(PaymentDetailView.safeParse(base).success).toBe(true);
+    expect(PaymentDetailView.safeParse({ ...base, gateway: null }).success).toBe(true);
     const online = {
       ...base,
       channel: 'online',
       mode: 'online',
       gateway: { orderId: 'order_SYNTH0000001', paymentId: 'pay_SYNTH0000001', captureReview: null },
     };
-    const parsed = PaymentView.safeParse(online);
+    const parsed = PaymentDetailView.safeParse(online);
     expect(parsed.success, JSON.stringify(parsed.error?.issues)).toBe(true);
-    expect(PaymentView.safeParse({ ...online, gateway: { ...online.gateway, paymentId: null } }).success).toBe(true);
-    const schema = doc.components.schemas.Payment!;
+    expect(PaymentDetailView.safeParse({ ...online, gateway: { ...online.gateway, paymentId: null } }).success).toBe(
+      true,
+    );
+    const schema = doc.components.schemas.PaymentDetail!;
     expect(Object.keys(schema.properties ?? {})).toContain('gateway');
     expect(schema.required ?? []).not.toContain('gateway');
     expect(Object.keys(doc.components.schemas.ConsumerPayment!.properties ?? {})).not.toContain('gateway');
+  });
+});
+
+/**
+ * I5 slice 8 fix pass (architect m2 to m5, contract-tester D3, coordinator default Q5): the gateway block only on the staff
+ * detail schema; the payment list filters waiting reversal requests on the server; the preview query parses the amount as digits
+ * only, accepts the API-08 read parameters and, given the mode and date, says whether the payment would wait for approval.
+ */
+describe('PAY-03 / architect m2 the gateway block is on the detail schema only', () => {
+  it('PAY-03 / BR-PAY-09: a list item and the Payment schema have no gateway field; GET payment answers PaymentDetail', () => {
+    expect(Object.keys(doc.components.schemas.Payment!.properties ?? {})).not.toContain('gateway');
+    expect(Object.keys(PaymentView.shape)).not.toContain('gateway');
+    expect(Object.keys(PaymentList.shape.items.element.shape)).not.toContain('gateway');
+    expect(route('getPayment').response).toBe(PaymentDetailView);
+    const keys = Object.keys(PaymentDetailView.shape);
+    expect(keys).toEqual(expect.arrayContaining([...Object.keys(PaymentView.shape), 'gateway']));
+  });
+});
+
+describe('PAY-07 / OQ-07 the reversal queue filter on GET .../payments (coordinator default Q5)', () => {
+  it('PAY-07: reversalRequest=pending is accepted, any other value refused; the parameter is documented and optional', () => {
+    expect(PaymentListQuery.safeParse({ reversalRequest: 'pending' }).success).toBe(true);
+    expect(PaymentListQuery.safeParse({}).success).toBe(true);
+    for (const v of ['approved', 'PENDING', '', 'true'])
+      expect(PaymentListQuery.safeParse({ reversalRequest: v }).success, v).toBe(false);
+    const params = doc.paths['/api/v1/properties/{propertyId}/payments']!.get!.parameters!;
+    const p = params.find((x) => x.in === 'query' && x.name === 'reversalRequest');
+    expect(p).toBeDefined();
+    expect(p?.required ?? false).toBe(false);
+  });
+});
+
+describe('PAY-06 / architect m4 / contract-tester D3 the preview query', () => {
+  it('PAY-06 / BR-MNY-01: the amount is digits only before conversion: exponent, hex, padded, signed or fractional values are refused', () => {
+    for (const amountMinor of ['1e3', '0x10', ' 100 ', '100 ', '0100', '+100', '1_000', '1,000', '１００'])
+      expect(AllocationPreviewQuery.safeParse({ accountId: ACCOUNT, amountMinor }).success, amountMinor).toBe(false);
+    const ok = AllocationPreviewQuery.safeParse({ accountId: ACCOUNT, amountMinor: '9007199254740991' });
+    expect(ok.success).toBe(true);
+    expect(ok.data?.amountMinor).toBe(9007199254740991);
+    expect(AllocationPreviewQuery.safeParse({ accountId: ACCOUNT, amountMinor: '9007199254740992' }).success).toBe(
+      false,
+    );
+  });
+
+  it('API-08: fields and include are accepted; an unknown parameter is still refused', () => {
+    expect(
+      AllocationPreviewQuery.safeParse({ accountId: ACCOUNT, amountMinor: '100', fields: 'invoices', include: 'x' })
+        .success,
+    ).toBe(true);
+    expect(AllocationPreviewQuery.safeParse({ accountId: ACCOUNT, amountMinor: '100', other: 'x' }).success).toBe(
+      false,
+    );
+    const names = doc.paths[
+      '/api/v1/properties/{propertyId}/payments/offline/allocation-preview'
+    ]!.get!.parameters!.map((p) => p.name);
+    expect(names).toEqual(expect.arrayContaining(['fields', 'include', 'mode', 'paymentDate']));
+  });
+
+  it('BR-PAY-06 / BR-PAY-07 (architect m5): the mode and payment date are optional; the answer says which approvals the payment would wait for, or null when it cannot tell', () => {
+    expect(
+      AllocationPreviewQuery.safeParse({
+        accountId: ACCOUNT,
+        amountMinor: '100',
+        mode: 'cash',
+        paymentDate: '2026-04-01',
+      }).success,
+    ).toBe(true);
+    expect(AllocationPreviewQuery.safeParse({ accountId: ACCOUNT, amountMinor: '100', mode: 'online' }).success).toBe(
+      false,
+    );
+    expect(
+      AllocationPreviewQuery.safeParse({ accountId: ACCOUNT, amountMinor: '100', paymentDate: '2026-02-30' }).success,
+    ).toBe(false);
+    const base = examples.previewOfflineAllocation.response;
+    expect(AllocationPreviewView.safeParse({ ...base, approvalsRequired: ['cash_limit', 'backdate'] }).success).toBe(
+      true,
+    );
+    expect(AllocationPreviewView.safeParse({ ...base, approvalsRequired: null }).success).toBe(true);
+    expect(AllocationPreviewView.safeParse({ ...base, approvalsRequired: ['reversal'] }).success).toBe(false);
+    expect(doc.components.schemas.OfflineAllocationPreview!.required).toContain('approvalsRequired');
   });
 });
