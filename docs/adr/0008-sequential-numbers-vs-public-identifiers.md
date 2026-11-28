@@ -125,3 +125,33 @@ The token is never a path segment or a query parameter. The printed link and the
 `<WEB_BASE_URL>/verify/receipts#<token>`, whose fragment browsers never send to a server; the page posts the token. Tests prove
 that no access log line, other log line on the path, span attribute or process output contains the token. The unreleased route
 `GET /public/receipts/verify/{token}` is removed.
+
+## Addendum C (2026-11-28, owner ruling OQ-170; coordinator default OQ-172)
+
+Recorded as an addendum; points 1 to 8 and Addenda A and B are unchanged except as A1's "optionally with the series prefix" is
+read here. Built in the I5 slice 7 fix pass.
+
+**C1. The number with or without its series prefix (OQ-170).** The A1 `number` filter of the two staff lists
+(`GET .../invoices` and `GET .../receipts`) accepts exactly two forms:
+
+- the full display number `PREFIX/YYYY/NNNNNN` (the prefix is 1 to 4 capitals, digits or hyphens), matched exactly against the
+  stored display number;
+- the number without its series prefix, `YYYY/NNNNNN`, matched exactly against the part of the stored display number after its
+  prefix (the text after the first `/`).
+
+Nothing else is accepted (400 `VALIDATION_FAILED`): no partial year or sequence, no lower case, no surrounding space, no `LIKE`
+or prefix search. The OpenAPI pattern is `^(?:[A-Z0-9-]{1,4}\/)?[0-9]{4}\/[0-9]{6}$` on both operations; oasdiff reports the
+widening as a warning only (`request-parameter-pattern-changed`), not as a breaking change.
+
+**C2. More than one match.** Without the prefix, documents of more than one series of the same property can share the part
+after the prefix: receipts of two collecting entities of the property (each entity has its own receipt series and prefix,
+OQ-01), and on the invoice list the invoice and opening series of each entity. The list answers every match as an ordinary
+cursor page of records identified by `id`, in the list's own order; the answer is still a search of that list, never a lookup.
+Other tenants' and other properties' documents are never matched (A1).
+
+**C3. One budget per tenant and user (OQ-172).** The two number searches spend one budget of 30 a minute keyed by tenant and
+user (`number:<tenant>:<user>`); the I4 invoice key named the user only and is corrected. Past it the answer is 429
+`RATE_LIMITED`. The limit is a recorded constant, not a BRD setting.
+
+**C4. Indexes.** Migration 0079 adds expression indexes on the part after the prefix for both tables, inside tenant and
+property. The number stays a display field (points 1 to 8).
