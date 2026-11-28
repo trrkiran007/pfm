@@ -508,8 +508,8 @@ describe('BR-ACC-01 / API-08 GET payments and receipts (staff)', () => {
     expect(other.status).toBe(404);
     expectDocumented('getReceipt', other, 'other property');
     expect(Number((await denialRows(h, ids[0]))[0]!.n) - before).toBe(1);
-    // ADR-0008 A1: the staff number search is not in this slice; an unknown query is refused, never a lookup.
-    expect((await h.get(`/properties/${P}/receipts`, admin, { number: `RCT/${yy}/000001` })).status).toBe(400);
+    // ADR-0008 A1: the staff number search arrived in I5 slice 7 (OQ-116): the number query is a list filter, never a lookup.
+    expect((await h.get(`/properties/${P}/receipts`, admin, { number: `RCT/${yy}/000001` })).status).toBe(200);
   });
 });
 

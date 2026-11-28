@@ -29,8 +29,12 @@ describe('API-03 generated OpenAPI document', () => {
     for (const { path, op } of ops) {
       for (const seg of path.match(/\{([^}]+)\}/g) ?? []) expect(seg, path).not.toMatch(forbidden);
       for (const p of op.parameters ?? []) {
-        // N1: the staff list of invoices takes the exact `number` query, and nothing else of that name.
-        const exactNumber = p.in === 'query' && p.name === 'number' && /\/invoices$/.test(path);
+        // N1: the staff list of invoices takes the exact `number` query, and nothing else of that name; OQ-116: so does the
+        // staff list of receipts (never /me/receipts).
+        const exactNumber =
+          p.in === 'query' &&
+          p.name === 'number' &&
+          (/\/invoices$/.test(path) || /\/properties\/\{propertyId\}\/receipts$/.test(path));
         if ((p.in === 'path' || p.in === 'query') && !exactNumber) expect(p.name, path).not.toMatch(forbidden);
       }
     }
