@@ -220,7 +220,7 @@ beforeAll(async () => {
   });
   expect(cred.status, JSON.stringify(cred.body)).toBe(200);
   credentialId = cred.body.credentialId as string;
-  for (const code of ['H-1', 'H-2', 'H-3', 'H-4'])
+  for (const code of ['H-1', 'H-2', 'H-3', 'H-4', 'H-5'])
     await expectStatus(await postInvoice(h, admin, P, unitBody(units[code]!, [LINE])), 201);
   const year = fyYear(D, 4);
   yy = `${String(year % 100).padStart(2, '0')}${String((year + 1) % 100).padStart(2, '0')}`;
@@ -316,14 +316,12 @@ describe('PAY-10 GET /properties/{propertyId}/collections/daily: a seed-shaped h
 
   it('PAY-10: by collector: the accountant, the front desk (user id and display name) and the gateway bucket with no user', async () => {
     const kinds = day.byCollector.map((c) => [c.collector.kind, c.collector.userId]);
-    expect(kinds).toEqual(
-      [
-        ['staff', a.accountant.userId],
-        ['staff', a.frontDesk.userId],
-      ]
-        .sort((x, y) => (x[1]! < y[1]! ? -1 : 1))
-        .concat([['gateway', null]]),
-    );
+    const staff = [a.accountant.userId, a.frontDesk.userId].sort();
+    expect(kinds).toEqual([
+      ['staff', staff[0]],
+      ['staff', staff[1]],
+      ['gateway', null],
+    ]);
     for (const c of day.byCollector)
       if (c.collector.kind === 'staff') expect(c.collector.displayName).toBe('Test User');
       else expect(c.collector).toEqual({ kind: 'gateway', userId: null, displayName: null });
@@ -377,9 +375,10 @@ describe('PAY-10 GET /properties/{propertyId}/collections/daily: a seed-shaped h
     const off = await sql<{ n: string }>(
       h,
       `SELECT count(*)::text AS n FROM receivables.billable_account x
-        WHERE x.property_id = $1 AND (x.balance_minor, x.advance_balance_minor) IS DISTINCT FROM
-          (SELECT coalesce(sum(balance_delta), 0), coalesce(sum(advance_delta), 0) FROM receivables.ledger_entry l
-            WHERE l.account_id = x.id)`,
+        WHERE x.property_id = $1 AND (
+          x.balance_minor <> (SELECT coalesce(sum(l.balance_delta), 0) FROM receivables.ledger_entry l WHERE l.account_id = x.id)
+          OR x.advance_balance_minor <>
+            (SELECT coalesce(sum(l.advance_delta), 0) FROM receivables.ledger_entry l WHERE l.account_id = x.id))`,
       [P],
     );
     expect(off[0]!.n).toBe('0');
@@ -404,13 +403,14 @@ describe('PAY-10 GET /properties/{propertyId}/collections/daily: a seed-shaped h
 
 describe('PAY-10 / BR-ACC-01 the summary: validation, permission, isolation and rate limit', () => {
   it('PAY-10: a malformed or impossible date and an unknown query are 400 VALIDATION_FAILED', async () => {
-    for (const q of [
+    const queries: Record<string, string>[] = [
       { date: '2026-02-30' },
       { date: '27-11-2026' },
       { date: 'today' },
       { since: D },
       { number: 'RCT/2627/000001' },
-    ]) {
+    ];
+    for (const q of queries) {
       const res = await daily(tok('accountant'), q);
       expect(res.status, JSON.stringify(q)).toBe(400);
       expect(res.body.error.code).toBe('VALIDATION_FAILED');

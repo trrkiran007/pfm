@@ -1,13 +1,14 @@
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
 import { ReceivablesParams } from './receivables';
+import { DocumentNumberFilterSchema } from './receivables-invoices';
 import { ListParamsSchema, paginated, ReadParamsSchema, VersionSchema } from './shared';
 
 /**
  * Receivables contract, I5 slice 2 (PAY-04, PAY-06, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, OQ-07, OQ-102, OQ-114;
  * ADR-0007, ADR-0008): offline payments other than cheques, their confirmation or rejection, and receipts. Amounts are integer
  * paise up to 2^53-1 (BR-MNY-01); dates are property-local YYYY-MM-DD (BR-MNY-06). Receipt numbers are display data only: no
- * path, query or body field carries one (the ADR-0008 A1 staff search is not part of this slice).
+ * path or body field carries one; the one query allowance is the ADR-0008 A1 staff search of the receipt list (I5 slice 7).
  */
 const MAX_SAFE_PAISE = Number.MAX_SAFE_INTEGER;
 const Paise = z.number().int().min(1).max(MAX_SAFE_PAISE);
@@ -26,7 +27,7 @@ const isCalendarDay = (text: string): boolean => {
   const probe = new Date(Date.UTC(y, m - 1, d));
   return probe.getUTCFullYear() === y && probe.getUTCMonth() === m - 1 && probe.getUTCDate() === d;
 };
-const PaymentDaySchema = z
+export const PaymentDaySchema = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'must be a date YYYY-MM-DD')
   .refine((text) => Number(text.slice(0, 4)) >= 2000 && Number(text.slice(0, 4)) <= 2999, {
@@ -223,6 +224,12 @@ export const PaymentListQuery = ListParamsSchema.extend({
 export const ReceiptListQuery = ListParamsSchema.extend({
   accountId: UuidV7Schema.optional(),
   state: ReceiptStateSchema.optional(),
+  /** I5 slice 7 (ADR-0008 A1, OQ-116, RCT-02): an exact match on the display number, as the invoice filter (N1). */
+  number: DocumentNumberFilterSchema.optional().openapi({
+    description:
+      'ADR-0008 A1: an exact match on the display number with its series prefix, inside this property; a search of this list only, never a lookup key. Limited per user (429).',
+    example: 'RCT/2627/000001',
+  }),
 })
   .strict()
   .openapi('ReceiptListQuery');

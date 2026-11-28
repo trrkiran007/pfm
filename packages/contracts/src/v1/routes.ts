@@ -28,6 +28,8 @@ import * as RDX from './receivables-documents';
 import * as RDD from './receivables-documents-docs';
 import * as RP from './receivables-payments';
 import * as RPD from './receivables-payments-docs';
+import * as RCO from './receivables-collections';
+import * as RCOD from './receivables-collections-docs';
 import * as RO from './receivables-online';
 import * as ROD from './receivables-online-docs';
 import * as RRC from './receivables-receipt-documents';
@@ -2817,13 +2819,30 @@ export const V1_ROUTES: readonly RouteDef[] = [
     tag: 'payments',
     codes: RPD.codes.listReceipts,
     examples: RPD.examples.listReceipts,
-    summary: 'The receipts of the property, newest first, filtered by account and state',
-    description: 'RCT-01 / RCT-02. The receipt number is display data (ADR-0008); this slice has no number filter.',
-    requirements: ['RCT-01', 'RCT-02', 'BR-PAY-08', 'BR-ACC-01', 'API-08'],
+    summary: 'The receipts of the property, newest first, filtered by account, state and the exact receipt number',
+    description:
+      'RCT-01 / RCT-02. The receipt number is display data (ADR-0008). ADR-0008 A1 (OQ-116): `number` is an exact match on the display number with its series prefix inside this property, a search of this staff list only (never /me, public or a path), answered as the usual cursor page by id; a number of another tenant or property is an empty list. Number searches are limited per user, on the budget of the invoice number filter (429 RATE_LIMITED).',
+    requirements: ['RCT-01', 'RCT-02', 'BR-PAY-08', 'BR-ACC-01', 'API-08', 'ADR-0008', 'OQ-116'],
     params: RC.ReceivablesParams,
     query: RP.ReceiptListQuery,
     response: RP.ReceiptList,
-    errors: [400, 403, 404],
+    errors: [400, 403, 404, 429],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/collections/daily',
+    operationId: 'getDailyCollections',
+    tag: 'payments',
+    codes: RCOD.codes.getDailyCollections,
+    examples: RCOD.examples.getDailyCollections,
+    summary: 'The daily collection summary of the property by mode and by collector, for cash handover',
+    description:
+      'PAY-10 / OQ-99. One property-local day (today in the property time zone when `date` is omitted, BR-MNY-06), in integer minor units with the currency: totals, every mode, every collector (the staff member who recorded the payment, with the display name; online payments under the gateway with no user) and the mode x collector cells. A payment counts on the day its receipt was issued (the posting day; a cheque when received, BR-PAY-05); a reversal or a bounce is a separate negative line on the day it posted, never by changing the original day; a payment waiting for confirmation is shown apart on the day it was recorded and never counted; rejected, failed and initiated payments are not shown. Staff who read payments (tenant admin, property manager, accountant, auditor; BRD matrix "Payments"); another property or tenant is 404 (audited). Limited per user (429 RATE_LIMITED, NFR-07).',
+    requirements: ['PAY-10', 'OQ-99', 'BR-MNY-01', 'BR-MNY-06', 'BR-ACC-01', 'API-08', 'NFR-07'],
+    params: RC.ReceivablesParams,
+    query: RCO.DailyCollectionsQuery,
+    response: RCO.DailyCollectionsView,
+    errors: [400, 403, 404, 429],
   }),
   RCV({
     method: 'get',

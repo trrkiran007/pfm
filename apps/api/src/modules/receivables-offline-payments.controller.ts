@@ -6,6 +6,7 @@ import {
   ChequeStatusBody,
   ConfirmPaymentBody,
   ConsumerListQuery,
+  DailyCollectionsQuery,
   InstrumentUploadBody,
   PaymentItemParams,
   PaymentListQuery,
@@ -311,7 +312,10 @@ export class ReceivablesOfflinePaymentsController {
     return project(payment, parseList(q.fields));
   }
 
-  /** RCT-01 / API-08: the receipts of the property, newest first (no number filter in this slice, ADR-0008). */
+  /**
+   * RCT-01 / API-08: the receipts of the property, newest first. ADR-0008 A1 (OQ-116): `number` is an exact-match filter of this
+   * staff list, never a lookup key.
+   */
   @Get(':propertyId/receipts')
   async listReceipts(
     @CurrentActor() actor: Actor,
@@ -326,12 +330,33 @@ export class ReceivablesOfflinePaymentsController {
         actor,
         p.propertyId,
         { limit: q.limit, cursor: q.cursor },
-        { accountId: q.accountId, state: q.state },
+        { accountId: q.accountId, state: q.state, number: q.number },
         meta,
       ),
     );
     const fields = parseList(q.fields);
     return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  /** PAY-10 (OQ-99): the daily collection summary by mode and collector; the rule and the permission live in the use case. */
+  @Get(':propertyId/collections/daily')
+  async dailyCollections(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const q = parse(DailyCollectionsQuery, query);
+    const summary = unwrap(
+      await this.s.receivables.collections.summary(
+        actor,
+        p.propertyId,
+        { date: q.date as LocalDate | undefined },
+        meta,
+      ),
+    );
+    return project(summary, parseList(q.fields));
   }
 
   /** BR-ACC-01: one receipt of the property. */

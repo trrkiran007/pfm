@@ -10878,6 +10878,384 @@
           "pageInfo"
         ]
       },
+      "CollectionAmount": {
+        "type": "object",
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "amountMinor": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "count",
+          "amountMinor"
+        ],
+        "description": "Payments whose receipt was issued on the day (positive)."
+      },
+      "CollectionFigures": {
+        "type": "object",
+        "properties": {
+          "collected": {
+            "$ref": "#/components/schemas/CollectionAmount"
+          },
+          "reversed": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CollectionAmount"
+              },
+              {
+                "description": "Reversals and bounces that posted on the day (negative amount; the original day is never changed)."
+              }
+            ]
+          },
+          "netMinor": {
+            "type": "integer",
+            "description": "collected + reversed; pending is never part of it."
+          },
+          "pending": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/CollectionAmount"
+              },
+              {
+                "description": "Payments waiting for confirmation recorded on the day (BR-PAY-06, BR-PAY-07): shown apart, never counted."
+              }
+            ]
+          }
+        },
+        "required": [
+          "collected",
+          "reversed",
+          "netMinor",
+          "pending"
+        ]
+      },
+      "Collector": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "staff",
+              "gateway",
+              "unattributed"
+            ],
+            "description": "staff: the staff member who recorded the payment; gateway: an online payment (no user); unattributed: an offline payment with no recorder on record."
+          },
+          "userId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "displayName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The staff display name from identity (RCT-03); null when none is known or not staff."
+          }
+        },
+        "required": [
+          "kind",
+          "userId",
+          "displayName"
+        ]
+      },
+      "DailyCollections": {
+        "type": "object",
+        "properties": {
+          "propertyId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "date": {
+            "type": "string",
+            "format": "date",
+            "example": "2026-11-27"
+          },
+          "timezone": {
+            "type": "string",
+            "example": "Asia/Kolkata"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ]
+          },
+          "totals": {
+            "$ref": "#/components/schemas/CollectionFigures"
+          },
+          "byMode": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "cash",
+                    "cheque",
+                    "bank_transfer",
+                    "upi",
+                    "demand_draft",
+                    "online"
+                  ],
+                  "description": "PAY-10: the payment mode; online is every hosted-checkout method."
+                },
+                "collected": {
+                  "$ref": "#/components/schemas/CollectionAmount"
+                },
+                "reversed": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CollectionAmount"
+                    },
+                    {
+                      "description": "Reversals and bounces that posted on the day (negative amount; the original day is never changed)."
+                    }
+                  ]
+                },
+                "netMinor": {
+                  "type": "integer",
+                  "description": "collected + reversed; pending is never part of it."
+                },
+                "pending": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CollectionAmount"
+                    },
+                    {
+                      "description": "Payments waiting for confirmation recorded on the day (BR-PAY-06, BR-PAY-07): shown apart, never counted."
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "mode",
+                "collected",
+                "reversed",
+                "netMinor",
+                "pending"
+              ]
+            },
+            "description": "Every mode, in a fixed order, zero when nothing happened."
+          },
+          "byCollector": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "collector": {
+                  "$ref": "#/components/schemas/Collector"
+                },
+                "collected": {
+                  "$ref": "#/components/schemas/CollectionAmount"
+                },
+                "reversed": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CollectionAmount"
+                    },
+                    {
+                      "description": "Reversals and bounces that posted on the day (negative amount; the original day is never changed)."
+                    }
+                  ]
+                },
+                "netMinor": {
+                  "type": "integer",
+                  "description": "collected + reversed; pending is never part of it."
+                },
+                "pending": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CollectionAmount"
+                    },
+                    {
+                      "description": "Payments waiting for confirmation recorded on the day (BR-PAY-06, BR-PAY-07): shown apart, never counted."
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "collector",
+                "collected",
+                "reversed",
+                "netMinor",
+                "pending"
+              ]
+            },
+            "description": "Collectors with anything on the day: staff by user id, then unattributed, then the gateway."
+          },
+          "cells": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "cash",
+                    "cheque",
+                    "bank_transfer",
+                    "upi",
+                    "demand_draft",
+                    "online"
+                  ],
+                  "description": "PAY-10: the payment mode; online is every hosted-checkout method."
+                },
+                "collector": {
+                  "$ref": "#/components/schemas/Collector"
+                },
+                "collected": {
+                  "$ref": "#/components/schemas/CollectionAmount"
+                },
+                "reversed": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CollectionAmount"
+                    },
+                    {
+                      "description": "Reversals and bounces that posted on the day (negative amount; the original day is never changed)."
+                    }
+                  ]
+                },
+                "netMinor": {
+                  "type": "integer",
+                  "description": "collected + reversed; pending is never part of it."
+                },
+                "pending": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/CollectionAmount"
+                    },
+                    {
+                      "description": "Payments waiting for confirmation recorded on the day (BR-PAY-06, BR-PAY-07): shown apart, never counted."
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "mode",
+                "collector",
+                "collected",
+                "reversed",
+                "netMinor",
+                "pending"
+              ]
+            },
+            "description": "The cross table: one cell per mode and collector with anything on the day."
+          },
+          "reversals": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "paymentId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "cash",
+                    "cheque",
+                    "bank_transfer",
+                    "upi",
+                    "demand_draft",
+                    "online"
+                  ],
+                  "description": "PAY-10: the payment mode; online is every hosted-checkout method."
+                },
+                "collector": {
+                  "$ref": "#/components/schemas/Collector"
+                },
+                "cause": {
+                  "type": "string",
+                  "enum": [
+                    "payment_reversed",
+                    "cheque_bounced"
+                  ]
+                },
+                "amountMinor": {
+                  "type": "integer",
+                  "description": "Negative."
+                }
+              },
+              "required": [
+                "paymentId",
+                "mode",
+                "collector",
+                "cause",
+                "amountMinor"
+              ]
+            },
+            "description": "PAY-05 / PAY-07: the negative lines of the day, by payment id."
+          },
+          "pending": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "paymentId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+                },
+                "mode": {
+                  "type": "string",
+                  "enum": [
+                    "cash",
+                    "cheque",
+                    "bank_transfer",
+                    "upi",
+                    "demand_draft",
+                    "online"
+                  ],
+                  "description": "PAY-10: the payment mode; online is every hosted-checkout method."
+                },
+                "collector": {
+                  "$ref": "#/components/schemas/Collector"
+                },
+                "amountMinor": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "paymentId",
+                "mode",
+                "collector",
+                "amountMinor"
+              ]
+            },
+            "description": "The payments waiting for confirmation, by payment id; never counted."
+          }
+        },
+        "required": [
+          "propertyId",
+          "date",
+          "timezone",
+          "currency",
+          "totals",
+          "byMode",
+          "byCollector",
+          "cells",
+          "reversals",
+          "pending"
+        ]
+      },
       "ConsumerPayment": {
         "type": "object",
         "properties": {
@@ -41764,8 +42142,8 @@
         "tags": [
           "payments"
         ],
-        "summary": "The receipts of the property, newest first, filtered by account and state",
-        "description": "RCT-01 / RCT-02. The receipt number is display data (ADR-0008); this slice has no number filter.\n\nRequirements: RCT-01, RCT-02, BR-PAY-08, BR-ACC-01, API-08",
+        "summary": "The receipts of the property, newest first, filtered by account, state and the exact receipt number",
+        "description": "RCT-01 / RCT-02. The receipt number is display data (ADR-0008). ADR-0008 A1 (OQ-116): `number` is an exact match on the display number with its series prefix inside this property, a search of this staff list only (never /me, public or a path), answered as the usual cursor page by id; a number of another tenant or property is an empty list. Number searches are limited per user, on the budget of the invoice number filter (429 RATE_LIMITED).\n\nRequirements: RCT-01, RCT-02, BR-PAY-08, BR-ACC-01, API-08, ADR-0008, OQ-116",
         "security": [
           {
             "bearerAuth": []
@@ -41850,6 +42228,17 @@
           {
             "schema": {
               "type": "string",
+              "pattern": "^[A-Z0-9-]{1,4}\\/[0-9]{4}\\/[0-9]{6}$",
+              "description": "ADR-0008 A1: an exact match on the display number with its series prefix, inside this property; a search of this list only, never a lookup key. Limited per user (429).",
+              "example": "RCT/2627/000001"
+            },
+            "required": false,
+            "name": "number",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Client semver (API-05)."
             },
             "required": false,
@@ -41859,7 +42248,7 @@
         ],
         "responses": {
           "200": {
-            "description": "The receipts of the property, newest first, filtered by account and state",
+            "description": "The receipts of the property, newest first, filtered by account, state and the exact receipt number",
             "content": {
               "application/json": {
                 "schema": {
@@ -41964,6 +42353,531 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/collections/daily": {
+      "get": {
+        "operationId": "getDailyCollections",
+        "tags": [
+          "payments"
+        ],
+        "summary": "The daily collection summary of the property by mode and by collector, for cash handover",
+        "description": "PAY-10 / OQ-99. One property-local day (today in the property time zone when `date` is omitted, BR-MNY-06), in integer minor units with the currency: totals, every mode, every collector (the staff member who recorded the payment, with the display name; online payments under the gateway with no user) and the mode x collector cells. A payment counts on the day its receipt was issued (the posting day; a cheque when received, BR-PAY-05); a reversal or a bounce is a separate negative line on the day it posted, never by changing the original day; a payment waiting for confirmation is shown apart on the day it was recorded and never counted; rejected, failed and initiated payments are not shown. Staff who read payments (tenant admin, property manager, accountant, auditor; BRD matrix \"Payments\"); another property or tenant is 404 (audited). Limited per user (429 RATE_LIMITED, NFR-07).\n\nRequirements: PAY-10, OQ-99, BR-MNY-01, BR-MNY-06, BR-ACC-01, API-08, NFR-07",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "BR-MNY-06: the property-local day, YYYY-MM-DD; today in the property time zone when omitted.",
+              "example": "2026-11-26"
+            },
+            "required": false,
+            "name": "date",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The daily collection summary of the property by mode and by collector, for cash handover",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DailyCollections"
+                },
+                "example": {
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "date": "2026-11-27",
+                  "timezone": "Asia/Kolkata",
+                  "currency": "INR",
+                  "totals": {
+                    "collected": {
+                      "count": 7,
+                      "amountMinor": 318000
+                    },
+                    "reversed": {
+                      "count": 1,
+                      "amountMinor": -20000
+                    },
+                    "netMinor": 298000,
+                    "pending": {
+                      "count": 1,
+                      "amountMinor": 2500000
+                    }
+                  },
+                  "byMode": [
+                    {
+                      "mode": "cash",
+                      "collected": {
+                        "count": 2,
+                        "amountMinor": 75000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 75000,
+                      "pending": {
+                        "count": 1,
+                        "amountMinor": 2500000
+                      }
+                    },
+                    {
+                      "mode": "cheque",
+                      "collected": {
+                        "count": 2,
+                        "amountMinor": 75000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 75000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "mode": "bank_transfer",
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 20000
+                      },
+                      "reversed": {
+                        "count": 1,
+                        "amountMinor": -20000
+                      },
+                      "netMinor": 0,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "mode": "upi",
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 30000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 30000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "mode": "demand_draft",
+                      "collected": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 0,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "mode": "online",
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 118000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 118000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    }
+                  ],
+                  "byCollector": [
+                    {
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+                        "displayName": "Synthetic Accountant"
+                      },
+                      "collected": {
+                        "count": 5,
+                        "amountMinor": 175000
+                      },
+                      "reversed": {
+                        "count": 1,
+                        "amountMinor": -20000
+                      },
+                      "netMinor": 155000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000028",
+                        "displayName": "Synthetic Front Desk"
+                      },
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 25000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 25000,
+                      "pending": {
+                        "count": 1,
+                        "amountMinor": 2500000
+                      }
+                    },
+                    {
+                      "collector": {
+                        "kind": "gateway",
+                        "userId": null,
+                        "displayName": null
+                      },
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 118000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 118000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    }
+                  ],
+                  "cells": [
+                    {
+                      "mode": "cash",
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+                        "displayName": "Synthetic Accountant"
+                      },
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 50000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 50000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "mode": "cash",
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000028",
+                        "displayName": "Synthetic Front Desk"
+                      },
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 25000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 25000,
+                      "pending": {
+                        "count": 1,
+                        "amountMinor": 2500000
+                      }
+                    },
+                    {
+                      "mode": "cheque",
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+                        "displayName": "Synthetic Accountant"
+                      },
+                      "collected": {
+                        "count": 2,
+                        "amountMinor": 75000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 75000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "mode": "bank_transfer",
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+                        "displayName": "Synthetic Accountant"
+                      },
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 20000
+                      },
+                      "reversed": {
+                        "count": 1,
+                        "amountMinor": -20000
+                      },
+                      "netMinor": 0,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "mode": "upi",
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+                        "displayName": "Synthetic Accountant"
+                      },
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 30000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 30000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    },
+                    {
+                      "mode": "online",
+                      "collector": {
+                        "kind": "gateway",
+                        "userId": null,
+                        "displayName": null
+                      },
+                      "collected": {
+                        "count": 1,
+                        "amountMinor": 118000
+                      },
+                      "reversed": {
+                        "count": 0,
+                        "amountMinor": 0
+                      },
+                      "netMinor": 118000,
+                      "pending": {
+                        "count": 0,
+                        "amountMinor": 0
+                      }
+                    }
+                  ],
+                  "reversals": [
+                    {
+                      "paymentId": "0196f4e0-7777-7fff-8aaa-000000000031",
+                      "mode": "bank_transfer",
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+                        "displayName": "Synthetic Accountant"
+                      },
+                      "cause": "payment_reversed",
+                      "amountMinor": -20000
+                    }
+                  ],
+                  "pending": [
+                    {
+                      "paymentId": "0196f4e0-7777-7fff-8aaa-000000000032",
+                      "mode": "cash",
+                      "collector": {
+                        "kind": "staff",
+                        "userId": "0196f4e0-7777-7fff-8aaa-000000000028",
+                        "displayName": "Synthetic Front Desk"
+                      },
+                      "amountMinor": 2500000
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }

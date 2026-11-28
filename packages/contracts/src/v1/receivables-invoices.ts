@@ -142,8 +142,16 @@ export const InvoiceView = z
 export const InvoiceList = paginated('InvoiceList', InvoiceView);
 
 /**
- * The staff list: cursor pages, filtered by account and state. `number` is the one document-number filter (N1, ADR-0008):
- * an exact match on the display number, inside the property, on this operation only.
+ * N1 / ADR-0008 A1: the one format a document-number filter accepts: the series prefix (1 to 4 capitals, digits or hyphens),
+ * the financial-year code and the six-digit sequence, exactly as printed. I5 slice 7 (OQ-116): the receipt list reuses it.
+ */
+export const DocumentNumberFilterSchema = z
+  .string()
+  .regex(/^[A-Z0-9-]{1,4}\/[0-9]{4}\/[0-9]{6}$/, 'must be a document number such as INV/2627/000001');
+
+/**
+ * The staff list: cursor pages, filtered by account and state. `number` is a document-number filter (N1, ADR-0008):
+ * an exact match on the display number, inside the property; the staff receipt list takes the same filter (OQ-116).
  */
 export const InvoiceListQuery = z.object({
   limit: z.coerce.number().int().min(1).max(200).default(50),
@@ -152,10 +160,7 @@ export const InvoiceListQuery = z.object({
   include: z.string().max(200).optional(),
   accountId: UuidV7Schema.optional(),
   status: z.enum(['draft', 'posted', 'partially_paid', 'paid', 'cancelled']).optional(),
-  number: z
-    .string()
-    .regex(/^[A-Z0-9-]{1,4}\/[0-9]{4}\/[0-9]{6}$/, 'must be a document number such as INV/2627/000001')
-    .optional(),
+  number: DocumentNumberFilterSchema.optional(),
   /** BR-BIL-06: `true` lists the overdue ones (posted or partly paid past the due date), `false` the rest. */
   isOverdue: z
     .enum(['true', 'false'])

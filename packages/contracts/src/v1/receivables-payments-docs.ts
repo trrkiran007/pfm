@@ -219,7 +219,8 @@ export const codes = {
   },
   listPayments: read,
   getPayment: read,
-  listReceipts: read,
+  // I5 slice 7 (ADR-0008 A1, OQ-116): the number search is limited per user.
+  listReceipts: { ...read, 429: ['RATE_LIMITED'] },
   getReceipt: read,
   listMyPayments: read,
   listMyReceipts: read,

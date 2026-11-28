@@ -5,6 +5,7 @@ import {
   AccessService,
   AuthService,
   createIdentityQueries,
+  createStaffNameQueries,
   type IdentityDeps,
   type InvitationSender,
   type OtpSender,
@@ -79,6 +80,7 @@ import {
   DocumentTemplateService,
   ReceiptDocumentLinks,
   ReceiptVerificationService,
+  DailyCollectionsService,
   ConsumerDocumentService,
   PaymentService as OfflinePaymentService,
   OnlinePaymentService,
@@ -486,6 +488,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       monitorLogger,
       opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
     );
+  const staffNames = createStaffNameQueries(identityUow);
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
@@ -535,6 +538,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     receiptDocuments: new ReceiptDocumentLinks(receivablesDeps, receivablesObjects, consumerFacts),
     // I5 slice 6 fix (RCT-08, OQ-98, OQ-120, OQ-159): the token's prefix names its tenant; the lookup is an ordinary ps_app
     // transaction under that tenant (ADR-0004, no policy exception, no ps_system); the limiter is the receivables lookup limiter.
+    // I5 slice 7 (PAY-10, OQ-99, RCT-03): collector names through identity's published staff-name query (one batched read of
+    // the tenant's own staff, display names only; ADR-0005), never a cross-schema read.
+    collections: new DailyCollectionsService(receivablesDeps, {
+      collectorNames: (t, userIds) => staffNames.displayNames(t, userIds),
+    }),
     verification: new ReceiptVerificationService({
       lookup: new PgReceiptVerificationLookup(pool),
       codec: new ReceiptTokenVault(receivablesKek),

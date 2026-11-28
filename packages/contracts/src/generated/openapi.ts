@@ -3441,12 +3441,34 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * The receipts of the property, newest first, filtered by account and state
-     * @description RCT-01 / RCT-02. The receipt number is display data (ADR-0008); this slice has no number filter.
+     * The receipts of the property, newest first, filtered by account, state and the exact receipt number
+     * @description RCT-01 / RCT-02. The receipt number is display data (ADR-0008). ADR-0008 A1 (OQ-116): `number` is an exact match on the display number with its series prefix inside this property, a search of this staff list only (never /me, public or a path), answered as the usual cursor page by id; a number of another tenant or property is an empty list. Number searches are limited per user, on the budget of the invoice number filter (429 RATE_LIMITED).
      *
-     *     Requirements: RCT-01, RCT-02, BR-PAY-08, BR-ACC-01, API-08
+     *     Requirements: RCT-01, RCT-02, BR-PAY-08, BR-ACC-01, API-08, ADR-0008, OQ-116
      */
     get: operations['listReceipts'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/collections/daily': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The daily collection summary of the property by mode and by collector, for cash handover
+     * @description PAY-10 / OQ-99. One property-local day (today in the property time zone when `date` is omitted, BR-MNY-06), in integer minor units with the currency: totals, every mode, every collector (the staff member who recorded the payment, with the display name; online payments under the gateway with no user) and the mode x collector cells. A payment counts on the day its receipt was issued (the posting day; a cheque when received, BR-PAY-05); a reversal or a bounce is a separate negative line on the day it posted, never by changing the original day; a payment waiting for confirmation is shown apart on the day it was recorded and never counted; rejected, failed and initiated payments are not shown. Staff who read payments (tenant admin, property manager, accountant, auditor; BRD matrix "Payments"); another property or tenant is 404 (audited). Limited per user (429 RATE_LIMITED, NFR-07).
+     *
+     *     Requirements: PAY-10, OQ-99, BR-MNY-01, BR-MNY-06, BR-ACC-01, API-08, NFR-07
+     */
+    get: operations['getDailyCollections'];
     put?: never;
     post?: never;
     delete?: never;
@@ -7494,6 +7516,118 @@ export interface components {
     ReceiptList: {
       items: components['schemas']['Receipt'][];
       pageInfo: components['schemas']['PageInfo'];
+    };
+    /** @description Payments whose receipt was issued on the day (positive). */
+    CollectionAmount: {
+      count: number;
+      amountMinor: number;
+    };
+    CollectionFigures: {
+      collected: components['schemas']['CollectionAmount'];
+      reversed: components['schemas']['CollectionAmount'] & unknown;
+      /** @description collected + reversed; pending is never part of it. */
+      netMinor: number;
+      pending: components['schemas']['CollectionAmount'] & unknown;
+    };
+    Collector: {
+      /**
+       * @description staff: the staff member who recorded the payment; gateway: an online payment (no user); unattributed: an offline payment with no recorder on record.
+       * @enum {string}
+       */
+      kind: 'staff' | 'gateway' | 'unattributed';
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      userId: string | null;
+      /** @description The staff display name from identity (RCT-03); null when none is known or not staff. */
+      displayName: string | null;
+    };
+    DailyCollections: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: date
+       * @example 2026-11-27
+       */
+      date: string;
+      /** @example Asia/Kolkata */
+      timezone: string;
+      /** @enum {string} */
+      currency: 'INR';
+      totals: components['schemas']['CollectionFigures'];
+      /** @description Every mode, in a fixed order, zero when nothing happened. */
+      byMode: {
+        /**
+         * @description PAY-10: the payment mode; online is every hosted-checkout method.
+         * @enum {string}
+         */
+        mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+        collected: components['schemas']['CollectionAmount'];
+        reversed: components['schemas']['CollectionAmount'] & unknown;
+        /** @description collected + reversed; pending is never part of it. */
+        netMinor: number;
+        pending: components['schemas']['CollectionAmount'] & unknown;
+      }[];
+      /** @description Collectors with anything on the day: staff by user id, then unattributed, then the gateway. */
+      byCollector: {
+        collector: components['schemas']['Collector'];
+        collected: components['schemas']['CollectionAmount'];
+        reversed: components['schemas']['CollectionAmount'] & unknown;
+        /** @description collected + reversed; pending is never part of it. */
+        netMinor: number;
+        pending: components['schemas']['CollectionAmount'] & unknown;
+      }[];
+      /** @description The cross table: one cell per mode and collector with anything on the day. */
+      cells: {
+        /**
+         * @description PAY-10: the payment mode; online is every hosted-checkout method.
+         * @enum {string}
+         */
+        mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+        collector: components['schemas']['Collector'];
+        collected: components['schemas']['CollectionAmount'];
+        reversed: components['schemas']['CollectionAmount'] & unknown;
+        /** @description collected + reversed; pending is never part of it. */
+        netMinor: number;
+        pending: components['schemas']['CollectionAmount'] & unknown;
+      }[];
+      /** @description PAY-05 / PAY-07: the negative lines of the day, by payment id. */
+      reversals: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        paymentId: string;
+        /**
+         * @description PAY-10: the payment mode; online is every hosted-checkout method.
+         * @enum {string}
+         */
+        mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+        collector: components['schemas']['Collector'];
+        /** @enum {string} */
+        cause: 'payment_reversed' | 'cheque_bounced';
+        /** @description Negative. */
+        amountMinor: number;
+      }[];
+      /** @description The payments waiting for confirmation, by payment id; never counted. */
+      pending: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        paymentId: string;
+        /**
+         * @description PAY-10: the payment mode; online is every hosted-checkout method.
+         * @enum {string}
+         */
+        mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+        collector: components['schemas']['Collector'];
+        amountMinor: number;
+      }[];
     };
     ConsumerPayment: {
       /**
@@ -29914,6 +30048,7 @@ export interface operations {
         include?: string;
         accountId?: string;
         state?: 'provisional' | 'issued' | 'cancelled';
+        number?: string;
       };
       header?: {
         'x-client-version'?: string;
@@ -29925,7 +30060,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description The receipts of the property, newest first, filtered by account and state */
+      /** @description The receipts of the property, newest first, filtered by account, state and the exact receipt number */
       200: {
         headers: {
           [name: string]: unknown;
@@ -30034,6 +30169,483 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getDailyCollections: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+        date?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The daily collection summary of the property by mode and by collector, for cash handover */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "date": "2026-11-27",
+           *       "timezone": "Asia/Kolkata",
+           *       "currency": "INR",
+           *       "totals": {
+           *         "collected": {
+           *           "count": 7,
+           *           "amountMinor": 318000
+           *         },
+           *         "reversed": {
+           *           "count": 1,
+           *           "amountMinor": -20000
+           *         },
+           *         "netMinor": 298000,
+           *         "pending": {
+           *           "count": 1,
+           *           "amountMinor": 2500000
+           *         }
+           *       },
+           *       "byMode": [
+           *         {
+           *           "mode": "cash",
+           *           "collected": {
+           *             "count": 2,
+           *             "amountMinor": 75000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 75000,
+           *           "pending": {
+           *             "count": 1,
+           *             "amountMinor": 2500000
+           *           }
+           *         },
+           *         {
+           *           "mode": "cheque",
+           *           "collected": {
+           *             "count": 2,
+           *             "amountMinor": 75000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 75000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "mode": "bank_transfer",
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 20000
+           *           },
+           *           "reversed": {
+           *             "count": 1,
+           *             "amountMinor": -20000
+           *           },
+           *           "netMinor": 0,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "mode": "upi",
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 30000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 30000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "mode": "demand_draft",
+           *           "collected": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 0,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "mode": "online",
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 118000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 118000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         }
+           *       ],
+           *       "byCollector": [
+           *         {
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "displayName": "Synthetic Accountant"
+           *           },
+           *           "collected": {
+           *             "count": 5,
+           *             "amountMinor": 175000
+           *           },
+           *           "reversed": {
+           *             "count": 1,
+           *             "amountMinor": -20000
+           *           },
+           *           "netMinor": 155000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000028",
+           *             "displayName": "Synthetic Front Desk"
+           *           },
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 25000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 25000,
+           *           "pending": {
+           *             "count": 1,
+           *             "amountMinor": 2500000
+           *           }
+           *         },
+           *         {
+           *           "collector": {
+           *             "kind": "gateway",
+           *             "userId": null,
+           *             "displayName": null
+           *           },
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 118000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 118000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         }
+           *       ],
+           *       "cells": [
+           *         {
+           *           "mode": "cash",
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "displayName": "Synthetic Accountant"
+           *           },
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 50000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 50000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "mode": "cash",
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000028",
+           *             "displayName": "Synthetic Front Desk"
+           *           },
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 25000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 25000,
+           *           "pending": {
+           *             "count": 1,
+           *             "amountMinor": 2500000
+           *           }
+           *         },
+           *         {
+           *           "mode": "cheque",
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "displayName": "Synthetic Accountant"
+           *           },
+           *           "collected": {
+           *             "count": 2,
+           *             "amountMinor": 75000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 75000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "mode": "bank_transfer",
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "displayName": "Synthetic Accountant"
+           *           },
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 20000
+           *           },
+           *           "reversed": {
+           *             "count": 1,
+           *             "amountMinor": -20000
+           *           },
+           *           "netMinor": 0,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "mode": "upi",
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "displayName": "Synthetic Accountant"
+           *           },
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 30000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 30000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         },
+           *         {
+           *           "mode": "online",
+           *           "collector": {
+           *             "kind": "gateway",
+           *             "userId": null,
+           *             "displayName": null
+           *           },
+           *           "collected": {
+           *             "count": 1,
+           *             "amountMinor": 118000
+           *           },
+           *           "reversed": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           },
+           *           "netMinor": 118000,
+           *           "pending": {
+           *             "count": 0,
+           *             "amountMinor": 0
+           *           }
+           *         }
+           *       ],
+           *       "reversals": [
+           *         {
+           *           "paymentId": "0196f4e0-7777-7fff-8aaa-000000000031",
+           *           "mode": "bank_transfer",
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000025",
+           *             "displayName": "Synthetic Accountant"
+           *           },
+           *           "cause": "payment_reversed",
+           *           "amountMinor": -20000
+           *         }
+           *       ],
+           *       "pending": [
+           *         {
+           *           "paymentId": "0196f4e0-7777-7fff-8aaa-000000000032",
+           *           "mode": "cash",
+           *           "collector": {
+           *             "kind": "staff",
+           *             "userId": "0196f4e0-7777-7fff-8aaa-000000000028",
+           *             "displayName": "Synthetic Front Desk"
+           *           },
+           *           "amountMinor": 2500000
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['DailyCollections'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "RATE_LIMITED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
