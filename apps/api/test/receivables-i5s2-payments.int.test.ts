@@ -489,7 +489,7 @@ describe('BR-ACC-01 / API-08 GET payments and receipts (staff)', () => {
     expect((await h.get(`${PAY(P)}/not-a-uuid`, admin)).status).toBe(400);
   });
 
-  it('RCT-01 / ADR-0008: receipts list and read for staff incl. front desk; a consumer is 403; another property is 404; no number filter exists', async () => {
+  it('RCT-01 / ADR-0008: receipts list and read for staff incl. front desk; a consumer is 403; another property is 404; the number is a list filter, never a lookup (A1)', async () => {
     const res = await h.get(`/properties/${P}/receipts`, a.frontDesk.accessToken, { limit: 50 });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expectDocumented('listReceipts', res, 'list');

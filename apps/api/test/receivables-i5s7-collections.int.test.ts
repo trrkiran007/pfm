@@ -151,7 +151,7 @@ const cellsAs = (s: Summary, part: 'collected' | 'reversed') =>
     .sort((x, y) => (x.k < y.k ? -1 : 1));
 
 const KEY = `p.mode || '|' || CASE WHEN p.channel = 'online' THEN 'gateway' ELSE coalesce(p.recorded_by::text, '-') END`;
-/** Recomputed from the payment and receipt rows as the superuser, by the stated rule (IST day of the cancellation). */
+/** Recomputed from the payment and receipt rows as the superuser, by the stated rule (the stored cancellation day, OQ-173). */
 const fromPaymentRows = async (date: string) => ({
   collected: await sql<{ k: string; n: string; s: string }>(
     h,
@@ -164,7 +164,7 @@ const fromPaymentRows = async (date: string) => ({
     h,
     `SELECT ${KEY} AS k, count(*)::text AS n, (-sum(p.amount_minor))::text AS s
        FROM receivables.payment p JOIN receivables.receipt r ON r.payment_id = p.id
-      WHERE p.property_id = $1 AND (r.cancelled_at AT TIME ZONE 'Asia/Kolkata')::date = $2::date GROUP BY 1 ORDER BY 1`,
+      WHERE p.property_id = $1 AND r.cancelled_on = $2::date GROUP BY 1 ORDER BY 1`,
     [P, date],
   ),
 });
@@ -292,6 +292,8 @@ describe('PAY-10 GET /properties/{propertyId}/collections/daily: a seed-shaped h
     expect(day).toMatchObject({ propertyId: P, date: D, timezone: 'Asia/Kolkata', currency: 'INR' });
     expect(day.totals).toEqual({
       collected: { count: 7, amountMinor: 50_000 + 30_000 + 20_000 + 25_000 + 40_000 + 35_000 + 118_000 },
+      // OQ-167: the two cheques received on the day, inside collected.
+      subjectToRealisation: { count: 2, amountMinor: 75_000 },
       reversed: { count: 0, amountMinor: 0 },
       netMinor: 318_000,
       pending: { count: 1, amountMinor: 2_500_000 },
@@ -332,11 +334,13 @@ describe('PAY-10 GET /properties/{propertyId}/collections/daily: a seed-shaped h
   });
 
   it('PAY-10: the next day shows the reversal and the bounce as separate negative lines; the first day is unchanged', async () => {
+    // OQ-169: the front desk's big cash, never decided, is still waiting at the next day's end.
     expect(next.totals).toEqual({
       collected: { count: 0, amountMinor: 0 },
+      subjectToRealisation: { count: 0, amountMinor: 0 },
       reversed: { count: 2, amountMinor: -60_000 },
       netMinor: -60_000,
-      pending: { count: 0, amountMinor: 0 },
+      pending: { count: 1, amountMinor: 2_500_000 },
     });
     expect(next.reversals.map((l) => [l.paymentId, l.mode, l.cause, l.amountMinor]).sort()).toEqual(
       [
@@ -418,19 +422,49 @@ describe('PAY-10 / BR-ACC-01 the summary: validation, permission, isolation and 
     }
   });
 
-  it('PAY-10 / BRD matrix "Payments": tenant admin, property manager, accountant and auditor read; front desk and consumer are 403', async () => {
+  it('OQ-168: tenant admin, property manager, accountant and auditor read the whole day; front desk its own collections; the consumer is 403', async () => {
     for (const role of ['admin', 'pm', 'accountant', 'auditor'] as const) {
       const res = await daily(tok(role), { date: D });
       expect(res.status, role).toBe(200);
       expectDocumented('getDailyCollections', res, role);
+      expect(res.body.byCollector.length, role).toBe(3);
     }
-    for (const role of ['frontDesk', 'consumer'] as const) {
-      const res = await daily(tok(role), { date: D });
-      expect(res.status, role).toBe(403);
-      expect(res.body.error.code, role).toBe('FORBIDDEN');
-      expectDocumented('getDailyCollections', res, role);
-    }
+    const fd = await daily(tok('frontDesk'), { date: D });
+    expect(fd.status, JSON.stringify(fd.body)).toBe(200);
+    expectDocumented('getDailyCollections', fd, 'front desk');
+    const consumer = await daily(tok('consumer'), { date: D });
+    expect(consumer.status).toBe(403);
+    expect(consumer.body.error.code).toBe('FORBIDDEN');
+    expectDocumented('getDailyCollections', consumer, 'consumer');
     expect((await h.get(DAILY(P), null)).status).toBe(401);
+  });
+
+  it("OQ-168: front desk sees only its own collector bucket: its cash and its waiting cash; no other collector's figures, lines or the gateway", async () => {
+    const own = { kind: 'staff', userId: a.frontDesk.userId };
+    const day = (await daily(tok('frontDesk'), { date: D })).body as Summary;
+    expect(day.byCollector.map((c) => ({ kind: c.collector.kind, userId: c.collector.userId }))).toEqual([own]);
+    expect(day.cells.every((c) => c.collector.userId === a.frontDesk.userId)).toBe(true);
+    expect(day.totals).toEqual({
+      collected: { count: 1, amountMinor: 25_000 },
+      subjectToRealisation: { count: 0, amountMinor: 0 },
+      reversed: { count: 0, amountMinor: 0 },
+      netMinor: 25_000,
+      pending: { count: 1, amountMinor: 2_500_000 },
+    });
+    expect(day.reversals).toEqual([]);
+    expect(day.pending.map((l) => l.paymentId)).toHaveLength(1);
+    expect(JSON.stringify(day)).not.toContain(a.accountant.userId);
+    expect(JSON.stringify(day)).not.toContain('"gateway"');
+    // The next day: the accountant's reversal and bounce are not its lines; its waiting cash still is.
+    const next = (await daily(tok('frontDesk'), { date: D1 })).body as Summary;
+    expect(next.reversals).toEqual([]);
+    expect(next.totals).toMatchObject({
+      reversed: { count: 0, amountMinor: 0 },
+      pending: { count: 1, amountMinor: 2_500_000 },
+    });
+    // Another property's front desk is 404 (audited), as for every reader.
+    const fd2 = await freshToken(h, a.frontDesk2);
+    expect((await daily(fd2, { date: D })).status).toBe(404);
   });
 
   it('BR-ACC-01 @isolation: another property and another tenant are 404, each attempt one denial row; nothing of the day is disclosed', async () => {
@@ -528,6 +562,28 @@ describe('ADR-0008 A1 / OQ-116 / RCT-02 GET /properties/{propertyId}/receipts?nu
       expect(r.status, bad).toBe(400);
       expect(r.body.error.code, bad).toBe('VALIDATION_FAILED');
     }
+  });
+
+  it('OQ-170 / ADR-0008 C: the number without its series prefix finds the same receipt, and an invoice likewise; still exact', async () => {
+    const short = target.number.slice(target.number.indexOf('/') + 1);
+    expect(short).toMatch(new RegExp(`^${yy}/\\d{6}$`));
+    const r = await h.get(`/properties/${P}/receipts`, tok('accountant'), { number: short });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expectDocumented('listReceipts', r, 'short number');
+    expect(r.body.items.map((x: { id: string }) => x.id)).toEqual([target.id]);
+    const near = short.replace(/\d$/, (d) => String((Number(d) + 1) % 10));
+    expect((await h.get(`/properties/${P}/receipts`, tok('accountant'), { number: near })).body.items).toEqual([]);
+    for (const partial of [short.slice(0, -1), short.slice(5), `${yy}/`])
+      expect((await h.get(`/properties/${P}/receipts`, tok('accountant'), { number: partial })).status, partial).toBe(
+        400,
+      );
+    const inv = await postInvoice(h, admin, P, unitBody(units['H-5']!, [LINE]));
+    expect(inv.status, JSON.stringify(inv.body)).toBe(201);
+    const invShort = (inv.body.number as string).slice((inv.body.number as string).indexOf('/') + 1);
+    const found = await h.get(`/properties/${P}/invoices`, tok('accountant'), { number: invShort });
+    expect(found.status, JSON.stringify(found.body)).toBe(200);
+    expectDocumented('listInvoices', found, 'short number');
+    expect(found.body.items.map((x: { id: string }) => x.id)).toEqual([inv.body.id]);
   });
 
   it('ADR-0008 A1: staff who read receipts may search (front desk included); a consumer is 403', async () => {
