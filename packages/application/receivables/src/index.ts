@@ -32,3 +32,4 @@ export * from './consumer-documents';
 export * from './unit-invoices';
 export * from './online-payments';
 export * from './receipt-documents';
+export * from './daily-collections';

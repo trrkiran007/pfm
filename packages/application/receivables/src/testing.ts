@@ -656,6 +656,8 @@ export class FakeReceivables {
       // I5 slice 2 (PAY-04, RCT-01, RCT-02): payments and receipts are proved over PostgreSQL (infrastructure and API suites).
       payments: unsupportedInFake('payments'),
       receipts: unsupportedInFake('receipts'),
+      // I5 slice 7 (PAY-10): the day's collection facts are proved over PostgreSQL (infrastructure and API suites).
+      collections: unsupportedInFake('collections'),
       // I5 slice 4 (PAY-03, BR-PAY-02): the raw gateway events are proved over PostgreSQL (infrastructure and API suites).
       gatewayEvents: unsupportedInFake('gatewayEvents'),
       // I4 slice 6 (R-01): the reconciliation is proved over PostgreSQL (apps/worker/test).

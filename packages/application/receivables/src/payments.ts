@@ -66,6 +66,7 @@ import { toMinor } from './dto';
 import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type ReceiptIssuedPayload } from './events';
 import { allocationInvoiceOf, liveAllocationRows, succeededPayload, writeEffectiveMoney } from './payment-money';
 import { enterReversalGate, postReversal } from './payment-reversal';
+import { NUMBER_LOOKUPS_PER_MINUTE } from './invoices';
 import { enterPostingGate, type PostingContext, type PostingGate } from './posting';
 import type {
   AccountRow,
@@ -1873,7 +1874,11 @@ export class PaymentService {
     );
   }
 
-  /** RCT-01: the receipts of the property, newest first (no number filter in slice 2; ADR-0008 A1 search is slice 7). */
+  /**
+   * RCT-01: the receipts of the property, newest first. I5 slice 7 (ADR-0008 A1, OQ-116, RCT-02): `number` is an exact match on
+   * the display number, a search within the staff list only (receipt read, unrestricted), limited per user on the same budget
+   * as the invoice number filter (N1); a number of another tenant or property is simply not in this property's page.
+   */
   async listReceipts(
     actor: Actor,
     propertyId: string,
@@ -1883,6 +1888,15 @@ export class PaymentService {
   ): R<Page<ReceiptDto>> {
     const e = await enter(this.d, actor, propertyId, 'receipt:read', meta, { type: 'receipt' });
     if (!e.ok) return e;
+    if (filter.number !== undefined) {
+      const hit = await this.d.numberLookups.hit(`number:${actor.userId}`, NUMBER_LOOKUPS_PER_MINUTE, 60);
+      if (!hit.allowed)
+        return err(
+          appError(AppErrorCodes.RATE_LIMITED, 'Too many number lookups; try again later', [
+            { window: '1m', limit: NUMBER_LOOKUPS_PER_MINUTE },
+          ]),
+        );
+    }
     return this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const page = await tx.receipts.page(request, filter);
       return ok({ items: page.items.map(receiptView), nextCursor: page.nextCursor });

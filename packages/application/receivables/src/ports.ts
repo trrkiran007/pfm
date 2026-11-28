@@ -13,6 +13,7 @@ import type {
   BankDetails,
   BillingSettings,
   ChangeUsage,
+  CollectionPaymentFact,
   Cycle,
   InvoiceState,
   PaymentSettings,
@@ -328,6 +329,8 @@ export interface ReceivablesTx {
   readonly payments: PaymentRepository;
   /** I5 slice 2 (RCT-01, RCT-02, BR-PAY-08): one receipt per posted payment. */
   readonly receipts: ReceiptRepository;
+  /** I5 slice 7 (PAY-10): the facts of one day's collection summary (one batched read). */
+  readonly collections: CollectionsReader;
   /** I5 slice 4 (PAY-03, BR-PAY-02, OQ-107): the raw gateway events received on the webhook (migration 0065). */
   readonly gatewayEvents: GatewayEventRepository;
   /** I4 slice 7 fix 2 (F5 rework): the render leases of the document consumers (migration 0040). */
@@ -1502,6 +1505,20 @@ export interface ReceiptRow {
 export interface ReceiptFilter {
   readonly accountId?: string | undefined;
   readonly state?: ReceiptState | undefined;
+  /**
+   * I5 slice 7 (ADR-0008 A1, OQ-116, RCT-02): an exact match on the display number, inside the property, combined with the
+   * other filters. A search, never a lookup key: the answer is the usual page of receipts identified by `id`.
+   */
+  readonly number?: string | undefined;
+}
+
+/**
+ * I5 slice 7 (PAY-10, OQ-99): the facts of the payments that may figure in one property-local day's collection summary, read
+ * in one statement under the transaction's RLS scope: payments with a receipt issued on the day or cancelled on the day, and
+ * payments waiting for confirmation recorded on the day. The domain applies the rule; the reader may return more, never less.
+ */
+export interface CollectionsReader {
+  dayFacts(date: LocalDate, timeZone: string): Promise<CollectionPaymentFact[]>;
 }
 
 export interface ReceiptRepository {
