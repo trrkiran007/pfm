@@ -203,9 +203,17 @@ export function lineStanding(invoice: AllocationInvoice): Result<readonly LineSt
   );
 }
 
-/** BR-PAY-04: oldest due date first, then number order, then id. */
-function dueOrder(a: AllocationInvoice, b: AllocationInvoice): number {
+/**
+ * BR-PAY-04: the order an amount is allocated in: oldest due date first, then number order, then id. Exported so a reader of the
+ * allocation (the preview, I5 slice 8 fix m3) shows the invoices in this order without a second copy of it.
+ */
+export function allocationOrder(a: AllocationInvoice, b: AllocationInvoice): number {
   return cmp(a.dueDate, b.dueDate) || a.numberOrder - b.numberOrder || cmp(a.invoiceId, b.invoiceId);
+}
+
+/** BR-PAY-04: a copy of the invoices in allocation order (the input is not changed). */
+export function inAllocationOrder<T extends AllocationInvoice>(invoices: readonly T[]): T[] {
+  return [...invoices].sort(allocationOrder);
 }
 
 /**
@@ -221,7 +229,7 @@ export function allocate(
   if (bad) return err(bad);
   let left = amountMinor;
   const out: InvoiceAllocation[] = [];
-  for (const x of [...invoices].sort(dueOrder)) {
+  for (const x of inAllocationOrder(invoices)) {
     if (left === 0n) break;
     const take = min(x.totalMinor - x.settledMinor, left);
     if (take === 0n) continue;
