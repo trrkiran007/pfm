@@ -42,6 +42,8 @@ export class FakePaymentGateway implements PaymentGateway {
       /** I5 slice 8 fix (OQ-101, D2): the tenant of the credential the order was created under, as the repository read it. */
       readonly tenantId: string | null;
       readonly notes: Readonly<Record<string, string>>;
+      /** I5 slice 9 fix (C1): the method hosted checkout is restricted to for this order, when the order named one. */
+      readonly method?: string;
     }
   >();
   readonly payments = new Map<string, GatewayPayment>();
@@ -80,6 +82,7 @@ export class FakePaymentGateway implements PaymentGateway {
       readonly currency: 'INR';
       readonly receipt: string;
       readonly notes?: Readonly<Record<string, string>>;
+      readonly method?: string;
     },
   ): Promise<GatewayOrder> {
     this.enter('createOrder');
@@ -97,6 +100,7 @@ export class FakePaymentGateway implements PaymentGateway {
       credentialId: credential.id,
       tenantId: credential.tenantId ?? null,
       notes: { ...(input.notes ?? {}) },
+      ...(input.method ? { method: input.method } : {}),
     });
     return order;
   }
@@ -159,7 +163,12 @@ export class FakePaymentGateway implements PaymentGateway {
   /** Hosted checkout: the payer pays (or fails) an order; the amount defaults to the order's. */
   async checkout(
     orderId: string,
-    opts: { readonly status?: 'captured' | 'failed' | 'authorized'; readonly amountMinor?: bigint } = {},
+    opts: {
+      readonly status?: 'captured' | 'failed' | 'authorized';
+      readonly amountMinor?: bigint;
+      /** C1: the method the payer paid by; by default the order's restricted method, when it has one. */
+      readonly method?: string;
+    } = {},
   ): Promise<FakeCheckout> {
     const order = this.orders.get(orderId);
     if (!order) throw new Error(`fake gateway: no order ${orderId}`);
@@ -177,6 +186,7 @@ export class FakePaymentGateway implements PaymentGateway {
       currency: 'INR',
       status: opts.status ?? 'captured',
       ...(orderRef ? { orderRef } : {}),
+      ...((opts.method ?? order.method) ? { method: opts.method ?? order.method } : {}),
     };
     this.payments.set(payment.paymentId, payment);
     if (payment.status === 'captured') this.orders.set(orderId, { ...order, status: 'paid' });
@@ -248,7 +258,7 @@ export class FakePaymentGateway implements PaymentGateway {
             currency: payment.currency,
             status: payment.status,
             order_id: payment.orderId,
-            method: 'upi',
+            method: payment.method ?? 'upi',
             captured: payment.status === 'captured',
             fee: 0,
             tax: 0,

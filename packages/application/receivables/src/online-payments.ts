@@ -481,6 +481,8 @@ export class OnlinePaymentService {
         amountMinor: orderMinor,
         currency: 'INR',
         receipt: paymentId,
+        // C1: only when the payer bears a fee for the method (so every other order is asked exactly as before).
+        ...(feeMinor > 0n && withFee?.method ? { method: withFee.method } : {}),
         notes: { paymentId, propertyId },
       });
     } catch {

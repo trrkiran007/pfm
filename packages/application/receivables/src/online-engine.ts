@@ -130,6 +130,8 @@ export function paymentOfProjection(p: GatewayEventProjection | null): GatewayPa
     currency: x.currency,
     status: x.status,
     orderRef: x.orderRef ?? null,
+    // I5 slice 9 fix (C1): the method code the projection kept (OQ-144), when it names one.
+    ...(x.method ? { method: x.method } : {}),
   };
 }
 
@@ -252,7 +254,7 @@ export class OnlinePaymentEngine {
         if (disposition === 'post_order') {
           const to = must(gatewayCaptureTransition(payment));
           // C1: the method the gateway reports is recorded with the capture; another method than the fee's is reviewed.
-          const capturedMethod = report.method ?? null;
+          const capturedMethod = report.method && /^[a-z_]{1,32}$/.test(report.method) ? report.method : null;
           const review = captureMethodReview(payment.convenienceFeeMethod ?? null, capturedMethod);
           const moved: PaymentRow = {
             ...payment,

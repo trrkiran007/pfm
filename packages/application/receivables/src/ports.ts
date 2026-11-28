@@ -1695,6 +1695,12 @@ export interface PaymentGateway {
       readonly receipt: string;
       /** Ids only (CLAUDE.md section 10). */
       readonly notes: Readonly<Record<string, string>>;
+      /**
+       * I5 slice 9 fix (C1): the method hosted checkout is restricted to, when the payer bore a fee for it. Razorpay's restriction
+       * is a checkout option (the order answer's `checkoutRestriction`), so the Razorpay adapter sends nothing for it; the fake
+       * gateway's hosted checkout pays by it.
+       */
+      readonly method?: string;
     },
   ): Promise<GatewayOrder>;
   fetchPayment(credential: GatewayCredentialRow, gatewayPaymentId: string): Promise<GatewayPayment | null>;

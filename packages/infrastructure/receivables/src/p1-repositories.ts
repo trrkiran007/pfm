@@ -32,6 +32,7 @@ interface ImportDbRow {
   file_sha256: string;
   period_from: string;
   period_to: string;
+  settlement_lag_days: number;
   line_count: number;
   counts: Record<string, number>;
   flagged: number;
@@ -40,8 +41,8 @@ interface ImportDbRow {
 }
 
 const IMPORT_COLUMNS = `id, tenant_id, property_id, collecting_entity_id, upload_key, file_sha256,
-  to_char(period_from, 'YYYY-MM-DD') AS period_from, to_char(period_to, 'YYYY-MM-DD') AS period_to, line_count, counts,
-  flagged, imported_by, created_at`;
+  to_char(period_from, 'YYYY-MM-DD') AS period_from, to_char(period_to, 'YYYY-MM-DD') AS period_to, settlement_lag_days,
+  line_count, counts, flagged, imported_by, created_at`;
 
 const toImport = (r: ImportDbRow): SettlementImportRow => ({
   id: r.id,
@@ -52,6 +53,7 @@ const toImport = (r: ImportDbRow): SettlementImportRow => ({
   fileSha256: r.file_sha256,
   periodFrom: r.period_from as LocalDate,
   periodTo: r.period_to as LocalDate,
+  settlementLagDays: r.settlement_lag_days,
   lineCount: r.line_count,
   counts: Object.fromEntries(SETTLEMENT_OUTCOMES.map((o) => [o, Number(r.counts[o] ?? 0)])) as Record<
     SettlementOutcome,
@@ -104,15 +106,21 @@ interface CapturedDbRow {
   id: string;
   gateway_payment_id: string;
   expected_minor: bigint;
+  captured_on: string;
 }
 const toSettlementPayment = (r: CapturedDbRow): SettlementPayment => ({
   paymentId: r.id,
   gatewayPaymentId: r.gateway_payment_id,
   expectedMinor: r.expected_minor,
+  capturedOn: r.captured_on as LocalDate,
 });
 
-/** Our captured online payments of a collecting entity's credentials (the entity's merchant account, PAY-08). */
-const CAPTURED = `SELECT p.id, p.gateway_payment_id, (p.amount_minor + p.convenience_fee_minor) AS expected_minor
+/**
+ * Our captured online payments of a collecting entity's credentials (the entity's merchant account, PAY-08), with the
+ * property-local day of the capture ($4 is the property's time zone; R6).
+ */
+const CAPTURED = `SELECT p.id, p.gateway_payment_id, (p.amount_minor + p.convenience_fee_minor) AS expected_minor,
+        to_char(p.posted_at AT TIME ZONE $4, 'YYYY-MM-DD') AS captured_on
    FROM receivables.payment p
    JOIN receivables.gateway_credential c
      ON c.id = p.gateway_credential_id AND c.tenant_id = p.tenant_id AND c.property_id = p.property_id
@@ -136,12 +144,23 @@ export class PgSettlementRepository implements SettlementRepository {
     return rows[0] ? toImport(rows[0]) : null;
   }
 
+  async byUploadKey(uploadKey: string): Promise<SettlementImportRow | null> {
+    const { rows } = await this.client.query<ImportDbRow>(
+      `SELECT ${IMPORT_COLUMNS} FROM receivables.settlement_import
+        WHERE tenant_id = $1 AND property_id = $2 AND upload_key = $3`,
+      [this.tenantId, this.propertyId, uploadKey],
+    );
+    return rows[0] ? toImport(rows[0]) : null;
+  }
+
   async insert(row: SettlementImportRow, lines: readonly SettlementLineRow[]): Promise<boolean> {
+    // Either unique constraint (the file content of 0081, the upload key of 0085, C3) makes a concurrent second import a no-op.
     const { rowCount } = await this.client.query(
       `INSERT INTO receivables.settlement_import (id, tenant_id, property_id, collecting_entity_id, upload_key, file_sha256,
-         period_from, period_to, line_count, counts, flagged, imported_by, created_at, created_by, updated_by)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14)
-       ON CONFLICT (tenant_id, property_id, file_sha256) DO NOTHING`,
+         period_from, period_to, line_count, counts, flagged, imported_by, created_at, created_by, updated_by,
+         settlement_lag_days)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $14, $15)
+       ON CONFLICT DO NOTHING`,
       [
         row.id,
         this.tenantId,
@@ -157,6 +176,7 @@ export class PgSettlementRepository implements SettlementRepository {
         row.importedBy,
         row.createdAt,
         this.actorId,
+        row.settlementLagDays,
       ],
     );
     if (rowCount !== 1) return false;
@@ -241,18 +261,22 @@ export class PgSettlementRepository implements SettlementRepository {
     // The capture's property-local day (posted_at in the property zone), never the database day.
     const { rows } = await this.client.query<CapturedDbRow>(
       `${CAPTURED}
-          AND p.posted_at >= ($4::date)::timestamp AT TIME ZONE $6
-          AND p.posted_at < ($5::date + 1)::timestamp AT TIME ZONE $6
+          AND p.posted_at >= ($5::date)::timestamp AT TIME ZONE $4
+          AND p.posted_at < ($6::date + 1)::timestamp AT TIME ZONE $4
         ORDER BY p.posted_at, p.id`,
-      [this.tenantId, this.propertyId, input.collectingEntityId, input.from, input.to, input.timeZone],
+      [this.tenantId, this.propertyId, input.collectingEntityId, input.timeZone, input.from, input.to],
     );
     return rows.map(toSettlementPayment);
   }
 
-  async byGatewayIds(collectingEntityId: string, gatewayPaymentIds: readonly string[]): Promise<SettlementPayment[]> {
+  async byGatewayIds(
+    collectingEntityId: string,
+    gatewayPaymentIds: readonly string[],
+    timeZone: string,
+  ): Promise<SettlementPayment[]> {
     const { rows } = await this.client.query<CapturedDbRow>(
-      `${CAPTURED} AND p.gateway_payment_id = ANY($4::text[]) ORDER BY p.id`,
-      [this.tenantId, this.propertyId, collectingEntityId, [...gatewayPaymentIds]],
+      `${CAPTURED} AND p.gateway_payment_id = ANY($5::text[]) ORDER BY p.id`,
+      [this.tenantId, this.propertyId, collectingEntityId, timeZone, [...gatewayPaymentIds]],
     );
     return rows.map(toSettlementPayment);
   }
@@ -266,18 +290,21 @@ interface ReprintDbRow {
   kind: 'print' | 'resend';
   requested_by: string;
   receipt_version: number;
+  rendered_receipt_version: number | null;
   pdf_key: string | null;
   rendered_at: Date | null;
   delivery_outcome: ReceiptDeliveryOutcome | null;
   created_at: Date;
 }
-const REPRINT_COLUMNS = `id, receipt_id, kind, requested_by, receipt_version, pdf_key, rendered_at, delivery_outcome, created_at`;
+const REPRINT_COLUMNS = `id, receipt_id, kind, requested_by, receipt_version, rendered_receipt_version, pdf_key, rendered_at,
+  delivery_outcome, created_at`;
 const toReprint = (r: ReprintDbRow): ReceiptReprintRow => ({
   id: r.id,
   receiptId: r.receipt_id,
   kind: r.kind,
   requestedBy: r.requested_by,
   receiptVersion: r.receipt_version,
+  renderedReceiptVersion: r.rendered_receipt_version,
   pdfKey: r.pdf_key,
   renderedAt: r.rendered_at,
   deliveryOutcome: r.delivery_outcome,
@@ -328,12 +355,13 @@ export class PgReceiptReprintRepository implements ReceiptReprintRepository {
     return rows.map(toReprint);
   }
 
-  async markRendered(id: string, pdfKey: string, renderedAt: Date): Promise<boolean> {
+  async markRendered(id: string, pdfKey: string, renderedAt: Date, renderedReceiptVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.receipt_reprint
-          SET pdf_key = $4, rendered_at = $5, updated_at = now(), updated_by = $6, version = version + 1
+          SET pdf_key = $4, rendered_at = $5, rendered_receipt_version = $7, updated_at = now(), updated_by = $6,
+              version = version + 1
         WHERE tenant_id = $1 AND property_id = $2 AND id = $3 AND pdf_key IS NULL`,
-      [this.tenantId, this.propertyId, id, pdfKey, renderedAt, this.actorId],
+      [this.tenantId, this.propertyId, id, pdfKey, renderedAt, this.actorId, renderedReceiptVersion],
     );
     return rowCount === 1;
   }

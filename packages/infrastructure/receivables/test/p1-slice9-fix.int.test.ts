@@ -738,8 +738,9 @@ describe('PAY-11 B4 another collecting entity', () => {
     const f = await fixture();
     const { svc, upload, input, setLag } = await settle(f);
     await setLag(0);
-    const entity2 = value(await f.w.create(f.property, { replacesEntityId: f.entityId, replacesVersion: 1 })).body;
+    // Paid in full under the first entity, then a change to a second entity (OQ-67: no open balance remains).
     const [ours] = await paidOnline(f, 1);
+    const entity2 = value(await f.w.create(f.property, { replacesEntityId: f.entityId, replacesVersion: 1 })).body;
     const r = value(
       await svc.importReport(
         f.accountant,
@@ -751,11 +752,12 @@ describe('PAY-11 B4 another collecting entity', () => {
       ),
     );
     expect(r.body.counts).toMatchObject({ unknown: 1, matched: 0, missing: 0 });
+    // Other bytes (the same bytes for another entity are a 409, C2).
     const mine = value(
       await svc.importReport(
         f.accountant,
         f.property,
-        input(await upload(csv([`${ours!.gatewayPaymentId},payment,118000,0,0,INR`]))),
+        input(await upload(csv([`${ours!.gatewayPaymentId},payment,118000,1,0,INR`]))),
         f.w.meta,
       ),
     );

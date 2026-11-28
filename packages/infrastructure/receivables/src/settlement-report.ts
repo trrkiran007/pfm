@@ -13,7 +13,8 @@ import { domainError, err, ok, type DomainError, type Result } from '@propsquare
  * settled, created_at, settled_at, settlement_id, settlement_utr, order_id, method, notes, ...) is ignored: no personal data is
  * read or kept. A dashboard export with rupee decimals is refused (named in the refusal) rather than guessed (slice 9 report).
  * UTF-8 with an optional BOM, comma separated, RFC 4180 quoting, LF or CRLF. A refusal names the line and the column only, never
- * a cell's content.
+ * a cell's content. Fix pass (C4): line numbers are physical lines of the file; a duplicate header column, a row with more cells
+ * than the header and text after a closing quote are refused; a row of blanks is skipped; a bound stops the parse early.
  */
 export const SETTLEMENT_REPORT_COLUMNS = ['entity_id', 'type', 'amount', 'fee', 'tax'] as const;
 
@@ -25,12 +26,21 @@ const PAISE = /^-?\d{1,16}$/;
 const refuse = (message: string): DomainError =>
   domainError('VALIDATION_FAILED', 'The settlement report could not be read', [{ field: 'file', message }]);
 
-/** RFC 4180 rows; null when a quote is left open. */
-function rowsOf(text: string): string[][] | null {
-  const rows: string[][] = [];
+/** One record of the file and the physical line it starts on (newlines inside a quoted cell counted, C4). */
+interface Row {
+  readonly line: number;
+  readonly cells: readonly string[];
+}
+
+/** RFC 4180 records; a refusal message naming the physical line when a quote is left open or followed by text. */
+function rowsOf(text: string): Row[] | string {
+  const rows: Row[] = [];
   let row: string[] = [];
   let cell = '';
   let quoted = false;
+  let closed = false;
+  let line = 1;
+  let start = 1;
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (quoted) {
@@ -38,26 +48,39 @@ function rowsOf(text: string): string[][] | null {
         if (text[i + 1] === '"') {
           cell += '"';
           i++;
-        } else quoted = false;
-      } else cell += c;
+        } else {
+          quoted = false;
+          closed = true;
+        }
+      } else {
+        if (c === '\n' || (c === '\r' && text[i + 1] !== '\n')) line++;
+        cell += c;
+      }
       continue;
     }
-    if (c === '"' && cell === '') quoted = true;
-    else if (c === ',') {
+    if (c === ',') {
       row.push(cell);
       cell = '';
+      closed = false;
     } else if (c === '\n' || c === '\r') {
       if (c === '\r' && text[i + 1] === '\n') i++;
       row.push(cell);
-      rows.push(row);
+      rows.push({ line: start, cells: row });
       row = [];
       cell = '';
-    } else cell += c;
+      closed = false;
+      line++;
+      start = line;
+    } else if (closed) {
+      // C4: `"a"x` is not RFC 4180; refused rather than guessed.
+      return `line ${line}: a quoted cell is followed by text`;
+    } else if (c === '"' && cell === '') quoted = true;
+    else cell += c;
   }
-  if (quoted) return null;
+  if (quoted) return 'the file has an unterminated quote';
   if (cell !== '' || row.length > 0) {
     row.push(cell);
-    rows.push(row);
+    rows.push({ line: start, cells: row });
   }
   return rows;
 }
@@ -70,8 +93,14 @@ function paise(value: string): bigint | null {
 }
 
 export class RazorpaySettlementReportParser implements SettlementReportParser {
+  /**
+   * C4: with `maxLines` the parse stops after `maxLines + 1` non-empty data rows (the caller refuses more than `maxLines`), so an
+   * oversized report is never read whole. A duplicate header column, a row with more cells than the header and text after a
+   * closing quote are refused naming the physical line; a row of blanks (a spreadsheet's trailing row of commas) is skipped.
+   */
   parse(
     bytes: Uint8Array,
+    maxLines?: number,
   ): Result<{ readonly sha256: string; readonly lines: readonly SettlementLine[] }, DomainError> {
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     let text: string;
@@ -81,21 +110,28 @@ export class RazorpaySettlementReportParser implements SettlementReportParser {
       return err(refuse('the file is not UTF-8 text'));
     }
     if (text.includes('\u0000')) return err(refuse('the file is not UTF-8 text'));
-    if (text.startsWith('﻿')) text = text.slice(1);
+    if (text.startsWith('\uFEFF')) text = text.slice(1);
     const rows = rowsOf(text);
-    if (!rows) return err(refuse('the file has an unterminated quote'));
-    const header = rows[0]?.map((h) => h.trim().toLowerCase());
+    if (typeof rows === 'string') return err(refuse(rows));
+    const header = rows[0]?.cells.map((h) => h.trim().toLowerCase());
     if (!header || header.every((h) => h === '')) return err(refuse('the file has no header row'));
+    const seen = new Set<string>();
+    for (const h of header) {
+      if (h !== '' && seen.has(h))
+        return err(refuse(`line ${rows[0]!.line}: the header names the column ${h} more than once`));
+      seen.add(h);
+    }
     const at = new Map(header.map((h, i) => [h, i]));
     const missing = SETTLEMENT_REPORT_COLUMNS.filter((c) => !at.has(c));
     if (missing.length > 0) return err(refuse(`the header lacks the column(s) ${missing.join(', ')}`));
     const currencyAt = at.get('currency');
     const lines: SettlementLine[] = [];
-    for (let r = 1; r < rows.length; r++) {
-      const cells = rows[r]!;
-      const lineNo = r + 1;
-      if (cells.length === 1 && cells[0]!.trim() === '') continue;
+    const bound = maxLines === undefined ? Number.POSITIVE_INFINITY : maxLines + 1;
+    for (let r = 1; r < rows.length && lines.length < bound; r++) {
+      const { line: lineNo, cells } = rows[r]!;
+      if (cells.every((c) => c.trim() === '')) continue;
       if (cells.length < header.length) return err(refuse(`line ${lineNo}: the row has fewer cells than the header`));
+      if (cells.length > header.length) return err(refuse(`line ${lineNo}: the row has more cells than the header`));
       const cell = (name: (typeof SETTLEMENT_REPORT_COLUMNS)[number]) => cells[at.get(name)!]!.trim();
       const type = cell('type').toLowerCase();
       if (!TYPE.test(type)) return err(refuse(`line ${lineNo}: type is not an entry type`));

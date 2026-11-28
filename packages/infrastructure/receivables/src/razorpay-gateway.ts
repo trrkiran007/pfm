@@ -69,6 +69,8 @@ export function readRazorpayPayment(entity: unknown): GatewayPayment | null {
   const status = str(entity.status);
   if (!id || amount === null || !currency || !status) return null;
   const orderRef = readOrderRef(entity.notes);
+  // I5 slice 9 fix (C1): the method code only (card, upi, ...), never instrument data; absent when Razorpay names none.
+  const method = code(entity.method);
   return {
     paymentId: id,
     orderId: str(entity.order_id),
@@ -76,6 +78,7 @@ export function readRazorpayPayment(entity: unknown): GatewayPayment | null {
     currency,
     status,
     ...(orderRef ? { orderRef } : {}),
+    ...(method ? { method } : {}),
   };
 }
 

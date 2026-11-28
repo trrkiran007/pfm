@@ -70,6 +70,7 @@ interface PaymentDbRow {
   capture_review: 'amount_mismatch' | 'second_capture' | null;
   convenience_fee_minor: bigint;
   convenience_fee_method: ConvenienceFeeMethod | null;
+  captured_method: string | null;
   posted_at: Date | null;
   created_at: Date;
   version: number;
@@ -79,8 +80,8 @@ const PAYMENT_COLUMNS = `p.id, p.tenant_id, p.property_id, p.account_id, p.colle
   p.amount_minor, p.payment_date::text AS payment_date, p.reference, p.bank_name, p.instrument_upload_key, p.recorded_by,
   p.cash_limit_minor, p.backdate_limit_days, p.manual_allocation, p.cheque_number, p.cheque_date::text AS cheque_date,
   p.credit_on_receipt, p.gateway_credential_id, p.gateway_order_id, p.gateway_payment_id, p.order_invoice_ids, p.purpose,
-  p.booking_reference, p.opened_by, p.capture_review, p.convenience_fee_minor, p.convenience_fee_method, p.posted_at,
-  p.created_at, p.version`;
+  p.booking_reference, p.opened_by, p.capture_review, p.convenience_fee_minor, p.convenience_fee_method, p.captured_method,
+  p.posted_at, p.created_at, p.version`;
 
 const toPayment = (r: PaymentDbRow): PaymentRow => ({
   id: r.id,
@@ -117,6 +118,8 @@ const toPayment = (r: PaymentDbRow): PaymentRow => ({
   ...(r.convenience_fee_minor > 0n
     ? { convenienceFeeMinor: r.convenience_fee_minor, convenienceFeeMethod: r.convenience_fee_method }
     : {}),
+  // I5 slice 9 fix (C1, migration 0088): present only once a capture recorded a method.
+  ...(r.captured_method ? { capturedMethod: r.captured_method } : {}),
   postedAt: r.posted_at,
   createdAt: r.created_at,
   version: r.version,
@@ -305,7 +308,7 @@ export class PgPaymentRepository implements PaymentRepository {
   async update(row: PaymentRow, expectedVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.payment SET state = $4, posted_at = $5, version = $6, updated_at = now(), updated_by = $7,
-              credit_on_receipt = $9, gateway_payment_id = $10
+              credit_on_receipt = $9, gateway_payment_id = $10, captured_method = COALESCE($11, captured_method)
         WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $8`,
       [
         row.id,
@@ -318,6 +321,7 @@ export class PgPaymentRepository implements PaymentRepository {
         expectedVersion,
         row.creditOnReceipt ?? null,
         row.gatewayPaymentId ?? null,
+        row.capturedMethod ?? null,
       ],
     );
     return rowCount === 1;

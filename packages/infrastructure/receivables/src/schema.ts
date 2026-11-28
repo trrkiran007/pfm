@@ -68,6 +68,8 @@ export const propertyBilling = receivablesSchema.table('property_billing', {
   onlineOrderValidityMinutes: integer('online_order_validity_minutes').notNull().default(1440),
   // I5 slice 9 (migration 0080, PAY-09): the convenience fee rules per online method (JSON object).
   convenienceFees: jsonb('convenience_fees').notNull().default({}),
+  // I5 slice 9 fix (PAY-11, R6, migration 0086): days from capture to settlement, 0 to 30.
+  settlementLagDays: integer('settlement_lag_days').notNull().default(3),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),

@@ -118,6 +118,27 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
     return rowCount === 1;
   }
 
+  /** I5 slice 9 fix (PAY-11, R6, migration 0086): the settlement lag of the billing row, or null with no billing row. */
+  async settlementLagDays(): Promise<{ readonly days: number; readonly version: number } | null> {
+    const { rows } = await this.client.query<{ days: number; version: number }>(
+      `SELECT settlement_lag_days AS days, version FROM receivables.property_billing
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL`,
+      [this.tenantId, this.propertyId],
+    );
+    return rows[0] ? { days: rows[0].days, version: rows[0].version } : null;
+  }
+
+  /** R6: the lag written at `expectedVersion` (the billing row's shared version), bumping it. */
+  async saveSettlementLagDays(days: number, expectedVersion: number): Promise<boolean> {
+    const { rowCount } = await this.client.query(
+      `UPDATE receivables.property_billing
+          SET settlement_lag_days = $4, updated_at = now(), updated_by = $5, version = version + 1
+        WHERE tenant_id = $1 AND property_id = $2 AND version = $3 AND deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, expectedVersion, days, this.actorId],
+    );
+    return rowCount === 1;
+  }
+
   async save(settings: PaymentSettings, expectedVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.property_billing
