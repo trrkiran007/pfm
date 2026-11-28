@@ -179,6 +179,8 @@ describe('PAY-06 GET /properties/{propertyId}/payments/offline/allocation-previe
   });
 
   it('@isolation BR-ACC-01: another tenant, another property and an unknown account are 404 with one denial row per attempt', async () => {
+    // Self-contained: the isolation run (-t @isolation) skips the tests that would have made this account.
+    await freshInvoice('W-3');
     const account = await acct('W-3');
     const before = Number((await denialRows(h, account))[0]!.n);
     expect((await preview(await freshToken(h, b.admin), { accountId: account, amountMinor: 100 })).status).toBe(404);
