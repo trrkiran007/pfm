@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { DEMO_IDENTIFIERS, seedDemo, type DemoSeed } from '../scripts/seed-core';
+import { DEMO_GATEWAY_KEY_IDS, DEMO_IDENTIFIERS, seedDemo, type DemoSeed } from '../scripts/seed-core';
 import { startHarness, type Harness } from './support/harness';
 import { sql } from './support/receivables-s2';
 
@@ -145,5 +145,76 @@ describe('E2E-02 demo seed: idempotent and synthetic', () => {
       expect(m, `${m} is not an Indian mobile pattern`).not.toMatch(/^\+91[6-9]\d{9}$/);
     }
     for (const e of ids.emails) expect(e).toMatch(/@example\.test$/);
+  });
+});
+
+describe('E2E-03 demo seed: payments (I5 slice 8)', () => {
+  it('E2E-03 seed: every collecting entity of Demo Estates has one live fake gateway credential (a synthetic test key id), its webhook route under the tenant', async () => {
+    const rows = await sql<{ entity: string; key_id: string | null; n: string }>(
+      h,
+      `SELECT e.id AS entity, max(c.key_id) AS key_id, count(c.id)::text AS n
+         FROM receivables.collecting_entity e
+         LEFT JOIN receivables.gateway_credential c ON c.collecting_entity_id = e.id AND c.status = 'live'
+        WHERE e.property_id = ANY($1::uuid[]) AND e.deleted_at IS NULL
+        GROUP BY e.id`,
+      [[first.greenId, first.clubId]],
+    );
+    expect(rows).toHaveLength(2);
+    for (const r of rows) {
+      expect(r.n, r.entity).toBe('1');
+      expect(r.key_id, r.entity).toMatch(/^rzp_test_SEED[A-Z0-9]+$/);
+    }
+    expect(DEMO_GATEWAY_KEY_IDS).toEqual(expect.arrayContaining(rows.map((r) => r.key_id)));
+  });
+
+  it('E2E-03 seed: payment settings stay at the BRD defaults and the seed records no payment, receipt or gateway event', async () => {
+    const settings = await sql<Record<string, unknown>>(
+      h,
+      `SELECT partial_payments_enabled, partial_minimum_minor, credit_on_receipt, front_desk_cash_limit_minor::text AS cash_limit,
+              backdate_limit_days, bounce_charge_head_id, bounce_charge_minor, online_order_validity_minutes
+         FROM receivables.property_billing WHERE property_id = ANY($1::uuid[])`,
+      [[first.greenId, first.clubId]],
+    );
+    expect(settings).toHaveLength(2);
+    for (const s of settings)
+      expect(s).toEqual({
+        partial_payments_enabled: false,
+        partial_minimum_minor: null,
+        credit_on_receipt: false,
+        cash_limit: '2000000',
+        backdate_limit_days: 30,
+        bounce_charge_head_id: null,
+        bounce_charge_minor: null,
+        online_order_validity_minutes: 1440,
+      });
+    const [n] = await sql<{ n: string }>(
+      h,
+      `SELECT ((SELECT count(*) FROM receivables.payment WHERE property_id = ANY($1::uuid[]))
+             + (SELECT count(*) FROM receivables.receipt WHERE property_id = ANY($1::uuid[]))
+             + (SELECT count(*) FROM receivables.gateway_event WHERE property_id = ANY($1::uuid[])))::text AS n`,
+      [[first.greenId, first.clubId]],
+    );
+    expect(n!.n).toBe('0');
+  });
+
+  it('E2E-03 seed: a second run keeps one live credential per entity (no replacement, no new row)', async () => {
+    const count = async () =>
+      (
+        await sql<{ n: string }>(
+          h,
+          `SELECT count(*)::text AS n FROM receivables.gateway_credential WHERE property_id = ANY($1::uuid[])`,
+          [[first.greenId, first.clubId]],
+        )
+      )[0]!.n;
+    const before = await count();
+    await seedDemo({
+      services: h.built.services,
+      pool: h.built.pool,
+      otp: h.otp,
+      invites: h.invites,
+      migrate: (text, params) => h.db.superPool.query(text, params),
+    });
+    expect(await count()).toBe(before);
+    expect(before).toBe('2');
   });
 });
