@@ -67,6 +67,8 @@ export interface BrowserPage {
   bringToFront(): Promise<void>;
   /** I5 slice 8: every request the page makes (the verification page sends no token in a URL). */
   on(event: 'request', handler: (request: { url(): string }) => void): void;
+  /** Fix pass (B3, additive): the page's context (a PDF opened from the page arrives as a new page there). */
+  context(): BrowserContext;
 }
 export interface BrowserContext {
   newPage(): Promise<BrowserPage>;
@@ -142,8 +144,11 @@ export interface Journey {
   tabAudit(page: BrowserPage, url: string): Promise<TabAudit>;
   /** I5 slice 8: axe on the page as it is now (the fake checkout step and the public page included). */
   axeHere(page: BrowserPage, label: string): Promise<Array<Record<string, unknown>>>;
-  /** I5 slice 8: a page of a fresh context with no one signed in (the public verification page). */
-  anonymousPage(): Promise<BrowserPage>;
+  /**
+   * I5 slice 8: a page of a fresh context with no one signed in (the public verification page). Fix pass (B6, additive): an
+   * optional viewport (default 1280 x 800).
+   */
+  anonymousPage(viewport?: { readonly width: number; readonly height: number }): Promise<BrowserPage>;
   close(): Promise<void>;
 }
 
@@ -625,9 +630,9 @@ export async function startJourney(opts: {
         .map((v) => ({ page: label, id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help }));
     },
 
-    async anonymousPage() {
+    async anonymousPage(viewport) {
       const context = await browser.newContext({
-        viewport: { width: 1280, height: 800 },
+        viewport: viewport ? { width: viewport.width, height: viewport.height } : { width: 1280, height: 800 },
         baseURL: opts.webOrigin,
         locale: 'en-IN',
       });
