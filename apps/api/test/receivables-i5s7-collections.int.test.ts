@@ -8,6 +8,7 @@ import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './supp
 import { accountOf } from './support/receivables-s3';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { buildWorld, freshToken, type TenantWorld, type World } from './support/world';
+import { freshRateWindow } from './support/rate-window';
 
 /**
  * I5 slice 7 over HTTP and PostgreSQL (PAY-10, OQ-99, ADR-0008 A1, OQ-116, RCT-02, BR-ACC-01, BR-MNY-04, BR-MNY-06, NFR-07,
@@ -492,6 +493,7 @@ describe('PAY-10 / BR-ACC-01 the summary: validation, permission, isolation and 
     const auditor = await freshToken(h, a.auditor);
     let limited: { status: number; code: string } | null = null;
     let answered = 0;
+    await freshRateWindow();
     for (let i = 0; i < 90 && !limited; i++) {
       const r = await daily(auditor, { date: D });
       if (r.status === 429) {
@@ -634,6 +636,7 @@ describe('ADR-0008 A1 / OQ-116 / RCT-02 GET /properties/{propertyId}/receipts?nu
     const pm = await freshToken(h, a.pm);
     let limited: { status: number; code: string } | null = null;
     let answered = 0;
+    await freshRateWindow();
     for (let i = 0; i < 80 && !limited; i++) {
       const r = await h.get(`/properties/${P}/receipts`, pm, { number: target.number });
       if (r.status === 429) {

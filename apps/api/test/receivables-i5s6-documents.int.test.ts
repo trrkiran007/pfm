@@ -21,6 +21,7 @@ import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './supp
 import { accountOf, denialRows } from './support/receivables-s3';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { acceptInviteRaw, buildWorld, freshToken, switchTo, type TenantWorld, type World } from './support/world';
+import { freshRateWindow } from './support/rate-window';
 
 /**
  * I5 slice 6 over HTTP (RCT-01, RCT-03 to RCT-06, RCT-08, OQ-98, OQ-100, OQ-108, OQ-120, BR-ACC-01, BR-ACC-02, API-05, API-07,
@@ -498,6 +499,7 @@ describe('RCT-08 / ADR-0008 A2 and B the public verification route (OQ-160: POST
 
   it('NFR-07 / RCT-08: limited per source address: after 30 in a minute the answer is 429 RATE_LIMITED', async () => {
     const statuses: number[] = [];
+    await freshRateWindow();
     for (let i = 0; i < 31; i += 1)
       statuses.push((await verify({ token: UNKNOWN }, { 'x-forwarded-for': '198.51.100.77' })).status);
     expect(statuses.slice(0, 30).every((s) => s === 404 || s === 429)).toBe(true);

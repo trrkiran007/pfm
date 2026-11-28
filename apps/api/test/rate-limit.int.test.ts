@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEVICE, startHarness, type Harness } from './support/harness';
+import { freshRateWindow } from './support/rate-window';
 
 let h: Harness;
 beforeAll(async () => {
@@ -12,6 +13,7 @@ afterAll(async () => {
 describe('NFR-07 rate limits on auth endpoints (full pipeline)', () => {
   it('NFR-07: the 21st sign-in attempt within a minute from one IP is 429 RATE_LIMITED with Retry-After; reads are not limited', async () => {
     const statuses: number[] = [];
+    await freshRateWindow();
     for (let i = 0; i < 20; i++)
       statuses.push(
         (await h.post('/auth/login', null, { email: 'nobody@example.test', password: 'x', device: DEVICE })).status,

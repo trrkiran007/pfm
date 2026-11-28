@@ -14,6 +14,7 @@ import {
 import { parkingFixture } from './support/registry';
 import { createProperty } from './support/world';
 import { auditRows, buildWorld, freshToken, type World } from './support/world';
+import { freshRateWindow } from './support/rate-window';
 
 /**
  * I4 slice 2 fix pass: refusals and rules added in this pass, over HTTP against real PostgreSQL (OQ-70, BR-BIL-04,
@@ -260,6 +261,7 @@ describe('N1 / ADR-0008: the staff invoice list filters by its exact document nu
   it('N1: the number lookup is rate limited: past the window the answer is 429 RATE_LIMITED', async () => {
     let limited: { status: number; code: string } | null = null;
     let answered = 0;
+    await freshRateWindow();
     for (let i = 0; i < 80 && !limited; i++) {
       const r = await h.get(`/properties/${P.id}/invoices?number=${encodeURIComponent(inv.number)}`, admin);
       if (r.status === 429) limited = { status: r.status, code: r.body.error.code };

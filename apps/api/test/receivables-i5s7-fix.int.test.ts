@@ -8,6 +8,7 @@ import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './supp
 import { accountOf } from './support/receivables-s3';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { buildWorld, freshToken, switchTo, type TenantWorld, type World } from './support/world';
+import { freshRateWindow } from './support/rate-window';
 
 /**
  * I5 slice 7 fix pass over HTTP and PostgreSQL (PAY-10, OQ-167 to OQ-173, ADR-0008 A1 and C, NFR-07; contract-tester gaps 1 to
@@ -383,6 +384,7 @@ describe('OQ-170 / OQ-172 the number search (gaps 2 and 7)', () => {
     const pm = await freshToken(h, a.pm);
     const fy = num.split('/')[1]!;
     let invoice429 = -1;
+    await freshRateWindow();
     for (let i = 0; i < 40 && invoice429 < 0; i++) {
       const r = await h.get(`/properties/${P}/invoices`, pm, { number: `INV/${fy}/000001` });
       if (r.status === 429) invoice429 = i;
@@ -406,6 +408,7 @@ describe('OQ-170 / OQ-172 the number search (gaps 2 and 7)', () => {
     const signedIn = await freshToken(h, a.frontDesk2);
     const inAlpha = await switchTo(h, signedIn, { tenantId: a.tenantId, propertyId: a.p2 });
     let spent = false;
+    await freshRateWindow();
     for (let i = 0; i < 40 && !spent; i++) {
       const r = await h.get(`/properties/${a.p2}/receipts`, inAlpha, { number: num });
       if (r.status === 429) spent = true;

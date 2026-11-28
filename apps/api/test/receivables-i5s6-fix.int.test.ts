@@ -24,6 +24,7 @@ import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './supp
 import { accountOf, denialRows } from './support/receivables-s3';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { acceptInviteRaw, buildWorld, freshToken, switchTo, type TenantWorld, type World } from './support/world';
+import { freshRateWindow } from './support/rate-window';
 
 /**
  * I5 slice 6 fix over HTTP and PostgreSQL (RCT-01, RCT-03 to RCT-06, RCT-08, OQ-108, OQ-159, OQ-160, OQ-161, BR-ACC-01, NFR-07,
@@ -298,6 +299,7 @@ describe('RCT-08 / OQ-159 / OQ-160 the public verification over HTTP and Postgre
     const unknown = 'AQ' + 'ZZZZEfGhIjKlMnOpQrSt_-AbCdEfGhIjKlMnOpQrSt'.slice(0, 42);
     const source = freshSource();
     const statuses: number[] = [];
+    await freshRateWindow();
     for (let i = 0; i < 30; i += 1) statuses.push((await verify({ token: unknown }, source)).status);
     expect(statuses.every((s) => s === 404)).toBe(true);
     const limited = await verify({ token: unknown }, source);
