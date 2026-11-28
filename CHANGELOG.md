@@ -16,6 +16,11 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
 - Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
 
+### Added (I5 slice 7: daily collections and receipt number search)
+- Daily collection summary `GET .../collections/daily` by mode, collector and both, with cheques subject to realisation shown apart, reversals and bounces on their posting day, and pending payments as at the day's end (PAY-10, OQ-167, OQ-169, OQ-171, OQ-173).
+- Front desk sees its own collections through a new self-scoped `collections` grant (OQ-168).
+- Staff receipt number search, and the number without its series prefix on invoices and receipts (ADR-0008 A1 and addendum C, OQ-116, OQ-170); the number budget is per tenant and user (OQ-172).
+
 ### Added (I5 slice 6: receipt PDFs, template, delivery, verification)
 - Per-property document template with logo, signature and footer, versioned and recorded with each receipt and each invoice posted after the change (RCT-04, OQ-100, OQ-162).
 - Receipt PDFs rendered by the worker within 60 seconds from facts fixed at issue, a key per render, names printed as at issue and a dash after erasure; cancelled and provisional copies (RCT-01, RCT-03, RCT-06, BR-PAY-05, OQ-161).
