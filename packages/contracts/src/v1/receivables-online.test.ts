@@ -103,6 +103,10 @@ describe('BR-PAY-01 / BR-PAY-09 the bodies and the answer', () => {
         'receipt',
         'createdAt',
         'version',
+        // I5 slice 9 fix (owner ruling R4, coordinator default C1): optional, present only with a payer-borne fee.
+        'convenienceFee',
+        'orderAmountMinor',
+        'checkoutRestriction',
       ].sort(),
     );
     expect(Object.keys(OnlinePaymentView.shape.checkout.shape).sort()).toEqual(['keyId', 'orderId', 'provider']);

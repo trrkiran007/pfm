@@ -90,6 +90,10 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // I5 slice 6 (ADR-0007, RCT-04, OQ-100, OQ-113; the OQ-135 precedent): a template image upload issues and records a key,
       // so a retried request must return the same key, freshly signed. Appended; the existing entries are unchanged.
       'POST /properties/{propertyId}/document-template/image-uploads',
+      // I5 slice 9 fix (coordinator default C7, OQ-113 ruling: appended): a re-print and a re-send honour an optional key, so a
+      // retried request answers the first copy. Appended in route order; the existing entries are unchanged.
+      'POST /properties/{propertyId}/receipts/{receiptId}/reprints',
+      'POST /properties/{propertyId}/receipts/{receiptId}/resend',
     ]);
   });
 });

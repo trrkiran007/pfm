@@ -124,6 +124,8 @@ describe('PAY-10 the daily collection summary route', () => {
         'reversals',
         'timezone',
         'totals',
+        // I5 slice 9 fix (owner ruling R4): optional, the day's convenience fee line while pay.convenience_fee is on.
+        'convenienceFees',
       ].sort(),
     );
     const text = JSON.stringify(examples.getDailyCollections.response);

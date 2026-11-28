@@ -34,6 +34,8 @@ describe('RCT-01 render requests of receipt events', () => {
       'statement',
       'receipt_issued',
       'receipt_cancelled',
+      // I5 slice 9 fix (owner ruling R5): a duplicate copy, its own lower-priority kind (appended).
+      'receipt_copy',
     ]);
   });
 

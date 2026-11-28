@@ -169,10 +169,10 @@ describe('PAY-09 / PAY-11 / RCT-07 schemas and synthetic examples', () => {
     expect(PayMyInvoiceBody.safeParse({ method: 'cash' }).success).toBe(false);
   });
 
-  it('OQ-08: the fee line is on the staff payment detail (optional) and on its own daily read; the pinned answers keep their keys', () => {
-    // The order answer and the daily summary have pinned key lists (slice 9 OQ): they do not gain the fee fields.
-    expect(Object.keys(OnlinePaymentView.shape)).not.toContain('convenienceFee');
-    expect(Object.keys(DailyCollectionsView.shape)).not.toContain('convenienceFees');
+  it('OQ-08: the fee line is on the staff payment detail (optional), on its own daily read and (R4) optional on the order answer and the daily summary', () => {
+    // I5 slice 9 fix (owner ruling R4): the two pinned key lists gain the optional fee fields.
+    expect(OnlinePaymentView.shape.convenienceFee.isOptional()).toBe(true);
+    expect(DailyCollectionsView.shape.convenienceFees.isOptional()).toBe(true);
     const gateway = {
       orderId: 'order_SYNTH0000001',
       paymentId: 'pay_SYNTH0000001',
