@@ -16,6 +16,12 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
 - Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
 
+### Added (I5 slice 6: receipt PDFs, template, delivery, verification)
+- Per-property document template with logo, signature and footer, versioned and recorded with each receipt and each invoice posted after the change (RCT-04, OQ-100, OQ-162).
+- Receipt PDFs rendered by the worker within 60 seconds from facts fixed at issue, a key per render, names printed as at issue and a dash after erasure; cancelled and provisional copies (RCT-01, RCT-03, RCT-06, BR-PAY-05, OQ-161).
+- Signed receipt PDF links for staff and `/me`, the staff instrument link, and delivery after render on the plan's channels (API-07, RCT-05, OQ-108).
+- Public verification `POST /api/v1/public/receipts/verifications` answering five fields, with a tenant-carrying token printed as a QR and code in the link fragment (RCT-08, OQ-159, OQ-160, OQ-163, ADR-0008 addendum B, ADR-0017).
+
 ### Added (I5 slice 5: payment reversal with approval, partial payment and advance)
 - Payment reversal with four-eyes approval: request, approve and reject routes; approval reverses allocations and applied credit, reopens invoices, writes one ledger row and cancels the receipt keeping its number; online reversals move only our books (PAY-07, RCT-06, BR-PAY-08, OQ-07, OQ-152 to OQ-158, ADR-0011 addendum D). Migrations 0070 and 0071 (receivables).
 - A reversal approval runs the full posting-gate check, and a waiting reversal request blocks a collecting-entity change (OQ-155).
