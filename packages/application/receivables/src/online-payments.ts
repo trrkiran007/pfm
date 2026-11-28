@@ -132,12 +132,6 @@ export interface OnlinePaymentDto {
   readonly receipt: ReceiptRefDto | null;
   readonly createdAt: string;
   readonly version: number;
-  /**
-   * I5 slice 9 (PAY-09, OQ-08): present only when the payer bears a convenience fee: the fee as its own line, the method it was
-   * computed for and the order amount at the gateway (`amountMinor` plus the fee). The fee is never allocated or advance.
-   */
-  readonly convenienceFee?: { readonly method: ConvenienceFeeMethod | null; readonly amountMinor: number };
-  readonly orderAmountMinor?: number;
 }
 
 export interface CreateOnlineOrderInput {
@@ -211,16 +205,6 @@ function onlineView(
     receipt: rel.receipt ? { id: rel.receipt.id, number: rel.receipt.number, state: rel.receipt.state } : null,
     createdAt: row.createdAt.toISOString(),
     version: row.version,
-    // PAY-09: absent unless the payer bore a fee, so every answer without one is exactly as before.
-    ...((row.convenienceFeeMinor ?? 0n) > 0n
-      ? {
-          convenienceFee: {
-            method: row.convenienceFeeMethod ?? null,
-            amountMinor: toMinor(row.convenienceFeeMinor ?? 0n),
-          },
-          orderAmountMinor: toMinor(row.amountMinor + (row.convenienceFeeMinor ?? 0n)),
-        }
-      : {}),
   };
 }
 

@@ -247,8 +247,12 @@ describe('PAY-09 convenience fee over PostgreSQL (migration 0080)', () => {
       ),
     ).body;
     expect(o.amountMinor).toBe(118_000);
-    expect(o.convenienceFee).toEqual({ method: 'card', amountMinor: 2_360 });
-    expect(o.orderAmountMinor).toBe(120_360);
+    // The order answer keeps its pinned keys (slice 9 OQ); the staff payment detail shows the fee as its own line.
+    const detail = value(await f.offline.get(f.accountant, f.property, o.paymentId, f.w.meta));
+    expect(detail.gateway).toMatchObject({
+      convenienceFee: { method: 'card', amountMinor: 2_360 },
+      orderAmountMinor: 120_360,
+    });
     expect(f.gateway.orders.get(o.checkout.orderId)?.amountMinor).toBe(120_360n);
     await capture(f, f.online, o.checkout.orderId);
     const [p] = await rows<{ state: string; amount: string; fee: string; method: string; review: string | null }>(
@@ -396,16 +400,17 @@ describe('PAY-09 convenience fee over PostgreSQL (migration 0080)', () => {
     ).toBe('23514');
   });
 
-  it('PAY-10 / OQ-08: the daily summary shows the day’s fees as their own line, outside collected; a day without a fee shows none', async () => {
+  it('PAY-10 / OQ-08: the day’s fees are their own line beside the daily summary, outside collected; a day without a fee shows zero', async () => {
     const f = await fixture();
     await setCardFee(f);
+    const fees = new ConvenienceFeeService(f.w.deps);
     const daily = new DailyCollectionsService(
       f.w.deps,
       { collectorNames: async () => new Map() },
       { alert: () => undefined },
     );
-    const empty = value(await daily.summary(f.accountant, f.property, { date: TODAY }, f.w.meta));
-    expect('convenienceFees' in empty).toBe(false);
+    const empty = value(await fees.dayFees(f.accountant, f.property, { date: TODAY }, f.w.meta));
+    expect(empty.convenienceFees).toEqual({ count: 0, amountMinor: 0 });
     const inv = await invoice(f);
     const o = value(
       await f.online.createOrder(
@@ -417,9 +422,19 @@ describe('PAY-09 convenience fee over PostgreSQL (migration 0080)', () => {
       ),
     ).body;
     await capture(f, f.online, o.checkout.orderId);
+    const line = value(await fees.dayFees(f.accountant, f.property, { date: TODAY }, f.w.meta));
+    expect(line).toEqual({
+      propertyId: f.property,
+      date: TODAY,
+      timezone: 'Asia/Kolkata',
+      currency: 'INR',
+      convenienceFees: { count: 1, amountMinor: 2_360 },
+    });
     const s = value(await daily.summary(f.accountant, f.property, { date: TODAY }, f.w.meta));
-    expect(s.convenienceFees).toEqual({ count: 1, amountMinor: 2_360 });
     expect(s.totals.collected).toEqual({ count: 1, amountMinor: 118_000 });
+    expect('convenienceFees' in s).toBe(false);
+    const frontDesk = await fees.dayFees(f.w.actor('FRONT_DESK', f.property), f.property, { date: TODAY }, f.w.meta);
+    expect(!frontDesk.ok && frontDesk.error.code).toBe('FORBIDDEN');
   });
 });
 

@@ -15,7 +15,7 @@ import {
   type ConvenienceFeeMethod,
   type ConvenienceFees,
 } from '@propsquare/domain-receivables';
-import { domainError, err, ok, type Actor } from '@propsquare/shared-kernel';
+import { domainError, err, localDateInZone, ok, type Actor, type LocalDate } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, versionConflict } from './access';
 import { toMinor } from './dto';
 import type { R, ReceivablesDeps } from './ports';
@@ -35,6 +35,18 @@ export interface ConvenienceFeesDto {
 
 /** A patch: the methods named are replaced whole; the others keep their rule. */
 export type ConvenienceFeesPatch = Readonly<Record<string, unknown>>;
+
+/**
+ * PAY-09 / PAY-10 / OQ-08: the convenience fees payers bore on the online payments captured on one property-local day, as their own
+ * line beside the daily collection summary (never inside collected: the fee is not allocated or advance).
+ */
+export interface DailyConvenienceFeesDto {
+  readonly propertyId: string;
+  readonly date: string;
+  readonly timezone: string;
+  readonly currency: 'INR';
+  readonly convenienceFees: { readonly count: number; readonly amountMinor: number };
+}
 
 const disabled = () =>
   err(appError(AppErrorCodes.FEATURE_DISABLED, 'This setting is not enabled', [{ field: 'convenienceFees' }]));
@@ -127,5 +139,33 @@ export class ConvenienceFeeService {
         }),
       ),
     );
+  }
+  /**
+   * PAY-09 / PAY-10 / OQ-08: the day's fee line (today in the property zone when no date is given, BR-MNY-06), behind the flag.
+   * Read by the unrestricted readers of the daily collection summary (front desk records no online payment, so it is refused).
+   */
+  async dayFees(
+    actor: Actor,
+    propertyId: string,
+    query: { readonly date?: LocalDate | undefined },
+    meta: RequestMeta,
+  ): R<DailyConvenienceFeesDto> {
+    const e = await enter(this.d, actor, propertyId, 'collections:read', meta, { type: 'collections' });
+    if (!e.ok) return e;
+    if (!(await this.d.flags.isEnabled(e.value.tenantId, 'pay.convenience_fee'))) return disabled();
+    const timezone = e.value.timezone;
+    const date = query.date ?? localDateInZone(this.d.clock.now(), timezone);
+    const fees = await this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, (tx) =>
+      tx.collections.dayConvenienceFees
+        ? tx.collections.dayConvenienceFees(date, timezone)
+        : Promise.resolve({ count: 0, amountMinor: 0n }),
+    );
+    return ok({
+      propertyId,
+      date,
+      timezone,
+      currency: 'INR',
+      convenienceFees: { count: fees.count, amountMinor: toMinor(fees.amountMinor) },
+    });
   }
 }
