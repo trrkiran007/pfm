@@ -81,6 +81,12 @@ export interface RouteDef {
    */
   readonly idempotencyKeyOptional?: string;
   /**
+   * I5 slice 9 fix (ADR-0007, coordinator default C7, OQ-113): the write honours an optional `Idempotency-Key` (a repeat answers
+   * the first result; the same key with another request is 422 IDEMPOTENCY_KEY_REUSED). The header is documented optional with
+   * this description and the route is listed among the idempotent ones; without a key each request is a new write.
+   */
+  readonly idempotencyOptional?: string;
+  /**
    * C1: the stable business codes this operation can answer, per status. Idempotent writes also answer the
    * Idempotency-Key codes (see `codesOf`).
    */
@@ -112,6 +118,11 @@ export function codesOf(route: RouteDef): Record<number, string[]> {
       out[Number(status)] = [...(out[Number(status)] ?? []), ...list];
     }
   }
+  // C7: an optional key can be malformed (400) or reused for another request (422); a missing key is no error.
+  if (route.idempotencyOptional) {
+    out[400] = [...(out[400] ?? []), 'IDEMPOTENCY_KEY_INVALID'];
+    out[422] = [...(out[422] ?? []), 'IDEMPOTENCY_KEY_REUSED'];
+  }
   // m10: a code the route already lists for a status (IDEMPOTENCY_KEY_REQUIRED on a 400) is named once.
   for (const status of Object.keys(out)) out[Number(status)] = [...new Set(out[Number(status)])];
   return out;
@@ -119,6 +130,9 @@ export function codesOf(route: RouteDef): Record<number, string[]> {
 
 /** The documented `Idempotency-Key` header of a route marked idempotent, otherwise undefined (ADR-0007). */
 export function idempotencyHeaderOf(route: RouteDef) {
+  // C7: a route that honours an optional key documents it optional.
+  if (route.idempotencyOptional)
+    return { name: 'Idempotency-Key', in: 'header' as const, required: false, schema: IdempotencyKeyHeaderSchema };
   if (!route.idempotent) return undefined;
   return {
     name: 'Idempotency-Key',
@@ -3271,6 +3285,38 @@ export const V1_ROUTES: readonly RouteDef[] = [
     errors: [400, 403, 404],
   }),
   RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payment-settings/settlement-lag',
+    operationId: 'getSettlementLag',
+    tag: 'payments',
+    codes: P1D.codes.getSettlementLag,
+    examples: P1D.examples.getSettlementLag,
+    summary: 'Read the settlement lag of a property (days from capture to settlement, 3 until changed)',
+    description:
+      'PAY-11 / R6, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). A capture of day C settles on C + lag, so an import of settlement days expects the captures up to the lag before their end and shows the later ones as awaiting_settlement. The version is the one the payment and billing settings share. Read by the payment settings readers (tenant admin, property manager, accountant, auditor).',
+    requirements: ['PAY-11', 'Q-12', 'OQ-110'],
+    params: RC.ReceivablesParams,
+    query: P1.SettlementLagReadQuery,
+    response: P1.SettlementLagView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/payment-settings/settlement-lag',
+    operationId: 'updateSettlementLag',
+    tag: 'payments',
+    codes: P1D.codes.updateSettlementLag,
+    examples: P1D.examples.updateSettlementLag,
+    summary: 'Change the settlement lag of a property (0 to 30 days; optimistic shared version)',
+    description:
+      'PAY-11 / R6 / OQ-110, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Tenant administrator and property manager. A stale version (shared with the payment and billing settings) is 409 VERSION_CONFLICT. Audited.',
+    requirements: ['PAY-11', 'Q-12', 'OQ-110'],
+    params: RC.ReceivablesParams,
+    body: P1.PatchSettlementLagBody,
+    response: P1.SettlementLagView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
     method: 'post',
     path: '/properties/{propertyId}/settlements/uploads',
     operationId: 'requestSettlementUpload',
@@ -3297,12 +3343,12 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: P1D.examples.importSettlementReport,
     summary: 'Import an uploaded settlement report and match it to the captured online payments',
     description:
-      'PAY-11 / OQ-99 / NFR-13, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Tenant administrator, property manager and accountant (payment:update). The file (Razorpay settlement reconciliation CSV: entity_id, type, amount, fee and tax in integer paise; currency INR when present; other columns ignored) is matched by gateway payment id to the captured online payments of the collecting entity: matched, amount_mismatch (the gross amount against the order amount, the amount plus any convenience fee), unknown (not ours), duplicate_line, ignored (refunds and other types) and missing (ours captured in the period, at most 31 property-local days, that no line names). Every flagged outcome is alerted; nothing is corrected and no payment changes. Idempotent on the file: the same bytes again answer 200 with the first import. A malformed file is 400 naming the line and the column only.',
-    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'NFR-13', 'BR-MNY-01', 'ADR-0008'],
+      'PAY-11 / OQ-99 / NFR-13, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Tenant administrator, property manager and accountant (payment:update). The period is settlement days (the property-local days the gateway settled on, at most 31). The file (Razorpay settlement reconciliation CSV: entity_id, type, amount, fee and tax in integer paise; currency INR when present; other columns ignored) is matched by gateway payment id to the captured online payments of the collecting entity: matched, amount_mismatch (the gross amount against the order amount, the amount plus any convenience fee), unknown (not ours), duplicate_line, ignored (settlement and transfer totals), non_payment_entry (refund, adjustment, dispute or chargeback lines, flagged), missing (ours that should have settled in the period: captured up to the stored settlement lag before its end, 3 days by default, and named by no line) and awaiting_settlement (ours captured within the lag, settling later; not flagged). Every flagged outcome is alerted through the outbox; nothing is corrected and no payment changes. Idempotent on the file: the same bytes with the same entity and period answer 200 with the first import; the same bytes with another entity or period are 409 INVALID_STATE file_imported_with_other_parameters, and an upload key already used by another import is 409 INVALID_STATE upload_key_used (both name the first import). A collecting entity of another property or tenant is 404 and is logged. A malformed file is 400 naming the physical line and the column only; a report has at most 10,000 lines. Limited per user like the upload (429).',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'NFR-13', 'NFR-07', 'BR-MNY-01', 'ADR-0008', 'BR-ACC-01'],
     params: RC.ReceivablesParams,
     body: P1.SettlementImportBody,
     response: P1.SettlementImportView,
-    errors: [400, 403, 404],
+    errors: [400, 403, 404, 409, 429],
   }),
   RCV({
     method: 'get',
@@ -3362,8 +3408,10 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: P1D.examples.requestReceiptReprint,
     summary: 'Re-print a receipt: a duplicate copy rendered by the worker, marked "Duplicate"',
     description:
-      'RCT-07 / OQ-161, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). Staff with receipt:read (every staff role, the BRD receipts row; the consumer re-downloads under /me). The copy is rendered from the facts and names fixed at the first render, in the receipt’s state now, under a key of its own; never a new number. 409 INVALID_STATE pdf_not_rendered until the first render is done. Audited; limited per user with re-sends (429). Fetch it with GET .../reprints/{reprintId}/pdf.',
-    requirements: ['RCT-07', 'OQ-161', 'Q-12', 'ADR-0008', 'NFR-07'],
+      'RCT-07 / OQ-161, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). receipt.copy:create (owner ruling R3): tenant administrator, property manager, accountant and front desk; the auditor reads receipts and their copies but asks none; the consumer re-downloads under /me. The copy is rendered from the facts and names fixed at the first render, in the receipt’s state now, under a key of its own; never a new number. 409 INVALID_STATE pdf_not_rendered until the first render is done. An optional Idempotency-Key answers a repeat with the first copy. Audited; limited per user with re-sends (429). Fetch it with GET .../reprints/{reprintId}/pdf.',
+    requirements: ['RCT-07', 'OQ-161', 'Q-12', 'ADR-0008', 'ADR-0007', 'NFR-07'],
+    idempotencyOptional:
+      'ADR-0007 / C7: optional; a repeat with the same key answers the first copy, the same key with another request is 422.',
     params: RP.ReceiptItemParams,
     response: P1.ReceiptReprintView,
     errors: [403, 404, 409, 429],
@@ -3378,8 +3426,10 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: P1D.examples.resendReceipt,
     summary: 'Re-send a receipt to its payer: a duplicate copy delivered on the enabled channels',
     description:
-      'RCT-07 / RCT-05 / OQ-108, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). Staff with receipt:read. A duplicate copy (as a re-print) goes to the payer stored with the receipt through the notification port on each channel the plan enables; the outcome is recorded on the copy. 409 INVALID_STATE pdf_not_rendered until the first render, or no_recipient when the receipt has no payer. Audited; limited per user with re-prints (429).',
-    requirements: ['RCT-07', 'RCT-05', 'OQ-108', 'OQ-161', 'Q-12', 'NFR-07'],
+      'RCT-07 / RCT-05 / OQ-108, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). receipt.copy:create (owner ruling R3: not the auditor). A duplicate copy (as a re-print) goes to the payer stored with the receipt through the notification port on each channel the plan enables; the outcome is recorded on the copy. A cancelled receipt may be re-sent (the copy prints Cancelled and Duplicate). 409 INVALID_STATE pdf_not_rendered until the first render, or no_recipient when the receipt has no payer. An optional Idempotency-Key answers a repeat with the first copy. Audited; limited per user with re-prints and to 5 re-sends of one receipt an hour across users (429, scope receipt).',
+    requirements: ['RCT-07', 'RCT-05', 'OQ-108', 'OQ-161', 'Q-12', 'ADR-0007', 'NFR-07'],
+    idempotencyOptional:
+      'ADR-0007 / C7: optional; a repeat with the same key answers the first copy, the same key with another request is 422.',
     params: RP.ReceiptItemParams,
     response: P1.ReceiptReprintView,
     errors: [403, 404, 409, 429],
@@ -3468,10 +3518,11 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       // T1: a body the JSON parser refuses as too large is answered 413 PAYLOAD_TOO_LARGE on every route that takes a body.
       ...(r.body && !r.bodyReadByRoute ? [413] : []),
     ]);
+    const optionalKey = r.idempotencyKeyOptional ?? r.idempotencyOptional;
     const idempotencyHeader: z.ZodRawShape = r.idempotent
       ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema }
-      : r.idempotencyKeyOptional
-        ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema.optional().describe(r.idempotencyKeyOptional) }
+      : optionalKey
+        ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema.optional().describe(optionalKey) }
         : {};
     const responses: Record<string, unknown> = {
       [r.status ?? 200]:

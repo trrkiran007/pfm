@@ -25,7 +25,14 @@ export const codes = {
   getMyInvoicePayQuote: { 400: ['VALIDATION_FAILED'], ...flagged, 409: ['INVALID_STATE'] },
   getDailyConvenienceFees: { 400: ['VALIDATION_FAILED'], ...flagged },
   requestSettlementUpload: { ...flagged, 429: ['RATE_LIMITED'] },
-  importSettlementReport: { 400: ['VALIDATION_FAILED'], ...flagged },
+  importSettlementReport: {
+    400: ['VALIDATION_FAILED'],
+    ...flagged,
+    409: ['INVALID_STATE'],
+    429: ['RATE_LIMITED'],
+  },
+  getSettlementLag: { ...flagged },
+  updateSettlementLag: { 400: ['VALIDATION_FAILED'], ...flagged, 409: ['VERSION_CONFLICT'] },
   listSettlementImports: { 400: ['VALIDATION_FAILED'], ...flagged },
   getSettlementImport: { ...flagged },
   listSettlementLines: { 400: ['VALIDATION_FAILED'], ...flagged },
@@ -43,6 +50,7 @@ const reprint = {
   deliveryOutcome: null,
   requestedAt: '2026-11-27T05:30:00.000Z',
   renderedAt: null,
+  renderedReceiptVersion: null,
 };
 
 const settlementImport = {
@@ -51,8 +59,18 @@ const settlementImport = {
   collectingEntityId: ENTITY,
   periodFrom: '2026-11-27',
   periodTo: '2026-11-27',
+  settlementLagDays: 3,
   lineCount: 3,
-  counts: { matched: 1, amount_mismatch: 1, unknown: 0, missing: 1, duplicate_line: 0, ignored: 1 },
+  counts: {
+    matched: 1,
+    amount_mismatch: 1,
+    unknown: 0,
+    missing: 1,
+    duplicate_line: 0,
+    ignored: 1,
+    awaiting_settlement: 1,
+    non_payment_entry: 0,
+  },
   flagged: 2,
   importedBy: ACCOUNTANT,
   importedAt: '2026-11-28T04:30:00.000Z',
@@ -109,6 +127,11 @@ export const examples = {
       currency: 'INR' as const,
       convenienceFees: { count: 1, amountMinor: 2360 },
     },
+  },
+  getSettlementLag: { response: { settlementLagDays: 3, version: 4 } },
+  updateSettlementLag: {
+    request: { version: 4, settlementLagDays: 2 },
+    response: { settlementLagDays: 2, version: 5 },
   },
   requestSettlementUpload: {
     response: {
@@ -170,6 +193,7 @@ export const examples = {
           state: 'rendered' as const,
           deliveryOutcome: 'sent' as const,
           renderedAt: '2026-11-27T05:30:20.000Z',
+          renderedReceiptVersion: 1,
         },
       ],
     },

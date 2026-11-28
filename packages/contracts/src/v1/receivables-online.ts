@@ -93,6 +93,18 @@ export const OnlinePaymentView = z
       .nullable(),
     createdAt: z.string().datetime(),
     version: z.number().int(),
+    // I5 slice 9 fix (PAY-09, OQ-08, owner ruling R4, coordinator default C1; additive): present only with a payer-borne fee.
+    convenienceFee: z
+      .object({ method: PaymentMethodSchema.nullable(), amountMinor: z.number().int().min(1) })
+      .optional()
+      .openapi({ description: 'OQ-08: the convenience fee the payer bore, its own line; absent without one.' }),
+    orderAmountMinor: z.number().int().optional().openapi({
+      description: 'OQ-08: the order amount at the gateway (the amount plus the fee); absent without a fee.',
+    }),
+    checkoutRestriction: z.object({ method: PaymentMethodSchema }).optional().openapi({
+      description:
+        'C1: hosted checkout is to be opened for this method only (the fee was computed for it); a method, never an amount. A capture by another method still posts and is flagged method_mismatch.',
+    }),
   })
   .openapi('OnlinePayment');
 

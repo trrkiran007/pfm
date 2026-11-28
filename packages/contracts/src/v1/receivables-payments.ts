@@ -392,9 +392,9 @@ const PaymentGatewayView = z
       description: 'The gateway payment id once the gateway reported a capture; null before.',
       example: 'pay_SYNTH0000001',
     }),
-    captureReview: z.enum(['amount_mismatch', 'second_capture']).nullable().openapi({
+    captureReview: z.enum(['amount_mismatch', 'second_capture', 'method_mismatch']).nullable().openapi({
       description:
-        'OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121).',
+        'OQ-142: why a capture was posted straight to advance credit and flagged for review; method_mismatch (I5 slice 9 fix, C1): the order was paid by another method than the one its convenience fee was computed for (posted as usual, the fee unchanged); null otherwise. Clients tolerate values added later (OQ-121).',
     }),
     // I5 slice 9 (PAY-09, OQ-08, additive): present only when the payer bore a convenience fee.
     convenienceFee: z

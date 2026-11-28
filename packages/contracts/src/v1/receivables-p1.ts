@@ -165,17 +165,29 @@ export const SettlementImportBody = z
   .object({
     uploadKey: SettlementKeySchema,
     collectingEntityId: UuidV7Schema.openapi({ description: 'PAY-08: the entity whose merchant account settled.' }),
-    periodFrom: LocalDateSchema,
-    periodTo: LocalDateSchema.openapi({ description: 'At most 31 property-local days after periodFrom, inclusive.' }),
+    // I5 slice 9 fix (owner ruling R6): the period is settlement days, the property-local days the gateway settled on.
+    periodFrom: LocalDateSchema.describe('R6: the first settlement day of the report (the day the gateway settled).'),
+    periodTo: LocalDateSchema.describe(
+      'R6: the last settlement day of the report, at most 31 property-local days after periodFrom, inclusive.',
+    ),
   })
   .strict()
   .openapi('SettlementImportBody');
 
 const OutcomeSchema = z
-  .enum(['matched', 'amount_mismatch', 'unknown', 'missing', 'duplicate_line', 'ignored'])
+  .enum([
+    'matched',
+    'amount_mismatch',
+    'unknown',
+    'missing',
+    'duplicate_line',
+    'ignored',
+    'awaiting_settlement',
+    'non_payment_entry',
+  ])
   .openapi('SettlementOutcome', {
     description:
-      'matched: our captured payment with the same gross amount; amount_mismatch: ours with another amount; unknown: a payment line not ours; missing: ours in the period that no line names; duplicate_line: a second line of the same payment; ignored: a line of another type (refund, adjustment, ...). Every outcome but matched and ignored is flagged.',
+      'matched: our captured payment with the same gross amount; amount_mismatch: ours with another amount; unknown: a payment line not ours; missing: ours that should have settled in the settlement days (captured up to the settlement lag before their end) and that no line names; duplicate_line: a second line of the same payment; ignored: a settlement or transfer total; awaiting_settlement: ours captured within the settlement lag before the end of the period, so it settles later (not flagged); non_payment_entry: a refund, adjustment, dispute or chargeback line (or another entry type), flagged for review. Every outcome but matched, ignored and awaiting_settlement is flagged and alerted. Clients tolerate values added later (OQ-121).',
   });
 
 export const SettlementImportView = z
@@ -185,6 +197,9 @@ export const SettlementImportView = z
     collectingEntityId: UuidV7Schema,
     periodFrom: LocalDateSchema,
     periodTo: LocalDateSchema,
+    settlementLagDays: z.number().int().min(0).max(30).openapi({
+      description: 'R6: the settlement lag (days from capture to settlement) the import was matched with.',
+    }),
     lineCount: z.number().int().min(0),
     counts: z.object({
       matched: z.number().int().min(0),
@@ -193,6 +208,8 @@ export const SettlementImportView = z
       missing: z.number().int().min(0),
       duplicate_line: z.number().int().min(0),
       ignored: z.number().int().min(0),
+      awaiting_settlement: z.number().int().min(0),
+      non_payment_entry: z.number().int().min(0),
     }),
     flagged: z.number().int().min(0),
     importedBy: UuidV7Schema,
@@ -201,6 +218,22 @@ export const SettlementImportView = z
   .openapi('SettlementImport');
 
 export const SettlementImportList = paginated('SettlementImportList', SettlementImportView);
+
+/** R6: the stored settlement lag of a property (days from capture to settlement, default 3), at the shared settings version. */
+export const SettlementLagView = z
+  .object({
+    settlementLagDays: z.number().int().min(0).max(30),
+    version: VersionSchema.openapi({
+      description:
+        'The version shared with the payment and billing settings (one billing row per property): a stale one is 409 VERSION_CONFLICT.',
+    }),
+  })
+  .openapi('SettlementLag');
+export const PatchSettlementLagBody = z
+  .object({ version: VersionSchema, settlementLagDays: z.number().int().min(0).max(30) })
+  .strict()
+  .openapi('PatchSettlementLagBody');
+export const SettlementLagReadQuery = ReadParamsSchema.strict().openapi('SettlementLagReadQuery');
 export const SettlementImportListQuery = ListParamsSchema.strict().openapi('SettlementImportListQuery');
 export const SettlementImportParams = ReceivablesParams.extend({ importId: UuidV7Schema });
 export const SettlementImportReadQuery = ReadParamsSchema.strict().openapi('SettlementImportReadQuery');
@@ -240,6 +273,9 @@ export const ReceiptReprintView = z
     deliveryOutcome: z.enum(['sent', 'skipped_no_channel', 'no_recipient']).nullable(),
     requestedAt: z.string().datetime(),
     renderedAt: z.string().datetime().nullable(),
+    renderedReceiptVersion: z.number().int().min(1).nullable().openapi({
+      description: 'C8: the receipt version the copy printed (its state then); null until rendered.',
+    }),
   })
   .openapi('ReceiptReprint');
 

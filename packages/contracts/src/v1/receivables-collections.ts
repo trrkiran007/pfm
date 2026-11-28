@@ -117,5 +117,13 @@ export const DailyCollectionsView = z
         description:
           'OQ-169: the payments waiting for confirmation at the end of the day (including ones recorded on earlier days), by payment id; never counted. Rebuilt from the stored approval history, so a past day answers the same after a later confirmation or rejection. At most 1000 (else 422 COLLECTION_LINES_LIMIT).',
       }),
+    // I5 slice 9 fix (PAY-09, OQ-08, owner ruling R4; additive): the day's convenience fee line while pay.convenience_fee is on.
+    convenienceFees: z
+      .object({ count: z.number().int().min(0), amountMinor: z.number().int().min(0).max(SAFE) })
+      .optional()
+      .openapi({
+        description:
+          'The convenience fees payers bore on the online payments captured on the day, their own line (never inside collected); present only while pay.convenience_fee is on, for the unrestricted readers.',
+      }),
   })
   .openapi('DailyCollections');

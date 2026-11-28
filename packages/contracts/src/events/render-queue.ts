@@ -8,6 +8,7 @@ import {
   RECEIPT_ISSUED_V1,
   STATEMENT_REQUESTED_V1,
 } from './receivables';
+import { RECEIPT_REPRINT_REQUESTED_V1 } from './receivables-p1';
 
 /**
  * BIL-07 / BIL-13 (ADR-0006, I5 slice 0): the dedicated render queue. A render request is derived from an outbox event by the
@@ -26,7 +27,16 @@ export const RENDER_KINDS = [
   'statement',
   'receipt_issued',
   'receipt_cancelled',
+  // I5 slice 9 fix (RCT-07, owner ruling R5): a duplicate copy of a receipt, its own kind so it queues behind every first render
+  // (a lower BullMQ priority) with at most one in flight; its subject is the copy (receipt_reprint id). Appended.
+  'receipt_copy',
 ] as const;
+
+/**
+ * R5: the BullMQ priority of a render kind. No priority (undefined) is served before any prioritised job, so every first render
+ * goes before a queued copy, however many copies wait.
+ */
+export const RENDER_PRIORITY: Readonly<Partial<Record<(typeof RENDER_KINDS)[number], number>>> = { receipt_copy: 10 };
 
 /** A W3C trace context `traceparent` (version 00): the trace id and parent span id of the outbox event (CLAUDE.md section 10). */
 export const W3C_TRACEPARENT = /^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$/;
@@ -36,7 +46,10 @@ export const RenderRequestSchema = z
     kind: z.enum(RENDER_KINDS),
     tenantId: UuidSchema,
     propertyId: UuidSchema,
-    /** The invoice id for the invoice kinds, the statement export id for `statement`, the receipt id for the receipt kinds. */
+    /**
+     * The invoice id for the invoice kinds, the statement export id for `statement`, the receipt id for the receipt kinds, the copy
+     * (receipt_reprint) id for `receipt_copy`.
+     */
     subjectId: UuidSchema,
     /** The outbox event that asked for the render; the job id and the inbox key of the render. */
     eventId: UuidSchema,
@@ -82,6 +95,10 @@ function requestOf(event: EventEnvelope): RenderRequest | null {
     case RECEIPT_CANCELLED_V1:
       return typeof payload.receiptId === 'string'
         ? { ...base, kind: 'receipt_cancelled', subjectId: payload.receiptId }
+        : null;
+    case RECEIPT_REPRINT_REQUESTED_V1:
+      return typeof payload.reprintId === 'string'
+        ? { ...base, kind: 'receipt_copy', subjectId: payload.reprintId }
         : null;
     default:
       return null;

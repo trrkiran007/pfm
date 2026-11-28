@@ -112,9 +112,10 @@ describe('RCT-07 C7 the copies honour an optional Idempotency-Key', () => {
       const r = route(id);
       expect(idempotencyHeaderOf(r)).toMatchObject({ name: 'Idempotency-Key', required: false });
       const header = (doc.paths[`${API_BASE_PATH}${r.path}`]!.post!.parameters ?? []).find(
-        (p) => p.name === 'Idempotency-Key',
+        (p) => p.name.toLowerCase() === 'idempotency-key',
       );
-      expect(header).toMatchObject({ in: 'header', required: false });
+      expect(header).toMatchObject({ in: 'header' });
+      expect(header?.required ?? false).toBe(false);
       expect(codesOf(r)[400]).toEqual(['IDEMPOTENCY_KEY_INVALID']);
       expect(codesOf(r)[422]).toEqual(['IDEMPOTENCY_KEY_REUSED']);
       expect(codesOf(r)[409]).toEqual(['INVALID_STATE']);
