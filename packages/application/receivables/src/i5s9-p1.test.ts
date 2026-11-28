@@ -79,7 +79,8 @@ function harness(opts: { allowed?: boolean; off?: string[] } = {}) {
     calls,
     fees: new ConvenienceFeeService(deps),
     online: new OnlinePaymentService(deps, tokens, facts, gateway, monitor),
-    settlements: new SettlementImportService(deps, files, parser, monitor),
+    // I5 slice 9 fix (C6): the unmatched alert leaves through the outbox, so the import takes no alert sink.
+    settlements: new SettlementImportService(deps, files, parser),
     reprints: new ReceiptReprintService(deps, {
       putObject: async () => undefined,
       presignGet: async () => ({ url: 'https://store.test/get', expiresAt: '2026-11-28T10:10:00.000Z' }),
@@ -275,8 +276,8 @@ describe('Q-12 / RCT-07 receipt re-print and re-send behind rct.duplicate_reprin
     expect(fake.txRuns).toBe(0);
   });
 
-  // The BRD matrix gives receipts R to every staff role and R own to the consumer; no new resource is added (IAM-05 pins the
-  // matrix), so staff re-print and re-send on receipt:read unrestricted and the consumer's own grant is refused (slice 9 OQ).
+  // I5 slice 9 fix (owner ruling R3): a copy is `receipt.copy:create` (tenant admin, property manager, accountant, front desk);
+  // the consumer and the auditor hold none (the auditor's refusal is in i5s9-fix.test.ts).
   it.each(['CONSUMER'] as const)('BR-ACC-01: %s cannot re-print or re-send (FORBIDDEN)', async (role) => {
     const { fake, reprints } = harness();
     for (const kind of ['print', 'resend'] as const) {
