@@ -19,7 +19,11 @@ import {
  * allocated and never becomes advance (the application keeps it on the payment). No tax is computed on the fee: OQ-08 leaves the
  * tax treatment open, so that point is stopped and reported. Synthetic values only.
  */
-const payer = (fixedMinor: bigint, percentBp: number): ConvenienceFeeRule => ({ bearer: 'payer', fixedMinor, percentBp });
+const payer = (fixedMinor: bigint, percentBp: number): ConvenienceFeeRule => ({
+  bearer: 'payer',
+  fixedMinor,
+  percentBp,
+});
 const MAX = 9_007_199_254_740_991n;
 
 describe('PAY-09 convenience fee amount', () => {
@@ -135,7 +139,9 @@ describe('PAY-09 / OQ-08 order amount with the fee as its own line', () => {
 
 describe('PAY-09 convenience fee settings', () => {
   it('PAY-09: a patch replaces only the methods it names; the result is validated whole', () => {
-    const r = mergeConvenienceFees(DEFAULT_CONVENIENCE_FEES, { card: { bearer: 'payer', fixedMinor: 0n, percentBp: 150 } });
+    const r = mergeConvenienceFees(DEFAULT_CONVENIENCE_FEES, {
+      card: { bearer: 'payer', fixedMinor: 0n, percentBp: 150 },
+    });
     expect(r.ok && r.value.card).toEqual({ bearer: 'payer', fixedMinor: 0n, percentBp: 150 });
     expect(r.ok && r.value.upi).toEqual(DEFAULT_CONVENIENCE_FEES.upi);
     expect(r.ok && payerBearsAnyFee(r.value)).toBe(true);
@@ -147,8 +153,16 @@ describe('PAY-09 convenience fee settings', () => {
     ['a negative fixed amount', { card: { bearer: 'payer', fixedMinor: -1n, percentBp: 0 } }, 'card.fixedMinor'],
     ['a number fixed amount', { card: { bearer: 'payer', fixedMinor: 5, percentBp: 0 } }, 'card.fixedMinor'],
     ['a fraction of a basis point', { card: { bearer: 'payer', fixedMinor: 0n, percentBp: 1.5 } }, 'card.percentBp'],
-    ['a percentage over 100%', { card: { bearer: 'payer', fixedMinor: 0n, percentBp: MAX_CONVENIENCE_FEE_BP + 1 } }, 'card.percentBp'],
-    ['a fixed amount over 2^53-1', { card: { bearer: 'payer', fixedMinor: MAX + 1n, percentBp: 0 } }, 'card.fixedMinor'],
+    [
+      'a percentage over 100%',
+      { card: { bearer: 'payer', fixedMinor: 0n, percentBp: MAX_CONVENIENCE_FEE_BP + 1 } },
+      'card.percentBp',
+    ],
+    [
+      'a fixed amount over 2^53-1',
+      { card: { bearer: 'payer', fixedMinor: MAX + 1n, percentBp: 0 } },
+      'card.fixedMinor',
+    ],
     ['a missing field', { card: { bearer: 'payer', fixedMinor: 0n } }, 'card.percentBp'],
     ['a rule that is not an object', { card: 'free' }, 'card'],
   ])('PAY-09: %s is refused VALIDATION_FAILED naming the field', (_label, patch, field) => {

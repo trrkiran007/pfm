@@ -90,7 +90,10 @@ describe('PAY-11 settlement matching', () => {
   });
 
   it('PAY-11: a second line of the same payment is duplicate_line and flagged; the first still matches', () => {
-    const r = matchSettlement({ lines: [line({ lineNo: 1 }), line({ lineNo: 2, gatewayPaymentId: 'pay_SYNTH00000001' })], payments: [ours(1)] });
+    const r = matchSettlement({
+      lines: [line({ lineNo: 1 }), line({ lineNo: 2, gatewayPaymentId: 'pay_SYNTH00000001' })],
+      payments: [ours(1)],
+    });
     expect(r.results.map((x) => x.outcome)).toEqual(['matched', 'duplicate_line']);
     expect(r.flagged).toBe(1);
   });

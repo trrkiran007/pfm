@@ -34,3 +34,5 @@ export * from './payment-reversal';
 export * from './receipt-document';
 export * from './document-template';
 export * from './daily-collections';
+export * from './convenience-fee';
+export * from './settlement-matching';

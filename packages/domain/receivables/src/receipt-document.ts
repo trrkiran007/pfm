@@ -208,6 +208,11 @@ export interface ReceiptDocumentState {
   /** The account balance and advance right after the payment's ledger row; null while no ledger row exists (a cheque). */
   readonly balanceAfterMinor: bigint | null;
   readonly advanceAfterMinor: bigint | null;
+  /**
+   * I5 slice 9 (PAY-09, OQ-08): the convenience fee the payer bore on an online payment, paise, printed as its own line. Absent or
+   * zero prints no fee line.
+   */
+  readonly convenienceFeeMinor?: bigint;
 }
 
 /** What the document prints. Every value is display text; the template escapes each one. */
@@ -240,6 +245,19 @@ export interface ReceiptDocument {
   readonly cancelNote: string | null;
   /** RCT-08: the printed code and the public link, or null when the receipt has no readable token (a pre-0052 receipt). */
   readonly verification: { readonly code: string; readonly link: string } | null;
+  /** I5 slice 9 (RCT-07): "Duplicate" on a reprint; absent on the original. */
+  readonly duplicateMark?: typeof DUPLICATE_MARK;
+  /** I5 slice 9 (PAY-09, OQ-08): the payer-borne convenience fee and the total paid with it; absent with no fee. */
+  readonly convenienceFee?: string;
+  readonly totalPaid?: string;
+}
+
+/** I5 slice 9 (RCT-07; I5.md Design "Watermarks"): every reprint of a receipt is marked "Duplicate". */
+export const DUPLICATE_MARK = 'Duplicate' as const;
+
+/** I5 slice 9 (RCT-07): how a document is built: the original, or a duplicate copy (a reprint or a re-send). */
+export interface ReceiptDocumentOptions {
+  readonly duplicate?: boolean;
 }
 
 const CAUSE_TEXT: Readonly<Record<ReceiptCancelCause, string>> = {
@@ -258,10 +276,18 @@ export function buildReceiptDocument(
   facts: ReceiptDocumentFacts,
   state: ReceiptDocumentState,
   verification: { readonly code: string; readonly link: string } | null,
+  options: ReceiptDocumentOptions = {},
 ): Result<ReceiptDocument, DomainError> {
   if (facts.amountMinor <= 0n)
     return err(
       domainError('VALIDATION_FAILED', 'Validation failed', [{ field: 'amount', message: 'must be positive' }]),
+    );
+  const fee = state.convenienceFeeMinor ?? 0n;
+  if (fee < 0n)
+    return err(
+      domainError('VALIDATION_FAILED', 'Validation failed', [
+        { field: 'convenienceFee', message: 'must not be negative' },
+      ]),
     );
   const words = amountInWords(facts.amountMinor);
   if (!words.ok) return words;
@@ -297,5 +323,10 @@ export function buildReceiptDocument(
       state.state === 'provisional' ? 'Subject to Realisation' : state.state === 'cancelled' ? 'Cancelled' : null,
     cancelNote: cancelNoteOf(state),
     verification,
+    // I5 slice 9: both options are absent unless they apply, so an original without a fee is the document as before.
+    ...(options.duplicate ? { duplicateMark: DUPLICATE_MARK } : {}),
+    ...(fee > 0n
+      ? { convenienceFee: formatIndianRupees(fee), totalPaid: formatIndianRupees(facts.amountMinor + fee) }
+      : {}),
   });
 }
