@@ -209,6 +209,8 @@ async function main(): Promise<void> {
         );
         await recordExhausted(exhausted);
       },
+      // I5 slice 9 fix (C9): an event no consumer here handles is logged (ids and type), never acknowledged without a trace.
+      onUnrouted: (e) => logger.info(e, 'event has no consumer in this worker'),
     }),
     { connection, concurrency: 8 },
   );

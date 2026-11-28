@@ -1,7 +1,7 @@
 // I5 slice 0 (BIL-07, BIL-13, ADR-0006): the render queue is fed by the outbox relay. The relay publishes each outbox batch to
 // every publisher in turn; the render publisher adds one render job per render-triggering event, keyed by the event id, so a
 // re-relay adds nothing new (BullMQ dedupes on jobId) and the render request leaves with the same outbox row as the event.
-import { renderRequestFor, RENDER_QUEUE, type RenderRequest } from '@propsquare/contracts';
+import { renderRequestFor, RENDER_PRIORITY, RENDER_QUEUE, type RenderRequest } from '@propsquare/contracts';
 import type { EventPublisher } from '@propsquare/platform';
 import type { EventEnvelope } from '@propsquare/contracts';
 import type { JobsOptions, Queue } from 'bullmq';
@@ -39,7 +39,13 @@ export class RenderQueuePublisher implements EventPublisher {
     for (const event of events) {
       const request = renderRequestFor(event);
       if (request === null) continue;
-      jobs.push({ name: request.kind, data: request, opts: { ...renderJobOptions(), jobId: event.id } });
+      // I5 slice 9 fix (R5): a copy is added at a lower priority; a first render carries none (BullMQ takes those first).
+      const priority = RENDER_PRIORITY[request.kind];
+      jobs.push({
+        name: request.kind,
+        data: request,
+        opts: { ...renderJobOptions(), jobId: event.id, ...(priority === undefined ? {} : { priority }) },
+      });
     }
     if (jobs.length > 0) await this.queue.addBulk(jobs);
   }

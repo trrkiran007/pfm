@@ -22,6 +22,7 @@ import {
   InvoiceRunPoster,
   ReceiptDocumentService,
   ReceivablesNotifier,
+  SettlementUnmatchedAlerter,
   StatementExportService,
   type InvoicePdfRenderer,
   type ReceiptFactSources,
@@ -36,10 +37,8 @@ import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingNotifier } from '@propsquare/application-bookings';
 import { bookingNotificationHandlers } from '../bookings/notification-handlers';
-import {
-  ReceiptReprintRenderedNotificationHandler,
-  ReceiptReprintRequestedHandler,
-} from '../receivables/receipt-copy-handlers';
+import { ReceiptReprintRenderedNotificationHandler } from '../receivables/receipt-copy-handlers';
+import { SettlementUnmatchedAlertHandler } from '../receivables/settlement-alert-handler';
 import { EventDispatcher } from '../dispatcher';
 import { JoinApprovalGrantHandler } from '../identity/join-approval-grant.handler';
 import { MemberInvitationRequestHandler } from '../identity/member-invitation-request.handler';
@@ -190,11 +189,15 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   dispatcher.register(new PaymentSucceededNotificationHandler(receivablesNotifier));
   // I5 slice 6 (RCT-05): a rendered receipt goes to its payer on the enabled channels (notification port fake until I7).
   dispatcher.register(new ReceiptRenderedNotificationHandler(receivablesNotifier));
-  // I5 slice 9 (RCT-07): a requested copy is rendered where receipts render (the document deps bound), and a rendered re-send
-  // goes to the payer.
-  const copies = deps.invoicePdf ? renderServicesOf(deps).receipts : undefined;
-  if (copies) dispatcher.register(new ReceiptReprintRequestedHandler(copies));
+  // I5 slice 9 (RCT-07): a rendered re-send goes to the payer. Fix pass (R5): a requested copy is rendered by the render queue
+  // (`receipt_copy`, at a lower priority, one in flight), no longer here.
   dispatcher.register(new ReceiptReprintRenderedNotificationHandler(receivablesNotifier));
+  // I5 slice 9 fix (PAY-11, C6, NFR-13): the unmatched alert of a settlement import, from its outbox event (once per event).
+  dispatcher.register(
+    new SettlementUnmatchedAlertHandler(
+      new SettlementUnmatchedAlerter({ uow: receivablesUow, alerts: deps.alerts ?? { alert: () => undefined } }),
+    ),
+  );
   // I5 slice 4 fix (OQ-143): the backstop of the payment webhook applies a stored event the inline fast path did not.
   if (deps.gatewayEvents) dispatcher.register(new GatewayEventReceivedHandler(deps.gatewayEvents));
   return dispatcher;

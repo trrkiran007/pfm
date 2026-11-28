@@ -16,12 +16,29 @@ export interface EventProcessorDeps {
   readonly dispatcher: EventDispatcher;
   /** A consumer's budget ran out: records the dead letter (see deadLetterOnExhausted). */
   readonly onExhausted: (exhausted: ExhaustedDelivery) => Promise<void>;
+  /**
+   * I5 slice 9 fix (C9, CLAUDE.md section 9: no silent drops): an event no consumer of this worker handles (a render-only event,
+   * or a consumer not deployed) is reported with its ids and type, never acknowledged without a trace.
+   */
+  readonly onUnrouted?: (event: {
+    readonly eventId: string;
+    readonly type: string;
+    readonly tenantId: string;
+    readonly propertyId: string | null;
+  }) => void;
 }
 
 /** The processor of one queue attempt. A malformed envelope throws, so the queue retries and then dead-letters the job. */
 export function eventProcessor(deps: EventProcessorDeps): (job: EventJob) => Promise<void> {
   return async (job) => {
     const event = EventEnvelopeSchema.parse(job.data) as EventEnvelope;
+    if (!deps.dispatcher.eventTypes.includes(event.type))
+      deps.onUnrouted?.({
+        eventId: event.id,
+        type: event.type,
+        tenantId: event.tenantId,
+        propertyId: event.propertyId,
+      });
     await deps.dispatcher.deliver(event, job.attemptsStarted, deps.onExhausted);
   };
 }

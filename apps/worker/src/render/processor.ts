@@ -26,8 +26,12 @@ export interface RenderJobLike {
 export interface RenderProcessorDeps {
   readonly invoices: Pick<InvoiceDocumentService, 'renderPosted' | 'renderCancelled'>;
   readonly statements?: Pick<StatementExportService, 'renderRequested'>;
-  /** I5 slice 6 (RCT-01, RCT-06): the receipt renderer (renders the receipt's current state). */
-  readonly receipts?: Pick<ReceiptDocumentService, 'renderIssued' | 'renderCancelled'>;
+  /**
+   * I5 slice 6 (RCT-01, RCT-06): the receipt renderer (renders the receipt's current state). I5 slice 9 fix (R5): its
+   * `renderReprint` renders a `receipt_copy` job (a duplicate copy).
+   */
+  readonly receipts?: Pick<ReceiptDocumentService, 'renderIssued' | 'renderCancelled'> &
+    Partial<Pick<ReceiptDocumentService, 'renderReprint'>>;
   /** Ids, kind, outcome and the render time only (CLAUDE.md section 10). */
   readonly log: (line: Record<string, unknown>) => void;
   readonly busyDelayMs?: number;
@@ -39,6 +43,13 @@ export interface RenderProcessorDeps {
  * logged. A render that throws is retried by the queue with its backoff, and dead-lettered when the budget is spent.
  */
 export function renderProcessor(deps: RenderProcessorDeps): (job: RenderJobLike, token?: string) => Promise<void> {
+  // I5 slice 9 fix (R5): at most one copy in flight in this worker; a second copy waits (delayed, no attempt spent). First renders
+  // never wait for a copy (their priority also takes them first from the queue).
+  let copyInFlight = false;
+  const delay = async (job: RenderJobLike, token: string | undefined): Promise<never> => {
+    await job.moveToDelayed(Date.now() + (deps.busyDelayMs ?? RENDER_BUSY_DELAY_MS), token);
+    throw new DelayedError();
+  };
   return async (job, token) => {
     // I5 slice 0 fix F4: a payload that does not parse can never render; it is unrecoverable, so the queue does not retry it.
     const parsed = RenderRequestSchema.safeParse(job.data);
@@ -47,12 +58,17 @@ export function renderProcessor(deps: RenderProcessorDeps): (job: RenderJobLike,
       throw new UnrecoverableError(MALFORMED_RENDER_PAYLOAD);
     }
     const request = parsed.data as RenderRequest;
+    const copy = request.kind === 'receipt_copy';
+    if (copy && copyInFlight) return delay(job, token);
+    if (copy) copyInFlight = true;
     const started = performance.now();
-    const outcome = await renderOnce(deps, request);
-    if (outcome === 'in_progress') {
-      await job.moveToDelayed(Date.now() + (deps.busyDelayMs ?? RENDER_BUSY_DELAY_MS), token);
-      throw new DelayedError();
+    let outcome: string;
+    try {
+      outcome = await renderOnce(deps, request);
+    } finally {
+      if (copy) copyInFlight = false;
     }
+    if (outcome === 'in_progress') return delay(job, token);
     deps.log({
       msg: outcome === 'not_found' ? 'render job subject not found' : 'render job',
       kind: request.kind,
@@ -84,6 +100,11 @@ async function renderOnce(deps: RenderProcessorDeps, r: RenderRequest): Promise<
       const input = { ...scope, receiptId: r.subjectId };
       return r.kind === 'receipt_issued' ? deps.receipts.renderIssued(input) : deps.receipts.renderCancelled(input);
     }
+    case 'receipt_copy':
+      // C9: copies queued before rct.duplicate_reprint was turned off are drained (the renderer reads no flag).
+      if (!deps.receipts?.renderReprint)
+        throw new Error('no receipt copy renderer is bound in this composition (RCT-07)');
+      return deps.receipts.renderReprint({ ...scope, reprintId: r.subjectId });
   }
 }
 
@@ -91,6 +112,7 @@ async function renderOnce(deps: RenderProcessorDeps, r: RenderRequest): Promise<
 function subjectOf(r: RenderRequest): Record<string, string> {
   if (r.kind === 'statement') return { statementExportId: r.subjectId };
   if (r.kind === 'receipt_issued' || r.kind === 'receipt_cancelled') return { receiptId: r.subjectId };
+  if (r.kind === 'receipt_copy') return { reprintId: r.subjectId };
   return { invoiceId: r.subjectId };
 }
 
