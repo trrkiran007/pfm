@@ -3,6 +3,7 @@ import {
   customType,
   date,
   integer,
+  jsonb,
   pgSchema,
   smallint,
   text,
@@ -65,6 +66,8 @@ export const propertyBilling = receivablesSchema.table('property_billing', {
   bounceChargeMinor: bigint('bounce_charge_minor', { mode: 'bigint' }),
   // I5 slice 4 fix (migration 0069, OQ-141): the validity window of an online order, minutes.
   onlineOrderValidityMinutes: integer('online_order_validity_minutes').notNull().default(1440),
+  // I5 slice 9 (migration 0080, PAY-09): the convenience fee rules per online method (JSON object).
+  convenienceFees: jsonb('convenience_fees').notNull().default({}),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),

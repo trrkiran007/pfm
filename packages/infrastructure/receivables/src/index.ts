@@ -21,3 +21,5 @@ export * from './gateway-monitor';
 export * from './payment-gateway-choice';
 export * from './document-repositories';
 export * from './collections-repository';
+export * from './p1-repositories';
+export * from './settlement-report';

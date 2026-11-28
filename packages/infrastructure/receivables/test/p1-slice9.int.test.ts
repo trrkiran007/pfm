@@ -674,7 +674,7 @@ describe('RCT-07 receipt copies over PostgreSQL (migration 0082)', () => {
     const sent: NotificationRequest[] = [];
     const notifier = new ReceivablesNotifier({
       uow: f.w.deps.uow,
-      notifications: { send: async (n: NotificationRequest) => void sent.push(n) },
+      notifications: { send: async (n: NotificationRequest) => (sent.push(n), { outcome: 'sent' }) as never },
       channels: { enabled: async () => ['email', 'in_app'] },
     });
     const renderOriginal = () =>

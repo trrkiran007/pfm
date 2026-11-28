@@ -85,7 +85,7 @@ describe('PAY-11 settlement report parser', () => {
     const r = parser.parse(bytes(text));
     expect(!r.ok && r.error.code).toBe('VALIDATION_FAILED');
     if (r.ok) return;
-    const detail = r.error.details[0] as { field: string; message: string };
+    const detail = (r.error.details ?? [])[0] as { field: string; message: string };
     expect(detail.field).toBe('file');
     expect(detail.message).toMatch(new RegExp(field));
     expect(JSON.stringify(r.error)).not.toContain('SYNTH');

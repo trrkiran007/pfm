@@ -18,7 +18,7 @@ import type {
   SealedReceiptToken,
   VisibleAccountFacts,
 } from '@propsquare/application-receivables';
-import type { ApprovalKind, PaymentState, ReceiptState } from '@propsquare/domain-receivables';
+import type { ApprovalKind, ConvenienceFeeMethod, PaymentState, ReceiptState } from '@propsquare/domain-receivables';
 import type { PoolClient } from '@propsquare/platform';
 import type { LocalDate } from '@propsquare/shared-kernel';
 import {
@@ -68,6 +68,8 @@ interface PaymentDbRow {
   booking_reference: string | null;
   opened_by: 'staff' | 'consumer' | null;
   capture_review: 'amount_mismatch' | 'second_capture' | null;
+  convenience_fee_minor: bigint;
+  convenience_fee_method: ConvenienceFeeMethod | null;
   posted_at: Date | null;
   created_at: Date;
   version: number;
@@ -77,7 +79,8 @@ const PAYMENT_COLUMNS = `p.id, p.tenant_id, p.property_id, p.account_id, p.colle
   p.amount_minor, p.payment_date::text AS payment_date, p.reference, p.bank_name, p.instrument_upload_key, p.recorded_by,
   p.cash_limit_minor, p.backdate_limit_days, p.manual_allocation, p.cheque_number, p.cheque_date::text AS cheque_date,
   p.credit_on_receipt, p.gateway_credential_id, p.gateway_order_id, p.gateway_payment_id, p.order_invoice_ids, p.purpose,
-  p.booking_reference, p.opened_by, p.capture_review, p.posted_at, p.created_at, p.version`;
+  p.booking_reference, p.opened_by, p.capture_review, p.convenience_fee_minor, p.convenience_fee_method, p.posted_at,
+  p.created_at, p.version`;
 
 const toPayment = (r: PaymentDbRow): PaymentRow => ({
   id: r.id,
@@ -110,6 +113,10 @@ const toPayment = (r: PaymentDbRow): PaymentRow => ({
   bookingReference: r.booking_reference,
   openedBy: r.opened_by,
   captureReview: r.capture_review,
+  // I5 slice 9 (PAY-09, migration 0080): present only when the payer bore a fee, so every other row reads exactly as before.
+  ...(r.convenience_fee_minor > 0n
+    ? { convenienceFeeMinor: r.convenience_fee_minor, convenienceFeeMethod: r.convenience_fee_method }
+    : {}),
   postedAt: r.posted_at,
   createdAt: r.created_at,
   version: r.version,
@@ -205,9 +212,10 @@ export class PgPaymentRepository implements PaymentRepository {
          id, tenant_id, property_id, account_id, collecting_entity_id, channel, mode, state, amount_minor, payment_date,
          reference, bank_name, instrument_upload_key, recorded_by, cash_limit_minor, backdate_limit_days, manual_allocation,
          posted_at, created_at, created_by, updated_by, cheque_number, cheque_date, credit_on_receipt, gateway_credential_id,
-         gateway_order_id, gateway_payment_id, order_invoice_ids, purpose, booking_reference, opened_by, capture_review)
+         gateway_order_id, gateway_payment_id, order_invoice_ids, purpose, booking_reference, opened_by, capture_review,
+         convenience_fee_minor, convenience_fee_method)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $20, $21, $22, $23,
-               $24, $25, $26, $27, $28, $29, $30, $31)`,
+               $24, $25, $26, $27, $28, $29, $30, $31, $32, $33)`,
       [
         row.id,
         this.tenantId,
@@ -242,6 +250,8 @@ export class PgPaymentRepository implements PaymentRepository {
         row.bookingReference ?? null,
         row.openedBy ?? null,
         row.captureReview ?? null,
+        m(row.convenienceFeeMinor ?? 0n),
+        (row.convenienceFeeMinor ?? 0n) > 0n ? (row.convenienceFeeMethod ?? null) : null,
       ],
     );
   }

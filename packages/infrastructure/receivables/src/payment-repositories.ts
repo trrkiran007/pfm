@@ -4,7 +4,13 @@ import type {
   PaymentSettingsRecord,
   PaymentSettingsRepository,
 } from '@propsquare/application-receivables';
-import type { PaymentSettings } from '@propsquare/domain-receivables';
+import {
+  CONVENIENCE_FEE_METHODS,
+  DEFAULT_CONVENIENCE_FEES,
+  type ConvenienceFeeRule,
+  type ConvenienceFees,
+  type PaymentSettings,
+} from '@propsquare/domain-receivables';
 import type { PoolClient } from '@propsquare/platform';
 
 /**
@@ -67,6 +73,51 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
     return rows[0] ? rows[0].m : null;
   }
 
+  /**
+   * I5 slice 9 (PAY-09, migration 0080): the fee rules of the billing row (JSON: method -> bearer, fixed paise as digits, basis
+   * points); a method not stored reads as absorbed. Null with no billing row.
+   */
+  async convenienceFees(): Promise<{ readonly fees: ConvenienceFees; readonly version: number } | null> {
+    const { rows } = await this.client.query<{ fees: Record<string, StoredFeeRule>; version: number }>(
+      `SELECT convenience_fees AS fees, version FROM receivables.property_billing
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL`,
+      [this.tenantId, this.propertyId],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    const fees = Object.fromEntries(
+      CONVENIENCE_FEE_METHODS.map((method) => {
+        const stored = r.fees[method];
+        const rule: ConvenienceFeeRule = stored
+          ? { bearer: stored.bearer, fixedMinor: BigInt(stored.fixedMinor), percentBp: stored.percentBp }
+          : DEFAULT_CONVENIENCE_FEES[method];
+        return [method, rule];
+      }),
+    ) as Record<(typeof CONVENIENCE_FEE_METHODS)[number], ConvenienceFeeRule>;
+    return { fees, version: r.version };
+  }
+
+  /** I5 slice 9 (PAY-09): the fee rules written at `expectedVersion` (the billing row's shared version), bumping it. */
+  async saveConvenienceFees(fees: ConvenienceFees, expectedVersion: number): Promise<boolean> {
+    const stored = Object.fromEntries(
+      CONVENIENCE_FEE_METHODS.map((method) => [
+        method,
+        {
+          bearer: fees[method].bearer,
+          fixedMinor: fees[method].fixedMinor.toString(),
+          percentBp: fees[method].percentBp,
+        },
+      ]),
+    );
+    const { rowCount } = await this.client.query(
+      `UPDATE receivables.property_billing
+          SET convenience_fees = $4, updated_at = now(), updated_by = $5, version = version + 1
+        WHERE tenant_id = $1 AND property_id = $2 AND version = $3 AND deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, expectedVersion, JSON.stringify(stored), this.actorId],
+    );
+    return rowCount === 1;
+  }
+
   async save(settings: PaymentSettings, expectedVersion: number): Promise<boolean> {
     const { rowCount } = await this.client.query(
       `UPDATE receivables.property_billing
@@ -92,6 +143,12 @@ export class PgPaymentSettingsRepository implements PaymentSettingsRepository {
     );
     return rowCount === 1;
   }
+}
+
+interface StoredFeeRule {
+  readonly bearer: ConvenienceFeeRule['bearer'];
+  readonly fixedMinor: string;
+  readonly percentBp: number;
 }
 
 interface CredentialDbRow {

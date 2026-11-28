@@ -37,6 +37,22 @@ export class PgCollectionsReader implements CollectionsReader {
     private readonly propertyId: string,
   ) {}
 
+  /**
+   * I5 slice 9 (PAY-09, OQ-08, migration 0080): the convenience fees payers bore on the online payments captured on the
+   * property-local day (posted_at in the zone), whatever their state since (a reversal moves our books only, PAY-13 is R1).
+   */
+  async dayConvenienceFees(date: LocalDate, timeZone: string): Promise<{ count: number; amountMinor: bigint }> {
+    const { rows } = await this.client.query<{ n: number; total: bigint }>(
+      `SELECT count(*)::int AS n, COALESCE(sum(convenience_fee_minor), 0)::bigint AS total
+         FROM receivables.payment
+        WHERE tenant_id = $1 AND property_id = $2 AND deleted_at IS NULL AND convenience_fee_minor > 0
+          AND posted_at >= ($3::date)::timestamp AT TIME ZONE $4
+          AND posted_at < ($3::date + 1)::timestamp AT TIME ZONE $4`,
+      [this.tenantId, this.propertyId, date, timeZone],
+    );
+    return { count: rows[0]?.n ?? 0, amountMinor: BigInt(rows[0]?.total ?? 0n) };
+  }
+
   async dayFacts(date: LocalDate, timeZone: string): Promise<CollectionPaymentFact[]> {
     const { rows } = await this.client.query<FactDbRow>(
       `WITH bounds AS (
