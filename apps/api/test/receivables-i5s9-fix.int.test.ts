@@ -219,6 +219,29 @@ describe('PAY-09 R4 C1 the fee fields over HTTP (the flag switched on for the te
     expect(d2.body.gateway.captureReview).toBeNull();
   });
 
+  it('B5 / ADR-0007: replaying an order’s Idempotency-Key with another method is 422 IDEMPOTENCY_KEY_REUSED (the request hash covers the method); the same body replays the first order', async () => {
+    const inv = await freshInvoice();
+    const key = newKey(h);
+    const send = (method: string) =>
+      h.req('post', `/properties/${P}/payments/online/orders`, {
+        token: admin,
+        body: { invoiceIds: [inv], method },
+        headers: { 'Idempotency-Key': key },
+      });
+    const first = await send('card');
+    expect(first.status, JSON.stringify(first.body)).toBe(201);
+    const again = await send('card');
+    expect(again.status).toBe(201);
+    expect(again.body.paymentId).toBe(first.body.paymentId);
+    const other = await send('upi');
+    expect(other.status).toBe(422);
+    expect(other.body.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
+    expectDocumented('createOnlinePaymentOrder', other, 'other method');
+    expect(
+      await sql(h, `SELECT id FROM receivables.payment WHERE order_invoice_ids @> jsonb_build_array($1::text)`, [inv]),
+    ).toHaveLength(1);
+  });
+
   it('R4: the daily summary carries the day’s fee line for the unrestricted readers; front desk’s own bucket has none', async () => {
     const day = await h.get(`/properties/${P}/collections/daily`, tok(a.accountant), { date: todayIst(h) });
     expect(day.status, JSON.stringify(day.body)).toBe(200);
