@@ -88,7 +88,9 @@ export async function postReversal(
     });
 
   // RCT-06 / OQ-06: the receipt is cancelled and keeps its number (ADR-0015 addendum E: the receipt row last).
-  if (!(await tx.receipts.setState(receipt.id, { state, cancelledAt: now }, receipt.version))) abort(versionConflict());
+  // OQ-173: the cancellation is dated with the posting gate's day, the business date of the reversal's ledger entries.
+  if (!(await tx.receipts.setState(receipt.id, { state, cancelledAt: now, cancelledOn: gate.today }, receipt.version)))
+    abort(versionConflict());
   const receiptVersion = receipt.version + 1;
 
   await tx.audit.record({

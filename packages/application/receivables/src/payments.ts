@@ -66,7 +66,7 @@ import { toMinor } from './dto';
 import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type ReceiptIssuedPayload } from './events';
 import { allocationInvoiceOf, liveAllocationRows, succeededPayload, writeEffectiveMoney } from './payment-money';
 import { enterReversalGate, postReversal } from './payment-reversal';
-import { NUMBER_LOOKUPS_PER_MINUTE } from './invoices';
+import { NUMBER_LOOKUPS_PER_MINUTE, numberBudgetKey } from './invoices';
 import { enterPostingGate, type PostingContext, type PostingGate } from './posting';
 import type {
   AccountRow,
@@ -1889,7 +1889,11 @@ export class PaymentService {
     const e = await enter(this.d, actor, propertyId, 'receipt:read', meta, { type: 'receipt' });
     if (!e.ok) return e;
     if (filter.number !== undefined) {
-      const hit = await this.d.numberLookups.hit(`number:${actor.userId}`, NUMBER_LOOKUPS_PER_MINUTE, 60);
+      const hit = await this.d.numberLookups.hit(
+        numberBudgetKey(e.value.tenantId, actor.userId),
+        NUMBER_LOOKUPS_PER_MINUTE,
+        60,
+      );
       if (!hit.allowed)
         return err(
           appError(AppErrorCodes.RATE_LIMITED, 'Too many number lookups; try again later', [

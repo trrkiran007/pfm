@@ -59,6 +59,8 @@ export const AppErrorCodes = {
   GATEWAY_NOT_CONFIGURED: 'GATEWAY_NOT_CONFIGURED',
   GATEWAY_UNAVAILABLE: 'GATEWAY_UNAVAILABLE',
   WEBHOOK_SIGNATURE_INVALID: 'WEBHOOK_SIGNATURE_INVALID',
+  // I5 slice 7 fix (PAY-10, architect m7): a day with more reversal or pending lines than one summary lists (422).
+  COLLECTION_LINES_LIMIT: 'COLLECTION_LINES_LIMIT',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 

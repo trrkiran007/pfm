@@ -494,7 +494,9 @@ export async function changeChequeStatus(
     receiptBefore = receipt.state;
     const moved = must(receiptMachine.transition(receipt.state, step.receipt));
     const cancelledAt = moved === 'cancelled' ? now : null;
-    if (!(await tx.receipts.setState(receipt.id, { state: moved, cancelledAt }, receipt.version)))
+    // OQ-173: a bounce's cancellation is dated with the posting gate's day (the business date of its ledger entries).
+    const cancelledOn = moved === 'cancelled' ? gate.today : null;
+    if (!(await tx.receipts.setState(receipt.id, { state: moved, cancelledAt, cancelledOn }, receipt.version)))
       abort(versionConflict());
     receipt = { ...receipt, state: moved, version: receipt.version + 1 };
   }

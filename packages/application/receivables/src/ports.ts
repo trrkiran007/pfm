@@ -1507,15 +1507,18 @@ export interface ReceiptFilter {
   readonly state?: ReceiptState | undefined;
   /**
    * I5 slice 7 (ADR-0008 A1, OQ-116, RCT-02): an exact match on the display number, inside the property, combined with the
-   * other filters. A search, never a lookup key: the answer is the usual page of receipts identified by `id`.
+   * other filters. A search, never a lookup key: the answer is the usual page of receipts identified by `id`. OQ-170 (ADR-0008
+   * addendum C): the full number `PREFIX/YYYY/NNNNNN`, or `YYYY/NNNNNN` matched exactly against the part after the prefix.
    */
   readonly number?: string | undefined;
 }
 
 /**
- * I5 slice 7 (PAY-10, OQ-99): the facts of the payments that may figure in one property-local day's collection summary, read
- * in one statement under the transaction's RLS scope: payments with a receipt issued on the day or cancelled on the day, and
- * payments waiting for confirmation recorded on the day. The domain applies the rule; the reader may return more, never less.
+ * I5 slice 7 (PAY-10, OQ-99; fix OQ-169, OQ-173): the facts of the payments that may figure in one property-local day's
+ * collection summary, read in one statement under the transaction's RLS scope: payments with a receipt issued on the day or
+ * cancelled on the day (the stored cancellation day), and payments that waited for confirmation and may still have been
+ * waiting at the day's end (with the start of the wait and the rejection instant from the stored approval history). The domain
+ * applies the rule; the reader may return more, never less.
  */
 export interface CollectionsReader {
   dayFacts(date: LocalDate, timeZone: string): Promise<CollectionPaymentFact[]>;
@@ -1531,11 +1534,12 @@ export interface ReceiptRepository {
   visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<ReceiptRow>>;
   /**
    * I5 slice 3 (OQ-06, RCT-06): moves the receipt along its machine at `expectedVersion` (the number is never touched);
-   * `cancelledAt` is set exactly when it is cancelled. False when stale.
+   * `cancelledAt` is set exactly when it is cancelled. False when stale. I5 slice 7 fix (OQ-173): `cancelledOn` with it, the
+   * posting gate's day of the cancellation (the business date of its ledger entry), from which the daily summary dates it.
    */
   setState(
     id: string,
-    next: { readonly state: ReceiptState; readonly cancelledAt: Date | null },
+    next: { readonly state: ReceiptState; readonly cancelledAt: Date | null; readonly cancelledOn: LocalDate | null },
     expectedVersion: number,
   ): Promise<boolean>;
 }

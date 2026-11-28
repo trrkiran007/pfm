@@ -540,9 +540,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     // transaction under that tenant (ADR-0004, no policy exception, no ps_system); the limiter is the receivables lookup limiter.
     // I5 slice 7 (PAY-10, OQ-99, RCT-03): collector names through identity's published staff-name query (one batched read of
     // the tenant's own staff, display names only; ADR-0005), never a cross-schema read.
-    collections: new DailyCollectionsService(receivablesDeps, {
-      collectorNames: (t, userIds) => staffNames.displayNames(t, userIds),
-    }),
+    // I5 slice 7 fix (m5, NFR-13): a broken invariant of the books raises the reconciliation-mismatch alert (LoggingAlertSink).
+    collections: new DailyCollectionsService(
+      receivablesDeps,
+      { collectorNames: (t, userIds) => staffNames.displayNames(t, userIds) },
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    ),
     verification: new ReceiptVerificationService({
       lookup: new PgReceiptVerificationLookup(pool),
       codec: new ReceiptTokenVault(receivablesKek),
