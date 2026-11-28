@@ -114,5 +114,22 @@ export function uploadFormOf(signed: { readonly fields: Record<string, string> }
   return form;
 }
 
-/** PAY-11 / NFR-13: the outcomes flagged for review. */
-export const isFlaggedOutcome = (outcome: string): boolean => outcome !== 'matched' && outcome !== 'ignored';
+/** PAY-11 / NFR-13: the outcomes flagged for review (R6: a payment awaiting settlement is not; R7: a non-payment entry is). */
+export const isFlaggedOutcome = (outcome: string): boolean =>
+  outcome !== 'matched' && outcome !== 'ignored' && outcome !== 'awaiting_settlement';
+
+/** C10: the request a quote answers: the amount typed (blank is the open amount) and the method chosen. */
+export const quoteKeyOf = (amountText: string, method: FeeMethod | ''): string => `${amountText.trim()}|${method}`;
+
+/**
+ * C10 / API-04: the server's fee and total for the amount and method on screen, or null when the quote held was asked for another
+ * amount or method (the line clears on any change until the server answers again).
+ */
+export function quoteLineFor(
+  state: { readonly quote: Quote | null; readonly key: string } | null,
+  amountText: string,
+  method: FeeMethod | '',
+): { convenienceFeeMinor: number; orderAmountMinor: number } | null {
+  if (!state || !method || state.key !== quoteKeyOf(amountText, method)) return null;
+  return quoteOf(state.quote, method);
+}

@@ -10,7 +10,7 @@ import { ReceiptCopies } from '../../../../../components/payments-p1-ui';
 import { Card, Notice } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { useAccounts } from '../../../../../lib/payments/accounts';
-import { canReadPayments, canReadReceipts } from '../../../../../lib/payments/access';
+import { canReadPayments, canReadReceipts, canCopyReceipts } from '../../../../../lib/payments/access';
 import { itemState } from '../../../../../lib/payments/view-state';
 import { t } from '../../../../../lib/i18n';
 
@@ -90,7 +90,7 @@ function ReceiptDetail({ ctx }: { ctx: BillingCtx }) {
         </div>
       </Card>
       {/* I5 slice 9 (RCT-07, flag rct.duplicate_reprint): re-print and re-send; hidden while the flag is off. */}
-      <ReceiptCopies propertyId={propertyId} receiptId={receiptId} />
+      <ReceiptCopies propertyId={propertyId} receiptId={receiptId} canCopy={canCopyReceipts(ctx.roles)} />
     </div>
   );
 }

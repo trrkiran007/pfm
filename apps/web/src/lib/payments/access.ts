@@ -32,6 +32,9 @@ export const mayDecideReversal = (
 ) => canDecideReversal(roles) && request.state === 'pending' && request.requestedBy !== userId;
 /** RCT-01: receipt:read. */
 export const canReadReceipts = (roles: readonly string[]) => has(roles, ...STAFF);
+/** I5 slice 9 fix (RCT-07, owner ruling R3): receipt.copy:create, the staff roles that act on receipts (not the auditor). */
+export const canCopyReceipts = (roles: readonly string[]) =>
+  has(roles, 'TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK');
 /** PAY-10 / OQ-168: the daily collections (front desk its own bucket, decided by the server). */
 export const canReadCollections = (roles: readonly string[]) => has(roles, ...STAFF);
 /** OQ-110: payment_settings. */

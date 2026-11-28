@@ -48,18 +48,33 @@ export function checkoutMode(cfg: {
 const KEY_ID = /^rzp_(?:test|live)_[A-Za-z0-9]{1,40}$/;
 
 /** The Razorpay checkout page of a payment (by its id, ADR-0008); the public key id and the order id travel in the fragment. */
-export function razorpayCheckoutPath(paymentId: string, checkout: { keyId: string; orderId: string }): string {
+/** I5 slice 9 fix (C1): the online methods a checkout may be restricted to (the server names it; never an amount). */
+export type CheckoutMethod = 'upi' | 'card' | 'netbanking' | 'wallet';
+const CHECKOUT_METHODS: readonly string[] = ['upi', 'card', 'netbanking', 'wallet'];
+const isCheckoutMethod = (v: unknown): v is CheckoutMethod => typeof v === 'string' && CHECKOUT_METHODS.includes(v);
+
+export function razorpayCheckoutPath(
+  paymentId: string,
+  checkout: { keyId: string; orderId: string },
+  method?: CheckoutMethod | null,
+): string {
   if (!UUID.test(paymentId)) throw new Error('a payment is addressed by its id');
   const fragment = new URLSearchParams({ key_id: checkout.keyId, order_id: checkout.orderId });
+  // C1: the server's checkout restriction (the method the payer's fee was computed for).
+  if (method && isCheckoutMethod(method)) fragment.set('method', method);
   return `/app/my-billing/payments/${paymentId}/checkout#${fragment.toString()}`;
 }
 
-/** What the checkout page needs from its fragment; anything malformed is none. */
-export function parseRazorpayFragment(hash: string): { keyId: string; orderId: string } | null {
+/** What the checkout page needs from its fragment; anything malformed is none (an unknown method is dropped). */
+export function parseRazorpayFragment(
+  hash: string,
+): { keyId: string; orderId: string; method?: CheckoutMethod } | null {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
   const keyId = params.get('key_id');
   const orderId = params.get('order_id');
-  return keyId && orderId && KEY_ID.test(keyId) && ORDER_ID.test(orderId) ? { keyId, orderId } : null;
+  if (!(keyId && orderId && KEY_ID.test(keyId) && ORDER_ID.test(orderId))) return null;
+  const method = params.get('method');
+  return isCheckoutMethod(method) ? { keyId, orderId, method } : { keyId, orderId };
 }
 
 export type StartOutcome =
@@ -71,6 +86,8 @@ interface OrderAnswer {
   readonly data?: {
     readonly paymentId: string;
     readonly checkout: { readonly provider: string; readonly keyId: string; readonly orderId: string };
+    /** C1: present only when the payer bore a fee: the method checkout opens for. */
+    readonly checkoutRestriction?: { readonly method: CheckoutMethod };
   };
   readonly error?: unknown;
 }
@@ -100,7 +117,7 @@ export async function startPayment(input: {
     });
     return url ? { kind: 'go', url } : { kind: 'unavailable' };
   }
-  return { kind: 'go', url: razorpayCheckoutPath(paymentId, checkout) };
+  return { kind: 'go', url: razorpayCheckoutPath(paymentId, checkout, res.data.checkoutRestriction?.method ?? null) };
 }
 
 /** PAY-03: the one verify request of both paths (the fake's fragment and Razorpay's handler); null without a payment id. */

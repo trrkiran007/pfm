@@ -28,7 +28,7 @@ export default function RazorpayCheckoutPage() {
 
 function Checkout({ ctx }: { ctx: BillingCtx }) {
   const { paymentId } = useParams<{ paymentId: string }>();
-  const [order, setOrder] = useState<{ keyId: string; orderId: string } | null>(null);
+  const [order, setOrder] = useState<{ keyId: string; orderId: string; method?: string } | null>(null);
   const [stage, setStage] = useState<Stage>('reading');
   const [failedAttempt, setFailedAttempt] = useState(false);
   const [lastIds, setLastIds] = useState<{ gatewayPaymentId: string; signature?: string } | null>(null);

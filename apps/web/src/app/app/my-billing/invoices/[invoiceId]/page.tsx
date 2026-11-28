@@ -20,7 +20,7 @@ import { errorCodeOf } from '../../../../../lib/errors';
 import { createAttempt } from '../../../../../lib/idempotency';
 import { checkoutMode, startPayment } from '../../../../../lib/payments/checkout';
 import { payAmountOf } from '../../../../../lib/payments/forms';
-import { FEE_METHODS, quoteOf, type FeeMethod } from '../../../../../lib/payments/p1';
+import { FEE_METHODS, quoteKeyOf, quoteLineFor, type FeeMethod } from '../../../../../lib/payments/p1';
 import { useSession } from '../../../../../lib/session';
 import { t } from '../../../../../lib/i18n';
 
@@ -186,11 +186,15 @@ function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: str
   const [busy, setBusy] = useState(false);
   const attempt = useRef(createAttempt());
   // I5 slice 9 (PAY-09, API-04, flag pay.convenience_fee): the server's fee per method for this amount; none while the flag is
-  // off (the card is then exactly as before).
-  const [quote, setQuote] = useState<Quote | null>(null);
+  // off (the card is then exactly as before). Fix pass (C10): the line shows only for the amount and method it was quoted for, so it
+  // clears on any change until the server answers again (a late answer for an earlier request is dropped).
+  const [quoted, setQuoted] = useState<{ quote: Quote | null; key: string } | null>(null);
   const [method, setMethod] = useState<FeeMethod | ''>('');
+  const latest = useRef('');
   const loadQuote = useCallback(
-    async (text: string) => {
+    async (text: string, chosen: FeeMethod | '') => {
+      const key = quoteKeyOf(text, chosen);
+      latest.current = key;
       const parsed = payAmountOf(text);
       if (!parsed.ok) return;
       const res = await api
@@ -201,12 +205,13 @@ function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: str
           },
         })
         .catch(() => null);
-      setQuote(res?.data ?? null);
+      if (latest.current === key) setQuoted({ quote: res?.data ?? null, key });
     },
     [invoiceId, propertyId],
   );
-  useEffect(() => void loadQuote(''), [loadQuote]);
-  const line = method ? quoteOf(quote, method) : null;
+  useEffect(() => void loadQuote('', ''), [loadQuote]);
+  const quote = quoted?.quote ?? null;
+  const line = quoteLineFor(quoted, amount, method);
 
   async function pay(e: FormEvent) {
     e.preventDefault();
@@ -259,14 +264,18 @@ function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: str
           inputMode="decimal"
           value={amount}
           onChange={(e) => setAmount(e.target.value)}
-          onBlur={() => void loadQuote(amount)}
+          onBlur={() => void loadQuote(amount, method)}
         />
         {quote && (
           <>
             <Select
               label={t('payments.pay.method')}
               value={method}
-              onChange={(e) => setMethod(e.target.value as FeeMethod | '')}
+              onChange={(e) => {
+                const chosen = e.target.value as FeeMethod | '';
+                setMethod(chosen);
+                void loadQuote(amount, chosen);
+              }}
             >
               <option value="">{t('payments.pay.chooseMethod')}</option>
               {FEE_METHODS.map((m) => (

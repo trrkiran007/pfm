@@ -17,7 +17,17 @@ type Import = ResponseOf<'/api/v1/properties/{propertyId}/settlements/imports/{i
 type Line = ResponseOf<'/api/v1/properties/{propertyId}/settlements/imports/{importId}/lines', 'get'>['items'][number];
 type Outcome = Line['outcome'];
 
-const OUTCOMES: readonly Outcome[] = ['matched', 'amount_mismatch', 'unknown', 'missing', 'duplicate_line', 'ignored'];
+// I5 slice 9 fix (R6, R7): awaiting_settlement (not flagged) and non_payment_entry (flagged) appended.
+const OUTCOMES: readonly Outcome[] = [
+  'matched',
+  'amount_mismatch',
+  'unknown',
+  'missing',
+  'duplicate_line',
+  'ignored',
+  'awaiting_settlement',
+  'non_payment_entry',
+];
 
 /**
  * PAY-11 / NFR-13 (I5 slice 9, P1 behind pay.settlement_import): one settlement import with the count of each outcome and its
@@ -78,6 +88,8 @@ function ImportDetail({ ctx }: { ctx: BillingCtx }) {
                 <dd>
                   {item.periodFrom} – {item.periodTo}
                 </dd>
+                <dt>{t('payments.settlements.lag')}</dt>
+                <dd>{t('payments.settlements.lagDays', { days: item.settlementLagDays })}</dd>
                 <dt>{t('payments.settlements.lines')}</dt>
                 <dd>{item.lineCount}</dd>
                 {OUTCOMES.map((o) => (

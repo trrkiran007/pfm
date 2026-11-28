@@ -23,6 +23,22 @@ export interface RazorpayOptions {
   readonly order_id: string;
   readonly handler: (response: RazorpaySuccess) => void;
   readonly modal: { readonly ondismiss: () => void };
+  /** I5 slice 9 fix (C1): only when the order is restricted to one method (Standard Checkout's display configuration). */
+  readonly config?: ReturnType<typeof razorpayMethodConfig>;
+}
+
+/**
+ * I5 slice 9 fix (PAY-09, C1): Razorpay Standard Checkout's display configuration showing one method only: the method the
+ * server restricted the order to (the payer's fee was computed for it). A method, never an amount (API-04).
+ */
+export function razorpayMethodConfig(method: string) {
+  return {
+    display: {
+      blocks: { restricted: { name: `Pay by ${method}`, instruments: [{ method }] } },
+      sequence: ['block.restricted'],
+      preferences: { show_default_blocks: false },
+    },
+  };
 }
 
 export interface RazorpayInstance {
@@ -88,7 +104,7 @@ const failedIdOf = (response: unknown): string | null => {
  */
 export function openRazorpay(
   Ctor: RazorpayConstructor,
-  checkout: { keyId: string; orderId: string },
+  checkout: { keyId: string; orderId: string; method?: string },
 ): Promise<RazorpayResult> {
   return new Promise<RazorpayResult>((resolve) => {
     let failedPaymentId: string | null = null;
@@ -109,6 +125,7 @@ export function openRazorpay(
         else done({ kind: 'dismissed', failedPaymentId });
       },
       modal: { ondismiss: () => done({ kind: 'dismissed', failedPaymentId }) },
+      ...(checkout.method ? { config: razorpayMethodConfig(checkout.method) } : {}),
     });
     rzp.on('payment.failed', (response) => {
       failedPaymentId = failedIdOf(response) ?? failedPaymentId;

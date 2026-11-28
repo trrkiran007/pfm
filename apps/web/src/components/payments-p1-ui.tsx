@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { ErrorNotice, Money } from './billing-ui';
 import { EnumBadge, PageStates, PdfButton } from './payments-ui';
@@ -8,6 +8,8 @@ import { Button, Card, Field, Notice, Select } from './ui';
 import { api } from '../lib/api';
 import { t } from '../lib/i18n';
 import { afterSettingsAnswer } from '../lib/payments/forms';
+import { createAttempt, outcomeOfAnswer } from '../lib/idempotency';
+import { errorCodeOf } from '../lib/errors';
 import { FEE_METHODS, feeDraftOf, feeRulesPatch, isFeatureOff, type FeeDraft } from '../lib/payments/p1';
 import { itemState, listState } from '../lib/payments/view-state';
 
@@ -160,8 +162,21 @@ export function DayFeeLine({ propertyId, date }: { propertyId: string; date: str
   );
 }
 
-/** RCT-07 / OQ-161: re-print or re-send a receipt; every copy is marked "Duplicate" by the server and keeps its number. */
-export function ReceiptCopies({ propertyId, receiptId }: { propertyId: string; receiptId: string }) {
+/**
+ * RCT-07 / OQ-161: re-print or re-send a receipt; every copy is marked "Duplicate" by the server and keeps its number. I5 slice 9
+ * fix: the buttons show only for the roles that may ask a copy (R3: not the auditor, who still sees the copies), and each request
+ * sends an Idempotency-Key kept across a retry of the same click (C7).
+ */
+export function ReceiptCopies({
+  propertyId,
+  receiptId,
+  canCopy,
+}: {
+  propertyId: string;
+  receiptId: string;
+  canCopy: boolean;
+}) {
+  const attempts = useRef({ print: createAttempt(), resend: createAttempt() });
   const [copies, setCopies] = useState<Copies['items'] | null>(null);
   const [off, setOff] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -188,12 +203,16 @@ export function ReceiptCopies({ propertyId, receiptId }: { propertyId: string; r
     setBusy(true);
     setNotice(null);
     setError(null);
-    const params = { params: { path: { propertyId, receiptId } } };
+    const attempt = attempts.current[kind];
+    const params = {
+      params: { path: { propertyId, receiptId }, header: { 'idempotency-key': attempt.key(receiptId) } },
+    };
     const res = await (
       kind === 'print'
         ? api.POST('/api/v1/properties/{propertyId}/receipts/{receiptId}/reprints', params)
         : api.POST('/api/v1/properties/{propertyId}/receipts/{receiptId}/resend', params)
     ).catch(() => null);
+    attempt.settle(res ? outcomeOfAnswer(res.response.status, errorCodeOf(res.error)) : 'retryable');
     setBusy(false);
     if (res?.data) {
       setNotice(t(kind === 'print' ? 'payments.copies.printRequested' : 'payments.copies.resendRequested'));
@@ -206,12 +225,16 @@ export function ReceiptCopies({ propertyId, receiptId }: { propertyId: string; r
       <div className="flex flex-col gap-3 text-sm">
         <p>{t('payments.copies.help')}</p>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => void ask('print')}>
-            {t('payments.copies.print')}
-          </Button>
-          <Button type="button" variant="secondary" disabled={busy} onClick={() => void ask('resend')}>
-            {t('payments.copies.resend')}
-          </Button>
+          {canCopy && (
+            <>
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => void ask('print')}>
+                {t('payments.copies.print')}
+              </Button>
+              <Button type="button" variant="secondary" disabled={busy} onClick={() => void ask('resend')}>
+                {t('payments.copies.resend')}
+              </Button>
+            </>
+          )}
           <Button type="button" variant="secondary" disabled={busy} onClick={() => void load()}>
             {t('payments.copies.refresh')}
           </Button>
