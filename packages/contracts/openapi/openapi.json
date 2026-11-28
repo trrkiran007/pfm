@@ -10353,46 +10353,6 @@
               "null"
             ]
           },
-          "gateway": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "properties": {
-              "orderId": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "example": "order_SYNTH0000001"
-              },
-              "paymentId": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "description": "The gateway payment id once the gateway reported a capture; null before.",
-                "example": "pay_SYNTH0000001"
-              },
-              "captureReview": {
-                "type": [
-                  "string",
-                  "null"
-                ],
-                "enum": [
-                  "amount_mismatch",
-                  "second_capture"
-                ],
-                "description": "OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121)."
-              }
-            },
-            "required": [
-              "orderId",
-              "paymentId",
-              "captureReview"
-            ],
-            "description": "I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09)."
-          },
           "postedAt": {
             "type": [
               "string",
@@ -10859,6 +10819,20 @@
             "minimum": 0,
             "maximum": 9007199254740991,
             "description": "What no open invoice takes: it would become advance credit (PAY-06)."
+          },
+          "approvalsRequired": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "cash_limit",
+                "backdate"
+              ]
+            },
+            "description": "BR-PAY-06 / BR-PAY-07 / OQ-07 (I5 slice 8 fix, additive): the approvals the payment would wait for if recorded now by this user (cash above the front-desk limit, a date beyond the back-dating window); empty when it would post at once; null when the request named no mode or no payment date. The allocation then takes effect on confirmation."
           }
         },
         "required": [
@@ -10867,7 +10841,279 @@
           "currency",
           "invoices",
           "allocatedMinor",
-          "advanceMinor"
+          "advanceMinor",
+          "approvalsRequired"
+        ]
+      },
+      "PaymentDetail": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "propertyId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "collectingEntityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "offline",
+              "online"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "cheque",
+              "bank_transfer",
+              "upi",
+              "demand_draft",
+              "online"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "initiated",
+              "success",
+              "failed",
+              "pending_confirmation",
+              "rejected",
+              "reversed",
+              "received",
+              "deposited",
+              "cleared",
+              "bounced"
+            ]
+          },
+          "amountMinor": {
+            "type": "integer"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ]
+          },
+          "paymentDate": {
+            "type": "string",
+            "format": "date",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "example": "2026-11-26"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "bankName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "recordedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "approvalLimits": {
+            "type": "object",
+            "properties": {
+              "cashLimitMinor": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "backdateLimitDays": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "cashLimitMinor",
+              "backdateLimitDays"
+            ]
+          },
+          "allocatedMinor": {
+            "type": "integer"
+          },
+          "advanceMinor": {
+            "type": "integer"
+          },
+          "allocations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentAllocation"
+            }
+          },
+          "approvals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentApproval"
+            }
+          },
+          "reversalRequests": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaymentReversalRequest"
+            },
+            "description": "I5 slice 5 (PAY-07): the reversal requests of the payment with their decisions, oldest first. Additive: clients tolerate unknown fields."
+          },
+          "receipt": {
+            "$ref": "#/components/schemas/ReceiptRef"
+          },
+          "cheque": {
+            "$ref": "#/components/schemas/Cheque"
+          },
+          "instrumentUploadKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "postedAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer"
+          },
+          "duplicateReference": {
+            "type": "object",
+            "properties": {
+              "paymentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+                }
+              }
+            },
+            "required": [
+              "paymentIds"
+            ],
+            "description": "OQ-125: on a record response only, when a non-cash payment of the same mode and reference (trimmed, any case) was recorded in the property and not rejected. A warning: the payment is recorded all the same."
+          },
+          "duplicateCheque": {
+            "type": "object",
+            "properties": {
+              "paymentIds": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+                }
+              }
+            },
+            "required": [
+              "paymentIds"
+            ],
+            "description": "OQ-130: on a record response only, when a cheque of the same bank (trimmed, spaces collapsed, any case) and cheque number (trimmed, any case) was recorded in the property and not rejected (bounced included). A warning: the cheque is recorded all the same."
+          },
+          "gateway": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "orderId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "example": "order_SYNTH0000001"
+              },
+              "paymentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The gateway payment id once the gateway reported a capture; null before.",
+                "example": "pay_SYNTH0000001"
+              },
+              "captureReview": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "amount_mismatch",
+                  "second_capture"
+                ],
+                "description": "OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121)."
+              }
+            },
+            "required": [
+              "orderId",
+              "paymentId",
+              "captureReview"
+            ],
+            "description": "I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09). I5 slice 8 fix (architect m2): only the PaymentDetail schema has it."
+          }
+        },
+        "required": [
+          "id",
+          "propertyId",
+          "accountId",
+          "collectingEntityId",
+          "channel",
+          "mode",
+          "state",
+          "amountMinor",
+          "currency",
+          "paymentDate",
+          "reference",
+          "bankName",
+          "recordedBy",
+          "approvalLimits",
+          "allocatedMinor",
+          "advanceMinor",
+          "allocations",
+          "approvals",
+          "reversalRequests",
+          "receipt",
+          "cheque",
+          "instrumentUploadKey",
+          "postedAt",
+          "createdAt",
+          "version"
         ]
       },
       "Receipt": {
@@ -41973,6 +42219,18 @@
           {
             "schema": {
               "type": "string",
+              "enum": [
+                "pending"
+              ],
+              "description": "PAY-07 / OQ-07 (I5 slice 8 fix, additive): pending lists only the payments with a reversal request waiting for a decision (the reversal queue)."
+            },
+            "required": false,
+            "name": "reversalRequest",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Client semver (API-05)."
             },
             "required": false,
@@ -42149,6 +42407,26 @@
           {
             "schema": {
               "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "format": "uuid",
               "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
               "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
@@ -42160,11 +42438,39 @@
           {
             "schema": {
               "type": "integer",
-              "description": "The amount to allocate, integer paise (BR-MNY-01).",
+              "description": "The amount to allocate, integer paise (BR-MNY-01), digits only.",
               "example": 150000
             },
             "required": true,
             "name": "amountMinor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "cash",
+                "cheque",
+                "bank_transfer",
+                "upi",
+                "demand_draft"
+              ],
+              "description": "BR-PAY-07: the mode the payment would be recorded with (with paymentDate, approvalsRequired is answered)."
+            },
+            "required": false,
+            "name": "mode",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date",
+              "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+              "description": "BR-PAY-06: the date the payment would be recorded with (with mode, approvalsRequired is answered).",
+              "example": "2026-11-26"
+            },
+            "required": false,
+            "name": "paymentDate",
             "in": "query"
           },
           {
@@ -42199,7 +42505,8 @@
                     }
                   ],
                   "allocatedMinor": 118000,
-                  "advanceMinor": 32000
+                  "advanceMinor": 32000,
+                  "approvalsRequired": []
                 }
               }
             }
@@ -42371,7 +42678,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Payment"
+                  "$ref": "#/components/schemas/PaymentDetail"
                 },
                 "example": {
                   "id": "0196f4e0-7777-7fff-8aaa-000000000021",

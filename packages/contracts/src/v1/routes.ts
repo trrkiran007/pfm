@@ -2827,7 +2827,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     requirements: ['PAY-04', 'PAY-06', 'BR-ACC-01', 'API-08'],
     params: RP.PaymentItemParams,
     query: RP.PaymentReadQuery,
-    response: RP.PaymentView,
+    response: RP.PaymentDetailView,
     errors: [400, 403, 404],
   }),
   RCV({

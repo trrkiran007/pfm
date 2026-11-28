@@ -7350,21 +7350,6 @@ export interface components {
       receipt: components['schemas']['ReceiptRef'];
       cheque: components['schemas']['Cheque'];
       instrumentUploadKey: string | null;
-      /** @description I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09). */
-      gateway?: {
-        /** @example order_SYNTH0000001 */
-        orderId: string | null;
-        /**
-         * @description The gateway payment id once the gateway reported a capture; null before.
-         * @example pay_SYNTH0000001
-         */
-        paymentId: string | null;
-        /**
-         * @description OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121).
-         * @enum {string|null}
-         */
-        captureReview: 'amount_mismatch' | 'second_capture' | null;
-      } | null;
       postedAt: string | null;
       createdAt: string;
       version: number;
@@ -7525,6 +7510,100 @@ export interface components {
       allocatedMinor: number;
       /** @description What no open invoice takes: it would become advance credit (PAY-06). */
       advanceMinor: number;
+      /** @description BR-PAY-06 / BR-PAY-07 / OQ-07 (I5 slice 8 fix, additive): the approvals the payment would wait for if recorded now by this user (cash above the front-desk limit, a date beyond the back-dating window); empty when it would post at once; null when the request named no mode or no payment date. The allocation then takes effect on confirmation. */
+      approvalsRequired: ('cash_limit' | 'backdate')[] | null;
+    };
+    PaymentDetail: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      collectingEntityId: string;
+      /** @enum {string} */
+      channel: 'offline' | 'online';
+      /** @enum {string} */
+      mode: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+      /** @enum {string} */
+      state:
+        | 'initiated'
+        | 'success'
+        | 'failed'
+        | 'pending_confirmation'
+        | 'rejected'
+        | 'reversed'
+        | 'received'
+        | 'deposited'
+        | 'cleared'
+        | 'bounced';
+      amountMinor: number;
+      /** @enum {string} */
+      currency: 'INR';
+      /**
+       * Format: date
+       * @example 2026-11-26
+       */
+      paymentDate: string;
+      reference: string | null;
+      bankName: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      recordedBy: string | null;
+      approvalLimits: {
+        cashLimitMinor: number | null;
+        backdateLimitDays: number | null;
+      };
+      allocatedMinor: number;
+      advanceMinor: number;
+      allocations: components['schemas']['PaymentAllocation'][];
+      approvals: components['schemas']['PaymentApproval'][];
+      /** @description I5 slice 5 (PAY-07): the reversal requests of the payment with their decisions, oldest first. Additive: clients tolerate unknown fields. */
+      reversalRequests: components['schemas']['PaymentReversalRequest'][];
+      receipt: components['schemas']['ReceiptRef'];
+      cheque: components['schemas']['Cheque'];
+      instrumentUploadKey: string | null;
+      postedAt: string | null;
+      createdAt: string;
+      version: number;
+      /** @description OQ-125: on a record response only, when a non-cash payment of the same mode and reference (trimmed, any case) was recorded in the property and not rejected. A warning: the payment is recorded all the same. */
+      duplicateReference?: {
+        paymentIds: string[];
+      };
+      /** @description OQ-130: on a record response only, when a cheque of the same bank (trimmed, spaces collapsed, any case) and cheque number (trimmed, any case) was recorded in the property and not rejected (bounced included). A warning: the cheque is recorded all the same. */
+      duplicateCheque?: {
+        paymentIds: string[];
+      };
+      /** @description I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09). I5 slice 8 fix (architect m2): only the PaymentDetail schema has it. */
+      gateway?: {
+        /** @example order_SYNTH0000001 */
+        orderId: string | null;
+        /**
+         * @description The gateway payment id once the gateway reported a capture; null before.
+         * @example pay_SYNTH0000001
+         */
+        paymentId: string | null;
+        /**
+         * @description OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121).
+         * @enum {string|null}
+         */
+        captureReview: 'amount_mismatch' | 'second_capture' | null;
+      } | null;
     };
     Receipt: {
       /**
@@ -29821,6 +29900,7 @@ export interface operations {
           | 'cleared'
           | 'bounced';
         mode?: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft' | 'online';
+        reversalRequest?: 'pending';
       };
       header?: {
         'x-client-version'?: string;
@@ -29976,8 +30056,12 @@ export interface operations {
   previewOfflineAllocation: {
     parameters: {
       query: {
+        fields?: string;
+        include?: string;
         accountId: string;
         amountMinor: number;
+        mode?: 'cash' | 'cheque' | 'bank_transfer' | 'upi' | 'demand_draft';
+        paymentDate?: string;
       };
       header?: {
         'x-client-version'?: string;
@@ -30010,7 +30094,8 @@ export interface operations {
            *         }
            *       ],
            *       "allocatedMinor": 118000,
-           *       "advanceMinor": 32000
+           *       "advanceMinor": 32000,
+           *       "approvalsRequired": []
            *     }
            */
           'application/json': components['schemas']['OfflineAllocationPreview'];
@@ -30183,7 +30268,7 @@ export interface operations {
            *       "gateway": null
            *     }
            */
-          'application/json': components['schemas']['Payment'];
+          'application/json': components['schemas']['PaymentDetail'];
         };
       };
       /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */

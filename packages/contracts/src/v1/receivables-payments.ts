@@ -217,6 +217,11 @@ export const PaymentListQuery = ListParamsSchema.extend({
   accountId: UuidV7Schema.optional(),
   state: PaymentStateSchema.optional(),
   mode: PaymentModeSchema.optional().openapi({ description: 'PAY-05: mode=cheque is the cheque register.' }),
+  /** I5 slice 8 fix (coordinator default Q5, PAY-07): the reversal queue. */
+  reversalRequest: z.enum(['pending']).optional().openapi({
+    description:
+      'PAY-07 / OQ-07 (I5 slice 8 fix, additive): pending lists only the payments with a reversal request waiting for a decision (the reversal queue).',
+  }),
 })
   .strict()
   .openapi('PaymentListQuery');
@@ -358,24 +363,6 @@ export const PaymentView = z
       description: 'PAY-04 / PAY-05: the cheque fields and history; null for other modes.',
     }),
     instrumentUploadKey: z.string().nullable(),
-    gateway: z
-      .object({
-        orderId: z.string().nullable().openapi({ example: 'order_SYNTH0000001' }),
-        paymentId: z.string().nullable().openapi({
-          description: 'The gateway payment id once the gateway reported a capture; null before.',
-          example: 'pay_SYNTH0000001',
-        }),
-        captureReview: z.enum(['amount_mismatch', 'second_capture']).nullable().openapi({
-          description:
-            'OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121).',
-        }),
-      })
-      .nullable()
-      .optional()
-      .openapi({
-        description:
-          'I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09).',
-      }),
     postedAt: z.string().nullable(),
     createdAt: z.string(),
     version: z.number().int(),
@@ -397,6 +384,33 @@ export const PaymentView = z
   .openapi('Payment');
 
 export const PaymentList = paginated('PaymentList', PaymentView);
+
+const PaymentGatewayView = z
+  .object({
+    orderId: z.string().nullable().openapi({ example: 'order_SYNTH0000001' }),
+    paymentId: z.string().nullable().openapi({
+      description: 'The gateway payment id once the gateway reported a capture; null before.',
+      example: 'pay_SYNTH0000001',
+    }),
+    captureReview: z.enum(['amount_mismatch', 'second_capture']).nullable().openapi({
+      description:
+        'OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121).',
+    }),
+  })
+  .nullable()
+  .optional()
+  .openapi({
+    description:
+      'I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09). I5 slice 8 fix (architect m2): only the PaymentDetail schema has it.',
+  });
+
+/**
+ * I5 slice 8 fix (architect m2, PAY-03, BR-PAY-09): the staff payment detail (GET .../payments/{paymentId}) is the payment view with
+ * the optional gateway block; lists, writes and /me answer the plain payment view, which has no gateway field.
+ */
+export const PaymentDetailView = z
+  .object({ ...PaymentView.shape, gateway: PaymentGatewayView })
+  .openapi('PaymentDetail');
 
 export const ReceiptView = z
   .object({
@@ -454,16 +468,29 @@ export const ConsumerPaymentList = paginated('ConsumerPaymentList', ConsumerPaym
  * account's open invoices before it is recorded (oldest due first, then charge-head priority). Read only: nothing is written or
  * held, so the answer may be stale by the time the payment is recorded; the record answer is the one that counts.
  */
-export const AllocationPreviewQuery = z
-  .object({
-    accountId: UuidV7Schema,
-    amountMinor: z.coerce
-      .number()
-      .int()
-      .min(1)
-      .max(MAX_SAFE_PAISE)
-      .openapi({ type: 'integer', description: 'The amount to allocate, integer paise (BR-MNY-01).', example: 150000 }),
-  })
+export const AllocationPreviewQuery = ReadParamsSchema.extend({
+  accountId: UuidV7Schema,
+  // I5 slice 8 fix (architect m4, contract-tester D3): digits only before conversion, so 1e3, 0x10 or a padded value is refused.
+  amountMinor: z
+    .string()
+    .regex(/^[1-9][0-9]{0,15}$/, 'must be a positive whole number of paise, digits only')
+    .transform((v) => Number(v))
+    .pipe(z.number().int().min(1).max(MAX_SAFE_PAISE))
+    .openapi({
+      type: 'integer',
+      description: 'The amount to allocate, integer paise (BR-MNY-01), digits only.',
+      // Documented as the integer it is; the metadata of a string pipeline types its example as a string.
+      example: 150000 as unknown as string,
+    }),
+  /** I5 slice 8 fix (architect m5): with the date, the answer says whether the payment would wait for approval. */
+  mode: RecordModeSchema.optional().openapi({
+    description:
+      'BR-PAY-07: the mode the payment would be recorded with (with paymentDate, approvalsRequired is answered).',
+  }),
+  paymentDate: PaymentDaySchema.optional().openapi({
+    description: 'BR-PAY-06: the date the payment would be recorded with (with mode, approvalsRequired is answered).',
+  }),
+})
   .strict()
   .openapi('OfflineAllocationPreviewQuery');
 
@@ -500,5 +527,12 @@ export const AllocationPreviewView = z
       .min(0)
       .max(MAX_SAFE_PAISE)
       .openapi({ description: 'What no open invoice takes: it would become advance credit (PAY-06).' }),
+    approvalsRequired: z
+      .array(z.enum(['cash_limit', 'backdate']))
+      .nullable()
+      .openapi({
+        description:
+          'BR-PAY-06 / BR-PAY-07 / OQ-07 (I5 slice 8 fix, additive): the approvals the payment would wait for if recorded now by this user (cash above the front-desk limit, a date beyond the back-dating window); empty when it would post at once; null when the request named no mode or no payment date. The allocation then takes effect on confirmation.',
+      }),
   })
   .openapi('OfflineAllocationPreview');

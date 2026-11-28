@@ -330,6 +330,7 @@ export const examples = {
       ],
       allocatedMinor: 118000,
       advanceMinor: 32000,
+      approvalsRequired: [],
     },
   },
   listReceipts: { response: page(receipt) },
