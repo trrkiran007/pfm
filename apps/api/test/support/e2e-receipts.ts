@@ -1,0 +1,141 @@
+import {
+  RECEIPT_RENDERED,
+  ReceiptDocumentService,
+  ReceivablesNotifier,
+  type ReceiptRenderOutcome,
+} from '@propsquare/application-receivables';
+import {
+  FakeReceivablesObjectStore,
+  PgReceiptTokenRenderReader,
+  ReceiptTokenVault,
+} from '@propsquare/infrastructure-receivables';
+import type { FakeNotificationPort } from '@propsquare/platform';
+import { uowOf } from './e2e-worker';
+import type { Harness } from './harness';
+import { sql } from './receivables-s2';
+
+/**
+ * I5 slice 8 (E2E-03, E2E-04, RCT-01, RCT-05, RCT-08): the two receipt steps of the worker, driven from the outbox with the use
+ * cases the worker composes, as e2e-worker.ts does for the invoice steps. The renderer is the receipt document use case with a
+ * stand-in PDF writer that keeps what the PDF would print (its verification link, whose fragment is the token, so the journey
+ * can open the public page the way a reader of the receipt would); the notifier delivers through the notification port fake.
+ * Each outbox row is handled once; the use cases are idempotent on their own.
+ */
+type OutboxRow = {
+  id: string;
+  tenant_id: string;
+  property_id: string;
+  type: string;
+  payload: Record<string, unknown>;
+};
+
+export interface ReceiptWorker {
+  /** Renders every receipt named by an unhandled receipt.issued or receipt.cancelled event of the property. */
+  renderAll(propertyId: string): Promise<ReceiptRenderOutcome[]>;
+  /** Delivers every unhandled receipt.rendered event of the property through the notification port fake. */
+  deliverAll(propertyId: string): Promise<string[]>;
+  /** The verification link printed on the latest render of a receipt. */
+  linkOf(receiptId: string): string | undefined;
+  /** What the port fake received for a receipt (channel and template only). */
+  deliveriesOf(tenantId: string, receiptId: string): Array<{ channel: string; templateKey: string }>;
+}
+
+export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
+  const s = h.built.services;
+  const links = new Map<string, string>();
+  const handled = new Set<string>();
+  const port = s.notifications as FakeNotificationPort;
+  const renderer = new ReceiptDocumentService({
+    uow: uowOf(h),
+    objects: new FakeReceivablesObjectStore(h.clock),
+    renderer: {
+      renderReceipt: async (document) => {
+        const d = document as unknown as { receiptId?: string; verification?: { link?: string } | null };
+        if (d.receiptId && d.verification?.link) links.set(d.receiptId, d.verification.link);
+        return new TextEncoder().encode('%PDF-1.4\n%synthetic receipt\n%%EOF\n');
+      },
+    },
+    clock: h.clock,
+    ids: h.ids,
+    tokens: new PgReceiptTokenRenderReader(h.built.pool, new ReceiptTokenVault(Buffer.alloc(32, 11))),
+    sources: {
+      property: async (t, p) => {
+        const brief = (await s.tenancyQueries.getProperties(t, [p]))[0];
+        return brief
+          ? { name: brief.name, timezone: brief.timezone, addressLines: [brief.address?.line1 ?? ''] }
+          : null;
+      },
+      units: async (t, p, ids) =>
+        (await s.registryQueries.getUnitFacts(t, p, [...ids])).map((u) => ({ id: u.id, code: u.code })),
+      members: async (t, p, ids) =>
+        (await s.residencyQueries.getMembers(t, p, [...ids])).map((m) => ({
+          id: m.id,
+          name: m.name,
+          status: m.status,
+        })),
+      primaryOccupants: (t, p, ids, asOf) => s.residencyQueries.getPrimaryOccupants(t, p, [...ids], asOf),
+      collectorNames: async () => new Map(),
+    },
+    webBaseUrl: webOrigin,
+    log: () => undefined,
+  });
+  const notifier = new ReceivablesNotifier({
+    uow: uowOf(h),
+    notifications: port,
+    channels: { enabled: (t) => s.tenancyQueries.getEnabledChannels(t) },
+  });
+  const rows = (propertyId: string, types: string[]) =>
+    sql<OutboxRow>(
+      h,
+      `SELECT id, tenant_id, property_id, type, payload FROM receivables.outbox_event
+        WHERE property_id = $1 AND type = ANY($2::text[]) ORDER BY occurred_at, id`,
+      [propertyId, types],
+    );
+  return {
+    async renderAll(propertyId) {
+      const out: ReceiptRenderOutcome[] = [];
+      for (const r of await rows(propertyId, ['receivables.receipt.issued.v1', 'receivables.receipt.cancelled.v1'])) {
+        if (handled.has(r.id)) continue;
+        handled.add(r.id);
+        const input = {
+          tenantId: r.tenant_id,
+          propertyId: r.property_id,
+          receiptId: String(r.payload.receiptId),
+          eventId: r.id,
+        };
+        out.push(
+          r.type.endsWith('issued.v1') ? await renderer.renderIssued(input) : await renderer.renderCancelled(input),
+        );
+      }
+      return out;
+    },
+    async deliverAll(propertyId) {
+      const out: string[] = [];
+      for (const r of await rows(propertyId, [RECEIPT_RENDERED])) {
+        if (handled.has(r.id)) continue;
+        handled.add(r.id);
+        out.push(
+          await notifier.handleReceiptRendered({
+            eventId: r.id,
+            tenantId: r.tenant_id,
+            propertyId: r.property_id,
+            payload: r.payload as {
+              receiptId: string;
+              paymentId: string;
+              accountId: string;
+              state: 'issued';
+              receiptVersion: number;
+            },
+          }),
+        );
+      }
+      return out;
+    },
+    linkOf: (receiptId) => links.get(receiptId),
+    deliveriesOf: (tenantId, receiptId) =>
+      port
+        .deliveries({ tenantId })
+        .filter((d) => d.data.receiptId === receiptId)
+        .map((d) => ({ channel: d.channel, templateKey: d.templateKey })),
+  };
+}
