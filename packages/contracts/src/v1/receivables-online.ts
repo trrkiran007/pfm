@@ -15,6 +15,16 @@ const GatewayIdSchema = z
   .regex(/^[A-Za-z]{2,10}_[A-Za-z0-9]{6,40}$/, 'must be a gateway id')
   .openapi({ example: 'pay_SYNTH00000001' });
 
+/**
+ * I5 slice 9 (PAY-09, OQ-08, additive): the online method the payer chose. While `pay.convenience_fee` is on and some method passes
+ * its fee to the payer, an order must name it (400 VALIDATION_FAILED otherwise) and the fee of that method is added to the order;
+ * with the flag off it is accepted and changes nothing.
+ */
+const PaymentMethodSchema = z.enum(['upi', 'card', 'netbanking', 'wallet']).openapi({
+  description:
+    'PAY-09 (flag pay.convenience_fee): the method the payer chose; it decides the convenience fee. Ignored with the flag off.',
+});
+
 /** PAY-01 / OQ-102: invoices of one billable account (1 to 50); the amount defaults to their open total. */
 export const CreateOnlineOrderBody = z
   .object({
@@ -23,12 +33,16 @@ export const CreateOnlineOrderBody = z
       description:
         'BR-PAY-01 / PAY-02 / OQ-08: omitted pays the open total of the invoices; a part only when partial payment is on, from the configured minimum (1 paise when none, OQ-111) to the open total.',
     }),
+    method: PaymentMethodSchema.optional(),
   })
   .strict()
   .openapi('CreateOnlineOrderBody');
 
 /** PAY-01 / BR-ACC-02: a consumer pays one of their invoices (its open amount, or a part when partial payment is on). */
-export const PayMyInvoiceBody = z.object({ amountMinor: Paise.optional() }).strict().openapi('PayMyInvoiceBody');
+export const PayMyInvoiceBody = z
+  .object({ amountMinor: Paise.optional(), method: PaymentMethodSchema.optional() })
+  .strict()
+  .openapi('PayMyInvoiceBody');
 
 export const MyInvoicePayParams = z.object({ invoiceId: UuidV7Schema });
 export const MyPaymentParams = z.object({ paymentId: UuidV7Schema });

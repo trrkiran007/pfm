@@ -9,8 +9,10 @@ import {
 import { generateOpenApiDocument } from '../openapi-registry';
 import { DailyCollectionsView } from './receivables-collections';
 import { CreateOnlineOrderBody, OnlinePaymentView, PayMyInvoiceBody } from './receivables-online';
+import { PaymentDetailView } from './receivables-payments';
 import {
   ConvenienceFeesView,
+  DailyConvenienceFeesView,
   PatchConvenienceFeesBody,
   PayQuoteQuery,
   PayQuoteView,
@@ -49,6 +51,12 @@ const ROUTES = [
     'pay.convenience_fee',
   ],
   ['getMyInvoicePayQuote', 'get', '/me/invoices/{invoiceId}/pay-quote', 'pay.convenience_fee'],
+  [
+    'getDailyConvenienceFees',
+    'get',
+    '/properties/{propertyId}/collections/daily/convenience-fees',
+    'pay.convenience_fee',
+  ],
   ['requestSettlementUpload', 'post', '/properties/{propertyId}/settlements/uploads', 'pay.settlement_import'],
   ['importSettlementReport', 'post', '/properties/{propertyId}/settlements/import', 'pay.settlement_import'],
   ['listSettlementImports', 'get', '/properties/{propertyId}/settlements/imports', 'pay.settlement_import'],
@@ -161,12 +169,21 @@ describe('PAY-09 / PAY-11 / RCT-07 schemas and synthetic examples', () => {
     expect(PayMyInvoiceBody.safeParse({ method: 'cash' }).success).toBe(false);
   });
 
-  it('OQ-08: the online payment and the daily summary carry the fee line only as optional fields', () => {
-    const shape = OnlinePaymentView.shape as Record<string, { isOptional(): boolean }>;
-    expect(shape.convenienceFee!.isOptional()).toBe(true);
-    expect(shape.orderAmountMinor!.isOptional()).toBe(true);
-    const daily = DailyCollectionsView.shape as Record<string, { isOptional(): boolean }>;
-    expect(daily.convenienceFees!.isOptional()).toBe(true);
+  it('OQ-08: the fee line is on the staff payment detail (optional) and on its own daily read; the pinned answers keep their keys', () => {
+    // The order answer and the daily summary have pinned key lists (slice 9 OQ): they do not gain the fee fields.
+    expect(Object.keys(OnlinePaymentView.shape)).not.toContain('convenienceFee');
+    expect(Object.keys(DailyCollectionsView.shape)).not.toContain('convenienceFees');
+    const gateway = {
+      orderId: 'order_SYNTH0000001',
+      paymentId: 'pay_SYNTH0000001',
+      captureReview: null,
+      convenienceFee: { method: 'card', amountMinor: 2360 },
+      orderAmountMinor: 120360,
+    };
+    const block = PaymentDetailView.shape.gateway;
+    expect(block.safeParse(gateway).success).toBe(true);
+    expect(block.safeParse({ orderId: null, paymentId: null, captureReview: null }).success).toBe(true);
+    expect(DailyConvenienceFeesView.parse(examples.getDailyConvenienceFees.response)).toBeDefined();
   });
 
   it('PAY-11 / ADR-0008: an import names a settlement upload key of the form the route issues, nothing else', () => {

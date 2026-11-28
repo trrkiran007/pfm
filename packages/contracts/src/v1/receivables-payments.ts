@@ -396,6 +396,21 @@ const PaymentGatewayView = z
       description:
         'OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121).',
     }),
+    // I5 slice 9 (PAY-09, OQ-08, additive): present only when the payer bore a convenience fee.
+    convenienceFee: z
+      .object({
+        method: z.enum(['upi', 'card', 'netbanking', 'wallet']).nullable(),
+        amountMinor: z.number().int().min(1),
+      })
+      .optional()
+      .openapi({ description: 'OQ-08: the convenience fee the payer bore, its own line; absent without one.' }),
+    orderAmountMinor: z
+      .number()
+      .int()
+      .optional()
+      .openapi({
+        description: 'OQ-08: the order amount at the gateway (the amount plus the fee); absent without a fee.',
+      }),
   })
   .nullable()
   .optional()

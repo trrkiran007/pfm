@@ -34,6 +34,8 @@ import * as RO from './receivables-online';
 import * as ROD from './receivables-online-docs';
 import * as RRC from './receivables-receipt-documents';
 import * as RRCD from './receivables-receipt-documents-docs';
+import * as P1 from './receivables-p1';
+import * as P1D from './receivables-p1-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -64,6 +66,8 @@ export interface RouteDef {
   /** `text/csv` response body (CSV template); default is JSON. */
   readonly responseType?: 'text/csv';
   readonly status?: 200 | 201 | 202;
+  /** I5 slice 9 (PAY-11): a second success status the route also answers with the same body (200 for a file imported before). */
+  readonly alsoStatus?: 200;
   /** Error statuses this operation documents (401/429 are added for authenticated/auth routes). */
   readonly errors: readonly number[];
   /**
@@ -3201,6 +3205,216 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RRC.PublicReceiptVerificationView,
     errors: [404, 429],
   },
+  // ---------- I5 slice 9 (Q-12): P1 behind feature flags; 404 FEATURE_DISABLED while a flag is off ----------
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payment-settings/convenience-fees',
+    operationId: 'getConvenienceFees',
+    tag: 'payments',
+    codes: P1D.codes.getConvenienceFees,
+    examples: P1D.examples.getConvenienceFees,
+    summary: 'Read the convenience fee rules of a property, per online method (every method absorbed until changed)',
+    description:
+      'PAY-09 / OQ-08, P1 behind flag pay.convenience_fee (404 FEATURE_DISABLED when off). Per online method the property absorbs the fee (the default) or passes it to the payer as a fixed amount and/or a percentage in basis points, rounded half-up. The version is the one the payment and billing settings share. Read by the payment settings readers (tenant admin, property manager, accountant, auditor). The fee carries no tax: OQ-08 leaves its tax treatment open.',
+    requirements: ['PAY-09', 'OQ-08', 'Q-12', 'OQ-110', 'BR-MNY-02'],
+    params: RC.ReceivablesParams,
+    query: P1.ConvenienceFeeReadQuery,
+    response: P1.ConvenienceFeesView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/payment-settings/convenience-fees',
+    operationId: 'updateConvenienceFees',
+    tag: 'payments',
+    codes: P1D.codes.updateConvenienceFees,
+    examples: P1D.examples.updateConvenienceFees,
+    summary: 'Change the convenience fee rules of the methods named (optimistic shared version)',
+    description:
+      'PAY-09 / OQ-08 / OQ-110, P1 behind flag pay.convenience_fee (404 FEATURE_DISABLED when off). Tenant administrator and property manager. The methods named are replaced whole; a stale version (shared with the payment and billing settings) is 409 VERSION_CONFLICT. Audited.',
+    requirements: ['PAY-09', 'OQ-08', 'Q-12', 'OQ-110'],
+    params: RC.ReceivablesParams,
+    body: P1.PatchConvenienceFeesBody,
+    response: P1.ConvenienceFeesView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/me/invoices/{invoiceId}/pay-quote',
+    operationId: 'getMyInvoicePayQuote',
+    tag: 'me',
+    codes: P1D.codes.getMyInvoicePayQuote,
+    examples: P1D.examples.getMyInvoicePayQuote,
+    summary: 'What each online method adds to paying one of the consumer’s own invoices (computed on the server)',
+    description:
+      'PAY-09 / OQ-08 / API-04, P1 behind flag pay.convenience_fee (404 FEATURE_DISABLED when off: the pay screen shows no fee, as before). The amount follows the order rules (BR-PAY-01, PAY-02); each method shows the fee the payer would bear and the order amount. Nothing is written. Another consumer’s invoice is 404 and is logged.',
+    requirements: ['PAY-09', 'OQ-08', 'Q-12', 'API-04', 'BR-ACC-02', 'BR-PAY-01'],
+    params: RO.MyInvoicePayParams,
+    query: P1.PayQuoteQuery,
+    response: P1.PayQuoteView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/collections/daily/convenience-fees',
+    operationId: 'getDailyConvenienceFees',
+    tag: 'payments',
+    codes: P1D.codes.getDailyConvenienceFees,
+    examples: P1D.examples.getDailyConvenienceFees,
+    summary: 'The convenience fees payers bore on one day, as their own line beside the daily collection summary',
+    description:
+      'PAY-09 / PAY-10 / OQ-08, P1 behind flag pay.convenience_fee (404 FEATURE_DISABLED when off). One property-local day (today when omitted): the count and the paise of the fees on the online payments captured that day; never inside collected (the fee is never allocated or advance). Read by the unrestricted readers of the summary (tenant admin, property manager, accountant, auditor); front desk is 403.',
+    requirements: ['PAY-09', 'PAY-10', 'OQ-08', 'Q-12', 'BR-MNY-06'],
+    params: RC.ReceivablesParams,
+    query: P1.DailyConvenienceFeesQuery,
+    response: P1.DailyConvenienceFeesView,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/settlements/uploads',
+    operationId: 'requestSettlementUpload',
+    tag: 'payments',
+    status: 201,
+    codes: P1D.codes.requestSettlementUpload,
+    examples: P1D.examples.requestSettlementUpload,
+    summary: 'A short-lived signed upload of one gateway settlement report (CSV) under a new UUID key',
+    description:
+      'PAY-11 / OQ-99 / API-07 / ADR-0008, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Tenant administrator, property manager and accountant (payment:update). The key names the tenant, the property and a UUID, never a file name; the signed POST accepts text/csv up to 5 MiB. Limited per user (429).',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'API-07', 'ADR-0008', 'NFR-07'],
+    params: RC.ReceivablesParams,
+    response: P1.SettlementUploadView,
+    errors: [403, 404, 429],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/settlements/import',
+    operationId: 'importSettlementReport',
+    tag: 'payments',
+    status: 201,
+    alsoStatus: 200,
+    codes: P1D.codes.importSettlementReport,
+    examples: P1D.examples.importSettlementReport,
+    summary: 'Import an uploaded settlement report and match it to the captured online payments',
+    description:
+      'PAY-11 / OQ-99 / NFR-13, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Tenant administrator, property manager and accountant (payment:update). The file (Razorpay settlement reconciliation CSV: entity_id, type, amount, fee and tax in integer paise; currency INR when present; other columns ignored) is matched by gateway payment id to the captured online payments of the collecting entity: matched, amount_mismatch (the gross amount against the order amount, the amount plus any convenience fee), unknown (not ours), duplicate_line, ignored (refunds and other types) and missing (ours captured in the period, at most 31 property-local days, that no line names). Every flagged outcome is alerted; nothing is corrected and no payment changes. Idempotent on the file: the same bytes again answer 200 with the first import. A malformed file is 400 naming the line and the column only.',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'NFR-13', 'BR-MNY-01', 'ADR-0008'],
+    params: RC.ReceivablesParams,
+    body: P1.SettlementImportBody,
+    response: P1.SettlementImportView,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/settlements/imports',
+    operationId: 'listSettlementImports',
+    tag: 'payments',
+    codes: P1D.codes.listSettlementImports,
+    examples: P1D.examples.listSettlementImports,
+    summary: 'The settlement report imports of the property, newest first',
+    description:
+      'PAY-11, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Read by tenant admin, property manager, accountant and auditor (payment:read). Cursor pagination.',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'API-08'],
+    params: RC.ReceivablesParams,
+    query: P1.SettlementImportListQuery,
+    response: P1.SettlementImportList,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/settlements/imports/{importId}',
+    operationId: 'getSettlementImport',
+    tag: 'payments',
+    codes: P1D.codes.getSettlementImport,
+    examples: P1D.examples.getSettlementImport,
+    summary: 'One settlement report import with the count of each outcome',
+    description:
+      'PAY-11, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). payment:read. Another tenant’s or property’s import is 404 and is logged.',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'BR-ACC-01'],
+    params: P1.SettlementImportParams,
+    query: P1.SettlementImportReadQuery,
+    response: P1.SettlementImportView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/settlements/imports/{importId}/lines',
+    operationId: 'listSettlementLines',
+    tag: 'payments',
+    codes: P1D.codes.listSettlementLines,
+    examples: P1D.examples.listSettlementLines,
+    summary: 'The outcomes of one import in order (the file lines, then the missing payments)',
+    description:
+      'PAY-11 / NFR-13, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). payment:read. Filter by outcome for review; cursor pagination. Another tenant’s or property’s import is 404 and is logged.',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'API-08', 'BR-ACC-01'],
+    params: P1.SettlementImportParams,
+    query: P1.SettlementLineListQuery,
+    response: P1.SettlementLineList,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/receipts/{receiptId}/reprints',
+    operationId: 'requestReceiptReprint',
+    tag: 'documents',
+    status: 202,
+    codes: P1D.codes.requestReceiptReprint,
+    examples: P1D.examples.requestReceiptReprint,
+    summary: 'Re-print a receipt: a duplicate copy rendered by the worker, marked "Duplicate"',
+    description:
+      'RCT-07 / OQ-161, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). Staff with receipt:read (every staff role, the BRD receipts row; the consumer re-downloads under /me). The copy is rendered from the facts and names fixed at the first render, in the receipt’s state now, under a key of its own; never a new number. 409 INVALID_STATE pdf_not_rendered until the first render is done. Audited; limited per user with re-sends (429). Fetch it with GET .../reprints/{reprintId}/pdf.',
+    requirements: ['RCT-07', 'OQ-161', 'Q-12', 'ADR-0008', 'NFR-07'],
+    params: RP.ReceiptItemParams,
+    response: P1.ReceiptReprintView,
+    errors: [403, 404, 409, 429],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/receipts/{receiptId}/resend',
+    operationId: 'resendReceipt',
+    tag: 'documents',
+    status: 202,
+    codes: P1D.codes.resendReceipt,
+    examples: P1D.examples.resendReceipt,
+    summary: 'Re-send a receipt to its payer: a duplicate copy delivered on the enabled channels',
+    description:
+      'RCT-07 / RCT-05 / OQ-108, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). Staff with receipt:read. A duplicate copy (as a re-print) goes to the payer stored with the receipt through the notification port on each channel the plan enables; the outcome is recorded on the copy. 409 INVALID_STATE pdf_not_rendered until the first render, or no_recipient when the receipt has no payer. Audited; limited per user with re-prints (429).',
+    requirements: ['RCT-07', 'RCT-05', 'OQ-108', 'OQ-161', 'Q-12', 'NFR-07'],
+    params: RP.ReceiptItemParams,
+    response: P1.ReceiptReprintView,
+    errors: [403, 404, 409, 429],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/receipts/{receiptId}/reprints',
+    operationId: 'listReceiptReprints',
+    tag: 'documents',
+    codes: P1D.codes.listReceiptReprints,
+    examples: P1D.examples.listReceiptReprints,
+    summary: 'The duplicate copies of one receipt, newest first',
+    description:
+      'RCT-07, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). Staff with receipt:read; another tenant’s or property’s receipt is 404 and is logged.',
+    requirements: ['RCT-07', 'Q-12', 'BR-ACC-01'],
+    params: RP.ReceiptItemParams,
+    query: P1.ReceiptReprintReadQuery,
+    response: P1.ReceiptReprintList,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/receipts/{receiptId}/reprints/{reprintId}/pdf',
+    operationId: 'getReceiptReprintPdfLink',
+    tag: 'documents',
+    codes: P1D.codes.getReceiptReprintPdfLink,
+    examples: P1D.examples.getReceiptReprintPdfLink,
+    summary: 'A signed link to one rendered duplicate copy of a receipt',
+    description:
+      'RCT-07 / API-07, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). Staff with receipt:read. Short-lived (the property setting); 409 INVALID_STATE pdf_not_rendered while the worker renders the copy. A copy of another receipt, tenant or property is 404 and is logged.',
+    requirements: ['RCT-07', 'Q-12', 'API-07', 'ADR-0008'],
+    params: P1.ReceiptReprintParams,
+    response: RDX.SignedLinkView,
+    errors: [403, 404, 409],
+  }),
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */
@@ -3273,6 +3487,11 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
               },
             },
     };
+    if (r.alsoStatus)
+      responses[r.alsoStatus] = {
+        description: `${r.summary} (already done: the earlier result)`,
+        content: { 'application/json': { schema: r.response } },
+      };
     for (const s of [...statuses].sort()) {
       // C1: the documented codes of this status; C2: one error envelope example carrying the first of them.
       const list = codes[s] ?? [];

@@ -25,3 +25,5 @@ export * from './events/render-queue';
 export { TenantUsersQuery, V1_ROUTES, type RouteDef } from './v1/routes';
 export * from './v1/receivables-receipt-documents';
 export * from './events/receivables-receipt-documents';
+export * from './v1/receivables-p1';
+export * from './events/receivables-p1';
