@@ -1,8 +1,9 @@
 'use client';
 
 import { createPropSquareClient } from '@propsquare/contracts/client';
+import { API_BASE, WEB_CLIENT_VERSION } from './client-info';
 
-const BASE = process.env.NEXT_PUBLIC_API_BASE_URL ?? 'http://localhost:3000';
+const BASE = API_BASE;
 const REFRESH_KEY = 'propsquare.refresh';
 
 /**
@@ -36,7 +37,7 @@ export const tokenStore = {
 
 export const api = createPropSquareClient({
   baseUrl: BASE,
-  clientVersion: '0.1.0',
+  clientVersion: WEB_CLIENT_VERSION,
   clientPlatform: 'web',
   getAccessToken: () => accessToken ?? undefined,
 });

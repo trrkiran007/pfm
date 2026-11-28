@@ -7,6 +7,7 @@ import { ParkingBillingCard } from '../../../../components/parking-billing-card'
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import { canManageBillingSettings, canReadBilling } from '../../../../lib/billing/access';
+import { afterSettingsAnswer } from '../../../../lib/payments/forms';
 import { t } from '../../../../lib/i18n';
 
 type Settings = ResponseOf<'/api/v1/properties/{propertyId}/billing-settings', 'get'>;
@@ -95,7 +96,14 @@ function Settings({ ctx }: { ctx: BillingCtx }) {
       setCurrent(data);
       setDraft(draftOf(data));
       setNotice(t('common.saved'));
-    } else setError(err);
+      return;
+    }
+    // I5 slice 8 (slice 1 record): billing and payment settings share one version; a 409 reloads this form too.
+    if (afterSettingsAnswer(err) === 'refetch-both') {
+      await load();
+      setNotice(t('payments.settings.reloaded'));
+    }
+    setError(err);
   }
 
   if (!draft)

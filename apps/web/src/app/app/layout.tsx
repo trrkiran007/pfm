@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, type ReactNode } from 'react';
 import { canUseBilling, canUseConsumerBilling } from '../../lib/billing/access';
+import { canUsePayments } from '../../lib/payments/access';
 import { t } from '../../lib/i18n';
 import { useSession } from '../../lib/session';
 import { useActiveProperty } from '../../lib/use-property';
@@ -73,6 +74,10 @@ export default function AppLayout({ children }: { children: ReactNode }) {
           // I4 billing: shown when the billing module is on (ORG-04) and the user holds a billing role; the server enforces.
           ...(prop.enabled('billing') && canUseBilling([...roles])
             ? [{ href: '/app/billing', label: t('nav.billing') }]
+            : []),
+          // I5 slice 8: payments, receipts and collections (billing module on, a payment role); the server enforces.
+          ...(prop.enabled('billing') && canUsePayments([...roles])
+            ? [{ href: '/app/payments', label: t('nav.payments') }]
             : []),
           // BR-ACC-02: a consumer's own dues, invoices and statement; the server decides every read.
           ...(prop.enabled('billing') && canUseConsumerBilling([...roles])

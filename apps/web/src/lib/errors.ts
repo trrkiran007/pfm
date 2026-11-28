@@ -39,6 +39,14 @@ const TRANSLATED = new Set([
   // m5: returned by the invoice endpoints (422)
   'TAX_REGISTRATION_REQUIRED',
   'UNIT_BLOCKED',
+  // I5 payments and receipts (stable codes documented on the payment operations)
+  'ALLOCATION_STALE',
+  'COLLECTION_LINES_LIMIT',
+  'GATEWAY_NOT_CONFIGURED',
+  'GATEWAY_UNAVAILABLE',
+  'CONFLICT',
+  'CLIENT_UPDATE_REQUIRED',
+  'IDEMPOTENCY_KEY_INVALID',
 ]);
 
 /** The stable `error.code` of an API error envelope, if there is one. */

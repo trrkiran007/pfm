@@ -2,13 +2,25 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
-import { BillingGate, ErrorNotice, Money, StatusText, type BillingCtx } from '../../../../../components/billing-ui';
-import { Button, Card, Notice } from '../../../../../components/ui';
+import {
+  BillingGate,
+  ErrorNotice,
+  Money,
+  StatusText,
+  keyed,
+  type BillingCtx,
+} from '../../../../../components/billing-ui';
+import { Button, Card, Field, Notice } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { canUseConsumerBilling } from '../../../../../lib/billing/access';
+import { FAKE_CHECKOUT_URL } from '../../../../../lib/client-info';
 import { errorCodeOf } from '../../../../../lib/errors';
+import { createAttempt } from '../../../../../lib/idempotency';
+import { checkoutTarget } from '../../../../../lib/payments/checkout';
+import { payAmountOf } from '../../../../../lib/payments/forms';
+import { useSession } from '../../../../../lib/session';
 import { t } from '../../../../../lib/i18n';
 
 type Invoice = ResponseOf<'/api/v1/me/invoices/{invoiceId}', 'get'>;
@@ -147,6 +159,80 @@ function MyInvoice({ ctx }: { ctx: BillingCtx }) {
           </div>
         </div>
       </Card>
+      {(invoice.status === 'posted' || invoice.status === 'partially_paid') && (
+        <PayCard invoiceId={invoice.id} propertyId={propertyId} />
+      )}
     </div>
+  );
+}
+
+/**
+ * PAY-01 / PAY-02 / BR-PAY-01 / OQ-102 (I5 slice 8): pay this invoice through hosted checkout (one order for its account). A
+ * blank amount pays what is open; a part only when the property allows it, within the server's bounds (its error is shown as
+ * it comes). The client never marks the invoice paid: the return page asks the server.
+ */
+function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: string }) {
+  const { me } = useSession();
+  const [amount, setAmount] = useState('');
+  const [error, setError] = useState<unknown>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const attempt = useRef(createAttempt());
+
+  async function pay(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    const parsed = payAmountOf(amount);
+    if (!parsed.ok) return setNotice(t('payments.form.invalidAmount'));
+    const body = parsed.amountMinor === undefined ? {} : { amountMinor: parsed.amountMinor };
+    setBusy(true);
+    const res = await keyed(
+      attempt.current,
+      (key) =>
+        api.POST('/api/v1/me/invoices/{invoiceId}/pay', {
+          params: { path: { invoiceId }, query: { propertyId }, header: { 'idempotency-key': key } },
+          body,
+        }),
+      body,
+      invoiceId,
+    );
+    if (!res?.data) {
+      setBusy(false);
+      return setError(res?.error ?? { error: { code: 'NETWORK' } });
+    }
+    const target = checkoutTarget({
+      fakeCheckoutBase: FAKE_CHECKOUT_URL,
+      orderId: res.data.checkout.orderId,
+      tenantId: me?.context.tenantId ?? '',
+      paymentId: res.data.paymentId,
+      webOrigin: window.location.origin,
+    });
+    if (!target) {
+      setBusy(false);
+      return setNotice(t('payments.pay.unavailable'));
+    }
+    window.location.assign(target);
+  }
+
+  return (
+    <Card title={t('payments.pay.title')}>
+      <form onSubmit={pay} className="flex flex-col gap-3 text-sm">
+        <p>{t('payments.pay.help')}</p>
+        <Field
+          label={t('payments.pay.amount')}
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+        />
+        {notice && <Notice kind="info">{notice}</Notice>}
+        {error !== null && <ErrorNotice error={error} />}
+        <div>
+          <Button type="submit" disabled={busy}>
+            {t('payments.pay.submit')}
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }
