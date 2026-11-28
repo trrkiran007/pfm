@@ -21,7 +21,14 @@ import type {
 import type { ApprovalKind, PaymentState, ReceiptState } from '@propsquare/domain-receivables';
 import type { PoolClient } from '@propsquare/platform';
 import type { LocalDate } from '@propsquare/shared-kernel';
-import { idOfCursor, INVOICE_COLUMNS, pageOf, toInvoice, type InvoiceDbRow } from './invoice-repositories';
+import {
+  idOfCursor,
+  INVOICE_COLUMNS,
+  NUMBER_MATCH,
+  pageOf,
+  toInvoice,
+  type InvoiceDbRow,
+} from './invoice-repositories';
 
 /**
  * I5 slice 2 (PAY-04, PAY-06, RCT-01, RCT-02, BR-PAY-08; migrations 0050 and 0051): payments, their allocations and approvals,
@@ -822,7 +829,7 @@ export class PgReceiptRepository implements ReceiptRepository {
           AND ($3::uuid IS NULL OR r.id < $3::uuid)
           AND ($4::uuid IS NULL OR r.account_id = $4::uuid)
           AND ($5::text IS NULL OR r.state = $5::text)
-          AND ($7::text IS NULL OR r.number = $7::text)
+          AND ($7::text IS NULL OR ${NUMBER_MATCH('r.number', '$7')})
         ORDER BY r.id DESC LIMIT $6`,
       [
         this.tenantId,
@@ -831,7 +838,8 @@ export class PgReceiptRepository implements ReceiptRepository {
         filter.accountId ?? null,
         filter.state ?? null,
         request.limit + 1,
-        // I5 slice 7 (ADR-0008 A1, OQ-116): an exact match on the display number, inside this property only.
+        // I5 slice 7 (ADR-0008 A1 and C, OQ-116, OQ-170): an exact match on the display number, with or without its series
+        // prefix, inside this property only.
         filter.number ?? null,
       ],
     );
@@ -861,14 +869,25 @@ export class PgReceiptRepository implements ReceiptRepository {
 
   async setState(
     id: string,
-    next: { readonly state: ReceiptState; readonly cancelledAt: Date | null },
+    next: { readonly state: ReceiptState; readonly cancelledAt: Date | null; readonly cancelledOn: LocalDate | null },
     expectedVersion: number,
   ): Promise<boolean> {
-    // 0052 column grants: only the state, the cancellation instant, the version and the stamp change; never the number.
+    // 0052 / 0078 column grants: only the state, the cancellation instant and day, the version and the stamp change; never
+    // the number. OQ-173: the day is the posting gate's (the business date of the cancellation's ledger entries).
     const { rowCount } = await this.client.query(
-      `UPDATE receivables.receipt SET state = $4, cancelled_at = $5, version = version + 1, updated_at = now(), updated_by = $6
+      `UPDATE receivables.receipt SET state = $4, cancelled_at = $5, cancelled_on = $8::date, version = version + 1,
+              updated_at = now(), updated_by = $6
         WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND version = $7`,
-      [id, this.tenantId, this.propertyId, next.state, next.cancelledAt, this.actorId, expectedVersion],
+      [
+        id,
+        this.tenantId,
+        this.propertyId,
+        next.state,
+        next.cancelledAt,
+        this.actorId,
+        expectedVersion,
+        next.cancelledOn,
+      ],
     );
     return rowCount === 1;
   }

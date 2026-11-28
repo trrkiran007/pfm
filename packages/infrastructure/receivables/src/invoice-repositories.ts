@@ -228,6 +228,16 @@ export interface InvoiceDbRow {
   version: number;
 }
 
+/**
+ * N1 / ADR-0008 addenda A1 and C (OQ-116, OQ-170): the staff document-number search of the invoice and receipt lists. The full
+ * display number `PREFIX/YYYY/NNNNNN` matches exactly; `YYYY/NNNNNN` matches exactly the part after the series prefix (the text
+ * after the first '/', served by the 0079 expression indexes). Never a partial or LIKE match. Without the prefix, documents of
+ * more than one series of the property (two collecting entities, or the invoice and opening series) may share that part; the
+ * list then answers all of them as an ordinary page in its own order.
+ */
+export const NUMBER_MATCH = (column: string, param: string): string =>
+  `(${column} = ${param}::text OR (${param}::text ~ '^[0-9]{4}/[0-9]{6}$' AND substr(${column}, strpos(${column}, '/') + 1) = ${param}::text))`;
+
 /** I5 slice 2: shared with the payment repositories, which lock a payer's open invoices. */
 export const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
   collecting_entity_id, entity_legal_name, entity_tax_registration, source, status,
@@ -567,7 +577,7 @@ export class PgInvoiceRepository implements InvoiceRepository {
           AND ($3::uuid IS NULL OR account_id = $3::uuid)
           AND ($4::text IS NULL OR status = $4::text)
           AND ($6::uuid IS NULL OR ${lhs} ${op} ${rhs})
-          AND ($7::text IS NULL OR number = $7::text)
+          AND ($7::text IS NULL OR ${NUMBER_MATCH('number', '$7')})
           AND ($9::boolean IS NULL OR ((status IN ('posted', 'partially_paid') AND due_date < $10::date)) = $9::boolean)
           AND ($11::text IS NULL OR source = $11::text)
           AND ($12::date IS NULL OR issue_date >= $12::date)

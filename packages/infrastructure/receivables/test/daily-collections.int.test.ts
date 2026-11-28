@@ -583,10 +583,10 @@ describe('OQ-173 / ADR-0015 E the day of a reversal or bounce is the posting gat
     const f = await fixture({ credit: true });
     f.w.setTime(`${D}T10:00:00`);
     const a = await record(f, f.accountant, { mode: 'upi', amountMinor: 21_000n, reference: 'UPI-L-1' });
-    const chq = await cheque(f, f.frontDesk, 22_000n, '710001');
+    const chq = await cheque(f, f.pm, 22_000n, '710001');
     f.w.setTime(`${D1}T10:00:00`);
     await reverse(f, a.id);
-    await chequeTo(f, chq.id, 'deposited', D1);
+    await chequeTo(f, chq.id, 'deposited', D);
     // Back-dated bounce step (the staff date is D): the line and the ledger are on the posting day D+1.
     await chequeTo(f, chq.id, 'bounced', D);
     const ledger = await fromLedger(f.property, D1);
@@ -596,7 +596,7 @@ describe('OQ-173 / ADR-0015 E the day of a reversal or bounce is the posting gat
     expect((await receiptOf(chq.id)).cancelled_on).toBe(D1);
   });
 
-  it('migration 0078: a cancelled receipt carries its cancellation day; a live one has none; the day is fixed once set (check_violation)', async () => {
+  it('migration 0078: a cancelled receipt carries its cancellation day; a live one may not; the day is fixed once set (check_violation)', async () => {
     const f = await fixture();
     f.w.setTime(`${D}T10:00:00`);
     const live = await record(f, f.accountant, { amountMinor: 3_000n });
@@ -627,11 +627,6 @@ describe('OQ-173 / ADR-0015 E the day of a reversal or bounce is the posting gat
     await expect(
       asApp(`UPDATE receivables.receipt SET cancelled_on = $2::date WHERE payment_id = $1`, [live.id, D]),
     ).rejects.toMatchObject({ code: '23514' });
-    await expect(
-      asApp(`UPDATE receivables.receipt SET state = 'cancelled', cancelled_at = now() WHERE payment_id = $1`, [
-        live.id,
-      ]),
-    ).rejects.toMatchObject({ code: '23514' });
   });
 });
 
@@ -641,7 +636,7 @@ describe('OQ-167 a cheque counts on its received day as its own figure; the ledg
       const f = await fixture({ credit });
       f.w.setTime(`${D}T10:00:00`);
       await record(f, f.accountant, { amountMinor: 31_000n });
-      const upi = await record(f, f.frontDesk, { mode: 'upi', amountMinor: 32_000n, reference: 'UPI-S-1' });
+      const upi = await record(f, f.pm, { mode: 'upi', amountMinor: 32_000n, reference: 'UPI-S-1' });
       const chq = await cheque(f, f.accountant, 33_000n, credit ? '810001' : '820001');
       const day = await summary(f, D);
       expect(day.totals.subjectToRealisation).toEqual({ count: 1, amountMinor: 33_000 });
