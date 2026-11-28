@@ -3,6 +3,7 @@ import {
   PaymentService,
   PaymentSettingsService,
   type DailyCollectionsDto,
+  type ReceivablesDeps,
   type RecordOfflinePaymentInput,
 } from '@propsquare/application-receivables';
 import { UuidV7Generator } from '@propsquare/platform';
@@ -51,14 +52,17 @@ interface Fixture {
   readonly frontDesk: Actor;
   readonly pm: Actor;
   readonly nameCalls: string[][];
+  readonly alerts: string[];
 }
 
 async function rows<T extends Record<string, unknown>>(text: string, params: unknown[] = []) {
   return (await db.superPool.query(text, params)).rows as T[];
 }
 
-async function fixture(opts: { credit?: boolean; at?: string } = {}): Promise<Fixture> {
-  const w = makeWorld(db, opts.at ?? `${D}T09:00:00`);
+async function fixture(
+  opts: { credit?: boolean; at?: string; overrides?: Partial<ReceivablesDeps> } = {},
+): Promise<Fixture> {
+  const w = makeWorld(db, opts.at ?? `${D}T09:00:00`, opts.overrides);
   const property = w.property();
   value(await w.create(property));
   const unit = ids.next();
@@ -80,6 +84,7 @@ async function fixture(opts: { credit?: boolean; at?: string } = {}): Promise<Fi
   const frontDesk = w.actor('FRONT_DESK', property);
   const pm = w.actor('PROPERTY_MANAGER', property);
   const nameCalls: string[][] = [];
+  const alerts: string[] = [];
   const names = new Map([
     [accountant.userId, 'Synthetic Accountant'],
     [frontDesk.userId, 'Synthetic Front Desk'],
@@ -89,16 +94,21 @@ async function fixture(opts: { credit?: boolean; at?: string } = {}): Promise<Fi
     property,
     account: acct!.id,
     svc: new PaymentService(w.deps, vault, noFacts),
-    daily: new DailyCollectionsService(w.deps, {
-      collectorNames: async (_tenant, userIds) => {
-        nameCalls.push([...userIds]);
-        return new Map(userIds.filter((u) => names.has(u)).map((u) => [u, names.get(u)!] as const));
+    daily: new DailyCollectionsService(
+      w.deps,
+      {
+        collectorNames: async (_tenant, userIds) => {
+          nameCalls.push([...userIds]);
+          return new Map(userIds.filter((u) => names.has(u)).map((u) => [u, names.get(u)!] as const));
+        },
       },
-    }),
+      { alert: (name) => alerts.push(name) },
+    ),
     accountant,
     frontDesk,
     pm,
     nameCalls,
+    alerts,
   };
 }
 
@@ -142,7 +152,7 @@ async function fromPaymentRows(property: string, date: LocalDate) {
     `SELECT p.mode || '|' || CASE WHEN p.channel = 'online' THEN 'gateway' ELSE coalesce(p.recorded_by::text, '-') END AS k,
             count(*)::text AS n, (-sum(p.amount_minor))::text AS s
        FROM receivables.payment p JOIN receivables.receipt r ON r.payment_id = p.id
-      WHERE p.property_id = $1 AND (r.cancelled_at AT TIME ZONE 'Asia/Kolkata')::date = $2::date GROUP BY 1 ORDER BY 1`,
+      WHERE p.property_id = $1 AND r.cancelled_on = $2::date GROUP BY 1 ORDER BY 1`,
     [property, date],
   );
   return { collected, reversed };
@@ -206,6 +216,7 @@ describe('PAY-10 the daily collection summary over PostgreSQL', () => {
     expect(day).toMatchObject({ propertyId: f.property, date: D, timezone: 'Asia/Kolkata', currency: 'INR' });
     expect(day.totals).toEqual({
       collected: { count: 5, amountMinor: 165_000 },
+      subjectToRealisation: { count: 1, amountMinor: 40_000 },
       reversed: { count: 0, amountMinor: 0 },
       netMinor: 165_000,
       pending: { count: 1, amountMinor: 2_500_000 },
@@ -259,11 +270,13 @@ describe('PAY-10 the daily collection summary over PostgreSQL', () => {
       ),
     );
     const next = await summary(f, D1);
+    // OQ-169: the big cash was still waiting at D+1's end, so it is listed again (never counted).
     expect(next.totals).toEqual({
       collected: { count: 0, amountMinor: 0 },
+      subjectToRealisation: { count: 0, amountMinor: 0 },
       reversed: { count: 2, amountMinor: -60_000 },
       netMinor: -60_000,
-      pending: { count: 0, amountMinor: 0 },
+      pending: { count: 1, amountMinor: 2_500_000 },
     });
     expect(next.reversals).toEqual(
       [
@@ -395,7 +408,8 @@ describe('PAY-10 the daily collection summary over PostgreSQL', () => {
     expect(day.totals.collected).toEqual({ count: 1, amountMinor: 1_000 });
     expect(day.pending.map((p) => p.paymentId)).toEqual([latePending.id]);
     expect(next.totals.collected).toEqual({ count: 1, amountMinor: 2_000 });
-    expect(next.pending.map((p) => p.paymentId)).toEqual([earlyPending.id]);
+    // OQ-169: the one recorded at 23:59:59 the day before is still waiting at this day's end.
+    expect(next.pending.map((p) => p.paymentId)).toEqual([latePending.id, earlyPending.id].sort());
     expect([late.state, early.state]).toEqual(['success', 'success']);
     // The UTC day of 00:00 IST is the previous one: the property day decides, never the database day.
     const [utc] = await rows<{ d: string }>(
@@ -466,5 +480,279 @@ describe('ADR-0008 A1 / OQ-116 / RCT-02 the receipt number filter over PostgreSQ
     const own = value(await g.svc.listReceipts(g.accountant, g.property, { limit: 50 }, { number }, g.w.meta));
     expect(own.items.map((r) => r.id)).toEqual([theirs.receipt!.id]);
     expect(value(await list({ number })).items.map((r) => r.id)).toEqual([one.receipt!.id]);
+  });
+});
+
+/** The reversal of one payment, requested by the accountant and approved by the property manager. */
+async function reverse(f: Fixture, paymentId: string) {
+  const req = value(
+    await f.svc.requestReversal(f.accountant, f.property, paymentId, { reason: 'Recorded twice' }, idem(), f.w.meta),
+  ).body.reversalRequests.find((r) => r.state === 'pending')!;
+  value(await f.svc.approveReversal(f.pm, f.property, paymentId, req.id, { version: req.version }, idem(), f.w.meta));
+}
+async function chequeTo(f: Fixture, id: string, status: 'deposited' | 'cleared' | 'bounced', date: LocalDate) {
+  const [cur] = await rows<{ version: number }>(`SELECT version FROM receivables.payment WHERE id = $1`, [id]);
+  return value(
+    await f.svc.chequeStatus(
+      f.accountant,
+      f.property,
+      id,
+      { version: cur!.version, status, date, ...(status === 'bounced' ? { reason: 'Funds insufficient' } : {}) },
+      idem(),
+      f.w.meta,
+    ),
+  ).body;
+}
+const receiptOf = async (paymentId: string) =>
+  (
+    await rows<{ cancelled_on: string | null; cancelled_ist: string | null; state: string }>(
+      `SELECT to_char(cancelled_on, 'YYYY-MM-DD') AS cancelled_on,
+              to_char((cancelled_at AT TIME ZONE 'Asia/Kolkata')::date, 'YYYY-MM-DD') AS cancelled_ist, state
+         FROM receivables.receipt WHERE payment_id = $1`,
+      [paymentId],
+    )
+  )[0]!;
+const ledgerDayOf = async (paymentId: string, types: string[]) =>
+  (
+    await rows<{ d: string }>(
+      `SELECT DISTINCT to_char(business_date, 'YYYY-MM-DD') AS d FROM receivables.ledger_entry
+        WHERE ref_type = 'payment' AND ref_id = $1 AND entry_type = ANY($2::text[])`,
+      [paymentId, types],
+    )
+  ).map((r) => r.d);
+
+describe('OQ-173 / ADR-0015 E the day of a reversal or bounce is the posting gate day, stored on the receipt (migration 0078)', () => {
+  it('OQ-173: an approval begun at 23:59:59.990 IST whose cancellation instant falls after midnight stays on the ledger day D', async () => {
+    // The clock moves 3 ms on every read: the idempotency stamp and the gate read D, the cancellation instant (a later read)
+    // D+1.
+    let t = new Date(`${D}T09:00:00+05:30`).getTime();
+    let ticking = false;
+    const clock = { now: () => new Date(ticking ? (t += 3) : t) };
+    const f = await fixture({ overrides: { clock } });
+    const setIst = (wall: string) => {
+      t = new Date(`${wall}+05:30`).getTime();
+    };
+    setIst(`${D}T10:00:00`);
+    const cash = await record(f, f.accountant, { amountMinor: 9_000n });
+    const req = value(
+      await f.svc.requestReversal(f.accountant, f.property, cash.id, { reason: 'Recorded twice' }, idem(), f.w.meta),
+    ).body.reversalRequests.find((r) => r.state === 'pending')!;
+    setIst(`${D}T23:59:59.990`);
+    ticking = true;
+    value(await f.svc.approveReversal(f.pm, f.property, cash.id, req.id, { version: req.version }, idem(), f.w.meta));
+    ticking = false;
+    const stored = await receiptOf(cash.id);
+    const ledger = await ledgerDayOf(cash.id, ['payment_reversed']);
+    expect(ledger).toEqual([D]);
+    expect(stored.cancelled_on).toBe(D);
+    // The instant itself is past midnight (the old reading would have put the line on D+1).
+    expect(stored.cancelled_ist).toBe(D1);
+    setIst(`${D1}T10:00:00`);
+    expect((await summary(f, D)).reversals.map((l) => l.paymentId)).toEqual([cash.id]);
+    expect((await summary(f, D1)).reversals).toEqual([]);
+  });
+
+  it('OQ-173: a change of the property time zone after posting moves no reversal or bounce off its ledger day', async () => {
+    let zone = 'Asia/Kolkata';
+    const f = await fixture({
+      credit: true,
+      overrides: {
+        properties: { find: async () => ({ timezone: zone, archived: false, name: 'Green Meadows' }) },
+      },
+    });
+    f.w.setTime(`${D}T08:00:00`);
+    const cash = await record(f, f.accountant, { amountMinor: 7_000n });
+    const chq = await cheque(f, f.accountant, 8_000n, '700001');
+    await reverse(f, cash.id);
+    await chequeTo(f, chq.id, 'deposited', D);
+    await chequeTo(f, chq.id, 'bounced', D);
+    const before = await summary(f, D);
+    expect(before.reversals.map((l) => l.paymentId).sort()).toEqual([cash.id, chq.id].sort());
+    // 08:00 IST is 18:30 the day before in Los Angeles: an instant-based day would move both lines to D-1.
+    zone = 'America/Los_Angeles';
+    const after = await summary(f, D);
+    expect(after.timezone).toBe('America/Los_Angeles');
+    expect(after.reversals).toEqual(before.reversals);
+    expect(after.totals.reversed).toEqual(before.totals.reversed);
+    expect((await summary(f, '2026-11-22' as LocalDate)).reversals).toEqual([]);
+    expect(await ledgerDayOf(cash.id, ['payment_reversed'])).toEqual([D]);
+    expect(await ledgerDayOf(chq.id, ['cheque_bounced'])).toEqual([D]);
+  });
+
+  it('OQ-173: the reversal and bounce lines equal the ledger rows of their business date (asserted against the ledger)', async () => {
+    const f = await fixture({ credit: true });
+    f.w.setTime(`${D}T10:00:00`);
+    const a = await record(f, f.accountant, { mode: 'upi', amountMinor: 21_000n, reference: 'UPI-L-1' });
+    const chq = await cheque(f, f.frontDesk, 22_000n, '710001');
+    f.w.setTime(`${D1}T10:00:00`);
+    await reverse(f, a.id);
+    await chequeTo(f, chq.id, 'deposited', D1);
+    // Back-dated bounce step (the staff date is D): the line and the ledger are on the posting day D+1.
+    await chequeTo(f, chq.id, 'bounced', D);
+    const ledger = await fromLedger(f.property, D1);
+    const s = await summary(f, D1);
+    expect(cellsAs(s, 'reversed').map(({ k, s: x }) => ({ k, s: x }))).toEqual(ledger.reversed);
+    expect((await summary(f, D)).reversals).toEqual([]);
+    expect((await receiptOf(chq.id)).cancelled_on).toBe(D1);
+  });
+
+  it('migration 0078: a cancelled receipt carries its cancellation day; a live one has none; the day is fixed once set (check_violation)', async () => {
+    const f = await fixture();
+    f.w.setTime(`${D}T10:00:00`);
+    const live = await record(f, f.accountant, { amountMinor: 3_000n });
+    const gone = await record(f, f.accountant, { amountMinor: 4_000n });
+    await reverse(f, gone.id);
+    expect((await receiptOf(live.id)).cancelled_on).toBeNull();
+    expect((await receiptOf(gone.id)).cancelled_on).toBe(D);
+    const asApp = async (text: string, params: unknown[]) => {
+      const c = await db.appPool.connect();
+      try {
+        await c.query('BEGIN');
+        await c.query(`SELECT set_config('app.tenant_id', $1, true), set_config('app.property_id', $2, true)`, [
+          f.w.tenant,
+          f.property,
+        ]);
+        await c.query(text, params);
+        await c.query('COMMIT');
+      } catch (e) {
+        await c.query('ROLLBACK');
+        throw e;
+      } finally {
+        c.release();
+      }
+    };
+    await expect(
+      asApp(`UPDATE receivables.receipt SET cancelled_on = $2::date WHERE payment_id = $1`, [gone.id, D1]),
+    ).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      asApp(`UPDATE receivables.receipt SET cancelled_on = $2::date WHERE payment_id = $1`, [live.id, D]),
+    ).rejects.toMatchObject({ code: '23514' });
+    await expect(
+      asApp(`UPDATE receivables.receipt SET state = 'cancelled', cancelled_at = now() WHERE payment_id = $1`, [
+        live.id,
+      ]),
+    ).rejects.toMatchObject({ code: '23514' });
+  });
+});
+
+describe('OQ-167 a cheque counts on its received day as its own figure; the ledger comparison leaves it out', () => {
+  for (const credit of [true, false]) {
+    it(`OQ-167: credit on receipt ${credit ? 'on' : 'off'}: collected less subject to realisation, and the non-cheque reversals, equal the ledger rows of the day for the other modes`, async () => {
+      const f = await fixture({ credit });
+      f.w.setTime(`${D}T10:00:00`);
+      await record(f, f.accountant, { amountMinor: 31_000n });
+      const upi = await record(f, f.frontDesk, { mode: 'upi', amountMinor: 32_000n, reference: 'UPI-S-1' });
+      const chq = await cheque(f, f.accountant, 33_000n, credit ? '810001' : '820001');
+      const day = await summary(f, D);
+      expect(day.totals.subjectToRealisation).toEqual({ count: 1, amountMinor: 33_000 });
+      expect(modeOf(day, 'cheque').subjectToRealisation).toEqual({ count: 1, amountMinor: 33_000 });
+      expect(cellOf(day, 'cheque', f.accountant.userId)!.subjectToRealisation).toEqual({
+        count: 1,
+        amountMinor: 33_000,
+      });
+      expect(day.totals.collected.amountMinor - day.totals.subjectToRealisation.amountMinor).toBe(63_000);
+      const ledgerD = await fromLedger(f.property, D);
+      const nonCheque = (xs: { k: string; s: string }[]) => xs.filter((x) => !x.k.startsWith('cheque|'));
+      expect(
+        nonCheque(cellsAs(day, 'collected')).map(({ k, s: x }) => ({ k, s: x })),
+        'non-cheque collected = ledger',
+      ).toEqual(nonCheque(ledgerD.collected));
+      // The cheque's own ledger row: on its received day with credit on receipt on (the money is already in the ledger),
+      // none until clearance with it off.
+      expect(await ledgerDayOf(chq.id, ['payment_received'])).toEqual(credit ? [D] : []);
+
+      f.w.setTime(`${D1}T10:00:00`);
+      await reverse(f, upi.id);
+      await chequeTo(f, chq.id, 'deposited', D1);
+      await chequeTo(f, chq.id, 'bounced', D1);
+      const next = await summary(f, D1);
+      const ledgerD1 = await fromLedger(f.property, D1);
+      expect(next.totals.reversed).toEqual({ count: 2, amountMinor: -65_000 });
+      expect(next.totals.subjectToRealisation).toEqual({ count: 0, amountMinor: 0 });
+      expect(
+        nonCheque(cellsAs(next, 'reversed')).map(({ k, s: x }) => ({ k, s: x })),
+        'non-cheque reversed = ledger',
+      ).toEqual(nonCheque(ledgerD1.reversed));
+      // The bounce stays a negative line on its posting day either way; its ledger row exists only with credit on.
+      expect(next.reversals.find((l) => l.paymentId === chq.id)).toMatchObject({
+        cause: 'cheque_bounced',
+        amountMinor: -33_000,
+      });
+      expect(await ledgerDayOf(chq.id, ['cheque_bounced'])).toEqual(credit ? [D1] : []);
+      // The received day keeps its figure after the bounce.
+      expect((await summary(f, D)).totals.subjectToRealisation).toEqual({ count: 1, amountMinor: 33_000 });
+    });
+  }
+});
+
+describe('OQ-169 the pending list as at the end of the day, rebuilt from the stored approval history', () => {
+  it('OQ-169: pending at D, confirmed on D+1: D still lists it after the confirmation; D+1 collects it and does not list it', async () => {
+    const f = await fixture({ at: `${D}T08:00:00` });
+    f.w.setTime(`${D}T10:00:00`);
+    const big = await record(f, f.frontDesk, { amountMinor: 2_300_000n });
+    expect(big.state).toBe('pending_confirmation');
+    const beforeDecision = await summary(f, D);
+    f.w.setTime(`${D1}T11:00:00`);
+    value(await f.svc.confirm(f.accountant, f.property, big.id, { version: big.version }, idem(), f.w.meta));
+    const dayAfter = await summary(f, D);
+    expect(dayAfter.pending.map((l) => l.paymentId)).toEqual([big.id]);
+    expect(dayAfter).toEqual(beforeDecision);
+    const next = await summary(f, D1);
+    expect(next.pending).toEqual([]);
+    expect(next.totals.collected).toEqual({ count: 1, amountMinor: 2_300_000 });
+  });
+
+  it('OQ-169: pending at D, rejected on D+1: D still lists it; D+1 does not; recorded on D-1 and still waiting it is on D too', async () => {
+    const f = await fixture({ at: '2026-11-22T08:00:00' });
+    f.w.setTime('2026-11-22T10:00:00');
+    const older = await record(f, f.frontDesk, { amountMinor: 2_400_000n, paymentDate: '2026-11-22' as LocalDate });
+    f.w.setTime(`${D}T10:00:00`);
+    const rej = await record(f, f.frontDesk, { amountMinor: 2_600_000n });
+    f.w.setTime(`${D1}T09:00:00`);
+    value(
+      await f.svc.reject(
+        f.accountant,
+        f.property,
+        rej.id,
+        { version: rej.version, reason: 'Not handed over' },
+        f.w.meta,
+      ),
+    );
+    const day = await summary(f, D);
+    expect(day.pending.map((l) => l.paymentId)).toEqual([older.id, rej.id].sort());
+    expect(day.totals.pending).toEqual({ count: 2, amountMinor: 5_000_000 });
+    expect((await summary(f, D1)).pending.map((l) => l.paymentId)).toEqual([older.id]);
+    expect((await summary(f, '2026-11-21' as LocalDate)).pending).toEqual([]);
+  });
+});
+
+describe('OQ-170 / ADR-0008 C the number search without its series prefix over PostgreSQL', () => {
+  it('OQ-170: YYYY/NNNNNN matches the receipt and the invoice whose number has that part after the prefix, exactly', async () => {
+    const f = await fixture();
+    f.w.setTime(`${D}T10:00:00`);
+    const one = await record(f, f.accountant, { amountMinor: 5_000n });
+    await record(f, f.accountant, { amountMinor: 6_000n });
+    const number = one.receipt!.number;
+    const short = number.slice(number.indexOf('/') + 1);
+    const receipts = async (n: string) =>
+      value(await f.svc.listReceipts(f.accountant, f.property, { limit: 50 }, { number: n }, f.w.meta)).items.map(
+        (r) => r.id,
+      );
+    expect(await receipts(short)).toEqual([one.receipt!.id]);
+    expect(await receipts(number)).toEqual([one.receipt!.id]);
+    expect(await receipts(short.replace(/\d$/, (d) => String((Number(d) + 5) % 10)))).toEqual([]);
+    const invoices = value(await f.w.svc.invoices.list(f.accountant, f.property, { limit: 50 }, {}, f.w.meta)).items;
+    const inv = invoices.find((i) => i.number)!;
+    const invShort = inv.number!.slice(inv.number!.indexOf('/') + 1);
+    const found = value(
+      await f.w.svc.invoices.list(f.accountant, f.property, { limit: 50 }, { number: invShort }, f.w.meta),
+    ).items.map((i) => i.id);
+    expect(found).toEqual([inv.id]);
+    // Another tenant's receipt of the same number is never found here.
+    const g = await fixture();
+    g.w.setTime(`${D}T10:00:00`);
+    const theirs = await record(g, g.accountant, { amountMinor: 7_000n });
+    expect(theirs.receipt!.number).toBe(number);
+    expect(await receipts(short)).toEqual([one.receipt!.id]);
   });
 });
