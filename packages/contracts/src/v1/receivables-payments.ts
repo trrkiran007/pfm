@@ -404,13 +404,9 @@ const PaymentGatewayView = z
       })
       .optional()
       .openapi({ description: 'OQ-08: the convenience fee the payer bore, its own line; absent without one.' }),
-    orderAmountMinor: z
-      .number()
-      .int()
-      .optional()
-      .openapi({
-        description: 'OQ-08: the order amount at the gateway (the amount plus the fee); absent without a fee.',
-      }),
+    orderAmountMinor: z.number().int().optional().openapi({
+      description: 'OQ-08: the order amount at the gateway (the amount plus the fee); absent without a fee.',
+    }),
   })
   .nullable()
   .optional()

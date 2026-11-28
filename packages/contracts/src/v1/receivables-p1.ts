@@ -131,11 +131,9 @@ export const DailyConvenienceFeesView = z
     date: LocalDateSchema,
     timezone: z.string(),
     currency: z.literal('INR'),
-    convenienceFees: z
-      .object({ count: z.number().int().min(0), amountMinor: NonNegative })
-      .openapi({
-        description: 'The fees payers bore on the online payments captured on the day; never inside collected.',
-      }),
+    convenienceFees: z.object({ count: z.number().int().min(0), amountMinor: NonNegative }).openapi({
+      description: 'The fees payers bore on the online payments captured on the day; never inside collected.',
+    }),
   })
   .openapi('DailyConvenienceFees');
 
