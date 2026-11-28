@@ -132,6 +132,16 @@ beforeAll(async () => {
   const accepted = await acceptInviteRaw(h, '+919800000991', { displayName: 'Slice Nine Resident' });
   expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
   resident = await switchTo(h, accepted.body.accessToken as string, { tenantId: a.tenantId, propertyId: P });
+  // I5 slice 9 fix (owner ruling R1): the fee flag is off at platform level, so the fee tests switch it on for this tenant.
+  await setFlag('pay.convenience_fee', true);
+  // R6: a lag of 0 days, so a capture of today is expected in a report of today's settlement day (as these tests were written).
+  const lag = await h.get(`/properties/${P}/payment-settings/settlement-lag`, admin);
+  expect(lag.status, JSON.stringify(lag.body)).toBe(200);
+  const zero = await h.patch(`/properties/${P}/payment-settings/settlement-lag`, admin, {
+    version: lag.body.version,
+    settlementLagDays: 0,
+  });
+  expect(zero.status, JSON.stringify(zero.body)).toBe(200);
 }, 600_000);
 
 afterAll(async () => {
@@ -351,7 +361,8 @@ describe('PAY-11 settlement import over HTTP (flag pay.settlement_import)', () =
     expect(first.status, JSON.stringify(first.body)).toBe(201);
     expectDocumented('importSettlementReport', first, 'import');
     expectShape('SettlementImport', first.body, 'import');
-    expect(first.body.counts).toMatchObject({ matched: 1, unknown: 1, ignored: 1 });
+    // I5 slice 9 fix (R7): the refund line is a non-payment entry, flagged.
+    expect(first.body.counts).toMatchObject({ matched: 1, unknown: 1, ignored: 0, non_payment_entry: 1 });
     expect(first.body.flagged).toBeGreaterThanOrEqual(1);
     const again = await h.post(`${S()}/import`, tok(a.pm), importBody(await upload(text)));
     expect(again.status).toBe(200);
