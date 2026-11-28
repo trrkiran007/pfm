@@ -47,6 +47,8 @@ export interface BrowserLocator {
   focus(): Promise<void>;
   getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): BrowserLocator;
   getByLabel(text: string, options?: { exact?: boolean }): BrowserLocator;
+  /** I5 slice 9 (additive): a file chosen in a file input (the settlement report upload). */
+  setInputFiles(files: { name: string; mimeType: string; buffer: Buffer }): Promise<void>;
 }
 export interface BrowserPage {
   url(): string;
@@ -75,7 +77,10 @@ export interface BrowserContext {
   close(): Promise<void>;
   route(
     url: RegExp | string,
-    handler: (route: { request(): { url(): string }; fulfill(r: object): Promise<void> }) => Promise<void>,
+    handler: (route: {
+      request(): { url(): string; method(): string };
+      fulfill(r: object): Promise<void>;
+    }) => Promise<void>,
   ): Promise<void>;
   waitForEvent(event: 'page'): Promise<BrowserPage>;
 }
