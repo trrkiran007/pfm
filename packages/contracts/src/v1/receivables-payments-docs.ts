@@ -218,6 +218,8 @@ export const codes = {
     422: ['PROPERTY_ARCHIVED'],
   },
   listPayments: read,
+  // I5 slice 8 (PAY-06): read only; an archived property refuses new payments, so its preview is refused alike.
+  previewOfflineAllocation: { ...read, 422: ['PROPERTY_ARCHIVED'] },
   getPayment: read,
   // I5 slice 7 (ADR-0008 A1, OQ-116): the number search is limited per user.
   listReceipts: { ...read, 429: ['RATE_LIMITED'] },
@@ -311,7 +313,25 @@ export const examples = {
     },
   },
   listPayments: { response: page(payment) },
-  getPayment: { response: payment },
+  getPayment: { response: { ...payment, gateway: null } },
+  previewOfflineAllocation: {
+    response: {
+      accountId: ACCOUNT,
+      amountMinor: 150000,
+      currency: 'INR',
+      invoices: [
+        {
+          invoiceId: INVOICE,
+          number: 'INV/2627/000001',
+          dueDate: '2026-11-30',
+          openMinor: 118000,
+          amountMinor: 118000,
+        },
+      ],
+      allocatedMinor: 118000,
+      advanceMinor: 32000,
+    },
+  },
   listReceipts: { response: page(receipt) },
   getReceipt: { response: receipt },
   listMyPayments: {

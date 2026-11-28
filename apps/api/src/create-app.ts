@@ -9,6 +9,7 @@ import { pinoHttp } from 'pino-http';
 import { AppModule, type AppDependencies } from './app.module';
 import { clientVersionMiddleware } from './http/client-version';
 import { boundedPublicBody } from './http/public-body';
+import { FAKE_CHECKOUT_PATH, fakeCheckoutHandler, type FakeCheckoutPort } from './http/fake-checkout';
 import { ErrorEnvelopeFilter } from './http/error-envelope.filter';
 import { requestIdMiddleware, requestIdOf } from './http/request-id';
 
@@ -32,6 +33,11 @@ export async function createApp(
     rateLimiter?: RateLimiter;
     trustProxy?: boolean | number;
     corsOrigins?: readonly string[];
+    /**
+     * I5 slice 8 (OQ-101): the fake gateway's local checkout step, bound by the composition root only with the fake gateway
+     * (development and test); the browser returns only to these web origins.
+     */
+    fakeCheckout?: { readonly port: FakeCheckoutPort; readonly returnOrigins: readonly string[] };
   } = {},
 ): Promise<INestApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(deps), {
@@ -99,6 +105,18 @@ export async function createApp(
     );
   }
   app.use(clientVersionMiddleware(deps.info.minClientVersion));
+  const services = deps.services;
+  if (opts.fakeCheckout && services) {
+    // Outside /api/v1 (no part of the public API); the webhook goes through the use case the webhook route calls.
+    app.use(
+      FAKE_CHECKOUT_PATH,
+      fakeCheckoutHandler({
+        port: opts.fakeCheckout.port,
+        returnOrigins: opts.fakeCheckout.returnOrigins,
+        deliver: (delivery, meta) => services.receivables.online.handleWebhook(delivery, meta),
+      }),
+    );
+  }
   if (opts.rateLimiter) app.use(authRateLimit(opts.rateLimiter));
 
   // I5 slice 4 (ADR-0016; fix OQ-143): the payment webhook is served at /api/v1/webhooks/payments/razorpay/{tenantId}/{credentialId},

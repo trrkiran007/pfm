@@ -173,6 +173,31 @@ export class FakePaymentGateway implements PaymentGateway {
     return { payment, signature: razorpayCheckoutSignature(orderId, payment.paymentId, keySecret) };
   }
 
+  /** I5 slice 8 (OQ-101): an order as the local checkout step shows it (amount and the credential it was created under). */
+  orderOf(
+    orderId: string,
+  ): { readonly amountMinor: bigint; readonly currency: string; readonly credentialId: string } | null {
+    const order = this.orders.get(orderId);
+    return order
+      ? { amountMinor: order.amountMinor, currency: order.currency, credentialId: order.credentialId }
+      : null;
+  }
+
+  /**
+   * I5 slice 8 (OQ-101, E2E-03): the webhook Razorpay would send for a payment of a known order, signed with the webhook secret of
+   * the credential the order was created under (opened through the vault here, so the caller never holds a secret).
+   */
+  async signedDelivery(
+    eventType: 'payment.captured' | 'payment.failed',
+    payment: GatewayPayment,
+  ): Promise<FakeDelivery & { readonly credentialId: string }> {
+    const order = payment.orderId ? this.orders.get(payment.orderId) : undefined;
+    const credential = order ? this.credentials.get(order.credentialId) : undefined;
+    if (!order || !credential) throw new Error('fake gateway: the payment has no known order');
+    const { webhookSecret } = await this.secrets(credential);
+    return { ...this.webhook(eventType, payment, webhookSecret), credentialId: credential.id };
+  }
+
   /**
    * A webhook delivery as Razorpay sends it for a payment, signed with `webhookSecret` (the secret the merchant configured). The
    * body carries the fields Razorpay sends, synthetic contact and instrument values included, so a test can prove they are not

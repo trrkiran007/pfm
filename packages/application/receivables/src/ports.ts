@@ -1409,8 +1409,11 @@ export interface PaymentRepository {
   allocationsOf(paymentIds: readonly string[]): Promise<Map<string, PaymentAllocationRow[]>>;
   /** BR-BIL-08 / OQ-114: whether any payment allocation (provisional included) names the invoice, net of reversals. */
   hasAllocations(invoiceId: string): Promise<boolean>;
-  /** BR-PAY-04: the posted and partially paid invoices of the account with their lines, FOR UPDATE in ascending id. */
-  openInvoicesOf(accountId: string): Promise<OpenInvoice[]>;
+  /**
+   * BR-PAY-04: the posted and partially paid invoices of the account with their lines, FOR UPDATE in ascending id. I5 slice 8
+   * (PAY-06): `lock: false` reads them without a lock, for the read-only allocation preview only.
+   */
+  openInvoicesOf(accountId: string, opts?: { readonly lock?: boolean }): Promise<OpenInvoice[]>;
   /**
    * OQ-125 (F11): the ids of the property's payments of this mode, in any state but `rejected`, whose reference compared
    * trimmed and case-insensitively equals `referenceKey` (already trimmed and lower-cased), oldest first.

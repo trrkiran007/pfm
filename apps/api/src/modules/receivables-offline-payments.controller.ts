@@ -2,6 +2,7 @@ import { Body, Controller, Get, HttpCode, Inject, Param, Post, Query, Req } from
 import type { Request } from 'express';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
+  AllocationPreviewQuery,
   ApproveReversalBody,
   ChequeStatusBody,
   ConfirmPaymentBody,
@@ -296,6 +297,29 @@ export class ReceivablesOfflinePaymentsController {
     );
     const fields = parseList(q.fields);
     return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  /**
+   * I5 slice 8 (PAY-06, BR-PAY-04, API-04): the server's allocation of an amount over the account's open invoices before it is
+   * recorded. Read only. Declared before the payment route so the path is never read as a payment id.
+   */
+  @Get(':propertyId/payments/offline/allocation-preview')
+  async previewAllocation(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(ReceivablesParams, params);
+    const q = parse(AllocationPreviewQuery, query);
+    return unwrap(
+      await this.s.receivables.offlinePayments.previewAllocation(
+        actor,
+        p.propertyId,
+        { accountId: q.accountId, amountMinor: BigInt(q.amountMinor) },
+        meta,
+      ),
+    );
   }
 
   /** BR-ACC-01 / API-08: one payment with its allocations, approvals and receipt. */

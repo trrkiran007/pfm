@@ -105,9 +105,11 @@ import {
   S3ReceivablesObjectStore,
   parseReceivablesKek,
   createPaymentGateway,
+  FakePaymentGateway,
   LoggingGatewayMonitor,
   paymentGatewayChoice,
 } from '@propsquare/infrastructure-receivables';
+import type { FakeCheckoutPort } from '../http/fake-checkout';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
@@ -145,6 +147,11 @@ export interface Built {
   readonly pool: Pool;
   /** I5 slice 4 (OQ-101): the bound payment gateway (the fake in local and test runs). */
   readonly paymentGateway: PaymentGateway;
+  /**
+   * I5 slice 8 (OQ-101, E2E-03): the fake gateway's local checkout step; bound only when the fake gateway is bound in development
+   * or test, absent otherwise (so it can never be served where real payments are taken).
+   */
+  readonly fakeCheckout?: FakeCheckoutPort;
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
 }
@@ -581,7 +588,33 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     },
     pool,
     paymentGateway,
+    ...(paymentGateway instanceof FakePaymentGateway && isLocal(env)
+      ? { fakeCheckout: fakeCheckoutOf(paymentGateway) }
+      : {}),
     otpSender,
     invitationSender,
+  };
+}
+
+/** I5 slice 8 (OQ-101): hosted checkout played by the fake gateway; the webhook is signed with the order's own credential. */
+function fakeCheckoutOf(gateway: FakePaymentGateway): FakeCheckoutPort {
+  return {
+    deliveries: [],
+    order: (orderId) => gateway.orderOf(orderId),
+    async complete(orderId, outcome) {
+      const paid = await gateway.checkout(orderId, { status: outcome });
+      const delivery = await gateway.signedDelivery(
+        outcome === 'captured' ? 'payment.captured' : 'payment.failed',
+        paid.payment,
+      );
+      return {
+        gatewayPaymentId: paid.payment.paymentId,
+        checkoutSignature: paid.signature,
+        credentialId: delivery.credentialId,
+        rawBody: delivery.rawBody,
+        signature: delivery.signature,
+        eventId: delivery.eventId,
+      };
+    },
   };
 }

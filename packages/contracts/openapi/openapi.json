@@ -10353,6 +10353,46 @@
               "null"
             ]
           },
+          "gateway": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "orderId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "example": "order_SYNTH0000001"
+              },
+              "paymentId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "The gateway payment id once the gateway reported a capture; null before.",
+                "example": "pay_SYNTH0000001"
+              },
+              "captureReview": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "enum": [
+                  "amount_mismatch",
+                  "second_capture"
+                ],
+                "description": "OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121)."
+              }
+            },
+            "required": [
+              "orderId",
+              "paymentId",
+              "captureReview"
+            ],
+            "description": "I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09)."
+          },
           "postedAt": {
             "type": [
               "string",
@@ -10739,6 +10779,95 @@
         "required": [
           "items",
           "pageInfo"
+        ]
+      },
+      "OfflineAllocationPreview": {
+        "type": "object",
+        "properties": {
+          "accountId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "amountMinor": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ]
+          },
+          "invoices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "invoiceId": {
+                  "type": "string",
+                  "format": "uuid",
+                  "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                  "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+                },
+                "number": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Display only (ADR-0008).",
+                  "example": "INV/2627/000001"
+                },
+                "dueDate": {
+                  "type": "string",
+                  "format": "date",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+                  "example": "2026-11-26"
+                },
+                "openMinor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "What is open on the invoice now (provisional cheque holds counted, OQ-05)."
+                },
+                "amountMinor": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991,
+                  "description": "The share of this amount."
+                }
+              },
+              "required": [
+                "invoiceId",
+                "number",
+                "dueDate",
+                "openMinor",
+                "amountMinor"
+              ]
+            },
+            "description": "The open invoices in allocation order; an invoice the amount does not reach shows 0."
+          },
+          "allocatedMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "advanceMinor": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991,
+            "description": "What no open invoice takes: it would become advance credit (PAY-06)."
+          }
+        },
+        "required": [
+          "accountId",
+          "amountMinor",
+          "currency",
+          "invoices",
+          "allocatedMinor",
+          "advanceMinor"
         ]
       },
       "Receipt": {
@@ -41992,6 +42121,184 @@
         }
       }
     },
+    "/api/v1/properties/{propertyId}/payments/offline/allocation-preview": {
+      "get": {
+        "operationId": "previewOfflineAllocation",
+        "tags": [
+          "payments"
+        ],
+        "summary": "How an amount would be allocated over an account’s open invoices (read only)",
+        "description": "PAY-06 / BR-PAY-04 / API-04 (I5 slice 8): the record screen shows the server’s allocation before a payment is recorded: oldest due first, then charge-head priority, provisional cheque holds counted, the rest as advance. Nothing is written or held; the record answer is the one that counts.\n\nRequirements: PAY-04, PAY-06, BR-PAY-04, API-04, BR-ACC-01",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "accountId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "description": "The amount to allocate, integer paise (BR-MNY-01).",
+              "example": 150000
+            },
+            "required": true,
+            "name": "amountMinor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "How an amount would be allocated over an account’s open invoices (read only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfflineAllocationPreview"
+                },
+                "example": {
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "amountMinor": 150000,
+                  "currency": "INR",
+                  "invoices": [
+                    {
+                      "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                      "number": "INV/2627/000001",
+                      "dueDate": "2026-11-30",
+                      "openMinor": 118000,
+                      "amountMinor": 118000
+                    }
+                  ],
+                  "allocatedMinor": 118000,
+                  "advanceMinor": 32000
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/properties/{propertyId}/payments/{paymentId}": {
       "get": {
         "operationId": "getPayment",
@@ -41999,7 +42306,7 @@
           "payments"
         ],
         "summary": "One payment with its allocations, approvals and receipt",
-        "description": "Requirements: PAY-04, PAY-06, BR-ACC-01, API-08",
+        "description": "I5 slice 8 (PAY-03, additive): the staff detail also names the gateway order and payment ids of an online payment (`gateway`; null offline). Lists and /me never carry them.\n\nRequirements: PAY-04, PAY-06, BR-ACC-01, API-08",
         "security": [
           {
             "bearerAuth": []
@@ -42109,7 +42416,8 @@
                   "instrumentUploadKey": null,
                   "postedAt": "2026-11-26T10:00:00.000Z",
                   "createdAt": "2026-11-26T10:00:00.000Z",
-                  "version": 1
+                  "version": 1,
+                  "gateway": null
                 }
               }
             }

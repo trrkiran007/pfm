@@ -3413,6 +3413,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/payments/offline/allocation-preview': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * How an amount would be allocated over an account’s open invoices (read only)
+     * @description PAY-06 / BR-PAY-04 / API-04 (I5 slice 8): the record screen shows the server’s allocation before a payment is recorded: oldest due first, then charge-head priority, provisional cheque holds counted, the rest as advance. Nothing is written or held; the record answer is the one that counts.
+     *
+     *     Requirements: PAY-04, PAY-06, BR-PAY-04, API-04, BR-ACC-01
+     */
+    get: operations['previewOfflineAllocation'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/properties/{propertyId}/payments/{paymentId}': {
     parameters: {
       query?: never;
@@ -3422,7 +3444,9 @@ export interface paths {
     };
     /**
      * One payment with its allocations, approvals and receipt
-     * @description Requirements: PAY-04, PAY-06, BR-ACC-01, API-08
+     * @description I5 slice 8 (PAY-03, additive): the staff detail also names the gateway order and payment ids of an online payment (`gateway`; null offline). Lists and /me never carry them.
+     *
+     *     Requirements: PAY-04, PAY-06, BR-ACC-01, API-08
      */
     get: operations['getPayment'];
     put?: never;
@@ -7326,6 +7350,21 @@ export interface components {
       receipt: components['schemas']['ReceiptRef'];
       cheque: components['schemas']['Cheque'];
       instrumentUploadKey: string | null;
+      /** @description I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09). */
+      gateway?: {
+        /** @example order_SYNTH0000001 */
+        orderId: string | null;
+        /**
+         * @description The gateway payment id once the gateway reported a capture; null before.
+         * @example pay_SYNTH0000001
+         */
+        paymentId: string | null;
+        /**
+         * @description OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121).
+         * @enum {string|null}
+         */
+        captureReview: 'amount_mismatch' | 'second_capture' | null;
+      } | null;
       postedAt: string | null;
       createdAt: string;
       version: number;
@@ -7451,6 +7490,41 @@ export interface components {
     PaymentList: {
       items: components['schemas']['Payment'][];
       pageInfo: components['schemas']['PageInfo'];
+    };
+    OfflineAllocationPreview: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string;
+      amountMinor: number;
+      /** @enum {string} */
+      currency: 'INR';
+      /** @description The open invoices in allocation order; an invoice the amount does not reach shows 0. */
+      invoices: {
+        /**
+         * Format: uuid
+         * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+         */
+        invoiceId: string;
+        /**
+         * @description Display only (ADR-0008).
+         * @example INV/2627/000001
+         */
+        number: string | null;
+        /**
+         * Format: date
+         * @example 2026-11-26
+         */
+        dueDate: string;
+        /** @description What is open on the invoice now (provisional cheque holds counted, OQ-05). */
+        openMinor: number;
+        /** @description The share of this amount. */
+        amountMinor: number;
+      }[];
+      allocatedMinor: number;
+      /** @description What no open invoice takes: it would become advance credit (PAY-06). */
+      advanceMinor: number;
     };
     Receipt: {
       /**
@@ -29899,6 +29973,145 @@ export interface operations {
       };
     };
   };
+  previewOfflineAllocation: {
+    parameters: {
+      query: {
+        accountId: string;
+        amountMinor: number;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description How an amount would be allocated over an account’s open invoices (read only) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "amountMinor": 150000,
+           *       "currency": "INR",
+           *       "invoices": [
+           *         {
+           *           "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+           *           "number": "INV/2627/000001",
+           *           "dueDate": "2026-11-30",
+           *           "openMinor": 118000,
+           *           "amountMinor": 118000
+           *         }
+           *       ],
+           *       "allocatedMinor": 118000,
+           *       "advanceMinor": 32000
+           *     }
+           */
+          'application/json': components['schemas']['OfflineAllocationPreview'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "PROPERTY_ARCHIVED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
   getPayment: {
     parameters: {
       query?: {
@@ -29966,7 +30179,8 @@ export interface operations {
            *       "instrumentUploadKey": null,
            *       "postedAt": "2026-11-26T10:00:00.000Z",
            *       "createdAt": "2026-11-26T10:00:00.000Z",
-           *       "version": 1
+           *       "version": 1,
+           *       "gateway": null
            *     }
            */
           'application/json': components['schemas']['Payment'];

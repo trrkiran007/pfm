@@ -52,6 +52,8 @@ async function main(): Promise<void> {
       // m6: exactly one hop in production and staging (http/trust-proxy.ts, unit-tested).
       trustProxy: trustProxyFor(env.NODE_ENV),
       corsOrigins: env.CORS_ORIGINS,
+      // I5 slice 8 (OQ-101): the fake gateway's local checkout step, bound only in development and test.
+      ...(built.fakeCheckout ? { fakeCheckout: { port: built.fakeCheckout, returnOrigins: env.CORS_ORIGINS } } : {}),
     },
   );
 

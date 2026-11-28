@@ -301,6 +301,29 @@ export interface ReceiptRefDto {
   readonly state: ReceiptRow['state'];
 }
 
+/** I5 slice 8 (PAY-01, PAY-03): the gateway ids of an online payment, on the staff detail only (BR-PAY-09: ids only). */
+export interface PaymentGatewayDto {
+  readonly orderId: string | null;
+  readonly paymentId: string | null;
+  readonly captureReview: 'amount_mismatch' | 'second_capture' | null;
+}
+
+/** I5 slice 8 (PAY-06, BR-PAY-04, API-04): the server's allocation of an amount over an account's open invoices, read only. */
+export interface AllocationPreviewDto {
+  readonly accountId: string;
+  readonly amountMinor: number;
+  readonly currency: 'INR';
+  readonly invoices: ReadonlyArray<{
+    readonly invoiceId: string;
+    readonly number: string | null;
+    readonly dueDate: string;
+    readonly openMinor: number;
+    readonly amountMinor: number;
+  }>;
+  readonly allocatedMinor: number;
+  readonly advanceMinor: number;
+}
+
 export interface PaymentDto {
   readonly id: string;
   readonly propertyId: string;
@@ -341,6 +364,8 @@ export interface PaymentDto {
    * that were not rejected (bounced included). A warning: the cheque is recorded all the same.
    */
   readonly duplicateCheque?: { readonly paymentIds: readonly string[] };
+  /** I5 slice 8 (PAY-03): on the staff detail only; null offline. */
+  readonly gateway?: PaymentGatewayDto | null;
 }
 
 /**
@@ -1868,7 +1893,81 @@ export class PaymentService {
         this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
           const row = await tx.payments.get(paymentId);
           if (!row) return deny({ type: 'payment', id: paymentId });
-          return ok(await this.detail(tx, row));
+          // I5 slice 8 (PAY-03, BR-PAY-09): the staff detail names the gateway ids of an online payment, nothing more.
+          const gateway: PaymentGatewayDto | null =
+            row.channel === 'online'
+              ? {
+                  orderId: row.gatewayOrderId ?? null,
+                  paymentId: row.gatewayPaymentId ?? null,
+                  captureReview: row.captureReview ?? null,
+                }
+              : null;
+          return ok({ ...(await this.detail(tx, row)), gateway });
+        }),
+      ),
+    );
+  }
+
+  /**
+   * I5 slice 8 (PAY-04, PAY-06, BR-PAY-04, API-04): how `amountMinor` would be allocated over the account's open invoices, oldest
+   * due first (the allocation the posting runs, provisional cheque holds counted), and what would become advance. Read only:
+   * nothing is written and no row is locked, so the answer may be stale when the payment is recorded. Another property's or
+   * tenant's account is an audited 404.
+   */
+  async previewAllocation(
+    actor: Actor,
+    propertyId: string,
+    input: { readonly accountId: string; readonly amountMinor: bigint },
+    meta: RequestMeta,
+  ): R<AllocationPreviewDto> {
+    const e = await enter(
+      this.d,
+      actor,
+      propertyId,
+      'payment:create',
+      meta,
+      { type: 'billable_account', id: input.accountId },
+      'cash_within_limit',
+    );
+    if (!e.ok) return e;
+    if (input.amountMinor < 1n) return err(invalid('amountMinor', 'must be a positive whole number of paise'));
+    return auditDenialAfter(this.d, actor, 'payment:create', e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          const account = await tx.accounts.get(input.accountId);
+          if (!account) return deny({ type: 'billable_account', id: input.accountId });
+          const open = await tx.payments.openInvoicesOf(account.id, { lock: false });
+          const provisional = await tx.payments.provisionalOutstanding(open.map((o) => o.invoice.id));
+          const invoices = open.map((o) =>
+            allocationInvoiceOf(o.invoice, o.lines, provisional.get(o.invoice.id) ?? 0n),
+          );
+          const result = must(allocate(input.amountMinor, invoices));
+          const share = new Map(result.invoices.map((x) => [x.invoiceId, x.amountMinor] as const));
+          const byId = new Map(open.map((o) => [o.invoice.id, o.invoice] as const));
+          // The order the allocation reads them in (BR-PAY-04): due date, then number order, then id.
+          const ordered = [...invoices].sort(
+            (x, y) =>
+              (x.dueDate < y.dueDate ? -1 : x.dueDate > y.dueDate ? 1 : 0) ||
+              x.numberOrder - y.numberOrder ||
+              (x.invoiceId < y.invoiceId ? -1 : x.invoiceId > y.invoiceId ? 1 : 0),
+          );
+          const allocated = result.invoices.reduce((sum, x) => sum + x.amountMinor, 0n);
+          return ok({
+            accountId: account.id,
+            amountMinor: toMinor(input.amountMinor),
+            currency: 'INR' as const,
+            invoices: ordered
+              .filter((x) => x.totalMinor - x.settledMinor > 0n)
+              .map((x) => ({
+                invoiceId: x.invoiceId,
+                number: byId.get(x.invoiceId)?.number ?? null,
+                dueDate: x.dueDate,
+                openMinor: toMinor(x.totalMinor - x.settledMinor),
+                amountMinor: toMinor(share.get(x.invoiceId) ?? 0n),
+              })),
+            allocatedMinor: toMinor(allocated),
+            advanceMinor: toMinor(result.advanceMinor),
+          });
         }),
       ),
     );

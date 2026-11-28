@@ -566,13 +566,15 @@ export class PgPaymentRepository implements PaymentRepository {
     return (rows[0]?.n ?? 0n) > 0n;
   }
 
-  async openInvoicesOf(accountId: string): Promise<OpenInvoice[]> {
+  async openInvoicesOf(accountId: string, opts: { readonly lock?: boolean } = {}): Promise<OpenInvoice[]> {
     // ADR-0015: the invoices of the locked account, ascending id, FOR UPDATE; only posted and partially paid ones are open.
+    // I5 slice 8 (PAY-06): the read-only allocation preview reads them without a lock (`lock: false`).
+    const lock = opts.lock === false ? '' : ' FOR UPDATE';
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
         WHERE tenant_id = $1 AND property_id = $2 AND account_id = $3 AND deleted_at IS NULL
           AND status IN ('posted', 'partially_paid')
-        ORDER BY id FOR UPDATE`,
+        ORDER BY id${lock}`,
       [this.tenantId, this.propertyId, accountId],
     );
     if (rows.length === 0) return [];

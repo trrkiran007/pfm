@@ -358,6 +358,24 @@ export const PaymentView = z
       description: 'PAY-04 / PAY-05: the cheque fields and history; null for other modes.',
     }),
     instrumentUploadKey: z.string().nullable(),
+    gateway: z
+      .object({
+        orderId: z.string().nullable().openapi({ example: 'order_SYNTH0000001' }),
+        paymentId: z.string().nullable().openapi({
+          description: 'The gateway payment id once the gateway reported a capture; null before.',
+          example: 'pay_SYNTH0000001',
+        }),
+        captureReview: z.enum(['amount_mismatch', 'second_capture']).nullable().openapi({
+          description:
+            'OQ-142: why a capture was posted straight to advance credit and flagged for review; null otherwise. Clients tolerate values added later (OQ-121).',
+        }),
+      })
+      .nullable()
+      .optional()
+      .openapi({
+        description:
+          'I5 slice 8 (PAY-01, PAY-03, additive): on the staff payment detail only (never a list, never /me), the gateway order and payment ids of an online payment; null for an offline payment. Ids only: no secret, no instrument detail (BR-PAY-09).',
+      }),
     postedAt: z.string().nullable(),
     createdAt: z.string(),
     version: z.number().int(),
@@ -430,3 +448,57 @@ export const ConsumerPaymentView = z
   .openapi('ConsumerPayment');
 
 export const ConsumerPaymentList = paginated('ConsumerPaymentList', ConsumerPaymentView);
+
+/**
+ * I5 slice 8 (PAY-04, PAY-06, BR-PAY-04, API-04): the record screen asks the server how an amount would be allocated over the
+ * account's open invoices before it is recorded (oldest due first, then charge-head priority). Read only: nothing is written or
+ * held, so the answer may be stale by the time the payment is recorded; the record answer is the one that counts.
+ */
+export const AllocationPreviewQuery = z
+  .object({
+    accountId: UuidV7Schema,
+    amountMinor: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_SAFE_PAISE)
+      .openapi({ type: 'integer', description: 'The amount to allocate, integer paise (BR-MNY-01).', example: 150000 }),
+  })
+  .strict()
+  .openapi('OfflineAllocationPreviewQuery');
+
+export const AllocationPreviewView = z
+  .object({
+    accountId: UuidV7Schema,
+    amountMinor: z.number().int().min(1).max(MAX_SAFE_PAISE),
+    currency: z.literal('INR'),
+    invoices: z
+      .array(
+        z.object({
+          invoiceId: UuidV7Schema,
+          number: z
+            .string()
+            .nullable()
+            .openapi({ description: 'Display only (ADR-0008).', example: 'INV/2627/000001' }),
+          dueDate: LocalDateSchema,
+          openMinor: z.number().int().min(0).max(MAX_SAFE_PAISE).openapi({
+            description: 'What is open on the invoice now (provisional cheque holds counted, OQ-05).',
+          }),
+          amountMinor: z
+            .number()
+            .int()
+            .min(0)
+            .max(MAX_SAFE_PAISE)
+            .openapi({ description: 'The share of this amount.' }),
+        }),
+      )
+      .openapi({ description: 'The open invoices in allocation order; an invoice the amount does not reach shows 0.' }),
+    allocatedMinor: z.number().int().min(0).max(MAX_SAFE_PAISE),
+    advanceMinor: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_SAFE_PAISE)
+      .openapi({ description: 'What no open invoice takes: it would become advance credit (PAY-06).' }),
+  })
+  .openapi('OfflineAllocationPreview');

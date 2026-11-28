@@ -307,9 +307,11 @@ describe('PAY-01 / PAY-03 / OQ-101 the local hosted checkout step of the fake ga
       })
       .send(Buffer.from(sent[0]!.rawBody).toString('utf8'));
     expect(replay.status).toBe(200);
-    const [n] = await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM receivables.receipt WHERE payment_id = $1`, [
-      paymentId,
-    ]);
+    const [n] = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.receipt WHERE payment_id = $1`,
+      [paymentId],
+    );
     expect(n!.n).toBe('1');
   });
 

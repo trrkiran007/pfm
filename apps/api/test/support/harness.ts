@@ -6,6 +6,7 @@ import type { Clock } from '@propsquare/shared-kernel';
 import request from 'supertest';
 import type { Test } from 'supertest';
 import { buildServices, type Built } from '../../src/composition/build';
+import type { FakeCheckoutPort } from '../../src/http/fake-checkout';
 import { createApp } from '../../src/create-app';
 import { startDb, type TestDb } from './db';
 
@@ -50,6 +51,8 @@ export interface Harness {
   readonly uploads: FakeUploadSigner;
   readonly ids: UuidV7Generator;
   readonly server: ReturnType<INestApplication['getHttpServer']>;
+  /** I5 slice 8 (OQ-101): the fake gateway's local checkout step, when the harness serves it. */
+  readonly fakeCheckout?: FakeCheckoutPort | undefined;
   req(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, o?: ReqOptions): Test;
   get(path: string, token?: string | null, query?: Record<string, string | number | undefined>): Test;
   post(path: string, token?: string | null, body?: unknown): Test;
@@ -81,6 +84,8 @@ export interface HarnessOptions {
   trustProxy?: number;
   /** I5 slice 6 fix: the logger of the access and error log lines (a test captures them). None by default. */
   logger?: Logger;
+  /** I5 slice 8 (OQ-101): serve the fake gateway's local checkout step, returning the browser only to these origins. */
+  fakeCheckout?: { readonly returnOrigins: readonly string[] };
 }
 
 /** The whole API against a throwaway PostgreSQL: production pipeline, fake senders and clock injected. */
@@ -108,6 +113,9 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
       ...(opts.corsOrigins ? { corsOrigins: opts.corsOrigins } : {}),
       ...(opts.trustProxy !== undefined ? { trustProxy: opts.trustProxy } : {}),
       ...(opts.logger ? { logger: opts.logger } : {}),
+      ...(opts.fakeCheckout && built.fakeCheckout
+        ? { fakeCheckout: { port: built.fakeCheckout, returnOrigins: opts.fakeCheckout.returnOrigins } }
+        : {}),
     },
   );
   await app.init();
@@ -132,6 +140,7 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     uploads,
     ids: new UuidV7Generator(),
     server,
+    fakeCheckout: opts.fakeCheckout ? built.fakeCheckout : undefined,
     req,
     get: (path, token, query) => req('get', path, { token, query }),
     post: (path, token, body) => req('post', path, { token, body: body ?? {} }),
