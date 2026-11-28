@@ -74,6 +74,9 @@ const BRD_MATRIX: Record<string, [string, string, string, string, string, string
   // I5 slice 7 fix (PAY-10, OQ-168, owner ruling 2026-11-28): the daily collection summary is read by the roles that read
   // payments, and by front desk for its own collections only (the use case keeps its own collector bucket).
   collections: ['R', 'R', 'R', 'R own_collections', 'R', ''],
+  // I5 slice 9 fix (RCT-07, owner ruling R3 2026-11-29): a duplicate copy of a receipt (re-print or re-send) is made by the staff
+  // roles that act on receipts; the auditor keeps reading receipts and their copies (receipt:read) but makes none.
+  'receipt.copy': ['C', 'C', 'C', 'C', '', ''],
 };
 const COLUMNS: TenantRole[] = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'];
 const ACTIONS: Action[] = ['create', 'read', 'update', 'delete', 'approve', 'request'];

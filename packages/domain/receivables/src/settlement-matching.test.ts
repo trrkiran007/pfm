@@ -39,8 +39,16 @@ describe('PAY-11 settlement matching', () => {
       'missing',
       'duplicate_line',
       'ignored',
+      'awaiting_settlement',
+      'non_payment_entry',
     ]);
-    expect([...FLAGGED_SETTLEMENT_OUTCOMES]).toEqual(['amount_mismatch', 'unknown', 'missing', 'duplicate_line']);
+    expect([...FLAGGED_SETTLEMENT_OUTCOMES]).toEqual([
+      'amount_mismatch',
+      'unknown',
+      'missing',
+      'duplicate_line',
+      'non_payment_entry',
+    ]);
   });
 
   it('PAY-11: a line naming our payment with the same gross amount is matched', () => {
@@ -98,13 +106,13 @@ describe('PAY-11 settlement matching', () => {
     expect(r.flagged).toBe(1);
   });
 
-  it('PAY-11: a line of another type (refund, adjustment) is ignored and not flagged, and never matches a payment', () => {
+  it('PAY-11 / R7: a refund or adjustment line is non_payment_entry and flagged, and never matches a payment', () => {
     const r = matchSettlement({
       lines: [line({ lineNo: 1, type: 'refund' }), line({ lineNo: 2, type: 'adjustment', gatewayPaymentId: null })],
       payments: [],
     });
-    expect(r.results.map((x) => x.outcome)).toEqual(['ignored', 'ignored']);
-    expect(r.flagged).toBe(0);
+    expect(r.results.map((x) => x.outcome)).toEqual(['non_payment_entry', 'non_payment_entry']);
+    expect(r.flagged).toBe(2);
   });
 
   it('PAY-11: a payment line without a payment id is unknown', () => {
@@ -123,7 +131,16 @@ describe('PAY-11 settlement matching', () => {
       ],
       payments: [ours(1), ours(2), ours(3)],
     });
-    expect(r.counts).toEqual({ matched: 1, amount_mismatch: 1, unknown: 1, missing: 1, duplicate_line: 1, ignored: 1 });
+    expect(r.counts).toEqual({
+      matched: 1,
+      amount_mismatch: 1,
+      unknown: 1,
+      missing: 1,
+      duplicate_line: 1,
+      ignored: 1,
+      awaiting_settlement: 0,
+      non_payment_entry: 0,
+    });
     expect(r.flagged).toBe(4);
     expect(Object.values(r.counts).reduce((a, b) => a + b, 0)).toBe(r.results.length);
   });
