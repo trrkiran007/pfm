@@ -35,6 +35,11 @@ export interface ReceiptDocumentView {
   readonly balanceAfter: string | null;
   readonly advanceAfter: string | null;
   readonly watermark: 'Subject to Realisation' | 'Cancelled' | null;
+  /** I5 slice 9 (RCT-07): "Duplicate" on a re-print or a re-send; absent on the original. */
+  readonly duplicateMark?: string;
+  /** I5 slice 9 (PAY-09, OQ-08): the payer-borne convenience fee and the total paid with it; absent with no fee. */
+  readonly convenienceFee?: string;
+  readonly totalPaid?: string;
   readonly cancelNote: string | null;
   readonly verification: { readonly code: string; readonly link: string } | null;
   /** RCT-08: the QR of the verification link, one string of '0' and '1' per row (dark = '1'); null without a token. */
@@ -68,6 +73,7 @@ const STYLE = `
   .verify { display: flex; gap: 12px; align-items: center; margin-top: 12px; }
   .watermark { position: fixed; top: 38%; left: 6%; font-size: 72px; font-weight: 700; color: rgba(190,0,0,0.22); transform: rotate(-30deg); }
   .footer-text { margin-top: 12px; color: #444; }
+  .duplicate { position: fixed; top: 12px; right: 24px; font-size: 18px; font-weight: 700; letter-spacing: 2px; border: 2px solid #333; padding: 2px 10px; text-transform: uppercase; }
 `;
 
 /** RCT-03 / RCT-06 / RCT-08: the HTML document of one receipt. No contact detail or bank account is ever printed. */
@@ -89,7 +95,7 @@ export function renderReceiptHtml(v: ReceiptDocumentView): string {
 </head>
 <body>
 ${v.watermark ? `<div class="watermark">${e(v.watermark)}</div>` : ''}
-<header>
+${v.duplicateMark ? `<div class="duplicate">${e(v.duplicateMark)}</div>\n` : ''}<header>
   ${templateHeaderHtml(v.template)}
   <h1>Receipt</h1>
   <p>Receipt ${e(v.number)} &middot; Date ${e(v.date)}</p>
@@ -106,7 +112,7 @@ ${v.watermark ? `<div class="watermark">${e(v.watermark)}</div>` : ''}
 <section>
   <p class="amount">${e(v.amountFigures)}</p>
   <p>${e(v.amountWords)}</p>
-  <p>Payment date ${e(v.paymentDate)} &middot; Mode ${e(v.modeLabel)}${v.reference ? ` &middot; Reference ${e(v.reference)}` : ''}${v.bankName ? ` &middot; Bank ${e(v.bankName)}` : ''}</p>
+${v.convenienceFee && v.totalPaid ? `  <p class="fee">Convenience fee ${e(v.convenienceFee)} &middot; Total paid ${e(v.totalPaid)}</p>\n` : ''}  <p>Payment date ${e(v.paymentDate)} &middot; Mode ${e(v.modeLabel)}${v.reference ? ` &middot; Reference ${e(v.reference)}` : ''}${v.bankName ? ` &middot; Bank ${e(v.bankName)}` : ''}</p>
 </section>
 <section>
   <h2>${e(v.settledTitle)}</h2>
