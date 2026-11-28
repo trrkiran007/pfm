@@ -8,6 +8,7 @@ import type { TenantRole } from './roles';
  *  - cash_within_limit:  front-desk cash entries within the property limit (BR-PAY-07)
  *  - finance_events_only / bookings_only: read subset
  *  - own_profile:        the consumer's own member profile
+ *  - own_collections:    the actor's own collector bucket of the daily collection summary (front desk, OQ-168)
  */
 export const Resources = [
   'tenant.settings',
@@ -27,13 +28,20 @@ export const Resources = [
   'audit',
   'billing_setup',
   'payment_settings',
+  'collections',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
 export type Action = 'create' | 'read' | 'update' | 'delete' | 'approve' | 'request';
 export type Permission = `${Resource}:${Action}`;
 export type Qualifier =
-  'own' | 'below_own_level' | 'cash_within_limit' | 'finance_events_only' | 'bookings_only' | 'own_profile';
+  | 'own'
+  | 'below_own_level'
+  | 'cash_within_limit'
+  | 'finance_events_only'
+  | 'bookings_only'
+  | 'own_profile'
+  | 'own_collections';
 
 /** Platform-level permissions held only by PLATFORM_ADMIN (no tenant data, ADR-0012). */
 export const PlatformPermissions = [
@@ -190,6 +198,16 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     PROPERTY_MANAGER: 'RU',
     ACCOUNTANT: 'R',
     FRONT_DESK: '',
+    AUDITOR: 'R',
+    CONSUMER: '',
+  }, // I5 slice 7 fix (PAY-10, OQ-168, owner ruling 2026-11-28): the daily collection summary for cash handover. The payment
+  // readers read it whole; front desk reads its own collector bucket only (the use case keeps that bucket). payment:read is
+  // not widened.
+  collections: {
+    TENANT_ADMIN: 'R',
+    PROPERTY_MANAGER: 'R',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R own_collections',
     AUDITOR: 'R',
     CONSUMER: '',
   },
