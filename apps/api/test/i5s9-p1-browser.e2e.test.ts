@@ -410,8 +410,13 @@ describe('RCT-07 browser: re-print and re-send', () => {
       await j.waitIdle(page);
       await j.waitForText(page, j.m('payments.copies.title'));
       await j.waitForText(page, j.m('payments.copies.state.rendered'));
-      expect(await page.getByRole('button', { name: j.m('payments.copies.print'), exact: true }).count()).toBe(0);
-      expect(await page.getByRole('button', { name: j.m('payments.copies.resend'), exact: true }).count()).toBe(0);
+      const buttons = (label: string) =>
+        page.evaluate<number>(
+          `[...document.querySelectorAll('button')].filter((b) => (b.textContent || '').trim() === ${JSON.stringify(label)}).length`,
+        );
+      expect(await buttons(j.m('payments.copies.print'))).toBe(0);
+      expect(await buttons(j.m('payments.copies.resend'))).toBe(0);
+      expect(await buttons(j.m('payments.copies.refresh'))).toBe(1);
       await axe(page, `${width.label} receipt copies auditor`);
     });
   }
