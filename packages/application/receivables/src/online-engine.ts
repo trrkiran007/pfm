@@ -237,7 +237,8 @@ export class OnlinePaymentEngine {
         const disposition = captureDisposition({
           state: payment.state,
           recordedGatewayPaymentId: payment.gatewayPaymentId ?? null,
-          orderAmountMinor: payment.amountMinor,
+          // I5 slice 9 (PAY-09, OQ-08): the gateway was asked for the amount plus the payer-borne fee.
+          orderAmountMinor: payment.amountMinor + (payment.convenienceFeeMinor ?? 0n),
           captured: report,
         });
         if (disposition === 'duplicate') return { outcome: 'duplicate', paymentId: payment.id } as Applied;

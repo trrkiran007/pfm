@@ -307,6 +307,12 @@ export interface PaymentGatewayDto {
   readonly orderId: string | null;
   readonly paymentId: string | null;
   readonly captureReview: 'amount_mismatch' | 'second_capture' | null;
+  /**
+   * I5 slice 9 (PAY-09, OQ-08): present only when the payer bore a convenience fee: the fee as its own line, its method and the
+   * order amount at the gateway. Never allocated and never advance.
+   */
+  readonly convenienceFee?: { readonly method: string | null; readonly amountMinor: number };
+  readonly orderAmountMinor?: number;
 }
 
 /** I5 slice 8 (PAY-06, BR-PAY-04, API-04): the server's allocation of an amount over an account's open invoices, read only. */
@@ -1906,6 +1912,15 @@ export class PaymentService {
                   orderId: row.gatewayOrderId ?? null,
                   paymentId: row.gatewayPaymentId ?? null,
                   captureReview: row.captureReview ?? null,
+                  ...((row.convenienceFeeMinor ?? 0n) > 0n
+                    ? {
+                        convenienceFee: {
+                          method: row.convenienceFeeMethod ?? null,
+                          amountMinor: toMinor(row.convenienceFeeMinor ?? 0n),
+                        },
+                        orderAmountMinor: toMinor(row.amountMinor + (row.convenienceFeeMinor ?? 0n)),
+                      }
+                    : {}),
                 }
               : null;
           return ok({ ...(await this.detail(tx, row)), gateway });

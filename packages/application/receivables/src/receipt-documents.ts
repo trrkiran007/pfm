@@ -44,7 +44,12 @@ import { presignDocumentLink, type SignedDocumentLink } from './document-links';
 import { releaseRenderClaim, takeRenderClaim } from './render-claim';
 import { liveAllocationRows } from './payment-money';
 import type { InstrumentUploadSigner, ReceiptTokenRenderReader } from './payments';
-import { RECEIPT_RENDERED, type ReceiptRenderedPayload } from './events';
+import {
+  RECEIPT_RENDERED,
+  RECEIPT_REPRINT_RENDERED,
+  type ReceiptRenderedPayload,
+  type ReceiptReprintRenderedPayload,
+} from './events';
 import { templateImageOf } from './template-images';
 export { templateImageOf } from './template-images';
 import type {
@@ -133,6 +138,8 @@ export const RECEIPT_PDF_RENDERER = 'receivables.receipt-pdf-renderer';
 /** The inbox names of the two consumers (ADR-0006). */
 export const RECEIPT_ISSUED_RENDER_CONSUMER = 'receivables.receipt-issued-renderer';
 export const RECEIPT_CANCELLED_RENDER_CONSUMER = 'receivables.receipt-cancelled-renderer';
+/** I5 slice 9 (RCT-07): the inbox name of the duplicate-copy renderer. */
+export const RECEIPT_REPRINT_RENDER_CONSUMER = 'receivables.receipt-reprint-renderer';
 /** `current`: the receipt's current version is already rendered (a late or second job renders nothing). */
 export type ReceiptRenderOutcome = 'rendered' | 'current' | 'duplicate' | 'not_found' | 'in_progress';
 
@@ -170,6 +177,14 @@ export interface ReceiptRenderInput {
   readonly tenantId: string;
   readonly propertyId: string;
   readonly receiptId: string;
+  readonly eventId: string;
+}
+
+/** I5 slice 9 (RCT-07): one duplicate copy to render. */
+export interface ReceiptReprintRenderInput {
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly reprintId: string;
   readonly eventId: string;
 }
 
@@ -262,15 +277,7 @@ export class ReceiptDocumentService {
       const template = doc.templateVersion === null ? null : await this.templateOf(scope, doc.templateVersion);
       const document = buildReceiptDocument(
         factsOf(receipt, reads.payment, doc.facts, names),
-        {
-          state: receipt.state,
-          receiptVersion: receipt.version,
-          cancelCause: receiptCancelCause(receipt.state, reads.payment.state),
-          cancelledOn: receipt.cancelledAt ? localDateInZone(receipt.cancelledAt, place.timezone) : null,
-          settled: reads.settled,
-          balanceAfterMinor: reads.ledger?.balanceAfter ?? null,
-          advanceAfterMinor: reads.ledger?.advanceAfter ?? null,
-        },
+        documentStateOf(reads, place.timezone),
         token ? { code: verificationCodeOf(token), link: verificationLinkOf(this.d.webBaseUrl, token) } : null,
       );
       if (!document.ok) throw new Error(`the receipt document could not be built (${document.error.code})`);
@@ -337,6 +344,74 @@ export class ReceiptDocumentService {
       await release().catch(() => undefined);
       throw e;
     }
+  }
+
+  /**
+   * I5 slice 9 (RCT-07, OQ-161): renders one duplicate copy of a receipt: the same document as the original, built from the facts
+   * and the names persisted at the first render, in the receipt's state now, marked "Duplicate", under a key of its own (never a
+   * new number, never the receipt's own PDF). The request was refused until the first render existed, so the facts are there; a
+   * copy already recorded renders nothing. Recorded with `receipt.reprint-rendered.v1` in one transaction with the inbox row.
+   */
+  async renderReprint(input: ReceiptReprintRenderInput): Promise<ReceiptRenderOutcome> {
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    const consumer = RECEIPT_REPRINT_RENDER_CONSUMER;
+    const done = async (outcome: ReceiptRenderOutcome): Promise<ReceiptRenderOutcome> =>
+      this.d.uow.run(scope, async (tx) => {
+        if (await tx.inbox.seen(consumer, input.eventId)) return 'duplicate';
+        await tx.inbox.record(consumer, input.eventId, input.tenantId);
+        return outcome;
+      });
+    const reprint = await this.d.uow.run(scope, (tx) => tx.receiptReprints.get(input.reprintId));
+    if (!reprint) return done('not_found');
+    if (reprint.pdfKey !== null) return done('current');
+    const reads = await this.d.uow.snapshot(scope, (tx) => readReceipt(tx, reprint.receiptId));
+    const place = reads?.doc ? await this.d.sources.property(input.tenantId, input.propertyId) : null;
+    if (!reads || !reads.doc || !place) return done('not_found');
+    const doc = reads.doc;
+    const names = await this.d.uow.run(scope, (tx) => openNames(tx, reprint.receiptId, doc.facts));
+    const token = await this.d.tokens.tokenForRender(scope, reprint.receiptId);
+    const template = doc.templateVersion === null ? null : await this.templateOf(scope, doc.templateVersion);
+    const document = buildReceiptDocument(
+      factsOf(reads.receipt, reads.payment, doc.facts, names),
+      documentStateOf(reads, place.timezone),
+      token ? { code: verificationCodeOf(token), link: verificationLinkOf(this.d.webBaseUrl, token) } : null,
+      { duplicate: true },
+    );
+    if (!document.ok) throw new Error(`the duplicate receipt document could not be built (${document.error.code})`);
+    // No transaction is open while the PDF is rendered and stored; the copy has a key of its own (ADR-0008, UUIDs only).
+    const pdf = await this.d.renderer.renderReceipt(document.value, template);
+    const key = receiptPdfRenderKey(input.tenantId, input.propertyId, reprint.receiptId, this.d.ids.next());
+    await this.d.objects.putObject(key, pdf, 'application/pdf');
+    const renderedAt = this.d.clock.now();
+    const outcome = await this.d.uow.run(scope, async (tx): Promise<ReceiptRenderOutcome> => {
+      if (await tx.inbox.seen(consumer, input.eventId)) return 'duplicate';
+      const marked = await tx.receiptReprints.markRendered(reprint.id, key, renderedAt);
+      if (marked) {
+        const payload: ReceiptReprintRenderedPayload = {
+          reprintId: reprint.id,
+          receiptId: reprint.receiptId,
+          kind: reprint.kind,
+        };
+        await tx.outbox.append({
+          type: RECEIPT_REPRINT_RENDERED,
+          tenantId: input.tenantId,
+          propertyId: input.propertyId,
+          aggregateId: reprint.receiptId,
+          payload,
+        });
+      }
+      await tx.inbox.record(consumer, input.eventId, input.tenantId);
+      return marked ? 'rendered' : 'current';
+    });
+    this.d.log?.({
+      msg: 'receipt duplicate rendered',
+      tenantId: input.tenantId,
+      propertyId: input.propertyId,
+      receiptId: reprint.receiptId,
+      reprintId: reprint.id,
+      outcome,
+    });
+    return outcome;
   }
 
   /**
@@ -493,6 +568,23 @@ async function readReceipt(tx: ReceivablesTx, receiptId: string): Promise<Receip
     ledger: effect ? { balanceAfter: effect.balanceAfter, advanceAfter: effect.advanceAfter } : null,
     entity: entity ? { legalName: entity.legalName, taxRegistration: entity.taxRegistration } : null,
     templateVersions,
+  };
+}
+
+/** The receipt as it stands now (RCT-06), with the payer-borne convenience fee of its payment (PAY-09, OQ-08). */
+function documentStateOf(reads: ReceiptReads, timezone: string) {
+  const { receipt } = reads;
+  return {
+    state: receipt.state,
+    receiptVersion: receipt.version,
+    cancelCause: receiptCancelCause(receipt.state, reads.payment.state),
+    cancelledOn: receipt.cancelledAt ? localDateInZone(receipt.cancelledAt, timezone) : null,
+    settled: reads.settled,
+    balanceAfterMinor: reads.ledger?.balanceAfter ?? null,
+    advanceAfterMinor: reads.ledger?.advanceAfter ?? null,
+    ...((reads.payment.convenienceFeeMinor ?? 0n) > 0n
+      ? { convenienceFeeMinor: reads.payment.convenienceFeeMinor ?? 0n }
+      : {}),
   };
 }
 

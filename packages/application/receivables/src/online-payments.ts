@@ -5,10 +5,24 @@ import {
   AppErrorCodes,
   auditBy,
   idempotentWrite,
+  must,
   type IdempotentResponse,
   type RequestMeta,
 } from '@propsquare/application-kernel';
-import { DEFAULT_PAYMENT_SETTINGS, orderAmount, type OrderInvoice } from '@propsquare/domain-receivables';
+import {
+  CONVENIENCE_FEE_METHODS,
+  DEFAULT_CONVENIENCE_FEES,
+  DEFAULT_PAYMENT_SETTINGS,
+  isConvenienceFeeMethod,
+  orderAmount,
+  orderWithConvenienceFee,
+  payerBearsAnyFee,
+  type ConvenienceFeeBearer,
+  type ConvenienceFeeMethod,
+  type ConvenienceFees,
+  type OrderInvoice,
+  type OrderWithConvenienceFee,
+} from '@propsquare/domain-receivables';
 import { domainError, err, isUuid, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, type Entered } from './access';
 import { canViewAccount, type ConsumerFacts } from './consumer-access';
@@ -118,12 +132,38 @@ export interface OnlinePaymentDto {
   readonly receipt: ReceiptRefDto | null;
   readonly createdAt: string;
   readonly version: number;
+  /**
+   * I5 slice 9 (PAY-09, OQ-08): present only when the payer bears a convenience fee: the fee as its own line, the method it was
+   * computed for and the order amount at the gateway (`amountMinor` plus the fee). The fee is never allocated or advance.
+   */
+  readonly convenienceFee?: { readonly method: ConvenienceFeeMethod | null; readonly amountMinor: number };
+  readonly orderAmountMinor?: number;
 }
 
 export interface CreateOnlineOrderInput {
   readonly invoiceIds: readonly string[];
   /** Null pays the open total (BR-PAY-01); a part only when partial payment is on (PAY-02). */
   readonly amountMinor: bigint | null;
+  /**
+   * I5 slice 9 (PAY-09): the online method the payer chose; it decides the convenience fee. Needed only while
+   * `pay.convenience_fee` is on and some method passes its fee to the payer; ignored with the flag off.
+   */
+  readonly method?: ConvenienceFeeMethod | null;
+}
+
+/** I5 slice 9 (PAY-09, API-04): what each method would add for the payer, computed on the server, before any order. */
+export interface ConvenienceFeeQuoteDto {
+  readonly invoiceId: string;
+  readonly amountMinor: number;
+  readonly currency: 'INR';
+  /** True when some method passes a fee to the payer, so an order must name its method. */
+  readonly methodRequired: boolean;
+  readonly methods: readonly {
+    readonly method: ConvenienceFeeMethod;
+    readonly bearer: ConvenienceFeeBearer;
+    readonly convenienceFeeMinor: number;
+    readonly orderAmountMinor: number;
+  }[];
 }
 
 export interface VerifyOnlinePaymentInput {
@@ -171,8 +211,20 @@ function onlineView(
     receipt: rel.receipt ? { id: rel.receipt.id, number: rel.receipt.number, state: rel.receipt.state } : null,
     createdAt: row.createdAt.toISOString(),
     version: row.version,
+    // PAY-09: absent unless the payer bore a fee, so every answer without one is exactly as before.
+    ...((row.convenienceFeeMinor ?? 0n) > 0n
+      ? {
+          convenienceFee: {
+            method: row.convenienceFeeMethod ?? null,
+            amountMinor: toMinor(row.convenienceFeeMinor ?? 0n),
+          },
+          orderAmountMinor: toMinor(row.amountMinor + (row.convenienceFeeMinor ?? 0n)),
+        }
+      : {}),
   };
 }
+
+const invalidMethod = () => err(invalid('method', `must be one of ${CONVENIENCE_FEE_METHODS.join(', ')}`));
 
 /** A synthetic event id for a signed delivery that carries none (fix m3): `sha256-` and the first 57 hex of the payload hash. */
 const syntheticEventId = (payloadHash: string): string => `sha256-${payloadHash.slice(0, 57)}`;
@@ -217,7 +269,7 @@ export class OnlinePaymentService {
     actor: Actor,
     propertyId: string,
     invoiceId: string,
-    input: { readonly amountMinor: bigint | null },
+    input: { readonly amountMinor: bigint | null; readonly method?: ConvenienceFeeMethod | null },
     idem: IdempotencyKeyInput,
     meta: RequestMeta,
   ): R<IdempotentResponse<OnlinePaymentDto>> {
@@ -233,10 +285,88 @@ export class OnlinePaymentService {
       e.value,
       actor,
       propertyId,
-      { invoiceIds: [invoiceId], amountMinor: input.amountMinor },
+      { invoiceIds: [invoiceId], amountMinor: input.amountMinor, method: input.method ?? null },
       idem,
       meta,
       facts,
+    );
+  }
+
+  /**
+   * I5 slice 9 (PAY-09, OQ-08, API-04): the convenience fee each online method adds to paying one of the consumer's own invoices,
+   * computed on the server, before any order (the pay screen shows it). Behind `pay.convenience_fee` (404 FEATURE_DISABLED when
+   * off: the pay screen then shows no fee, as before). The amount follows the order rules (BR-PAY-01, PAY-02). Another consumer's
+   * invoice is an audited 404. Nothing is written.
+   */
+  async quoteMyInvoice(
+    actor: Actor,
+    propertyId: string,
+    invoiceId: string,
+    input: { readonly amountMinor: bigint | null; readonly method?: ConvenienceFeeMethod | null },
+    meta: RequestMeta,
+  ): R<ConvenienceFeeQuoteDto> {
+    const e = await enter(this.d, actor, propertyId, 'payment:create', meta, { type: 'invoice', id: invoiceId }, 'own');
+    if (!e.ok) return e;
+    if (!(await this.d.flags.isEnabled(e.value.tenantId, 'pay.convenience_fee')))
+      return err(
+        appError(AppErrorCodes.FEATURE_DISABLED, 'This setting is not enabled', [{ field: 'convenienceFee' }]),
+      );
+    if (input.method != null && !isConvenienceFeeMethod(input.method)) return invalidMethod();
+    if (!isUuid(invoiceId)) return err(invalid('invoiceId', 'must be an invoice id'));
+    const facts = await this.facts.consumerFacts({
+      tenantId: e.value.tenantId,
+      propertyId,
+      userId: actor.userId,
+      asOf: this.d.clock.now(),
+    });
+    const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
+    return auditDenialAfter(this.d, actor, 'payment:create', e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run(scope, async (tx) => {
+          const invoice = await tx.invoices.get(invoiceId);
+          if (!invoice) return deny({ type: 'invoice', id: invoiceId });
+          const account = await tx.accounts.get(invoice.accountId);
+          if (!account || !canViewAccount(account, facts)) return deny({ type: 'invoice', id: invoiceId });
+          const held = await tx.payments.provisionalOutstanding([invoice.id]);
+          const settings = (await tx.paymentSettings.get())?.settings ?? DEFAULT_PAYMENT_SETTINGS;
+          const amount = orderAmount({
+            invoices: [
+              {
+                invoiceId: invoice.id,
+                accountId: invoice.accountId,
+                state: invoice.status,
+                totalMinor: invoice.totalMinor,
+                paidMinor: invoice.amountPaidMinor,
+                heldMinor: held.get(invoice.id) ?? 0n,
+              },
+            ],
+            requestedMinor: input.amountMinor,
+            partialPaymentsEnabled: settings.partialPaymentsEnabled,
+            partialMinimumMinor: settings.partialMinimumMinor,
+          });
+          if (!amount.ok) return amount;
+          const fees = (await tx.paymentSettings.convenienceFees())?.fees ?? DEFAULT_CONVENIENCE_FEES;
+          const methods: ConvenienceFeeQuoteDto['methods'][number][] = [];
+          for (const method of CONVENIENCE_FEE_METHODS) {
+            if (input.method != null && input.method !== method) continue;
+            const quoted = orderWithConvenienceFee(amount.value.amountMinor, fees, method);
+            if (!quoted.ok) return quoted;
+            methods.push({
+              method,
+              bearer: fees[method].bearer,
+              convenienceFeeMinor: toMinor(quoted.value.convenienceFeeMinor),
+              orderAmountMinor: toMinor(quoted.value.orderAmountMinor),
+            });
+          }
+          return ok({
+            invoiceId: invoice.id,
+            amountMinor: toMinor(amount.value.amountMinor),
+            currency: 'INR' as const,
+            methodRequired: payerBearsAnyFee(fees),
+            methods,
+          });
+        }),
+      ),
     );
   }
 
@@ -252,6 +382,8 @@ export class OnlinePaymentService {
     const ids = input.invoiceIds;
     if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string' || !isUuid(id)))
       return err(invalid('invoiceIds', 'must be a list of invoice ids'));
+    // I5 slice 9 (PAY-09): a method, when named, is one of the online methods (checked before anything else is read).
+    if (input.method != null && !isConvenienceFeeMethod(input.method)) return invalidMethod();
     const permission = 'payment:create' as const;
     const scope = { tenantId: e.tenantId, propertyId, userId: actor.userId };
     // ADR-0007: a replay answers the stored payment, rebuilt from its rows (it may have succeeded since).
@@ -270,6 +402,9 @@ export class OnlinePaymentService {
     );
     if (!hit.allowed) return limited('1h', ONLINE_ORDERS_PER_HOUR);
     const ctx = this.ctxOf(e, propertyId, actor, meta);
+    // I5 slice 9 (PAY-09, Q-12): the fee rules apply only while the flag is on (read before any transaction opens); off, the
+    // order is exactly as before.
+    const feesOn = await this.d.flags.isEnabled(e.tenantId, 'pay.convenience_fee');
 
     // 1. Read and decide (no gateway call inside a transaction): the invoices, the payer's visibility, the open amounts, the
     //    settings, the entity in force and its live credential.
@@ -306,6 +441,13 @@ export class OnlinePaymentService {
             partialMinimumMinor: settings.partialMinimumMinor,
           });
           if (!amount.ok) return amount;
+          // OQ-08: the order amount is the chosen amount plus any payer-borne fee, recorded as its own line.
+          const fees: ConvenienceFees | null = feesOn
+            ? ((await tx.paymentSettings.convenienceFees())?.fees ?? DEFAULT_CONVENIENCE_FEES)
+            : null;
+          const withFee: OrderWithConvenienceFee | null = fees
+            ? must(orderWithConvenienceFee(amount.value.amountMinor, fees, input.method ?? null))
+            : null;
           const gate = await enterPostingGate(tx, ctx);
           const credential = await tx.gatewayCredentials.liveFor(gate.entity.id);
           if (!credential)
@@ -315,19 +457,21 @@ export class OnlinePaymentService {
                 'The collecting entity has no payment gateway credential (PAY-08)',
               ),
             );
-          return ok({ amount: amount.value, entityId: gate.entity.id, credential, today: gate.today });
+          return ok({ amount: amount.value, entityId: gate.entity.id, credential, today: gate.today, withFee });
         }),
       ),
     );
     if (!planned.ok) return planned;
-    const { amount, entityId, credential, today } = planned.value;
+    const { amount, entityId, credential, today, withFee } = planned.value;
+    const feeMinor = withFee?.convenienceFeeMinor ?? 0n;
+    const orderMinor = amount.amountMinor + feeMinor;
 
     // 2. The gateway order, outside any transaction; our payment id is its receipt (ids only in the notes).
     const paymentId = this.d.ids.next();
     let order;
     try {
       order = await this.gateway.createOrder(credential, {
-        amountMinor: amount.amountMinor,
+        amountMinor: orderMinor,
         currency: 'INR',
         receipt: paymentId,
         notes: { paymentId, propertyId },
@@ -336,7 +480,7 @@ export class OnlinePaymentService {
       this.monitor.alert(GATEWAY_UNAVAILABLE_ALERT, { tenantId: e.tenantId, propertyId, call: 'create_order' });
       return err(unavailable());
     }
-    if (order.amountMinor !== amount.amountMinor || order.currency !== 'INR' || !GATEWAY_ID.test(order.orderId)) {
+    if (order.amountMinor !== orderMinor || order.currency !== 'INR' || !GATEWAY_ID.test(order.orderId)) {
       this.monitor.alert(GATEWAY_UNAVAILABLE_ALERT, {
         tenantId: e.tenantId,
         propertyId,
@@ -396,6 +540,9 @@ export class OnlinePaymentService {
               bookingReference: null,
               openedBy: facts ? 'consumer' : 'staff',
               captureReview: null,
+              // I5 slice 9 (PAY-09): zero and no method unless the flag is on and the payer bears a fee.
+              convenienceFeeMinor: feeMinor,
+              convenienceFeeMethod: feeMinor > 0n ? (withFee?.method ?? null) : null,
               postedAt: null,
               createdAt: now,
               version: 1,
@@ -414,6 +561,9 @@ export class OnlinePaymentService {
                 invoices: [...amount.invoiceIds],
                 credentialId: credential.id,
                 consumer: facts !== null,
+                ...(feeMinor > 0n
+                  ? { convenienceFeeMinor: feeMinor.toString(), convenienceFeeMethod: withFee?.method ?? null }
+                  : {}),
               },
             });
             return { status: 201, body: { paymentId: row.id } };

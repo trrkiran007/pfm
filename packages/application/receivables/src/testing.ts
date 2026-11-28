@@ -670,6 +670,8 @@ export class FakeReceivables {
       // I5 slice 6 (RCT-01, RCT-04): the template and receipt documents are proved over PostgreSQL (infrastructure and API suites).
       documentTemplates: unsupportedInFake('documentTemplates'),
       receiptDocuments: unsupportedInFake('receiptDocuments'),
+      settlements: unsupportedInFake('settlements'),
+      receiptReprints: unsupportedInFake('receiptReprints'),
       savepoint: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
       idempotency: {
         claim: async (c) => {

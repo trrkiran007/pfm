@@ -259,3 +259,24 @@ export interface ReceiptRenderedPayload extends Record<string, unknown> {
   readonly receiptVersion: number;
   readonly templateVersion: number | null;
 }
+
+/**
+ * I5 slice 9 (RCT-07): staff asked for a duplicate copy of a receipt (a re-print, or a re-send to the payer). Written in the
+ * request's transaction; the render queue renders the copy from the persisted facts (ADR-0006, no dual write). Ids only.
+ */
+export const RECEIPT_REPRINT_REQUESTED = 'receivables.receipt.reprint-requested.v1';
+
+export interface ReceiptReprintRequestedPayload extends Record<string, unknown> {
+  readonly reprintId: string;
+  readonly receiptId: string;
+  readonly kind: 'print' | 'resend';
+}
+
+/** I5 slice 9 (RCT-07): a duplicate copy was rendered under its own key; the notifier delivers a re-send to the payer. Ids only. */
+export const RECEIPT_REPRINT_RENDERED = 'receivables.receipt.reprint-rendered.v1';
+
+export interface ReceiptReprintRenderedPayload extends Record<string, unknown> {
+  readonly reprintId: string;
+  readonly receiptId: string;
+  readonly kind: 'print' | 'resend';
+}

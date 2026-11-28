@@ -1,7 +1,7 @@
 import type { NotificationChannel, NotificationPort, NotificationRequest } from '@propsquare/application-kernel';
 import type { Clock } from '@propsquare/shared-kernel';
 import type { BillingParties, ReceivablesUnitOfWork } from './ports';
-import { INVOICE_POSTED, PAYMENT_SUCCEEDED, RECEIPT_RENDERED } from './events';
+import { INVOICE_POSTED, PAYMENT_SUCCEEDED, RECEIPT_RENDERED, RECEIPT_REPRINT_RENDERED } from './events';
 import type { ReceiptDeliveryOutcome } from './document-ports';
 
 /** The consumer name the receivables notifier records in the inbox (ADR-0006, one name for the context). */
@@ -10,7 +10,25 @@ export const RECEIVABLES_NOTIFIER_CONSUMER = 'receivables.notifier';
 export const INVOICE_ISSUED_TEMPLATE = 'receivables.invoice.issued';
 
 export type ReceivablesNotifyOutcome =
-  'sent' | 'duplicate' | 'no_recipient' | 'opening' | 'not_paid_meanwhile' | 'skipped_no_channel' | 'stale';
+  | 'sent'
+  | 'duplicate'
+  | 'no_recipient'
+  | 'opening'
+  | 'not_paid_meanwhile'
+  | 'skipped_no_channel'
+  | 'stale'
+  // I5 slice 9 (RCT-07): a re-print is collected by staff, never sent.
+  | 'print_only';
+
+/** I5 slice 9 (RCT-07): the stable template key of a re-sent duplicate copy (the templates arrive in I7). */
+export const RECEIPT_DUPLICATE_TEMPLATE = 'receivables.receipt.duplicate';
+
+export interface ReceiptReprintRenderedInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly payload: { readonly reprintId: string; readonly receiptId: string; readonly kind: 'print' | 'resend' };
+}
 
 /** RCT-05: the stable template keys of the payer's receipt notice, per state (the templates arrive in I7). */
 export const RECEIPT_TEMPLATE_KEYS = {
@@ -67,7 +85,7 @@ export class ReceivablesNotifier {
 
   /** The event types the notifier subscribes to. */
   static get eventTypes(): readonly string[] {
-    return [INVOICE_POSTED, PAYMENT_SUCCEEDED, RECEIPT_RENDERED];
+    return [INVOICE_POSTED, PAYMENT_SUCCEEDED, RECEIPT_RENDERED, RECEIPT_REPRINT_RENDERED];
   }
 
   constructor(
@@ -219,6 +237,46 @@ export class ReceivablesNotifier {
           idempotencyKey: `${input.eventId}:${channel}`,
         });
       return record('sent', 'sent');
+    });
+  }
+  /**
+   * I5 slice 9 (RCT-07, RCT-05, OQ-108): a rendered duplicate copy of kind `resend` goes to the receipt's payer (the member stored
+   * with its facts at issue) on each enabled channel the port carries, once per copy; the outcome is recorded on the copy. A
+   * re-print is collected by staff and sends nothing. The data carries ids only.
+   */
+  async handleReprintRendered(input: ReceiptReprintRenderedInput): Promise<ReceivablesNotifyOutcome> {
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    const enabled =
+      input.payload.kind === 'resend' && this.d.channels ? await this.d.channels.enabled(input.tenantId) : [];
+    const channels = PORT_CHANNELS.filter((c) => enabled.includes(c)).sort(
+      (a, b) => enabled.indexOf(a) - enabled.indexOf(b),
+    );
+    return this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(this.consumer, input.eventId)) return 'duplicate';
+      const done = async (outcome: ReceiptDeliveryOutcome | null, answer: ReceivablesNotifyOutcome) => {
+        if (outcome) await tx.receiptReprints.markDelivered(input.payload.reprintId, outcome);
+        await tx.inbox.record(this.consumer, input.eventId, input.tenantId);
+        return answer;
+      };
+      const copy = await tx.receiptReprints.get(input.payload.reprintId);
+      if (!copy || copy.receiptId !== input.payload.receiptId || copy.deliveryOutcome !== null)
+        return done(null, 'stale');
+      if (copy.kind !== 'resend') return done(null, 'print_only');
+      const doc = await tx.receiptDocuments.get(copy.receiptId);
+      const payer = doc?.facts.payerMemberId ?? null;
+      if (!payer) return done('no_recipient', 'no_recipient');
+      if (channels.length === 0) return done('skipped_no_channel', 'skipped_no_channel');
+      for (const channel of channels)
+        await this.d.notifications.send({
+          tenantId: input.tenantId,
+          propertyId: input.propertyId,
+          recipient: { memberId: payer },
+          templateKey: RECEIPT_DUPLICATE_TEMPLATE,
+          channel,
+          data: { receiptId: copy.receiptId, reprintId: copy.id },
+          idempotencyKey: `${input.eventId}:${channel}`,
+        });
+      return done('sent', 'sent');
     });
   }
 }

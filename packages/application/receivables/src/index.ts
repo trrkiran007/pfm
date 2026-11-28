@@ -33,3 +33,7 @@ export * from './unit-invoices';
 export * from './online-payments';
 export * from './receipt-documents';
 export * from './daily-collections';
+export * from './p1-ports';
+export * from './convenience-fees';
+export * from './settlements';
+export * from './receipt-reprints';

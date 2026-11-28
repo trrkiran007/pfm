@@ -1,4 +1,5 @@
 import type { DocumentTemplateRepository, ImageFingerprint, ReceiptDocumentRepository } from './document-ports';
+import type { ReceiptReprintRepository, SettlementRepository } from './p1-ports';
 import type {
   AccessDenialLog,
   AuditRecorder,
@@ -14,6 +15,8 @@ import type {
   BillingSettings,
   ChangeUsage,
   CollectionPaymentFact,
+  ConvenienceFeeMethod,
+  ConvenienceFees,
   Cycle,
   InvoiceState,
   PaymentSettings,
@@ -45,7 +48,13 @@ export interface ModuleReader {
 }
 
 /** The P1 flags of receivables settings (BIL-14, PRK-09, Q-12). */
-export type BillingFlag = 'bil.pro_rata' | 'prk.billing';
+export type BillingFlag =
+  | 'bil.pro_rata'
+  | 'prk.billing'
+  // I5 slice 9 (PAY-09, PAY-11, RCT-07, Q-12, OQ-113): the P1 payment and receipt flags.
+  | 'pay.convenience_fee'
+  | 'pay.settlement_import'
+  | 'rct.duplicate_reprint';
 
 /** Tenant feature flags from tenancy (Q-12). Read before a transaction opens. */
 export interface FeatureFlags {
@@ -140,6 +149,13 @@ export interface PaymentSettingsRepository {
    * or null when the property has no billing row yet (the default applies).
    */
   onlineOrderValidityMinutes(): Promise<number | null>;
+  /**
+   * I5 slice 9 (PAY-09, migration 0080): the convenience fee rules per online method (a column of the billing row, so they share
+   * its version), or null when the property has no billing row yet (every method absorbed at version 1).
+   */
+  convenienceFees(): Promise<{ readonly fees: ConvenienceFees; readonly version: number } | null>;
+  /** I5 slice 9 (PAY-09): optimistic write of the fee rules; false when the stored version is not `expectedVersion`. */
+  saveConvenienceFees(fees: ConvenienceFees, expectedVersion: number): Promise<boolean>;
 }
 
 /** One stored collecting entity (no bank plaintext: `sealed` is opened only to mask a read). */
@@ -344,6 +360,10 @@ export interface ReceivablesTx {
   readonly documentTemplates: DocumentTemplateRepository;
   /** I5 slice 6 (RCT-01, RCT-03, RCT-05): each receipt's document row (stored facts, render and delivery). */
   readonly receiptDocuments: ReceiptDocumentRepository;
+  /** I5 slice 9 (PAY-11, migration 0081): settlement report imports and their matched lines. */
+  readonly settlements: SettlementRepository;
+  /** I5 slice 9 (RCT-07, migration 0082): the duplicate copies of receipts (re-prints and re-sends). */
+  readonly receiptReprints: ReceiptReprintRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
   readonly inbox: {
     seen(consumer: string, eventId: string): Promise<boolean>;
@@ -1294,6 +1314,13 @@ export interface PaymentRow {
   readonly bookingReference?: string | null;
   readonly openedBy?: 'staff' | 'consumer' | null;
   readonly captureReview?: 'amount_mismatch' | 'second_capture' | null;
+  /**
+   * I5 slice 9 (PAY-09, OQ-08, migration 0080): the convenience fee the payer bore on an online order, paise, and the method it was
+   * computed for. The order amount at the gateway is `amountMinor` plus the fee; the fee is never allocated and never advance.
+   * Zero (and no method) for every payment without a payer-borne fee.
+   */
+  readonly convenienceFeeMinor?: bigint;
+  readonly convenienceFeeMethod?: ConvenienceFeeMethod | null;
   readonly postedAt: Date | null;
   readonly createdAt: Date;
   readonly version: number;
@@ -1532,6 +1559,14 @@ export interface ReceiptFilter {
  */
 export interface CollectionsReader {
   dayFacts(date: LocalDate, timeZone: string): Promise<CollectionPaymentFact[]>;
+  /**
+   * I5 slice 9 (PAY-09, OQ-08): the convenience fees payers bore on the online payments captured that property-local day (count and
+   * paise), shown as their own line. Optional: a reader without it shows no fee line.
+   */
+  dayConvenienceFees?(
+    date: LocalDate,
+    timeZone: string,
+  ): Promise<{ readonly count: number; readonly amountMinor: bigint }>;
 }
 
 export interface ReceiptRepository {

@@ -97,12 +97,15 @@ describe('Q-12 / PAY-09 convenience fee settings behind pay.convenience_fee', ()
     expect(fake.txRuns).toBe(0);
   });
 
-  it.each(['FRONT_DESK', 'CONSUMER'] as const)('BR-ACC-01: %s cannot read the fee settings (FORBIDDEN)', async (role) => {
-    const { fake, fees } = harness();
-    const r = await fees.get(actor(role), PROPERTY, META);
-    expect(!r.ok && r.error.code).toBe('FORBIDDEN');
-    expect(fake.txRuns).toBe(0);
-  });
+  it.each(['FRONT_DESK', 'CONSUMER'] as const)(
+    'BR-ACC-01: %s cannot read the fee settings (FORBIDDEN)',
+    async (role) => {
+      const { fake, fees } = harness();
+      const r = await fees.get(actor(role), PROPERTY, META);
+      expect(!r.ok && r.error.code).toBe('FORBIDDEN');
+      expect(fake.txRuns).toBe(0);
+    },
+  );
 
   it.each(['ACCOUNTANT', 'AUDITOR', 'FRONT_DESK'] as const)(
     'OQ-110: %s cannot change the fee settings (FORBIDDEN)',
@@ -129,7 +132,13 @@ describe('Q-12 / PAY-09 convenience fee settings behind pay.convenience_fee', ()
 
   it('Q-12: the fee quote answers FEATURE_DISABLED with the flag off (the pay screen then shows no fee)', async () => {
     const { fake, online, calls } = harness({ off: ['pay.convenience_fee'] });
-    const r = await online.quoteMyInvoice(actor('CONSUMER'), PROPERTY, INVOICE, { amountMinor: null, method: 'card' }, META);
+    const r = await online.quoteMyInvoice(
+      actor('CONSUMER'),
+      PROPERTY,
+      INVOICE,
+      { amountMinor: null, method: 'card' },
+      META,
+    );
     expect(!r.ok && r.error.code).toBe('FEATURE_DISABLED');
     expect(fake.txRuns).toBe(0);
     expect(calls.gateway).toBe(0);
@@ -179,12 +188,15 @@ describe('Q-12 / PAY-11 settlement import behind pay.settlement_import', () => {
     expect(calls.signs + calls.files).toBe(0);
   });
 
-  it.each(['FRONT_DESK', 'CONSUMER', 'AUDITOR'] as const)('BR-ACC-01: %s cannot import a report (FORBIDDEN)', async (role) => {
-    const { fake, settlements, calls } = harness();
-    const r = await settlements.importReport(actor(role), PROPERTY, input, META);
-    expect(!r.ok && r.error.code).toBe('FORBIDDEN');
-    expect(fake.txRuns + calls.files).toBe(0);
-  });
+  it.each(['FRONT_DESK', 'CONSUMER', 'AUDITOR'] as const)(
+    'BR-ACC-01: %s cannot import a report (FORBIDDEN)',
+    async (role) => {
+      const { fake, settlements, calls } = harness();
+      const r = await settlements.importReport(actor(role), PROPERTY, input, META);
+      expect(!r.ok && r.error.code).toBe('FORBIDDEN');
+      expect(fake.txRuns + calls.files).toBe(0);
+    },
+  );
 
   it.each(['FRONT_DESK', 'CONSUMER'] as const)('BR-ACC-01: %s cannot list imports (FORBIDDEN)', async (role) => {
     const { settlements } = harness();
@@ -241,7 +253,9 @@ describe('Q-12 / PAY-11 settlement import behind pay.settlement_import', () => {
     const { settlements } = harness();
     const r = await settlements.requestUpload(actor('ACCOUNTANT'), PROPERTY, META);
     expect(r.ok && r.value.key).toMatch(
-      new RegExp(`^receivables/${TENANT}/${PROPERTY}/settlements/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`),
+      new RegExp(
+        `^receivables/${TENANT}/${PROPERTY}/settlements/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`,
+      ),
     );
     expect(r.ok && r.value.contentType).toBe('text/csv');
   });
@@ -261,7 +275,9 @@ describe('Q-12 / RCT-07 receipt re-print and re-send behind rct.duplicate_reprin
     expect(fake.txRuns).toBe(0);
   });
 
-  it.each(['AUDITOR', 'CONSUMER'] as const)('BR-ACC-01: %s cannot re-print or re-send (FORBIDDEN)', async (role) => {
+  // The BRD matrix gives receipts R to every staff role and R own to the consumer; no new resource is added (IAM-05 pins the
+  // matrix), so staff re-print and re-send on receipt:read unrestricted and the consumer's own grant is refused (slice 9 OQ).
+  it.each(['CONSUMER'] as const)('BR-ACC-01: %s cannot re-print or re-send (FORBIDDEN)', async (role) => {
     const { fake, reprints } = harness();
     for (const kind of ['print', 'resend'] as const) {
       const r = await reprints.request(actor(role), PROPERTY, RECEIPT, kind, META);
