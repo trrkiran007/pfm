@@ -207,7 +207,7 @@ describe('PAY-03 / BR-PAY-09 the gateway ids on the staff payment detail', () =>
     const detail = await h.get(`/properties/${P}/payments/${paymentId}`, a.accountant.accessToken);
     expect(detail.status).toBe(200);
     expectDocumented('getPayment', detail, 'online detail');
-    expectShape('Payment', detail.body, 'online detail');
+    expectShape('PaymentDetail', detail.body, 'online detail');
     expect(detail.body.gateway).toEqual({
       orderId: order.body.checkout.orderId,
       paymentId: null,
@@ -265,7 +265,8 @@ describe('PAY-01 / PAY-03 / OQ-101 the local hosted checkout step of the fake ga
     expect((await page(orderId, { tenantId: a.tenantId, return: 'https://evil.example.test/x' })).status).toBe(400);
     expect((await page(orderId, { tenantId: a.tenantId, return: `${WEB}.evil.test/x` })).status).toBe(400);
     expect((await page('order_UNKNOWN000001', { tenantId: a.tenantId, return: ret })).status).toBe(404);
-    expect((await page(orderId, { tenantId: 'not-a-uuid', return: ret })).status).toBe(400);
+    // I5 slice 8 fix (contract-tester D2): the tenant is the order credential's; a tenant in the query is ignored.
+    expect((await page(orderId, { tenantId: 'not-a-uuid', return: ret })).status).toBe(200);
   });
 
   it('PAY-03 / BR-PAY-02: pay delivers a correctly signed webhook for the order (the invoice is paid), sends the browser back with the gateway payment id and checkout signature in the fragment, and the verify route accepts them', async () => {

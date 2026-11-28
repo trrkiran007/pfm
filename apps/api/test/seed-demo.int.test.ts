@@ -217,4 +217,28 @@ describe('E2E-03 demo seed: payments (I5 slice 8)', () => {
     expect(await count()).toBe(before);
     expect(before).toBe('2');
   });
+
+  it('E2E-03 seed (I5 slice 8 fix, BR-PAY-09, PAY-08): the stored gateway secrets are envelope-encrypted: AES-GCM shaped, never the plain synthetic values, unique per credential', async () => {
+    const rows = await sql<{ id: string; kek: number; dek: Buffer; key: Buffer; hook: Buffer }>(
+      h,
+      `SELECT id, kek_version AS kek, wrapped_dek AS dek, key_secret_sealed AS key, webhook_secret_sealed AS hook
+         FROM receivables.gateway_credential WHERE property_id = ANY($1::uuid[])`,
+      [[first.greenId, first.clubId]],
+    );
+    expect(rows).toHaveLength(2);
+    const seen = new Set<string>();
+    for (const r of rows) {
+      expect(r.kek, r.id).toBe(1);
+      // iv (12) + tag (16) + the 32-byte data key; each secret is iv + tag + at least one byte of ciphertext.
+      expect(r.dek.length, r.id).toBe(60);
+      for (const sealed of [r.key, r.hook]) {
+        expect(sealed.length, r.id).toBeGreaterThan(28);
+        expect(sealed.toString('utf8'), r.id).not.toContain('seed-synthetic');
+        expect(sealed.toString('latin1'), r.id).not.toContain('seed-synthetic');
+        const hex = sealed.toString('hex');
+        expect(seen.has(hex), r.id).toBe(false);
+        seen.add(hex);
+      }
+    }
+  });
 });
