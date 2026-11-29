@@ -4161,6 +4161,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/me/payments/{paymentId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One payment of the consumer’s own accounts in one property (the checkout return page)
+     * @description OQ-183 / PAY-01 / BR-ACC-02. A payment of the consumer’s own member account or of a unit they occupy now, as the /me/payments list decides it, in the list’s shape: no recorder, approvals, limits or gateway ids. Every posted payment shows, and an online payment in any state (initiated after a dismissed checkout, failed after its window), so the return page shows the server’s state; an offline payment before it posts is never shown under /me. The property is the propertyId query or the active one. Another member’s, another unit’s, another property’s or another tenant’s payment, and an unknown id, are 404 and are logged once (BR-ACC-01); staff have no own accounts here, so every payment is 404 for them. API-08: fields selects top-level fields; the allocations and the receipt are always embedded, so include names nothing more.
+     *
+     *     Requirements: OQ-183, PAY-01, BR-ACC-02, BR-ACC-01, API-08
+     */
+    get: operations['getMyPayment'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -36544,6 +36566,138 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "INVALID_STATE",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getMyPayment: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+        propertyId?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        paymentId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One payment of the consumer’s own accounts in one property (the checkout return page) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+           *       "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+           *       "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+           *       "mode": "online",
+           *       "state": "success",
+           *       "amountMinor": 118000,
+           *       "currency": "INR",
+           *       "paymentDate": "2026-11-26",
+           *       "allocations": [
+           *         {
+           *           "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+           *           "amountMinor": 118000,
+           *           "lines": [
+           *             {
+           *               "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+           *               "amountMinor": 118000
+           *             }
+           *           ]
+           *         }
+           *       ],
+           *       "receipt": {
+           *         "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+           *         "number": "RCT/2627/000001",
+           *         "state": "issued"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ConsumerPayment'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"

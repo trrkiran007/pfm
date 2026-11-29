@@ -195,7 +195,8 @@ describe('AMN-04 / OQ-208 bookings.booking.confirmed.v1 charge facts (additive, 
 
   it('BR-MNY-01: money is a digit string of paise; the tax rate is whole basis points from 0 to 10000', () => {
     for (const k of ['feeMinor', 'taxMinor', 'roundOffMinor', 'depositMinor'])
-      for (const bad of [150000, '1500.00', '-1', ''])
+      // The round-off alone may be negative (BR-MNY-02, the next test); every part is a whole number of paise.
+      for (const bad of k === 'roundOffMinor' ? [150000, '1500.00', ''] : [150000, '1500.00', '-1', ''])
         expect(BookingConfirmedPayloadSchema.safeParse({ ...confirmedPaid, [k]: bad }).success, `${k} ${bad}`).toBe(
           false,
         );

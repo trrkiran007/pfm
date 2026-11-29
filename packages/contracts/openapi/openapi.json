@@ -50757,6 +50757,188 @@
           }
         }
       }
+    },
+    "/api/v1/me/payments/{paymentId}": {
+      "get": {
+        "operationId": "getMyPayment",
+        "tags": [
+          "me"
+        ],
+        "summary": "One payment of the consumer’s own accounts in one property (the checkout return page)",
+        "description": "OQ-183 / PAY-01 / BR-ACC-02. A payment of the consumer’s own member account or of a unit they occupy now, as the /me/payments list decides it, in the list’s shape: no recorder, approvals, limits or gateway ids. Every posted payment shows, and an online payment in any state (initiated after a dismissed checkout, failed after its window), so the return page shows the server’s state; an offline payment before it posts is never shown under /me. The property is the propertyId query or the active one. Another member’s, another unit’s, another property’s or another tenant’s payment, and an unknown id, are 404 and are logged once (BR-ACC-01); staff have no own accounts here, so every payment is 404 for them. API-08: fields selects top-level fields; the allocations and the receipt are always embedded, so include names nothing more.\n\nRequirements: OQ-183, PAY-01, BR-ACC-02, BR-ACC-01, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "paymentId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "description": "The property to read in. Omitted, the caller’s active property is used (IAM-06).",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": false,
+            "name": "propertyId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One payment of the consumer’s own accounts in one property (the checkout return page)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConsumerPayment"
+                },
+                "example": {
+                  "id": "0196f4e0-7777-7fff-8aaa-000000000021",
+                  "propertyId": "0196f4e0-7777-7fff-8aaa-000000000001",
+                  "accountId": "0196f4e0-7777-7fff-8aaa-000000000020",
+                  "mode": "online",
+                  "state": "success",
+                  "amountMinor": 118000,
+                  "currency": "INR",
+                  "paymentDate": "2026-11-26",
+                  "allocations": [
+                    {
+                      "invoiceId": "0196f4e0-7777-7fff-8aaa-000000000023",
+                      "amountMinor": 118000,
+                      "lines": [
+                        {
+                          "lineId": "0196f4e0-7777-7fff-8aaa-000000000024",
+                          "amountMinor": 118000
+                        }
+                      ]
+                    }
+                  ],
+                  "receipt": {
+                    "id": "0196f4e0-7777-7fff-8aaa-000000000022",
+                    "number": "RCT/2627/000001",
+                    "state": "issued"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "webhooks": {}

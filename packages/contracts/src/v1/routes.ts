@@ -36,6 +36,7 @@ import * as RRC from './receivables-receipt-documents';
 import * as RRCD from './receivables-receipt-documents-docs';
 import * as P1 from './receivables-p1';
 import * as P1D from './receivables-p1-docs';
+import * as MPD from './receivables-my-payment-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -3464,6 +3465,23 @@ export const V1_ROUTES: readonly RouteDef[] = [
     params: P1.ReceiptReprintParams,
     response: RDX.SignedLinkView,
     errors: [403, 404, 409],
+  }),
+  // ---------- I6 slice 0 (OQ-183): the consumer's one payment, appended so that the existing route order is unchanged ----------
+  RCV({
+    method: 'get',
+    path: '/me/payments/{paymentId}',
+    operationId: 'getMyPayment',
+    tag: 'me',
+    codes: MPD.codes.getMyPayment,
+    examples: MPD.examples.getMyPayment,
+    summary: 'One payment of the consumer’s own accounts in one property (the checkout return page)',
+    description:
+      'OQ-183 / PAY-01 / BR-ACC-02. A payment of the consumer’s own member account or of a unit they occupy now, as the /me/payments list decides it, in the list’s shape: no recorder, approvals, limits or gateway ids. Every posted payment shows, and an online payment in any state (initiated after a dismissed checkout, failed after its window), so the return page shows the server’s state; an offline payment before it posts is never shown under /me. The property is the propertyId query or the active one. Another member’s, another unit’s, another property’s or another tenant’s payment, and an unknown id, are 404 and are logged once (BR-ACC-01); staff have no own accounts here, so every payment is 404 for them. API-08: fields selects top-level fields; the allocations and the receipt are always embedded, so include names nothing more.',
+    requirements: ['OQ-183', 'PAY-01', 'BR-ACC-02', 'BR-ACC-01', 'API-08'],
+    params: RO.MyPaymentParams,
+    query: RDX.ConsumerReadQuery,
+    response: RP.ConsumerPaymentView,
+    errors: [400, 403, 404],
   }),
 ];
 
