@@ -18,6 +18,7 @@ import {
   type ReceivablesDeps,
   type RecordOfflinePaymentInput,
   type SettlementFiles,
+  RENDER_LEASE_MS,
 } from '@propsquare/application-receivables';
 import { InvoiceReconciliation } from '@propsquare/application-receivables/system-entry';
 import type { NotificationRequest } from '@propsquare/application-kernel';
@@ -1341,5 +1342,189 @@ describe('RCT-07 R5 C8 C9 B6 the copy render over PostgreSQL (migration 0087)', 
     const r3 = await s.reprints.pdf(elsewhere, second, s.receiptId, copy.id, s.f.w.meta);
     expect(!r3.ok && r3.error.code).toBe('NOT_FOUND');
     expect(await denials(s.f.w.tenant, copy.id)).toBe('1');
+  });
+});
+
+/**
+ * I5 slice 9 fix pass 2 (coordinator defaults C6, C7, C8; CLAUDE.md section 8; ADR-0004, ADR-0007). A replay is never limited and a
+ * refused or unknown request never counts against a receipt's re-send cap; the alert consumer raises one alert under concurrent
+ * delivery; a stale copy render never overwrites the PDF of a copy already recorded.
+ */
+describe('RCT-07 C7 fix 2 the limits count only a copy that will be written (over PostgreSQL)', () => {
+  const counting = () => {
+    const counts = new Map<string, number>();
+    return {
+      counts,
+      limiter: {
+        hit: async (key: string, limit: number) => {
+          const n = (counts.get(key) ?? 0) + 1;
+          counts.set(key, n);
+          return { allowed: n <= limit };
+        },
+      },
+    };
+  };
+  const resendKey = (s: { f: Fixture; receiptId: string }) => `receipt-resend:${s.f.w.tenant}:${s.receiptId}`;
+
+  it('RCT-07 / C7: a keyed re-send repeated 6 times answers the first copy 6 times: one row, one audit, counted once', async () => {
+    const c = counting();
+    const s = await copySetup({ numberLookups: c.limiter });
+    await s.renderOriginal();
+    const k = idem();
+    const answers = [];
+    for (let i = 0; i < 6; i++)
+      answers.push(value(await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'resend', s.f.w.meta, k)));
+    for (const a of answers) expect(a).toEqual(answers[0]);
+    expect(await rows(`SELECT id FROM receivables.receipt_reprint WHERE receipt_id = $1`, [s.receiptId])).toHaveLength(
+      1,
+    );
+    expect(c.counts.get(resendKey(s))).toBe(1);
+  });
+
+  it('RCT-07 / C7: after the cap is reached a replay of the first keyed re-send returns the first answer', async () => {
+    const c = counting();
+    const s = await copySetup({ numberLookups: c.limiter });
+    await s.renderOriginal();
+    const k = idem();
+    const first = value(await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'resend', s.f.w.meta, k));
+    for (let i = 0; i < 4; i++)
+      value(
+        await s.reprints.request(
+          s.f.w.actor('ACCOUNTANT', s.f.property),
+          s.f.property,
+          s.receiptId,
+          'resend',
+          s.f.w.meta,
+        ),
+      );
+    const over = await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'resend', s.f.w.meta);
+    expect(!over.ok && over.error.code).toBe('RATE_LIMITED');
+    expect(value(await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'resend', s.f.w.meta, k))).toEqual(
+      first,
+    );
+  });
+
+  it('RCT-07 / RCT-01: re-sends refused 409 before the first render do not count; after the render 5 re-sends go out', async () => {
+    const c = counting();
+    const s = await copySetup({ numberLookups: c.limiter });
+    for (let i = 0; i < 6; i++) {
+      const r = await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'resend', s.f.w.meta);
+      expect(!r.ok && r.error.code).toBe('INVALID_STATE');
+    }
+    expect(c.counts.get(resendKey(s))).toBeUndefined();
+    await s.renderOriginal();
+    const after = [];
+    for (let i = 0; i < 5; i++)
+      after.push((await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'resend', s.f.w.meta)).ok);
+    expect(after).toEqual([true, true, true, true, true]);
+  });
+
+  it('RCT-07 C7 @isolation NFR-08: staff of another property asking 6 re-sends of this receipt get 404 each with a denial row and use none of its cap; this property’s accountant still re-sends', async () => {
+    const c = counting();
+    const s = await copySetup({ numberLookups: c.limiter });
+    await s.renderOriginal();
+    const second = s.f.w.property();
+    value(await s.f.w.create(second));
+    const elsewhere = s.f.w.actor('PROPERTY_MANAGER', second);
+    for (let i = 0; i < 6; i++) {
+      const r = await s.reprints.request(elsewhere, second, s.receiptId, 'resend', s.f.w.meta);
+      expect(!r.ok && r.error.code).toBe('NOT_FOUND');
+    }
+    expect(await denials(s.f.w.tenant, s.receiptId)).toBe('6');
+    expect(c.counts.get(resendKey(s))).toBeUndefined();
+    expect(value(await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'resend', s.f.w.meta)).kind).toBe(
+      'resend',
+    );
+  });
+});
+
+describe('PAY-11 C6 fix 2 the unmatched alert once under concurrent delivery', () => {
+  it('C6 @concurrency: three concurrent deliveries of one alert event give exactly one alert and one inbox row', async () => {
+    const f = await fixture();
+    const { svc, upload, input } = await settle(f);
+    const r = value(
+      await svc.importReport(
+        f.accountant,
+        f.property,
+        input(await upload(csv(['pay_SYNTHC6F20001,payment,100,0,0,INR']))),
+        f.w.meta,
+      ),
+    );
+    const [event] = await outboxOf(r.body.id, SETTLEMENT_UNMATCHED);
+    const alerts: string[] = [];
+    // Each delivery's seen check waits until all three are in it (or 300 ms pass), so without a lock all three see no inbox row.
+    let inSeen = 0;
+    let allIn!: () => void;
+    const together = new Promise<void>((r) => (allIn = r));
+    const uow = {
+      ...f.w.deps.uow,
+      run: <T>(scope: never, fn: (tx: never) => Promise<T>) =>
+        f.w.deps.uow.run(scope, (tx) =>
+          fn({
+            ...(tx as object),
+            inbox: {
+              ...(tx as { inbox: object }).inbox,
+              seen: async (consumer: string, eventId: string) => {
+                if (++inSeen === 3) allIn();
+                await Promise.race([together, new Promise((r) => setTimeout(r, 300))]);
+                return (tx as { inbox: { seen: (c: string, e: string) => Promise<boolean> } }).inbox.seen(
+                  consumer,
+                  eventId,
+                );
+              },
+            },
+          } as never),
+        ),
+    } as typeof f.w.deps.uow;
+    const alerter = new SettlementUnmatchedAlerter({
+      uow,
+      alerts: { alert: (name) => void alerts.push(name) },
+    });
+    const delivery = {
+      eventId: event!.id,
+      tenantId: f.w.tenant,
+      propertyId: f.property,
+      payload: event!.payload as never,
+    };
+    const out = await Promise.all([alerter.handle(delivery), alerter.handle(delivery), alerter.handle(delivery)]);
+    expect(out.sort()).toEqual(['alerted', 'duplicate', 'duplicate']);
+    expect(alerts).toEqual([SETTLEMENT_UNMATCHED_ALERT]);
+    const [inbox] = await rows<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.inbox_event WHERE consumer = $1 AND event_id = $2`,
+      [SETTLEMENT_ALERT_CONSUMER, event!.id],
+    );
+    expect(inbox!.n).toBe('1');
+  });
+});
+
+describe('RCT-07 C8 fix 2 a stale copy render never overwrites a recorded copy', () => {
+  it('C8: a render whose lease lapsed while a second render of the same copy took over and recorded first stores nothing; the object stays the recorded one', async () => {
+    const s = await copySetup();
+    await s.renderOriginal();
+    const copy = value(await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'print', s.f.w.meta));
+    // The first render waits at the renderer (a thenable records that it arrived) while holding the claim.
+    let release!: () => void;
+    let arrived = false;
+    s.gate.hold = {
+      then: (resolve: () => void) => {
+        arrived = true;
+        release = resolve;
+      },
+    } as unknown as Promise<void>;
+    const stale = s.renderCopy(copy.id);
+    for (let i = 0; i < 300 && !arrived; i++) await new Promise((r) => setTimeout(r, 10));
+    expect(arrived).toBe(true);
+    // The second render runs after the first one's lease has lapsed (a later clock) and is not held at the gate.
+    s.gate.hold = undefined;
+    const later = { now: () => new Date(s.f.w.deps.clock.now().getTime() + RENDER_LEASE_MS + 1_000) };
+    expect(await s.renderCopy(copy.id, ids.next(), { ...s.f.w.deps, clock: later })).toBe('rendered');
+    const [row] = await rows<{ pdf_key: string }>(`SELECT pdf_key FROM receivables.receipt_reprint WHERE id = $1`, [
+      copy.id,
+    ]);
+    const recorded = Array.from(s.objects.objects.get(row!.pdf_key)!.body);
+    release();
+    expect(['in_progress', 'current']).toContain(await stale);
+    expect(Array.from(s.objects.objects.get(row!.pdf_key)!.body)).toEqual(recorded);
+    expect(await outboxOf(s.receiptId, 'receivables.receipt.reprint-rendered.v1')).toHaveLength(1);
   });
 });
