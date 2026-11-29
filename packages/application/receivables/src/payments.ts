@@ -64,6 +64,7 @@ import {
 import { auditDenialAfter, enter, versionConflict, type Entered } from './access';
 import { changeChequeStatus, chequeBillingParty, type ChequeStatusInput } from './cheque-posting';
 import type { ConsumerFactsPort } from './consumer-documents';
+import { canViewAccount } from './consumer-access';
 import { toMinor } from './dto';
 import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type ReceiptIssuedPayload } from './events';
 import { allocationInvoiceOf, liveAllocationRows, succeededPayload, writeEffectiveMoney } from './payment-money';
@@ -574,6 +575,16 @@ const consumerPaymentView = (
   allocations: liveAllocationRows(allocations).map(allocationDto),
   receipt: receiptRef(receipt),
 });
+
+/**
+ * I6 slice 0 (OQ-183): which payment of the consumer's own accounts the single read `GET /me/payments/{id}` shows: every posted
+ * payment (the `/me/payments` list's rule) and every online payment in any state, so the checkout return page can show the
+ * server's state after a dismissed checkout (`initiated`) or a failed order (`failed`). An offline payment before it posts
+ * (`pending_confirmation`, `rejected`) is never shown under /me, as the list never shows it.
+ */
+export function consumerMaySeePayment(row: Pick<PaymentRow, 'channel' | 'postedAt'>): boolean {
+  return row.postedAt !== null || row.channel === 'online';
+}
 
 // ---------- Pure helpers ----------
 
@@ -2105,6 +2116,39 @@ export class PaymentService {
         nextCursor: page.nextCursor,
       });
     });
+  }
+
+  /**
+   * I6 slice 0 (OQ-183, BR-ACC-02, API-08): one payment of the accounts the consumer may see, in the list's consumer shape, for
+   * the checkout return page. Ownership is the list's (residency's facts: their member account, units they occupy now) and the
+   * grant is the list's (receipt:read with the own scope); `consumerMaySeePayment` decides which states show. Anything else, an
+   * unknown id included, is an audited 404 with one denial row (BR-ACC-01). A staff caller has no own accounts, so every payment
+   * is a 404 here, as the list shows them nothing.
+   */
+  async myPayment(actor: Actor, propertyId: string, paymentId: string, meta: RequestMeta): R<ConsumerPaymentDto> {
+    const e = await enter(this.d, actor, propertyId, 'receipt:read', meta, { type: 'payment', id: paymentId }, 'own');
+    if (!e.ok) return e;
+    const facts = await this.facts.consumerFacts({
+      tenantId: e.value.tenantId,
+      propertyId,
+      userId: actor.userId,
+      asOf: this.d.clock.now(),
+    });
+    return auditDenialAfter(this.d, actor, 'receipt:read', e.value, propertyId, meta, (deny) =>
+      abortable(() =>
+        this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+          const row = await tx.payments.get(paymentId);
+          if (!row || !consumerMaySeePayment(row)) return deny({ type: 'payment', id: paymentId });
+          const account = await tx.accounts.get(row.accountId);
+          if (!account || !canViewAccount(account, facts)) return deny({ type: 'payment', id: paymentId });
+          const [allocations, receipts] = await Promise.all([
+            tx.payments.allocationsOf([row.id]),
+            tx.receipts.ofPayments([row.id]),
+          ]);
+          return ok(consumerPaymentView(row, allocations.get(row.id) ?? [], receipts.get(row.id) ?? null));
+        }),
+      ),
+    );
   }
 
   /** BR-ACC-02: the receipts of the accounts the consumer may see, newest first. */
