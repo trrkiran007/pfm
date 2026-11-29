@@ -59,7 +59,7 @@ const settlementImport = {
   collectingEntityId: ENTITY,
   periodFrom: '2026-11-27',
   periodTo: '2026-11-27',
-  settlementLagDays: 3,
+  settlementLagDays: 5,
   lineCount: 3,
   counts: {
     matched: 1,
@@ -128,7 +128,7 @@ export const examples = {
       convenienceFees: { count: 1, amountMinor: 2360 },
     },
   },
-  getSettlementLag: { response: { settlementLagDays: 3, version: 4 } },
+  getSettlementLag: { response: { settlementLagDays: 5, version: 4 } },
   updateSettlementLag: {
     request: { version: 4, settlementLagDays: 2 },
     response: { settlementLagDays: 2, version: 5 },

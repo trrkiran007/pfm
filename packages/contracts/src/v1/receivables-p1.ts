@@ -219,7 +219,7 @@ export const SettlementImportView = z
 
 export const SettlementImportList = paginated('SettlementImportList', SettlementImportView);
 
-/** R6: the stored settlement lag of a property (days from capture to settlement, default 3), at the shared settings version. */
+/** R6: the stored settlement lag of a property (days from capture to settlement, default 5, R9), at the shared settings version. */
 export const SettlementLagView = z
   .object({
     settlementLagDays: z.number().int().min(0).max(30),

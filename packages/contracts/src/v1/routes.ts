@@ -3291,7 +3291,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     tag: 'payments',
     codes: P1D.codes.getSettlementLag,
     examples: P1D.examples.getSettlementLag,
-    summary: 'Read the settlement lag of a property (days from capture to settlement, 3 until changed)',
+    summary: 'Read the settlement lag of a property (days from capture to settlement, 5 until changed)',
     description:
       'PAY-11 / R6, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). A capture of day C settles on C + lag, so an import of settlement days expects the captures up to the lag before their end and shows the later ones as awaiting_settlement. The version is the one the payment and billing settings share. Read by the payment settings readers (tenant admin, property manager, accountant, auditor).',
     requirements: ['PAY-11', 'Q-12', 'OQ-110'],

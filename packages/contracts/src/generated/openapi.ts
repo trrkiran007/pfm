@@ -3959,7 +3959,7 @@ export interface paths {
       cookie?: never;
     };
     /**
-     * Read the settlement lag of a property (days from capture to settlement, 3 until changed)
+     * Read the settlement lag of a property (days from capture to settlement, 5 until changed)
      * @description PAY-11 / R6, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). A capture of day C settles on C + lag, so an import of settlement days expects the captures up to the lag before their end and shows the later ones as awaiting_settlement. The version is the one the payment and billing settings share. Read by the payment settings readers (tenant admin, property manager, accountant, auditor).
      *
      *     Requirements: PAY-11, Q-12, OQ-110
@@ -35112,7 +35112,7 @@ export interface operations {
     };
     requestBody?: never;
     responses: {
-      /** @description Read the settlement lag of a property (days from capture to settlement, 3 until changed) */
+      /** @description Read the settlement lag of a property (days from capture to settlement, 5 until changed) */
       200: {
         headers: {
           [name: string]: unknown;
@@ -35120,7 +35120,7 @@ export interface operations {
         content: {
           /**
            * @example {
-           *       "settlementLagDays": 3,
+           *       "settlementLagDays": 5,
            *       "version": 4
            *     }
            */
@@ -35487,7 +35487,7 @@ export interface operations {
            *       "collectingEntityId": "0196f4e0-9999-7fff-8aaa-000000000003",
            *       "periodFrom": "2026-11-27",
            *       "periodTo": "2026-11-27",
-           *       "settlementLagDays": 3,
+           *       "settlementLagDays": 5,
            *       "lineCount": 3,
            *       "counts": {
            *         "matched": 1,
@@ -35664,7 +35664,7 @@ export interface operations {
            *           "collectingEntityId": "0196f4e0-9999-7fff-8aaa-000000000003",
            *           "periodFrom": "2026-11-27",
            *           "periodTo": "2026-11-27",
-           *           "settlementLagDays": 3,
+           *           "settlementLagDays": 5,
            *           "lineCount": 3,
            *           "counts": {
            *             "matched": 1,
@@ -35797,7 +35797,7 @@ export interface operations {
            *       "collectingEntityId": "0196f4e0-9999-7fff-8aaa-000000000003",
            *       "periodFrom": "2026-11-27",
            *       "periodTo": "2026-11-27",
-           *       "settlementLagDays": 3,
+           *       "settlementLagDays": 5,
            *       "lineCount": 3,
            *       "counts": {
            *         "matched": 1,
