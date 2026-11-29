@@ -516,7 +516,7 @@ export interface SettlementLagDto {
 
 /**
  * I5 slice 9 fix (PAY-11, owner ruling R6, OQ-110): the stored per-property settlement lag (days from capture to settlement,
- * default 3) behind `pay.settlement_import`. A column of the property's billing row, so a change checks and bumps the version the
+ * default 5, R9) behind `pay.settlement_import`. A column of the property's billing row, so a change checks and bumps the version the
  * payment and billing settings share (409 VERSION_CONFLICT on a stale one). Read by the payment settings readers; changed by tenant
  * admin and property manager. Audited.
  */

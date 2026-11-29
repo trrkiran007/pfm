@@ -158,7 +158,7 @@ export interface PaymentSettingsRepository {
   saveConvenienceFees(fees: ConvenienceFees, expectedVersion: number): Promise<boolean>;
   /**
    * I5 slice 9 fix (PAY-11, R6, migration 0086): the settlement lag in days (a column of the billing row, so it shares the version),
-   * or null when the property has no billing row yet (the default 3 days at version 1).
+   * or null when the property has no billing row yet (the default 5 days at version 1, R9).
    */
   settlementLagDays(): Promise<{ readonly days: number; readonly version: number } | null>;
   /** R6: optimistic write of the lag; false when the stored version is not `expectedVersion`. */
