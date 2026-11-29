@@ -25,6 +25,9 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 ### Fixed (I5 slice 9)
 - Rate-limit tests no longer straddle a fixed window (NFR-07, OQ-185).
 - The worker logs an event no consumer handles instead of acknowledging it silently (ADR-0006).
+- Receipt copies: a repeated Idempotency-Key answers the first copy and is never rate limited; another property's requests never use a receipt's re-send cap (RCT-07, NFR-08, OQ-202).
+- The settlement alert fires once under concurrent delivery; a stale copy render never overwrites a recorded copy (PAY-11, RCT-07, OQ-203).
+- The default settlement lag is 5 days, migration 0089 (PAY-11, OQ-201).
 
 ### Added (I5 slice 8: payment screens, checkout, public verification, browser journeys)
 - Staff payment screens: record with the server's allocation preview, approvals, cheque register, reversals (server filter `reversalRequest=pending`), payment and receipt detail, receipt number search, daily collections, payment settings and the write-only gateway credential, the document template (PAY-01 to PAY-10, RCT-01 to RCT-08, OQ-180, OQ-181).
