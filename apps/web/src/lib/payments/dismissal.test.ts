@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import messages from '../../messages/en.json';
-import { dismissalHelpKey, dismissalNoticeKey, dismissalView, myPaymentRequest } from './dismissal';
+import { dismissalHelpKey, dismissalNoticeKey, dismissalView, myPaymentRequest, type MyPayment } from './dismissal';
 
 /**
  * I6 slice 0 web (OQ-183, PAY-01, PAY-03, API-04, ADR-0008): after a dismissed checkout the Razorpay checkout page and the
@@ -10,7 +10,7 @@ import { dismissalHelpKey, dismissalNoticeKey, dismissalView, myPaymentRequest }
 const PAYMENT = '0196f4e0-7777-7fff-8aaa-000000000021';
 const PROPERTY = '0196f4e0-7777-7fff-8aaa-000000000001';
 const keys = messages as Record<string, string>;
-const payment = {
+const payment: MyPayment = {
   id: PAYMENT,
   propertyId: PROPERTY,
   accountId: '0196f4e0-7777-7fff-8aaa-000000000020',
@@ -21,7 +21,7 @@ const payment = {
   paymentDate: '2026-11-26',
   allocations: [],
   receipt: null,
-} as const;
+};
 
 describe('OQ-183 the read after a dismissed checkout', () => {
   it('ADR-0008: the request names the payment by its id and the property; anything else is refused', () => {
