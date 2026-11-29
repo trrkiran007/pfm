@@ -406,6 +406,67 @@ describe('RCT-07 R3 C7 the copies over HTTP', () => {
   });
 });
 
+describe('RCT-07 C7 fix 2 the limits count only a copy that will be written (over HTTP)', () => {
+  const resend = (receiptId: string, token: string, key?: string, p = P) =>
+    h.req('post', `${R(receiptId, p)}/resend`, { token, body: {}, headers: key ? { 'Idempotency-Key': key } : {} });
+
+  it('RCT-07 / C7: a keyed re-send repeated 6 times answers 202 six times with one row and counts once against the cap', async () => {
+    const receiptId = await cashReceipt();
+    await receipts.renderAll(P);
+    const key = newKey(h);
+    const answers = [];
+    for (let i = 0; i < 6; i++) answers.push(await resend(receiptId, tok(a.accountant), key));
+    expect(answers.map((r) => r.status)).toEqual([202, 202, 202, 202, 202, 202]);
+    for (const r of answers) expect(r.body).toEqual(answers[0]!.body);
+    expect(await sql(h, `SELECT id FROM receivables.receipt_reprint WHERE receipt_id = $1`, [receiptId])).toHaveLength(
+      1,
+    );
+    // Counted once: four more re-sends reach the cap of 5; the next is 429.
+    const more = [];
+    for (let i = 0; i < 5; i++) more.push((await resend(receiptId, tok(a.pm))).status);
+    expect(more).toEqual([202, 202, 202, 202, 429]);
+  });
+
+  it('RCT-07 / C7 / ADR-0007: after the cap is reached a replay of the first keyed re-send returns the first answer', async () => {
+    const receiptId = await cashReceipt();
+    await receipts.renderAll(P);
+    const key = newKey(h);
+    const first = await resend(receiptId, tok(a.accountant), key);
+    expect(first.status).toBe(202);
+    const rest = [];
+    for (let i = 0; i < 5; i++) rest.push((await resend(receiptId, tok(a.pm))).status);
+    expect(rest).toEqual([202, 202, 202, 202, 429]);
+    const replay = await resend(receiptId, tok(a.accountant), key);
+    expect(replay.status).toBe(202);
+    expect(replay.body).toEqual(first.body);
+  });
+
+  it('RCT-07 C7 @isolation NFR-08: staff of another property sending 6 re-sends of this property’s receipt get 404 each with denial rows; this property’s accountant can still re-send', async () => {
+    const receiptId = await cashReceipt();
+    await receipts.renderAll(P);
+    const before = await denials(receiptId);
+    const theirs = [];
+    for (let i = 0; i < 6; i++) theirs.push(await resend(receiptId, tok(a.pm2), undefined, a.p2));
+    expect(theirs.map((r) => r.status)).toEqual([404, 404, 404, 404, 404, 404]);
+    for (const r of theirs) expect(r.body.error.code).toBe('NOT_FOUND');
+    expect((await denials(receiptId)) - before).toBe(6);
+    const mine = await resend(receiptId, tok(a.accountant));
+    expect(mine.status, JSON.stringify(mine.body)).toBe(202);
+  });
+
+  it('RCT-07 / RCT-01: re-sends refused 409 before the first render do not count; after the render 5 re-sends go out', async () => {
+    const receiptId = await cashReceipt();
+    const refused = [];
+    for (let i = 0; i < 6; i++) refused.push(await resend(receiptId, tok(a.accountant)));
+    expect(refused.map((r) => r.status)).toEqual([409, 409, 409, 409, 409, 409]);
+    for (const r of refused) expect(r.body.error.details).toEqual([{ reason: 'pdf_not_rendered' }]);
+    await receipts.renderAll(P);
+    const after = [];
+    for (let i = 0; i < 6; i++) after.push((await resend(receiptId, admin)).status);
+    expect(after).toEqual([202, 202, 202, 202, 202, 429]);
+  });
+});
+
 describe('B2 B3 every P1 endpoint from another tenant and another property: an exact 404 and exact denial rows', () => {
   it('B2 / B3 @isolation: the settlement import, its lines and the copies of a receipt answer 404 to another tenant and another property, one denial row per call and entity', async () => {
     const imp = await h.post(
