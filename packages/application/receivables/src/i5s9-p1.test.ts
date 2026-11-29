@@ -11,7 +11,7 @@ import {
   settlementUploadKeyOf,
   type SettlementFiles,
 } from './settlements';
-import { FakeReceivables, META, OTHER_PROPERTY, PROPERTY, TENANT } from './testing';
+import { FakeReceivables, META, OTHER_PROPERTY, PROPERTY, TENANT, withCopyReceipt } from './testing';
 
 /**
  * I5 slice 9, application (PAY-09, PAY-11, RCT-07, Q-12, OQ-08, OQ-99, BR-ACC-01, BR-ACC-02, NFR-07): the P1 use cases behind
@@ -43,15 +43,19 @@ function harness(opts: { allowed?: boolean; off?: string[] } = {}) {
   const fake = new FakeReceivables();
   for (const f of opts.off ?? []) fake.flagsOff.add(f);
   const calls = { limiter: [] as string[], files: 0, signs: 0, gateway: 0 };
-  const deps = {
-    ...fake.deps(),
-    numberLookups: {
-      hit: async (key: string) => {
-        calls.limiter.push(key);
-        return { allowed: opts.allowed ?? true };
+  // Fix pass 2 (C7): the copy request reads its receipt before any limit, so the fake answers one rendered receipt.
+  const { deps } = withCopyReceipt(
+    {
+      ...fake.deps(),
+      numberLookups: {
+        hit: async (key: string) => {
+          calls.limiter.push(key);
+          return { allowed: opts.allowed ?? true };
+        },
       },
     },
-  };
+    RECEIPT,
+  );
   const gateway = new Proxy({} as PaymentGateway, {
     get: () => async () => {
       calls.gateway += 1;
@@ -300,6 +304,7 @@ describe('Q-12 / RCT-07 receipt re-print and re-send behind rct.duplicate_reprin
     expect(!r.ok && r.error.code).toBe('RATE_LIMITED');
     expect(!r.ok && r.error.details).toEqual([{ window: '1h', limit: RECEIPT_REPRINTS_PER_HOUR }]);
     expect(calls.limiter).toEqual([`receipt-reprint:${TENANT}:${USER}`]);
-    expect(fake.txRuns).toBe(0);
+    // Fix pass 2 (F1, F2): the receipt is read first, so one transaction opens; over the limit it aborts and writes nothing.
+    expect(fake.txRuns).toBe(1);
   });
 });

@@ -1,14 +1,12 @@
 import type { Actor, Grant } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
-import type { ReceiptReprintRow } from './p1-ports';
-import type { ReceivablesScope, ReceivablesTx } from './ports';
 import {
   RECEIPT_REPRINTS_PER_HOUR,
   RECEIPT_RESENDS_PER_RECEIPT_PER_HOUR,
   ReceiptReprintService,
 } from './receipt-reprints';
 import { SettlementUnmatchedAlerter } from './settlements';
-import { FakeReceivables, META, PROPERTY, TENANT } from './testing';
+import { FakeReceivables, META, PROPERTY, TENANT, withCopyReceipt } from './testing';
 
 /**
  * I5 slice 9 fix pass 2, application (coordinator defaults C6, C7; CLAUDE.md section 8; ADR-0004, ADR-0007, NFR-07, NFR-08).
@@ -38,40 +36,19 @@ interface Opts {
 function harness(opts: Opts = {}) {
   const fake = new FakeReceivables();
   const limiter: string[] = [];
-  const copies: ReceiptReprintRow[] = [];
-  const base = fake.deps();
-  const withReceipts = (tx: ReceivablesTx): ReceivablesTx =>
-    ({
-      ...tx,
-      receipts: { get: async (id: string) => (id === RECEIPT ? { id: RECEIPT, version: 1 } : null) },
-      receiptDocuments: {
-        get: async (id: string) =>
-          id === RECEIPT
-            ? {
-                receiptId: RECEIPT,
-                renderedReceiptVersion: opts.rendered === false ? null : 1,
-                facts: { payerMemberId: opts.payer === false ? null : '0195f3a0-0000-7000-8000-0000000002d1' },
-              }
-            : null,
-      },
-      receiptReprints: { insert: async (row: ReceiptReprintRow) => void copies.push(row) },
-    }) as unknown as ReceivablesTx;
-  const deps = {
-    ...base,
-    uow: {
-      ...base.uow,
-      run: <T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>) =>
-        base.uow.run(scope, (tx) => fn(withReceipts(tx))),
-      snapshot: <T>(scope: ReceivablesScope, fn: (tx: ReceivablesTx) => Promise<T>) =>
-        base.uow.snapshot(scope, (tx) => fn(withReceipts(tx))),
-    },
-    numberLookups: {
-      hit: async (key: string) => {
-        limiter.push(key);
-        return { allowed: !(opts.deny?.(key) ?? false) };
+  const { deps, copies } = withCopyReceipt(
+    {
+      ...fake.deps(),
+      numberLookups: {
+        hit: async (key: string) => {
+          limiter.push(key);
+          return { allowed: !(opts.deny?.(key) ?? false) };
+        },
       },
     },
-  };
+    RECEIPT,
+    opts,
+  );
   const reprints = new ReceiptReprintService(deps, {
     putObject: async () => undefined,
     presignGet: async () => ({ url: 'https://store.test/get', expiresAt: '2026-11-29T10:10:00.000Z' }),

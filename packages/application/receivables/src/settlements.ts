@@ -580,7 +580,7 @@ export interface SettlementUnmatchedInput {
 /**
  * I5 slice 9 fix (C6, NFR-13, ADR-0006): the consumer that raises the unmatched alert of an import. At least once: the alert is
  * raised before the inbox row is written, so a crash between the two raises it again on redelivery and never loses it; an event
- * already in the inbox raises nothing.
+ * already in the inbox raises nothing; concurrent deliveries of one event are serialised by a lock on the event (fix pass 2).
  */
 export class SettlementUnmatchedAlerter {
   constructor(private readonly d: { readonly uow: ReceivablesUnitOfWork; readonly alerts: SettlementAlertSink }) {}
@@ -588,6 +588,10 @@ export class SettlementUnmatchedAlerter {
   async handle(input: SettlementUnmatchedInput): Promise<'alerted' | 'duplicate'> {
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
     return this.d.uow.run(scope, async (tx) => {
+      // Fix pass 2 (F3, C6): the event's subject is locked before the seen check and held through the alert and the inbox
+      // record, so simultaneous deliveries run one after the other and raise one alert; a crash rolls the lock and the record
+      // back together, so the redelivery alerts again (at least once).
+      await tx.inbox.lock(`${SETTLEMENT_ALERT_CONSUMER}:${input.eventId}`);
       if (await tx.inbox.seen(SETTLEMENT_ALERT_CONSUMER, input.eventId)) return 'duplicate' as const;
       const c = input.payload.counts;
       this.d.alerts.alert(SETTLEMENT_UNMATCHED_ALERT, {

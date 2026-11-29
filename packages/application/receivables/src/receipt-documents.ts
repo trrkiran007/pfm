@@ -416,6 +416,21 @@ export class ReceiptDocumentService {
       // only), so a second render of the same copy replaces its own object and leaves none behind (C8).
       const pdf = await this.d.renderer.renderReceipt(document.value, template);
       const key = receiptPdfRenderKey(input.tenantId, input.propertyId, reprint.receiptId, reprint.id);
+      // Fix pass 2 (F4, C8): immediately before the put, under the lease, the claim must still be ours and the copy still have
+      // no key. A render whose lease lapsed and was taken over stores nothing (in_progress, the delivery is retried); a copy a
+      // second render has already recorded is never overwritten (current).
+      const before = await this.d.uow.run(scope, async (tx): Promise<'put' | 'lost' | 'recorded'> => {
+        await tx.inbox.lock(`${RECEIPT_COPY_RENDERER}:${input.propertyId}`);
+        if (!(await tx.renderClaims.holds({ consumer: RECEIPT_COPY_RENDERER, subjectId: input.propertyId, ownerId })))
+          return 'lost';
+        const now = await tx.receiptReprints.get(reprint.id);
+        return now && now.pdfKey === null ? 'put' : 'recorded';
+      });
+      if (before === 'lost') return 'in_progress';
+      if (before === 'recorded') {
+        await release();
+        return done('current');
+      }
       await this.d.objects.putObject(key, pdf, 'application/pdf');
       const renderedAt = this.d.clock.now();
       const printedVersion = reads.receipt.version;

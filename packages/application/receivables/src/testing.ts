@@ -23,6 +23,7 @@ import {
 import type { Clock, IdGenerator, LocalDate, Uuid } from '@propsquare/shared-kernel';
 import { DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR } from './statement-exports';
 import { DEFAULT_UNIT_INVOICE_LIMIT } from './unit-invoices';
+import type { ReceiptReprintRow } from './p1-ports';
 import type {
   CollectingEntityRow,
   EntityRepository,
@@ -1017,3 +1018,38 @@ export const fakeGatewaySecrets: GatewaySecretVault = {
     webhookSecret: String.fromCharCode(...sealed.webhookSecretSealed),
   }),
 };
+
+/**
+ * I5 slice 9 fix pass 2 (RCT-07, C7): the copy request reads the receipt and its document inside its unit of work before any
+ * limit, so its unit tests need a receipt the fake answers. Wraps the deps' unit of work so every transaction also answers one
+ * receipt (version 1, rendered unless `rendered: false`, with a payer unless `payer: false`) and records the copies written.
+ */
+export function withCopyReceipt(
+  deps: ReceivablesDeps,
+  receiptId: string,
+  opts: { readonly rendered?: boolean; readonly payer?: boolean } = {},
+): { readonly deps: ReceivablesDeps; readonly copies: ReceiptReprintRow[] } {
+  const copies: ReceiptReprintRow[] = [];
+  const wrap = (tx: ReceivablesTx): ReceivablesTx =>
+    ({
+      ...tx,
+      receipts: { get: async (id: string) => (id === receiptId ? { id: receiptId, version: 1 } : null) },
+      receiptDocuments: {
+        get: async (id: string) =>
+          id === receiptId
+            ? {
+                receiptId,
+                renderedReceiptVersion: opts.rendered === false ? null : 1,
+                facts: { payerMemberId: opts.payer === false ? null : '0195f3a0-0000-7000-8000-0000000002d1' },
+              }
+            : null,
+      },
+      receiptReprints: { insert: async (row: ReceiptReprintRow) => void copies.push(row) },
+    }) as unknown as ReceivablesTx;
+  const uow: ReceivablesUnitOfWork = {
+    ...deps.uow,
+    run: (scope, fn) => deps.uow.run(scope, (tx) => fn(wrap(tx))),
+    snapshot: (scope, fn) => deps.uow.snapshot(scope, (tx) => fn(wrap(tx))),
+  };
+  return { deps: { ...deps, uow }, copies };
+}

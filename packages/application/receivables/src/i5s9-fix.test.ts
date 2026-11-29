@@ -18,7 +18,7 @@ import {
   settlementUploadKeyOf,
   type SettlementFiles,
 } from './settlements';
-import { FakeReceivables, META, PROPERTY, TENANT } from './testing';
+import { FakeReceivables, META, PROPERTY, TENANT, withCopyReceipt } from './testing';
 
 /**
  * I5 slice 9 fix pass, application (owner rulings R3, R6; coordinator defaults C4, C6, C7; 2026-11-29). The refusals and limits
@@ -42,15 +42,19 @@ function harness(opts: { deny?: (key: string) => boolean; off?: string[]; bytes?
   const fake = new FakeReceivables();
   for (const f of opts.off ?? []) fake.flagsOff.add(f);
   const calls = { limiter: [] as string[], files: 0, parsed: [] as (number | undefined)[] };
-  const deps = {
-    ...fake.deps(),
-    numberLookups: {
-      hit: async (key: string) => {
-        calls.limiter.push(key);
-        return { allowed: !(opts.deny?.(key) ?? false) };
+  // Fix pass 2 (C7): the copy request reads its receipt before any limit, so the fake answers one rendered receipt.
+  const { deps } = withCopyReceipt(
+    {
+      ...fake.deps(),
+      numberLookups: {
+        hit: async (key: string) => {
+          calls.limiter.push(key);
+          return { allowed: !(opts.deny?.(key) ?? false) };
+        },
       },
     },
-  };
+    RECEIPT,
+  );
   const files: SettlementFiles = {
     presignUpload: async () => ({
       url: 'https://store.test/upload',
@@ -132,7 +136,8 @@ describe('RCT-07 C7: a per-receipt re-send cap', () => {
       { window: '1h', limit: RECEIPT_RESENDS_PER_RECEIPT_PER_HOUR, scope: 'receipt' },
     ]);
     expect(calls.limiter).toEqual([`receipt-reprint:${TENANT}:${USER}`, `receipt-resend:${TENANT}:${RECEIPT}`]);
-    expect(fake.txRuns).toBe(0);
+    // Fix pass 2 (F1, F2): the receipt is read first, so one transaction opens; over the cap it aborts and writes nothing.
+    expect(fake.txRuns).toBe(1);
   });
 
   it('C7: a re-print is not counted against the re-send cap of its receipt', async () => {
@@ -235,6 +240,7 @@ describe('PAY-11 C6: the unmatched alert leaves through the outbox', () => {
         run: async (_scope: unknown, fn: (tx: never) => Promise<unknown>) =>
           fn({
             inbox: {
+              lock: async () => void order.push('lock'),
               seen: async () => (order.push('seen'), false),
               record: async () => void order.push('record'),
             },
@@ -261,7 +267,8 @@ describe('PAY-11 C6: the unmatched alert leaves through the outbox', () => {
       },
     ]);
     // At least once: the alert is raised before the inbox row is written, so a crash between the two repeats it, never loses it.
-    expect(order).toEqual(['seen', 'alert', 'record']);
+    // Fix pass 2 (F3): the event's inbox subject is locked first, so concurrent deliveries raise one alert.
+    expect(order).toEqual(['lock', 'seen', 'alert', 'record']);
   });
 
   it('C6: an event already in the inbox raises nothing', async () => {
@@ -269,7 +276,9 @@ describe('PAY-11 C6: the unmatched alert leaves through the outbox', () => {
     const alerter = new SettlementUnmatchedAlerter({
       uow: {
         run: async (_s: unknown, fn: (tx: never) => Promise<unknown>) =>
-          fn({ inbox: { seen: async () => true, record: async () => undefined } } as never),
+          fn({
+            inbox: { lock: async () => undefined, seen: async () => true, record: async () => undefined },
+          } as never),
       } as never,
       alerts: { alert: (name) => void alerts.push(name) },
     });
