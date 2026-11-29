@@ -194,7 +194,7 @@ export class PgAccountRepository implements AccountRepository {
   }
 }
 
-interface InvoiceDbRow {
+export interface InvoiceDbRow {
   id: string;
   tenant_id: string;
   property_id: string;
@@ -223,17 +223,29 @@ interface InvoiceDbRow {
   cancelled_at: Date | null;
   cancel_reason: string | null;
   cancelled_on: string | null;
+  document_template_version: number | null;
   created_at: Date;
   version: number;
 }
 
-const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
+/**
+ * N1 / ADR-0008 addenda A1 and C (OQ-116, OQ-170): the staff document-number search of the invoice and receipt lists. The full
+ * display number `PREFIX/YYYY/NNNNNN` matches exactly; `YYYY/NNNNNN` matches exactly the part after the series prefix (the text
+ * after the first '/', served by the 0079 expression indexes). Never a partial or LIKE match. Without the prefix, documents of
+ * more than one series of the property (two collecting entities, or the invoice and opening series) may share that part; the
+ * list then answers all of them as an ordinary page in its own order.
+ */
+export const NUMBER_MATCH = (column: string, param: string): string =>
+  `(${column} = ${param}::text OR (${param}::text ~ '^[0-9]{4}/[0-9]{6}$' AND substr(${column}, strpos(${column}, '/') + 1) = ${param}::text))`;
+
+/** I5 slice 2: shared with the payment repositories, which lock a payer's open invoices. */
+export const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_series_id, sequence_no, number, financial_year,
   collecting_entity_id, entity_legal_name, entity_tax_registration, source, status,
   issue_date::text AS issue_date, due_date::text AS due_date, subtotal_minor, tax_minor, round_off_minor, total_minor,
   amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, unit_label, pdf_key, cancelled_at, cancel_reason, created_at, version,
-  cancelled_on::text AS cancelled_on`;
+  cancelled_on::text AS cancelled_on, document_template_version`;
 
-const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
+export const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   id: r.id,
   tenantId: r.tenant_id,
   propertyId: r.property_id,
@@ -264,6 +276,7 @@ const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   cancelledOn: r.cancelled_on,
   createdAt: r.created_at,
   version: r.version,
+  documentTemplateVersion: r.document_template_version,
 });
 
 interface LineDbRow {
@@ -479,6 +492,26 @@ export class PgInvoiceRepository implements InvoiceRepository {
     if (rowCount !== 1) throw new Error('the invoice PDF key could not be set (missing, or a different key is stored)');
   }
 
+  /** I5 slice 6 (RCT-04, OQ-100): the template version printed, set once (the trigger of 0073 refuses another value). */
+  async setDocumentTemplateVersion(invoiceId: string, version: number): Promise<void> {
+    await this.client.query(
+      `UPDATE receivables.invoice SET document_template_version = $4
+        WHERE id = $1 AND tenant_id = $2 AND property_id = $3 AND document_template_version IS NULL`,
+      [invoiceId, this.tenantId, this.propertyId, version],
+    );
+  }
+
+  /** I5 slice 6 fix (m3): the display numbers of the given invoices in one query (a draft has none). */
+  async numbersOf(invoiceIds: readonly string[]): Promise<Map<string, string>> {
+    if (invoiceIds.length === 0) return new Map();
+    const { rows } = await this.client.query<{ id: string; number: string }>(
+      `SELECT id, number FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND id = ANY($3::uuid[]) AND number IS NOT NULL AND deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, [...invoiceIds]],
+    );
+    return new Map(rows.map((r) => [r.id, r.number]));
+  }
+
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<InvoiceRow | null> {
     const { rows } = await this.client.query<InvoiceDbRow>(
       `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
@@ -544,7 +577,7 @@ export class PgInvoiceRepository implements InvoiceRepository {
           AND ($3::uuid IS NULL OR account_id = $3::uuid)
           AND ($4::text IS NULL OR status = $4::text)
           AND ($6::uuid IS NULL OR ${lhs} ${op} ${rhs})
-          AND ($7::text IS NULL OR number = $7::text)
+          AND ($7::text IS NULL OR ${NUMBER_MATCH('number', '$7')})
           AND ($9::boolean IS NULL OR ((status IN ('posted', 'partially_paid') AND due_date < $10::date)) = $9::boolean)
           AND ($11::text IS NULL OR source = $11::text)
           AND ($12::date IS NULL OR issue_date >= $12::date)
@@ -667,20 +700,48 @@ export class PgLedgerRepository implements LedgerRepository {
         ORDER BY seq`,
       [this.tenantId, this.propertyId, accountId],
     );
-    return rows.map((r) => ({
-      accountId: r.account_id,
-      seq: Number(r.seq),
-      businessDate: r.business_date as LocalDate,
-      entryType: r.entry_type,
-      refType: r.ref_type,
-      balanceDelta: r.balance_delta,
-      advanceDelta: r.advance_delta,
-      balanceAfter: r.balance_after,
-      advanceAfter: r.advance_after,
-      refId: r.ref_id,
-    }));
+    return rows.map(ledgerRecordOf);
+  }
+
+  /** I5 slice 6 fix (m3): the first ledger row of a payment on the account (the money it moved), one query. */
+  async paymentEffectOf(accountId: string, paymentId: string): Promise<LedgerRecord | null> {
+    const { rows } = await this.client.query<LedgerDbRow>(
+      `SELECT account_id, seq, business_date::text AS business_date, entry_type, ref_type, balance_delta, advance_delta,
+              balance_after, advance_after, ref_id
+         FROM receivables.ledger_entry
+        WHERE tenant_id = $1 AND property_id = $2 AND account_id = $3 AND ref_type = 'payment' AND ref_id = $4
+        ORDER BY seq LIMIT 1`,
+      [this.tenantId, this.propertyId, accountId, paymentId],
+    );
+    return rows[0] ? ledgerRecordOf(rows[0]) : null;
   }
 }
+
+interface LedgerDbRow {
+  account_id: string;
+  seq: bigint;
+  business_date: string;
+  entry_type: LedgerRecord['entryType'];
+  ref_type: LedgerRecord['refType'];
+  balance_delta: bigint;
+  advance_delta: bigint;
+  balance_after: bigint;
+  advance_after: bigint;
+  ref_id: string;
+}
+
+const ledgerRecordOf = (r: LedgerDbRow): LedgerRecord => ({
+  accountId: r.account_id,
+  seq: Number(r.seq),
+  businessDate: r.business_date as LocalDate,
+  entryType: r.entry_type,
+  refType: r.ref_type,
+  balanceDelta: r.balance_delta,
+  advanceDelta: r.advance_delta,
+  balanceAfter: r.balance_after,
+  advanceAfter: r.advance_after,
+  refId: r.ref_id,
+});
 
 /**
  * BR-MNY-05 / ADR-0007: the next number of a series, taken on the caller's connection. The series row is the last lock
@@ -913,6 +974,36 @@ export class PgCreditRepository implements CreditRepository {
       reversed: r.reversed,
       createdAt: r.created_at,
     };
+  }
+
+  async liveApplicationsOfLots(lotIds: readonly string[]): Promise<CreditApplicationRow[]> {
+    // OQ-126: the positive applications of these lots that no reversal names, oldest first, in one query.
+    if (lotIds.length === 0) return [];
+    const { rows } = await this.client.query<{
+      id: string;
+      account_id: string;
+      lot_id: string;
+      invoice_id: string;
+      amount_minor: bigint;
+      created_at: Date;
+    }>(
+      `SELECT a.id, a.account_id, a.lot_id, a.invoice_id, a.amount_minor, a.created_at
+         FROM receivables.credit_application a
+        WHERE a.tenant_id = $1 AND a.property_id = $2 AND a.lot_id = ANY($3::uuid[]) AND a.reverses_id IS NULL
+          AND NOT EXISTS (SELECT 1 FROM receivables.credit_application r WHERE r.reverses_id = a.id)
+        ORDER BY a.created_at, a.id`,
+      [this.tenantId, this.propertyId, [...lotIds]],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      accountId: r.account_id,
+      lotId: r.lot_id,
+      invoiceId: r.invoice_id,
+      reversesId: null,
+      amountMinor: BigInt(r.amount_minor),
+      reversed: false,
+      createdAt: r.created_at,
+    }));
   }
 }
 

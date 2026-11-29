@@ -8,7 +8,8 @@ export interface EntityPeriod {
 }
 
 export interface SeriesPrefix {
-  readonly series: SeriesKind;
+  /** I5 slice 2: a receipt series is listed with its registration's holders but takes no part in the claims below. */
+  readonly series: SeriesKind | 'receipt';
   readonly financialYear: number;
   readonly prefix: string;
 }

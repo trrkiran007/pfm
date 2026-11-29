@@ -12,13 +12,16 @@ export const FeatureFlagKeys = [
   'bkg.attendance',
   'bil.pro_rata',
   'prk.billing',
+  'pay.convenience_fee',
+  'pay.settlement_import',
+  'rct.duplicate_reprint',
 ] as const;
 export type FeatureFlagKey = (typeof FeatureFlagKeys)[number];
 
 export const isFeatureFlagKey = (v: unknown): v is FeatureFlagKey =>
   typeof v === 'string' && (FeatureFlagKeys as readonly string[]).includes(v);
 
-/** Built-in defaults used when no platform row exists (all P1 MVP features ship enabled). */
+/** Built-in defaults used when no platform row exists (P1 MVP features ship enabled, except pay.convenience_fee: R1). */
 export const DEFAULT_FLAGS: Readonly<Record<FeatureFlagKey, boolean>> = {
   'org.terminology': true,
   'org.property_archive': true,
@@ -29,6 +32,10 @@ export const DEFAULT_FLAGS: Readonly<Record<FeatureFlagKey, boolean>> = {
   'bkg.attendance': true,
   'bil.pro_rata': true,
   'prk.billing': true,
+  // I5 slice 9 fix (owner ruling R1, 2026-11-29; OQ-08): off until the fee's tax treatment is ruled (migration 0083).
+  'pay.convenience_fee': false,
+  'pay.settlement_import': true,
+  'rct.duplicate_reprint': true,
 };
 
 export type FlagState = Readonly<Record<FeatureFlagKey, boolean>>;

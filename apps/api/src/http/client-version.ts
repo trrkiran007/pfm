@@ -4,10 +4,11 @@ import { requestIdOf } from './request-id';
 import { parseSemver, satisfiesMinimum } from './semver';
 
 /**
- * Paths that must answer every client, however old: load balancer probes and inbound webhooks
- * (H-4). Webhooks live at the root (`/webhooks/...`, section 11), outside the `/api` prefix.
+ * Paths that must answer every client, however old: load balancer probes and inbound webhooks (H-4). I5 slice 4 fix (OQ-143,
+ * contract-tester D4, architect m8): the payment webhook is served under `/api/v1/webhooks/`, so that prefix is exempt as well
+ * as the root `/webhooks/` (look-alike prefixes are not).
  */
-const EXEMPT = [`${API_BASE_PATH}/health`, '/webhooks/'];
+const EXEMPT = [`${API_BASE_PATH}/health`, '/webhooks/', `${API_BASE_PATH}/webhooks/`];
 
 /**
  * API-05: clients send X-Client-Version; below the configured minimum the server answers

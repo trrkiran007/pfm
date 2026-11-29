@@ -5,6 +5,7 @@ import {
   AccessService,
   AuthService,
   createIdentityQueries,
+  createStaffNameQueries,
   type IdentityDeps,
   type InvitationSender,
   type OtpSender,
@@ -22,11 +23,14 @@ import {
   PgIdentityUnitOfWork,
   RfcTotpService,
 } from '@propsquare/infrastructure-identity';
-import { FakeUploadSigner, PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
+import { PgTenancyUnitOfWork, S3UploadSigner } from '@propsquare/infrastructure-tenancy';
 import {
   createPool,
   FakeNotificationPort,
+  FakeUploadSigner,
   InMemoryRateLimiter,
+  LoggingAlertSink,
+  S3PostUploadSigner,
   SystemClock,
   UuidV7Generator,
   type Env,
@@ -65,13 +69,27 @@ import {
   CatalogueService as ReceivablesCatalogueService,
   OpeningService,
   BillingSettingsService,
+  GatewayCredentialService,
   ParkingBillingService,
+  PaymentSettingsService,
   CollectingEntityService,
   InvoiceService,
   NumberSeriesService,
   InvoiceRunService,
   InvoiceDocumentLinks,
+  DocumentTemplateService,
+  ReceiptDocumentLinks,
+  ReceiptVerificationService,
+  DailyCollectionsService,
   ConsumerDocumentService,
+  PaymentService as OfflinePaymentService,
+  OnlinePaymentService,
+  ConvenienceFeeService,
+  SettlementImportService,
+  SettlementLagService,
+  ReceiptReprintService,
+  type GatewayMonitor,
+  type PaymentGateway,
   UnitInvoiceQuery,
   StatementExportService,
   StatementService,
@@ -84,10 +102,21 @@ import {
   keyedRequestFingerprint,
   PgReceivablesUnitOfWork,
   ReceivablesBankVault,
+  ReceivablesGatewayVault,
+  ReceiptTokenVault,
+  PgReceiptVerificationLookup,
   FakeReceivablesObjectStore,
   S3ReceivablesObjectStore,
   parseReceivablesKek,
+  createPaymentGateway,
+  FakePaymentGateway,
+  LoggingGatewayMonitor,
+  paymentGatewayChoice,
+  objectStoreSettlementFiles,
+  RazorpaySettlementReportParser,
 } from '@propsquare/infrastructure-receivables';
+import type { FakeCheckoutPort } from '../http/fake-checkout';
+import { bindsFakeCheckout } from './fake-checkout-binding';
 import type { AppServices } from './tokens';
 
 // Development/test-only fallbacks. Staging and production MUST provide real secrets from the vault.
@@ -111,11 +140,27 @@ export interface BuildOptions {
   readonly rateLimiter?: RateLimiter;
   /** OQ-12: tests may inject a recording notification port; production binds the fake until I7. */
   readonly notifications?: NotificationPort;
+  /**
+   * I5 slice 4 (OQ-101; fix m14): tests may inject the gateway; otherwise PAYMENT_GATEWAY chooses it (the fake by default in
+   * development and test; razorpay elsewhere, fake refused there).
+   */
+  readonly paymentGateway?: PaymentGateway;
+  /** I5 slice 4 (NFR-13): tests may inject a recording monitor. */
+  readonly gatewayMonitor?: GatewayMonitor;
 }
 
 export interface Built {
   readonly services: AppServices;
   readonly pool: Pool;
+  /** I5 slice 4 (OQ-101): the bound payment gateway (the fake in local and test runs). */
+  readonly paymentGateway: PaymentGateway;
+  /** I5 slice 9 (PAY-11, RCT-07): the receivables object store (the in-memory fake in local runs without an endpoint). */
+  readonly receivablesObjects: ReceivablesObjectStore;
+  /**
+   * I5 slice 8 (OQ-101, E2E-03): the fake gateway's local checkout step; bound only when the fake gateway is bound in development
+   * or test, absent otherwise (so it can never be served where real payments are taken).
+   */
+  readonly fakeCheckout?: FakeCheckoutPort;
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
 }
@@ -212,17 +257,21 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const access = new AccessService(identityDeps, auth);
   const identityQueries = createIdentityQueries(identityDeps);
 
-  const uploads =
-    opts.uploads ??
-    (env.S3_ENDPOINT || !isLocal(env)
-      ? new S3UploadSigner({
-          endpoint: env.S3_ENDPOINT,
-          region: env.S3_REGION,
-          bucket: env.S3_BUCKET,
-          accessKeyId: env.S3_ACCESS_KEY_ID,
-          secretAccessKey: env.S3_SECRET_ACCESS_KEY,
-        })
-      : new FakeUploadSigner());
+  // OQ-134: the signed-upload store's settings; the signer is the shared platform one (tenancy adds its download links).
+  const uploadStore = {
+    endpoint: env.S3_ENDPOINT,
+    region: env.S3_REGION,
+    bucket: env.S3_BUCKET,
+    accessKeyId: env.S3_ACCESS_KEY_ID,
+    secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+    serverSideEncryption: env.S3_SERVER_SIDE_ENCRYPTION,
+  };
+  const realUploads = Boolean(env.S3_ENDPOINT) || !isLocal(env);
+  const fakeUploads = opts.uploads ?? (realUploads ? null : new FakeUploadSigner());
+  const uploads = fakeUploads ?? new S3UploadSigner(uploadStore);
+  // OQ-134: receivables' instrument photos are signed by the platform signer itself, never by tenancy's adapter (a test's or
+  // the local fake is shared, so a stored upload is seen by both).
+  const instrumentUploads = fakeUploads ?? new S3PostUploadSigner(uploadStore);
 
   const tenancy = new TenancyService({
     uow: tenancyUow,
@@ -346,6 +395,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     // I4 slice 5 (OQ-66): the SHA-256 of a run's planning content, bound here (the application has no crypto API).
     digest: (text) => createHash('sha256').update(text).digest('hex'),
     bank: new ReceivablesBankVault(receivablesKek),
+    gatewaySecrets: new ReceivablesGatewayVault(receivablesKek),
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
     // I4 slice 2 (OQ-64): the unit facts, primary occupants and member names a posting reads before its transaction.
     parties: {
@@ -434,10 +484,49 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
   });
   const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
+  /** BR-ACC-02: residency's facts about the signed-in consumer, read in one batched query per request. */
+  const consumerFacts = {
+    consumerFacts: async (i: { tenantId: string; propertyId: string; userId: string; asOf: Date }) => {
+      const f = await residencyQueries.consumerFactsForUser(i);
+      return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
+    },
+  };
+  // I5 slice 4 (PAY-01 to PAY-03, OQ-101; fix m14, OQ-143): the gateway named by PAYMENT_GATEWAY (the deterministic fake by
+  // default in development and test; razorpay elsewhere, fake refused there at startup) and the NFR-13 monitor. The webhook
+  // path names its tenant, so the API holds no ps_system pool for it (ADR-0016 as reworked).
+  const paymentGateway: PaymentGateway =
+    opts.paymentGateway ??
+    createPaymentGateway(paymentGatewayChoice(env.NODE_ENV, env.PAYMENT_GATEWAY), receivablesDeps.gatewaySecrets);
+  const monitorLogger = opts.logger ?? { info: () => undefined, error: () => undefined };
+  const gatewayMonitor: GatewayMonitor =
+    opts.gatewayMonitor ??
+    new LoggingGatewayMonitor(
+      monitorLogger,
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    );
+  const staffNames = createStaffNameQueries(identityUow);
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
     settings: new BillingSettingsService(receivablesDeps),
     parking: new ParkingBillingService(receivablesDeps),
+    payments: new PaymentSettingsService(receivablesDeps),
+    gateway: new GatewayCredentialService(receivablesDeps),
+    // I5 slice 2 (ADR-0008, OQ-120): receipt tokens are kept as an HMAC and a sealed copy, each under its own purpose key
+    // derived from the receivables key (version 1; rotation configuration is I8 hardening).
+    // I5 slice 3 (OQ-119, API-07, OQ-134): instrument photos are signed by the shared platform upload signer.
+    offlinePayments: new OfflinePaymentService(
+      receivablesDeps,
+      new ReceiptTokenVault(receivablesKek),
+      consumerFacts,
+      instrumentUploads,
+    ),
+    online: new OnlinePaymentService(
+      receivablesDeps,
+      new ReceiptTokenVault(receivablesKek),
+      consumerFacts,
+      paymentGateway,
+      gatewayMonitor,
+    ),
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),
@@ -451,17 +540,44 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     statements: new StatementService(receivablesDeps),
     statementExports,
     /** BR-ACC-02 / OQ-78: the consumer's reads over /me; residency's facts are read in one batched query per request. */
-    consumer: new ConsumerDocumentService(
+    consumer: new ConsumerDocumentService(receivablesDeps, consumerFacts, receivablesObjects, statementExports),
+    // I5 slice 6 (RCT-04, OQ-100, OQ-134): template images are signed by the shared platform upload signer.
+    // m2: a named image is fingerprinted where it was uploaded (the store of the S3 settings; the shared fake locally and in tests).
+    templates: new DocumentTemplateService(
       receivablesDeps,
-      {
-        consumerFacts: async (i) => {
-          const f = await residencyQueries.consumerFactsForUser(i);
-          return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
-        },
-      },
-      receivablesObjects,
-      statementExports,
+      instrumentUploads,
+      fakeUploads && 'fingerprintOf' in fakeUploads
+        ? { fingerprintOf: (key: string) => (fakeUploads as FakeUploadSigner).fingerprintOf(key) }
+        : receivablesObjects,
     ),
+    // I5 slice 6 (RCT-01, RCT-05, API-07): receipt PDFs and instrument photos through signed links of the object store.
+    receiptDocuments: new ReceiptDocumentLinks(receivablesDeps, receivablesObjects, consumerFacts),
+    // I5 slice 6 fix (RCT-08, OQ-98, OQ-120, OQ-159): the token's prefix names its tenant; the lookup is an ordinary ps_app
+    // transaction under that tenant (ADR-0004, no policy exception, no ps_system); the limiter is the receivables lookup limiter.
+    // I5 slice 7 (PAY-10, OQ-99, RCT-03): collector names through identity's published staff-name query (one batched read of
+    // the tenant's own staff, display names only; ADR-0005), never a cross-schema read.
+    // I5 slice 7 fix (m5, NFR-13): a broken invariant of the books raises the reconciliation-mismatch alert (LoggingAlertSink).
+    collections: new DailyCollectionsService(
+      receivablesDeps,
+      { collectorNames: (t, userIds) => staffNames.displayNames(t, userIds) },
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    ),
+    // I5 slice 9 (Q-12): the P1 use cases behind their flags. Settlement reports are uploaded through the shared platform signer
+    // and read back from the receivables object store (the same bucket settings); copies are signed by the receivables store.
+    convenienceFees: new ConvenienceFeeService(receivablesDeps),
+    // I5 slice 9 fix (C6): the unmatched alert leaves through the outbox; the worker's consumer raises it.
+    settlements: new SettlementImportService(
+      receivablesDeps,
+      objectStoreSettlementFiles(instrumentUploads, receivablesObjects),
+      new RazorpaySettlementReportParser(),
+    ),
+    settlementLag: new SettlementLagService(receivablesDeps),
+    reprints: new ReceiptReprintService(receivablesDeps, receivablesObjects),
+    verification: new ReceiptVerificationService({
+      lookup: new PgReceiptVerificationLookup(pool),
+      codec: new ReceiptTokenVault(receivablesKek),
+      limiter: receivablesDeps.numberLookups,
+    }),
     requestHash: (input: { method: string; route: string; body: unknown }) =>
       keyedRequestFingerprint(receivablesFingerprintKey, input),
   };
@@ -491,7 +607,36 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       notifications,
     },
     pool,
+    paymentGateway,
+    receivablesObjects,
+    ...(bindsFakeCheckout(env.NODE_ENV, paymentGateway) && paymentGateway instanceof FakePaymentGateway
+      ? { fakeCheckout: fakeCheckoutOf(paymentGateway) }
+      : {}),
     otpSender,
     invitationSender,
+  };
+}
+
+/** I5 slice 8 (OQ-101): hosted checkout played by the fake gateway; the webhook is signed with the order's own credential. */
+function fakeCheckoutOf(gateway: FakePaymentGateway): FakeCheckoutPort {
+  return {
+    deliveries: [],
+    deferWebhooks: false,
+    order: (orderId) => gateway.orderOf(orderId),
+    async complete(orderId, outcome) {
+      const paid = await gateway.checkout(orderId, { status: outcome });
+      const delivery = await gateway.signedDelivery(
+        outcome === 'captured' ? 'payment.captured' : 'payment.failed',
+        paid.payment,
+      );
+      return {
+        gatewayPaymentId: paid.payment.paymentId,
+        checkoutSignature: paid.signature,
+        credentialId: delivery.credentialId,
+        rawBody: delivery.rawBody,
+        signature: delivery.signature,
+        eventId: delivery.eventId,
+      };
+    },
   };
 }

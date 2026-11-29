@@ -18,6 +18,8 @@ export interface Entered {
   readonly timezone: string;
   /** OQ-73: collecting-entity writes need the tenant administrator role, not only the permission. */
   readonly isTenantAdmin: boolean;
+  /** Whether the permission was granted without a qualifier (OQ-168: else the use case narrows to the qualifier's scope). */
+  readonly unrestricted: boolean;
 }
 
 /**
@@ -32,7 +34,7 @@ export async function enter(
   permission: Permission,
   meta: RequestMeta,
   entity: { readonly type: string; readonly id?: string | null },
-  scope: 'unrestricted' | 'own' = 'unrestricted',
+  scope: 'unrestricted' | 'own' | 'cash_within_limit' | 'own_collections' = 'unrestricted',
 ): R<Entered> {
   const tid = activeTenant(actor);
   if (!tid.ok) return tid;
@@ -40,7 +42,14 @@ export async function enter(
   const g = await guard(d.denials, actor, permission, target, meta);
   if (!g.ok) return g;
   // BR-ACC-02: a consumer's grant is 'own' (only their units and memberships); the use case decides which records those are.
-  const admitted = g.value.unrestricted || (scope === 'own' && g.value.qualifiers.has('own'));
+  // I5 slice 2 (OQ-105): front desk's grant on offline payments is 'cash_within_limit'; the use case enforces cash only and
+  // sends cash above the limit to an accountant (BR-PAY-07).
+  const admitted =
+    g.value.unrestricted ||
+    (scope === 'own' && g.value.qualifiers.has('own')) ||
+    (scope === 'cash_within_limit' && g.value.qualifiers.has('cash_within_limit')) ||
+    // I5 slice 7 fix (OQ-168): front desk reads the daily collection summary of its own collections only.
+    (scope === 'own_collections' && g.value.qualifiers.has('own_collections'));
   if (!admitted) {
     return err(domainError('FORBIDDEN', 'You do not have permission for this action', [{ permission }]));
   }
@@ -56,7 +65,7 @@ export async function enter(
   if (!permission.endsWith(':read') && property.archived)
     return err(domainError(AppErrorCodes.PROPERTY_ARCHIVED, 'Archived properties are read-only', [{ propertyId }]));
   const isTenantAdmin = actor.grants.some((x) => x.tenantId === tid.value && x.role === 'TENANT_ADMIN');
-  return ok({ tenantId: tid.value, timezone: property.timezone, isTenantAdmin });
+  return ok({ tenantId: tid.value, timezone: property.timezone, isTenantAdmin, unrestricted: g.value.unrestricted });
 }
 
 /** OQ-73: only the tenant administrator changes the collecting entity. */

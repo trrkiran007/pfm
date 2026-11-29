@@ -56,6 +56,14 @@ function MyDues({ ctx }: { ctx: BillingCtx }) {
           {t('billing.consumer.invoicesLink')}
         </Link>
       </p>
+      <p className="flex flex-wrap gap-4 text-sm">
+        <Link className="underline" href="/app/my-billing/payments">
+          {t('payments.mine.link')}
+        </Link>
+        <Link className="underline" href="/app/my-billing/receipts">
+          {t('payments.mine.receiptsLink')}
+        </Link>
+      </p>
       {error !== null && <ErrorNotice error={error} onReload={() => void load()} />}
       <Card title={t('billing.consumer.title')}>
         {!items ? (

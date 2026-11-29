@@ -2,8 +2,8 @@ import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 import type { BankVault, SealedBankDetails } from '@propsquare/application-receivables';
 import { validateBankDetails, type BankDetails } from '@propsquare/domain-receivables';
 
-const IV_LEN = 12;
-const TAG_LEN = 16;
+export const IV_LEN = 12;
+export const TAG_LEN = 16;
 
 /** The receivables key-encryption key from configuration: base64 for 32 bytes (RECEIVABLES_KEK). */
 export function parseReceivablesKek(base64: string | undefined): Buffer {
@@ -14,7 +14,7 @@ export function parseReceivablesKek(base64: string | undefined): Buffer {
 }
 
 /** AES-256-GCM: iv (12) || tag (16) || ciphertext, with the label and identifiers authenticated as associated data. */
-function seal(key: Buffer, plaintext: Buffer, aad: string): Buffer {
+export function seal(key: Buffer, plaintext: Buffer, aad: string): Buffer {
   const iv = randomBytes(IV_LEN);
   const cipher = createCipheriv('aes-256-gcm', key, iv);
   cipher.setAAD(Buffer.from(aad, 'utf8'));
@@ -22,7 +22,7 @@ function seal(key: Buffer, plaintext: Buffer, aad: string): Buffer {
   return Buffer.concat([iv, cipher.getAuthTag(), ct]);
 }
 
-function open(key: Buffer, sealed: Buffer, aad: string): Buffer {
+export function open(key: Buffer, sealed: Buffer, aad: string): Buffer {
   if (sealed.length < IV_LEN + TAG_LEN) throw new Error('ciphertext too short');
   const decipher = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, IV_LEN));
   decipher.setAAD(Buffer.from(aad, 'utf8'));

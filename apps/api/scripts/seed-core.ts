@@ -59,6 +59,26 @@ function gstinCheckChar(prefix14: string): string {
 }
 /** A registration of the GSTIN shape with a WRONG check character, so it can never be a real registration. */
 const demoGstin = (prefix14: string): string => prefix14 + (gstinCheckChar(prefix14) === '0' ? '1' : '0');
+/**
+ * I5 slice 8 (PAY-08, OQ-101; I5.md Seed): the fake gateway credential of each collecting entity. Synthetic test values made
+ * for this seed only, valid for nothing but the deterministic fake gateway of local and test runs (PAYMENT_GATEWAY=fake); the
+ * secrets are sealed by the credential service and never returned.
+ */
+const DEMO_GATEWAY = {
+  green: {
+    keyId: 'rzp_test_SEEDGREEN0001',
+    keySecret: 'seed-synthetic-green-key-0001',
+    webhookSecret: 'seed-synthetic-green-hook-0001',
+  },
+  club: {
+    keyId: 'rzp_test_SEEDCLUB0001',
+    keySecret: 'seed-synthetic-club-key-0001',
+    webhookSecret: 'seed-synthetic-club-hook-0001',
+  },
+} as const;
+/** The public key ids the seed writes (the seed test checks them; the secrets are not exported). */
+export const DEMO_GATEWAY_KEY_IDS = [DEMO_GATEWAY.green.keyId, DEMO_GATEWAY.club.keyId];
+
 export const GREEN_GSTIN = demoGstin('36TESTG0001G1Z');
 export const CLUB_GSTIN = demoGstin('36TESTC0002C1Z');
 
@@ -306,6 +326,7 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
   //     Idempotent: each record is created only when a record of the same name or kind is missing.
   const greenHead = await ensureChargeHead(s, ta, green, MAINTENANCE_HEAD);
   await ensureEntity(s, ta, green, { legalName: 'Demo Estates Maintenance', taxRegistration: GREEN_GSTIN });
+  await ensureGatewayCredential(s, ta, green, DEMO_GATEWAY.green);
   const greenPlan = await ensureFeePlan(s, ta, green, {
     name: 'Flat maintenance',
     cycle: 'monthly',
@@ -377,6 +398,7 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
   //     membership plan on the property's members (OQ-64: the property default for members).
   const clubHead = await ensureChargeHead(s, ta, club, MEMBERSHIP_HEAD);
   await ensureEntity(s, ta, club, { legalName: 'Demo Club Trust', taxRegistration: CLUB_GSTIN });
+  await ensureGatewayCredential(s, ta, club, DEMO_GATEWAY.club);
   const clubPlan = await ensureFeePlan(s, ta, club, {
     name: 'Club membership',
     cycle: 'monthly',
@@ -623,6 +645,33 @@ async function ensureEntity(
     ),
     `entity ${e.legalName}`,
   );
+}
+
+/** PAY-08 (I5 slice 8): the property's entity gets its fake gateway credential once (a configured one is left alone). */
+async function ensureGatewayCredential(
+  s: AppServices,
+  actor: Actor,
+  propertyId: string,
+  credential: { readonly keyId: string; readonly keySecret: string; readonly webhookSecret: string },
+): Promise<void> {
+  const entities = must(await s.receivables.entities.list(actor, propertyId, meta), 'list entities');
+  for (const entity of entities) {
+    const current = must(await s.receivables.gateway.get(actor, propertyId, entity.id, meta), 'gateway credential');
+    if (current.configured) continue;
+    must(
+      await s.receivables.gateway.put(
+        actor,
+        propertyId,
+        entity.id,
+        {
+          ...credential,
+          idempotency: { key: `seed-gateway-${entity.id}`, requestHash: `seed-gateway-${entity.id}` },
+        },
+        meta,
+      ),
+      'gateway credential',
+    );
+  }
 }
 
 async function ensureFeePlan(

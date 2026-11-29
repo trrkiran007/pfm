@@ -44,7 +44,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, invalidState, requireTenantAdmin, versionConflict, type Entered } from './access';
 import { COLLECTING_ENTITY_CHANGED, type CollectingEntityChange, type CollectingEntityChangedPayload } from './events';
-import { toEntityDto, type CollectingEntityDto } from './dto';
+import { toEntityDto, type CollectingEntityDto, type CollectingEntityEditDto } from './dto';
 import {
   choosePrefixes,
   holderOf,
@@ -283,7 +283,7 @@ export class CollectingEntityService {
     patch: UpdateCollectingEntityPatch,
     expectedVersion: number,
     meta: RequestMeta,
-  ): R<CollectingEntityDto> {
+  ): R<CollectingEntityEditDto> {
     const e = await enter(this.d, actor, propertyId, 'billing_setup:update', meta, { type: 'collecting_entity', id });
     if (!e.ok) return e;
     const admin = requireTenantAdmin(e.value, 'billing_setup:update');
@@ -356,7 +356,10 @@ export class CollectingEntityService {
             pii: bank ? protectedUnder(id) : null,
           });
           await this.event(tx, e.value.tenantId, propertyId, id, 'updated', next);
-          return ok(toEntityDto(next, bank ?? bankBefore, used.has(id), today));
+          const dto = toEntityDto(next, bank ?? bankBefore, used.has(id), today);
+          const notPostable =
+            taxRegistration === null && row.taxRegistration !== null ? await taxedBounceHead(tx) : null;
+          return ok(notPostable ? { ...dto, bounceChargeNotPostable: { chargeHeadId: notPostable } } : dto);
         }),
       ),
     );
@@ -523,7 +526,8 @@ export class CollectingEntityService {
     await tx.entities.insert(row);
 
     const { typed, writing } = input;
-    const series: NumberSeriesRow[] = SERIES_KINDS.map((kind) => ({
+    // I5 slice 2: a new entity opens its invoice and opening series only; its receipt series opens at its first receipt.
+    const series = SERIES_KINDS.map((kind): NumberSeriesRow & { readonly series: SeriesKind } => ({
       id: this.d.ids.next(),
       tenantId: e.tenantId,
       propertyId,
@@ -626,6 +630,18 @@ export class CollectingEntityService {
     }
     return out;
   }
+}
+
+/**
+ * OQ-136 (b): the taxed bounce charge head of the property, or null. Removing the entity's tax registration is saved all the same;
+ * the edit answers a warning naming the head, because a bounce can then never post that charge (it records charge_not_postable
+ * with an alert, OQ-127). Read inside the edit's transaction, under the posting gate the edit already holds.
+ */
+async function taxedBounceHead(tx: ReceivablesTx): Promise<string | null> {
+  const headId = (await tx.paymentSettings.get())?.settings.bounceChargeHeadId ?? null;
+  if (headId === null) return null;
+  const head = await tx.chargeHeads.get(headId);
+  return head && head.taxRateBp > 0 ? head.id : null;
 }
 
 interface ValidCreate {

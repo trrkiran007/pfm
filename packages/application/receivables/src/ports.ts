@@ -1,3 +1,5 @@
+import type { DocumentTemplateRepository, ImageFingerprint, ReceiptDocumentRepository } from './document-ports';
+import type { ReceiptReprintRepository, SettlementRepository } from './p1-ports';
 import type {
   AccessDenialLog,
   AuditRecorder,
@@ -12,11 +14,21 @@ import type {
   BankDetails,
   BillingSettings,
   ChangeUsage,
+  CollectionPaymentFact,
+  ConvenienceFeeMethod,
+  ConvenienceFees,
   Cycle,
   InvoiceState,
+  PaymentSettings,
   PlanLineInput,
   PrefixHolder,
   SeriesKind,
+  ApprovalKind,
+  BounceChargeOutcome,
+  PaymentLedgerEntryType,
+  PaymentState,
+  ReceiptSeriesKind,
+  ReceiptState,
 } from '@propsquare/domain-receivables';
 import type { Clock, DomainError, IdGenerator, LocalDate, Result } from '@propsquare/shared-kernel';
 
@@ -36,7 +48,13 @@ export interface ModuleReader {
 }
 
 /** The P1 flags of receivables settings (BIL-14, PRK-09, Q-12). */
-export type BillingFlag = 'bil.pro_rata' | 'prk.billing';
+export type BillingFlag =
+  | 'bil.pro_rata'
+  | 'prk.billing'
+  // I5 slice 9 (PAY-09, PAY-11, RCT-07, Q-12, OQ-113): the P1 payment and receipt flags.
+  | 'pay.convenience_fee'
+  | 'pay.settlement_import'
+  | 'rct.duplicate_reprint';
 
 /** Tenant feature flags from tenancy (Q-12). Read before a transaction opens. */
 export interface FeatureFlags {
@@ -55,6 +73,96 @@ export interface SealedBankDetails {
 export interface BankVault {
   seal(details: BankDetails, entityId: string): Promise<SealedBankDetails>;
   open(sealed: SealedBankDetails, entityId: string): Promise<BankDetails>;
+}
+
+/** PAY-08 / OQ-97: the gateway secrets of a credential, sealed under one data key per credential (ADR-0014 pattern). */
+export interface GatewaySecrets {
+  readonly keySecret: string;
+  readonly webhookSecret: string;
+}
+
+export interface SealedGatewaySecrets {
+  /** The version of the key-encryption key that wrapped the data key (`kek_version`). */
+  readonly kekVersion: number;
+  readonly wrappedDek: Uint8Array;
+  readonly keySecretSealed: Uint8Array;
+  readonly webhookSecretSealed: Uint8Array;
+}
+
+/**
+ * PAY-08 / BR-PAY-09: envelope encryption of the gateway secrets, bound to the credential's id. Infrastructure implements it with
+ * the receivables key from the environment; the plaintext never leaves the application through a response, a log or an audit row.
+ */
+export interface GatewaySecretVault {
+  seal(secrets: GatewaySecrets, credentialId: string): Promise<SealedGatewaySecrets>;
+  open(sealed: SealedGatewaySecrets, credentialId: string): Promise<GatewaySecrets>;
+}
+
+/** PAY-08: one stored gateway credential. `live` is the one in use; a replaced credential keeps its row (never deleted). */
+export interface GatewayCredentialRow {
+  readonly id: string;
+  /**
+   * I5 slice 8 fix (OQ-101, contract-tester D2): the owning tenant as the repository reads it. Not used by the application; the
+   * fake gateway's local checkout step takes the webhook's tenant from the order's credential, never from the browser.
+   */
+  readonly tenantId?: string;
+  readonly collectingEntityId: string;
+  readonly provider: 'razorpay';
+  readonly keyId: string;
+  readonly kekVersion: number;
+  readonly wrappedDek: Uint8Array;
+  readonly keySecretSealed: Uint8Array;
+  readonly webhookSecretSealed: Uint8Array;
+  readonly status: 'live' | 'replaced';
+  readonly replacedBy: string | null;
+  readonly updatedAt: Date;
+  readonly version: number;
+}
+
+export interface GatewayCredentialRepository {
+  /** The live credential of a collecting entity, or null. `forUpdate` locks it for a replacement. */
+  liveFor(collectingEntityId: string, opts?: { forUpdate?: boolean }): Promise<GatewayCredentialRow | null>;
+  /** Any credential of the property by id (live or replaced), or null. */
+  get(id: string): Promise<GatewayCredentialRow | null>;
+  /** Inserts a live credential. */
+  insertLive(row: Omit<GatewayCredentialRow, 'status' | 'replacedBy' | 'updatedAt' | 'version'>): Promise<void>;
+  /** Marks a live credential replaced by `replacedBy` at `expectedVersion`; false when the stored version differs. */
+  markReplaced(id: string, replacedBy: string, expectedVersion: number): Promise<boolean>;
+}
+
+/** BR-PAY-06 / BR-PAY-07 / PAY-02: the stored payment settings and the property billing row's version they share. */
+export interface PaymentSettingsRecord {
+  readonly settings: PaymentSettings;
+  readonly version: number;
+}
+
+export interface PaymentSettingsRepository {
+  /** The stored payment settings, or null when the property has no billing row yet (the defaults at version 1). */
+  get(): Promise<PaymentSettingsRecord | null>;
+  /**
+   * Optimistic write of the payment columns; false when the stored version is not `expectedVersion`. The row must exist: the
+   * caller takes the posting gate first, which creates it (ADR-0015).
+   */
+  save(settings: PaymentSettings, expectedVersion: number): Promise<boolean>;
+  /**
+   * I5 slice 4 fix (OQ-141): the stored validity of an online order in minutes (`online_order_validity_minutes`, default 1440),
+   * or null when the property has no billing row yet (the default applies).
+   */
+  onlineOrderValidityMinutes(): Promise<number | null>;
+  /**
+   * I5 slice 9 (PAY-09, migration 0080): the convenience fee rules per online method (a column of the billing row, so they share
+   * its version), or null when the property has no billing row yet (every method absorbed at version 1).
+   */
+  convenienceFees(): Promise<{ readonly fees: ConvenienceFees; readonly version: number } | null>;
+  /** I5 slice 9 (PAY-09): optimistic write of the fee rules; false when the stored version is not `expectedVersion`. */
+  saveConvenienceFees(fees: ConvenienceFees, expectedVersion: number): Promise<boolean>;
+  /**
+   * I5 slice 9 fix (PAY-11, R6, migration 0086): the settlement lag in days (a column of the billing row, so it shares the version),
+   * or null when the property has no billing row yet (the default 5 days at version 1, R9).
+   */
+  settlementLagDays(): Promise<{ readonly days: number; readonly version: number } | null>;
+  /** R6: optimistic write of the lag; false when the stored version is not `expectedVersion`. */
+  saveSettlementLagDays(days: number, expectedVersion: number): Promise<boolean>;
 }
 
 /** One stored collecting entity (no bank plaintext: `sealed` is opened only to mask a read). */
@@ -97,7 +205,8 @@ export interface NumberSeriesRow {
   readonly tenantId: string;
   readonly propertyId: string;
   readonly collectingEntityId: string;
-  readonly series: SeriesKind;
+  /** I5 slice 2 (RCT-02): a receipt series is opened at the first receipt of its entity and year. */
+  readonly series: SeriesKind | ReceiptSeriesKind;
   /** Start year of the financial year. */
   readonly financialYear: number;
   readonly taxRegistration: string | null;
@@ -240,8 +349,28 @@ export interface ReceivablesTx {
   readonly statementExports: StatementExportRepository;
   /** PRK-09 (I4 slice 9): the parking charge terms of the property. */
   readonly parkingBilling: ParkingBillingRepository;
+  /** I5 slice 1 (PAY-02, BR-PAY-06/07): the payment settings of the property (columns of its billing row). */
+  readonly paymentSettings: PaymentSettingsRepository;
+  /** I5 slice 1 (PAY-08): the gateway credentials of the collecting entities. */
+  readonly gatewayCredentials: GatewayCredentialRepository;
+  /** I5 slice 2 (PAY-04, PAY-06, BR-PAY-06/07): offline payments, their allocations and approvals. */
+  readonly payments: PaymentRepository;
+  /** I5 slice 2 (RCT-01, RCT-02, BR-PAY-08): one receipt per posted payment. */
+  readonly receipts: ReceiptRepository;
+  /** I5 slice 7 (PAY-10): the facts of one day's collection summary (one batched read). */
+  readonly collections: CollectionsReader;
+  /** I5 slice 4 (PAY-03, BR-PAY-02, OQ-107): the raw gateway events received on the webhook (migration 0065). */
+  readonly gatewayEvents: GatewayEventRepository;
   /** I4 slice 7 fix 2 (F5 rework): the render leases of the document consumers (migration 0040). */
   readonly renderClaims: RenderClaimRepository;
+  /** I5 slice 6 (RCT-04, OQ-100): the per-property document template, append-only versions, and its image uploads. */
+  readonly documentTemplates: DocumentTemplateRepository;
+  /** I5 slice 6 (RCT-01, RCT-03, RCT-05): each receipt's document row (stored facts, render and delivery). */
+  readonly receiptDocuments: ReceiptDocumentRepository;
+  /** I5 slice 9 (PAY-11, migration 0081): settlement report imports and their matched lines. */
+  readonly settlements: SettlementRepository;
+  /** I5 slice 9 (RCT-07, migration 0082): the duplicate copies of receipts (re-prints and re-sends). */
+  readonly receiptReprints: ReceiptReprintRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
   readonly inbox: {
     seen(consumer: string, eventId: string): Promise<boolean>;
@@ -271,6 +400,11 @@ export interface RenderClaimRepository {
     readonly now: Date;
   }): Promise<boolean>;
   release(input: { readonly consumer: string; readonly subjectId: string; readonly ownerId: string }): Promise<void>;
+  /**
+   * I5 slice 6 fix (F2): whether this owner still holds the claim (a lapsed lease taken over by another render is not held), read
+   * in the recording transaction so a render that lost its claim records nothing.
+   */
+  holds(input: { readonly consumer: string; readonly subjectId: string; readonly ownerId: string }): Promise<boolean>;
 }
 
 /** I4 slice 7 (BIL-13): one statement export as stored (migration 0036). */
@@ -328,6 +462,30 @@ export interface ReceivablesUnitOfWork {
     tenantId: string,
     updatedBefore: Date,
   ): Promise<{ readonly id: string; readonly propertyId: string; readonly version: number }[]>;
+  /**
+   * I5 slice 4 fix (OQ-143, ADR-0016): the webhook's one lookup. The credential of this id in the named tenant, read in a
+   * transaction whose RLS context names that tenant (property unset), whatever its status or the tenant's status; null when the
+   * tenant holds no such credential. Optional on the port (I5 slice 4 fix): units of work that predate online payments, such as
+   * test wrappers, need not read it; the online use cases refuse without it.
+   */
+  gatewayCredentialInTenant?(
+    tenantId: string,
+    credentialId: string,
+  ): Promise<{ readonly propertyId: string; readonly credential: GatewayCredentialRow } | null>;
+  /**
+   * I5 slice 4 fix (OQ-141): the tenant's online payments still `initiated` that were created before the instant (a tenant-scoped
+   * read, oldest first, at most `limit`). The sweep checks each property's own window. Optional, as above.
+   */
+  initiatedOnlineOrders?(
+    tenantId: string,
+    createdBefore: Date,
+    limit: number,
+  ): Promise<{ readonly id: string; readonly propertyId: string }[]>;
+  /** I5 slice 4 fix (OQ-143, NFR-13): the tenant's signed events not processed since before the instant, per property. Optional. */
+  unprocessedGatewayEvents?(
+    tenantId: string,
+    receivedBefore: Date,
+  ): Promise<{ readonly propertyId: string; readonly count: number; readonly oldestReceivedAt: Date }[]>;
   /** Read-only lookup of a key's stored claim before the transaction opens (ADR-0007). */
   storedIdempotency(
     scope: { tenantId: string; propertyId: string },
@@ -346,6 +504,8 @@ export interface ReceivablesDeps {
   readonly properties: PropertyDirectory;
   readonly modules: ModuleReader;
   readonly bank: BankVault;
+  /** I5 slice 1 (PAY-08): the envelope encryption of gateway secrets. */
+  readonly gatewaySecrets: GatewaySecretVault;
   readonly flags: FeatureFlags;
   readonly parties: BillingParties;
   /** N1: the limiter of the number filter (a sensitive lookup). */
@@ -511,6 +671,8 @@ export interface InvoiceRow {
   readonly unitLabel?: string | null;
   /** BIL-07: the storage key of the rendered PDF (a UUID key), or null until the worker has rendered it (set once). */
   readonly pdfKey?: string | null;
+  /** I5 slice 6 (RCT-04, OQ-100): the template version its PDF prints, recorded at the first render (null: none, or not yet). */
+  readonly documentTemplateVersion?: number | null;
   readonly cancelledAt: Date | null;
   /** O1 (OQ-93, migration 0041): the property-local date of the cancellation; null while not cancelled. */
   readonly cancelledOn?: string | null;
@@ -585,6 +747,8 @@ export interface InvoiceRepository {
   insert(row: InvoiceRow, lines: readonly InvoiceLineRow[]): Promise<void>;
   /** BIL-07: the storage key of the rendered PDF, set once (a re-render writes the same key); the row lock is not taken. */
   setPdfKey(invoiceId: string, key: string): Promise<void>;
+  /** I5 slice 6 (RCT-04, OQ-100): records once the template version the invoice's first render printed. */
+  setDocumentTemplateVersion?(invoiceId: string, version: number): Promise<void>;
   /**
    * I4 slice 5 (BR-BIL-01, OQ-03, OQ-72): the non-cancelled recurring invoices of these accounts whose period overlaps
    * the given one (any plan: an account is invoiced once for an overlapping period, whatever its plan), as account and plan.
@@ -596,6 +760,8 @@ export interface InvoiceRepository {
   ): Promise<{ readonly accountId: string; readonly feePlanId: string }[]>;
   /** One invoice of the property; `forUpdate` takes the row lock. */
   get(id: string, opts?: { forUpdate?: boolean }): Promise<InvoiceRow | null>;
+  /** I5 slice 6 fix (m3): the display numbers of the given invoices (one query; a draft has none and is absent). */
+  numbersOf(invoiceIds: readonly string[]): Promise<Map<string, string>>;
   /** The lines of the given invoices in position order (one query, no N+1). */
   linesOf(invoiceIds: readonly string[]): Promise<Map<string, InvoiceLineRow[]>>;
   /** API-08: one keyset page, limit + 1 rows, optionally filtered by account and state. */
@@ -612,9 +778,15 @@ export interface LedgerRecord {
   readonly seq: number;
   readonly businessDate: LocalDate;
   readonly entryType:
-    'opening_due' | 'opening_advance' | 'invoice_posted' | 'invoice_cancelled' | 'credit_applied' | 'credit_reversed';
+    | 'opening_due'
+    | 'opening_advance'
+    | 'invoice_posted'
+    | 'invoice_cancelled'
+    | 'credit_applied'
+    | 'credit_reversed'
+    | PaymentLedgerEntryType;
   /** The kind of document the reference names: the invoice, the credit application or the advance lot. */
-  readonly refType: 'invoice' | 'credit_application' | 'advance_credit';
+  readonly refType: 'invoice' | 'credit_application' | 'advance_credit' | 'payment';
   readonly balanceDelta: bigint;
   readonly advanceDelta: bigint;
   readonly balanceAfter: bigint;
@@ -626,6 +798,8 @@ export interface LedgerRepository {
   append(record: LedgerRecord): Promise<void>;
   /** The rows of one account in sequence order (the recomputation of BR-MNY-04). */
   list(accountId: string): Promise<LedgerRecord[]>;
+  /** I5 slice 6 fix (m3): the first ledger row of a payment on the account (the money it moved), or null; one query. */
+  paymentEffectOf(accountId: string, paymentId: string): Promise<LedgerRecord | null>;
 }
 
 /**
@@ -705,14 +879,20 @@ export interface CreditRepository {
     readonly accountId: string;
     readonly creditOn: LocalDate;
     readonly originalMinor: bigint;
-    readonly origin: 'opening_advance';
-    readonly refType: 'opening_import';
+    /** I5 slice 2 (OQ-71): a payment's remainder is a `payment_overpayment` lot that names its payment. */
+    readonly origin: 'opening_advance' | 'payment_overpayment';
+    readonly refType: 'opening_import' | 'payment';
     readonly refId: string;
   }): Promise<void>;
   /** Writes an application or a reversal row (append-only) in the caller's transaction. */
   insertApplication(row: Omit<CreditApplicationRow, 'reversed' | 'createdAt'>, reason: string | null): Promise<void>;
   /** One application or reversal row of the property, with whether it has been reversed; null when not in this property. */
   getApplication(id: string): Promise<CreditApplicationRow | null>;
+  /**
+   * OQ-126: the live applications of these lots (positive rows no reversal names), oldest first, read under the account lock
+   * (one query).
+   */
+  liveApplicationsOfLots(lotIds: readonly string[]): Promise<CreditApplicationRow[]>;
 }
 
 /** BIL-11 / OQ-74: the opening import record and the opening sets already in force. */
@@ -1008,6 +1188,29 @@ export interface ReconciliationReader {
       readonly numbers: number[];
     }[]
   >;
+  /**
+   * Architect m4 (F9, R-01): each payment with its effective (not provisional) allocations net of reversals, its overpayment
+   * advance lots and its receipts, to check that allocations and advance add up to the amount and that exactly the posted
+   * payments have one receipt.
+   */
+  payments(): Promise<
+    {
+      readonly id: string;
+      readonly state: string;
+      readonly posted: boolean;
+      readonly amountMinor: bigint;
+      readonly allocatedMinor: bigint;
+      /** I5 slice 3: the overpayment lots net of their reversals (a bounced cheque's lot is reversed). */
+      readonly advanceMinor: bigint;
+      readonly receipts: number;
+      /** I5 slice 3 (OQ-05): the mode and the cheque's credit-on-receipt snapshot decide whether its money is in effect. */
+      readonly mode?: string;
+      readonly creditOnReceipt?: boolean | null;
+      /** Architect m4 (fix pass): the state of its receipt, if any, and its live provisional allocations net of reversals. */
+      readonly receiptState?: string | null;
+      readonly liveProvisionalMinor?: bigint;
+    }[]
+  >;
   /** Each run with the invoices it created, for the counter check (BIL-05). */
   runs(): Promise<
     {
@@ -1024,7 +1227,7 @@ export interface ReconciliationReader {
 /** I4 slice 6 (R-01): one finding of a check. `kind` and `subjectKind` are the stable words of the migration 0035 lists. */
 export interface ReconciliationFinding {
   readonly kind: string;
-  readonly subjectKind: 'billable_account' | 'invoice' | 'number_series' | 'invoice_run';
+  readonly subjectKind: 'billable_account' | 'invoice' | 'number_series' | 'invoice_run' | 'payment';
   readonly subjectId: string;
   readonly expected: string;
   readonly actual: string;
@@ -1043,4 +1246,537 @@ export interface ReceivablesObjectStore {
   putObject(key: string, body: Uint8Array, contentType: 'application/pdf'): Promise<void>;
   /** A short-lived GET link to the object; the store refuses it after `lifetimeSeconds` (API-07). */
   presignGet(key: string, lifetimeSeconds: number): Promise<{ readonly url: string; readonly expiresAt: string }>;
+  /**
+   * I5 slice 6 (RCT-04): the stored bytes of one object (the template images a render embeds), or null when none is stored.
+   * Optional: stores bound only where documents are signed for download need not read; a render without it prints no image.
+   */
+  getObject?(key: string, expected?: ImageFingerprint | null): Promise<Uint8Array | null>;
+  /**
+   * I5 slice 6 fix (m2): the SHA-256 and size of the stored bytes, or null when none is stored; recorded when a template names an
+   * image, so a later render reads the image only as it was then (`getObject` answers null for other bytes under the key).
+   */
+  fingerprintOf?(key: string): Promise<ImageFingerprint | null>;
+}
+
+// ---------- I5 slice 2: offline payments, allocations, approvals and receipts (PAY-04, PAY-06, RCT-01, RCT-02) ----------
+
+/** PAY-04: the offline modes slice 2 records (cheques arrive in slice 3). */
+export type OfflineNonChequeMode = 'cash' | 'bank_transfer' | 'upi' | 'demand_draft';
+/** PAY-04 / PAY-05 (I5 slice 3): every offline mode, the cheque included. */
+export type OfflinePaymentMode = OfflineNonChequeMode | 'cheque';
+
+/** One requested manual allocation (PAY-06, OQ-114: at invoice level). */
+export interface ManualAllocation {
+  readonly invoiceId: string;
+  readonly amountMinor: bigint;
+}
+
+/** One payment as stored (migration 0050). Its substance never changes once written (BR-MNY-03); only the state moves. */
+export interface PaymentRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly accountId: string;
+  /** The collecting entity in force when the payment was recorded. */
+  readonly collectingEntityId: string;
+  readonly channel: 'offline' | 'online';
+  readonly mode: OfflineNonChequeMode | 'cheque' | 'online';
+  readonly state: PaymentState;
+  readonly amountMinor: bigint;
+  /** The property-local date of the payment (BR-PAY-06). */
+  readonly paymentDate: LocalDate;
+  readonly reference: string | null;
+  readonly bankName: string | null;
+  /** The object key of an instrument photo from a signed upload (optional; not taken by the slice 2 API). */
+  readonly instrumentUploadKey: string | null;
+  /** The staff user who recorded it. */
+  readonly recordedBy: string | null;
+  /** Review m11: the approval limits in force when it was recorded (BR-PAY-07 cash limit, BR-PAY-06 days). */
+  readonly cashLimitMinor: bigint | null;
+  readonly backdateLimitDays: number | null;
+  /** PAY-06: the manual allocation requested at record time, applied when the payment posts; null for automatic. */
+  readonly manualAllocation: readonly ManualAllocation[] | null;
+  /** I5 slice 3 (PAY-04, migration 0056): a cheque's number and date; none for other modes. */
+  readonly chequeNumber?: string | null;
+  readonly chequeDate?: LocalDate | null;
+  /**
+   * I5 slice 3 (BR-PAY-05, OQ-05): the property's "credit on receipt" setting when the cheque was received, fixed once set; it
+   * decides when the cheque's money takes effect. Null for other modes and for a cheque still waiting for confirmation.
+   */
+  readonly creditOnReceipt?: boolean | null;
+  /**
+   * I5 slice 4 (PAY-01, PAY-03, BR-PAY-02, migration 0064): an online payment's gateway credential and order, the invoices the
+   * order was created for, and the gateway payment id once the gateway reports one (unique per credential). None offline.
+   */
+  readonly gatewayCredentialId?: string | null;
+  readonly gatewayOrderId?: string | null;
+  readonly gatewayPaymentId?: string | null;
+  readonly orderInvoiceIds?: readonly string[] | null;
+  /**
+   * I5 slice 4 fix (OQ-147, OQ-145, OQ-142, migration 0066): what an online payment is for (`invoices` in I5; `booking` arrives
+   * in I6 with its booking reference), whether staff or the consumer opened the order, and, for a capture posted as its own
+   * payment straight to advance, why (`amount_mismatch` or `second_capture`; flagged for review). Null offline.
+   */
+  readonly purpose?: 'invoices' | 'booking' | null;
+  readonly bookingReference?: string | null;
+  readonly openedBy?: 'staff' | 'consumer' | null;
+  readonly captureReview?: 'amount_mismatch' | 'second_capture' | null;
+  /**
+   * I5 slice 9 (PAY-09, OQ-08, migration 0080): the convenience fee the payer bore on an online order, paise, and the method it was
+   * computed for. The order amount at the gateway is `amountMinor` plus the fee; the fee is never allocated and never advance.
+   * Zero (and no method) for every payment without a payer-borne fee.
+   */
+  readonly convenienceFeeMinor?: bigint;
+  readonly convenienceFeeMethod?: ConvenienceFeeMethod | null;
+  /**
+   * I5 slice 9 fix (PAY-09, C1, migration 0088): the method the gateway reported for the capture (a code, never instrument data),
+   * fixed once set; null before the capture or when the gateway names none. A capture by another method than the fee's is
+   * shown for review as `method_mismatch` (the fee is never rewritten).
+   */
+  readonly capturedMethod?: string | null;
+  readonly postedAt: Date | null;
+  readonly createdAt: Date;
+  readonly version: number;
+}
+
+/** OQ-114: one payment's share of one invoice and its line breakdown (append-only). */
+export interface PaymentAllocationRow {
+  readonly id: string;
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly invoiceId: string;
+  readonly amountMinor: bigint;
+  readonly lines: readonly { readonly lineId: string; readonly amountMinor: bigint }[];
+  /** OQ-05 (slice 3): a cheque's allocation before clearance. Always false in slice 2. */
+  readonly provisional: boolean;
+  /** Slice 3 and 5: a reversal row names the allocation it reverses (negative amount). */
+  readonly reversesId: string | null;
+  readonly createdAt: Date;
+}
+
+/** OQ-07: one approval a payment waits for, and its decision once given. */
+export interface PaymentApprovalRow {
+  readonly id: string;
+  readonly paymentId: string;
+  readonly kind: ApprovalKind;
+  readonly decision: 'approved' | 'rejected' | null;
+  readonly reason: string | null;
+  readonly decidedBy: string | null;
+  readonly decidedAt: Date | null;
+}
+
+/**
+ * I5 slice 5 (PAY-07, OQ-07): a reversal request, stored as a `payment_approval` row of kind `reversal` (migration 0070). The
+ * requester gives a reason; a property manager or a tenant administrator, never the requester, approves or rejects it (a
+ * rejection carries its own reason). A decided request is fixed.
+ */
+export interface ReversalRequestRow {
+  readonly id: string;
+  readonly paymentId: string;
+  /** The requester's reason, 1 to 500 characters. */
+  readonly reason: string;
+  readonly requestedBy: string;
+  readonly requestedAt: Date;
+  readonly decision: 'approved' | 'rejected' | null;
+  /** The decider's reason; required on a rejection. */
+  readonly decisionReason: string | null;
+  readonly decidedBy: string | null;
+  readonly decidedAt: Date | null;
+  readonly version: number;
+}
+
+export interface PaymentFilter {
+  readonly accountId?: string | undefined;
+  readonly state?: PaymentState | undefined;
+  /** I5 slice 3 (PAY-05): the cheque register filters by mode. */
+  readonly mode?: PaymentRow['mode'] | undefined;
+  /** I5 slice 8 fix (coordinator default Q5, PAY-07): only payments with a reversal request waiting for a decision. */
+  readonly reversalRequest?: 'pending' | undefined;
+}
+
+/** I5 slice 3 (PAY-05, migration 0057): one step of a cheque's state history (append-only). */
+export interface ChequeStatusChangeRow {
+  readonly id: string;
+  readonly paymentId: string;
+  /** Null for the cheque's first state when it was recorded. */
+  readonly fromState: PaymentState | null;
+  readonly toState: PaymentState;
+  /** The property-local day the step happened (received: the payment date; deposited, cleared, bounced: as given). */
+  readonly statusDate: LocalDate;
+  /** PAY-05: the bounce reason (staff only, never in the audit log). */
+  readonly reason: string | null;
+  /** OQ-103: on a bounce, what happened to the bounce charge. */
+  /** OQ-127 / OQ-131 / OQ-133: the split skip labels, `charge_not_postable` and `waived` (fix pass). */
+  readonly bounceChargeOutcome: BounceChargeOutcome | null;
+  readonly bounceChargeInvoiceId: string | null;
+  readonly createdBy: string | null;
+  readonly createdAt: Date;
+}
+
+/** I5 slice 3 (PAY-05): an overpayment lot of one payment, with what it still holds and whether it was reversed. */
+export interface PaymentLotRow {
+  readonly lotId: string;
+  readonly originalMinor: bigint;
+  readonly remainingMinor: bigint;
+  readonly reversed: boolean;
+}
+
+/** I5 slice 3 (OQ-119, migration 0058): an instrument photo key issued by the upload route, and whether a payment uses it. */
+export interface InstrumentUploadRow {
+  readonly id: string;
+  readonly key: string;
+  readonly contentType: string;
+  readonly expiresAt: Date;
+}
+
+/** An open invoice of the payer with its lines, read under its row lock (ADR-0015: invoices ascending id). */
+export interface OpenInvoice {
+  readonly invoice: InvoiceRow;
+  readonly lines: readonly InvoiceLineRow[];
+}
+
+export interface PaymentRepository {
+  insert(row: PaymentRow): Promise<void>;
+  /** One payment of the property; `forUpdate` takes its row lock. */
+  get(id: string, opts?: { forUpdate?: boolean }): Promise<PaymentRow | null>;
+  /** Moves the state (and the posting instant) at `expectedVersion`; false when stale. */
+  update(row: PaymentRow, expectedVersion: number): Promise<boolean>;
+  /** API-08: one keyset page by id, newest first. */
+  page(request: PageRequest, filter: PaymentFilter): Promise<Page<PaymentRow>>;
+  /** BR-ACC-02: the posted payments of the accounts a consumer may see, newest first. */
+  visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<PaymentRow>>;
+  insertApprovals(rows: readonly PaymentApprovalRow[]): Promise<void>;
+  approvalsOf(paymentIds: readonly string[]): Promise<Map<string, PaymentApprovalRow[]>>;
+  /** OQ-07: records a decision on an undecided approval; false when it was already decided. */
+  decideApproval(
+    id: string,
+    decision: { readonly decision: 'approved' | 'rejected'; readonly reason: string | null; readonly decidedAt: Date },
+  ): Promise<boolean>;
+  insertAllocations(rows: readonly PaymentAllocationRow[]): Promise<void>;
+  allocationsOf(paymentIds: readonly string[]): Promise<Map<string, PaymentAllocationRow[]>>;
+  /** BR-BIL-08 / OQ-114: whether any payment allocation (provisional included) names the invoice, net of reversals. */
+  hasAllocations(invoiceId: string): Promise<boolean>;
+  /**
+   * BR-PAY-04: the posted and partially paid invoices of the account with their lines, FOR UPDATE in ascending id. I5 slice 8
+   * (PAY-06): `lock: false` reads them without a lock, for the read-only allocation preview only.
+   */
+  openInvoicesOf(accountId: string, opts?: { readonly lock?: boolean }): Promise<OpenInvoice[]>;
+  /**
+   * OQ-125 (F11): the ids of the property's payments of this mode, in any state but `rejected`, whose reference compared
+   * trimmed and case-insensitively equals `referenceKey` (already trimmed and lower-cased), oldest first.
+   */
+  duplicateReferences(mode: PaymentRow['mode'], referenceKey: string): Promise<string[]>;
+  /**
+   * OQ-130: the ids of the property's cheques in any state but `rejected` (bounced included) whose bank, trimmed with its
+   * inner spaces collapsed and lower-cased, and cheque number, trimmed and lower-cased, equal these keys, oldest first.
+   */
+  duplicateCheques(bankKey: string, chequeNumberKey: string): Promise<string[]>;
+  /**
+   * I5 slice 3 (OQ-05, OQ-114): the live provisional allocations (net of their reversals) on each of these invoices, from
+   * cheques not cleared yet; an invoice with none is absent.
+   */
+  provisionalOutstanding(invoiceIds: readonly string[]): Promise<Map<string, bigint>>;
+  /** I5 slice 3 (PAY-05): the overpayment lots of one payment, read under its account lock. */
+  overpaymentLotsOf(paymentId: string): Promise<PaymentLotRow[]>;
+  /** I5 slice 3 (PAY-05): appends one step of a cheque's history. */
+  insertStatusChange(row: ChequeStatusChangeRow): Promise<void>;
+  /** I5 slice 3 (PAY-05): the history of each payment, oldest first (one query). */
+  statusHistoryOf(paymentIds: readonly string[]): Promise<Map<string, ChequeStatusChangeRow[]>>;
+  /** I5 slice 3 (OQ-119): records an issued instrument upload key of the property. */
+  insertInstrumentUpload(row: InstrumentUploadRow): Promise<void>;
+  /** I5 slice 3 (OQ-119): the issued upload of this key in the property, and whether a payment uses it; null when none. */
+  instrumentUpload(key: string): Promise<{ readonly id: string; readonly used: boolean } | null>;
+  /**
+   * I5 slice 4 (PAY-03, OQ-107; fix m11): the order's own online payment for this credential and gateway order in the property
+   * (never a capture posted as its own payment), or null (no lock).
+   */
+  byGatewayOrder(credentialId: string, gatewayOrderId: string): Promise<PaymentRow | null>;
+  /** I5 slice 4 fix (BR-PAY-02): the payment of the property that recorded this gateway payment of the credential, or null. */
+  byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null>;
+  /** I5 slice 4 fix (OQ-141): the gateway payment ids already recorded on any payment of this credential's order. */
+  gatewayPaymentIdsOfOrder(credentialId: string, gatewayOrderId: string): Promise<string[]>;
+  /** I5 slice 5 (PAY-07): records a reversal request by the acting user (a `payment_approval` row of kind `reversal`). */
+  insertReversalRequest(row: {
+    readonly id: string;
+    readonly paymentId: string;
+    readonly reason: string;
+  }): Promise<void>;
+  /** I5 slice 5 (PAY-07): the reversal requests of each payment, oldest first (one query). */
+  reversalRequestsOf(paymentIds: readonly string[]): Promise<Map<string, ReversalRequestRow[]>>;
+  /**
+   * I5 slice 5 (PAY-07, OQ-07): decides an undecided reversal request at `expectedVersion` as the acting user; false when it was
+   * decided meanwhile or is stale.
+   */
+  decideReversalRequest(
+    id: string,
+    decision: { readonly decision: 'approved' | 'rejected'; readonly reason: string | null; readonly decidedAt: Date },
+    expectedVersion: number,
+  ): Promise<boolean>;
+}
+
+/** OQ-120 (F1): the sealed copy of a receipt's verification token and the version of the key that sealed it. */
+export interface SealedReceiptToken {
+  readonly sealed: Uint8Array;
+  readonly keyVersion: number;
+}
+
+/** RCT-01 / RCT-02 / BR-PAY-08: one receipt per payment, numbered in the posting transaction (migration 0051). */
+export interface ReceiptRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly paymentId: string;
+  readonly accountId: string;
+  readonly collectingEntityId: string;
+  readonly numberSeriesId: string;
+  readonly sequenceNo: number;
+  /** Display only (ADR-0008): never a lookup key. */
+  readonly number: string;
+  readonly financialYear: number;
+  readonly state: ReceiptState;
+  readonly amountMinor: bigint;
+  /** The property-local day the receipt was issued (BR-MNY-06). */
+  readonly issueDate: LocalDate;
+  readonly issuedAt: Date;
+  /** ADR-0008: the keyed HMAC of the verification token; the raw token is never stored in clear. */
+  readonly tokenHmac: Uint8Array;
+  /** OQ-120: the version of the key that made the HMAC; verification uses this version. */
+  readonly tokenHmacKeyVersion: number;
+  /** OQ-123: the payment's own date, shown on the receipt (display only; the receipt is dated `issueDate`). */
+  readonly paymentDate: LocalDate;
+  /** I5 slice 5 (RCT-06): the state of the receipt's payment as read with it, so a cancelled receipt names its cause. */
+  readonly paymentState?: PaymentState;
+  /** I5 slice 6 (RCT-06): the instant the receipt was cancelled (the PDF prints the property-local day); null otherwise. */
+  readonly cancelledAt?: Date | null;
+  readonly createdAt: Date;
+  readonly version: number;
+}
+
+export interface ReceiptFilter {
+  readonly accountId?: string | undefined;
+  readonly state?: ReceiptState | undefined;
+  /**
+   * I5 slice 7 (ADR-0008 A1, OQ-116, RCT-02): an exact match on the display number, inside the property, combined with the
+   * other filters. A search, never a lookup key: the answer is the usual page of receipts identified by `id`. OQ-170 (ADR-0008
+   * addendum C): the full number `PREFIX/YYYY/NNNNNN`, or `YYYY/NNNNNN` matched exactly against the part after the prefix.
+   */
+  readonly number?: string | undefined;
+}
+
+/**
+ * I5 slice 7 (PAY-10, OQ-99; fix OQ-169, OQ-173): the facts of the payments that may figure in one property-local day's
+ * collection summary, read in one statement under the transaction's RLS scope: payments with a receipt issued on the day or
+ * cancelled on the day (the stored cancellation day), and payments that waited for confirmation and may still have been
+ * waiting at the day's end (with the start of the wait and the rejection instant from the stored approval history). The domain
+ * applies the rule; the reader may return more, never less.
+ */
+export interface CollectionsReader {
+  dayFacts(date: LocalDate, timeZone: string): Promise<CollectionPaymentFact[]>;
+  /**
+   * I5 slice 9 (PAY-09, OQ-08): the convenience fees payers bore on the online payments captured that property-local day (count and
+   * paise), shown as their own line. Optional: a reader without it shows no fee line.
+   */
+  dayConvenienceFees?(
+    date: LocalDate,
+    timeZone: string,
+  ): Promise<{ readonly count: number; readonly amountMinor: bigint }>;
+}
+
+export interface ReceiptRepository {
+  /** OQ-120: the sealed token copy is written once with the row and is never read back here (renderer port only). */
+  insert(row: ReceiptRow, sealed: SealedReceiptToken): Promise<void>;
+  get(id: string): Promise<ReceiptRow | null>;
+  /** The receipt of each payment that has one (BR-PAY-08: at most one). */
+  ofPayments(paymentIds: readonly string[]): Promise<Map<string, ReceiptRow>>;
+  page(request: PageRequest, filter: ReceiptFilter): Promise<Page<ReceiptRow>>;
+  visibleTo(facts: VisibleAccountFacts, request: PageRequest): Promise<Page<ReceiptRow>>;
+  /**
+   * I5 slice 3 (OQ-06, RCT-06): moves the receipt along its machine at `expectedVersion` (the number is never touched);
+   * `cancelledAt` is set exactly when it is cancelled. False when stale. I5 slice 7 fix (OQ-173): `cancelledOn` with it, the
+   * posting gate's day of the cancellation (the business date of its ledger entry), from which the daily summary dates it.
+   */
+  setState(
+    id: string,
+    next: { readonly state: ReceiptState; readonly cancelledAt: Date | null; readonly cancelledOn: LocalDate | null },
+    expectedVersion: number,
+  ): Promise<boolean>;
+}
+
+// ---------- I5 slice 4: online payments (PAY-01 to PAY-03, PAY-08, BR-PAY-01 to BR-PAY-03, BR-PAY-09, OQ-101, OQ-107, OQ-115) ----------
+
+/** A gateway order as the gateway reports it (Razorpay `order`): amounts in paise. */
+export interface GatewayOrder {
+  readonly orderId: string;
+  readonly amountMinor: bigint;
+  readonly currency: string;
+  /** Razorpay: `created`, `attempted` or `paid`. */
+  readonly status: string;
+}
+
+/** A gateway payment as the gateway reports it (Razorpay `payment`); only ids, the amount and the status, never instrument data. */
+export interface GatewayPayment {
+  readonly paymentId: string;
+  readonly orderId: string | null;
+  readonly amountMinor: bigint;
+  readonly currency: string;
+  /** Razorpay: `created`, `authorized`, `captured`, `refunded` or `failed`. */
+  readonly status: string;
+  /**
+   * I5 slice 4 fix (OQ-146): our own order notes as the gateway echoes them (the payment id and property we wrote at order
+   * creation), or null. Only UUIDs are read; nothing else of the notes.
+   */
+  readonly orderRef?: { readonly paymentId: string | null; readonly propertyId: string | null } | null;
+  /** I5 slice 9 fix (C1): the method of the payment as the gateway reports it (`card`, `upi`, ...), or null. A code only. */
+  readonly method?: string | null;
+}
+
+/**
+ * I5 slice 4 fix (OQ-144, BR-PAY-09): what is stored of a verified event: ids, amounts (paise as JSON integers), currencies,
+ * statuses, the method, the error code and reason, the fee and tax, the captured flag and our own order reference. Never a
+ * payer's contact, email, VPA, card, bank account or name; the payload hash covers the whole body.
+ */
+export interface GatewayEventProjection {
+  readonly event: string;
+  readonly accountId: string | null;
+  readonly createdAt: number | null;
+  readonly payment: {
+    readonly id: string;
+    readonly orderId: string | null;
+    readonly amount: number;
+    readonly currency: string;
+    readonly status: string;
+    readonly method: string | null;
+    readonly errorCode: string | null;
+    readonly errorReason: string | null;
+    readonly fee: number | null;
+    readonly tax: number | null;
+    readonly captured: boolean | null;
+    readonly orderRef: { readonly paymentId: string | null; readonly propertyId: string | null } | null;
+  } | null;
+  readonly order: {
+    readonly id: string;
+    readonly amount: number;
+    readonly currency: string;
+    readonly status: string;
+  } | null;
+}
+
+/** One webhook event as the adapter reads it: its type, the payment it carries (null when none) and the stored projection. */
+export interface GatewayWebhookEvent {
+  readonly eventType: string;
+  readonly payment: GatewayPayment | null;
+  /** The projection stored for review and for a later application (a valid signature only, OQ-144). */
+  readonly body: GatewayEventProjection;
+}
+
+/**
+ * PAY-03 / NFR-13: what the adapter read of a webhook body. `payloadHash` is the SHA-256 (hex) of the raw bytes (the dedupe key
+ * of a verified event, m3); the projection only when the signature is valid. `event` is null for a valid signature over a body
+ * that is not a Razorpay event.
+ */
+export type GatewayWebhookReading =
+  | { readonly valid: false; readonly payloadHash: string }
+  | { readonly valid: true; readonly payloadHash: string; readonly event: GatewayWebhookEvent | null };
+
+/**
+ * PAY-01 / PAY-03 / PAY-08 / BR-PAY-09: the payment gateway (Razorpay, hosted checkout). Each call takes the stored credential
+ * with its sealed secrets; the adapter opens them inside the call and never returns, logs or keeps them. A call that cannot reach
+ * the gateway, times out or is refused throws (the use case answers GATEWAY_UNAVAILABLE); `fetch*` answer null for an id the
+ * gateway does not know. The webhook signature (HMAC-SHA256 of the raw body under the webhook secret) and the checkout signature
+ * (HMAC-SHA256 of `order_id|payment_id` under the key secret) are checked here, never in the domain.
+ */
+export interface PaymentGateway {
+  createOrder(
+    credential: GatewayCredentialRow,
+    input: {
+      readonly amountMinor: bigint;
+      readonly currency: 'INR';
+      /** Our payment id (Razorpay's `receipt`, at most 40 characters). */
+      readonly receipt: string;
+      /** Ids only (CLAUDE.md section 10). */
+      readonly notes: Readonly<Record<string, string>>;
+      /**
+       * I5 slice 9 fix (C1): the method hosted checkout is restricted to, when the payer bore a fee for it. Razorpay's restriction
+       * is a checkout option (the order answer's `checkoutRestriction`), so the Razorpay adapter sends nothing for it; the fake
+       * gateway's hosted checkout pays by it.
+       */
+      readonly method?: string;
+    },
+  ): Promise<GatewayOrder>;
+  fetchPayment(credential: GatewayCredentialRow, gatewayPaymentId: string): Promise<GatewayPayment | null>;
+  fetchOrder(credential: GatewayCredentialRow, gatewayOrderId: string): Promise<GatewayOrder | null>;
+  /** I5 slice 4 fix (OQ-141): the payments the gateway holds for an order (attempts included), or null for an unknown order. */
+  fetchOrderPayments(
+    credential: GatewayCredentialRow,
+    gatewayOrderId: string,
+  ): Promise<readonly GatewayPayment[] | null>;
+  readWebhook(
+    credential: GatewayCredentialRow,
+    rawBody: Uint8Array,
+    signature: string | null,
+  ): Promise<GatewayWebhookReading>;
+  checkoutSignatureValid(
+    credential: GatewayCredentialRow,
+    gatewayOrderId: string,
+    gatewayPaymentId: string,
+    signature: string,
+  ): Promise<boolean>;
+}
+
+/** NFR-13: the payment metrics and alerts. Names and ids only; never an amount of a person, a name, a token or a secret. */
+export interface GatewayMonitor {
+  count(metric: string, attrs: Readonly<Record<string, string>>): void;
+  alert(name: string, attrs: Readonly<Record<string, string>>): void;
+}
+
+/** PAY-03 / OQ-107: what applying a gateway event did; the review outcomes are flagged and alerted. */
+export type GatewayEventOutcome =
+  | 'applied'
+  | 'attempt_failed'
+  | 'duplicate'
+  | 'ignored'
+  | 'unknown_order'
+  | 'amount_mismatch'
+  | 'second_capture'
+  | 'currency_mismatch'
+  | 'refused';
+
+/**
+ * One verified gateway event as stored (migrations 0065 and 0067): its projection (OQ-144), never the raw body. Since the fix
+ * pass a delivery with a bad signature is not stored at all (m4); the 0065 shape for such rows stays in the schema.
+ */
+export interface GatewayEventRow {
+  readonly id: string;
+  readonly credentialId: string;
+  /**
+   * Razorpay's `X-Razorpay-Event-Id`, or (fix m3) a synthetic `sha256-…` id from the payload hash when a signed delivery has
+   * none. Bad signatures are not stored at all (fix m4).
+   */
+  readonly gatewayEventId: string | null;
+  readonly eventType: string | null;
+  readonly signatureValid: boolean;
+  readonly payloadHash: string;
+  /** The parsed body of a verified event; never stored for a bad signature. */
+  readonly payload: unknown;
+  readonly receivedAt: Date;
+  readonly processedAt: Date | null;
+  readonly outcome: GatewayEventOutcome | null;
+  readonly needsReview: boolean;
+}
+
+export interface GatewayEventRepository {
+  /**
+   * Stores a verified delivery. An event already stored for the credential (the same gateway event id, or the same payload hash,
+   * fix m3) is not stored again: the stored row is answered with `inserted` false.
+   */
+  record(
+    row: Omit<GatewayEventRow, 'processedAt' | 'outcome' | 'needsReview'>,
+  ): Promise<{ readonly row: GatewayEventRow; readonly inserted: boolean }>;
+  /** Fix m12: the stored event locked FOR UPDATE for its application (its processed time re-read under the lock), or null. */
+  lockForApply(id: string): Promise<GatewayEventRow | null>;
+  /** Marks a verified event processed with its outcome, once; false when it was processed already. */
+  markProcessed(
+    id: string,
+    result: { readonly outcome: GatewayEventOutcome; readonly needsReview: boolean; readonly processedAt: Date },
+  ): Promise<boolean>;
 }

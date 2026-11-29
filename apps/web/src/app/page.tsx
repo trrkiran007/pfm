@@ -3,9 +3,18 @@
 import { useRouter } from 'next/navigation';
 import { useEffect } from 'react';
 import { t } from '../lib/i18n';
-import { useSession } from '../lib/session';
+import { SessionProvider, useSession } from '../lib/session';
 
+/** I5 slice 8 fix (architect m6): the home redirect brings its own session provider (the root layout has none). */
 export default function Home() {
+  return (
+    <SessionProvider>
+      <HomeRedirect />
+    </SessionProvider>
+  );
+}
+
+function HomeRedirect() {
   const { status } = useSession();
   const router = useRouter();
   useEffect(() => {

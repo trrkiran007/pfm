@@ -226,6 +226,7 @@ export class DrizzleNumberSeriesRepository implements NumberSeriesRepository {
     const rows = await this.db
       .select()
       .from(s.numberSeries)
+      // OQ-121: receipt series are paged with the others.
       .where(and(this.inScope(), isNull(s.numberSeries.retiredAt), after ? gt(s.numberSeries.id, after) : undefined))
       .orderBy(asc(s.numberSeries.id))
       .limit(request.limit + 1);
@@ -498,18 +499,39 @@ export class DrizzleChangeUsageRepository implements ChangeUsageRepository {
 
   /**
    * ADR-0015 / OQ-67 guard: accounts with balance or advance, and the unfinished invoice runs (A9, OQ-04): a run that is
-   * previewed, awaiting approval, posting or failed has not finished, so the collecting entity cannot change under it.
+   * previewed, awaiting approval, posting or failed has not finished, so the collecting entity cannot change under it. The
+   * unsettled payments (architect M3) and, from the I5 slice 5 fix (OQ-155), the reversal requests waiting for a decision.
    */
-  async usage(): Promise<{ accountsWithBalance: number; accountsWithAdvance: number; unfinishedRuns: number }> {
-    const result = await this.db.execute<{ bal: number; adv: number; runs: number }>(sql`
+  async usage(): Promise<{
+    accountsWithBalance: number;
+    accountsWithAdvance: number;
+    unfinishedRuns: number;
+    unsettledPayments: number;
+    pendingReversals: number;
+  }> {
+    const result = await this.db.execute<{ bal: number; adv: number; runs: number; pays: number; revs: number }>(sql`
       SELECT (SELECT count(*) FILTER (WHERE balance_minor > 0)::int FROM receivables.billable_account
                WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId} AND deleted_at IS NULL) AS bal,
              (SELECT count(*) FILTER (WHERE advance_balance_minor > 0)::int FROM receivables.billable_account
                WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId} AND deleted_at IS NULL) AS adv,
              (SELECT count(*)::int FROM receivables.invoice_run
                WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId}
-                 AND state IN ('previewed', 'awaiting_approval', 'posting', 'failed')) AS runs`);
-    const row = result.rows[0] ?? { bal: 0, adv: 0, runs: 0 };
-    return { accountsWithBalance: row.bal, accountsWithAdvance: row.adv, unfinishedRuns: row.runs };
+                 AND state IN ('previewed', 'awaiting_approval', 'posting', 'failed')) AS runs,
+             (SELECT count(*)::int FROM receivables.payment
+               WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId}
+                 AND state IN ('pending_confirmation', 'received', 'deposited', 'initiated')) AS pays,
+             (SELECT count(*)::int FROM receivables.payment_approval
+               WHERE tenant_id = ${this.tenantId} AND property_id = ${this.propertyId}
+                 AND kind = 'reversal' AND decision IS NULL) AS revs`);
+    const row = result.rows[0] ?? { bal: 0, adv: 0, runs: 0, pays: 0, revs: 0 };
+    // Architect M3: a payment not settled yet (UNSETTLED_PAYMENT_STATES) blocks the change too.
+    return {
+      accountsWithBalance: row.bal,
+      accountsWithAdvance: row.adv,
+      unfinishedRuns: row.runs,
+      unsettledPayments: row.pays,
+      // OQ-155: a reversal request waiting for a decision blocks the change too (its approval posts under this entity).
+      pendingReversals: row.revs,
+    };
   }
 }

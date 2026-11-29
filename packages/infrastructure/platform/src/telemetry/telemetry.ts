@@ -1,6 +1,6 @@
 import { getNodeAutoInstrumentations } from '@opentelemetry/auto-instrumentations-node';
 import { OTLPTraceExporter } from '@opentelemetry/exporter-trace-otlp-http';
-import { NodeSDK } from '@opentelemetry/sdk-node';
+import { NodeSDK, tracing } from '@opentelemetry/sdk-node';
 import * as Sentry from '@sentry/node';
 
 export interface TelemetryOptions {
@@ -53,5 +53,35 @@ export function initTelemetry(opts: TelemetryOptions): () => Promise<void> {
 
   return async () => {
     await Promise.allSettled(stops.map((s) => s()));
+  };
+}
+
+/** One finished span as a test reads it: its name and its attributes (CLAUDE.md section 10: nothing secret in either). */
+export interface CapturedSpan {
+  readonly name: string;
+  readonly attributes: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * I5 slice 6 fix (OQ-160): tracing into memory, for tests that prove what a span records (never used in production). The HTTP
+ * and Express instrumentations of the production SDK are started with an in-memory exporter; `spans()` answers what finished.
+ * Start it before the server under test is created.
+ */
+export function startInMemoryTelemetry(): { spans(): CapturedSpan[]; stop(): Promise<void> } {
+  const exporter = new tracing.InMemorySpanExporter();
+  const sdk = new NodeSDK({
+    spanProcessors: [new tracing.SimpleSpanProcessor(exporter)],
+    instrumentations: [
+      getNodeAutoInstrumentations({
+        '@opentelemetry/instrumentation-fs': { enabled: false },
+        '@opentelemetry/instrumentation-pg': { enabled: false },
+        '@opentelemetry/instrumentation-ioredis': { enabled: false },
+      }),
+    ],
+  });
+  sdk.start();
+  return {
+    spans: () => exporter.getFinishedSpans().map((s) => ({ name: s.name, attributes: { ...s.attributes } })),
+    stop: () => sdk.shutdown(),
   };
 }

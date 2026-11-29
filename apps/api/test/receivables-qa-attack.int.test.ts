@@ -1391,7 +1391,7 @@ describe('API contract: every status and code an answer carries is documented fo
     ]);
     // T1: an oversized JSON body is refused by the parser as 413 PAYLOAD_TOO_LARGE on every operation that takes a body.
     const TOO_BIG = JSON.stringify({ pad: 'x'.repeat(3_000_000) });
-    const oversized = (method: 'post' | 'patch', path: string) =>
+    const oversized = (method: 'post' | 'patch' | 'put', path: string) =>
       h
         .req(method, path, { token: admin(), headers: { 'Content-Type': 'application/json' } })
         .send(TOO_BIG) as Promise<{
@@ -1447,6 +1447,68 @@ describe('API contract: every status and code an answer carries is documented fo
       () => h.patch(`${AP}/number-series/${missing}`, admin(), { version: 1, nextNumber: 9 }),
       'archived',
     ]);
+    // I5 slice 1 (PAY-08, gate 14 of fix pass 2): the gateway-credential routes, so every status they document is reached.
+    const GW = '/collecting-entities/{entityId}/gateway-credential';
+    const gwPath = (p: string, entityId: string) =>
+      `/properties/${p}/collecting-entities/${entityId}/gateway-credential`;
+    const gwBody = (over: Record<string, unknown> = {}) => ({
+      keyId: 'rzp_test_EXAMPLE0001',
+      keySecret: 'SYNTH-QA-KEY-0a1b2c3d',
+      webhookSecret: 'SYNTH-QA-WEBHOOK-4e5f6a7b',
+      ...over,
+    });
+    const putGw = (
+      token: string | null,
+      p: string,
+      entityId: string,
+      body: unknown = gwBody(),
+      idem: string | null = key(),
+    ) => h.req('put', gwPath(p, entityId), { token, body, headers: idem ? { 'Idempotency-Key': idem } : {} });
+    // A cancelled collecting entity (a scheduled change, cancelled) takes no credential: 409 INVALID_STATE.
+    const gwProp = await prop('Gateway');
+    const gwFirst = await postEntity(admin(), gwProp);
+    expect(gwFirst.status, JSON.stringify(gwFirst.body)).toBe(201);
+    const gwChange = await postEntity(
+      admin(),
+      gwProp,
+      entityBody({
+        effectiveFrom: undefined,
+        replacesEntityId: gwFirst.body.id,
+        replacesVersion: gwFirst.body.version,
+      }),
+    );
+    expect(gwChange.status, JSON.stringify(gwChange.body)).toBe(201);
+    const gwCancel = await h.post(
+      `/properties/${gwProp}/collecting-entities/${gwChange.body.id}/cancel-change`,
+      admin(),
+      {
+        version: gwChange.body.version,
+      },
+    );
+    expect(gwCancel.status, JSON.stringify(gwCancel.body)).toBe(200);
+    const gwReused = key();
+    cases.push(['PUT', GW, () => putGw(admin(), f.p, f.entity), 'ok']);
+    cases.push(['PUT', GW, () => putGw(admin(), f.p, f.entity, gwBody({ keySecret: 'short' })), 'invalid']);
+    cases.push(['PUT', GW, () => putGw(admin(), f.p, f.entity, gwBody(), null), 'no key']);
+    cases.push(['PUT', GW, () => putGw(null, f.p, f.entity), 'no token']);
+    cases.push(['PUT', GW, () => putGw(f.staff.pm.accessToken, f.p, f.entity), 'pm']);
+    cases.push(['PUT', GW, () => putGw(admin(), f.p, missing), 'unknown']);
+    cases.push(['PUT', GW, () => putGw(b.admin.accessToken, f.p, f.entity), 'foreign']);
+    cases.push(['PUT', GW, () => putGw(admin(), gwProp, gwChange.body.id), 'cancelled entity']);
+    cases.push(['PUT', GW, () => oversized('put', gwPath(f.p, f.entity)), 'too large']);
+    cases.push(['PUT', GW, () => putGw(admin(), f.p, f.entity, gwBody(), gwReused), 'first use of a key']);
+    cases.push([
+      'PUT',
+      GW,
+      () => putGw(admin(), f.p, f.entity, gwBody({ keyId: 'rzp_test_EXAMPLE0002' }), gwReused),
+      'key reused',
+    ]);
+    cases.push(['PUT', GW, () => putGw(admin(), archived, missing), 'archived']);
+    cases.push(['GET', GW, () => h.get(gwPath(f.p, f.entity), admin()), 'ok']);
+    cases.push(['GET', GW, () => h.get(gwPath(f.p, f.entity), null), 'no token']);
+    cases.push(['GET', GW, () => h.get(gwPath(f.p, f.entity), f.staff.consumer.accessToken), 'consumer']);
+    cases.push(['GET', GW, () => h.get(gwPath(f.p, missing), admin()), 'unknown']);
+    cases.push(['GET', GW, () => h.get(gwPath(f.p, f.entity), b.admin.accessToken), 'foreign']);
     const observed: string[] = [];
     for (const [method, template, call, label] of cases) {
       const res = await call();

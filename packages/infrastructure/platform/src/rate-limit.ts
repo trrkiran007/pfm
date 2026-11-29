@@ -24,13 +24,33 @@ export class RedisRateLimiter implements RateLimiter {
   }
 }
 
+/** The most buckets the in-memory limiter keeps (NFR-07); beyond it the least recently hit ones are evicted. */
+export const IN_MEMORY_RATE_LIMIT_MAX_KEYS = 10_000;
+
+/**
+ * A fixed-window limiter in one process (development, tests, and the API's lookup limits until Redis backs them). I5 slice 4 fix
+ * (OQ-143): memory is bounded by evicting the least recently hit buckets, never by clearing them all, so a flood of distinct keys
+ * (forged webhook sources) cannot reset the count of the key under attack.
+ */
 export class InMemoryRateLimiter implements RateLimiter {
   private readonly buckets = new Map<string, number>();
+
+  /** The buckets held now (bounded by IN_MEMORY_RATE_LIMIT_MAX_KEYS). */
+  get size(): number {
+    return this.buckets.size;
+  }
+
   async hit(key: string, limit: number, windowSeconds: number) {
     const k = `${key}:${Math.floor(Date.now() / 1000 / windowSeconds)}`;
     const n = (this.buckets.get(k) ?? 0) + 1;
+    // Re-inserted, so the Map's order is the order of the last hit and the first entries are the least recently hit.
+    this.buckets.delete(k);
     this.buckets.set(k, n);
-    if (this.buckets.size > 10_000) this.buckets.clear();
+    while (this.buckets.size > IN_MEMORY_RATE_LIMIT_MAX_KEYS) {
+      const oldest = this.buckets.keys().next().value;
+      if (oldest === undefined) break;
+      this.buckets.delete(oldest);
+    }
     return { allowed: n <= limit, remaining: Math.max(0, limit - n), resetSeconds: windowSeconds };
   }
 }

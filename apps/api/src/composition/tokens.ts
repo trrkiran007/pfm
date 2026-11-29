@@ -19,7 +19,9 @@ import type {
   InvoiceRunService,
   OpeningService,
   BillingSettingsService,
+  GatewayCredentialService,
   ParkingBillingService,
+  PaymentSettingsService,
   CollectingEntityService,
   InvoiceService,
   NumberSeriesService,
@@ -28,6 +30,16 @@ import type {
   StatementExportService,
   StatementService,
   ConsumerDocumentService,
+  PaymentService as OfflinePaymentService,
+  OnlinePaymentService,
+  DocumentTemplateService,
+  ReceiptDocumentLinks,
+  ReceiptVerificationService,
+  DailyCollectionsService,
+  ConvenienceFeeService,
+  SettlementImportService,
+  SettlementLagService,
+  ReceiptReprintService,
 } from '@propsquare/application-receivables';
 
 // DI tokens. NestJS code always uses @Inject(TOKEN): no reliance on emitted decorator metadata,
@@ -75,6 +87,14 @@ export interface AppServices {
     readonly settings: BillingSettingsService;
     /** I4 slice 9 (PRK-09): the parking charge terms of a property (flag prk.billing). */
     readonly parking: ParkingBillingService;
+    /** I5 slice 1 (PAY-02, BR-PAY-06/07, OQ-103): the payment settings of a property. */
+    readonly payments: PaymentSettingsService;
+    /** I5 slice 1 (PAY-08): the write-only gateway credential of a collecting entity. */
+    readonly gateway: GatewayCredentialService;
+    /** I5 slice 2 (PAY-04, PAY-06, RCT-01, RCT-02, BR-PAY-06/07): offline payments, decisions, receipts and the /me reads. */
+    readonly offlinePayments: OfflinePaymentService;
+    /** I5 slice 4 (PAY-01 to PAY-03): online orders, server verification and the Razorpay webhook. */
+    readonly online: OnlinePaymentService;
     readonly series: NumberSeriesService;
     /** I4 slice 2: ad-hoc invoices, cancellation (BIL-08, BIL-10) and the billable accounts (BR-MNY-04). */
     readonly invoices: InvoiceService;
@@ -93,6 +113,22 @@ export interface AppServices {
     readonly consumer: ConsumerDocumentService;
     /** I4 slice 4: charge heads (BIL-01), fee plans (BIL-02), assignments (BIL-03) and plan resolution (BR-BIL-02). */
     readonly catalogue: ReceivablesCatalogueService;
+    /** I5 slice 6 (RCT-04, OQ-100): the per-property document template and its image uploads. */
+    readonly templates: DocumentTemplateService;
+    /** I5 slice 6 (RCT-01, RCT-05, API-07): the receipt PDF links (staff and /me) and the staff instrument link. */
+    readonly receiptDocuments: ReceiptDocumentLinks;
+    /** I5 slice 7 (PAY-10, OQ-99): the daily collection summary by mode and collector. */
+    readonly collections: DailyCollectionsService;
+    /** I5 slice 9 (PAY-09, flag pay.convenience_fee): the convenience fee rules and the day's fee line. */
+    readonly convenienceFees: ConvenienceFeeService;
+    /** I5 slice 9 (PAY-11, flag pay.settlement_import): settlement report uploads, imports and their outcomes. */
+    readonly settlements: SettlementImportService;
+    /** I5 slice 9 fix (PAY-11, R6): the stored settlement lag. */
+    readonly settlementLag: SettlementLagService;
+    /** I5 slice 9 (RCT-07, flag rct.duplicate_reprint): receipt re-prints and re-sends. */
+    readonly reprints: ReceiptReprintService;
+    /** I5 slice 6 (RCT-08, OQ-98): the public receipt verification (unauthenticated). */
+    readonly verification: ReceiptVerificationService;
     /** OQ-85: the keyed request hash of a receivables write (the presentation layer never holds the key). */
     readonly requestHash: (input: { method: string; route: string; body: unknown }) => string;
   };

@@ -1,7 +1,14 @@
 import type { Actor, IdGenerator, Clock, LocalDate } from '@propsquare/shared-kernel';
 import { auditBy, SYSTEM_ACTOR_ID, type RequestMeta } from '@propsquare/application-kernel';
 import { localDateInZone } from '@propsquare/shared-kernel';
-import { balanceFinding, recomputeLedger, seriesFindings } from '@propsquare/domain-receivables';
+import {
+  balanceFinding,
+  expectedReceiptState,
+  paymentMoneyInEffect,
+  recomputeLedger,
+  seriesFindings,
+  type PaymentState,
+} from '@propsquare/domain-receivables';
 import type { PropertyDirectory, ReceivablesTx, ReceivablesUnitOfWork, ReconciliationFinding } from './ports';
 
 /** The alert sink of the reconciliation (NFR-13): the name and ids and counts only, never a personal value. */
@@ -186,6 +193,68 @@ async function findingsOf(tx: ReceivablesTx): Promise<ReconciliationFinding[]> {
       const { expected, actual } = describeSeries(f);
       out.push({ kind: f.kind, subjectKind: 'number_series', subjectId: series.id, expected, actual });
     }
+
+  // Architect m4 (F9, BR-MNY-04, BR-PAY-08): a posted payment's effective allocations plus its overpayment lot equal its
+  // amount, and exactly the posted payments have one receipt (none while waiting or once rejected).
+  // I5 slice 3 (OQ-05, PAY-05): a cheque whose money is not in effect (received or deposited with credit on receipt off, or
+  // bounced) holds no effective allocation and no live lot, so its expected sum is zero.
+  for (const payment of await reader.payments()) {
+    const inEffect = paymentMoneyInEffect({
+      mode: payment.mode ?? 'cash',
+      state: payment.state as PaymentState,
+      posted: payment.posted,
+      creditOnReceipt: payment.creditOnReceipt ?? null,
+    });
+    const expectedMinor = inEffect ? payment.amountMinor : 0n;
+    if (payment.posted && payment.allocatedMinor + payment.advanceMinor !== expectedMinor)
+      out.push({
+        kind: 'payment_allocation_mismatch',
+        subjectKind: 'payment',
+        subjectId: payment.id,
+        expected: expectedMinor.toString(),
+        actual: (payment.allocatedMinor + payment.advanceMinor).toString(),
+      });
+    const receipts = payment.posted ? 1 : 0;
+    if (payment.receipts !== receipts)
+      out.push({
+        kind: 'payment_receipt_mismatch',
+        subjectKind: 'payment',
+        subjectId: payment.id,
+        expected: String(receipts),
+        actual: String(payment.receipts),
+      });
+    // Architect m4 (fix pass, OQ-06): the receipt is in the state the payment's state implies (provisional while a cheque is
+    // received or deposited, issued once cleared or posted, cancelled once bounced).
+    const receiptState = expectedReceiptState({ mode: payment.mode ?? 'cash', state: payment.state as PaymentState });
+    if (
+      receiptState &&
+      payment.receiptState !== undefined &&
+      payment.receipts === 1 &&
+      payment.receiptState !== receiptState
+    )
+      out.push({
+        kind: 'payment_receipt_state_mismatch',
+        subjectKind: 'payment',
+        subjectId: payment.id,
+        expected: receiptState,
+        actual: payment.receiptState ?? 'absent',
+      });
+    // Architect m4 (OQ-05): live provisional allocations exist only while a cheque with credit on receipt off waits to clear;
+    // after a clearance or a bounce (or for any other payment) they net to zero.
+    const holds =
+      (payment.mode ?? 'cash') === 'cheque' &&
+      (payment.state === 'received' || payment.state === 'deposited') &&
+      payment.creditOnReceipt === false;
+    const provisional = payment.liveProvisionalMinor ?? 0n;
+    if (!holds && provisional !== 0n)
+      out.push({
+        kind: 'payment_provisional_mismatch',
+        subjectKind: 'payment',
+        subjectId: payment.id,
+        expected: '0',
+        actual: provisional.toString(),
+      });
+  }
 
   for (const run of await reader.runs()) {
     if (run.state !== 'posted') continue;

@@ -69,6 +69,14 @@ const BRD_MATRIX: Record<string, [string, string, string, string, string, string
   // OQ-73 (I4): collecting entity writes are tenant admin only (the use case checks the role); series and billing
   // settings are tenant admin and accountant; property manager and auditor read.
   billing_setup: ['CRUD', 'R', 'RU', '', 'R', ''],
+  // I5 slice 1 (OQ-110, proposed): payment settings are changed by tenant admin and property manager; accountant reads.
+  payment_settings: ['RU', 'RU', 'R', '', 'R', ''],
+  // I5 slice 7 fix (PAY-10, OQ-168, owner ruling 2026-11-28): the daily collection summary is read by the roles that read
+  // payments, and by front desk for its own collections only (the use case keeps its own collector bucket).
+  collections: ['R', 'R', 'R', 'R own_collections', 'R', ''],
+  // I5 slice 9 fix (RCT-07, owner ruling R3 2026-11-29): a duplicate copy of a receipt (re-print or re-send) is made by the staff
+  // roles that act on receipts; the auditor keeps reading receipts and their copies (receipt:read) but makes none.
+  'receipt.copy': ['C', 'C', 'C', 'C', '', ''],
 };
 const COLUMNS: TenantRole[] = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'];
 const ACTIONS: Action[] = ['create', 'read', 'update', 'delete', 'approve', 'request'];
@@ -123,6 +131,14 @@ describe('IAM-05 / BRD section 4 permission matrix', () => {
     const deleters = COLUMNS.filter((r) => roleHasPermission(r, 'invoice:delete'));
     expect(deleters).toEqual(['TENANT_ADMIN', 'ACCOUNTANT']);
     for (const r of COLUMNS) expect(roleHasPermission(r, 'receipt:delete')).toBeUndefined();
+  });
+
+  it('OQ-168: the unrestricted readers of the collection summary are exactly the payment readers; front desk is self-scoped', () => {
+    const readers = (p: Permission) => COLUMNS.filter((r) => roleHasPermission(r, p)?.qualifier === null);
+    expect(readers('collections:read')).toEqual(readers('payment:read'));
+    expect(roleHasPermission('FRONT_DESK', 'collections:read')?.qualifier).toBe('own_collections');
+    expect(roleHasPermission('FRONT_DESK', 'payment:read')).toBeUndefined();
+    expect(roleHasPermission('CONSUMER', 'collections:read')).toBeUndefined();
   });
 
   it('IAM-05: the auditor is read-only everywhere', () => {

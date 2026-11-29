@@ -5,6 +5,13 @@ import type { TenancyQueries } from './public';
 /** Implementation of the published queries over the tenancy unit of work (each call: own transaction). */
 export function createTenancyQueries(uow: TenancyUnitOfWork): TenancyQueries {
   return {
+    async getEnabledChannels(tenantId) {
+      return uow.run({ tenantId }, async (tx) => {
+        const t = await tx.tenants.get(tenantId);
+        const plan = t ? await tx.catalog.plan(t.planId) : null;
+        return plan ? [...plan.enabledChannels] : [];
+      });
+    },
     async getPlanLimits(tenantId) {
       return uow.run({ tenantId }, async (tx) => {
         const t = await tx.tenants.get(tenantId);
@@ -32,6 +39,7 @@ export function createTenancyQueries(uow: TenancyUnitOfWork): TenancyQueries {
           status: p.status,
           timezone: p.timezone,
           hasUnits: hasUnits.get(p.type) ?? false,
+          address: p.address,
         }));
       });
     },

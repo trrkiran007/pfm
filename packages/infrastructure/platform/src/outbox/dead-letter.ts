@@ -7,6 +7,14 @@ export interface AlertSink {
   alert(name: string, context: Readonly<Record<string, unknown>>): void;
 }
 
+/**
+ * I5 slice 0 fix F3: BullMQ emits 'failed' for a job it will retry as well as for one that has ended failed. The job's state
+ * decides: only a job in the failed set has no attempt left (a retry is pending in wait, delayed or active).
+ */
+export async function hasEndedFailed(job: { getState(): Promise<string> }): Promise<boolean> {
+  return (await job.getState()) === 'failed';
+}
+
 export interface DeadLetter {
   readonly queue: string;
   readonly jobId: string;

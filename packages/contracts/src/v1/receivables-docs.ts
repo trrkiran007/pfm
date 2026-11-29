@@ -61,6 +61,29 @@ const series = (id: string, kind: 'invoice' | 'opening', prefix: string) => ({
   version: 1,
 });
 
+const paymentSettings = {
+  partialPaymentsEnabled: false,
+  partialMinimumMinor: null,
+  creditOnReceipt: false,
+  frontDeskCashLimitMinor: 2000000,
+  backdateLimitDays: 30,
+  bounceChargeHeadId: null,
+  bounceChargeMinor: null,
+  onlineOrderValidityMinutes: 1440,
+  version: 1,
+};
+
+const CREDENTIAL = '0196f4e0-7777-7fff-8aaa-00000000000c';
+const gatewayCredential = {
+  collectingEntityId: ENTITY,
+  credentialId: CREDENTIAL,
+  provider: 'razorpay',
+  configured: true,
+  keyIdMasked: 'XXXXXXXXXXXX0001',
+  updatedAt: '2026-11-26T10:00:00.000Z',
+  webhookPath: `/api/v1/webhooks/payments/razorpay/0196f4e0-7777-7fff-8aaa-000000000000/${CREDENTIAL}`,
+};
+
 export const codes = {
   listCollectingEntities: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   createCollectingEntity: {
@@ -93,6 +116,24 @@ export const codes = {
     409: ['VERSION_CONFLICT', 'NUMBER_SERIES_IN_USE', 'CONFLICT'],
     422: ['PROPERTY_ARCHIVED'],
   },
+  // I5 slice 1 (PAY-02, PAY-08): the payment settings and the gateway credential.
+  getPaymentSettings: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  updatePaymentSettings: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+    // OQ-127: a taxed bounce-charge head for a collecting entity without a tax registration.
+    422: ['PROPERTY_ARCHIVED', 'TAX_REGISTRATION_REQUIRED'],
+  },
+  putGatewayCredential: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['INVALID_STATE', 'VERSION_CONFLICT'],
+    422: ['PROPERTY_ARCHIVED'],
+  },
+  getGatewayCredential: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getParkingBilling: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND', 'FEATURE_DISABLED'] },
   updateParkingBilling: {
     400: ['VALIDATION_FAILED'],
@@ -140,6 +181,20 @@ export const examples = {
     request: { version: 1, cycle: 'quarterly' },
     response: { ...settings, cycle: 'quarterly', version: 2 },
   },
+  getPaymentSettings: { response: paymentSettings },
+  updatePaymentSettings: {
+    request: { version: 1, frontDeskCashLimitMinor: 1500000 },
+    response: { ...paymentSettings, frontDeskCashLimitMinor: 1500000, version: 2 },
+  },
+  putGatewayCredential: {
+    request: {
+      keyId: 'rzp_test_EXAMPLE0001',
+      keySecret: 'SYNTHETIC-KEY-SECRET',
+      webhookSecret: 'SYNTHETIC-WEBHOOK-SECRET',
+    },
+    response: gatewayCredential,
+  },
+  getGatewayCredential: { response: gatewayCredential },
   getParkingBilling: { response: { chargeHeadId: null, rateMinor: null, version: 1 } },
   updateParkingBilling: {
     request: { version: 1, chargeHeadId: '0196f4c0-7777-7aaa-8bbb-000000000003', rateMinor: 40000 },

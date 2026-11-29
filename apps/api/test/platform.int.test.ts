@@ -231,6 +231,10 @@ describe('ADM-05 feature flags', () => {
       'bkg.attendance': true,
       'bil.pro_rata': true,
       'prk.billing': true,
+      // I5 slice 9 fix (owner ruling R1, migration 0083): off until the fee's tax treatment is ruled (OQ-08).
+      'pay.convenience_fee': false,
+      'pay.settlement_import': true,
+      'rct.duplicate_reprint': true,
     });
   });
 
@@ -250,6 +254,10 @@ describe('ADM-05 feature flags', () => {
       'bkg.attendance': true,
       'bil.pro_rata': true,
       'prk.billing': true,
+      // I5 slice 9 fix (owner ruling R1, migration 0083): off until the fee's tax treatment is ruled (OQ-08).
+      'pay.convenience_fee': false,
+      'pay.settlement_import': true,
+      'rct.duplicate_reprint': true,
     });
     const terminology = await h
       .patch(`/properties/${p1}/terminology`, t.admin.accessToken, { version: 1, terminology: { unit: 'Apt' } })

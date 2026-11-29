@@ -1,6 +1,8 @@
-import { GetObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand, type S3Client } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import type { ReceivablesObjectStore } from '@propsquare/application-receivables';
+import type { ImageFingerprint, ReceivablesObjectStore } from '@propsquare/application-receivables';
+import { fingerprintMatches, fingerprintOfBytes } from './fake-object-store';
+import { createS3Client } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 
 export interface ReceivablesS3Config {
@@ -10,6 +12,11 @@ export interface ReceivablesS3Config {
   readonly bucket: string;
   readonly accessKeyId?: string | undefined;
   readonly secretAccessKey?: string | undefined;
+  /**
+   * CLAUDE.md section 11 (encryption at rest): the server-side encryption of every stored document (S3_SERVER_SIDE_ENCRYPTION).
+   * Set outside the local stack, whose object store refuses SSE-S3 requests.
+   */
+  readonly serverSideEncryption?: 'AES256' | undefined;
   /** M5: the instant a link is signed at (the injected clock). The system clock when omitted (local tools only). */
   readonly clock?: Clock | undefined;
 }
@@ -27,18 +34,24 @@ export class S3ReceivablesObjectStore implements ReceivablesObjectStore {
 
   constructor(private readonly cfg: ReceivablesS3Config) {
     this.clock = cfg.clock ?? { now: () => new Date() };
-    this.s3 = new S3Client({
+    // I5 slice 0 fix F1: the client comes from the shared factory (validated endpoint, region and credential pair).
+    this.s3 = createS3Client({
+      endpoint: cfg.endpoint,
       region: cfg.region,
-      ...(cfg.endpoint ? { endpoint: cfg.endpoint, forcePathStyle: true } : {}),
-      ...(cfg.accessKeyId && cfg.secretAccessKey
-        ? { credentials: { accessKeyId: cfg.accessKeyId, secretAccessKey: cfg.secretAccessKey } }
-        : {}),
+      accessKeyId: cfg.accessKeyId,
+      secretAccessKey: cfg.secretAccessKey,
     });
   }
 
   async putObject(key: string, body: Buffer, contentType: 'application/pdf'): Promise<void> {
     await this.s3.send(
-      new PutObjectCommand({ Bucket: this.cfg.bucket, Key: key, Body: body, ContentType: contentType }),
+      new PutObjectCommand({
+        Bucket: this.cfg.bucket,
+        Key: key,
+        Body: body,
+        ContentType: contentType,
+        ...(this.cfg.serverSideEncryption ? { ServerSideEncryption: this.cfg.serverSideEncryption } : {}),
+      }),
     );
   }
 
@@ -51,6 +64,28 @@ export class S3ReceivablesObjectStore implements ReceivablesObjectStore {
       signingDate,
     });
     return { url, expiresAt: new Date(signingDate.getTime() + lifetimeSeconds * 1000).toISOString() };
+  }
+
+  /**
+   * I5 slice 6 (RCT-04): the bytes of one stored object (the template images a render embeds), or null when none; with
+   * `expected` (m2), only while they are still the bytes fingerprinted when the template named them.
+   */
+  async getObject(key: string, expected?: ImageFingerprint | null): Promise<Uint8Array | null> {
+    try {
+      const body = new Uint8Array(await this.read(key));
+      return !expected || fingerprintMatches(body, expected) ? body : null;
+    } catch (e) {
+      const status = (e as { $metadata?: { httpStatusCode?: number } }).$metadata?.httpStatusCode;
+      const name = (e as { name?: string }).name;
+      if (status === 404 || name === 'NoSuchKey' || name === 'NotFound') return null;
+      throw e;
+    }
+  }
+
+  /** m2: the SHA-256 and size of one stored object, or null when none. */
+  async fingerprintOf(key: string): Promise<ImageFingerprint | null> {
+    const body = await this.getObject(key);
+    return body ? fingerprintOfBytes(body) : null;
   }
 
   /** The stored bytes of one object (tests and re-render checks; no request path reads a document back). */

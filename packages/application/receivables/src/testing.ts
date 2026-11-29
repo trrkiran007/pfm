@@ -23,6 +23,7 @@ import {
 import type { Clock, IdGenerator, LocalDate, Uuid } from '@propsquare/shared-kernel';
 import { DEFAULT_STATEMENT_EXPORTS_PER_MEMBER_HOUR } from './statement-exports';
 import { DEFAULT_UNIT_INVOICE_LIMIT } from './unit-invoices';
+import type { ReceiptReprintRow } from './p1-ports';
 import type {
   CollectingEntityRow,
   EntityRepository,
@@ -41,6 +42,8 @@ import type {
   StoredIdempotency,
   ChangeUsageRepository,
   BankVault,
+  GatewaySecretVault,
+  GatewaySecrets,
   AssignmentRepository,
   AssignmentRow,
   ChargeHeadRepository,
@@ -75,6 +78,8 @@ export interface FakeState {
   settings: SettingsRecord[];
   accounts: { balance: number; advance: number }[];
   runs: number;
+  /** OQ-155 (I5 slice 5 fix): reversal requests of PROPERTY waiting for a decision (the requests are proved over PostgreSQL). */
+  pendingReversals: number;
   idem: {
     tenantId: string;
     key: string;
@@ -111,6 +116,7 @@ const cloneState = (s: FakeState): FakeState => ({
   settings: s.settings.map((r) => ({ ...r })),
   accounts: s.accounts.map((a) => ({ ...a })),
   runs: s.runs,
+  pendingReversals: s.pendingReversals,
   idem: s.idem.map((r) => ({ ...r })),
   audit: [...s.audit],
   auditProtected: [...s.auditProtected],
@@ -124,6 +130,7 @@ const emptyState = (): FakeState => ({
   settings: [],
   accounts: [],
   runs: 0,
+  pendingReversals: 0,
   idem: [],
   audit: [],
   auditProtected: [],
@@ -335,6 +342,10 @@ export class FakeReceivables {
     // I4 slice 6: the scheduler's tenant reads are proved over PostgreSQL (apps/worker/test); the fake does not model them.
     billingPropertyIds: async (): Promise<string[]> => unmodelledRuns(),
     stalePostingRuns: async () => unmodelledRuns(),
+    // I5 slice 4 fix: the webhook's lookup and the sweep's tenant reads are proved over PostgreSQL.
+    gatewayCredentialInTenant: async () => unmodelledRuns(),
+    initiatedOnlineOrders: async () => unmodelledRuns(),
+    unprocessedGatewayEvents: async () => unmodelledRuns(),
     storedIdempotency: async (scope, actorId, key): Promise<StoredIdempotency | null> => {
       const row = this.state.idem.find((r) => r.tenantId === scope.tenantId && r.key === `${actorId}:${key}`);
       if (!row || this.clock.now().getTime() - row.at.getTime() >= RETENTION_MS) return null;
@@ -633,19 +644,35 @@ export class FakeReceivables {
         accountsWithBalance: accounts.filter((a) => a.balance > 0).length,
         accountsWithAdvance: accounts.filter((a) => a.advance > 0).length,
         unfinishedRuns: propertyId === PROPERTY ? s.runs : 0,
+        pendingReversals: propertyId === PROPERTY ? s.pendingReversals : 0,
       }),
     };
     return {
       // I4 slice 5: the invoice runs are proved over HTTP and in the infrastructure tests; the fake does not model them.
       runs: unmodelledRuns(),
       runItems: unmodelledRuns() as unknown as ReceivablesTx['runItems'],
+      // I5 slice 1 (PAY-02, PAY-08): the payment settings and gateway credentials are proved over PostgreSQL (apps/api/test).
+      paymentSettings: unmodelledRuns() as ReceivablesTx['paymentSettings'],
+      gatewayCredentials: unmodelledRuns() as ReceivablesTx['gatewayCredentials'],
+      // I5 slice 2 (PAY-04, RCT-01, RCT-02): payments and receipts are proved over PostgreSQL (infrastructure and API suites).
+      payments: unsupportedInFake('payments'),
+      receipts: unsupportedInFake('receipts'),
+      // I5 slice 7 (PAY-10): the day's collection facts are proved over PostgreSQL (infrastructure and API suites).
+      collections: unsupportedInFake('collections'),
+      // I5 slice 4 (PAY-03, BR-PAY-02): the raw gateway events are proved over PostgreSQL (infrastructure and API suites).
+      gatewayEvents: unsupportedInFake('gatewayEvents'),
       // I4 slice 6 (R-01): the reconciliation is proved over PostgreSQL (apps/worker/test).
       reconciliation: unmodelledRuns() as ReceivablesTx['reconciliation'],
       findings: unmodelledRuns() as ReceivablesTx['findings'],
       // I4 slice 7 (BIL-13): the statement exports are proved over PostgreSQL (apps/worker/test).
       statementExports: unmodelledRuns() as ReceivablesTx['statementExports'],
       inbox: { seen: async () => false, record: async () => undefined, lock: async () => undefined },
-      renderClaims: { take: async () => true, release: async () => undefined },
+      renderClaims: { take: async () => true, release: async () => undefined, holds: async () => true },
+      // I5 slice 6 (RCT-01, RCT-04): the template and receipt documents are proved over PostgreSQL (infrastructure and API suites).
+      documentTemplates: unsupportedInFake('documentTemplates'),
+      receiptDocuments: unsupportedInFake('receiptDocuments'),
+      settlements: unsupportedInFake('settlements'),
+      receiptReprints: unsupportedInFake('receiptReprints'),
       savepoint: async <T>(fn: () => Promise<T>): Promise<T> => fn(),
       idempotency: {
         claim: async (c) => {
@@ -762,6 +789,7 @@ export class FakeReceivables {
       properties: this.properties,
       modules: this.modules,
       bank: this.bank,
+      gatewaySecrets: fakeGatewaySecrets,
       flags: { isEnabled: async (_tenantId, flag) => !this.flagsOff.has(flag) },
       numberLookups: { hit: async () => ({ allowed: true }) },
       digest: fakeDigest,
@@ -975,4 +1003,53 @@ export function fakeDigest(text: string): string {
     h = Math.imul(h, 16777619) >>> 0;
   }
   return h.toString(16).padStart(8, '0').repeat(8);
+}
+
+/** I5 slice 1 (PAY-08): the gateway secrets in tests are kept as bytes of the plaintext; the real vault seals them. */
+export const fakeGatewaySecrets: GatewaySecretVault = {
+  seal: async (secrets: GatewaySecrets) => ({
+    kekVersion: 1,
+    wrappedDek: Uint8Array.of(1),
+    keySecretSealed: Uint8Array.from(secrets.keySecret, (c) => c.charCodeAt(0)),
+    webhookSecretSealed: Uint8Array.from(secrets.webhookSecret, (c) => c.charCodeAt(0)),
+  }),
+  open: async (sealed) => ({
+    keySecret: String.fromCharCode(...sealed.keySecretSealed),
+    webhookSecret: String.fromCharCode(...sealed.webhookSecretSealed),
+  }),
+};
+
+/**
+ * I5 slice 9 fix pass 2 (RCT-07, C7): the copy request reads the receipt and its document inside its unit of work before any
+ * limit, so its unit tests need a receipt the fake answers. Wraps the deps' unit of work so every transaction also answers one
+ * receipt (version 1, rendered unless `rendered: false`, with a payer unless `payer: false`) and records the copies written.
+ */
+export function withCopyReceipt(
+  deps: ReceivablesDeps,
+  receiptId: string,
+  opts: { readonly rendered?: boolean; readonly payer?: boolean } = {},
+): { readonly deps: ReceivablesDeps; readonly copies: ReceiptReprintRow[] } {
+  const copies: ReceiptReprintRow[] = [];
+  const wrap = (tx: ReceivablesTx): ReceivablesTx =>
+    ({
+      ...tx,
+      receipts: { get: async (id: string) => (id === receiptId ? { id: receiptId, version: 1 } : null) },
+      receiptDocuments: {
+        get: async (id: string) =>
+          id === receiptId
+            ? {
+                receiptId,
+                renderedReceiptVersion: opts.rendered === false ? null : 1,
+                facts: { payerMemberId: opts.payer === false ? null : '0195f3a0-0000-7000-8000-0000000002d1' },
+              }
+            : null,
+      },
+      receiptReprints: { insert: async (row: ReceiptReprintRow) => void copies.push(row) },
+    }) as unknown as ReceivablesTx;
+  const uow: ReceivablesUnitOfWork = {
+    ...deps.uow,
+    run: (scope, fn) => deps.uow.run(scope, (tx) => fn(wrap(tx))),
+    snapshot: (scope, fn) => deps.uow.snapshot(scope, (tx) => fn(wrap(tx))),
+  };
+  return { deps: { ...deps, uow }, copies };
 }

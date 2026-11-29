@@ -1,5 +1,5 @@
 // Composition root for the worker process: outbox relay + domain-event consumers (ADR-0006).
-import { DOMAIN_EVENTS_QUEUE, type EventEnvelope } from '@propsquare/contracts';
+import { DOMAIN_EVENTS_QUEUE, RENDER_QUEUE, type EventEnvelope, type RenderRequest } from '@propsquare/contracts';
 import {
   BullMqEventPublisher,
   createLogger,
@@ -8,7 +8,6 @@ import {
   initTelemetry,
   loadEnv,
   LoggingAlertSink,
-  recordDeadLetter,
   redisConnectionFromUrl,
   startOutboxRelay,
   SystemClock,
@@ -16,8 +15,17 @@ import {
 } from '@propsquare/platform';
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
-import { Worker } from 'bullmq';
-import { buildDispatcher } from './composition/build';
+import {
+  parseReceivablesKek,
+  paymentGatewayChoice,
+  PgReceiptTokenRenderReader,
+  ReceiptTokenVault,
+} from '@propsquare/infrastructure-receivables';
+import { Queue, Worker } from 'bullmq';
+import { buildDispatcher, renderServicesOf, type WorkerDeps } from './composition/build';
+import { assertVerificationLinkFitsQr } from './render/qr';
+import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
+import { renderDeadLetterOnFailed, renderProcessor } from './render/processor';
 import { invoicePdfDeps } from './composition/invoice-pdf';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
@@ -26,7 +34,9 @@ import { receivablesScheduledJobs } from './receivables/jobs';
 import { receivablesRunJobs } from './receivables/run-jobs';
 import { receivablesRunServices } from './composition/receivables-runs';
 import { receivablesWorkerDeps } from './composition/receivables-deps';
-import { deadLetterOnExhausted, eventProcessor } from './event-processor';
+import { onlinePaymentJobs } from './receivables/online-jobs';
+import { onlinePaymentSystem } from './composition/online-payments';
+import { deadLetterOnExhausted, domainEventDeadLetterOnFailed, eventProcessor } from './event-processor';
 import { stopDocumentWorkers } from './shutdown';
 
 /** ADR-0014: the audit key-encryption key comes from the vault outside development and test (fallback only locally). */
@@ -37,6 +47,11 @@ function pepperOf(configured: string | undefined, nodeEnv: string): string {
   if (configured) return configured;
   if (nodeEnv === 'development' || nodeEnv === 'test') return DEV_PEPPER;
   throw new Error('AUTH_OTP_PEPPER must be configured outside development/test');
+}
+/** I5 slice 4 fix: the receivables key-encryption key's development fallback, the API's (base64 of 32 bytes of 11). */
+const DEV_RECEIVABLES_KEK = Buffer.alloc(32, 11).toString('base64');
+function refuseMissing(name: string): never {
+  throw new Error(`${name} must be configured outside development/test`);
 }
 function auditKek(configured: string | undefined, nodeEnv: string): Buffer {
   if (configured) return parseKek(configured);
@@ -76,6 +91,11 @@ async function main(): Promise<void> {
     else logger.warn({ role: m.role }, 'Invitation delivery adapter not configured');
   });
   const kek = auditKek(env.AUDIT_KEK, env.NODE_ENV);
+  // I5 slice 4 fix (OQ-141, OQ-143, m14): the receivables key (gateway secrets, receipt tokens) and the explicit gateway choice.
+  const receivablesKek = parseReceivablesKek(
+    env.RECEIVABLES_KEK ?? (dev ? DEV_RECEIVABLES_KEK : refuseMissing('RECEIVABLES_KEK')),
+  );
+  const gatewayChoice = paymentGatewayChoice(env.NODE_ENV, env.PAYMENT_GATEWAY);
   // BKG-10 / BKG-04: a job slot must not be shorter than the tick that enqueues it, or a slot would be skipped.
   if (
     Math.min(
@@ -85,10 +105,11 @@ async function main(): Promise<void> {
       env.RUN_SCHEDULE_INTERVAL_MS,
       env.RUN_SWEEP_INTERVAL_MS,
       env.RECONCILE_INTERVAL_MS,
+      env.ONLINE_ORDER_SWEEP_INTERVAL_MS,
     ) < env.SCHEDULER_TICK_MS
   )
     throw new Error(
-      'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
+      'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS, ONLINE_ORDER_SWEEP_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
     );
   // BIL-07: the document deps (Chromium and the object store of the S3 settings); the shutdown below closes the browser.
   const documents = invoicePdfDeps(
@@ -98,12 +119,25 @@ async function main(): Promise<void> {
       bucket: env.S3_BUCKET,
       accessKeyId: env.S3_ACCESS_KEY_ID,
       secretAccessKey: env.S3_SECRET_ACCESS_KEY,
+      serverSideEncryption: env.S3_SERVER_SIDE_ENCRYPTION,
       clock: new SystemClock(),
     },
     (line) => logger.info(line),
     env.WEB_BASE_URL,
   );
-  const dispatcher = buildDispatcher({
+  const alerts = new LoggingAlertSink(logger);
+  // Architect m5 (RCT-08): refuse to start when the longest verification link of this web origin cannot be drawn as the QR.
+  assertVerificationLinkFitsQr(env.WEB_BASE_URL);
+  // I5 slice 4 fix (OQ-141, OQ-143, ADR-0016): the online payment system entry: the webhook's backstop and the order sweep.
+  const onlineDeps = receivablesWorkerDeps({
+    pool: appPool,
+    kek,
+    ids: new UuidV7Generator(),
+    clock: new SystemClock(),
+    receivablesKek,
+  });
+  const onlinePayments = onlinePaymentSystem(onlineDeps, receivablesKek, gatewayChoice, logger, alerts);
+  const composition: WorkerDeps = {
     pool: appPool,
     kek,
     ids: new UuidV7Generator(),
@@ -114,18 +148,27 @@ async function main(): Promise<void> {
     notifications: new FakeNotificationPort(),
     // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
     invoicePdf: documents,
-  });
+    gatewayEvents: onlinePayments,
+    // I5 slice 6 (RCT-08, OQ-120): only the receipt renderer unseals a receipt's token; the link is on the web origin.
+    receiptTokens: new PgReceiptTokenRenderReader(appPool, new ReceiptTokenVault(receivablesKek)),
+    webBaseUrl: env.WEB_BASE_URL,
+    // m4 / NFR-13: a first receipt render later than 60 seconds after issue alerts (receipt_render_slow).
+    alerts,
+  };
+  const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
   const connection = redisConnectionFromUrl(env.REDIS_URL);
   // m4 / BR-COM-04 / slice 7 prep: the job of an event gets the largest retry budget of its consumers; each consumer keeps its own.
   const publisher = new BullMqEventPublisher(connection, DOMAIN_EVENTS_QUEUE, {
     attemptsFor: (type) => dispatcher.attemptsFor(type),
   });
+  // I5 slice 0 (BIL-07, ADR-0006): the relay feeds the render queue from the same outbox rows, keyed by the event id.
+  const renderQueue = new Queue(RENDER_QUEUE, { connection, defaultJobOptions: renderJobOptions() });
 
   const stopRelay = startOutboxRelay({
     systemPool,
     schemas: env.OUTBOX_SCHEMAS,
-    publisher,
+    publisher: new FanOutPublisher([publisher, new RenderQueuePublisher(bullMqRenderAdder(renderQueue))]),
     intervalMs: env.OUTBOX_RELAY_INTERVAL_MS,
     batchSize: env.OUTBOX_RELAY_BATCH_SIZE,
     onResult: (r) => {
@@ -134,9 +177,21 @@ async function main(): Promise<void> {
     },
   });
 
-  const alerts = new LoggingAlertSink(logger);
   const ids = new UuidV7Generator();
   const recordExhausted = deadLetterOnExhausted({ systemPool, queue: DOMAIN_EVENTS_QUEUE, ids, alerts });
+  // I5 slice 0 (BIL-07, BIL-13): the render queue; a render that exhausts its attempts is dead-lettered once and alerted.
+  const renderServices = renderServicesOf(composition);
+  const renderWorker = new Worker<RenderRequest>(
+    RENDER_QUEUE,
+    renderProcessor({
+      invoices: renderServices.invoices,
+      statements: renderServices.statements,
+      receipts: renderServices.receipts,
+      log: (line) => logger.info(line),
+    }),
+    { connection, concurrency: 2 },
+  );
+  renderWorker.on('failed', renderDeadLetterOnFailed({ systemPool, ids, alerts }));
   // Each consumer keeps its own retry budget; an exhausted consumer is dead-lettered alone (BR-COM-04, ADR-0006).
   const worker = new Worker<EventEnvelope>(
     DOMAIN_EVENTS_QUEUE,
@@ -154,6 +209,8 @@ async function main(): Promise<void> {
         );
         await recordExhausted(exhausted);
       },
+      // I5 slice 9 fix (C9): an event no consumer here handles is logged (ids and type), never acknowledged without a trace.
+      onUnrouted: (e) => logger.info(e, 'event has no consumer in this worker'),
     }),
     { connection, concurrency: 8 },
   );
@@ -184,6 +241,8 @@ async function main(): Promise<void> {
         },
         receivablesRunServices(receivablesWorkerDeps({ pool: appPool, kek, ids, clock: new SystemClock() }), alerts),
       ),
+      // OQ-141 / NFR-13: online orders past their window are asked of the gateway; unprocessed webhook events are alerted.
+      ...onlinePaymentJobs({ sweepEveryMs: env.ONLINE_ORDER_SWEEP_INTERVAL_MS }, onlinePayments),
       // ADR-0007: the receivables idempotency keys are purged with the same retention and interval as the bookings keys.
       ...receivablesScheduledJobs({
         batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
@@ -195,27 +254,14 @@ async function main(): Promise<void> {
     onTickError: (error) =>
       alerts.alert('scheduler_tick_failed', { error: error instanceof Error ? error.message : String(error) }),
   });
+  const domainEventFailedHook = domainEventDeadLetterOnFailed({ systemPool, ids, alerts });
   worker.on('failed', (job, err) => {
     logger.error(
       { jobId: job?.id, type: job?.name, attempts: job?.attemptsMade, error: err.message },
       'event job failed',
     );
-    // H-3: retries exhausted → dead letter + alert. No silent drops (ADR-0006).
-    if (job && job.attemptsMade >= (job.opts.attempts ?? 1)) {
-      void recordDeadLetter(
-        systemPool,
-        {
-          queue: DOMAIN_EVENTS_QUEUE,
-          jobId: String(job.id),
-          jobName: job.name,
-          tenantId: typeof job.data?.tenantId === 'string' ? job.data.tenantId : null,
-          payload: job.data,
-          error: err.message,
-          attempts: job.attemptsMade,
-        },
-        { ids, alerts },
-      );
-    }
+    // H-3 / I5 slice 1 A1: retries exhausted → dead letter (envelope ids only) + alert; a job still retrying is not dead-lettered.
+    domainEventFailedHook(job, err);
   });
 
   // ADR-0014: keep monthly audit partitions created ahead (daily, and once at start).
@@ -237,7 +283,7 @@ async function main(): Promise<void> {
     await stopRelay();
     await scheduler.stop();
     // BIL-07: the headless browser is closed with the workers, so the process does not exit with Chromium running.
-    await stopDocumentWorkers({ worker, publisher, documents });
+    await stopDocumentWorkers({ worker, renderWorker, renderQueue, publisher, documents });
     await systemPool.end();
     await appPool.end();
     await stopTelemetry();

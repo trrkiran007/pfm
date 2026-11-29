@@ -106,3 +106,55 @@ The follow-ups listed above were accepted with their proposed defaults:
 - An explicit, audited reversal of a credit application is a cause of `paid` → `partially_paid` |
   `posted` and `partially_paid` → `posted`, alongside payment reversal and cheque bounce. No new state
   or transition is added.
+
+## Addendum C (2026-11-27, owner ruling OQ-141; I5 slice 4 fix pass)
+
+- Razorpay reports `payment.failed` per attempt and the payer may retry on the same order, so an attempt failure is recorded and
+  counted and never moves the order. An online payment moves `initiated` → `failed` only when a sweep confirms through the
+  gateway that the order is unpaid after its validity window (stored setting `online_order_validity_minutes`, default 24 hours);
+  only then is `payment.failed.v1` emitted.
+- A verified gateway capture (signed webhook, server verification or the sweep) moves an online payment `failed` → `success`,
+  posted normally (OQ-142: under the entity and receipt series the order was opened with). This transition is reached only from
+  gateway truth: the domain exposes it as `gatewayCaptureTransition` beside the unchanged generic machine, and the database
+  guard of migration 0066 admits it for online payments.
+- Online machine: `initiated` → `success` | `failed`; `failed` → `success` (capture only); `success` → `reversed`.
+
+## Addendum D (2026-11-27, OQ-152 to OQ-158; I5 slice 5 and its fix pass)
+
+Records what I5 slice 5 built for PAY-07 and the owner rulings of its review; it adds no state or transition.
+
+Reversal requests
+
+- A reversal request is a `payment_approval` row of kind `reversal` (migrations 0070 and 0071): the requester (`created_by`),
+  the requester's reason (1 to 500 characters, staff only, never in the audit log or an event), and the decision, its reason,
+  decider and time as for the recording approvals. One request waits per payment (partial unique index); a rejected request
+  may be followed by a new one; the reason and the requester never change; a decision is given once. The generic recording
+  approval decision never touches a reversal row.
+- The requester never decides their own request, whatever roles they hold (domain rule and database check).
+- Legal sources only: an online or offline `success` and a `cleared` cheque (OQ-07); anything else is 409 `INVALID_STATE`
+  (`not_reversible`), a second waiting request `reversal_pending`, a decided one `reversal_decided`. The database refuses a
+  request for any other source, and a move to `reversed` without a reversal request approved since the payment last changed.
+- Permissions follow the BRD matrix row "Payment reversal": an accountant `request`s and a tenant administrator `create`s a
+  request; a property manager `approve`s and a tenant administrator `update`s (decides) one. Front desk, auditor and consumer
+  do neither.
+
+The approval
+
+- An approval is a money write like any other (OQ-155): it runs the full posting-gate check of ADR-0015 (gate `FOR SHARE`, the
+  issuer on the property-local day; 409 `ENTITY_CHANGE_PENDING` while a change is pending) and posts only under the entity the
+  payment was recorded with (409 `INVALID_STATE` `entity_changed` once another is in force, as a cheque status change). A
+  rejection moves no money and is always allowed. A waiting request blocks a collecting-entity change
+  (`ENTITY_CHANGE_BLOCKED`, blocker `reversal_pending`), as an unsettled payment does.
+- One posting transaction in the ADR-0015 lock order reverses exactly what the payment did (the credit its lot gave later
+  invoices newest first, its allocations, its lot; one `payment_reversed` ledger row on the posting day), cancels the receipt
+  keeping its number (cause `payment_reversed`) and, for a cheque, appends the history step `cleared` → `reversed`. The receipt
+  is read and checked before any money moves and written last.
+- The rule that a waiting reversal request blocks a bounce of the same cheque is a defence-in-depth guard that cannot fire:
+  only a cleared cheque can carry a request and a cleared cheque cannot bounce (OQ-153).
+- An online reversal moves only our books: no gateway refund is made (PAY-13 is R1); staff refund the payer outside the system.
+  `receivables.payment.reversed.v1` carries the payment's optional `purpose` and `bookingId` (OQ-157).
+
+Consequence (OQ-158)
+
+- The four-eyes rule stays: a property whose only staff is one tenant administrator, with no property manager, cannot reverse a
+  payment until a second person who may decide is invited.

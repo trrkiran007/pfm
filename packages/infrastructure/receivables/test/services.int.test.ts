@@ -11,6 +11,7 @@ import type { Actor, Grant } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { allocateSeriesNumber } from '../src/allocation';
 import { ReceivablesBankVault, parseReceivablesKek } from '../src/bank-vault';
+import { ReceivablesGatewayVault } from '../src/gateway-vault';
 import { PgReceivablesUnitOfWork } from '../src/unit-of-work';
 import { startDb, type TestDb } from './support/db';
 
@@ -72,6 +73,7 @@ function world(property: string = ids.next(), tenant: string = ids.next()): Worl
     },
     modules: { isEnabled: async () => true },
     bank: new ReceivablesBankVault(KEK),
+    gatewaySecrets: new ReceivablesGatewayVault(KEK),
     flags: { isEnabled: async () => true },
     numberLookups: { hit: async () => ({ allowed: true }) },
     // I4 slice 2: no billing party is read by these I4 slice 1 scenarios.

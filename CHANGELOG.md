@@ -2,6 +2,89 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## v0.1.0-i5 — I5 Payments & Gapless Receipts (2026-11-29)
+
+### Attribution note (owner ruling 2026-11-26)
+- Many I4 commits (the 109 from slices 1 to 4, relabelled at the I4 release, and further commits from slices 5 to 8) and the 14 commits of I5 slice 0 were written by writer subagents running on Claude Haiku 5.5 or Sonnet 5.5. Their `Co-Authored-By` trailers were relabelled to Claude Opus 5.5 by message-only rewrites. The code is unchanged and the original messages are kept on the local `backup/*-pre-trailer` branches. History on `main` is not rewritten again. From I5 slice 1 on, subagents run on Opus, and any commit by another model keeps its true trailer.
+
+### Added (I5 slice 0: I4 carry-overs)
+- Render queue for invoice PDFs, cancelled-invoice re-renders and statement exports, fed from the outbox with one job per event, idempotent, retried with backoff and dead-lettered once with an alert on any final failure; dead letters hold ids only (BIL-07, BIL-13, RCT-01, ADR-0006, CLAUDE.md sections 9 and 10).
+- One validated S3 client factory for every context, and optional server-side encryption on stored objects and signed uploads (API-07, ADR-0008, OQ-109).
+- Bucket access checks (anonymous access denied, UUID-only keys, expiring signed links) and an unapplied production bucket policy template (OQ-109).
+
+### Added (I5 slice 1: settings, gateway credential, payment rules)
+- Payment, cheque and receipt state machines, approval rules for offline payments, oldest-due-first allocation at invoice level with a line breakdown, and the amount in words, all pure and in integer paise (ADR-0011, BR-PAY-04, BR-PAY-06, BR-PAY-07, PAY-06, RCT-03, OQ-104, OQ-105, OQ-106, OQ-112, OQ-114).
+- Payment settings (`/payment-settings`) and a write-only, envelope-encrypted gateway credential per collecting entity (`/collecting-entities/{entityId}/gateway-credential`), guarded in the database against edits of its secrets and of its replacement chain (PAY-02, PAY-08, BR-PAY-09, OQ-110, OQ-111, OQ-115). Migrations 0045, 0046, 0048, 0049 (receivables) and 0047 (tenancy: the three P1 flags, OQ-113).
+
+### Added (I5 slice 9: P1 convenience fee, settlement import, receipt copies, behind flags)
+- Convenience fee per property and online method, absorbed by default or payer-borne, its own line on the order, payment, receipt and daily summary; flag `pay.convenience_fee` off at platform level until the fee's tax treatment is ruled (PAY-09, OQ-08, Q-12, OQ-186 to OQ-189).
+- Settlement report import and matching with the settlement lag and line types, idempotent on the file, unmatched lines alerted through the outbox, never a payment change; flag `pay.settlement_import` (PAY-11, NFR-13, OQ-190 to OQ-192).
+- Staff re-print and re-send of a receipt marked "Duplicate", no new number, rendered at low priority, idempotent and capped; flag `rct.duplicate_reprint` (RCT-07, OQ-161, OQ-193 to OQ-196).
+- Migrations 0080 to 0088; OpenAPI additive.
+
+### Fixed (I5 slice 9)
+- Rate-limit tests no longer straddle a fixed window (NFR-07, OQ-185).
+- The worker logs an event no consumer handles instead of acknowledging it silently (ADR-0006).
+- Receipt copies: a repeated Idempotency-Key answers the first copy and is never rate limited; another property's requests never use a receipt's re-send cap (RCT-07, NFR-08, OQ-202).
+- The settlement alert fires once under concurrent delivery; a stale copy render never overwrites a recorded copy (PAY-11, RCT-07, OQ-203).
+- The default settlement lag is 5 days, migration 0089 (PAY-11, OQ-201).
+
+### Added (I5 slice 8: payment screens, checkout, public verification, browser journeys)
+- Staff payment screens: record with the server's allocation preview, approvals, cheque register, reversals (server filter `reversalRequest=pending`), payment and receipt detail, receipt number search, daily collections, payment settings and the write-only gateway credential, the document template (PAY-01 to PAY-10, RCT-01 to RCT-08, OQ-180, OQ-181).
+- Consumer online payment through Razorpay Standard Checkout or the local fake checkout, decided before any order, always verified by the server; my payments and my receipts (PAY-01, PAY-03, OQ-177, OQ-179).
+- Public `/verify/receipts` page outside any session, token from the fragment in a POST body, fragment cleared (RCT-08, OQ-160, OQ-182).
+- Seed: a synthetic fake gateway credential per collecting entity; staff payment detail names the gateway ids (PAY-03, OQ-178).
+- Browser journeys E2E-03, E2E-04 and E2E-05 at 360 and 1280 px with keyboard and axe (NFR-15, OQ-176).
+
+### Added (I5 slice 7: daily collections and receipt number search)
+- Daily collection summary `GET .../collections/daily` by mode, collector and both, with cheques subject to realisation shown apart, reversals and bounces on their posting day, and pending payments as at the day's end (PAY-10, OQ-167, OQ-169, OQ-171, OQ-173).
+- Front desk sees its own collections through a new self-scoped `collections` grant (OQ-168).
+- Staff receipt number search, and the number without its series prefix on invoices and receipts (ADR-0008 A1 and addendum C, OQ-116, OQ-170); the number budget is per tenant and user (OQ-172).
+
+### Added (I5 slice 6: receipt PDFs, template, delivery, verification)
+- Per-property document template with logo, signature and footer, versioned and recorded with each receipt and each invoice posted after the change (RCT-04, OQ-100, OQ-162).
+- Receipt PDFs rendered by the worker within 60 seconds from facts fixed at issue, a key per render, names printed as at issue and a dash after erasure; cancelled and provisional copies (RCT-01, RCT-03, RCT-06, BR-PAY-05, OQ-161).
+- Signed receipt PDF links for staff and `/me`, the staff instrument link, and delivery after render on the plan's channels (API-07, RCT-05, OQ-108).
+- Public verification `POST /api/v1/public/receipts/verifications` answering five fields, with a tenant-carrying token printed as a QR and code in the link fragment (RCT-08, OQ-159, OQ-160, OQ-163, ADR-0008 addendum B, ADR-0017).
+
+### Added (I5 slice 5: payment reversal with approval, partial payment and advance)
+- Payment reversal with four-eyes approval: request, approve and reject routes; approval reverses allocations and applied credit, reopens invoices, writes one ledger row and cancels the receipt keeping its number; online reversals move only our books (PAY-07, RCT-06, BR-PAY-08, OQ-07, OQ-152 to OQ-158, ADR-0011 addendum D). Migrations 0070 and 0071 (receivables).
+- A reversal approval runs the full posting-gate check, and a waiting reversal request blocks a collecting-entity change (OQ-155).
+- Event `receivables.payment.reversed.v1` with optional `purpose` and `bookingId`; `receipt.cancelled.v1` cause `payment_reversed` (OQ-157).
+- Order validity window editable in payment settings (OQ-150); 409 `ENTITY_CHANGE_PENDING` dropped from the order routes (OQ-151).
+- Partial payments, overpayment advance and its application by the next invoice run proven end to end (PAY-02, BR-BIL-05, E2E-05 at API level).
+
+### Added (I5 slice 4: online payments, webhook, server verification)
+- Online orders for staff and consumers through Razorpay hosted checkout, bounded by the partial-payment setting, with server-to-server verification; success only from a verified webhook or verification, idempotent on the gateway payment id (PAY-01, PAY-02, PAY-03, PAY-08, BR-PAY-01, BR-PAY-02, BR-PAY-09, OQ-08, OQ-101, OQ-102, OQ-111). Migrations 0064 to 0069 (receivables).
+- Webhook `POST /api/v1/webhooks/payments/razorpay/{tenantId}/{credentialId}`: stored as a projection without personal data, answered 200, applied inline with a worker backstop (OQ-143, OQ-144, ADR-0016).
+- Captured money always reaches the ledger: retries after a failed attempt, late captures (ADR-0011 addendum C), a 24-hour order validity sweep, second captures and amount mismatches as advance credit, paid-meanwhile advance with a notice to the billing contact and opener (BR-PAY-03, OQ-141, OQ-142, OQ-145, OQ-146, OQ-149).
+- Events `receivables.payment.failed.v1` and `receivables.gateway-event.received.v1`; optional `purpose` and `bookingId` on `payment.succeeded.v1` (OQ-147).
+- A collecting entity's gateway credential keeps its tenant, property and entity and is never deleted (OQ-148).
+
+### Added (I5 slice 3: cheques, bounce, bounce charge, credit on receipt)
+- Cheques recorded with number, date and bank; provisional receipts watermarked "Subject to Realisation" at `received`; deposit, clearance and bounce through `POST .../payments/{paymentId}/cheque-status`, with credit on receipt on or off (PAY-04, PAY-05, BR-PAY-05, RCT-06, E2E-04, OQ-05, OQ-129, OQ-132). Migrations 0056 to 0063 (receivables).
+- A bounce reverses its allocations exactly, reopens the invoices, reverses the applied credit of its lot, cancels the receipt keeping its number and may raise a bounce-charge invoice; an unpostable charge is skipped with an alert and a charge may be waived per bounce (BR-MNY-03, BR-MNY-04, BR-MNY-05, OQ-103, OQ-126, OQ-127, OQ-131, OQ-133, ADR-0015 addendum F).
+- Instrument photo uploads through a server-issued key and signed link, Idempotency-Key required (API-07, OQ-119, OQ-134, OQ-135); `duplicateCheque` and `bounceChargeNotPostable` warnings (OQ-130, OQ-136); payment detail with cheque history and a payments list filtered by mode and state.
+- Events `receivables.cheque.bounced.v1` and `receivables.cheque.bounce-charge-skipped.v1`; `payment.succeeded.v1` requires `realisation` and `postedOn`, receipt events carry `receiptVersion` (OQ-128).
+
+### Fixed (I5 slice 3)
+- The 0050 instrument key check, invalid in PostgreSQL, is corrected forward in 0056.
+
+### Added (I5 slice 2: offline payments, approvals, gapless receipts)
+- Offline payments (cash, bank transfer, UPI, demand draft) recorded, confirmed and rejected under the approval rules, allocated oldest due first or manually, posted with a gapless receipt number in one transaction (PAY-04, PAY-06, BR-PAY-04, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, BR-MNY-04, BR-MNY-05, OQ-114, OQ-120 to OQ-125).
+- Staff payments and receipts lists and detail, `/me/payments` and `/me/receipts` (BR-ACC-02, OQ-118); receipt series in the number-series routes (RCT-02, ADM-04, OQ-121); payment entry types on statements (BIL-13, OQ-117).
+
+### Fixed (I5 slice 2)
+- An impossible payment date is a validation error (400), not a server error.
+- An invoice with any payment allocation can no longer be cancelled (BR-BIL-08).
+
+### Fixed (I5 slice 1)
+- Dead letters for domain events store the event's ids only, never its payload (BR-COM-04, CLAUDE.md section 10).
+- A state machine refuses a corrupt state name instead of throwing.
+
+### Fixed (I5 slice 0)
+- The BR-ACC-02 move-out test uses the property's local date, so it no longer fails between 00:00 and 05:30 IST.
+
 ## v0.1.0-i4 — I4 Billing & Maintenance Fee Runs (2026-11-25)
 
 ### Added (I4 slice 1: receivables foundation)

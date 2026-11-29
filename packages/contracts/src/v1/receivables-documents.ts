@@ -41,15 +41,27 @@ const StatementLineView = z
   .object({
     seq: z.number().int(),
     businessDate: LocalDateSchema,
-    /** m9 (fix 3): the ledger's closed entry types (BR-MNY-04); a new type is a new contract version. */
-    entryType: z.enum([
-      'opening_due',
-      'opening_advance',
-      'invoice_posted',
-      'invoice_cancelled',
-      'credit_applied',
-      'credit_reversed',
-    ]),
+    /**
+     * m9 (fix 3): the ledger's entry types (BR-MNY-04). OQ-117 / OQ-121: the payment types are appended additively before
+     * general availability; clients must tolerate a value they do not know.
+     */
+    entryType: z
+      .enum([
+        'opening_due',
+        'opening_advance',
+        'invoice_posted',
+        'invoice_cancelled',
+        'credit_applied',
+        'credit_reversed',
+        'payment_received',
+        'payment_reversed',
+        'cheque_bounced',
+        'allocation_cleared',
+      ])
+      .openapi({
+        description:
+          'The ledger entry type (BR-MNY-04). OQ-121: values may be added before general availability; clients must tolerate unknown values.',
+      }),
     refType: z.string(),
     refId: UuidV7Schema,
     balanceDeltaMinor: z.number().int(),

@@ -6,3 +6,4 @@ export * from './join-approval-grant';
 export * from './member-invitation-request';
 export * from './queries';
 export * from './public';
+export * from './staff-names';

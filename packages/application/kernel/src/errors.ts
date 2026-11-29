@@ -53,6 +53,14 @@ export const AppErrorCodes = {
   PREVIEW_STALE: 'PREVIEW_STALE',
   ALREADY_INVOICED: 'ALREADY_INVOICED',
   RUN_NOT_DUE: 'RUN_NOT_DUE',
+  // I5 slice 2 fix (PAY-06, architect M4): a recorded manual allocation that went stale before confirmation.
+  ALLOCATION_STALE: 'ALLOCATION_STALE',
+  // I5 slice 4 (PAY-01 to PAY-03, PAY-08, NFR-13): online payments through the gateway.
+  GATEWAY_NOT_CONFIGURED: 'GATEWAY_NOT_CONFIGURED',
+  GATEWAY_UNAVAILABLE: 'GATEWAY_UNAVAILABLE',
+  WEBHOOK_SIGNATURE_INVALID: 'WEBHOOK_SIGNATURE_INVALID',
+  // I5 slice 7 fix (PAY-10, architect m7): a day with more reversal or pending lines than one summary lists (422).
+  COLLECTION_LINES_LIMIT: 'COLLECTION_LINES_LIMIT',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -113,6 +121,12 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   // I4 slice 5 (BIL-05): a second live recurring run of a period and a stale preview are conflicts.
   RUN_EXISTS: 409,
   PREVIEW_STALE: 409,
+  // I5 slice 2 fix (architect M4): a stale manual allocation at confirmation is a conflict with the invoices' current state.
+  ALLOCATION_STALE: 409,
+  // I5 slice 4: a webhook whose signature does not verify is a bad request; the gateway unreachable is a retryable 503. A
+  // collecting entity without a gateway credential is a business rule (422, the default).
+  WEBHOOK_SIGNATURE_INVALID: 400,
+  GATEWAY_UNAVAILABLE: 503,
   // A5 (M7): a run posted before its invoice date is a business rule violation (422, the default).
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

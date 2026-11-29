@@ -84,6 +84,12 @@ interface IdempotencyKeyInput {
 /** N1: number lookups a user may make per minute; past it the answer is 429 RATE_LIMITED, as for residency's sensitive lookups. */
 export const NUMBER_LOOKUPS_PER_MINUTE = 30;
 
+/**
+ * OQ-172 (coordinator default, 2026-11-28): the invoice and the receipt number searches spend one budget per tenant and user (the
+ * I4 key named the user only). A recorded constant, not a BRD setting.
+ */
+export const numberBudgetKey = (tenantId: string, userId: string): string => `number:${tenantId}:${userId}`;
+
 const invoiceScope = (e: Entered, propertyId: string, userId: string) => ({
   tenantId: e.tenantId,
   propertyId,
@@ -354,7 +360,11 @@ export class InvoiceService {
     const e = await enter(this.d, actor, propertyId, 'invoice:read', meta, { type: 'invoice' });
     if (!e.ok) return e;
     if (filter.number !== undefined) {
-      const hit = await this.d.numberLookups.hit(`number:${actor.userId}`, NUMBER_LOOKUPS_PER_MINUTE, 60);
+      const hit = await this.d.numberLookups.hit(
+        numberBudgetKey(e.value.tenantId, actor.userId),
+        NUMBER_LOOKUPS_PER_MINUTE,
+        60,
+      );
       if (!hit.allowed)
         return err(
           appError(AppErrorCodes.RATE_LIMITED, 'Too many number lookups; try again later', [

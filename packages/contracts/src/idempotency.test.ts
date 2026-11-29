@@ -48,6 +48,9 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/bookings/{bookingId}/cancel',
       'POST /properties/{propertyId}/amenities/{amenityId}/closures',
       'POST /properties/{propertyId}/collecting-entities',
+      // I5 slice 1 (ADR-0007, PAY-08, BR-PAY-09): replacing a gateway credential is a write that changes money-moving secrets, so a
+      // repeated request must not rotate twice. Appended in route order; the existing entries are unchanged.
+      'PUT /properties/{propertyId}/collecting-entities/{entityId}/gateway-credential',
       'POST /properties/{propertyId}/number-series',
       'POST /properties/{propertyId}/invoices',
       'POST /properties/{propertyId}/invoices/{invoiceId}/cancel',
@@ -62,6 +65,35 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/invoice-runs',
       'POST /properties/{propertyId}/invoice-runs/{runId}/post',
       'POST /properties/{propertyId}/invoice-runs/{runId}/resume',
+      // I5 slice 2 (ADR-0007, PAY-04, BR-PAY-07, OQ-113 ruling: the list may gain new entries, existing ones unchanged): recording
+      // an offline payment and confirming a pending one create money, so a repeated request must not post twice. Appended in
+      // route order (the payment routes are appended to the table); a rejection moves no money and is versioned only.
+      'POST /properties/{propertyId}/payments/offline',
+      'POST /properties/{propertyId}/payments/{paymentId}/confirm',
+      // I5 slice 3 (ADR-0007, PAY-05, OQ-113 ruling: the list may gain new entries, existing ones unchanged): a cheque status
+      // clears or reverses money and may raise a bounce charge, so a repeated request must not apply twice. Appended in route
+      // order; the instrument upload signs a link and writes no money, so it is not marked.
+      'POST /properties/{propertyId}/payments/{paymentId}/cheque-status',
+      // I5 slice 3 fix pass 2 (OQ-135 ruling: the instrument upload requires the key so a retry never issues a second key).
+      // Appended; the existing entries and their order are unchanged.
+      'POST /properties/{propertyId}/payments/instrument-uploads',
+      // I5 slice 4 (ADR-0007, PAY-01, PAY-03, OQ-113 ruling: the list may gain new entries, existing ones unchanged): an online
+      // order creates a payment at the gateway and a verification may post one, so a repeated request must not do either twice.
+      // Appended in route order; the webhook is idempotent on the gateway event and payment ids, not on a header.
+      'POST /properties/{propertyId}/payments/online/orders',
+      'POST /properties/{propertyId}/payments/{paymentId}/verify',
+      'POST /me/invoices/{invoiceId}/pay',
+      'POST /me/payments/{paymentId}/verify',
+      // I5 slice 5 (ADR-0007, PAY-07, OQ-113, OQ-152): requesting and approving a payment reversal are keyed writes.
+      'POST /properties/{propertyId}/payments/{paymentId}/reversal-requests',
+      'POST /properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/approve',
+      // I5 slice 6 (ADR-0007, RCT-04, OQ-100, OQ-113; the OQ-135 precedent): a template image upload issues and records a key,
+      // so a retried request must return the same key, freshly signed. Appended; the existing entries are unchanged.
+      'POST /properties/{propertyId}/document-template/image-uploads',
+      // I5 slice 9 fix (coordinator default C7, OQ-113 ruling: appended): a re-print and a re-send honour an optional key, so a
+      // retried request answers the first copy. Appended in route order; the existing entries are unchanged.
+      'POST /properties/{propertyId}/receipts/{receiptId}/reprints',
+      'POST /properties/{propertyId}/receipts/{receiptId}/resend',
     ]);
   });
 });

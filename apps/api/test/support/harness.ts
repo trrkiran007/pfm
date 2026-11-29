@@ -1,11 +1,12 @@
 import type { INestApplication } from '@nestjs/common';
 import { FakeInvitationSender, FakeOtpSender, Argon2PasswordHasher } from '@propsquare/infrastructure-identity';
 import { FakeUploadSigner } from '@propsquare/infrastructure-tenancy';
-import { InMemoryRateLimiter, loadEnv, UuidV7Generator } from '@propsquare/platform';
+import { InMemoryRateLimiter, loadEnv, UuidV7Generator, type Logger } from '@propsquare/platform';
 import type { Clock } from '@propsquare/shared-kernel';
 import request from 'supertest';
 import type { Test } from 'supertest';
 import { buildServices, type Built } from '../../src/composition/build';
+import type { FakeCheckoutPort } from '../../src/http/fake-checkout';
 import { createApp } from '../../src/create-app';
 import { startDb, type TestDb } from './db';
 
@@ -50,6 +51,8 @@ export interface Harness {
   readonly uploads: FakeUploadSigner;
   readonly ids: UuidV7Generator;
   readonly server: ReturnType<INestApplication['getHttpServer']>;
+  /** I5 slice 8 (OQ-101): the fake gateway's local checkout step, when the harness serves it. */
+  readonly fakeCheckout?: FakeCheckoutPort | undefined;
   req(method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, o?: ReqOptions): Test;
   get(path: string, token?: string | null, query?: Record<string, string | number | undefined>): Test;
   post(path: string, token?: string | null, body?: unknown): Test;
@@ -77,6 +80,12 @@ export interface HarnessOptions {
   corsOrigins?: readonly string[];
   /** The minimum client version the API reports (API-05). The configured default is 0.0.0 (env.example). */
   minClientVersion?: string;
+  /** I5 slice 6 fix: trust this many proxy hops (production trusts 1), so X-Forwarded-For names the source. Off by default. */
+  trustProxy?: number;
+  /** I5 slice 6 fix: the logger of the access and error log lines (a test captures them). None by default. */
+  logger?: Logger;
+  /** I5 slice 8 (OQ-101): serve the fake gateway's local checkout step, returning the browser only to these origins. */
+  fakeCheckout?: { readonly returnOrigins: readonly string[] };
 }
 
 /** The whole API against a throwaway PostgreSQL: production pipeline, fake senders and clock injected. */
@@ -102,6 +111,11 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     {
       ...(opts.rateLimiter ? { rateLimiter: new InMemoryRateLimiter() } : {}),
       ...(opts.corsOrigins ? { corsOrigins: opts.corsOrigins } : {}),
+      ...(opts.trustProxy !== undefined ? { trustProxy: opts.trustProxy } : {}),
+      ...(opts.logger ? { logger: opts.logger } : {}),
+      ...(opts.fakeCheckout && built.fakeCheckout
+        ? { fakeCheckout: { port: built.fakeCheckout, returnOrigins: opts.fakeCheckout.returnOrigins } }
+        : {}),
     },
   );
   await app.init();
@@ -126,6 +140,7 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     uploads,
     ids: new UuidV7Generator(),
     server,
+    fakeCheckout: opts.fakeCheckout ? built.fakeCheckout : undefined,
     req,
     get: (path, token, query) => req('get', path, { token, query }),
     post: (path, token, body) => req('post', path, { token, body: body ?? {} }),

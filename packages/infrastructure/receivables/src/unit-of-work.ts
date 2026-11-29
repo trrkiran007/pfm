@@ -24,6 +24,7 @@ import {
 } from '@propsquare/platform';
 import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
 import { ReceivablesErrorCodes } from '@propsquare/domain-receivables';
+import { PgCollectionsReader } from './collections-repository';
 import {
   PgAccountRepository,
   PgCreditRepository,
@@ -40,7 +41,12 @@ import {
 } from './catalogue-repositories';
 import { PgInvoiceRunItemRepository, PgInvoiceRunRepository } from './invoice-run-repositories';
 import { PgParkingBillingRepository } from './parking-billing-repository';
+import { credentialInTenant, PgGatewayCredentialRepository, PgPaymentSettingsRepository } from './payment-repositories';
+import { PgReceiptReprintRepository, PgSettlementRepository } from './p1-repositories';
+import { PgPaymentRepository, PgReceiptRepository } from './offline-payment-repositories';
 import { PgStatementExportRepository } from './statement-export-repository';
+import { PgGatewayEventRepository } from './gateway-events';
+import { PgDocumentTemplateRepository, PgReceiptDocumentRepository } from './document-repositories';
 import { PgReconciliationFindingRepository, PgReconciliationReader } from './reconciliation-repositories';
 import {
   DrizzleChangeUsageRepository,
@@ -203,6 +209,46 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
     });
   }
 
+  /** I5 slice 4 fix (OQ-143, ADR-0016): the webhook's one lookup, in a transaction whose RLS context names the tenant. */
+  async gatewayCredentialInTenant(tenantId: string, credentialId: string) {
+    return withTenantTransaction(this.d.pool, { tenantId }, ({ client }) =>
+      credentialInTenant(client, tenantId, credentialId),
+    );
+  }
+
+  /** I5 slice 4 fix (OQ-141): the tenant's online payments still initiated, created before the instant (a tenant-scoped read). */
+  async initiatedOnlineOrders(
+    tenantId: string,
+    createdBefore: Date,
+    limit: number,
+  ): Promise<{ readonly id: string; readonly propertyId: string }[]> {
+    return withTenantTransaction(this.d.pool, { tenantId }, async ({ client }) => {
+      const { rows } = await client.query<{ id: string; property_id: string }>(
+        `SELECT id, property_id FROM receivables.payment
+          WHERE tenant_id = $1 AND channel = 'online' AND state = 'initiated' AND created_at < $2 AND deleted_at IS NULL
+          ORDER BY created_at, id LIMIT $3`,
+        [tenantId, createdBefore, limit],
+      );
+      return rows.map((r) => ({ id: r.id, propertyId: r.property_id }));
+    });
+  }
+
+  /** I5 slice 4 fix (OQ-143, NFR-13): the tenant's signed events unprocessed since before the instant, per property. */
+  async unprocessedGatewayEvents(
+    tenantId: string,
+    receivedBefore: Date,
+  ): Promise<{ readonly propertyId: string; readonly count: number; readonly oldestReceivedAt: Date }[]> {
+    return withTenantTransaction(this.d.pool, { tenantId }, async ({ client }) => {
+      const { rows } = await client.query<{ property_id: string; n: string; oldest: Date }>(
+        `SELECT property_id, count(*)::text AS n, min(received_at) AS oldest FROM receivables.gateway_event
+          WHERE tenant_id = $1 AND signature_valid AND processed_at IS NULL AND received_at < $2
+          GROUP BY property_id ORDER BY property_id`,
+        [tenantId, receivedBefore],
+      );
+      return rows.map((r) => ({ propertyId: r.property_id, count: Number(r.n), oldestReceivedAt: r.oldest }));
+    });
+  }
+
   storedIdempotency(
     scope: { tenantId: string; propertyId: string },
     actorId: string,
@@ -290,6 +336,19 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       invoices: new PgInvoiceRepository(client, tenantId, propertyId, actor),
       statementExports: new PgStatementExportRepository(client, tenantId, propertyId, actor),
       parkingBilling: new PgParkingBillingRepository(client, tenantId, propertyId, actor),
+      paymentSettings: new PgPaymentSettingsRepository(client, tenantId, propertyId, actor),
+      gatewayCredentials: new PgGatewayCredentialRepository(client, tenantId, propertyId, actor),
+      payments: new PgPaymentRepository(client, tenantId, propertyId, actor),
+      receipts: new PgReceiptRepository(client, tenantId, propertyId, actor),
+      // I5 slice 7 (PAY-10, migration 0077): the day's collection facts in one statement.
+      collections: new PgCollectionsReader(client, tenantId, propertyId),
+      gatewayEvents: new PgGatewayEventRepository(client, tenantId, propertyId, actor),
+      // I5 slice 6 (RCT-01, RCT-04, migrations 0072 and 0073).
+      documentTemplates: new PgDocumentTemplateRepository(client, this.d.ids, tenantId, propertyId, actor),
+      receiptDocuments: new PgReceiptDocumentRepository(client, tenantId, propertyId, actor),
+      // I5 slice 9 (PAY-11, RCT-07, migrations 0081 and 0082).
+      settlements: new PgSettlementRepository(client, tenantId, propertyId, actor),
+      receiptReprints: new PgReceiptReprintRepository(client, tenantId, propertyId, actor),
       renderClaims: {
         take: async ({ consumer, subjectId, ownerId, leaseUntil, now }) => {
           // The claim is taken when it is free or its lease has lapsed by the injected clock (never the database clock).
@@ -301,6 +360,15 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
                WHERE receivables.render_claim.lease_expires_at <= $8
              RETURNING id`,
             [this.d.ids.next(), tenantId, propertyId, consumer, subjectId, ownerId, leaseUntil, now],
+          );
+          return rows.length === 1;
+        },
+        holds: async ({ consumer, subjectId, ownerId }) => {
+          // F2: the claim is still this owner's (a lapsed lease another render took over is not).
+          const { rows } = await client.query(
+            `SELECT 1 FROM receivables.render_claim
+              WHERE tenant_id = $1 AND property_id = $2 AND consumer = $3 AND subject_id = $4 AND owner_id = $5`,
+            [tenantId, propertyId, consumer, subjectId, ownerId],
           );
           return rows.length === 1;
         },

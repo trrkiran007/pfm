@@ -45,6 +45,12 @@ export const EnvSchema = z.object({
   S3_BUCKET: z.string().default('propsquare-local'),
   S3_ACCESS_KEY_ID: z.string().optional(),
   S3_SECRET_ACCESS_KEY: z.string().optional(),
+  /** CLAUDE.md section 11: SSE-S3 for stored documents. Required by the production bucket policy; off for the local store. */
+  /** I5 slice 0 fix F6: optional (OQ-109 is open); empty means unset; the adapters send only AES256. */
+  S3_SERVER_SIDE_ENCRYPTION: z
+    .enum(['AES256'])
+    .optional()
+    .or(z.literal('').transform(() => undefined)),
   /** m13 (fix 3, OQ-77): the web app's origin; signed-in deep links in documents are built on it (no trailing slash). */
   WEB_BASE_URL: z.string().url().default('http://localhost:3001'),
   /** Browser origins allowed to call the API (web client). Comma-separated. */
@@ -101,6 +107,13 @@ export const EnvSchema = z.object({
   RUN_STALE_AFTER_MS: z.coerce.number().int().min(60_000).max(86_400_000).default(1_800_000),
   /** R-01: how often the nightly reconciliation runs (it never corrects a value; it records findings). */
   RECONCILE_INTERVAL_MS: z.coerce.number().int().min(60_000).max(604_800_000).default(86_400_000),
+  /**
+   * I5 slice 4 fix (architect m14, OQ-101): the payment gateway adapter, `fake` or `razorpay`. Unset means the fake in development
+   * and test; elsewhere `razorpay` (the composition roots refuse `fake` outside development and test at startup).
+   */
+  PAYMENT_GATEWAY: z.enum(['fake', 'razorpay']).optional(),
+  /** I5 slice 4 fix (OQ-141): how often online orders past their window are asked of the gateway, per tenant. */
+  ONLINE_ORDER_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(300_000),
 });
 export type Env = z.infer<typeof EnvSchema>;
 

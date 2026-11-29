@@ -18,7 +18,23 @@ import { AuditController } from './modules/audit.controller';
 import { AmenitiesController } from './modules/amenities.controller';
 import { BookingsController } from './modules/bookings.controller';
 import { ReceivablesController } from './modules/receivables.controller';
+import { ReceivablesPaymentsController } from './modules/receivables-payments.controller';
+import { ConsumerP1Controller, ReceivablesP1Controller } from './modules/receivables-p1.controller';
+import {
+  ConsumerPaymentsController,
+  ReceivablesOfflinePaymentsController,
+} from './modules/receivables-offline-payments.controller';
+import {
+  ConsumerOnlinePaymentsController,
+  RazorpayWebhookController,
+  ReceivablesOnlinePaymentsController,
+} from './modules/receivables-online-payments.controller';
 import { InvoicesController } from './modules/invoices.controller';
+import {
+  ConsumerReceiptDocumentsController,
+  PublicReceiptVerificationController,
+  ReceiptDocumentsController,
+} from './modules/receipt-documents.controller';
 import { StatementsController } from './modules/statements.controller';
 import { ConsumerDocumentsController } from './modules/consumer-documents.controller';
 import { ReceivablesCatalogueController } from './modules/receivables-catalogue.controller';
@@ -62,6 +78,18 @@ export class AppModule {
       controllers: [
         HealthController,
         ReceivablesController,
+        ReceivablesPaymentsController,
+        // I5 slice 9 (Q-12): the P1 routes behind their flags.
+        ReceivablesP1Controller,
+        ConsumerP1Controller,
+        ReceivablesOfflinePaymentsController,
+        ConsumerPaymentsController,
+        ReceivablesOnlinePaymentsController,
+        ConsumerOnlinePaymentsController,
+        RazorpayWebhookController,
+        ReceiptDocumentsController,
+        ConsumerReceiptDocumentsController,
+        PublicReceiptVerificationController,
         InvoicesController,
         StatementsController,
         ConsumerDocumentsController,

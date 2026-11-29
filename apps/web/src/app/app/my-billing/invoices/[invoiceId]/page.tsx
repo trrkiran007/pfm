@@ -2,16 +2,30 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
-import { BillingGate, ErrorNotice, Money, StatusText, type BillingCtx } from '../../../../../components/billing-ui';
-import { Button, Card, Notice } from '../../../../../components/ui';
+import {
+  BillingGate,
+  ErrorNotice,
+  Money,
+  StatusText,
+  keyed,
+  type BillingCtx,
+} from '../../../../../components/billing-ui';
+import { Button, Card, Field, Notice, Select } from '../../../../../components/ui';
 import { api } from '../../../../../lib/api';
 import { canUseConsumerBilling } from '../../../../../lib/billing/access';
+import { FAKE_CHECKOUT_URL, RAZORPAY_CHECKOUT_ENABLED } from '../../../../../lib/client-info';
 import { errorCodeOf } from '../../../../../lib/errors';
+import { createAttempt } from '../../../../../lib/idempotency';
+import { checkoutMode, startPayment } from '../../../../../lib/payments/checkout';
+import { payAmountOf } from '../../../../../lib/payments/forms';
+import { FEE_METHODS, quoteKeyOf, quoteLineFor, type FeeMethod } from '../../../../../lib/payments/p1';
+import { useSession } from '../../../../../lib/session';
 import { t } from '../../../../../lib/i18n';
 
 type Invoice = ResponseOf<'/api/v1/me/invoices/{invoiceId}', 'get'>;
+type Quote = ResponseOf<'/api/v1/me/invoices/{invoiceId}/pay-quote', 'get'>;
 
 /**
  * BIL-07 / BR-ACC-02: one invoice. Every figure is the server's. The PDF comes through a short-lived signed link; until the
@@ -147,6 +161,145 @@ function MyInvoice({ ctx }: { ctx: BillingCtx }) {
           </div>
         </div>
       </Card>
+      {(invoice.status === 'posted' || invoice.status === 'partially_paid') && (
+        <PayCard invoiceId={invoice.id} propertyId={propertyId} />
+      )}
     </div>
+  );
+}
+
+/**
+ * PAY-01 / PAY-02 / BR-PAY-01 / OQ-102 (I5 slice 8): pay this invoice through hosted checkout (one order for its account). A
+ * blank amount pays what is open; a part only when the property allows it, within the server's bounds (its error is shown as
+ * it comes). The client never marks the invoice paid: the server's verify step does. I5 slice 8 fix (owner ruling Q1): whether
+ * a checkout can be launched is decided before any order is created (the fake step of local and test builds, or Razorpay
+ * Standard Checkout where the build enables it); with none the card says so and offers no payment, and without a tenant in the
+ * session nothing is created.
+ */
+const CHECKOUT_MODE = checkoutMode({ fakeCheckoutBase: FAKE_CHECKOUT_URL, razorpayEnabled: RAZORPAY_CHECKOUT_ENABLED });
+
+function PayCard({ invoiceId, propertyId }: { invoiceId: string; propertyId: string }) {
+  const { me } = useSession();
+  const [amount, setAmount] = useState('');
+  const [error, setError] = useState<unknown>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const attempt = useRef(createAttempt());
+  // I5 slice 9 (PAY-09, API-04, flag pay.convenience_fee): the server's fee per method for this amount; none while the flag is
+  // off (the card is then exactly as before). Fix pass (C10): the line shows only for the amount and method it was quoted for, so it
+  // clears on any change until the server answers again (a late answer for an earlier request is dropped).
+  const [quoted, setQuoted] = useState<{ quote: Quote | null; key: string } | null>(null);
+  const [method, setMethod] = useState<FeeMethod | ''>('');
+  const latest = useRef('');
+  const loadQuote = useCallback(
+    async (text: string, chosen: FeeMethod | '') => {
+      const key = quoteKeyOf(text, chosen);
+      latest.current = key;
+      const parsed = payAmountOf(text);
+      if (!parsed.ok) return;
+      const res = await api
+        .GET('/api/v1/me/invoices/{invoiceId}/pay-quote', {
+          params: {
+            path: { invoiceId },
+            query: { propertyId, ...(parsed.amountMinor === undefined ? {} : { amountMinor: parsed.amountMinor }) },
+          },
+        })
+        .catch(() => null);
+      if (latest.current === key) setQuoted({ quote: res?.data ?? null, key });
+    },
+    [invoiceId, propertyId],
+  );
+  useEffect(() => void loadQuote('', ''), [loadQuote]);
+  const quote = quoted?.quote ?? null;
+  const line = quoteLineFor(quoted, amount, method);
+
+  async function pay(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setNotice(null);
+    const parsed = payAmountOf(amount);
+    if (!parsed.ok) return setNotice(t('payments.form.invalidAmount'));
+    if (quote?.methodRequired && !method) return setNotice(t('payments.pay.methodRequired'));
+    const body = {
+      ...(parsed.amountMinor === undefined ? {} : { amountMinor: parsed.amountMinor }),
+      ...(quote && method ? { method } : {}),
+    };
+    setBusy(true);
+    const outcome = await startPayment({
+      mode: CHECKOUT_MODE,
+      tenantId: me?.context.tenantId,
+      fakeCheckoutBase: FAKE_CHECKOUT_URL,
+      webOrigin: window.location.origin,
+      post: () =>
+        keyed(
+          attempt.current,
+          (key) =>
+            api.POST('/api/v1/me/invoices/{invoiceId}/pay', {
+              params: { path: { invoiceId }, query: { propertyId }, header: { 'idempotency-key': key } },
+              body,
+            }),
+          body,
+          invoiceId,
+        ),
+    });
+    if (outcome.kind === 'go') return window.location.assign(outcome.url);
+    setBusy(false);
+    if (outcome.kind === 'error') setError(outcome.error);
+    else setNotice(t('payments.pay.unavailable'));
+  }
+
+  if (CHECKOUT_MODE === null)
+    return (
+      <Card title={t('payments.pay.title')}>
+        <Notice kind="info">{t('payments.pay.unavailable')}</Notice>
+      </Card>
+    );
+
+  return (
+    <Card title={t('payments.pay.title')}>
+      <form onSubmit={pay} className="flex flex-col gap-3 text-sm">
+        <p>{t('payments.pay.help')}</p>
+        <Field
+          label={t('payments.pay.amount')}
+          inputMode="decimal"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value)}
+          onBlur={() => void loadQuote(amount, method)}
+        />
+        {quote && (
+          <>
+            <Select
+              label={t('payments.pay.method')}
+              value={method}
+              onChange={(e) => {
+                const chosen = e.target.value as FeeMethod | '';
+                setMethod(chosen);
+                void loadQuote(amount, chosen);
+              }}
+            >
+              <option value="">{t('payments.pay.chooseMethod')}</option>
+              {FEE_METHODS.map((m) => (
+                <option key={m} value={m}>
+                  {t(`payments.fees.method.${m}`)}
+                </option>
+              ))}
+            </Select>
+            {line && (
+              <p aria-live="polite">
+                {t('payments.pay.fee')} <Money minor={line.convenienceFeeMinor} currency={quote.currency} /> ·{' '}
+                {t('payments.pay.total')} <Money minor={line.orderAmountMinor} currency={quote.currency} />
+              </p>
+            )}
+          </>
+        )}
+        {notice && <Notice kind="info">{notice}</Notice>}
+        {error !== null && <ErrorNotice error={error} />}
+        <div>
+          <Button type="submit" disabled={busy}>
+            {t('payments.pay.submit')}
+          </Button>
+        </div>
+      </form>
+    </Card>
   );
 }

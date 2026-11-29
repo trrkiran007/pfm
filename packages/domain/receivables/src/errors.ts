@@ -31,5 +31,10 @@ export const ReceivablesErrorCodes = {
   RUN_NOT_DUE: 'RUN_NOT_DUE',
   /** I4 slice 5 (BR-BIL-01): the account is already invoiced for this plan and period (an item skip, never a request error). */
   ALREADY_INVOICED: 'ALREADY_INVOICED',
+  /**
+   * I5 slice 2 fix (architect M4, PAY-06): a waiting payment's recorded manual allocation no longer fits the open invoices at
+   * confirmation; the approver confirms with an explicit allocation override, or rejects.
+   */
+  ALLOCATION_STALE: 'ALLOCATION_STALE',
 } as const;
 export type ReceivablesErrorCode = (typeof ReceivablesErrorCodes)[keyof typeof ReceivablesErrorCodes];

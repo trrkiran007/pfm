@@ -41,6 +41,14 @@ export interface BrowserLocator {
   waitFor(options?: { state?: 'attached' | 'visible' | 'hidden' | 'detached'; timeout?: number }): Promise<void>;
   selectOption(value: { value?: string; label?: string }): Promise<string[]>;
   first(): BrowserLocator;
+  /** I5 slice 8: checkbox, key presses and lookups inside a region. */
+  check(): Promise<void>;
+  press(key: string): Promise<void>;
+  focus(): Promise<void>;
+  getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): BrowserLocator;
+  getByLabel(text: string, options?: { exact?: boolean }): BrowserLocator;
+  /** I5 slice 9 (additive): a file chosen in a file input (the settlement report upload). */
+  setInputFiles(files: { name: string; mimeType: string; buffer: Buffer }): Promise<void>;
 }
 export interface BrowserPage {
   url(): string;
@@ -57,15 +65,22 @@ export interface BrowserPage {
   getByLabel(text: string, options?: { exact?: boolean }): BrowserLocator;
   getByRole(role: string, options?: { name?: string | RegExp; exact?: boolean }): BrowserLocator;
   getByText(text: string, options?: { exact?: boolean }): BrowserLocator;
-  keyboard: { press(key: string): Promise<void> };
+  keyboard: { press(key: string): Promise<void>; type(text: string): Promise<void> };
   bringToFront(): Promise<void>;
+  /** I5 slice 8: every request the page makes (the verification page sends no token in a URL). */
+  on(event: 'request', handler: (request: { url(): string }) => void): void;
+  /** Fix pass (B3, additive): the page's context (a PDF opened from the page arrives as a new page there). */
+  context(): BrowserContext;
 }
 export interface BrowserContext {
   newPage(): Promise<BrowserPage>;
   close(): Promise<void>;
   route(
     url: RegExp | string,
-    handler: (route: { request(): { url(): string }; fulfill(r: object): Promise<void> }) => Promise<void>,
+    handler: (route: {
+      request(): { url(): string; method(): string };
+      fulfill(r: object): Promise<void>;
+    }) => Promise<void>,
   ): Promise<void>;
   waitForEvent(event: 'page'): Promise<BrowserPage>;
 }
@@ -132,6 +147,13 @@ export interface Journey {
     width: (typeof WIDTHS)[number],
   ): Promise<{ blocking: Array<Record<string, unknown>>; summary: Array<Record<string, unknown>> }>;
   tabAudit(page: BrowserPage, url: string): Promise<TabAudit>;
+  /** I5 slice 8: axe on the page as it is now (the fake checkout step and the public page included). */
+  axeHere(page: BrowserPage, label: string): Promise<Array<Record<string, unknown>>>;
+  /**
+   * I5 slice 8: a page of a fresh context with no one signed in (the public verification page). Fix pass (B6, additive): an
+   * optional viewport (default 1280 x 800).
+   */
+  anonymousPage(viewport?: { readonly width: number; readonly height: number }): Promise<BrowserPage>;
   close(): Promise<void>;
 }
 
@@ -174,23 +196,24 @@ function uniqueAddress(prefix: string): string {
 }
 
 /** The production build of the web app against the API origin (NEXT_PUBLIC_* is inlined at build time). */
-function buildWeb(apiOrigin: string, distDir: string): void {
+function buildWeb(apiOrigin: string, distDir: string, webEnv: Record<string, string> = {}): void {
   // Next rewrites these two tracked files on every build; they are saved here and put back, byte for byte, after it.
   const tracked = ['next-env.d.ts', 'tsconfig.json'].map((f) => join(WEB_DIR, f));
   const saved = tracked.map((f) => readFileSync(f));
   try {
-    runBuild(apiOrigin, distDir);
+    runBuild(apiOrigin, distDir, webEnv);
   } finally {
     tracked.forEach((f, i) => writeFileSync(f, saved[i] ?? ''));
   }
 }
 
-function runBuild(apiOrigin: string, distDir: string): void {
+function runBuild(apiOrigin: string, distDir: string, webEnv: Record<string, string>): void {
   const next = join(WEB_DIR, 'node_modules', 'next', 'dist', 'bin', 'next');
   const run = spawnSync(process.execPath, [next, 'build'], {
     cwd: WEB_DIR,
     env: {
       ...process.env,
+      ...webEnv,
       NEXT_PUBLIC_API_BASE_URL: apiOrigin,
       NEXT_TELEMETRY_DISABLED: '1',
       PS_WEB_DIST_DIR: distDir,
@@ -277,6 +300,8 @@ export async function startJourney(opts: {
   apiPort: number;
   webPort: number;
   webOrigin: string;
+  /** I5 slice 8: NEXT_PUBLIC_* values for this build (the fake gateway's checkout step). */
+  webEnv?: Record<string, string>;
 }): Promise<Journey> {
   const { h, seed } = opts;
   const apiOrigin = `http://127.0.0.1:${opts.apiPort}`;
@@ -376,7 +401,7 @@ export async function startJourney(opts: {
   // The web app, built for this API origin and started on its port (the production build, in a folder of its own).
   // Relative to apps/web (Next joins an absolute distDir onto the project root): one fixed folder, rebuilt each run.
   const distDir = WEB_DIST_DIR;
-  buildWeb(apiOrigin, distDir);
+  buildWeb(apiOrigin, distDir, opts.webEnv ?? {});
   const web = await startWeb({ apiOrigin, distDir, port: opts.webPort, origin: opts.webOrigin });
 
   const raw = JSON.parse(readFileSync(WEB_MESSAGES, 'utf8')) as Record<string, string>;
@@ -598,6 +623,26 @@ export async function startJourney(opts: {
         unreached: labels.filter((_, k) => !reached.has(k)),
         noFocus: [...noFocus].map((k) => `${labels[k] ?? String(k)} {${styleOf.get(k) ?? ''}}`),
       };
+    },
+
+    async axeHere(page, label) {
+      await waitIdle(page);
+      const result = await new AxeBuilder({ page }).analyze();
+      const impacts = result.violations.map((v) => `${v.impact ?? 'unknown'}:${v.id}`);
+      console.log(`axe-page ${label} violations=${result.violations.length} ${JSON.stringify(impacts)}`);
+      return result.violations
+        .filter((v) => v.impact === 'serious' || v.impact === 'critical')
+        .map((v) => ({ page: label, id: v.id, impact: v.impact, nodes: v.nodes.length, help: v.help }));
+    },
+
+    async anonymousPage(viewport) {
+      const context = await browser.newContext({
+        viewport: viewport ? { width: viewport.width, height: viewport.height } : { width: 1280, height: 800 },
+        baseURL: opts.webOrigin,
+        locale: 'en-IN',
+      });
+      contexts.push(context);
+      return context.newPage();
     },
 
     async close() {

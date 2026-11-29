@@ -169,6 +169,27 @@ export async function enterPostingGate(
 }
 
 /**
+ * I5 slice 4 fix (OQ-142, ADR-0015 addendum E): the posting gate FOR SHARE with the collecting entity a payment was recorded with,
+ * whatever entity is in force now. A gateway capture always reaches the ledger under the entity and receipt series its order was
+ * opened with. The entity must exist on the property (it is never deleted).
+ */
+export async function enterPostingGateFor(
+  tx: ReceivablesTx,
+  ctx: { readonly timezone: string; readonly clock: Clock },
+  collectingEntityId: string,
+): Promise<PostingGate> {
+  const gate = await tx.settings.lockGateForShare();
+  if (!gate)
+    abort(
+      domainError(ReceivablesErrorCodes.NO_COLLECTING_ENTITY, 'No collecting entity is in force for this property'),
+    );
+  const today: LocalDate = localDateInZone(ctx.clock.now(), ctx.timezone);
+  const entity = (await tx.entities.listForProperty()).find((e) => e.id === collectingEntityId);
+  if (!entity) abort(domainError('INVALID_STATE', 'The collecting entity of this payment is missing'));
+  return { settings: gate.settings, entity, today };
+}
+
+/**
  * BIL-05 / BIL-08 / BIL-11 / BIL-12 / ADR-0015: posts the drafts as invoices in one transaction, locking in the order
  * above. An ad-hoc draft takes advance credit oldest first (BIL-12); an opening draft never does (OQ-74) and is numbered
  * on the opening series (the series kind is derived from the drafts' source, OQ-02).
@@ -495,7 +516,8 @@ export async function cancelInvoice(
   if (invoice.version !== input.version)
     abort(domainError('VERSION_CONFLICT', 'The record was changed by someone else; reload and retry'));
   const applied = await tx.invoices.appliedCredit(invoiceId);
-  if (invoice.amountPaidMinor > 0n || applied > 0n)
+  // I5 slice 2 (BR-BIL-08, OQ-114): any payment allocation, a provisional cheque allocation included, blocks the cancellation.
+  if (invoice.amountPaidMinor > 0n || applied > 0n || (await tx.payments.hasAllocations(invoiceId)))
     abort(
       domainError(
         ReceivablesErrorCodes.INVOICE_HAS_ALLOCATIONS,

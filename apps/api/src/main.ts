@@ -1,4 +1,5 @@
 // Process bootstrap for the API. Ports are bound to adapters in ./composition/build (CLAUDE.md §4).
+import { trustProxyFor } from './http/trust-proxy';
 import {
   createLogger,
   createRedis,
@@ -48,8 +49,11 @@ async function main(): Promise<void> {
     {
       logger,
       rateLimiter,
-      trustProxy: env.NODE_ENV === 'production' || env.NODE_ENV === 'staging' ? 1 : false,
+      // m6: exactly one hop in production and staging (http/trust-proxy.ts, unit-tested).
+      trustProxy: trustProxyFor(env.NODE_ENV),
       corsOrigins: env.CORS_ORIGINS,
+      // I5 slice 8 (OQ-101): the fake gateway's local checkout step, bound only in development and test.
+      ...(built.fakeCheckout ? { fakeCheckout: { port: built.fakeCheckout, returnOrigins: env.CORS_ORIGINS } } : {}),
     },
   );
 

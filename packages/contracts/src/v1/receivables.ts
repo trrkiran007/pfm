@@ -95,6 +95,10 @@ export const CollectingEntityView = z
     used: z.boolean().openapi({ description: 'True once a number has been issued; the entity cannot be edited.' }),
     bank: MaskedBankView,
     version: z.number().int(),
+    bounceChargeNotPostable: z.object({ chargeHeadId: UuidV7Schema }).optional().openapi({
+      description:
+        'OQ-136: on an edit response only, when the edit removed the tax registration while the property’s bounce charge head is taxed. A warning: the edit is saved all the same, and a bounce then records charge_not_postable with an alert (OQ-127).',
+    }),
   })
   .openapi('CollectingEntity');
 
@@ -150,7 +154,11 @@ export const NumberSeriesView = z
   .object({
     id: UuidV7Schema,
     collectingEntityId: UuidV7Schema,
-    series: z.enum(['invoice', 'opening']),
+    // OQ-121 / RCT-02 (additive before general availability): a receipt series is shown and edited here too.
+    series: z.enum(['invoice', 'opening', 'receipt']).openapi({
+      description:
+        'The document kind the series numbers. OQ-121: values may be added before general availability; clients must tolerate unknown values.',
+    }),
     financialYear: z
       .number()
       .int()
@@ -184,3 +192,80 @@ export const PatchNumberSeriesBody = z
     nextNumber: z.number().int().min(1).max(1000000).optional(),
   })
   .openapi('PatchNumberSeries');
+
+/**
+ * I5 slice 1 (PAY-02, BR-PAY-06, BR-PAY-07, OQ-103, additive): the payment settings of the property, changed at a version. The
+ * amounts are integer paise; the defaults are the BRD values (no partial minimum; front-desk cash limit 2,000,000 paise; 30 days).
+ */
+const MAX_SAFE_PAISE = Number.MAX_SAFE_INTEGER;
+const PaymentSettingsFields = z.object({
+  partialPaymentsEnabled: z.boolean(),
+  partialMinimumMinor: z.number().int().min(1).max(MAX_SAFE_PAISE).nullable(),
+  creditOnReceipt: z.boolean(),
+  frontDeskCashLimitMinor: z.number().int().min(0).max(MAX_SAFE_PAISE),
+  backdateLimitDays: z.number().int().min(0).max(365),
+  bounceChargeHeadId: UuidV7Schema.nullable(),
+  bounceChargeMinor: z.number().int().min(1).max(MAX_SAFE_PAISE).nullable(),
+  /** I5 slice 5 (OQ-150, OQ-141, additive): how long an online order stays payable, whole minutes from 15 to 7 days. */
+  onlineOrderValidityMinutes: z.number().int().min(15).max(10080),
+});
+
+export const PatchPaymentSettingsBody = PaymentSettingsFields.partial()
+  .extend({ version: VersionSchema })
+  .openapi('PatchPaymentSettings');
+
+export const PaymentSettingsView = PaymentSettingsFields.extend({ version: z.number().int() }).openapi(
+  'PaymentSettings',
+);
+
+/**
+ * PAY-08 / BR-PAY-09 (I5 slice 1, additive): the gateway credential of a collecting entity is write-only. The body carries the
+ * secrets once; no response, log or audit row ever carries them (the view names the masked key id, the provider and the webhook path).
+ */
+export const GatewayCredentialItemParams = ReceivablesParams.extend({ entityId: UuidV7Schema });
+
+export const PutGatewayCredentialBody = z
+  .object({
+    keyId: z
+      .string()
+      .trim()
+      .min(1)
+      .max(100)
+      .regex(/^[A-Za-z0-9_-]+$/, 'must be letters, digits, hyphens or underscores')
+      .openapi({ example: 'rzp_test_EXAMPLE0001' }),
+    keySecret: z
+      .string()
+      .min(8)
+      .max(256)
+      .regex(/^[\x21-\x7e]+$/, 'must be printable characters without spaces')
+      .openapi({ description: 'Write-only. Never returned.' }),
+    webhookSecret: z
+      .string()
+      .min(8)
+      .max(256)
+      .regex(/^[\x21-\x7e]+$/, 'must be printable characters without spaces')
+      .openapi({ description: 'Write-only. Never returned.' }),
+  })
+  .openapi('PutGatewayCredential');
+
+/**
+ * PAY-03 / PAY-08 (review m6) / OQ-143: the route a Razorpay webhook calls for one credential, keyed by the tenant id and the
+ * credential id (CLAUDE.md section 8), so the credential is one lookup under that tenant. A transport shape, so it lives here
+ * and is added to the view by the presentation layer.
+ */
+export const razorpayWebhookPath = (tenantId: string, credentialId: string): string =>
+  `/api/v1/webhooks/payments/razorpay/${tenantId}/${credentialId}`;
+
+export const GatewayCredentialView = z
+  .object({
+    collectingEntityId: UuidV7Schema,
+    credentialId: UuidV7Schema.nullable(),
+    provider: z.literal('razorpay'),
+    configured: z.boolean(),
+    keyIdMasked: z.string().nullable(),
+    updatedAt: z.string().nullable(),
+    webhookPath: z.string().nullable().openapi({
+      description: 'The route Razorpay calls for this credential: /api/v1/webhooks/payments/razorpay/{credentialId}.',
+    }),
+  })
+  .openapi('GatewayCredential');

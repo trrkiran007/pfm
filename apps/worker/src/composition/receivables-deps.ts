@@ -7,7 +7,7 @@ import { createResidencyQueries } from '@propsquare/application-residency';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
 import { PgAccessDenialLog } from '@propsquare/infrastructure-audit';
 import { PgPropertyRegistryUnitOfWork } from '@propsquare/infrastructure-property-registry';
-import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
+import { PgReceivablesUnitOfWork, ReceivablesGatewayVault } from '@propsquare/infrastructure-receivables';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import type { Pool } from '@propsquare/platform';
@@ -19,6 +19,11 @@ export interface ReceivablesWorkerDeps {
   readonly kek: Buffer;
   readonly ids: IdGenerator;
   readonly clock: Clock;
+  /**
+   * I5 slice 4 fix (OQ-141, OQ-143): the receivables key-encryption key. Given, the worker opens gateway secrets (the sweep asks
+   * the gateway, the backstop posts captures); omitted, the vault refuses as before.
+   */
+  readonly receivablesKek?: Buffer;
 }
 
 export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps {
@@ -51,6 +56,13 @@ export function receivablesWorkerDeps(d: ReceivablesWorkerDeps): ReceivablesDeps
       seal: async () => refused('bank details'),
       open: async () => refused('bank details'),
     },
+    // I5 slice 1 (PAY-08): the worker never seals a gateway secret. Slice 4 fix: the sweep opens them inside the gateway call.
+    gatewaySecrets: d.receivablesKek
+      ? new ReceivablesGatewayVault(d.receivablesKek)
+      : {
+          seal: async () => refused('gateway secrets'),
+          open: async () => refused('gateway secrets'),
+        },
     flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
     // The scheduler's numbers are not looked up by the worker (the number filter is an API read): the limiter refuses.
     numberLookups: { hit: async () => refused('number lookups') },

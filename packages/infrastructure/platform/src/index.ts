@@ -22,3 +22,5 @@ export * from './scheduler/scheduler';
 export * from './scheduler/bullmq-scheduler';
 export * from './scheduler/directory';
 export * from './paging/cursor';
+export * from './s3/s3-client';
+export * from './s3/s3-upload-signer';

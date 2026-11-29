@@ -19,6 +19,11 @@ describe('m9 (fix 3, BIL-13, BR-BIL-06): closed value sets of the consumer docum
       'invoice_cancelled',
       'credit_applied',
       'credit_reversed',
+      // OQ-117 (I5 slice 2 fix pass): the payment entry types, appended; the values above are unchanged.
+      'payment_received',
+      'payment_reversed',
+      'cheque_bounced',
+      'allocation_cleared',
     ]);
   });
 

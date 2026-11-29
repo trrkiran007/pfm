@@ -8,8 +8,16 @@ import { authRateLimit } from './http/rate-limit.middleware';
 import { pinoHttp } from 'pino-http';
 import { AppModule, type AppDependencies } from './app.module';
 import { clientVersionMiddleware } from './http/client-version';
+import { boundedPublicBody } from './http/public-body';
+import { FAKE_CHECKOUT_PATH, fakeCheckoutHandler, type FakeCheckoutPort } from './http/fake-checkout';
 import { ErrorEnvelopeFilter } from './http/error-envelope.filter';
 import { requestIdMiddleware, requestIdOf } from './http/request-id';
+
+/**
+ * I5 slice 4 (PAY-03, ADR-0016; fix OQ-143): the Razorpay webhook route of a tenant's credential. Its body is kept as the exact
+ * bytes (the signature covers them), up to 256 KB, whatever the content type.
+ */
+const RAZORPAY_WEBHOOK_PATH = /^\/api\/v1\/webhooks\/payments\/razorpay\/[^/?]+\/[^/?]+\/?(\?|$)/;
 
 /** C3: the invoice run preview route (BIL-05, BIL-08), with or without a query string, and nothing beneath it. */
 const INVOICE_RUN_PREVIEW_PATH = /^\/api\/v1\/properties\/[^/]+\/invoice-runs\/?(\?|$)/;
@@ -25,6 +33,11 @@ export async function createApp(
     rateLimiter?: RateLimiter;
     trustProxy?: boolean | number;
     corsOrigins?: readonly string[];
+    /**
+     * I5 slice 8 (OQ-101): the fake gateway's local checkout step, bound by the composition root only with the fake gateway
+     * (development and test); the browser returns only to these web origins.
+     */
+    fakeCheckout?: { readonly port: FakeCheckoutPort; readonly returnOrigins: readonly string[] };
   } = {},
 ): Promise<INestApplication> {
   const app = await NestFactory.create<NestExpressApplication>(AppModule.forRoot(deps), {
@@ -42,6 +55,13 @@ export async function createApp(
   // C3 / BIL-08: a preview of an invoice run may carry 5,000 targets, so that one route takes a 1 MB JSON body (the
   // documented maximum of 5,000 targets is not refused as too large). Every other route keeps the default limit. The
   // first parser that reads the body marks it parsed, so the default parser below then skips it.
+  // OQ-160 / F4: the public verification reads its own bounded body first, so no parser refuses it (no 400 or 413).
+  app.use(boundedPublicBody());
+  // PAY-03: the webhook's raw body first, so no JSON parser touches it before its signature is checked.
+  app.useBodyParser('raw', {
+    limit: '256kb',
+    type: (req: IncomingMessage) => req.method === 'POST' && RAZORPAY_WEBHOOK_PATH.test(req.url ?? ''),
+  });
   app.useBodyParser('json', {
     limit: '1mb',
     type: (req: IncomingMessage) =>
@@ -85,10 +105,23 @@ export async function createApp(
     );
   }
   app.use(clientVersionMiddleware(deps.info.minClientVersion));
+  const services = deps.services;
+  if (opts.fakeCheckout && services) {
+    // Outside /api/v1 (no part of the public API); the webhook goes through the use case the webhook route calls.
+    app.use(
+      FAKE_CHECKOUT_PATH,
+      fakeCheckoutHandler({
+        port: opts.fakeCheckout.port,
+        returnOrigins: opts.fakeCheckout.returnOrigins,
+        deliver: (delivery, meta) => services.receivables.online.handleWebhook(delivery, meta),
+      }),
+    );
+  }
   if (opts.rateLimiter) app.use(authRateLimit(opts.rateLimiter));
 
-  // Webhooks stay at the root (section 11) and are not versioned by the client's API version.
-  app.setGlobalPrefix('api', { exclude: ['webhooks/{*path}'] });
+  // I5 slice 4 (ADR-0016; fix OQ-143): the payment webhook is served at /api/v1/webhooks/payments/razorpay/{tenantId}/{credentialId},
+  // the path the contract publishes (razorpayWebhookPath); no route is served at the root any more.
+  app.setGlobalPrefix('api');
   app.enableVersioning({ type: VersioningType.URI, defaultVersion: '1' });
   app.useGlobalFilters(
     new ErrorEnvelopeFilter((error, requestId) => opts.logger?.error({ err: error, requestId }, 'unhandled error')),

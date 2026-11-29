@@ -101,6 +101,11 @@ export interface RoleAssignmentRepository {
     filter: { readonly staffOnly: boolean; readonly propertyIds: readonly string[] | null },
     page: PageRequest,
   ): Promise<Page<{ userId: string; assignments: RoleAssignment[] }>>;
+  /**
+   * I5 slice 6 fix (m1): of the given users, those holding a role assignment (active or not) in the tenant in context; one
+   * query under that tenant's RLS.
+   */
+  userIdsAssignedInTenant(userIds: readonly string[]): Promise<Set<string>>;
   /** Serialise staff-limit checks per tenant (ORG-06 under concurrency). */
   lockTenantStaff(tenantId: string): Promise<void>;
 }

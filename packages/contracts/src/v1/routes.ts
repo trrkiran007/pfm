@@ -26,6 +26,16 @@ import * as RR from './receivables-runs';
 import * as RRD from './receivables-runs-docs';
 import * as RDX from './receivables-documents';
 import * as RDD from './receivables-documents-docs';
+import * as RP from './receivables-payments';
+import * as RPD from './receivables-payments-docs';
+import * as RCO from './receivables-collections';
+import * as RCOD from './receivables-collections-docs';
+import * as RO from './receivables-online';
+import * as ROD from './receivables-online-docs';
+import * as RRC from './receivables-receipt-documents';
+import * as RRCD from './receivables-receipt-documents-docs';
+import * as P1 from './receivables-p1';
+import * as P1D from './receivables-p1-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -46,10 +56,18 @@ export interface RouteDef {
   readonly body?: z.ZodTypeAny;
   /** `text/csv` request body (CSV import); default is JSON. */
   readonly bodyType?: 'text/csv';
+  /**
+   * F4 (I5 slice 6 fix, OQ-160): the route reads its own bounded body, so no parser refuses it (no 400 or 413): a body that is
+   * not JSON, too large or of the wrong shape is answered like any other unknown input of the route (the public verification's
+   * bare 404).
+   */
+  readonly bodyReadByRoute?: boolean;
   readonly response: z.ZodTypeAny;
   /** `text/csv` response body (CSV template); default is JSON. */
   readonly responseType?: 'text/csv';
   readonly status?: 200 | 201 | 202;
+  /** I5 slice 9 (PAY-11): a second success status the route also answers with the same body (200 for a file imported before). */
+  readonly alsoStatus?: 200;
   /** Error statuses this operation documents (401/429 are added for authenticated/auth routes). */
   readonly errors: readonly number[];
   /**
@@ -63,12 +81,25 @@ export interface RouteDef {
    */
   readonly idempotencyKeyOptional?: string;
   /**
+   * I5 slice 9 fix (ADR-0007, coordinator default C7, OQ-113): the write honours an optional `Idempotency-Key` (a repeat answers
+   * the first result; the same key with another request is 422 IDEMPOTENCY_KEY_REUSED). The header is documented optional with
+   * this description and the route is listed among the idempotent ones; without a key each request is a new write.
+   */
+  readonly idempotencyOptional?: string;
+  /**
    * C1: the stable business codes this operation can answer, per status. Idempotent writes also answer the
    * Idempotency-Key codes (see `codesOf`).
    */
   readonly codes?: Readonly<Record<number, readonly string[]>>;
   /** C2: synthetic media-type examples: the JSON request body and the success body. */
   readonly examples?: { readonly request?: unknown; readonly response?: unknown };
+  /** F10 (I5 slice 4 fix): further documented request headers (an inbound webhook's signature and event id). */
+  readonly headers?: z.ZodRawShape;
+  /**
+   * API-05 / H-4 (I5 slice 4 fix, contract-tester D4): an inbound webhook answers every caller, so it documents neither the
+   * X-Client-Version header nor 426.
+   */
+  readonly clientVersionExempt?: boolean;
 }
 
 /** ADR-0007: the Idempotency-Key codes every idempotent write can answer (400 missing or malformed, 409 in progress, 422 reused). */
@@ -87,6 +118,11 @@ export function codesOf(route: RouteDef): Record<number, string[]> {
       out[Number(status)] = [...(out[Number(status)] ?? []), ...list];
     }
   }
+  // C7: an optional key can be malformed (400) or reused for another request (422); a missing key is no error.
+  if (route.idempotencyOptional) {
+    out[400] = [...(out[400] ?? []), 'IDEMPOTENCY_KEY_INVALID'];
+    out[422] = [...(out[422] ?? []), 'IDEMPOTENCY_KEY_REUSED'];
+  }
   // m10: a code the route already lists for a status (IDEMPOTENCY_KEY_REQUIRED on a 400) is named once.
   for (const status of Object.keys(out)) out[Number(status)] = [...new Set(out[Number(status)])];
   return out;
@@ -94,6 +130,9 @@ export function codesOf(route: RouteDef): Record<number, string[]> {
 
 /** The documented `Idempotency-Key` header of a route marked idempotent, otherwise undefined (ADR-0007). */
 export function idempotencyHeaderOf(route: RouteDef) {
+  // C7: a route that honours an optional key documents it optional.
+  if (route.idempotencyOptional)
+    return { name: 'Idempotency-Key', in: 'header' as const, required: false, schema: IdempotencyKeyHeaderSchema };
   if (!route.idempotent) return undefined;
   return {
     name: 'Idempotency-Key',
@@ -1816,7 +1855,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.createCollectingEntity,
     summary: 'Create the first collecting entity, or schedule a change for the next property-local day',
     description:
-      'RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances or unfinished runs (ENTITY_CHANGE_BLOCKED) or while another change is pending (ENTITY_CHANGE_PENDING). A change names replacesEntityId and replacesVersion (OQ-86). A prefix that another entity of the tenant holds, or will carry forward, under the registration is 409 CONFLICT on field prefix, as is having no default left to choose (OQ-83). Idempotent (ADR-0007).',
+      'RWA-01 / OQ-67. Tenant administrator only. The first entity may be back-dated. A change is refused while the property has open balances, advances, unfinished runs, unsettled payments or a payment reversal request waiting for a decision (ENTITY_CHANGE_BLOCKED, blocker reversal_pending, OQ-155) or while another change is pending (ENTITY_CHANGE_PENDING). A change names replacesEntityId and replacesVersion (OQ-86). A prefix that another entity of the tenant holds, or will carry forward, under the registration is 409 CONFLICT on field prefix, as is having no default left to choose (OQ-83). Idempotent (ADR-0007).',
     requirements: ['RWA-01', 'OQ-67', 'OQ-73', 'ADM-04', 'OQ-69'],
     params: RC.ReceivablesParams,
     body: RC.CreateCollectingEntityBody,
@@ -1846,8 +1885,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: RD.examples.updateCollectingEntity,
     summary: 'Edit a collecting entity while it is unused (optimistic version)',
     description:
-      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance or unfinished run exists (OQ-04). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear.',
-    requirements: ['RWA-01', 'OQ-73'],
+      'RWA-01. Tenant administrator only. Refused with INVALID_STATE once a number has been issued and with ENTITY_CHANGE_BLOCKED while a balance, advance, unfinished run, unsettled payment or a payment reversal request waiting for a decision exists (OQ-04, architect M3, OQ-155). A registration under which another entity holds, or will carry forward, one of the prefixes is 409 CONFLICT. The bank details are re-sealed and never returned in clear. Removing the tax registration while the property’s bounce charge head is taxed succeeds with a `bounceChargeNotPostable` warning naming that head (OQ-136): a bounce then records charge_not_postable with an alert (OQ-127).',
+    requirements: ['RWA-01', 'OQ-73', 'OQ-136'],
     params: RC.CollectingEntityItemParams,
     body: RC.PatchCollectingEntityBody,
     response: RC.CollectingEntityView,
@@ -1893,6 +1932,69 @@ export const V1_ROUTES: readonly RouteDef[] = [
     body: RC.PatchBillingSettingsBody,
     response: RC.BillingSettingsView,
     errors: [400, 403, 404, 409],
+  }),
+  // I5 slice 1 (PAY-02, BR-PAY-06/07, OQ-103, PAY-08): tagged `payments`, apart from the billing reads, whose snapshots stay as they were.
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payment-settings',
+    operationId: 'getPaymentSettings',
+    tag: 'payments',
+    codes: RD.codes.getPaymentSettings,
+    examples: RD.examples.getPaymentSettings,
+    summary: 'Read the payment settings of a property (BRD defaults until changed)',
+    requirements: ['PAY-02', 'BR-PAY-06', 'BR-PAY-07', 'OQ-103'],
+    params: RC.ReceivablesParams,
+    response: RC.PaymentSettingsView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/payment-settings',
+    operationId: 'updatePaymentSettings',
+    tag: 'payments',
+    codes: RD.codes.updatePaymentSettings,
+    examples: RD.examples.updatePaymentSettings,
+    summary: 'Change the payment settings the patch names (optimistic version)',
+    description:
+      'PAY-02, BR-PAY-06, BR-PAY-07, OQ-103. Tenant administrator and property manager change them; the accountant reads them (OQ-110, proposed). A bounce charge names a charge head of the property and an amount, together or not at all.',
+    requirements: ['PAY-02', 'BR-PAY-06', 'BR-PAY-07', 'OQ-103', 'OQ-110'],
+    params: RC.ReceivablesParams,
+    body: RC.PatchPaymentSettingsBody,
+    response: RC.PaymentSettingsView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'put',
+    path: '/properties/{propertyId}/collecting-entities/{entityId}/gateway-credential',
+    operationId: 'putGatewayCredential',
+    tag: 'payments',
+    codes: RD.codes.putGatewayCredential,
+    examples: RD.examples.putGatewayCredential,
+    summary: 'Store the Razorpay credential of a collecting entity (write-only; replaces the live one)',
+    description:
+      'PAY-08 / BR-PAY-09 / OQ-97. Tenant administrator only (OQ-73). The secrets are accepted once and are never returned, logged or audited; the response shows the masked key id and the webhook path. Idempotent (ADR-0007).',
+    requirements: ['PAY-08', 'BR-PAY-09', 'OQ-97', 'OQ-73'],
+    params: RC.GatewayCredentialItemParams,
+    body: RC.PutGatewayCredentialBody,
+    response: RC.GatewayCredentialView,
+    status: 200,
+    errors: [400, 403, 404, 409],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/collecting-entities/{entityId}/gateway-credential',
+    operationId: 'getGatewayCredential',
+    tag: 'payments',
+    codes: RD.codes.getGatewayCredential,
+    examples: RD.examples.getGatewayCredential,
+    summary: 'Read the masked gateway credential of a collecting entity',
+    description:
+      'PAY-08. Never returns a secret: the provider, the masked key id, whether one is configured and the webhook path.',
+    requirements: ['PAY-08', 'BR-PAY-09'],
+    params: RC.GatewayCredentialItemParams,
+    response: RC.GatewayCredentialView,
+    errors: [403, 404],
   }),
   // I4 slice 9 (PRK-09): tagged apart from the slice-1 billing reads, whose snapshot and read counts stay as they were.
   RCV({
@@ -2586,6 +2688,783 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RR.InvoiceRunView,
     errors: [400, 403, 404, 409, 422],
   }),
+  // I5 slice 2 (PAY-04, PAY-06, BR-PAY-06, BR-PAY-07, BR-PAY-08, RCT-01, RCT-02, OQ-07): offline payments, decisions, receipts and
+  // the consumer's payment reads. Tagged `payments` (and `me`), appended so that the existing route order is unchanged.
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/offline',
+    operationId: 'recordOfflinePayment',
+    tag: 'payments',
+    codes: RPD.codes.recordOfflinePayment,
+    examples: RPD.examples.recordOfflinePayment,
+    summary:
+      'Record an offline payment (cash, cheque, bank transfer, UPI to the property account, demand draft) of one account',
+    description:
+      'PAY-04 / BR-PAY-04 / BR-PAY-06 / BR-PAY-07 / OQ-102 / OQ-105. One billable account per payment. Allocated oldest due first unless staff name invoice amounts (PAY-06); a remainder becomes advance credit. Posts at once with a gapless receipt (RCT-01, RCT-02), or waits in pending_confirmation when it is front-desk cash above the property limit or dated beyond the back-dating limit: then nothing is allocated, numbered or posted, and a manual allocation is checked against the open invoices now (400). Front desk records cash only; consumers and auditors cannot record. A non-cash payment whose mode and reference (trimmed, any case) match a payment of the property that was not rejected is recorded with a duplicateReference warning (OQ-125). A cheque (PAY-05) needs its number, date and bank, is recorded received with a provisional receipt ("Subject to Realisation"), and warns with duplicateCheque when its bank and number match a cheque that was not rejected (OQ-130); an instrumentUploadKey must name an uploaded PNG, JPEG or PDF of at most 5 MiB issued for this property (OQ-119). Idempotent (ADR-0007); the stored first answer holds ids only and is rebuilt on a replay.',
+    requirements: [
+      'PAY-04',
+      'PAY-06',
+      'BR-PAY-04',
+      'BR-PAY-06',
+      'BR-PAY-07',
+      'BR-PAY-08',
+      'RCT-01',
+      'RCT-02',
+      'OQ-102',
+      'OQ-105',
+    ],
+    params: RC.ReceivablesParams,
+    body: RP.RecordOfflinePaymentBody,
+    response: RP.PaymentView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/confirm',
+    operationId: 'confirmPayment',
+    tag: 'payments',
+    codes: RPD.codes.confirmPayment,
+    examples: RPD.examples.confirmPayment,
+    summary: 'Confirm the approvals a pending payment waits for; the last one posts it with its receipt',
+    description:
+      'BR-PAY-06 / BR-PAY-07 / OQ-07 / OQ-105 / OQ-106. Each approval needs its own decision: the cash limit by an accountant, back-dating by a property manager or tenant administrator, considering every role the decider holds on the property; the recorder never decides. At the version as last read. A manual allocation recorded with the payment that no longer fits the open invoices is 409 ALLOCATION_STALE; the approver may then confirm with an explicit, audited `allocation` (oldest_due or invoice amounts) for the confirmation that posts (architect M4). Idempotent (ADR-0007).',
+    requirements: ['BR-PAY-06', 'BR-PAY-07', 'OQ-07', 'OQ-105', 'OQ-106', 'RCT-01', 'RCT-02'],
+    params: RP.PaymentItemParams,
+    body: RP.ConfirmPaymentBody,
+    response: RP.PaymentView,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/reject',
+    operationId: 'rejectPayment',
+    tag: 'payments',
+    codes: RPD.codes.rejectPayment,
+    examples: RPD.examples.rejectPayment,
+    summary: 'Reject a pending payment with a reason (terminal; no number is consumed)',
+    description:
+      'OQ-07 / OQ-122. By a decider of an approval the payment waits for, never the recorder: the cash limit by an accountant or a tenant administrator (who may reject it but not confirm it), back-dating by a property manager or tenant administrator; the reason (1 to 500 characters after trimming) is kept for staff and never written to the audit log. At the version as last read.',
+    requirements: ['OQ-07', 'BR-PAY-06', 'BR-PAY-07'],
+    params: RP.PaymentItemParams,
+    body: RP.RejectPaymentBody,
+    response: RP.PaymentView,
+    errors: [400, 403, 404, 409],
+  }),
+  // I5 slice 3 (PAY-04, PAY-05, BR-PAY-05, RCT-06, OQ-103, OQ-119): the cheque status and the instrument upload, inserted
+  // after the slice 2 decision routes so that the earlier routes keep their order.
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/cheque-status',
+    operationId: 'changeChequeStatus',
+    tag: 'payments',
+    codes: RPD.codes.changeChequeStatus,
+    examples: RPD.examples.changeChequeStatus,
+    summary: 'Record that a cheque was deposited, cleared or bounced',
+    description:
+      'PAY-05 / BR-PAY-05 / RCT-06 / OQ-05 / OQ-103. Only received -> deposited -> cleared | bounced (ADR-0011); anything else is 409 INVALID_STATE. By an accountant, a property manager or a tenant administrator, at the version as last read, on a property-local day no later than today and no earlier than the cheque’s previous date. Cleared issues the provisional receipt; with "credit on receipt" off the cheque’s allocations take effect now (invoices, ledger, advance), dated on the posting day. Bounced reverses exactly what the cheque did: the credit its advance lot gave later invoices is reversed first, newest first (OQ-126), then its allocations and its lot, every invoice reopened through the invoice machine with one combined cheque_bounced ledger row; it cancels the receipt keeping its number, and invoices the configured bounce charge when its charge head is still live and the party billable. The bounce always commits (OQ-127): a charge that cannot be posted is recorded as charge_not_postable (an alert), a skipped one under its own label; waiveCharge (OQ-131) waives it for this bounce. The date checks are input validation only (OQ-129). Idempotent (ADR-0007); the stored first answer holds ids only and is rebuilt on a replay.',
+    requirements: [
+      'PAY-05',
+      'BR-PAY-05',
+      'RCT-06',
+      'E2E-04',
+      'OQ-05',
+      'OQ-103',
+      'BR-MNY-04',
+      'OQ-126',
+      'OQ-127',
+      'OQ-129',
+      'OQ-131',
+    ],
+    params: RP.PaymentItemParams,
+    body: RP.ChequeStatusBody,
+    response: RP.PaymentView,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/instrument-uploads',
+    operationId: 'requestPaymentInstrumentUpload',
+    tag: 'payments',
+    codes: RPD.codes.requestPaymentInstrumentUpload,
+    examples: RPD.examples.requestPaymentInstrumentUpload,
+    summary: 'A short-lived signed upload for the photo of a payment instrument',
+    description:
+      'PAY-04 / OQ-119 / API-07. The server makes the key (tenant, property and a new UUID) and records it; a payment of this property accepts it once as instrumentUploadKey. PNG, JPEG or PDF up to 5 MiB, link valid for 10 minutes. For those who record offline payments, limited per user (429). The Idempotency-Key header is required (OQ-135): a repeat returns the same key and upload link, freshly signed, so a retried request never issues a second key; the key reused for another request is 422 IDEMPOTENCY_KEY_REUSED (ADR-0007).',
+    requirements: ['PAY-04', 'OQ-119', 'API-07', 'OQ-135'],
+    params: RC.ReceivablesParams,
+    body: RP.InstrumentUploadBody,
+    response: RP.InstrumentUploadView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422, 429],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payments',
+    operationId: 'listPayments',
+    tag: 'payments',
+    codes: RPD.codes.listPayments,
+    examples: RPD.examples.listPayments,
+    summary: 'The payments of the property, newest first, filtered by account, state and mode',
+    requirements: ['PAY-04', 'BR-ACC-01', 'API-08'],
+    params: RC.ReceivablesParams,
+    query: RP.PaymentListQuery,
+    response: RP.PaymentList,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payments/offline/allocation-preview',
+    operationId: 'previewOfflineAllocation',
+    tag: 'payments',
+    codes: RPD.codes.previewOfflineAllocation,
+    examples: RPD.examples.previewOfflineAllocation,
+    summary: 'How an amount would be allocated over an account’s open invoices (read only)',
+    description:
+      'PAY-06 / BR-PAY-04 / API-04 (I5 slice 8): the record screen shows the server’s allocation before a payment is recorded: oldest due first, then charge-head priority, provisional cheque holds counted, the rest as advance. Nothing is written or held; the record answer is the one that counts.',
+    requirements: ['PAY-04', 'PAY-06', 'BR-PAY-04', 'API-04', 'BR-ACC-01'],
+    params: RC.ReceivablesParams,
+    query: RP.AllocationPreviewQuery,
+    response: RP.AllocationPreviewView,
+    errors: [400, 403, 404, 422],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payments/{paymentId}',
+    operationId: 'getPayment',
+    tag: 'payments',
+    codes: RPD.codes.getPayment,
+    examples: RPD.examples.getPayment,
+    summary: 'One payment with its allocations, approvals and receipt',
+    description:
+      'I5 slice 8 (PAY-03, additive): the staff detail also names the gateway order and payment ids of an online payment (`gateway`; null offline). Lists and /me never carry them.',
+    requirements: ['PAY-04', 'PAY-06', 'BR-ACC-01', 'API-08'],
+    params: RP.PaymentItemParams,
+    query: RP.PaymentReadQuery,
+    response: RP.PaymentDetailView,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/receipts',
+    operationId: 'listReceipts',
+    tag: 'payments',
+    codes: RPD.codes.listReceipts,
+    examples: RPD.examples.listReceipts,
+    summary: 'The receipts of the property, newest first, filtered by account, state and the exact receipt number',
+    description:
+      'RCT-01 / RCT-02. The receipt number is display data (ADR-0008). ADR-0008 A1 (OQ-116): `number` is an exact match on the display number with its series prefix inside this property, a search of this staff list only (never /me, public or a path), answered as the usual cursor page by id; a number of another tenant or property is an empty list. Number searches are limited per user, on the budget of the invoice number filter (429 RATE_LIMITED).',
+    requirements: ['RCT-01', 'RCT-02', 'BR-PAY-08', 'BR-ACC-01', 'API-08', 'ADR-0008', 'OQ-116'],
+    params: RC.ReceivablesParams,
+    query: RP.ReceiptListQuery,
+    response: RP.ReceiptList,
+    errors: [400, 403, 404, 429],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/collections/daily',
+    operationId: 'getDailyCollections',
+    tag: 'payments',
+    codes: RCOD.codes.getDailyCollections,
+    examples: RCOD.examples.getDailyCollections,
+    summary: 'The daily collection summary of the property by mode and by collector, for cash handover',
+    description:
+      "PAY-10 / OQ-99. One property-local day (today in the property time zone when `date` is omitted, BR-MNY-06), in integer minor units with the currency: totals, every mode, every collector (the staff member who recorded the payment, with the display name; online payments under the gateway with no user) and the mode x collector cells. A payment counts on the day its receipt was issued (the posting day); a cheque counts on the day it was received and is shown again inside collected as its own figure, subject to realisation (OQ-167). A reversal or a bounce is a separate negative line on its stored posting day (the business date of its ledger entries, OQ-173), keeping the payment's mode and collector, never by changing the original day. The pending list is as at the end of the day (OQ-169): every payment waiting for confirmation then, including ones recorded on earlier days, shown apart and never counted, and the same after a later confirmation or rejection; rejected, failed and initiated payments are not shown otherwise. Read by the staff who read payments (tenant admin, property manager, accountant, auditor) and, for its own collections only, by front desk (OQ-168: its own collector bucket, with totals from its own rows; no other collector, no gateway); the consumer is 403; another property or tenant is 404 (audited). At most 1000 reversal and 1000 pending lines (422 COLLECTION_LINES_LIMIT). Limited per tenant and user (429 RATE_LIMITED, NFR-07).",
+    requirements: [
+      'PAY-10',
+      'OQ-99',
+      'OQ-167',
+      'OQ-168',
+      'OQ-169',
+      'OQ-173',
+      'BR-MNY-01',
+      'BR-MNY-06',
+      'BR-ACC-01',
+      'API-08',
+      'NFR-07',
+    ],
+    params: RC.ReceivablesParams,
+    query: RCO.DailyCollectionsQuery,
+    response: RCO.DailyCollectionsView,
+    errors: [400, 403, 404, 422, 429],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/receipts/{receiptId}',
+    operationId: 'getReceipt',
+    tag: 'payments',
+    codes: RPD.codes.getReceipt,
+    examples: RPD.examples.getReceipt,
+    summary: 'One receipt of the property',
+    requirements: ['RCT-01', 'RCT-02', 'BR-ACC-01', 'API-08'],
+    params: RP.ReceiptItemParams,
+    query: RP.PaymentReadQuery,
+    response: RP.ReceiptView,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/me/payments',
+    operationId: 'listMyPayments',
+    tag: 'me',
+    codes: RPD.codes.listMyPayments,
+    examples: RPD.examples.listMyPayments,
+    summary: 'The posted payments of the consumer’s accounts in one property',
+    description:
+      'BR-ACC-02. Payments of the consumer’s own member account and of the units they occupy now, newest first; no recorder, approvals or limits.',
+    requirements: ['BR-ACC-02', 'API-08'],
+    query: RDX.ConsumerListQuery,
+    response: RP.ConsumerPaymentList,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/me/receipts',
+    operationId: 'listMyReceipts',
+    tag: 'me',
+    codes: RPD.codes.listMyReceipts,
+    examples: RPD.examples.listMyReceipts,
+    summary: 'The receipts of the consumer’s accounts in one property',
+    description: 'BR-ACC-02 / RCT-05. Always available to the consumer under /me, newest first.',
+    requirements: ['BR-ACC-02', 'RCT-01', 'API-08'],
+    query: RDX.ConsumerListQuery,
+    response: RP.ReceiptList,
+    errors: [400, 403, 404],
+  }),
+  // I5 slice 4 (PAY-01 to PAY-03, PAY-08, BR-PAY-01 to BR-PAY-03): online orders, server verification and the Razorpay webhook,
+  // appended so that the existing route order is unchanged.
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/online/orders',
+    operationId: 'createOnlinePaymentOrder',
+    tag: 'payments',
+    codes: ROD.codes.createOnlinePaymentOrder,
+    examples: ROD.examples.createOnlinePaymentOrder,
+    summary: 'Open an online payment order (Razorpay hosted checkout) for open invoices of one account',
+    description:
+      'PAY-01 / BR-PAY-01 / PAY-02 / OQ-08 / OQ-102 / OQ-110. By a tenant administrator, property manager or accountant (front desk records cash only, OQ-105). The invoices belong to one billable account and are posted or partially paid with something open (what a cheque holds provisionally is not open, OQ-132). With partial payment off the amount is exactly their open total; with it on, from the configured minimum (1 paise when none, OQ-111) to the open total. The order is created at the gateway through the live credential of the collecting entity in force (PAY-08; none is 422 GATEWAY_NOT_CONFIGURED; the gateway unreachable is 503 GATEWAY_UNAVAILABLE and nothing is stored) and the payment is stored initiated. The answer carries only what hosted checkout needs, never a secret (BR-PAY-09). Limited per user (429). Idempotent (ADR-0007); a replay answers the payment as it is now.',
+    requirements: ['PAY-01', 'PAY-02', 'PAY-08', 'BR-PAY-01', 'BR-PAY-09', 'OQ-08', 'OQ-102', 'OQ-111', 'OQ-132'],
+    params: RC.ReceivablesParams,
+    body: RO.CreateOnlineOrderBody,
+    response: RO.OnlinePaymentView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/verify',
+    operationId: 'verifyOnlinePayment',
+    tag: 'payments',
+    codes: ROD.codes.verifyOnlinePayment,
+    examples: ROD.examples.verifyOnlinePayment,
+    summary: 'Verify an online payment with the gateway, server to server',
+    description:
+      'PAY-03 / BR-PAY-01 / BR-PAY-02 / BR-PAY-03. The gateway payment id from hosted checkout is fetched from the gateway; the client’s claim is never trusted (an optional checkout signature is checked first, a mismatch is 400). Captured posts the payment through the same idempotent application as the webhook (one payment, one receipt, whichever arrives first); failed moves it to failed; any other status leaves it initiated. A payment of another order is 400; an offline payment is 409 INVALID_STATE. By a tenant administrator, property manager or accountant. Limited per user (429). Idempotent (ADR-0007).',
+    requirements: ['PAY-03', 'BR-PAY-01', 'BR-PAY-02', 'BR-PAY-03'],
+    params: RO.OnlinePaymentItemParams,
+    body: RO.VerifyOnlinePaymentBody,
+    response: RO.OnlinePaymentView,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/me/invoices/{invoiceId}/pay',
+    operationId: 'payMyInvoice',
+    tag: 'me',
+    codes: ROD.codes.payMyInvoice,
+    examples: ROD.examples.payMyInvoice,
+    summary: 'Pay one of the consumer’s own invoices online (Razorpay hosted checkout)',
+    description:
+      'PAY-01 / BR-ACC-02 / BR-PAY-01 / PAY-02. An invoice of the consumer’s own member account or of a unit they occupy now; another invoice is an audited 404. The property is the propertyId query or the active one. The amount rules, the gateway and the answer are those of createOnlinePaymentOrder. Idempotent (ADR-0007).',
+    requirements: ['PAY-01', 'PAY-02', 'BR-ACC-02', 'BR-PAY-01', 'BR-PAY-09'],
+    params: RO.MyInvoicePayParams,
+    query: RDX.ConsumerPropertyQuery,
+    body: RO.PayMyInvoiceBody,
+    response: RO.OnlinePaymentView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/me/payments/{paymentId}/verify',
+    operationId: 'verifyMyOnlinePayment',
+    tag: 'me',
+    codes: ROD.codes.verifyMyOnlinePayment,
+    examples: ROD.examples.verifyMyOnlinePayment,
+    summary: 'Verify the consumer’s own online payment with the gateway after checkout',
+    description:
+      'PAY-03 / BR-ACC-02. As verifyOnlinePayment, for an online payment of the consumer’s own accounts; another is an audited 404. Idempotent (ADR-0007).',
+    requirements: ['PAY-03', 'BR-ACC-02', 'BR-PAY-02'],
+    params: RO.MyPaymentParams,
+    query: RDX.ConsumerPropertyQuery,
+    body: RO.VerifyOnlinePaymentBody,
+    response: RO.OnlinePaymentView,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+    idempotent: true,
+  }),
+  {
+    method: 'post',
+    path: '/webhooks/payments/razorpay/{tenantId}/{credentialId}',
+    operationId: 'receiveRazorpayWebhook',
+    tag: 'payments',
+    codes: ROD.codes.receiveRazorpayWebhook,
+    examples: ROD.examples.receiveRazorpayWebhook,
+    summary: 'Razorpay webhook of one gateway credential (unauthenticated; signature only)',
+    description:
+      'PAY-03 / BR-PAY-02 / OQ-107 / OQ-115 / OQ-141 to OQ-146 / NFR-08 / NFR-13 / ADR-0016. The tenant id and the credential id name the credential: one lookup under that tenant (an unknown one is 404, limited per source address). The X-Razorpay-Signature header (HMAC-SHA256 of the exact body under the credential’s webhook secret) is checked; a bad or missing one is 400 WEBHOOK_SIGNATURE_INVALID, stores nothing, is counted and alerted, and is limited per source address. A verified event is stored (ids, amounts, statuses, method, error code and reason, fee and tax, the captured flag and our order reference; never a payer’s contact, email, VPA, card or bank details) once per credential and event id and once per payload, with its outbox event, and the answer is 200 from then on; the event is applied once on the gateway payment id, inline when it can be and otherwise by the worker. payment.failed is one attempt and never fails the order. A capture posts under the entity the order was opened with, from initiated or failed; a second capture or another amount is posted as its own payment to advance credit and flagged for review; an unknown order of ours is flagged; an order that is not ours (a shared merchant account) is ignored. Only correctly signed deliveries count against the credential’s limit (429). Exempt from the client-version check.',
+    requirements: [
+      'PAY-03',
+      'BR-PAY-01',
+      'BR-PAY-02',
+      'BR-PAY-03',
+      'OQ-107',
+      'OQ-115',
+      'OQ-141',
+      'OQ-142',
+      'OQ-143',
+      'OQ-144',
+      'OQ-146',
+      'NFR-08',
+      'NFR-13',
+    ],
+    auth: false,
+    clientVersionExempt: true,
+    headers: RO.RazorpayWebhookHeaders,
+    params: RO.RazorpayWebhookParams,
+    body: RO.RazorpayWebhookBody,
+    response: RO.WebhookReceipt,
+    errors: [400, 404, 429],
+  },
+  // I5 slice 5 (PAY-07, OQ-07, RCT-06, BR-PAY-08): the reversal routes, appended so that the earlier routes keep their order.
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/reversal-requests',
+    operationId: 'requestPaymentReversal',
+    tag: 'payments',
+    codes: RPD.codes.requestPaymentReversal,
+    examples: RPD.examples.requestPaymentReversal,
+    summary: 'Request the reversal of a payment, with a reason',
+    description:
+      'PAY-07 / OQ-07 / ADR-0011. By an accountant or a tenant administrator (the BRD matrix: request). Only an online or offline success or a cleared cheque can be reversed; anything else is 409 INVALID_STATE. One request waits at a time: a second one is 409 INVALID_STATE (reversal_pending), and while it waits the cheque cannot bounce. Nothing financial moves until a property manager or a tenant administrator, never the requester, approves it. The reason (1 to 500 characters after trimming) is shown to staff and never written to the audit log or an event. The answer is the payment with its reversal requests. Idempotent (ADR-0007); the stored first answer holds ids only.',
+    requirements: ['PAY-07', 'OQ-07', 'RCT-06', 'BR-PAY-08'],
+    params: RP.PaymentItemParams,
+    body: RP.RequestReversalBody,
+    response: RP.PaymentView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/approve',
+    operationId: 'approvePaymentReversal',
+    tag: 'payments',
+    codes: RPD.codes.approvePaymentReversal,
+    examples: RPD.examples.approvePaymentReversal,
+    summary: 'Approve a waiting reversal request; the payment is reversed and its receipt cancelled',
+    description:
+      'PAY-07 / OQ-07 / RCT-06 / BR-PAY-08 / BR-MNY-03 to 05 / OQ-126 / ADR-0015. By a property manager or a tenant administrator, never the requester (403), at the request’s version as last read; a decided request is 409 INVALID_STATE. A money write under the full posting gate (OQ-155): while a collecting-entity change is pending it is 409 ENTITY_CHANGE_PENDING, and once another entity is in force than the one the payment was recorded with it is 409 INVALID_STATE (reason entity_changed); a rejection is still allowed. One posting transaction under the entity the payment was recorded with: the posting gate, the account, the payment, the invoices it touched in ascending id, the receipt last. It reverses exactly what the payment did, append-only: the credit its advance lot gave later invoices first, newest first, then its allocations and its lot; every invoice is reopened through the invoice machine; one payment_reversed ledger row on the posting day. The receipt is cancelled and keeps its number (cause payment_reversed). An online reversal moves only our books: no gateway refund is made (PAY-13 is R1); staff refund the payer outside the system. Idempotent (ADR-0007).',
+    requirements: [
+      'PAY-07',
+      'OQ-07',
+      'RCT-06',
+      'BR-PAY-08',
+      'BR-MNY-03',
+      'BR-MNY-04',
+      'BR-MNY-05',
+      'OQ-126',
+      'PAY-13',
+      'OQ-155',
+    ],
+    params: RP.ReversalRequestParams,
+    body: RP.ApproveReversalBody,
+    response: RP.PaymentView,
+    errors: [400, 403, 404, 409, 422],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/payments/{paymentId}/reversal-requests/{requestId}/reject',
+    operationId: 'rejectPaymentReversal',
+    tag: 'payments',
+    codes: RPD.codes.rejectPaymentReversal,
+    examples: RPD.examples.rejectPaymentReversal,
+    summary: 'Reject a waiting reversal request with a reason',
+    description:
+      'PAY-07 / OQ-07. By a property manager or a tenant administrator, never the requester (403), at the request’s version as last read, with a reason (1 to 500 characters after trimming, never audited). Nothing financial moves; the payment may be requested again. A decided request is 409 INVALID_STATE.',
+    requirements: ['PAY-07', 'OQ-07'],
+    params: RP.ReversalRequestParams,
+    body: RP.RejectReversalBody,
+    response: RP.PaymentView,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  // I5 slice 6 (RCT-01, RCT-03 to RCT-05, RCT-08, OQ-98, OQ-100, API-07): the document template, the receipt and instrument links
+  // and the public verification, appended so that the earlier routes keep their order. Tagged `documents`, `me` and `public`.
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/document-template',
+    operationId: 'getDocumentTemplate',
+    tag: 'documents',
+    codes: RRCD.codes.getDocumentTemplate,
+    examples: RRCD.examples.getDocumentTemplate,
+    summary: 'The receipt and invoice template of the property (logo, signature image, footer text)',
+    description:
+      'RCT-04 / OQ-100. Staff with billing_setup:read (the BRD matrix row of billing settings). Version 0 with nothing set until the first change. Images are named by their UUID; no object key is shown.',
+    requirements: ['RCT-04', 'OQ-100'],
+    params: RRC.DocumentTemplateParams,
+    response: RRC.DocumentTemplateView,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'put',
+    path: '/properties/{propertyId}/document-template',
+    operationId: 'putDocumentTemplate',
+    tag: 'documents',
+    codes: RRCD.codes.putDocumentTemplate,
+    examples: RRCD.examples.putDocumentTemplate,
+    summary: 'Change the receipt and invoice template of the property',
+    description:
+      'RCT-04 / OQ-100. Staff with billing_setup:update (tenant administrator, accountant). The whole template at the version last read (0 for the first; stale is 409 VERSION_CONFLICT). Each image id must name a logo or signature upload of this property whose stored object is a PNG or JPEG of at most 512 KiB of the type it was issued for (400 otherwise). Every change is a new version: receipts issued from now on and invoices posted from now on print it; a document already issued keeps the version it printed, and posted invoice PDFs are never re-rendered for a template change. Audited.',
+    requirements: ['RCT-04', 'OQ-100', 'API-07'],
+    params: RRC.DocumentTemplateParams,
+    body: RRC.PutDocumentTemplateBody,
+    response: RRC.DocumentTemplateView,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/document-template/image-uploads',
+    operationId: 'requestDocumentTemplateImageUpload',
+    tag: 'documents',
+    codes: RRCD.codes.requestDocumentTemplateImageUpload,
+    examples: RRCD.examples.requestDocumentTemplateImageUpload,
+    summary: 'A short-lived signed upload for the template logo or signature image',
+    description:
+      'RCT-04 / OQ-100 / API-07. Staff with billing_setup:update. The server makes the key (tenant, property and a new UUID, never a number) and records it; the answer names the image by its id. PNG or JPEG up to 512 KiB, link valid for 10 minutes, limited per user (429). The Idempotency-Key header is required (the OQ-135 precedent): a repeat returns the same image id with a fresh link; the key reused for another request is 422 IDEMPOTENCY_KEY_REUSED (ADR-0007).',
+    requirements: ['RCT-04', 'OQ-100', 'API-07', 'OQ-135'],
+    params: RRC.DocumentTemplateParams,
+    body: RRC.TemplateImageUploadBody,
+    response: RRC.TemplateImageUploadView,
+    status: 201,
+    errors: [400, 403, 404, 409, 422, 429],
+    idempotent: true,
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/receipts/{receiptId}/pdf',
+    operationId: 'getReceiptPdfLink',
+    tag: 'documents',
+    codes: RRCD.codes.getReceiptPdfLink,
+    examples: RRCD.examples.getReceiptPdfLink,
+    summary: 'A signed link to the rendered PDF of one receipt',
+    description:
+      'RCT-01 / RCT-03 / API-07 / ADR-0008. Staff with receipt:read. The link is short-lived (the property setting) and names the receipt by its UUID, never a number. The PDF shows the receipt as it stands now (Subject to Realisation while a cheque is not cleared, Cancelled with its cause once cancelled; the number is kept). While the worker has not rendered it the answer is 409 INVALID_STATE with the detail reason pdf_not_rendered (a receipt is rendered within 60 seconds, RCT-01). Another tenant’s or property’s receipt is 404 and is logged once.',
+    requirements: ['RCT-01', 'RCT-03', 'RCT-06', 'API-07', 'ADR-0008'],
+    params: RP.ReceiptItemParams,
+    response: RDX.SignedLinkView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payments/{paymentId}/instrument',
+    operationId: 'getPaymentInstrumentLink',
+    tag: 'documents',
+    codes: RRCD.codes.getPaymentInstrumentLink,
+    examples: RRCD.examples.getPaymentInstrumentLink,
+    summary: 'A signed link to the instrument photo of one payment (staff only)',
+    description:
+      'PAY-04 / OQ-119 / API-07. Staff with payment:read. The object key is the one stored on the payment, derived from the payment id, never from the request. A payment recorded without a photo is 409 INVALID_STATE with the detail reason no_instrument. Another tenant’s or property’s payment is 404 and is logged once.',
+    requirements: ['PAY-04', 'OQ-119', 'API-07'],
+    params: RP.PaymentItemParams,
+    response: RDX.SignedLinkView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/me/receipts/{receiptId}/pdf',
+    operationId: 'getMyReceiptPdfLink',
+    tag: 'me',
+    codes: RRCD.codes.getMyReceiptPdfLink,
+    examples: RRCD.examples.getMyReceiptPdfLink,
+    summary: 'A signed link to the PDF of a receipt of the consumer’s own account',
+    description:
+      'RCT-05 / BR-ACC-02 / API-07. The receipt of an account the consumer may see (their member account, a unit they occupy now); any other is 404 and is logged once. The same rule as staff: 409 INVALID_STATE with the detail pdf_not_rendered until the PDF is rendered.',
+    requirements: ['RCT-05', 'BR-ACC-02', 'API-07'],
+    params: RRC.MyReceiptParams,
+    query: RDX.ConsumerPropertyQuery,
+    response: RDX.SignedLinkView,
+    errors: [400, 403, 404, 409],
+  }),
+  {
+    method: 'post',
+    path: '/public/receipts/verifications',
+    operationId: 'verifyReceipt',
+    tag: 'public',
+    codes: RRCD.codes.verifyReceipt,
+    examples: RRCD.examples.verifyReceipt,
+    summary: 'Verify a receipt from its printed code or QR (unauthenticated)',
+    description:
+      'RCT-08 / OQ-98 / OQ-159 / OQ-160 / ADR-0008 Addenda A2 and B. No sign-in: the token printed on the receipt is the only input, sent in the POST body as `{ "token": "..." }` (never in a path or query), and it grants nothing else (no PDF, no payer data, no session). The printed link and QR open the web page `<web origin>/verify/receipts#<token>` with the token in the URL fragment, which browsers never send to a server; the page posts it here. The answer has exactly five fields: number, date, amount (paise and currency), property name and status (VALID, CANCELLED or SUBJECT_TO_REALISATION); never a tenant, payer, unit, id or reason. Every request counts against its source address first (429). A malformed body, an extra key, a malformed token, a token of another key or tenant, or an unknown one is the same 404 NOT_FOUND with no detail. Not idempotent-keyed (a read). The client-version check applies as on every route (the plan exempts only the payment webhook).',
+    requirements: ['RCT-08', 'OQ-98', 'OQ-15', 'OQ-159', 'OQ-160', 'ADR-0008', 'NFR-08'],
+    auth: false,
+    body: RRC.ReceiptVerificationBody,
+    bodyReadByRoute: true,
+    response: RRC.PublicReceiptVerificationView,
+    errors: [404, 429],
+  },
+  // ---------- I5 slice 9 (Q-12): P1 behind feature flags; 404 FEATURE_DISABLED while a flag is off ----------
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payment-settings/convenience-fees',
+    operationId: 'getConvenienceFees',
+    tag: 'payments',
+    codes: P1D.codes.getConvenienceFees,
+    examples: P1D.examples.getConvenienceFees,
+    summary: 'Read the convenience fee rules of a property, per online method (every method absorbed until changed)',
+    description:
+      'PAY-09 / OQ-08, P1 behind flag pay.convenience_fee (404 FEATURE_DISABLED when off). Per online method the property absorbs the fee (the default) or passes it to the payer as a fixed amount and/or a percentage in basis points, rounded half-up. The version is the one the payment and billing settings share. Read by the payment settings readers (tenant admin, property manager, accountant, auditor). The fee carries no tax: OQ-08 leaves its tax treatment open.',
+    requirements: ['PAY-09', 'OQ-08', 'Q-12', 'OQ-110', 'BR-MNY-02'],
+    params: RC.ReceivablesParams,
+    query: P1.ConvenienceFeeReadQuery,
+    response: P1.ConvenienceFeesView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/payment-settings/convenience-fees',
+    operationId: 'updateConvenienceFees',
+    tag: 'payments',
+    codes: P1D.codes.updateConvenienceFees,
+    examples: P1D.examples.updateConvenienceFees,
+    summary: 'Change the convenience fee rules of the methods named (optimistic shared version)',
+    description:
+      'PAY-09 / OQ-08 / OQ-110, P1 behind flag pay.convenience_fee (404 FEATURE_DISABLED when off). Tenant administrator and property manager. The methods named are replaced whole; a stale version (shared with the payment and billing settings) is 409 VERSION_CONFLICT. Audited.',
+    requirements: ['PAY-09', 'OQ-08', 'Q-12', 'OQ-110'],
+    params: RC.ReceivablesParams,
+    body: P1.PatchConvenienceFeesBody,
+    response: P1.ConvenienceFeesView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/me/invoices/{invoiceId}/pay-quote',
+    operationId: 'getMyInvoicePayQuote',
+    tag: 'me',
+    codes: P1D.codes.getMyInvoicePayQuote,
+    examples: P1D.examples.getMyInvoicePayQuote,
+    summary: 'What each online method adds to paying one of the consumer’s own invoices (computed on the server)',
+    description:
+      'PAY-09 / OQ-08 / API-04, P1 behind flag pay.convenience_fee (404 FEATURE_DISABLED when off: the pay screen shows no fee, as before). The amount follows the order rules (BR-PAY-01, PAY-02); each method shows the fee the payer would bear and the order amount. Nothing is written. Another consumer’s invoice is 404 and is logged.',
+    requirements: ['PAY-09', 'OQ-08', 'Q-12', 'API-04', 'BR-ACC-02', 'BR-PAY-01'],
+    params: RO.MyInvoicePayParams,
+    query: P1.PayQuoteQuery,
+    response: P1.PayQuoteView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/collections/daily/convenience-fees',
+    operationId: 'getDailyConvenienceFees',
+    tag: 'payments',
+    codes: P1D.codes.getDailyConvenienceFees,
+    examples: P1D.examples.getDailyConvenienceFees,
+    summary: 'The convenience fees payers bore on one day, as their own line beside the daily collection summary',
+    description:
+      'PAY-09 / PAY-10 / OQ-08, P1 behind flag pay.convenience_fee (404 FEATURE_DISABLED when off). One property-local day (today when omitted): the count and the paise of the fees on the online payments captured that day; never inside collected (the fee is never allocated or advance). Read by the unrestricted readers of the summary (tenant admin, property manager, accountant, auditor); front desk is 403.',
+    requirements: ['PAY-09', 'PAY-10', 'OQ-08', 'Q-12', 'BR-MNY-06'],
+    params: RC.ReceivablesParams,
+    query: P1.DailyConvenienceFeesQuery,
+    response: P1.DailyConvenienceFeesView,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/payment-settings/settlement-lag',
+    operationId: 'getSettlementLag',
+    tag: 'payments',
+    codes: P1D.codes.getSettlementLag,
+    examples: P1D.examples.getSettlementLag,
+    summary: 'Read the settlement lag of a property (days from capture to settlement, 5 until changed)',
+    description:
+      'PAY-11 / R6, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). A capture of day C settles on C + lag, so an import of settlement days expects the captures up to the lag before their end and shows the later ones as awaiting_settlement. The version is the one the payment and billing settings share. Read by the payment settings readers (tenant admin, property manager, accountant, auditor).',
+    requirements: ['PAY-11', 'Q-12', 'OQ-110'],
+    params: RC.ReceivablesParams,
+    query: P1.SettlementLagReadQuery,
+    response: P1.SettlementLagView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'patch',
+    path: '/properties/{propertyId}/payment-settings/settlement-lag',
+    operationId: 'updateSettlementLag',
+    tag: 'payments',
+    codes: P1D.codes.updateSettlementLag,
+    examples: P1D.examples.updateSettlementLag,
+    summary: 'Change the settlement lag of a property (0 to 30 days; optimistic shared version)',
+    description:
+      'PAY-11 / R6 / OQ-110, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Tenant administrator and property manager. A stale version (shared with the payment and billing settings) is 409 VERSION_CONFLICT. Audited.',
+    requirements: ['PAY-11', 'Q-12', 'OQ-110'],
+    params: RC.ReceivablesParams,
+    body: P1.PatchSettlementLagBody,
+    response: P1.SettlementLagView,
+    errors: [400, 403, 404, 409],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/settlements/uploads',
+    operationId: 'requestSettlementUpload',
+    tag: 'payments',
+    status: 201,
+    codes: P1D.codes.requestSettlementUpload,
+    examples: P1D.examples.requestSettlementUpload,
+    summary: 'A short-lived signed upload of one gateway settlement report (CSV) under a new UUID key',
+    description:
+      'PAY-11 / OQ-99 / API-07 / ADR-0008, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Tenant administrator, property manager and accountant (payment:update). The key names the tenant, the property and a UUID, never a file name; the signed POST accepts text/csv up to 5 MiB. Limited per user (429).',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'API-07', 'ADR-0008', 'NFR-07'],
+    params: RC.ReceivablesParams,
+    response: P1.SettlementUploadView,
+    errors: [403, 404, 429],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/settlements/import',
+    operationId: 'importSettlementReport',
+    tag: 'payments',
+    status: 201,
+    alsoStatus: 200,
+    codes: P1D.codes.importSettlementReport,
+    examples: P1D.examples.importSettlementReport,
+    summary: 'Import an uploaded settlement report and match it to the captured online payments',
+    description:
+      'PAY-11 / OQ-99 / NFR-13, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Tenant administrator, property manager and accountant (payment:update). The period is settlement days (the property-local days the gateway settled on, at most 31). The file (Razorpay settlement reconciliation CSV: entity_id, type, amount, fee and tax in integer paise; currency INR when present; other columns ignored) is matched by gateway payment id to the captured online payments of the collecting entity: matched, amount_mismatch (the gross amount against the order amount, the amount plus any convenience fee), unknown (not ours), duplicate_line, ignored (settlement and transfer totals), non_payment_entry (refund, adjustment, dispute or chargeback lines, flagged), missing (ours that should have settled in the period: captured up to the stored settlement lag before its end, 3 days by default, and named by no line) and awaiting_settlement (ours captured within the lag, settling later; not flagged). Every flagged outcome is alerted through the outbox; nothing is corrected and no payment changes. Idempotent on the file: the same bytes with the same entity and period answer 200 with the first import; the same bytes with another entity or period are 409 INVALID_STATE file_imported_with_other_parameters, and an upload key already used by another import is 409 INVALID_STATE upload_key_used (both name the first import). A collecting entity of another property or tenant is 404 and is logged. A malformed file is 400 naming the physical line and the column only; a report has at most 10,000 lines. Limited per user like the upload (429).',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'NFR-13', 'NFR-07', 'BR-MNY-01', 'ADR-0008', 'BR-ACC-01'],
+    params: RC.ReceivablesParams,
+    body: P1.SettlementImportBody,
+    response: P1.SettlementImportView,
+    errors: [400, 403, 404, 409, 429],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/settlements/imports',
+    operationId: 'listSettlementImports',
+    tag: 'payments',
+    codes: P1D.codes.listSettlementImports,
+    examples: P1D.examples.listSettlementImports,
+    summary: 'The settlement report imports of the property, newest first',
+    description:
+      'PAY-11, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). Read by tenant admin, property manager, accountant and auditor (payment:read). Cursor pagination.',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'API-08'],
+    params: RC.ReceivablesParams,
+    query: P1.SettlementImportListQuery,
+    response: P1.SettlementImportList,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/settlements/imports/{importId}',
+    operationId: 'getSettlementImport',
+    tag: 'payments',
+    codes: P1D.codes.getSettlementImport,
+    examples: P1D.examples.getSettlementImport,
+    summary: 'One settlement report import with the count of each outcome',
+    description:
+      'PAY-11, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). payment:read. Another tenant’s or property’s import is 404 and is logged.',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'BR-ACC-01'],
+    params: P1.SettlementImportParams,
+    query: P1.SettlementImportReadQuery,
+    response: P1.SettlementImportView,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/settlements/imports/{importId}/lines',
+    operationId: 'listSettlementLines',
+    tag: 'payments',
+    codes: P1D.codes.listSettlementLines,
+    examples: P1D.examples.listSettlementLines,
+    summary: 'The outcomes of one import in order (the file lines, then the missing payments)',
+    description:
+      'PAY-11 / NFR-13, P1 behind flag pay.settlement_import (404 FEATURE_DISABLED when off). payment:read. Filter by outcome for review; cursor pagination. Another tenant’s or property’s import is 404 and is logged.',
+    requirements: ['PAY-11', 'OQ-99', 'Q-12', 'API-08', 'BR-ACC-01'],
+    params: P1.SettlementImportParams,
+    query: P1.SettlementLineListQuery,
+    response: P1.SettlementLineList,
+    errors: [400, 403, 404],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/receipts/{receiptId}/reprints',
+    operationId: 'requestReceiptReprint',
+    tag: 'documents',
+    status: 202,
+    codes: P1D.codes.requestReceiptReprint,
+    examples: P1D.examples.requestReceiptReprint,
+    summary: 'Re-print a receipt: a duplicate copy rendered by the worker, marked "Duplicate"',
+    description:
+      'RCT-07 / OQ-161, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). receipt.copy:create (owner ruling R3): tenant administrator, property manager, accountant and front desk; the auditor reads receipts and their copies but asks none; the consumer re-downloads under /me. The copy is rendered from the facts and names fixed at the first render, in the receipt’s state now, under a key of its own; never a new number. 409 INVALID_STATE pdf_not_rendered until the first render is done. An optional Idempotency-Key answers a repeat with the first copy. Audited; limited per user with re-sends (429). Fetch it with GET .../reprints/{reprintId}/pdf.',
+    requirements: ['RCT-07', 'OQ-161', 'Q-12', 'ADR-0008', 'ADR-0007', 'NFR-07'],
+    idempotencyOptional:
+      'ADR-0007 / C7: optional; a repeat with the same key answers the first copy, the same key with another request is 422.',
+    params: RP.ReceiptItemParams,
+    response: P1.ReceiptReprintView,
+    errors: [403, 404, 409, 429],
+  }),
+  RCV({
+    method: 'post',
+    path: '/properties/{propertyId}/receipts/{receiptId}/resend',
+    operationId: 'resendReceipt',
+    tag: 'documents',
+    status: 202,
+    codes: P1D.codes.resendReceipt,
+    examples: P1D.examples.resendReceipt,
+    summary: 'Re-send a receipt to its payer: a duplicate copy delivered on the enabled channels',
+    description:
+      'RCT-07 / RCT-05 / OQ-108, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). receipt.copy:create (owner ruling R3: not the auditor). A duplicate copy (as a re-print) goes to the payer stored with the receipt through the notification port on each channel the plan enables; the outcome is recorded on the copy. A cancelled receipt may be re-sent (the copy prints Cancelled and Duplicate). 409 INVALID_STATE pdf_not_rendered until the first render, or no_recipient when the receipt has no payer. An optional Idempotency-Key answers a repeat with the first copy. Audited; limited per user with re-prints and to 5 re-sends of one receipt an hour across users (429, scope receipt).',
+    requirements: ['RCT-07', 'RCT-05', 'OQ-108', 'OQ-161', 'Q-12', 'ADR-0007', 'NFR-07'],
+    idempotencyOptional:
+      'ADR-0007 / C7: optional; a repeat with the same key answers the first copy, the same key with another request is 422.',
+    params: RP.ReceiptItemParams,
+    response: P1.ReceiptReprintView,
+    errors: [403, 404, 409, 429],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/receipts/{receiptId}/reprints',
+    operationId: 'listReceiptReprints',
+    tag: 'documents',
+    codes: P1D.codes.listReceiptReprints,
+    examples: P1D.examples.listReceiptReprints,
+    summary: 'The duplicate copies of one receipt, newest first',
+    description:
+      'RCT-07, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). Staff with receipt:read; another tenant’s or property’s receipt is 404 and is logged.',
+    requirements: ['RCT-07', 'Q-12', 'BR-ACC-01'],
+    params: RP.ReceiptItemParams,
+    query: P1.ReceiptReprintReadQuery,
+    response: P1.ReceiptReprintList,
+    errors: [403, 404],
+  }),
+  RCV({
+    method: 'get',
+    path: '/properties/{propertyId}/receipts/{receiptId}/reprints/{reprintId}/pdf',
+    operationId: 'getReceiptReprintPdfLink',
+    tag: 'documents',
+    codes: P1D.codes.getReceiptReprintPdfLink,
+    examples: P1D.examples.getReceiptReprintPdfLink,
+    summary: 'A signed link to one rendered duplicate copy of a receipt',
+    description:
+      'RCT-07 / API-07, P1 behind flag rct.duplicate_reprint (404 FEATURE_DISABLED when off). Staff with receipt:read. Short-lived (the property setting); 409 INVALID_STATE pdf_not_rendered while the worker renders the copy. A copy of another receipt, tenant or property is 404 and is logged.',
+    requirements: ['RCT-07', 'Q-12', 'API-07', 'ADR-0008'],
+    params: P1.ReceiptReprintParams,
+    response: RDX.SignedLinkView,
+    errors: [403, 404, 409],
+  }),
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */
@@ -2607,6 +3486,7 @@ const ERROR_TEXT: Record<number, string> = {
   423: 'Account locked after repeated failures (ACCOUNT_LOCKED)',
   426: 'Client too old (CLIENT_UPDATE_REQUIRED)',
   429: 'Rate limited (RATE_LIMITED)',
+  503: 'Service unavailable, retry later (GATEWAY_UNAVAILABLE)',
 };
 
 /** C2: an error envelope example for one stable code. The message is translatable, so the example is generic. */
@@ -2630,18 +3510,19 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
     const statuses = new Set<number>([
       ...r.errors,
       ...Object.keys(codes).map(Number),
-      426,
+      ...(r.clientVersionExempt ? [] : [426]),
       ...(r.auth ? [401] : []),
       ...(r.path.startsWith('/auth') || r.path.startsWith('/invitations') ? [429] : []),
       // ADR-0007: idempotent writes can answer a missing key (400), a reused key (422) and an in-progress key (409).
       ...(r.idempotent ? [400, 409, 422] : []),
       // T1: a body the JSON parser refuses as too large is answered 413 PAYLOAD_TOO_LARGE on every route that takes a body.
-      ...(r.body ? [413] : []),
+      ...(r.body && !r.bodyReadByRoute ? [413] : []),
     ]);
+    const optionalKey = r.idempotencyKeyOptional ?? r.idempotencyOptional;
     const idempotencyHeader: z.ZodRawShape = r.idempotent
       ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema }
-      : r.idempotencyKeyOptional
-        ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema.optional().describe(r.idempotencyKeyOptional) }
+      : optionalKey
+        ? { [IDEMPOTENCY_KEY_HEADER]: IdempotencyKeyHeaderSchema.optional().describe(optionalKey) }
         : {};
     const responses: Record<string, unknown> = {
       [r.status ?? 200]:
@@ -2657,6 +3538,11 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
               },
             },
     };
+    if (r.alsoStatus)
+      responses[r.alsoStatus] = {
+        description: `${r.summary} (already done: the earlier result)`,
+        content: { 'application/json': { schema: r.response } },
+      };
     for (const s of [...statuses].sort()) {
       // C1: the documented codes of this status; C2: one error envelope example carrying the first of them.
       const list = codes[s] ?? [];
@@ -2681,7 +3567,10 @@ export function registerV1Routes(registry: OpenAPIRegistry): void {
       description: [r.description, `Requirements: ${r.requirements.join(', ')}`].filter(Boolean).join('\n\n'),
       ...(r.auth ? { security: [{ bearerAuth: [] }] } : {}),
       request: {
-        headers: headers.extend(idempotencyHeader),
+        headers: (r.clientVersionExempt ? z.object({}) : headers).extend({
+          ...idempotencyHeader,
+          ...(r.headers ?? {}),
+        }),
         ...(r.params ? { params: r.params } : {}),
         ...(r.query ? { query: r.query } : {}),
         ...(r.body

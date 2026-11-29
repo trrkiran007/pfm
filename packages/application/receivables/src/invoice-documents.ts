@@ -1,7 +1,10 @@
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { invoicePdfKey } from './storage-keys';
 import { releaseRenderClaim, takeRenderClaim } from './render-claim';
+import { templateVersionInForce } from '@propsquare/domain-receivables';
+import { templateImageOf } from './template-images';
 import type { InvoiceLineRow, InvoiceRow, ReceivablesObjectStore, ReceivablesUnitOfWork } from './ports';
+import type { DocumentTemplateContent } from './document-ports';
 
 /** The inbox name of the invoice PDF consumer (ADR-0006): one name for this consumer, its own retry budget in the worker. */
 export const INVOICE_PDF_CONSUMER = 'receivables.invoice-pdf-renderer';
@@ -46,6 +49,8 @@ export interface InvoiceDocumentSnapshot {
   readonly cancelledOn: string | null;
   /** OQ-77: the signed-in deep link by UUID, as a path. */
   readonly deepLink: string;
+  /** I5 slice 6 (RCT-04, OQ-100): the template version in force when the invoice was posted, or none. */
+  readonly template?: DocumentTemplateContent | null;
 }
 
 /** The port the worker binds to the HTML template and the headless renderer (ADR-0003, OQ-79). */
@@ -161,7 +166,7 @@ export class InvoiceDocumentService {
     if ('busy' in step) return 'in_progress';
     const key = invoicePdfKey(input.tenantId, input.propertyId, input.invoiceId);
     try {
-      const snapshot = await this.d.uow.snapshot(scope, async (tx) => {
+      const read = await this.d.uow.snapshot(scope, async (tx) => {
         const row = await tx.invoices.get(input.invoiceId);
         if (!row) return null;
         const lines = (await tx.invoices.linesOf([row.id])).get(row.id) ?? [];
@@ -169,9 +174,41 @@ export class InvoiceDocumentService {
           row.billToMemberId && row.billToSealed
             ? await tx.billTo.open(row.billToMemberId, row.billToSealed, row.id)
             : null;
-        return snapshotOf(row, lines, billToName);
+        // RCT-04 / OQ-100: the version recorded at the first render, else the one in force when the invoice was posted.
+        const recorded = row.documentTemplateVersion ?? null;
+        const version = recorded ?? templateVersionInForce(await tx.documentTemplates.versions(), row.createdAt);
+        const template = version === null ? null : await tx.documentTemplates.get(version);
+        const logo = template?.logoImageId ? await tx.documentTemplates.image(template.logoImageId) : null;
+        const signature = template?.signatureImageId
+          ? await tx.documentTemplates.image(template.signatureImageId)
+          : null;
+        return {
+          snapshot: snapshotOf(row, lines, billToName),
+          template,
+          logo,
+          signature,
+          record: recorded === null ? version : null,
+        };
       });
-      if (snapshot === null) {
+      const snapshot =
+        read === null
+          ? null
+          : {
+              ...read.snapshot,
+              template: read.template
+                ? {
+                    version: read.template.version,
+                    footerText: read.template.footerText,
+                    logo: await templateImageOf(this.d.objects, read.logo, read.template.logoFingerprint ?? null),
+                    signature: await templateImageOf(
+                      this.d.objects,
+                      read.signature,
+                      read.template.signatureFingerprint ?? null,
+                    ),
+                  }
+                : null,
+            };
+      if (snapshot === null || read === null) {
         await releaseRenderClaim(this.d.uow, scope, INVOICE_PDF_CONSUMER, input.invoiceId, ownerId);
         return 'not_found';
       }
@@ -183,6 +220,7 @@ export class InvoiceDocumentService {
         await tx.renderClaims.release({ consumer: INVOICE_PDF_CONSUMER, subjectId: input.invoiceId, ownerId });
         if (await tx.inbox.seen(inboxConsumer, input.eventId)) return 'duplicate';
         await tx.invoices.setPdfKey(input.invoiceId, key);
+        if (read.record !== null) await tx.invoices.setDocumentTemplateVersion?.(input.invoiceId, read.record);
         await tx.inbox.record(inboxConsumer, input.eventId, input.tenantId);
         return 'rendered';
       });

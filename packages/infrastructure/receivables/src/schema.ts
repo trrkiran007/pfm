@@ -3,6 +3,7 @@ import {
   customType,
   date,
   integer,
+  jsonb,
   pgSchema,
   smallint,
   text,
@@ -55,6 +56,20 @@ export const propertyBilling = receivablesSchema.table('property_billing', {
   signedLinkSeconds: integer('signed_link_seconds').notNull(),
   statementExportsPerMemberHour: integer('statement_exports_per_member_hour').notNull(),
   unitInvoiceListLimit: integer('unit_invoice_list_limit').notNull(),
+  // I5 slice 1 (migration 0045): the payment settings of the property (PAY-02, BR-PAY-06/07, OQ-103).
+  partialPaymentsEnabled: boolean('partial_payments_enabled').notNull().default(false),
+  partialMinimumMinor: bigint('partial_minimum_minor', { mode: 'bigint' }),
+  creditOnReceipt: boolean('credit_on_receipt').notNull().default(false),
+  frontDeskCashLimitMinor: bigint('front_desk_cash_limit_minor', { mode: 'bigint' }).notNull().default(2000000n),
+  backdateLimitDays: smallint('backdate_limit_days').notNull().default(30),
+  bounceChargeHeadId: uuid('bounce_charge_head_id'),
+  bounceChargeMinor: bigint('bounce_charge_minor', { mode: 'bigint' }),
+  // I5 slice 4 fix (migration 0069, OQ-141): the validity window of an online order, minutes.
+  onlineOrderValidityMinutes: integer('online_order_validity_minutes').notNull().default(1440),
+  // I5 slice 9 (migration 0080, PAY-09): the convenience fee rules per online method (JSON object).
+  convenienceFees: jsonb('convenience_fees').notNull().default({}),
+  // I5 slice 9 fix (PAY-11, R6, migration 0086): days from capture to settlement, 0 to 30.
+  settlementLagDays: integer('settlement_lag_days').notNull().default(5),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),
