@@ -7,8 +7,10 @@ import {
   ChequeStatusBody,
   ConfirmPaymentBody,
   ConsumerListQuery,
+  ConsumerReadQuery,
   DailyCollectionsQuery,
   InstrumentUploadBody,
+  MyPaymentParams,
   PaymentItemParams,
   PaymentListQuery,
   PaymentReadQuery,
@@ -436,6 +438,25 @@ export class ConsumerPaymentsController {
     );
     const fields = parseList(q.fields);
     return { items: page.items.map((x) => project(x, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  /**
+   * I6 slice 0 (OQ-183, BR-ACC-02, API-08): one payment of the consumer's accounts, for the checkout return page; any other is
+   * 404 (the use case logs it once). The allocations and the receipt are always embedded, so `include` names nothing more.
+   */
+  @Get('payments/:paymentId')
+  async payment(
+    @CurrentActor() actor: Actor,
+    @Param() params: unknown,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(MyPaymentParams, params);
+    const q = parse(ConsumerReadQuery, query);
+    const payment = unwrap(
+      await this.s.receivables.offlinePayments.myPayment(actor, this.propertyOf(actor, q), p.paymentId, meta),
+    );
+    return project(payment, parseList(q.fields));
   }
 
   /** BR-ACC-02 / RCT-05: the receipts of the consumer's accounts. */
