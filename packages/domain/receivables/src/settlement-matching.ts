@@ -8,7 +8,7 @@ import { addDays, type LocalDate } from '@propsquare/shared-kernel';
  * automatically.
  *
  * Fix pass (owner rulings 2026-11-29): R6, the import period means settlement days; a capture of day C settles on C + lag (a
- * stored per-property lag, default 3 days), so an unnamed payment captured after (periodTo - lag) is `awaiting_settlement`
+ * stored per-property lag, default 5 days, R9), so an unnamed payment captured after (periodTo - lag) is `awaiting_settlement`
  * (neither flagged nor alerted) and only an older one is `missing`. R7, only `payment` lines are matched; `settlement` and
  * `transfer` totals pass (`ignored`); every other line (refund, adjustment, dispute, chargeback, or a type the gateway adds
  * later) is `non_payment_entry`, flagged and alerted.
@@ -39,8 +39,11 @@ export const FLAGGED_SETTLEMENT_OUTCOMES = [
 /** R7: the report's total lines that pass unmatched and unflagged (a settlement or transfer total). */
 export const PASSING_SETTLEMENT_ENTRY_TYPES = ['settlement', 'transfer'] as const;
 
-/** R6: the settlement lag of a property when none is stored (Razorpay's standard T+3), and the largest accepted. */
-export const DEFAULT_SETTLEMENT_LAG_DAYS = 3;
+/**
+ * R6: the settlement lag of a property when none is stored, and the largest accepted. R9 (2026-11-29): 5 calendar days, since
+ * Razorpay's standard T+3 counts working days (migration 0089 sets the same column default).
+ */
+export const DEFAULT_SETTLEMENT_LAG_DAYS = 5;
 export const MAX_SETTLEMENT_LAG_DAYS = 30;
 
 export const isSettlementLagDays = (v: unknown): v is number =>
