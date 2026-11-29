@@ -318,11 +318,11 @@ async function paidOnline(f: Fixture, n: number) {
 }
 
 describe('PAY-11 R6 the settlement lag over PostgreSQL (migrations 0084, 0086)', () => {
-  it('R6 / OQ-110: the lag is stored on the billing row at the version it shares with the payment settings (409 on a stale one); 3 by default', async () => {
+  it('R6 / OQ-110: the lag is stored on the billing row at the version it shares with the payment settings (409 on a stale one); 5 by default (R9)', async () => {
     const f = await fixture();
     const { lag } = await settle(f);
     const first = value(await lag.get(f.w.admin, f.property, f.w.meta));
-    expect(first.settlementLagDays).toBe(3);
+    expect(first.settlementLagDays).toBe(5);
     const changed = value(await lag.update(f.w.admin, f.property, 2, first.version, f.w.meta));
     expect(changed).toEqual({ settlementLagDays: 2, version: first.version + 1 });
     const settings = new PaymentSettingsService(f.w.deps);
@@ -355,7 +355,9 @@ describe('PAY-11 R6 the settlement lag over PostgreSQL (migrations 0084, 0086)',
   it('R6: at the lag boundary in the property time zone: captured 23:30 IST on (to - lag) is missing and alerted; captured 00:30 IST the next day is awaiting_settlement, neither flagged nor alerted', async () => {
     const w = makeWorld(db, '2026-11-20T10:00:00');
     const f = await fixture(w);
-    const { svc, upload, input } = await settle(f);
+    const { svc, upload, input, setLag } = await settle(f);
+    // Fix pass 2 (R9): the default became 5 days; this boundary is drawn with a lag of 3, set explicitly.
+    await setLag(3);
     // 2026-11-24 23:30 IST is 18:00 UTC on the 24th; 2026-11-25 00:30 IST is 19:00 UTC on the 24th (same UTC day).
     w.setTime('2026-11-24T23:30:00');
     const [late] = await paidOnline(f, 1);
@@ -405,6 +407,29 @@ describe('PAY-11 R6 the settlement lag over PostgreSQL (migrations 0084, 0086)',
     expect(r.body.counts).toMatchObject({ missing: 0, awaiting_settlement: 2 });
     expect(r.body.flagged).toBe(0);
     expect(await outboxOf(r.body.id, SETTLEMENT_UNMATCHED)).toEqual([]);
+  });
+});
+
+describe('PAY-11 R9 the default settlement lag is 5 days (migration 0089)', () => {
+  it('R9: a new property reads lag 5, both before its billing row exists and from the column default once it does; range unchanged', async () => {
+    const f = await fixture();
+    const { lag } = await settle(f);
+    expect(value(await lag.get(f.w.admin, f.property, f.w.meta)).settlementLagDays).toBe(5);
+    // A payment-settings write creates the billing row with the column defaults.
+    const settings = new PaymentSettingsService(f.w.deps);
+    const cur = value(await settings.get(f.w.admin, f.property, f.w.meta));
+    value(await settings.update(f.w.admin, f.property, { partialPaymentsEnabled: true }, cur.version, f.w.meta));
+    const [row] = await rows<{ settlement_lag_days: number }>(
+      `SELECT settlement_lag_days FROM receivables.property_billing WHERE property_id = $1`,
+      [f.property],
+    );
+    expect(row!.settlement_lag_days).toBe(5);
+    expect(value(await lag.get(f.w.admin, f.property, f.w.meta)).settlementLagDays).toBe(5);
+    const [col] = await rows<{ column_default: string }>(
+      `SELECT column_default FROM information_schema.columns
+        WHERE table_schema = 'receivables' AND table_name = 'property_billing' AND column_name = 'settlement_lag_days'`,
+    );
+    expect(col!.column_default).toBe('5');
   });
 });
 

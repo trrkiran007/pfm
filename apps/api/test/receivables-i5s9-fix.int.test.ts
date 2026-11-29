@@ -255,12 +255,12 @@ describe('PAY-09 R4 C1 the fee fields over HTTP (the flag switched on for the te
 });
 
 describe('PAY-11 R6 the settlement lag over HTTP', () => {
-  it('R6: read at the shared version (3 by default); changed by tenant admin and property manager; a stale version is 409; 31 days is 400', async () => {
+  it('R6 / R9: read at the shared version (5 by default); changed by tenant admin and property manager; a stale version is 409; 31 days is 400', async () => {
     const first = await h.get(LAG(), tok(a.auditor));
     expect(first.status, JSON.stringify(first.body)).toBe(200);
     expectDocumented('getSettlementLag', first, 'read');
     expectShape('SettlementLag', first.body, 'read');
-    expect(first.body.settlementLagDays).toBe(3);
+    expect(first.body.settlementLagDays).toBe(5);
     const changed = await h.patch(LAG(), tok(a.pm), { version: first.body.version, settlementLagDays: 2 });
     expect(changed.status, JSON.stringify(changed.body)).toBe(200);
     expectDocumented('updateSettlementLag', changed, 'patch');

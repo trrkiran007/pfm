@@ -83,7 +83,7 @@ describe('PAY-11 R6 R7 the outcomes and the settlement days', () => {
       expect(r.idempotent ?? false).toBe(false);
     }
     expect(codesOf(patch)[409]).toEqual(['VERSION_CONFLICT']);
-    expect(SettlementLagView.parse(examples.getSettlementLag.response)).toEqual({ settlementLagDays: 3, version: 4 });
+    expect(SettlementLagView.parse(examples.getSettlementLag.response)).toEqual({ settlementLagDays: 5, version: 4 });
     expect(PatchSettlementLagBody.safeParse({ version: 4, settlementLagDays: 0 }).success).toBe(true);
     for (const bad of [31, -1, 1.5])
       expect(PatchSettlementLagBody.safeParse({ version: 4, settlementLagDays: bad }).success).toBe(false);

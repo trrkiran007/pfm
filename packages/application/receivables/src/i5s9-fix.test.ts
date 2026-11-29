@@ -172,8 +172,8 @@ describe('PAY-11 C4: the import route is limited and the parser is bounded', () 
 });
 
 describe('PAY-11 R6: the stored settlement lag (payment settings, shared version)', () => {
-  it('R6: the default lag is 3 days', () => {
-    expect(DEFAULT_SETTLEMENT_LAG_DAYS).toBe(3);
+  it('R6 / R9: the default lag is 5 days', () => {
+    expect(DEFAULT_SETTLEMENT_LAG_DAYS).toBe(5);
   });
 
   it('Q-12: with pay.settlement_import off the lag reads and writes answer FEATURE_DISABLED before any transaction', async () => {

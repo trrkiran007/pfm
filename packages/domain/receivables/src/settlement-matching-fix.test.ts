@@ -57,8 +57,8 @@ describe('PAY-11 R6 settlement lag: awaiting_settlement', () => {
     ]);
   });
 
-  it('R6: the lag is a whole number of days from 0 to 30, 3 by default', () => {
-    expect(DEFAULT_SETTLEMENT_LAG_DAYS).toBe(3);
+  it('R6 / R9: the lag is a whole number of days from 0 to 30, 5 by default', () => {
+    expect(DEFAULT_SETTLEMENT_LAG_DAYS).toBe(5);
     expect(MAX_SETTLEMENT_LAG_DAYS).toBe(30);
     for (const ok of [0, 1, 3, 30]) expect(isSettlementLagDays(ok), String(ok)).toBe(true);
     for (const bad of [-1, 31, 1.5, '3', null, Number.NaN]) expect(isSettlementLagDays(bad), String(bad)).toBe(false);
