@@ -125,6 +125,19 @@ interface Probe {
   /** The units the consumer's member actively occupies. */
   occupied: Set<string>;
   memberOfUser: string | null;
+  /** F5: a unit the member occupies from a later day (unit id to its first local day). */
+  occupiedFrom: Record<string, string>;
+  /** F5: the days residency was asked about the booker's occupancy. */
+  eligibilityDays: string[];
+  /** F1: whether Receivables lets this consumer see the account (it answers null otherwise). */
+  creditVisible: boolean;
+  /** F2 / R12: the billing module of the property. */
+  billing: boolean;
+  /** F4: an exclusive booking already blocks the 09:00 slot. */
+  taken: boolean;
+  /** F6: the invariant alerts and metrics the application raised (names and ids only). */
+  alerts: { name: string; attrs: Readonly<Record<string, string>> }[];
+  metrics: { name: string; attrs: Readonly<Record<string, string>> }[];
   inserted: Booking[];
   audits: string[];
   outbox: string[];
@@ -145,6 +158,13 @@ const newProbe = (over: Partial<Probe> = {}): Probe => ({
   hasUnits: true,
   occupied: new Set([UNIT]),
   memberOfUser: MEMBER,
+  occupiedFrom: {},
+  eligibilityDays: [],
+  creditVisible: true,
+  billing: true,
+  taken: false,
+  alerts: [],
+  metrics: [],
   inserted: [],
   audits: [],
   outbox: [],
@@ -169,7 +189,19 @@ function fakeDeps(probe: Probe): BookingsDeps {
     policies: { get: async () => POLICY },
     settings: { get: async () => null },
     bookings: {
-      overlapping: async () => [],
+      overlapping: async () =>
+        probe.taken
+          ? [
+              {
+                startsAt: SLOT_9,
+                blockedUntil: SLOT_10,
+                headCount: 1,
+                status: 'confirmed',
+                holdExpiresAt: null,
+                exclusive: true,
+              },
+            ]
+          : [],
       expireStaleHolds: async () => [],
       lock: async () => undefined,
       limitUsage: async () => ({ unitActive: 0, memberActive: 0, memberMinutesByWeek: new Map() }),
@@ -212,7 +244,9 @@ function fakeDeps(probe: Probe): BookingsDeps {
     usable: async (input) => {
       outsideTx(probe, 'credit.usable');
       probe.creditCalls.push(input);
-      return input.parties.map((party) => ({ party, accountId: ACCOUNT, usableMinor: probe.credit }));
+      return input.parties.map((party) =>
+        probe.creditVisible ? { party, accountId: ACCOUNT, usableMinor: probe.credit } : null,
+      );
     },
   };
   return {
@@ -236,25 +270,35 @@ function fakeDeps(probe: Probe): BookingsDeps {
     ids: { next: () => '0195f3a0-0000-7000-8000-0000000000aa' },
     clock: { now: () => NOW },
     properties: { find: async () => ({ timezone: 'Asia/Kolkata', hasUnits: probe.hasUnits }) },
-    modules: { isEnabled: async () => true },
+    modules: { isEnabled: async (_t: string, _p: string, m: string) => m !== 'billing' || probe.billing },
     flags: { isEnabled: async () => true },
     digest: { sha256Hex: sha },
     members: {
       memberIdForUser: async () => probe.memberOfUser,
-      bookingEligibility: async (input: { memberId: string; unitId: string | null }) =>
-        input.memberId === MEMBER
+      bookingEligibility: async (input: { memberId: string; unitId: string | null; onDate: string }) => {
+        probe.eligibilityDays.push(input.onDate);
+        const from = input.unitId !== null ? probe.occupiedFrom[input.unitId] : undefined;
+        const occupies =
+          input.unitId !== null && (probe.occupied.has(input.unitId) || (from !== undefined && input.onDate >= from));
+        return input.memberId === MEMBER
           ? {
               memberId: MEMBER,
               memberStatus: 'active' as const,
-              occupancy:
-                input.unitId !== null && probe.occupied.has(input.unitId)
-                  ? { type: 'owner' as const, isPrimary: true }
-                  : null,
+              occupancy: occupies ? { type: 'owner' as const, isPrimary: true } : null,
             }
-          : null,
+          : null;
+      },
     },
     charges,
     credit,
+    monitor: {
+      count: (name: string, attrs: Readonly<Record<string, string>>) => {
+        probe.metrics.push({ name, attrs });
+      },
+      alert: (name: string, attrs: Readonly<Record<string, string>>) => {
+        probe.alerts.push({ name, attrs });
+      },
+    },
   } as unknown as BookingsDeps;
 }
 
@@ -348,12 +392,12 @@ describe('BKG-02 / OQ-208 the quote of a paid amenity is priced by Receivables',
     expect(!r.ok && r.error.code).toBe('BOOKING_CHARGE_NOT_POSTABLE');
   });
 
-  it('OQ-208: a price that does not belong to the quote (another fee) is never shown', async () => {
+  it('OQ-208 / F6: a price that does not belong to the quote (another fee) is never shown: an internal invariant, not a client 409', async () => {
     const probe = newProbe({
       priceAnswer: ok({ ...PRICED, fee: { ...PRICED.fee!, amountMinor: 99_999n } }),
     });
     const r = await quoteAs(staff, probe);
-    expect(!r.ok && r.error.code).toBe('INVALID_STATE');
+    expect(!r.ok && r.error.code).toBe('BOOKING_CHARGE_INVARIANT');
   });
 });
 
@@ -364,7 +408,10 @@ describe('OQ-213 / BKG-02 the consumer quote shows the usable credit of the acco
     expect(r.ok).toBe(true);
     if (!r.ok) return;
     expect(r.value.credit).toEqual({ accountId: ACCOUNT, usableMinor: 250_000n, coversTotal: true });
-    expect(probe.creditCalls).toEqual([{ tenantId: TENANT, propertyId: P, parties: [{ kind: 'unit', id: UNIT }] }]);
+    // F1: Receivables is told who asks; it decides whether that consumer may see the account.
+    expect(probe.creditCalls).toEqual([
+      { tenantId: TENANT, propertyId: P, userId: consumer.userId, parties: [{ kind: 'unit', id: UNIT }] },
+    ]);
   });
 
   it('OQ-213: credit smaller than the total does not cover it', async () => {
@@ -505,13 +552,15 @@ describe('BKG-02 terms hash v2 at creation (no paid hold until slice 3)', () => 
     expect(!r.ok && r.error.code).toBe('TERMS_CHANGED');
   });
 
-  it('BKG-02 / OQ-232: a refusal at creation is 422 BOOKING_CHARGE_NOT_POSTABLE before any write transaction', async () => {
+  it('BKG-02 / OQ-232 / F4: a refusal at creation is 422 BOOKING_CHARGE_NOT_POSTABLE, raised after the slot decision in the transaction, which writes nothing', async () => {
     const { termsHash } = await currentHash();
     const probe = newProbe({ priceAnswer: refusal('no_collecting_entity') });
     const r = await createAs(probe, termsHash);
     expect(!r.ok && r.error.code).toBe('BOOKING_CHARGE_NOT_POSTABLE');
     expect(!r.ok && r.error.details).toEqual([expect.objectContaining({ code: 'no_collecting_entity' })]);
-    expect(probe.claims).toBe(0);
+    // F4: the key is claimed inside the transaction that then aborts (rolled back with it); priced once, before it.
+    expect(probe.claims).toBe(1);
+    expect(probe.priceCalls).toHaveLength(1);
     expect(probe.inserted.length + probe.audits.length + probe.outbox.length).toBe(0);
   });
 
@@ -554,5 +603,199 @@ describe('OQ-228 the amenity detail flags a paid rule whose charge head is unusa
     const b = await detail(free);
     expect(b.ok && b.value.chargeHeadUsable).toBeNull();
     expect(free.headCalls).toHaveLength(0);
+  });
+});
+
+/** Creation as staff for the resident's member and unit (the I6 slice 2 fix tests). */
+const createWith = async (probe: Probe, acceptedTermsHash: string, over: Record<string, unknown> = {}) =>
+  new BookingService(fakeDeps(probe)).create(
+    staff,
+    P,
+    {
+      amenityId: AMENITY,
+      startsAt: [SLOT_9, SLOT_10],
+      headCount: 1,
+      unitId: UNIT,
+      memberId: MEMBER,
+      acceptedTermsHash,
+      idempotency: { key: 'k1', requestHash: 'h1' },
+      ...over,
+    } as never,
+    META,
+  );
+const hashOf = async (over: Partial<Probe> = {}) => {
+  const r = await quoteAs(staff, newProbe(over));
+  if (!r.ok) throw new Error(`quote fixture ${JSON.stringify(r.error)}`);
+  return r.value.termsHash;
+};
+
+describe('F1 / R11 Receivables decides whether the consumer sees the credit', () => {
+  it('F1: when Receivables answers that the consumer may not see the account (suspended member, billing off, not an occupant now), credit is null', async () => {
+    const probe = newProbe({ creditVisible: false });
+    const r = await quoteAs(consumer, probe, { unitId: UNIT });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.value.credit).toBeNull();
+    expect(probe.creditCalls).toHaveLength(1);
+    expect(probe.creditCalls[0]?.userId).toBe(consumer.userId);
+  });
+
+  it('OQ-20 / F1: the member account of a property without units is asked for with the user, and Receivables decides', async () => {
+    const probe = newProbe({ hasUnits: false, occupied: new Set(), creditVisible: false });
+    const r = await quoteAs(consumer, probe);
+    expect(r.ok && r.value.credit).toBeNull();
+    expect(probe.creditCalls[0]).toMatchObject({ userId: consumer.userId, parties: [{ kind: 'member', id: MEMBER }] });
+  });
+});
+
+describe('R12 / F2 a paid amenity in a property with billing disabled', () => {
+  it('R12 / F2: the paid quote is 403 MODULE_DISABLED (module billing) before pricing; no credit read', async () => {
+    const probe = newProbe({ billing: false });
+    const r = await quoteAs(consumer, probe, { unitId: UNIT });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.code).toBe('MODULE_DISABLED');
+    expect(r.error.details).toEqual([{ module: 'billing' }]);
+    expect(probe.priceCalls).toHaveLength(0);
+    expect(probe.creditCalls).toHaveLength(0);
+  });
+
+  it('R12 / F2: staff get the same 403 on a paid quote', async () => {
+    const r = await quoteAs(staff, newProbe({ billing: false }));
+    expect(!r.ok && r.error.code).toBe('MODULE_DISABLED');
+  });
+
+  it('R12 / F2: a free quote and a free booking are unchanged with billing disabled', async () => {
+    const q = await quoteAs(consumer, newProbe({ prices: [FREE], billing: false }), { unitId: UNIT });
+    expect(q.ok).toBe(true);
+    if (!q.ok) return;
+    const probe = newProbe({ prices: [FREE], billing: false });
+    const r = await createWith(probe, q.value.termsHash);
+    expect(r.ok).toBe(true);
+    expect(probe.inserted).toHaveLength(1);
+  });
+
+  it('R12 / F2: paid creation is 403 MODULE_DISABLED, never priced, nothing written', async () => {
+    const termsHash = await hashOf();
+    const probe = newProbe({ billing: false });
+    const r = await createWith(probe, termsHash);
+    expect(!r.ok && r.error.code).toBe('MODULE_DISABLED');
+    expect(!r.ok && r.error.details).toEqual([{ module: 'billing' }]);
+    expect(probe.priceCalls).toHaveLength(0);
+    expect(probe.inserted.length + probe.audits.length + probe.outbox.length).toBe(0);
+  });
+});
+
+describe('F4 creation keeps the quote order: slot decisions before a price refusal', () => {
+  it('F4: a slot already taken is 409 BOOKING_SLOT_TAKEN, not the price refusal', async () => {
+    const termsHash = await hashOf();
+    const probe = newProbe({ priceAnswer: refusal('no_collecting_entity'), taken: true });
+    const r = await createWith(probe, termsHash);
+    expect(!r.ok && r.error.code).toBe('BOOKING_SLOT_TAKEN');
+    expect(probe.inserted.length + probe.audits.length + probe.outbox.length).toBe(0);
+  });
+
+  it('F4: a slot already taken is BOOKING_SLOT_TAKEN, not 403 MODULE_DISABLED (billing off)', async () => {
+    const termsHash = await hashOf();
+    const r = await createWith(newProbe({ billing: false, taken: true }), termsHash);
+    expect(!r.ok && r.error.code).toBe('BOOKING_SLOT_TAKEN');
+  });
+
+  it('F4: a slot in the past is 422 OUTSIDE_BOOKING_WINDOW, not the price refusal', async () => {
+    const past = [new Date('2026-11-30T03:30:00Z')];
+    const probe = newProbe({ priceAnswer: refusal('charge_head_unusable') });
+    const r = await createWith(probe, 'a'.repeat(64), { startsAt: past });
+    expect(!r.ok && r.error.code).toBe('OUTSIDE_BOOKING_WINDOW');
+  });
+
+  it('F4 / AMN-05: a unit the member does not occupy is 403 NOT_ELIGIBLE, not the price refusal', async () => {
+    const probe = newProbe({ priceAnswer: refusal('tax_registration_required') });
+    const r = await createWith(probe, 'a'.repeat(64), { unitId: OTHER_UNIT });
+    expect(!r.ok && r.error.code).toBe('NOT_ELIGIBLE');
+  });
+
+  it('F4: with every slot decision passing, the price refusal is answered (the quote’s order)', async () => {
+    const probe = newProbe({ priceAnswer: refusal('amount_not_postable') });
+    const r = await createWith(probe, 'a'.repeat(64));
+    expect(!r.ok && r.error.code).toBe('BOOKING_CHARGE_NOT_POSTABLE');
+  });
+
+  it('F4: the quote orders the same pair the same way (a taken slot is SLOT_UNAVAILABLE before pricing)', async () => {
+    const probe = newProbe({ priceAnswer: refusal('no_collecting_entity'), taken: true });
+    const r = await quoteAs(staff, probe);
+    expect(!r.ok && r.error.code).toBe('SLOT_UNAVAILABLE');
+    expect(probe.priceCalls).toHaveLength(0);
+  });
+});
+
+describe('F5 the quote checks the unit on the first slot’s day, as creation does', () => {
+  it('F5: a member who moves in after today quotes a slot after the move-in (no 400); occupancy is asked for the slot day', async () => {
+    const probe = newProbe({ occupied: new Set(), occupiedFrom: { [OTHER_UNIT]: '2026-12-05' } });
+    const r = await quoteAs(consumer, probe, { unitId: OTHER_UNIT });
+    expect(r.ok).toBe(true);
+    expect(probe.eligibilityDays).toEqual(['2026-12-07']);
+    // Credit stays the balance now, as Receivables decides it (here: visible).
+    expect(probe.creditCalls[0]?.parties).toEqual([{ kind: 'unit', id: OTHER_UNIT }]);
+  });
+
+  it('F5: a slot before the move-in is the same 400 on unitId', async () => {
+    const probe = newProbe({ occupied: new Set(), occupiedFrom: { [OTHER_UNIT]: '2026-12-08' } });
+    const r = await quoteAs(consumer, probe, { unitId: OTHER_UNIT });
+    expect(!r.ok && r.error.details).toEqual([
+      { field: 'unitId', message: 'must name a unit you occupy in this property' },
+    ]);
+  });
+});
+
+describe('F6 a Receivables answer that does not match the quote is an internal invariant', () => {
+  const foreign = ok({ ...PRICED, fee: { ...PRICED.fee!, amountMinor: 99_999n } });
+
+  it('F6: the quote answers BOOKING_CHARGE_INVARIANT with no detail, raises one alert and one metric with ids only', async () => {
+    const probe = newProbe({ priceAnswer: foreign });
+    const r = await quoteAs(consumer, probe, { unitId: UNIT });
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error.code).toBe('BOOKING_CHARGE_INVARIANT');
+    expect(r.error.details ?? []).toEqual([]);
+    const attrs = { tenantId: TENANT, propertyId: P, amenityId: AMENITY, field: 'fee' };
+    expect(probe.alerts).toEqual([{ name: 'booking_charge_invariant', attrs }]);
+    expect(probe.metrics).toEqual([{ name: 'bookings.charge_invariant', attrs }]);
+    expect(probe.creditCalls).toHaveLength(0);
+  });
+
+  it('F6: creation answers the same internal code, alerts, and writes nothing', async () => {
+    const probe = newProbe({ priceAnswer: foreign });
+    const r = await createWith(probe, 'a'.repeat(64));
+    expect(!r.ok && r.error.code).toBe('BOOKING_CHARGE_INVARIANT');
+    expect(probe.alerts).toHaveLength(1);
+    expect(probe.inserted.length + probe.audits.length + probe.outbox.length).toBe(0);
+  });
+
+  it('F7 / F6: a round-off beyond half a rupee from Receivables is the same internal invariant', async () => {
+    const probe = newProbe({
+      priceAnswer: ok({ ...PRICED, roundOffEnabled: true, roundOffMinor: -60n, totalMinor: 217_940n }),
+    });
+    const r = await quoteAs(staff, probe);
+    expect(!r.ok && r.error.code).toBe('BOOKING_CHARGE_INVARIANT');
+    expect(probe.alerts[0]?.attrs.field).toBe('roundOff');
+  });
+});
+
+describe('F8 the interim paid refusal states the snapshot total', () => {
+  it('OQ-40 / F8: PAID_BOOKING_NOT_AVAILABLE states the priced total with its round-off', async () => {
+    const rounded = ok({ ...PRICED, roundOffEnabled: true, roundOffMinor: -40n, totalMinor: 217_960n });
+    const termsHash = await hashOf({ priceAnswer: rounded });
+    const r = await createWith(newProbe({ priceAnswer: rounded }), termsHash);
+    expect(!r.ok && r.error.code).toBe('PAID_BOOKING_NOT_AVAILABLE');
+    expect(!r.ok && r.error.details).toEqual([{ totalMinor: '217960' }]);
+  });
+});
+
+describe('F9 the quote never states an amount its schema refuses', () => {
+  it('F9: a selection above 9,999,999,999 paise is 422 BOOKING_AMOUNT_TOO_LARGE before any Receivables call', async () => {
+    const probe = newProbe({ prices: [{ ...PAID, standardMinor: 5_000_000_000n, depositMinor: 0n }] });
+    const r = await quoteAs(staff, probe);
+    expect(!r.ok && r.error.code).toBe('BOOKING_AMOUNT_TOO_LARGE');
+    expect(probe.priceCalls).toHaveLength(0);
   });
 });
