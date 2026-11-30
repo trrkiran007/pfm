@@ -11,6 +11,7 @@ import {
 } from '@propsquare/application-kernel';
 import {
   BookingErrorCodes,
+  chargeQuote,
   checkAcceptedTerms,
   checkBookingLimits,
   computeAvailability,
@@ -25,6 +26,7 @@ import {
   zonedInstant,
   type Amenity,
   type Booking,
+  type BookingChargeSnapshot,
   type BookingState,
   type OccupancyType,
 } from '@propsquare/domain-bookings';
@@ -44,9 +46,20 @@ import { BookingEvents, bookingPayload } from './events';
 import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R } from './ports';
+import { priceSelection } from './quote-charge';
 
 const HOUR_MS = 3_600_000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
+
+/**
+ * I6 slice 2 (BKG-02, OQ-208): a paid selection priced by Receivables before the booking transaction opens, with the rule
+ * head it was priced under. Null when the pre-read found nothing to price (free, missing, hidden or not bookable): the
+ * transaction then decides as in I3.
+ */
+interface PrePriced {
+  readonly chargeHeadId: string | null;
+  readonly snapshot: BookingChargeSnapshot;
+}
 
 /** Who books, resolved before the transaction (AMN-05, BKG-06). */
 interface Booker {
@@ -137,6 +150,11 @@ export class BookingService {
     // amenity lock is held (residency answers in its own transaction, ADR-0005).
     const booker = await this.resolveBooker(actor, scope, propertyId, input, meta);
     if (!booker.ok) return booker;
+    // I6 slice 2 (OQ-208, charge snapshot section): a paid selection is priced by Receivables before the booking
+    // transaction opens (no Receivables call while the amenity lock is held); a refusal is 422 BOOKING_CHARGE_NOT_POSTABLE
+    // before any hold row, outbox event or audit row exists.
+    const prePriced = await this.prePrice(actor, scope, propertyId, input);
+    if (!prePriced.ok) return prePriced;
 
     return auditDenialAfter(this.d, actor, 'booking:create', scope, propertyId, meta, (deny) =>
       abortable(() =>
@@ -152,7 +170,9 @@ export class BookingService {
                 now: this.d.clock.now(),
               },
               async () => {
-                const booking = must(await this.book(tx, actor, propertyId, scope, input, booker.value, meta, deny));
+                const booking = must(
+                  await this.book(tx, actor, propertyId, scope, input, booker.value, prePriced.value, meta, deny),
+                );
                 return { status: 201, body: toBookingDto(booking) };
               },
             ),
@@ -281,6 +301,7 @@ export class BookingService {
     scope: BookingEntered,
     input: CreateBookingInput,
     booker: Booker,
+    prePriced: PrePriced | null,
     meta: RequestMeta,
     deny: Deny,
   ): R<Booking> {
@@ -362,7 +383,19 @@ export class BookingService {
     // Slot decisions first: a slot outside the window or taken is reported as such, whatever the terms say.
     const decided = decideSlotAvailability(views, { mode: amenity.mode, headCount: input.headCount });
     if (!decided.ok) return decided;
-    const termsHash = this.d.digest.sha256Hex(quoted.value.canonicalTerms);
+    // BKG-02 (I6 slice 2): a paid quote's terms are v2, over the charge priced before this transaction; the price must be
+    // the one of this quote (same rule head, fee and deposit), or the terms changed since. A free quote keeps terms v1.
+    if (quoted.value.requiresPayment) {
+      const samePrice =
+        prePriced !== null &&
+        prePriced.chargeHeadId === (ctx.prices.chargeHeadId ?? null) &&
+        prePriced.snapshot.feeMinor === quoted.value.feeMinor &&
+        prePriced.snapshot.depositMinor === quoted.value.depositMinor;
+      if (!samePrice) return err(termsChanged());
+    }
+    const charged = chargeQuote(quoted.value, quoted.value.requiresPayment ? (prePriced?.snapshot ?? null) : null);
+    if (!charged.ok) return charged;
+    const termsHash = this.d.digest.sha256Hex(charged.value.canonicalTerms);
     const terms = checkAcceptedTerms(input.acceptedTermsHash, termsHash);
     if (!terms.ok) return terms;
 
@@ -397,12 +430,12 @@ export class BookingService {
       headCount: input.headCount,
       exclusive: amenity.mode === 'exclusive',
       approvalMode: amenity.approvalMode,
-      feeMinor: quoted.value.feeMinor,
-      taxMinor: quoted.value.taxMinor,
-      depositMinor: quoted.value.depositMinor,
-      currency: quoted.value.currency,
+      feeMinor: charged.value.feeMinor,
+      taxMinor: charged.value.taxMinor,
+      depositMinor: charged.value.depositMinor,
+      currency: charged.value.currency,
       termsHash,
-      canonicalTerms: quoted.value.canonicalTerms,
+      canonicalTerms: charged.value.canonicalTerms,
       amenitySnapshot: {
         mode: amenity.mode,
         slotMinutes: amenity.slotMinutes,
@@ -449,6 +482,57 @@ export class BookingService {
       payload: bookingPayload(booking),
     });
     return ok(booking);
+  }
+
+  /**
+   * I6 slice 2 (BKG-02, OQ-208, OQ-230): the charge of the requested selection, priced before the booking transaction. A
+   * short read transaction computes the domain quote (the transaction below recomputes it under the amenity lock and
+   * compares); anything it cannot quote is left to that transaction, which answers as in I3. A paid selection is priced by
+   * Receivables on the property-local day of the request, outside every bookings transaction.
+   */
+  private async prePrice(
+    actor: Actor,
+    scope: BookingEntered,
+    propertyId: string,
+    input: CreateBookingInput,
+  ): R<PrePriced | null> {
+    const zone = scope.timezone;
+    const read = await this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+      const amenity = await tx.amenities.get(input.amenityId);
+      if (!amenity || amenity.status !== 'active') return null;
+      const ctx = await this.loadTerms(tx, amenity);
+      const days = [...new Set(input.startsAt.map((s) => localDateInZone(s, zone)))];
+      const picked = selectSlots(
+        slotGrid(days, ctx.windows, amenity.slotMinutes, amenity.bufferMinutes, zone),
+        input.startsAt,
+      );
+      if (!picked.ok) return null;
+      const quoted = quoteBooking({
+        amenity: {
+          id: amenity.id,
+          mode: amenity.mode,
+          capacity: amenity.capacity,
+          slotMinutes: amenity.slotMinutes,
+          rulesText: amenity.rulesText,
+        },
+        prices: ctx.prices,
+        policy: ctx.policy,
+        slots: picked.value,
+        headCount: input.headCount,
+        zone,
+      });
+      if (!quoted.ok || !quoted.value.requiresPayment) return null;
+      return { quote: quoted.value, chargeHeadId: ctx.prices.chargeHeadId ?? null };
+    });
+    if (read === null) return ok(null);
+    const snapshot = await priceSelection(
+      this.d,
+      { tenantId: scope.tenantId, propertyId, timezone: zone },
+      read.quote,
+      read.chargeHeadId,
+    );
+    if (!snapshot.ok) return snapshot;
+    return ok(snapshot.value === null ? null : { chargeHeadId: read.chargeHeadId, snapshot: snapshot.value });
   }
 
   /** The prices, policy, windows and blackouts a quote reads, with the BRD defaults where none are stored. */
@@ -507,6 +591,9 @@ export class BookingService {
     return ok({ items: page.items.map(toBookingDto), nextCursor: page.nextCursor });
   }
 }
+
+const termsChanged = (): DomainError =>
+  domainError(BookingErrorCodes.TERMS_CHANGED, 'The booking terms changed since the quote; review them again');
 
 export const validation = (field: string, message: string): DomainError =>
   domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);

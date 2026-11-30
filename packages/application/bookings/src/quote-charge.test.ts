@@ -217,7 +217,7 @@ function fakeDeps(probe: Probe): BookingsDeps {
   };
   return {
     uow: {
-      run: async (_scope, fn) => {
+      run: async <T>(_scope: unknown, fn: (t: BookingsTx) => Promise<T>): Promise<T> => {
         probe.txRuns += 1;
         probe.open = true;
         try {

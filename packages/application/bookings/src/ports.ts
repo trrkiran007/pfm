@@ -91,6 +91,30 @@ export interface BookingCharges {
   usableChargeHeads(tenantId: string, propertyId: string, ids: readonly string[]): Promise<ReadonlySet<string>>;
 }
 
+/**
+ * I6 slice 2 (BKG-02, OQ-213, BR-BIL-05): Receivables' published usable-credit query (ADR-0005), declared structurally so
+ * this context never imports receivables. Composition binds it to `AdvanceCreditQuery` of receivables' public.ts. Read-only,
+ * batched and possibly stale; called outside every bookings transaction. Answers follow the order of `parties`.
+ */
+export interface BookingCreditParty {
+  readonly kind: 'unit' | 'member';
+  readonly id: string;
+}
+
+export interface BookingCredit {
+  usable(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly parties: readonly BookingCreditParty[];
+  }): Promise<
+    readonly {
+      readonly party: BookingCreditParty;
+      readonly accountId: string | null;
+      readonly usableMinor: bigint;
+    }[]
+  >;
+}
+
 /** ORG-04 module state from tenancy. Checked after authorisation so denied attempts stay audited 404s. */
 export interface ModuleReader {
   isEnabled(tenantId: string, propertyId: string, module: 'amenities' | 'booking'): Promise<boolean>;
@@ -348,6 +372,8 @@ export interface BookingsDeps {
   readonly members: BookingMembers;
   /** I6 slice 1 (OQ-208): Receivables' published booking-charge query. */
   readonly charges: BookingCharges;
+  /** I6 slice 2 (OQ-213): Receivables' published usable-credit query (the consumer quote). */
+  readonly credit: BookingCredit;
   /** AMN-01: amenity photo storage (object keys are UUID paths, never names or numbers). */
   readonly photos: AmenityPhotoStorage;
 }

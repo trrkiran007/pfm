@@ -56,6 +56,12 @@ export interface AmenityDetail {
   readonly schedule: readonly WeeklyWindow[];
   readonly pricing: PriceTable;
   readonly cancellationPolicy: readonly CancellationTier[];
+  /**
+   * I6 slice 2 (OQ-228): whether the paid rule's charge head is a live head of this property now (read through Receivables'
+   * published query outside the bookings transaction); false for a paid rule without a head, null for a free rule. A paid
+   * amenity whose head is unusable cannot be quoted (422 BOOKING_CHARGE_NOT_POSTABLE, charge_head_unusable).
+   */
+  readonly chargeHeadUsable: boolean | null;
 }
 
 export interface AmenityListQuery {
@@ -420,7 +426,14 @@ export class CatalogueService {
         meta,
       );
     if (!e.value.staff && found.amenity.status === 'hidden') return err(notFound());
-    return ok(found);
+    const head = found.pricing.chargeHeadId ?? null;
+    const chargeHeadUsable =
+      found.pricing.basis === 'free'
+        ? null
+        : head === null
+          ? false
+          : (await this.d.charges.usableChargeHeads(e.value.tenantId, propertyId, [head])).has(head);
+    return ok({ ...found, chargeHeadUsable });
   }
 
   // ---------------- Weekly hours (AMN-03) ----------------

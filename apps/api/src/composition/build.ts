@@ -59,11 +59,12 @@ import {
   SlotService,
   type AmenityPhotoStorage,
   type BookingCharges,
+  type BookingCredit,
   type BookingsDeps,
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 // I6 slice 1 (OQ-208, ADR-0005): Bookings reaches Receivables' booking charge only through receivables' public.ts.
-import { BookingChargeQuery } from '@propsquare/application-receivables/public';
+import { AdvanceCreditQuery, BookingChargeQuery } from '@propsquare/application-receivables/public';
 import {
   areaHundredths,
   AccountService,
@@ -449,6 +450,9 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     price: (input) => bookingChargeQuery.price(input),
     usableChargeHeads: (t, p, chargeHeadIds) => bookingChargeQuery.usableChargeHeads(t, p, chargeHeadIds),
   };
+  // I6 slice 2 (OQ-213): Receivables' published usable-credit query, bound as the bookings BookingCredit port.
+  const advanceCreditQuery = new AdvanceCreditQuery(receivablesDeps);
+  const bookingCredit: BookingCredit = { usable: (input) => advanceCreditQuery.usable(input) };
   const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
   const bookingsDeps: BookingsDeps = {
     uow: bookingsUow,
@@ -467,6 +471,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     digest: new Sha256TermsDigest(),
     members: residencyQueries,
     charges: bookingCharges,
+    credit: bookingCredit,
     photos: uploads,
   };
   const catalogue = new CatalogueService(bookingsDeps);
