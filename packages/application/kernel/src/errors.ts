@@ -38,6 +38,8 @@ export const AppErrorCodes = {
   TERMS_CHANGED: 'TERMS_CHANGED',
   TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
   NOT_ELIGIBLE: 'NOT_ELIGIBLE',
+  // I6 slice 2 fix F6 (OQ-208): Receivables' price does not match the quote; an internal invariant, never a client error.
+  BOOKING_CHARGE_INVARIANT: 'BOOKING_CHARGE_INVARIANT',
   // Receivables (I4, RWA-01, OQ-67, OQ-68, BR-MNY-05): documented in the receivables contract.
   ENTITY_CHANGE_BLOCKED: 'ENTITY_CHANGE_BLOCKED',
   ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',
@@ -114,6 +116,9 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   TERMS_CHANGED: 409,
   TERMS_NOT_ACCEPTED: 400,
   NOT_ELIGIBLE: 403,
+  // I6 slice 2 fix F6 (architect m1): a price that does not match the quote is an internal error (500 with its stable code,
+  // logged with ids and alerted by the use case), never a 409 the client could act on.
+  BOOKING_CHARGE_INVARIANT: 500,
   // Receivables (I4): an entity change blocked or pending, a series locked after first use, are conflicts.
   ENTITY_CHANGE_BLOCKED: 409,
   ENTITY_CHANGE_PENDING: 409,

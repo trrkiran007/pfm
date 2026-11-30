@@ -30,7 +30,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { enter, notFoundAudited, type Entered } from './access';
 import type { BookingCreditParty, BookingsDeps, BookingsTx, R } from './ports';
-import { priceQuote } from './quote-charge';
+import { billingDisabled, billingEnabled, priceQuote } from './quote-charge';
 
 /** The most days one availability request may span (a week view is the common case). */
 export const MAX_AVAILABILITY_DAYS = 31;
@@ -196,9 +196,12 @@ export class SlotService {
     if (!read.ok) return read;
 
     // ADR-0012 addendum B: the unit the body names is checked after the path checks; residency answers in its own
-    // transaction, after the bookings read closed.
-    const party = e.value.staff ? ok(null) : await this.consumerParty(e.value, propertyId, actor, unitId);
+    // transaction, after the bookings read closed. F5: on the first slot's day, as creation checks it.
+    const party = e.value.staff ? ok(null) : await this.consumerParty(e.value, propertyId, actor, unitId, days[0]!);
     if (!party.ok) return party;
+    // F2 (owner R12): a paid amenity of a property with billing disabled is 403 MODULE_DISABLED, before any pricing.
+    if (read.value.quote.requiresPayment && !(await billingEnabled(this.d, e.value.tenantId, propertyId)))
+      return err(billingDisabled());
 
     const scope = { tenantId: e.value.tenantId, propertyId, timezone: e.value.timezone };
     const charged = await priceQuote(this.d, scope, read.value.quote, read.value.chargeHeadId);
@@ -209,20 +212,22 @@ export class SlotService {
       slots: read.value.slots,
     };
     if (e.value.staff) return ok(view);
-    return ok({ ...view, credit: await this.creditOf(scope, party.value, charged.value) });
+    return ok({ ...view, credit: await this.creditOf(scope, actor.userId, party.value, charged.value) });
   }
 
   /**
    * OQ-20 / OQ-213: the account a consumer's booking would be made against: the unit's when the quote names a unit the
-   * consumer's member actively occupies today, the member's own in a property without units, none otherwise. A unit the
-   * consumer does not occupy (another unit, another property's, another tenant's, or no member here) is one uniform 400
-   * on unitId with no denial row (ADR-0012 addendum B).
+   * consumer's member actively occupies on the first slot's day (F5, the day creation checks), the member's own in a
+   * property without units, none otherwise. A unit the consumer does not occupy (another unit, another property's, another
+   * tenant's, or no member here) is one uniform 400 on unitId with no denial row (ADR-0012 addendum B). Whether the
+   * consumer may see that account's credit now is Receivables' decision (F1).
    */
   private async consumerParty(
     e: Entered,
     propertyId: string,
     actor: Actor,
     unitId: string | null,
+    firstDay: LocalDate,
   ): R<BookingCreditParty | null> {
     const memberId = await this.d.members.memberIdForUser({ tenantId: e.tenantId, propertyId, userId: actor.userId });
     if (unitId !== null) {
@@ -234,7 +239,7 @@ export class SlotService {
               propertyId,
               memberId,
               unitId,
-              onDate: localDateInZone(this.d.clock.now(), e.timezone),
+              onDate: firstDay,
             });
       if (!eligibility?.occupancy) return err(unitError('must name a unit you occupy in this property'));
       return ok({ kind: 'unit', id: unitId });
@@ -243,9 +248,13 @@ export class SlotService {
     return ok({ kind: 'member', id: memberId });
   }
 
-  /** OQ-213: the usable credit of the party's account (read outside every bookings transaction); null for a free quote. */
+  /**
+   * OQ-213: the usable credit of the party's account (read outside every bookings transaction); null for a free quote.
+   * F1 (R11, R12, OQ-94): Receivables decides whether this user may see the account now; null when it answers no.
+   */
   private async creditOf(
     scope: { readonly tenantId: string; readonly propertyId: string },
+    userId: string,
     party: BookingCreditParty | null,
     quote: ChargedQuote,
   ): Promise<QuoteCredit | null> {
@@ -253,10 +262,15 @@ export class SlotService {
     const [found] = await this.d.credit.usable({
       tenantId: scope.tenantId,
       propertyId: scope.propertyId,
+      userId,
       parties: [party],
     });
-    const usableMinor = found?.usableMinor ?? 0n;
-    return { accountId: found?.accountId ?? null, usableMinor, coversTotal: usableMinor >= quote.totalMinor };
+    if (!found) return null;
+    return {
+      accountId: found.accountId,
+      usableMinor: found.usableMinor,
+      coversTotal: found.usableMinor >= quote.totalMinor,
+    };
   }
 
   /**

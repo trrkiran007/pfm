@@ -95,6 +95,8 @@ export interface BookingCharges {
  * I6 slice 2 (BKG-02, OQ-213, BR-BIL-05): Receivables' published usable-credit query (ADR-0005), declared structurally so
  * this context never imports receivables. Composition binds it to `AdvanceCreditQuery` of receivables' public.ts. Read-only,
  * batched and possibly stale; called outside every bookings transaction. Answers follow the order of `parties`.
+ * Fix F1 (owner R11, R12, OQ-94): Receivables decides visibility for the user named; a party that user may not see now
+ * (not an active occupant, not their member account, a suspended member, billing disabled) is answered null.
  */
 export interface BookingCreditParty {
   readonly kind: 'unit' | 'member';
@@ -105,19 +107,30 @@ export interface BookingCredit {
   usable(input: {
     readonly tenantId: string;
     readonly propertyId: string;
+    readonly userId: string;
     readonly parties: readonly BookingCreditParty[];
   }): Promise<
-    readonly {
+    readonly ({
       readonly party: BookingCreditParty;
       readonly accountId: string | null;
       readonly usableMinor: bigint;
-    }[]
+    } | null)[]
   >;
+}
+
+/**
+ * I6 slice 2 fix F6 (NFR-13 pattern): metrics and alerts of broken booking invariants. Names and ids only; never an
+ * amount, a name or a token. Composition binds it to the logging monitor and the alert sink.
+ */
+export interface BookingsMonitor {
+  count(metric: string, attrs: Readonly<Record<string, string>>): void;
+  alert(name: string, attrs: Readonly<Record<string, string>>): void;
 }
 
 /** ORG-04 module state from tenancy. Checked after authorisation so denied attempts stay audited 404s. */
 export interface ModuleReader {
-  isEnabled(tenantId: string, propertyId: string, module: 'amenities' | 'booking'): Promise<boolean>;
+  /** I6 slice 2 fix F2 (R12): `billing` decides whether a paid amenity can be quoted or booked. */
+  isEnabled(tenantId: string, propertyId: string, module: 'amenities' | 'booking' | 'billing'): Promise<boolean>;
 }
 
 /** P1 feature flags from tenancy (Q-12). */
@@ -374,6 +387,8 @@ export interface BookingsDeps {
   readonly charges: BookingCharges;
   /** I6 slice 2 (OQ-213): Receivables' published usable-credit query (the consumer quote). */
   readonly credit: BookingCredit;
+  /** I6 slice 2 fix F6: invariant metrics and alerts (absent in tests that do not observe them). */
+  readonly monitor?: BookingsMonitor | undefined;
   /** AMN-01: amenity photo storage (object keys are UUID paths, never names or numbers). */
   readonly photos: AmenityPhotoStorage;
 }

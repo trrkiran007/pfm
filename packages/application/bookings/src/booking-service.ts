@@ -40,25 +40,32 @@ import {
   type Actor,
   type DomainError,
   type LocalDate,
+  type Result,
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enterBooking, notFoundAudited, type BookingEntered, type Deny } from './access';
 import { BookingEvents, bookingPayload } from './events';
 import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R } from './ports';
-import { priceSelection } from './quote-charge';
+import { billingDisabled, billingEnabled, priceSelection, reportInvariant } from './quote-charge';
 
 const HOUR_MS = 3_600_000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
 
 /**
  * I6 slice 2 (BKG-02, OQ-208): a paid selection priced by Receivables before the booking transaction opens, with the rule
- * head it was priced under. Null when the pre-read found nothing to price (free, missing, hidden or not bookable): the
- * transaction then decides as in I3.
+ * head, fee and deposit it was priced for. Null when the pre-read found nothing to price (free, missing, hidden or not
+ * bookable): the transaction then decides as in I3.
+ *
+ * Fix F4 (architect m3): the outcome is the snapshot or the refusal (422 BOOKING_CHARGE_NOT_POSTABLE, or 403
+ * MODULE_DISABLED when billing is disabled, F2). A refusal is raised only inside the transaction after the slot decisions,
+ * the quote's order; the transaction then aborts and nothing is written.
  */
 interface PrePriced {
   readonly chargeHeadId: string | null;
-  readonly snapshot: BookingChargeSnapshot;
+  readonly feeMinor: bigint;
+  readonly depositMinor: bigint;
+  readonly outcome: Result<BookingChargeSnapshot, DomainError>;
 }
 
 /** Who books, resolved before the transaction (AMN-05, BKG-06). */
@@ -151,8 +158,9 @@ export class BookingService {
     const booker = await this.resolveBooker(actor, scope, propertyId, input, meta);
     if (!booker.ok) return booker;
     // I6 slice 2 (OQ-208, charge snapshot section): a paid selection is priced by Receivables before the booking
-    // transaction opens (no Receivables call while the amenity lock is held); a refusal is 422 BOOKING_CHARGE_NOT_POSTABLE
-    // before any hold row, outbox event or audit row exists.
+    // transaction opens (no Receivables call while the amenity lock is held). F4: a refusal (422 BOOKING_CHARGE_NOT_POSTABLE,
+    // or 403 MODULE_DISABLED with billing disabled) is raised in the transaction after the slot decisions, which then
+    // aborts; only an internal invariant (F6) is answered here.
     const prePriced = await this.prePrice(actor, scope, propertyId, input);
     if (!prePriced.ok) return prePriced;
 
@@ -385,16 +393,21 @@ export class BookingService {
     if (!decided.ok) return decided;
     // BKG-02 (I6 slice 2): a paid quote's terms are v2, over the charge priced before this transaction; the price must be
     // the one of this quote (same rule head, fee and deposit), or the terms changed since. A free quote keeps terms v1.
+    let snapshot: BookingChargeSnapshot | null = null;
     if (quoted.value.requiresPayment) {
-      const samePrice =
-        prePriced !== null &&
-        prePriced.chargeHeadId === (ctx.prices.chargeHeadId ?? null) &&
-        prePriced.snapshot.feeMinor === quoted.value.feeMinor &&
-        prePriced.snapshot.depositMinor === quoted.value.depositMinor;
-      if (!samePrice) return err(termsChanged());
+      if (
+        prePriced === null ||
+        prePriced.chargeHeadId !== (ctx.prices.chargeHeadId ?? null) ||
+        prePriced.feeMinor !== quoted.value.feeMinor ||
+        prePriced.depositMinor !== quoted.value.depositMinor
+      )
+        return err(termsChanged());
+      // F4: the price refusal (or billing disabled, F2) comes after the slot decisions above, as in the quote.
+      if (!prePriced.outcome.ok) return prePriced.outcome;
+      snapshot = prePriced.outcome.value;
     }
-    const charged = chargeQuote(quoted.value, quoted.value.requiresPayment ? (prePriced?.snapshot ?? null) : null);
-    if (!charged.ok) return charged;
+    const charged = chargeQuote(quoted.value, snapshot);
+    if (!charged.ok) return err(reportInvariant(this.d, { tenantId, propertyId }, amenityId, charged.error));
     const termsHash = this.d.digest.sha256Hex(charged.value.canonicalTerms);
     const terms = checkAcceptedTerms(input.acceptedTermsHash, termsHash);
     if (!terms.ok) return terms;
@@ -433,6 +446,8 @@ export class BookingService {
       feeMinor: charged.value.feeMinor,
       taxMinor: charged.value.taxMinor,
       depositMinor: charged.value.depositMinor,
+      // F8: the interim paid refusal states the snapshot total (round-off included).
+      totalMinor: charged.value.totalMinor,
       currency: charged.value.currency,
       termsHash,
       canonicalTerms: charged.value.canonicalTerms,
@@ -525,14 +540,27 @@ export class BookingService {
       return { quote: quoted.value, chargeHeadId: ctx.prices.chargeHeadId ?? null };
     });
     if (read === null) return ok(null);
+    const priced = {
+      chargeHeadId: read.chargeHeadId,
+      feeMinor: read.quote.feeMinor,
+      depositMinor: read.quote.depositMinor,
+    };
+    // F2 (owner R12): with billing disabled a paid selection is never priced; the refusal waits for the slot decisions.
+    if (!(await billingEnabled(this.d, scope.tenantId, propertyId)))
+      return ok({ ...priced, outcome: err(billingDisabled()) });
     const snapshot = await priceSelection(
       this.d,
       { tenantId: scope.tenantId, propertyId, timezone: zone },
       read.quote,
       read.chargeHeadId,
     );
-    if (!snapshot.ok) return snapshot;
-    return ok(snapshot.value === null ? null : { chargeHeadId: read.chargeHeadId, snapshot: snapshot.value });
+    // F6: an internal invariant is answered at once (already counted and alerted); it is no decision about the slots.
+    if (!snapshot.ok && snapshot.error.code === BookingErrorCodes.BOOKING_CHARGE_INVARIANT) return snapshot;
+    if (snapshot.ok && snapshot.value === null) return ok(null);
+    return ok({
+      ...priced,
+      outcome: snapshot.ok ? ok(snapshot.value!) : err(snapshot.error),
+    });
   }
 
   /** The prices, policy, windows and blackouts a quote reads, with the BRD defaults where none are stored. */

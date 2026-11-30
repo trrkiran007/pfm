@@ -450,9 +450,22 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     price: (input) => bookingChargeQuery.price(input),
     usableChargeHeads: (t, p, chargeHeadIds) => bookingChargeQuery.usableChargeHeads(t, p, chargeHeadIds),
   };
-  // I6 slice 2 (OQ-213): Receivables' published usable-credit query, bound as the bookings BookingCredit port.
-  const advanceCreditQuery = new AdvanceCreditQuery(receivablesDeps);
+  /** BR-ACC-02: residency's facts about the signed-in consumer, read in one batched query per request. */
+  const consumerFacts = {
+    consumerFacts: async (i: { tenantId: string; propertyId: string; userId: string; asOf: Date }) => {
+      const f = await residencyQueries.consumerFactsForUser(i);
+      return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
+    },
+  };
+  // I6 slice 2 (OQ-213): Receivables' published usable-credit query, bound as the bookings BookingCredit port. Fix F1 (R11,
+  // R12, OQ-94): it reads residency's facts for the consumer and decides which accounts' credit they may see.
+  const advanceCreditQuery = new AdvanceCreditQuery(receivablesDeps, consumerFacts);
   const bookingCredit: BookingCredit = { usable: (input) => advanceCreditQuery.usable(input) };
+  // I6 slice 2 fix F6 (NFR-13 pattern): broken booking-charge invariants are counted and alerted with ids only.
+  const bookingsMonitor = new LoggingGatewayMonitor(
+    opts.logger ?? { info: () => undefined, error: () => undefined },
+    opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+  );
   const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
   const bookingsDeps: BookingsDeps = {
     uow: bookingsUow,
@@ -472,6 +485,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     members: residencyQueries,
     charges: bookingCharges,
     credit: bookingCredit,
+    monitor: bookingsMonitor,
     photos: uploads,
   };
   const catalogue = new CatalogueService(bookingsDeps);
@@ -500,13 +514,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
   });
   const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
-  /** BR-ACC-02: residency's facts about the signed-in consumer, read in one batched query per request. */
-  const consumerFacts = {
-    consumerFacts: async (i: { tenantId: string; propertyId: string; userId: string; asOf: Date }) => {
-      const f = await residencyQueries.consumerFactsForUser(i);
-      return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
-    },
-  };
   // I5 slice 4 (PAY-01 to PAY-03, OQ-101; fix m14, OQ-143): the gateway named by PAYMENT_GATEWAY (the deterministic fake by
   // default in development and test; razorpay elsewhere, fake refused there at startup) and the NFR-13 monitor. The webhook
   // path names its tenant, so the API holds no ps_system pool for it (ADR-0016 as reworked).
