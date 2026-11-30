@@ -81,3 +81,62 @@ describe('BKG-02 / OQ-208 the quote contract carries the priced charge', () => {
     expect(AmenityDetailSchema.safeParse(free).success).toBe(true);
   });
 });
+
+describe('I6 slice 2 fix: the quote and creation document the fixed behaviour', () => {
+  const description = (id: string) => route(id).description ?? '';
+  const schemaDescription = (schema: unknown) =>
+    (schema as { _def?: { openapi?: { metadata?: { description?: string } } } })._def?.openapi?.metadata?.description ??
+    '';
+
+  it.each(['quoteBooking', 'createBooking'])(
+    'R12 / F2: %s documents 403 MODULE_DISABLED for a paid amenity with billing disabled',
+    (id) => {
+      expect(route(id).codes?.[403]).toEqual(expect.arrayContaining(['MODULE_DISABLED']));
+      expect(description(id)).toMatch(/billing module is disabled[^.]*403 MODULE_DISABLED/);
+    },
+  );
+
+  it.each(['quoteBooking', 'createBooking'])(
+    'F6: %s documents the internal 500 BOOKING_CHARGE_INVARIANT (a price that does not match the quote)',
+    (id) => {
+      expect(route(id).codes?.[500]).toEqual(['BOOKING_CHARGE_INVARIANT']);
+      expect(op(id).responses?.['500']?.description).toContain('BOOKING_CHARGE_INVARIANT');
+      expect(description(id)).toContain('500 BOOKING_CHARGE_INVARIANT');
+    },
+  );
+
+  it.each(['quoteBooking', 'createBooking'])(
+    'F9: %s documents 422 BOOKING_AMOUNT_TOO_LARGE (an amount beyond 9,999,999,999 paise)',
+    (id) => {
+      expect(route(id).codes?.[422]).toEqual(expect.arrayContaining(['BOOKING_AMOUNT_TOO_LARGE']));
+      expect(description(id)).toContain('9999999999');
+    },
+  );
+
+  it('F4: creation documents that slot decisions come before a price refusal', () => {
+    expect(description('createBooking')).toMatch(/slot decisions[^.]*before[^.]*BOOKING_CHARGE_NOT_POSTABLE/);
+  });
+
+  it('F1 / F5: the quote documents the first slot day for the unit and that Receivables decides the credit shown', () => {
+    expect(description('quoteBooking')).toContain('first slot');
+    expect(description('quoteBooking')).toMatch(/Receivables decides/);
+  });
+
+  it('F10: chargeHeadUsable means the head is live, not that the amenity can be quoted', () => {
+    const shape = AmenityDetailSchema.shape.pricing.shape as Record<string, unknown>;
+    const text = schemaDescription(shape.chargeHeadUsable);
+    expect(text).toContain('live charge head');
+    expect(text).toMatch(/does not say the amenity can be quoted/);
+  });
+
+  it('F10: the quote total is documented as the sum of the lines plus roundOff', () => {
+    const shape = QuoteResponse.shape as Record<string, unknown>;
+    expect(schemaDescription(shape.total)).toMatch(/sum of `lines` plus `roundOff`/);
+  });
+
+  it('F3: terms version 2 is documented to cover the line description and the round-off setting', () => {
+    const shape = QuoteResponse.shape as Record<string, unknown>;
+    expect(schemaDescription(shape.termsVersion)).toMatch(/line description/);
+    expect(schemaDescription(shape.termsVersion)).toMatch(/round-off setting/);
+  });
+});
