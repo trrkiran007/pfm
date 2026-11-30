@@ -67,6 +67,8 @@ export interface PriceRulesInput {
     readonly toMinute: number;
     readonly amountMinor: bigint;
   } | null;
+  /** AMN-04 / OQ-208: the receivables charge head of the fee (null or absent for none). */
+  readonly chargeHeadId?: string | null;
 }
 
 const CONSUMER_STATUSES: readonly AmenityStatus[] = ['active', 'under_maintenance'];
@@ -590,9 +592,17 @@ export class CatalogueService {
       weekendMinor: input.weekendMinor,
       peak: input.peak ? { ...input.peak, weekdays: [...input.peak.weekdays] } : null,
       currency: 'INR',
+      chargeHeadId: input.chargeHeadId ?? null,
     };
     const valid = validatePriceTable(table);
     if (!valid.ok) return valid;
+    // OQ-208: the head must be a live head of this property, checked through Receivables' published query. A missing,
+    // deleted, other-property or other-tenant head is the same answer (the I4 rule for heads named by a line).
+    const head = valid.value.chargeHeadId ?? null;
+    if (head !== null) {
+      const usable = await this.d.charges.usableChargeHeads(e.value.tenantId, propertyId, [head]);
+      if (!usable.has(head)) return err(invalidField('chargeHeadId', 'must name a charge head of this property'));
+    }
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
       const bumped = await this.lockAndBump(tx, amenityId, expectedVersion, deny);
       if (!bumped.ok) return bumped;
@@ -777,4 +787,5 @@ const priceAudit = (t: PriceTable) => ({
   weekendMinor: t.weekendMinor?.toString() ?? null,
   depositMinor: t.depositMinor.toString(),
   peak: t.peak ? { ...t.peak, amountMinor: t.peak.amountMinor.toString() } : null,
+  chargeHeadId: t.chargeHeadId ?? null,
 });

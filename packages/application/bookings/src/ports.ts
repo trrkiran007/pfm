@@ -20,7 +20,7 @@ import type {
   PriceTable,
   WeeklyWindow,
 } from '@propsquare/domain-bookings';
-import type { Clock, IdGenerator, Result, DomainError } from '@propsquare/shared-kernel';
+import type { Clock, IdGenerator, LocalDate, Result, DomainError } from '@propsquare/shared-kernel';
 
 /** Property facts from the tenancy published query (ADR-0005): existence and the timezone of booking times. */
 export interface PropertyDirectory {
@@ -46,6 +46,45 @@ export interface BookingMembers {
     readonly occupancy: { readonly type: OccupancyType; readonly isPrimary: boolean } | null;
   } | null>;
   memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+}
+
+/**
+ * I6 slice 1 (AMN-04, BKG-02, OQ-208): Receivables' published booking-charge query (ADR-0005), declared structurally so
+ * this context never imports receivables. Composition binds it to `BookingChargeQuery` of receivables' public.ts. The
+ * tax, round-off and total of a booking come only from there (one definition of BR-MNY-02); Bookings never computes tax.
+ * Read-only and possibly stale; a charge the property cannot post is a typed refusal BOOKING_CHARGE_NOT_POSTABLE.
+ */
+export interface BookingChargeQuote {
+  readonly chargeHeadId: string | null;
+  readonly taxRateBp: number;
+  readonly collectingEntityId: string | null;
+  readonly fee: {
+    readonly amountMinor: bigint;
+    readonly taxMinor: bigint;
+    readonly cgstMinor: bigint;
+    readonly sgstMinor: bigint;
+  } | null;
+  readonly depositMinor: bigint;
+  readonly subtotalMinor: bigint;
+  readonly taxMinor: bigint;
+  readonly roundOffEnabled: boolean;
+  readonly roundOffMinor: bigint;
+  readonly totalMinor: bigint;
+  readonly currency: string;
+}
+
+export interface BookingCharges {
+  price(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly chargeHeadId: string | null;
+    readonly feeMinor: bigint;
+    readonly depositMinor: bigint;
+    /** Property-local day the charge is priced on. */
+    readonly onDate: LocalDate;
+  }): Promise<Result<BookingChargeQuote, DomainError>>;
+  /** The ids (of those given) naming a live charge head of the tenant and property; one call for the batch. */
+  usableChargeHeads(tenantId: string, propertyId: string, ids: readonly string[]): Promise<ReadonlySet<string>>;
 }
 
 /** ORG-04 module state from tenancy. Checked after authorisation so denied attempts stay audited 404s. */
@@ -303,6 +342,8 @@ export interface BookingsDeps {
   readonly structure: StructureDirectory;
   readonly digest: TermsDigest;
   readonly members: BookingMembers;
+  /** I6 slice 1 (OQ-208): Receivables' published booking-charge query. */
+  readonly charges: BookingCharges;
   /** AMN-01: amenity photo storage (object keys are UUID paths, never names or numbers). */
   readonly photos: AmenityPhotoStorage;
 }
