@@ -9,6 +9,7 @@ import {
   BookingLifecyclePayloadSchema,
   BookingPaymentUnplacedPayloadSchema,
   BookingRefundDuePayloadSchema,
+  BookingRejectedPayloadSchema,
   DEPOSIT_RELEASED_V1,
   DepositReleasedPayloadSchema,
 } from './bookings';
@@ -34,6 +35,15 @@ const ID = '0195f3a0-0000-7000-8000-000000000001';
 const OTHER = '0195f3a0-0000-7000-8000-000000000002';
 const THIRD = '0195f3a0-0000-7000-8000-000000000003';
 const FORBIDDEN = /name|number|reason|mobile|email|token|reference|description|text|note/i;
+/** F5: the new payloads are strict schemas with refines; their keys are the inner object's. */
+const shapeOf = (s: unknown): Record<string, unknown> =>
+  (s as { innerType?: () => unknown }).innerType
+    ? shapeOf((s as { innerType: () => unknown }).innerType())
+    : (s as { shape: Record<string, unknown> }).shape;
+const isCode = (v: unknown): boolean => {
+  const inner = (v as { unwrap?: () => unknown }).unwrap ? (v as { unwrap: () => unknown }).unwrap() : v;
+  return Array.isArray((inner as { options?: unknown }).options);
+};
 
 /** The I3 payloads exactly as the bookings producer emits them today. */
 const CORE = {
@@ -109,6 +119,7 @@ const credited = {
   accountId: OTHER,
   invoiceId: THIRD,
   creditId: OTHER,
+  origin: 'booking_refund',
   requestedMinor: '588500',
   creditedMinor: '588500',
   appliedMinor: '0',
@@ -118,10 +129,8 @@ const reserved = {
   reservationId: ID,
   bookingId: OTHER,
   accountId: THIRD,
-  source: 'booking_payment',
-  paymentId: OTHER,
-  creditId: THIRD,
-  amountMinor: '677000',
+  lots: [{ creditId: THIRD, source: 'booking_payment', paymentId: OTHER, amountMinor: '677000' }],
+  totalReservedMinor: '677000',
   reservedOn: '2026-12-01',
 };
 
@@ -143,13 +152,16 @@ describe('ADR-0006 the I6 event types', () => {
   });
 
   it('ADR-0006: the bookings registry gains the three bookings types and the charge-carrying confirmed and cancelled schemas; every I3 entry stays', () => {
-    expect(BOOKINGS_EVENT_SCHEMAS[BOOKING_PAYMENT_UNPLACED_V1]).toBe(BookingPaymentUnplacedPayloadSchema);
-    expect(BOOKINGS_EVENT_SCHEMAS[BOOKING_REFUND_DUE_V1]).toBe(BookingRefundDuePayloadSchema);
-    expect(BOOKINGS_EVENT_SCHEMAS[DEPOSIT_RELEASED_V1]).toBe(DepositReleasedPayloadSchema);
+    // F5: the registry holds the lenient consumer form of each new strict producer schema.
+    expect(BOOKINGS_EVENT_SCHEMAS[BOOKING_PAYMENT_UNPLACED_V1]!.parse({ ...unplaced, laterField: 1 })).toEqual(
+      unplaced,
+    );
+    expect(BOOKINGS_EVENT_SCHEMAS[BOOKING_REFUND_DUE_V1]!.parse({ ...refundDue, laterField: 1 })).toEqual(refundDue);
+    expect(BOOKINGS_EVENT_SCHEMAS[DEPOSIT_RELEASED_V1]!.parse({ ...released, laterField: 1 })).toEqual(released);
     expect(BOOKINGS_EVENT_SCHEMAS['bookings.booking.confirmed.v1']).toBe(BookingConfirmedPayloadSchema);
     expect(BOOKINGS_EVENT_SCHEMAS['bookings.booking.cancelled.v1']).toBe(BookingCancelledPayloadSchema);
     expect(BOOKINGS_EVENT_SCHEMAS['bookings.booking.created.v1']).toBe(BookingCorePayloadSchema);
-    expect(BOOKINGS_EVENT_SCHEMAS['bookings.booking.rejected.v1']).toBe(BookingLifecyclePayloadSchema);
+    expect(BOOKINGS_EVENT_SCHEMAS['bookings.booking.rejected.v1']).toBe(BookingRejectedPayloadSchema);
   });
 
   it('ADR-0006: the receivables booking-credit events are registered apart from the committed lists, and nothing else is', () => {
@@ -222,13 +234,14 @@ describe('BR-BKG-05 / OQ-209 bookings.booking.cancelled.v1 refund split (additiv
 
 describe('BR-BKG-03 / OQ-216 bookings.booking.payment-unplaced.v1', () => {
   it('BR-BKG-03: an unplaced payment names the booking, the payment, the account, the amount, the booking status and an outcome code', () => {
-    expect(BookingPaymentUnplacedPayloadSchema.strict().parse(unplaced)).toEqual(unplaced);
+    expect(BookingPaymentUnplacedPayloadSchema.parse(unplaced)).toEqual(unplaced);
   });
 
   it('OQ-216: every case the decision table leaves unplaced has its outcome code; nothing else', () => {
     for (const outcome of [
       'booking_closed',
       'slot_taken',
+      'capacity_full',
       'start_passed',
       'amount_mismatch',
       'capture_review',
@@ -242,14 +255,19 @@ describe('BR-BKG-03 / OQ-216 bookings.booking.payment-unplaced.v1', () => {
 
 describe('BR-BKG-05 / OQ-209 / OQ-222 bookings.booking.refund-due.v1', () => {
   it('BR-BKG-05: a refund due names the fee, tax and deposit parts, the total, the status and the initiator', () => {
-    expect(BookingRefundDuePayloadSchema.strict().parse(refundDue)).toEqual(refundDue);
+    expect(BookingRefundDuePayloadSchema.parse(refundDue)).toEqual(refundDue);
   });
 
   it('AMN-09 / BKG-07 / OQ-222: a cancellation or a rejection, by the consumer, staff, the property or the system', () => {
     for (const status of ['cancelled', 'rejected'])
       for (const initiator of ['consumer', 'staff', 'property', 'system'])
         expect(
-          BookingRefundDuePayloadSchema.safeParse({ ...refundDue, status, initiator }).success,
+          BookingRefundDuePayloadSchema.safeParse({
+            ...refundDue,
+            status,
+            initiator,
+            ...(initiator === 'system' ? { systemReason: 'not_decided_before_start' } : {}),
+          }).success,
           `${status} ${initiator}`,
         ).toBe(true);
     expect(BookingRefundDuePayloadSchema.safeParse({ ...refundDue, status: 'confirmed' }).success).toBe(false);
@@ -258,9 +276,16 @@ describe('BR-BKG-05 / OQ-209 / OQ-222 bookings.booking.refund-due.v1', () => {
 
 describe('BKG-12 / OQ-220 bookings.deposit.released.v1', () => {
   it('BKG-12: a release names the held, released and deducted paise, the deposit state, who decided and the version', () => {
-    expect(DepositReleasedPayloadSchema.strict().parse(released)).toEqual(released);
-    for (const state of ['released', 'partially_released', 'forfeited'])
-      expect(DepositReleasedPayloadSchema.safeParse({ ...released, state }).success, state).toBe(true);
+    expect(DepositReleasedPayloadSchema.parse(released)).toEqual(released);
+    for (const [state, releasedMinor, deductedMinor] of [
+      ['released', '500000', '0'],
+      ['partially_released', '400000', '100000'],
+      ['forfeited', '0', '500000'],
+    ])
+      expect(
+        DepositReleasedPayloadSchema.safeParse({ ...released, state, releasedMinor, deductedMinor }).success,
+        state,
+      ).toBe(true);
     expect(DepositReleasedPayloadSchema.safeParse({ ...released, state: 'held' }).success).toBe(false);
     expect(DepositReleasedPayloadSchema.safeParse({ ...released, decidedBy: 'system' }).success).toBe(true);
   });
@@ -274,17 +299,23 @@ describe('OQ-210 receivables.booking-refund.credited.v1 and OQ-212 / OQ-213 rece
 
   it('OQ-212 / OQ-213: a reservation names the booking, the account, its source, the lot and the paise; the payment only for a booking payment', () => {
     expect(BookingCreditReservedPayloadSchema.parse(reserved)).toEqual(reserved);
-    const fromCredit = { ...reserved, source: 'account_credit', paymentId: null };
+    const fromCredit = {
+      ...reserved,
+      lots: [{ creditId: THIRD, source: 'account_credit', paymentId: null, amountMinor: '677000' }],
+    };
     expect(BookingCreditReservedPayloadSchema.parse(fromCredit)).toEqual(fromCredit);
-    expect(BookingCreditReservedPayloadSchema.safeParse({ ...reserved, source: 'gateway' }).success).toBe(false);
+    expect(
+      BookingCreditReservedPayloadSchema.safeParse({ ...reserved, lots: [{ ...reserved.lots[0], source: 'gateway' }] })
+        .success,
+    ).toBe(false);
   });
 });
 
 describe('OQ-128 / CLAUDE.md section 10: producers strict, consumers lenient, no personal data', () => {
   const strictCases = [
-    ['payment-unplaced', BookingPaymentUnplacedPayloadSchema.strict(), unplaced],
-    ['refund-due', BookingRefundDuePayloadSchema.strict(), refundDue],
-    ['deposit released', DepositReleasedPayloadSchema.strict(), released],
+    ['payment-unplaced', BookingPaymentUnplacedPayloadSchema, unplaced],
+    ['refund-due', BookingRefundDuePayloadSchema, refundDue],
+    ['deposit released', DepositReleasedPayloadSchema, released],
     ['confirmed', BookingConfirmedPayloadSchema.strict(), confirmedPaid],
     ['cancelled', BookingCancelledPayloadSchema.strict(), cancelledPaid],
     ['refund credited', BookingRefundCreditedPayloadSchema, credited],
@@ -327,7 +358,12 @@ describe('OQ-128 / CLAUDE.md section 10: producers strict, consumers lenient, no
       BookingRefundCreditedPayloadSchema,
       BookingCreditReservedPayloadSchema,
     ])
-      expect(Object.keys(schema.shape).filter((k) => FORBIDDEN.test(k))).toEqual([]);
+      // F2: `systemReason` is a closed code (an enum), never free text; any other such key fails.
+      expect(
+        Object.entries(shapeOf(schema))
+          .filter(([k, v]) => FORBIDDEN.test(k) && !isCode(v))
+          .map(([k]) => k),
+      ).toEqual([]);
   });
 
   it('BR-MNY-01: every paise field of the new payloads is a digit string, never a number', () => {
@@ -336,7 +372,7 @@ describe('OQ-128 / CLAUDE.md section 10: producers strict, consumers lenient, no
       [BookingRefundDuePayloadSchema, refundDue, 'refundMinor'],
       [DepositReleasedPayloadSchema, released, 'releasedMinor'],
       [BookingRefundCreditedPayloadSchema, credited, 'creditedMinor'],
-      [BookingCreditReservedPayloadSchema, reserved, 'amountMinor'],
+      [BookingCreditReservedPayloadSchema, reserved, 'totalReservedMinor'],
     ] as const)
       expect(schema.safeParse({ ...payload, [key]: 100 }).success, key).toBe(false);
   });
