@@ -237,7 +237,9 @@ describe('OQ-208 BookingChargeQuery over PostgreSQL equals a posted invoice with
     expect(taxed.ok).toBe(false);
     if (!taxed.ok) {
       expect(taxed.error.code).toBe('BOOKING_CHARGE_NOT_POSTABLE');
-      expect(taxed.error.details).toEqual([{ field: 'reason', message: 'tax_registration_required' }]);
+      expect(taxed.error.details).toEqual([
+        { field: 'reason', code: 'tax_registration_required', message: expect.any(String) },
+      ]);
     }
     const untaxed = await query().price({
       tenantId: a.tenantId,
@@ -259,11 +261,214 @@ describe('OQ-208 BookingChargeQuery over PostgreSQL equals a posted invoice with
     ]) {
       const r = await query().price({ ...ctx, chargeHeadId: head, feeMinor: 100n, depositMinor: 0n, onDate });
       expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.error.details).toEqual([{ field: 'reason', message: 'charge_head_unusable' }]);
+      if (!r.ok)
+        expect(r.error.details).toEqual([
+          { field: 'reason', code: 'charge_head_unusable', message: expect.any(String) },
+        ]);
       expect(await query().usableChargeHeads(ctx.tenantId, ctx.propertyId, [head, untaxedHead])).toEqual(new Set());
     }
     expect(await query().usableChargeHeads(a.tenantId, fx.id, [head, untaxedHead])).toEqual(
       new Set([head, untaxedHead]),
     );
+  });
+});
+
+describe('I6-S1 fix: AMN-04 / OQ-208 a paid rule needs a charge head; absent keeps, null clears (F1, F2)', () => {
+  const stored = (am: string) =>
+    sql<{ kind: string; charge_head_id: string | null; amount_minor: string }>(
+      h,
+      `SELECT kind, charge_head_id, amount_minor::text FROM bookings.amenity_price_rule WHERE amenity_id = $1 ORDER BY kind, id`,
+      [am],
+    );
+  const audits = async (am: string) =>
+    (await auditRows(h, `action = 'bookings.amenity-price-rules.set' AND entity_id = $1`, [am])).length;
+
+  it.each([
+    ['per_slot', '150000'],
+    ['per_hour', '30000'],
+  ])(
+    'AMN-04 / OQ-208 / F1: a paid %s rule with a null or absent head is 422 CHARGE_HEAD_REQUIRED and nothing is written',
+    async (basis, standard) => {
+      const fresh = await newAmenity(fx.id, a.admin.accessToken);
+      const version = await amenityVersion(h, a.admin.accessToken, fx.id, fresh);
+      const rowsBefore = await stored(fresh);
+      for (const body of [
+        { basis, standard, chargeHeadId: null },
+        { basis, standard },
+      ]) {
+        const res = await h.put(rules(fx.id, fresh), a.admin.accessToken, { ...body, version });
+        expect(res.status, JSON.stringify(res.body)).toBe(422);
+        expect(res.body.error.code).toBe('CHARGE_HEAD_REQUIRED');
+        expect(res.body.error.details).toEqual([
+          expect.objectContaining({ field: 'chargeHeadId', message: 'is required for a paid rule' }),
+        ]);
+      }
+      expect(await stored(fresh)).toEqual(rowsBefore);
+      expect(await amenityVersion(h, a.admin.accessToken, fx.id, fresh)).toBe(version);
+      expect(await audits(fresh)).toBe(0);
+    },
+  );
+
+  it("AMN-04 / OQ-208 / F1 @isolation: another property's amenity with a paid headless body is 404 with one denial row, not 422", async () => {
+    const version = await amenityVersion(h, a.admin.accessToken, fx.id, amenity);
+    const before = Number((await denialRows(h, amenity))[0]!.n);
+    const res = await h.put(rules(a.p1, amenity), a.admin.accessToken, {
+      basis: 'per_slot',
+      standard: '150000',
+      chargeHeadId: null,
+      version,
+    });
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('NOT_FOUND');
+    expect(Number((await denialRows(h, amenity))[0]!.n) - before).toBe(1);
+  });
+
+  it('AMN-04 / OQ-208 / F2: an absent chargeHeadId keeps the stored head; null clears it (422 on a paid rule); a free rule keeps none', async () => {
+    const fresh = await newAmenity(fx.id, a.admin.accessToken);
+    const first = await putAmenityWrite(h, rules(fx.id, fresh), a.admin.accessToken, paid());
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    const kept = await putAmenityWrite(h, rules(fx.id, fresh), a.admin.accessToken, {
+      basis: 'per_slot',
+      standard: '175000',
+    });
+    expect(kept.status, JSON.stringify(kept.body)).toBe(200);
+    expect(kept.body).toMatchObject({ standard: '175000', chargeHeadId: head });
+    expect((await stored(fresh)).find((r) => r.kind === 'standard')).toMatchObject({
+      charge_head_id: head,
+      amount_minor: '175000',
+    });
+    const cleared = await putAmenityWrite(h, rules(fx.id, fresh), a.admin.accessToken, paid({ chargeHeadId: null }));
+    expect(cleared.status).toBe(422);
+    expect(cleared.body.error.code).toBe('CHARGE_HEAD_REQUIRED');
+    expect((await stored(fresh)).find((r) => r.kind === 'standard')?.charge_head_id).toBe(head);
+    const free = await putAmenityWrite(h, rules(fx.id, fresh), a.admin.accessToken, { basis: 'free', standard: '0' });
+    expect(free.status).toBe(200);
+    expect(free.body.chargeHeadId).toBeNull();
+    expect((await stored(fresh)).every((r) => r.charge_head_id === null)).toBe(true);
+  });
+});
+
+describe('I6-S1 fix: AMN-04 / OQ-208 price-rule permissions, head ids and the audit row (F12)', () => {
+  it('BR-ACC-01 / F12: an accountant, a front desk and an auditor are 403 FORBIDDEN and nothing changes', async () => {
+    const p1Head = await newHead(a.p1, a.admin.accessToken);
+    const p1Amenity = await newAmenity(a.p1, a.admin.accessToken);
+    const version = await amenityVersion(h, a.admin.accessToken, a.p1, p1Amenity);
+    for (const [role, token] of [
+      ['accountant', a.accountant.accessToken],
+      ['front desk', a.frontDesk.accessToken],
+      ['auditor', a.auditor.accessToken],
+    ] as const) {
+      const res = await h.put(rules(a.p1, p1Amenity), token, { ...paid({ chargeHeadId: p1Head }), version });
+      expect(res.status, role).toBe(403);
+      expect(res.body.error.code, role).toBe('FORBIDDEN');
+      expect(JSON.stringify(res.body), role).not.toContain(p1Head);
+    }
+    expect(await amenityVersion(h, a.admin.accessToken, a.p1, p1Amenity)).toBe(version);
+  });
+
+  it.each([
+    ['upper case', () => head.toUpperCase()],
+    ['a UUID v4', () => '3b241101-e2bb-4255-8caf-4136c566a962'],
+    ['the nil UUID', () => '00000000-0000-0000-0000-000000000000'],
+  ])(
+    'AMN-04 / F12: a chargeHeadId that is %s is 400 VALIDATION_FAILED, nothing stored, no denial row',
+    async (_l, id) => {
+      const before = await sql(
+        h,
+        `SELECT charge_head_id, basis FROM bookings.amenity_price_rule WHERE amenity_id = $1 ORDER BY kind`,
+        [amenity],
+      );
+      const res = await putAmenityWrite(h, rules(fx.id, amenity), a.admin.accessToken, paid({ chargeHeadId: id() }));
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_FAILED');
+      expect(res.body.error.details).toEqual([expect.objectContaining({ field: 'chargeHeadId' })]);
+      expect(Number((await denialRows(h, id()))[0]!.n)).toBe(0);
+      expect(
+        await sql(
+          h,
+          `SELECT charge_head_id, basis FROM bookings.amenity_price_rule WHERE amenity_id = $1 ORDER BY kind`,
+          [amenity],
+        ),
+      ).toEqual(before);
+    },
+  );
+
+  it('ADM-01 / F12: the audit row of a price-rule write carries the head before and after', async () => {
+    const fresh = await newAmenity(fx.id, a.admin.accessToken);
+    expect((await putAmenityWrite(h, rules(fx.id, fresh), a.admin.accessToken, paid())).status).toBe(200);
+    expect(
+      (await putAmenityWrite(h, rules(fx.id, fresh), a.admin.accessToken, paid({ chargeHeadId: untaxedHead }))).status,
+    ).toBe(200);
+    const rows = await auditRows(h, `action = 'bookings.amenity-price-rules.set' AND entity_id = $1`, [fresh]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]!.before).toMatchObject({ chargeHeadId: null });
+    expect(rows[0]!.after).toMatchObject({ chargeHeadId: head });
+    expect(rows[1]!.before).toMatchObject({ chargeHeadId: head });
+    expect(rows[1]!.after).toMatchObject({ chargeHeadId: untaxedHead });
+  });
+});
+
+describe('I6-S1 fix: OQ-208 BookingChargeQuery over PostgreSQL (F4, F7, F10, F12)', () => {
+  const query = () => h.built.services.bookingCharges;
+  const today = async () =>
+    (await sql<{ d: string }>(h, `SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date::text AS d`))[0]!.d as LocalDate;
+
+  it("OQ-67 / F12: an onDate before the collecting entity's start is refused no_collecting_entity, typed", async () => {
+    const r = await query().price({
+      tenantId: a.tenantId,
+      propertyId: fx.id,
+      chargeHeadId: head,
+      feeMinor: 150_000n,
+      depositMinor: 0n,
+      onDate: '2000-01-01' as LocalDate,
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.error.code).toBe('BOOKING_CHARGE_NOT_POSTABLE');
+      expect(r.error.details).toEqual([expect.objectContaining({ field: 'reason', code: 'no_collecting_entity' })]);
+    }
+  });
+
+  it('OQ-208 / F10: a malformed head id is a typed refusal over PostgreSQL, never a throw; usableChargeHeads skips it', async () => {
+    const onDate = await today();
+    for (const id of ['not-a-uuid', head.toUpperCase()]) {
+      const r = await query().price({
+        tenantId: a.tenantId,
+        propertyId: fx.id,
+        chargeHeadId: id,
+        feeMinor: 100n,
+        depositMinor: 0n,
+        onDate,
+      });
+      expect(r.ok, id).toBe(false);
+      if (!r.ok) expect(r.error.details).toEqual([expect.objectContaining({ code: 'charge_head_unusable' })]);
+    }
+    expect(await query().usableChargeHeads(a.tenantId, fx.id, ['not-a-uuid', head])).toEqual(new Set([head]));
+  });
+
+  it("OQ-208 / F4: the fee line carries the head's HSN/SAC and description; a zero fee with a deposit reads no head (F5)", async () => {
+    const onDate = await today();
+    const r = await query().price({
+      tenantId: a.tenantId,
+      propertyId: fx.id,
+      chargeHeadId: head,
+      feeMinor: 150_000n,
+      depositMinor: 500_000n,
+      onDate,
+    });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const heads = await sql<{ name: string }>(h, 'SELECT name FROM receivables.charge_head WHERE id = $1', [head]);
+    expect(r.value.fee).toMatchObject({ hsnSac: '999652', description: heads[0]!.name });
+    expect(r.value.collectingEntityId).toBe(fx.entityId);
+    const depositOnly = await query().price({
+      tenantId: a.tenantId,
+      propertyId: fx.id,
+      chargeHeadId: h.ids.next(),
+      feeMinor: 0n,
+      depositMinor: 500_000n,
+      onDate,
+    });
+    expect(depositOnly.ok && depositOnly.value.totalMinor).toBe(500_000n);
   });
 });

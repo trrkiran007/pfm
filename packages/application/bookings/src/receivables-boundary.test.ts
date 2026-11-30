@@ -78,4 +78,12 @@ describe('ADR-0005 / OQ-208 bookings reaches receivables only through its public
     );
     expect(build).toMatch(/charges:\s*bookingCharges/);
   });
+
+  it('OQ-208 / F9: BookingChargeQuery is constructed before the bookings dependencies that use it (no temporal dead zone)', () => {
+    const build = readFileSync(join(ROOT, 'apps/api/src/composition/build.ts'), 'utf8');
+    const constructed = build.indexOf('new BookingChargeQuery(');
+    expect(constructed).toBeGreaterThan(0);
+    expect(constructed).toBeLessThan(build.indexOf('const bookingCharges'));
+    expect(constructed).toBeLessThan(build.indexOf('const bookingsDeps'));
+  });
 });
