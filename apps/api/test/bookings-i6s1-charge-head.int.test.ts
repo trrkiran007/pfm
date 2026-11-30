@@ -22,12 +22,14 @@ let head: string;
 let untaxedHead: string;
 let amenity: string;
 
+/** F11 (I6 slice 2 fix, contract-tester m2): allocation priorities from a module counter, never Math.random(). */
+let nextPriority = 600;
 const charge = (over: Record<string, unknown> = {}) => ({
   name: `Booking ${h.ids.next().slice(-8)}`,
   taxRateBp: 1800,
   hsnSac: '999652',
   ledgerCode: 'GL-4400',
-  allocationPriority: 600 + Math.floor(Math.random() * 300),
+  allocationPriority: nextPriority++,
   ...over,
 });
 

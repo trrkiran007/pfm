@@ -63,13 +63,15 @@ const bodyFor = (amenityId: string, day = freshDay(), extra: object = {}) => ({
 const reasonOf = (res: { body: { error?: { details?: { field?: string; code?: string }[] } } }) =>
   res.body.error?.details?.find((d) => d.field === 'reason')?.code;
 
+/** F11 (I6 slice 2 fix, contract-tester m2): allocation priorities from a module counter, never Math.random(). */
+let nextPriority = 600;
 async function newHead(propertyId: string, token: string, over: Record<string, unknown> = {}): Promise<string> {
   const res = await h.post(`/properties/${propertyId}/charge-heads`, token, {
     name: `Amenity booking ${h.ids.next().slice(-8)}`,
     taxRateBp: 1800,
     hsnSac: '999652',
     ledgerCode: 'GL-4400',
-    allocationPriority: 600 + Math.floor(Math.random() * 300),
+    allocationPriority: nextPriority++,
     ...over,
   });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
