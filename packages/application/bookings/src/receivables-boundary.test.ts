@@ -46,13 +46,22 @@ describe('ADR-0005 / OQ-208 bookings reaches receivables only through its public
     expect(files.length).toBeGreaterThan(20);
   });
 
-  it('OQ-208: no bookings source imports a receivables package except @propsquare/application-receivables/public', () => {
+  it('OQ-208 / F8: no bookings source (domain, application, infrastructure, presentation) imports any receivables package, public.ts included', () => {
     const offenders = files.flatMap((f) =>
       importsOf(f)
-        .filter((spec) => /receivables/.test(spec) && spec !== '@propsquare/application-receivables/public')
+        .filter((spec) => /receivables/.test(spec))
         .map((spec) => `${f.slice(ROOT.length + 1)} -> ${spec}`),
     );
     expect(offenders).toEqual([]);
+  });
+
+  it('OQ-208 / F8: the composition root imports receivables application code for bookings only from public.ts', () => {
+    const build = readFileSync(join(ROOT, 'apps/api/src/composition/build.ts'), 'utf8');
+    const specs = importsOf(join(ROOT, 'apps/api/src/composition/build.ts'));
+    expect(specs).toContain('@propsquare/application-receivables/public');
+    // BookingChargeQuery is named only in the import from public.ts, never from the package root.
+    const rootImport = build.match(/import\s*\{([^}]*)\}\s*from\s*'@propsquare\/application-receivables'/);
+    expect(rootImport?.[1] ?? '').not.toMatch(/\bBookingChargeQuery\b/);
   });
 
   it('BR-MNY-02: no bookings source computes tax (lineTax, invoiceTotals, roundOffTo or a basis-point division)', () => {

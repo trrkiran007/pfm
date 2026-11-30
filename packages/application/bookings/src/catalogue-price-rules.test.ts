@@ -40,6 +40,8 @@ const amenityOf = (): Amenity => {
 
 interface Probe {
   stored: PriceTable | null;
+  /** F3: true while a bookings transaction is open; a Receivables call then fails the test. */
+  open: boolean;
   headCalls: { tenantId: string; propertyId: string; ids: readonly string[] }[];
   audits: { action: string; before: unknown; after: unknown }[];
   denials: number;
@@ -49,6 +51,7 @@ function fakeDeps(probe: Probe): BookingsDeps {
   let amenity = amenityOf();
   const uow: BookingsUnitOfWork = {
     async run(_scope, fn) {
+      probe.open = true;
       const tx = {
         amenities: {
           get: async (id: string) => (id === AMENITY ? amenity : null),
@@ -70,7 +73,11 @@ function fakeDeps(probe: Probe): BookingsDeps {
           },
         },
       } as unknown as BookingsTx;
-      return fn(tx);
+      try {
+        return await fn(tx);
+      } finally {
+        probe.open = false;
+      }
     },
     storedIdempotency: async () => null,
   };
@@ -79,6 +86,8 @@ function fakeDeps(probe: Probe): BookingsDeps {
       throw new Error('price is not read by a price-rule write');
     },
     usableChargeHeads: async (tenantId, propertyId, ids) => {
+      // F3 (architect M1): no Receivables call inside the bookings write transaction.
+      if (probe.open) throw new Error('charges.usableChargeHeads called while a bookings transaction is open');
       probe.headCalls.push({ tenantId, propertyId, ids });
       return new Set(ids.filter((id) => id === HEAD));
     },
@@ -97,7 +106,7 @@ function fakeDeps(probe: Probe): BookingsDeps {
   } as unknown as BookingsDeps;
 }
 
-const newProbe = (): Probe => ({ stored: null, headCalls: [], audits: [], denials: 0 });
+const newProbe = (): Probe => ({ stored: null, open: false, headCalls: [], audits: [], denials: 0 });
 
 const paid = (over: Partial<PriceRulesInput> = {}): PriceRulesInput => ({
   basis: 'per_slot',
@@ -198,7 +207,7 @@ describe('AMN-04 / OQ-208 price rules name a receivables charge head', () => {
     expect(probe.headCalls).toEqual([]);
   });
 
-  it('BR-ACC-01: an amenity outside the property is an audited NOT_FOUND before the head is looked up, whatever the body names', async () => {
+  it('BR-ACC-01: an amenity outside the property is an audited NOT_FOUND, whatever the body names (the head answer, read before the transaction, never decides it)', async () => {
     const probe = newProbe();
     const svc = new CatalogueService(fakeDeps(probe));
     const missing = '0195f3a0-0000-7000-8000-0000000000ff';
@@ -206,15 +215,151 @@ describe('AMN-04 / OQ-208 price rules name a receivables charge head', () => {
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.code).toBe('NOT_FOUND');
     expect(probe.denials).toBe(1);
-    expect(probe.headCalls).toEqual([]);
+    expect(probe.stored).toBeNull();
   });
 
-  it('m10: a stale version is 409 VERSION_CONFLICT before the head is looked up', async () => {
+  it('m10: a stale version is 409 VERSION_CONFLICT whatever the head (404 -> 409 -> 400 ordering)', async () => {
     const probe = newProbe();
     const svc = new CatalogueService(fakeDeps(probe));
     const r = await svc.setPriceRules(staff, P, AMENITY, paid({ chargeHeadId: FOREIGN_HEAD }), 7, META);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.error.code).toBe('VERSION_CONFLICT');
+    expect(probe.stored).toBeNull();
+  });
+});
+
+const absent = (over: Partial<PriceRulesInput> = {}): PriceRulesInput => {
+  const { chargeHeadId: _omitted, ...rest } = paid(over);
+  return rest;
+};
+
+describe('AMN-04 / OQ-208 / F1 a paid rule without a charge head is 422 CHARGE_HEAD_REQUIRED', () => {
+  it.each([
+    ['per_slot', 150_000n],
+    ['per_hour', 30_000n],
+  ] as const)(
+    'AMN-04 / OQ-208 / F1: a paid %s rule with no head is 422 CHARGE_HEAD_REQUIRED and nothing is written',
+    async (basis, rate) => {
+      for (const input of [
+        paid({ basis, standardMinor: rate, chargeHeadId: null }),
+        absent({ basis, standardMinor: rate }),
+      ]) {
+        const probe = newProbe();
+        const svc = new CatalogueService(fakeDeps(probe));
+        const r = await svc.setPriceRules(staff, P, AMENITY, input, 1, META);
+        expect(r.ok).toBe(false);
+        if (!r.ok) {
+          expect(r.error.code).toBe('CHARGE_HEAD_REQUIRED');
+          expect(r.error.details).toEqual([{ field: 'chargeHeadId', message: 'is required for a paid rule' }]);
+        }
+        expect(probe.stored).toBeNull();
+        expect(probe.audits).toEqual([]);
+        expect(probe.headCalls).toEqual([]);
+      }
+    },
+  );
+
+  it("AMN-04 / OQ-208 / F1: another property's amenity with a paid headless body is an audited 404, not 422", async () => {
+    const probe = newProbe();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const elsewhere = '0195f3a0-0000-7000-8000-0000000000fe';
+    const r = await svc.setPriceRules(staff, P, elsewhere, paid({ chargeHeadId: null }), 1, META);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('NOT_FOUND');
+    expect(probe.denials).toBe(1);
+  });
+
+  it('AMN-04 / OQ-208 / F1: a stale version with a paid headless body stays 409 VERSION_CONFLICT', async () => {
+    const probe = newProbe();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const r = await svc.setPriceRules(staff, P, AMENITY, paid({ chargeHeadId: null }), 7, META);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('VERSION_CONFLICT');
+  });
+
+  it('AMN-04 / OQ-208 / F1: a deposit on a free rule needs no head (OQ-11)', async () => {
+    const probe = newProbe();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const r = await svc.setPriceRules(
+      staff,
+      P,
+      AMENITY,
+      paid({ basis: 'free', standardMinor: 0n, depositMinor: 500_000n, chargeHeadId: null }),
+      1,
+      META,
+    );
+    expect(r.ok).toBe(true);
+  });
+});
+
+describe('AMN-04 / OQ-208 / F2 an absent chargeHeadId keeps the stored head; null clears it', () => {
+  const storedPaid = (): PriceTable => ({
+    basis: 'per_slot',
+    standardMinor: 100_000n,
+    depositMinor: 0n,
+    weekendMinor: null,
+    peak: null,
+    currency: 'INR',
+    chargeHeadId: HEAD,
+  });
+
+  it('AMN-04 / OQ-208 / F2: a paid write without chargeHeadId keeps the stored head (no head lookup) and audits it', async () => {
+    const probe = newProbe();
+    probe.stored = storedPaid();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const r = await svc.setPriceRules(staff, P, AMENITY, absent({ standardMinor: 175_000n }), 1, META);
+    expect(r.ok).toBe(true);
+    if (r.ok) expect(r.value.table.chargeHeadId).toBe(HEAD);
+    expect(probe.stored).toMatchObject({ standardMinor: 175_000n, chargeHeadId: HEAD });
     expect(probe.headCalls).toEqual([]);
+    expect(probe.audits[0]?.after).toMatchObject({ chargeHeadId: HEAD, standardMinor: '175000' });
+  });
+
+  it('AMN-04 / OQ-208 / F2: an explicit null clears the head, so a paid rule with null is 422 and the stored head stays', async () => {
+    const probe = newProbe();
+    probe.stored = storedPaid();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const r = await svc.setPriceRules(staff, P, AMENITY, paid({ chargeHeadId: null }), 1, META);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('CHARGE_HEAD_REQUIRED');
+    expect(probe.stored?.chargeHeadId).toBe(HEAD);
+  });
+
+  it('AMN-04 / OQ-208 / F2: a free write clears the head whether chargeHeadId is absent or null', async () => {
+    for (const input of [
+      absent({ basis: 'free', standardMinor: 0n, depositMinor: 0n }),
+      paid({ basis: 'free', standardMinor: 0n, depositMinor: 0n, chargeHeadId: null }),
+    ]) {
+      const probe = newProbe();
+      probe.stored = storedPaid();
+      const svc = new CatalogueService(fakeDeps(probe));
+      const r = await svc.setPriceRules(staff, P, AMENITY, input, 1, META);
+      expect(r.ok).toBe(true);
+      expect(probe.stored?.chargeHeadId).toBeNull();
+      expect(probe.audits[0]?.before).toMatchObject({ chargeHeadId: HEAD });
+      expect(probe.audits[0]?.after).toMatchObject({ chargeHeadId: null });
+    }
+  });
+
+  it('AMN-04 / OQ-208 / F2: a paid write without chargeHeadId on a rule that has none is 422 CHARGE_HEAD_REQUIRED', async () => {
+    const probe = newProbe();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const r = await svc.setPriceRules(staff, P, AMENITY, absent(), 1, META);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('CHARGE_HEAD_REQUIRED');
+  });
+});
+
+describe('AMN-04 / OQ-208 / F3 no Receivables call inside the bookings write transaction', () => {
+  it('AMN-04 / OQ-208 / F3: the named head is checked once, before the transaction opens (the fake fails otherwise)', async () => {
+    const probe = newProbe();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const ok = await svc.setPriceRules(staff, P, AMENITY, paid(), 1, META);
+    expect(ok.ok).toBe(true);
+    expect(probe.headCalls).toHaveLength(1);
+    const refused = await svc.setPriceRules(staff, P, AMENITY, paid({ chargeHeadId: FOREIGN_HEAD }), 2, META);
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.error.code).toBe('VALIDATION_FAILED');
+    expect(probe.headCalls).toHaveLength(2);
   });
 });
