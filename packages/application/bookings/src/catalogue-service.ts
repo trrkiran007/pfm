@@ -1,4 +1,4 @@
-import { abortable, AppErrorCodes, auditBy, type Page, type RequestMeta } from '@propsquare/application-kernel';
+import { abort, abortable, AppErrorCodes, auditBy, type Page, type RequestMeta } from '@propsquare/application-kernel';
 import {
   DEFAULT_BOOKING_SETTINGS,
   DEFAULT_CANCELLATION_TIERS,
@@ -596,16 +596,15 @@ export class CatalogueService {
     };
     const valid = validatePriceTable(table);
     if (!valid.ok) return valid;
-    // OQ-208: the head must be a live head of this property, checked through Receivables' published query. A missing,
-    // deleted, other-property or other-tenant head is the same answer (the I4 rule for heads named by a line).
-    const head = valid.value.chargeHeadId ?? null;
-    if (head !== null) {
-      const usable = await this.d.charges.usableChargeHeads(e.value.tenantId, propertyId, [head]);
-      if (!usable.has(head)) return err(invalidField('chargeHeadId', 'must name a charge head of this property'));
-    }
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
       const bumped = await this.lockAndBump(tx, amenityId, expectedVersion, deny);
       if (!bumped.ok) return bumped;
+      // OQ-208: the head must be a live head of this property, checked through Receivables' published query after the
+      // amenity is found and locked (404 and 409 come first). A missing, deleted, other-property or other-tenant head is
+      // the same answer (the I4 rule for heads named by a line); the abort rolls the version bump back.
+      const head = valid.value.chargeHeadId ?? null;
+      if (head !== null && !(await this.d.charges.usableChargeHeads(e.value.tenantId, propertyId, [head])).has(head))
+        abort(invalidField('chargeHeadId', 'must name a charge head of this property'));
       const before = (await tx.prices.get(amenityId)) ?? defaultPriceTable();
       await tx.prices.replace(amenityId, valid.value);
       await tx.audit.record({
