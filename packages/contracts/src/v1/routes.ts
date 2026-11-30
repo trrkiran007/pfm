@@ -1511,7 +1511,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'setAmenityPriceRules',
     codes: BD.codes.setAmenityPriceRules,
     examples: BD.examples.setAmenityPriceRules,
-    summary: 'Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)',
+    summary:
+      'Replace the price rules: basis, standard, weekend, peak window, deposit and (I6, OQ-208) the charge head the fee is taxed under',
     requirements: ['AMN-04'],
     params: B.AmenityItemParams,
     body: B.PriceRulesBody,

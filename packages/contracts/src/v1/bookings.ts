@@ -175,6 +175,10 @@ export const PriceRulesBody = z
     deposit: Paise.optional(),
     weekend: Paise.nullish(),
     peak: PeakBody.nullish(),
+    chargeHeadId: UuidV7Schema.nullish().openapi({
+      description:
+        'AMN-04 / OQ-208 (I6): the receivables charge head the fee is taxed under; a live head of this property. Not allowed on a free rule. Optional (additive).',
+    }),
   })
   .openapi('AmenityPriceRules');
 export const PriceRulesView = z
@@ -185,6 +189,10 @@ export const PriceRulesView = z
     weekend: Paise.nullable(),
     peak: z.object({ weekdays: z.array(z.number().int()), from: HHMM, to: HHMM, amount: Paise }).nullable(),
     currency: z.string(),
+    chargeHeadId: UuidV7Schema.nullable().openapi({
+      description:
+        'AMN-04 / OQ-208 (I6): the receivables charge head of the fee, or null (a free rule, or a rule set before I6).',
+    }),
   })
   .openapi('AmenityPriceRulesView');
 /** m10: the saved rules and the amenity version after the write. */

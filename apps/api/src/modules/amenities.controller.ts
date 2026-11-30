@@ -258,6 +258,7 @@ export class AmenitiesController {
                 amountMinor: BigInt(b.peak.amount),
               }
             : null,
+          chargeHeadId: b.chargeHeadId ?? null,
         },
         b.version,
         meta,

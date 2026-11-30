@@ -70,6 +70,8 @@ export const priceView = (t: PriceTable) => ({
       }
     : null,
   currency: t.currency,
+  // AMN-04 / OQ-208 (I6 slice 1): the receivables charge head of the fee; null when free or set before I6.
+  chargeHeadId: t.chargeHeadId ?? null,
 });
 
 export const tiersView = (tiers: readonly CancellationTier[]) => tiers.map((t) => ({ ...t }));

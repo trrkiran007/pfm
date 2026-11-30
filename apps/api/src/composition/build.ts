@@ -58,9 +58,12 @@ import {
   CatalogueService,
   SlotService,
   type AmenityPhotoStorage,
+  type BookingCharges,
   type BookingsDeps,
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
+// I6 slice 1 (OQ-208, ADR-0005): Bookings reaches Receivables' booking charge only through receivables' public.ts.
+import { BookingChargeQuery } from '@propsquare/application-receivables/public';
 import {
   areaHundredths,
   AccountService,
@@ -351,6 +354,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const residency = new ResidencyService(residencyDeps);
   const registration = new RegistrationService(residencyDeps);
 
+  // I6 slice 1 (OQ-208): the BookingCharges port, bound to Receivables' published BookingChargeQuery (created with the
+  // receivables dependencies below; the port only calls it once a request runs).
+  const bookingCharges: BookingCharges = {
+    price: (input) => bookingChargeQuery.price(input),
+    usableChargeHeads: (t, p, chargeHeadIds) => bookingChargeQuery.usableChargeHeads(t, p, chargeHeadIds),
+  };
   const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
   const bookingsDeps: BookingsDeps = {
     uow: bookingsUow,
@@ -368,6 +377,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     structure: { ancestry: (t, p, nodeIds) => registryQueries.getStructureAncestry(t, p, nodeIds) },
     digest: new Sha256TermsDigest(),
     members: residencyQueries,
+    charges: bookingCharges,
     photos: uploads,
   };
   const catalogue = new CatalogueService(bookingsDeps);
@@ -484,6 +494,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
   });
   const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
+  const bookingChargeQuery = new BookingChargeQuery(receivablesDeps);
   /** BR-ACC-02: residency's facts about the signed-in consumer, read in one batched query per request. */
   const consumerFacts = {
     consumerFacts: async (i: { tenantId: string; propertyId: string; userId: string; asOf: Date }) => {
@@ -604,6 +615,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       bookings,
       lifecycle,
       receivables,
+      // I6 slice 1 (OQ-208): Receivables' published booking-charge query as Bookings sees it (integration tests read it).
+      bookingCharges,
       notifications,
     },
     pool,

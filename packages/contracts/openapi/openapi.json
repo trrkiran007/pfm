@@ -5580,6 +5580,16 @@
           },
           "currency": {
             "type": "string"
+          },
+          "chargeHeadId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "AMN-04 / OQ-208 (I6): the receivables charge head of the fee, or null (a free rule, or a rule set before I6).",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
           }
         },
         "required": [
@@ -5588,7 +5598,8 @@
           "deposit",
           "weekend",
           "peak",
-          "currency"
+          "currency",
+          "chargeHeadId"
         ]
       },
       "AmenityDetail": {
@@ -5995,6 +6006,16 @@
           },
           "peak": {
             "$ref": "#/components/schemas/PeakRate"
+          },
+          "chargeHeadId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "AMN-04 / OQ-208 (I6): the receivables charge head the fee is taxed under; a live head of this property. Not allowed on a free rule. Optional (additive).",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
           }
         },
         "required": [
@@ -25255,7 +25276,8 @@
                     "deposit": "100000",
                     "weekend": "70000",
                     "peak": null,
-                    "currency": "INR"
+                    "currency": "INR",
+                    "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005"
                   },
                   "cancellationPolicy": [
                     {
@@ -26239,7 +26261,7 @@
         "tags": [
           "bookings"
         ],
-        "summary": "Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)",
+        "summary": "Replace the price rules: basis, standard, weekend, peak window, deposit and (I6, OQ-208) the charge head the fee is taxed under",
         "description": "Requirements: AMN-04",
         "security": [
           {
@@ -26303,14 +26325,15 @@
                   "from": "18:00",
                   "to": "22:00",
                   "amount": "80000"
-                }
+                },
+                "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005"
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)",
+            "description": "Replace the price rules: basis, standard, weekend, peak window, deposit and (I6, OQ-208) the charge head the fee is taxed under",
             "content": {
               "application/json": {
                 "schema": {
@@ -26334,6 +26357,7 @@
                     "amount": "80000"
                   },
                   "currency": "INR",
+                  "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
                   "amenityVersion": 5
                 }
               }

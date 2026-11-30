@@ -1902,7 +1902,7 @@ export interface paths {
     };
     get?: never;
     /**
-     * Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)
+     * Replace the price rules: basis, standard, weekend, peak window, deposit and (I6, OQ-208) the charge head the fee is taxed under
      * @description Requirements: AMN-04
      */
     put: operations['setAmenityPriceRules'];
@@ -5923,6 +5923,12 @@ export interface components {
         amount: string;
       } | null;
       currency: string;
+      /**
+       * Format: uuid
+       * @description AMN-04 / OQ-208 (I6): the receivables charge head of the fee, or null (a free rule, or a rule set before I6).
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      chargeHeadId: string | null;
     };
     AmenityDetail: {
       amenity: components['schemas']['Amenity'];
@@ -6061,6 +6067,12 @@ export interface components {
        */
       weekend?: string | null;
       peak?: components['schemas']['PeakRate'];
+      /**
+       * Format: uuid
+       * @description AMN-04 / OQ-208 (I6): the receivables charge head the fee is taxed under; a live head of this property. Not allowed on a free rule. Optional (additive).
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      chargeHeadId?: string | null;
     };
     CancellationPolicyWriteView: {
       tiers: {
@@ -16748,7 +16760,8 @@ export interface operations {
            *         "deposit": "100000",
            *         "weekend": "70000",
            *         "peak": null,
-           *         "currency": "INR"
+           *         "currency": "INR",
+           *         "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005"
            *       },
            *       "cancellationPolicy": [
            *         {
@@ -17578,14 +17591,15 @@ export interface operations {
          *         "from": "18:00",
          *         "to": "22:00",
          *         "amount": "80000"
-         *       }
+         *       },
+         *       "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005"
          *     }
          */
         'application/json': components['schemas']['AmenityPriceRules'];
       };
     };
     responses: {
-      /** @description Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3) */
+      /** @description Replace the price rules: basis, standard, weekend, peak window, deposit and (I6, OQ-208) the charge head the fee is taxed under */
       200: {
         headers: {
           [name: string]: unknown;
@@ -17610,6 +17624,7 @@ export interface operations {
            *         "amount": "80000"
            *       },
            *       "currency": "INR",
+           *       "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
            *       "amenityVersion": 5
            *     }
            */

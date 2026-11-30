@@ -10,6 +10,7 @@ const BLACKOUT = '0196f3a2-7c2e-7d4b-8a11-5e0c9b7d2f03';
 const PHOTO = '0196f3a3-7c2e-7d4b-8a11-5e0c9b7d2f04';
 const BOOKING = '0196f3b0-2222-7ccc-8ddd-000000000002';
 const UNIT = '0196f3d0-4444-7eee-8fff-000000000004';
+const CHARGE_HEAD = '0196f3c0-5555-7aaa-8bbb-000000000005';
 const TERMS = '4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f';
 
 const SLOT_A = { startsAt: '2026-12-07T04:30:00Z', endsAt: '2026-12-07T05:30:00Z' };
@@ -257,6 +258,7 @@ export const examples = {
         weekend: '70000',
         peak: null,
         currency: 'INR',
+        chargeHeadId: CHARGE_HEAD,
       },
       cancellationPolicy: policy,
     },
@@ -298,6 +300,7 @@ export const examples = {
       deposit: '100000',
       weekend: '70000',
       peak: { weekdays: [1, 2, 3, 4, 5], from: '18:00', to: '22:00', amount: '80000' },
+      chargeHeadId: CHARGE_HEAD,
     },
     response: {
       basis: 'per_slot',
@@ -306,6 +309,7 @@ export const examples = {
       weekend: '70000',
       peak: { weekdays: [1, 2, 3, 4, 5], from: '18:00', to: '22:00', amount: '80000' },
       currency: 'INR',
+      chargeHeadId: CHARGE_HEAD,
       amenityVersion: 5,
     },
   },
