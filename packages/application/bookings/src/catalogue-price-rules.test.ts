@@ -197,4 +197,24 @@ describe('AMN-04 / OQ-208 price rules name a receivables charge head', () => {
     expect(r.ok).toBe(false);
     expect(probe.headCalls).toEqual([]);
   });
+
+  it('BR-ACC-01: an amenity outside the property is an audited NOT_FOUND before the head is looked up, whatever the body names', async () => {
+    const probe = newProbe();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const missing = '0195f3a0-0000-7000-8000-0000000000ff';
+    const r = await svc.setPriceRules(staff, P, missing, paid({ chargeHeadId: FOREIGN_HEAD }), 1, META);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('NOT_FOUND');
+    expect(probe.denials).toBe(1);
+    expect(probe.headCalls).toEqual([]);
+  });
+
+  it('m10: a stale version is 409 VERSION_CONFLICT before the head is looked up', async () => {
+    const probe = newProbe();
+    const svc = new CatalogueService(fakeDeps(probe));
+    const r = await svc.setPriceRules(staff, P, AMENITY, paid({ chargeHeadId: FOREIGN_HEAD }), 7, META);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error.code).toBe('VERSION_CONFLICT');
+    expect(probe.headCalls).toEqual([]);
+  });
 });
