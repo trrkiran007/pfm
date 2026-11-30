@@ -2,6 +2,16 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## Unreleased — I6 Paid Bookings, Deposits & Refunds as Credit
+
+### Added (I6 slice 0: carry-ins)
+- `GET /me/payments/{paymentId}`: a resident reads one of their own payments; the checkout and return pages show the server's payment state after a dismissed checkout (OQ-183, PAY-01, BR-ACC-01, NFR-08).
+- Contracts for the paid-booking events (payment unplaced, refund due, deposit released, booking refund credited, booking credit reserved) and optional charge facts on confirmed and approved bookings; producers strict, consumers lenient (OQ-128, BR-BKG-03, BR-BKG-05, BKG-12, BR-MNY-01, OQ-224, OQ-226).
+- P1 flag `bkg.deposit_release`, platform default on, migration 0090 (BKG-12, OQ-220).
+
+### Fixed (I6 slice 0)
+- The start-month re-key test no longer fails on the last day of a month (OQ-68, OQ-223).
+
 ## v0.1.0-i5 — I5 Payments & Gapless Receipts (2026-11-29)
 
 ### Attribution note (owner ruling 2026-11-26)
