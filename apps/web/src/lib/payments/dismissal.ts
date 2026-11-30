@@ -2,8 +2,8 @@ import type { ResponseOf } from '@propsquare/contracts/client';
 
 /**
  * I6 slice 0 (OQ-183, PAY-01, PAY-03, API-04, ADR-0008): what the Razorpay checkout page and the return page show after a
- * dismissed checkout. They read the payment from the server (`GET /me/payments/{paymentId}`) and show its state; only when the
- * server has no such payment (404) do they keep the fallback text. The client never decides a payment's state. Pure.
+ * dismissed checkout. They read the payment from the server (`GET /me/payments/{paymentId}`) and show its state; when the
+ * server has no such payment here (404) they say so, neutrally. The client never decides a payment's state. Pure.
  */
 export type MyPayment = ResponseOf<'/api/v1/me/payments/{paymentId}', 'get'>;
 
@@ -21,7 +21,7 @@ export function myPaymentRequest(paymentId: string, propertyId: string) {
   return { params: { path: { paymentId }, query: { propertyId } } };
 }
 
-/** The server's answer: its payment, no such payment (404, the fallback stays), or an error to show. */
+/** The server's answer: its payment, no such payment here (404), or an error to show. */
 export function dismissalView(
   res: { data?: MyPayment; error?: unknown; response?: { status: number } } | null,
 ): DismissalView {
@@ -32,14 +32,15 @@ export function dismissalView(
 }
 
 /**
- * The notice above the outcome: the checkout page keeps "nothing was charged" and the return page "could not read the answer"
- * only without a payment; with one each says the payment below is what the server has. An error shows the error state instead.
+ * The notice above the outcome. With a payment each page says the payment below is what the server has. Without one (404) each
+ * says the payment was not found here and that any money taken shows under My payments: never "nothing was charged", because a
+ * 404 may be a payment of another property (I6 slice 0 fix, F10). An error shows the error state instead.
  */
 export function dismissalNoticeKey(page: 'checkout' | 'return', view: DismissalView): string | null {
   if (view.kind === 'error') return null;
   if (page === 'checkout')
-    return view.kind === 'payment' ? 'payments.checkout.dismissedState' : 'payments.checkout.dismissed';
-  return view.kind === 'payment' ? 'payments.return.dismissedState' : 'payments.return.noCheckout';
+    return view.kind === 'payment' ? 'payments.checkout.dismissedState' : 'payments.checkout.notFoundHere';
+  return view.kind === 'payment' ? 'payments.return.dismissedState' : 'payments.return.notFoundHere';
 }
 
 /** PAY-03: an initiated payment after a dismissal is not paid yet (nothing reached the gateway); other states keep their help. */

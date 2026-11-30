@@ -22,7 +22,7 @@ import { t } from '../../../../../../lib/i18n';
  * gateway payment id and the checkout signature from the fragment to the server (the shared verify step), which checks them with
  * the gateway and answers the payment's state (the signed webhook may already have posted it). The fragment is cleared once read.
  * I6 slice 0 (OQ-183): a return with no gateway payment id reads the payment by its id (`GET /me/payments/{paymentId}`) and shows
- * its state; "could not read the answer" stays only when the server has no such payment.
+ * its state; when the server has no such payment here it says so and points to My payments.
  */
 export default function PaymentReturnPage() {
   return <BillingGate allowed={canUseConsumerBilling}>{(ctx) => <Return ctx={ctx} />}</BillingGate>;

@@ -26,8 +26,8 @@ type Stage = 'reading' | 'invalid' | 'opening' | 'script_failed' | 'dismissed' |
  * The public key id and order id come from the fragment, which is cleared once read. Razorpay's script is added now, checkout is
  * opened with those two values only (no amount, API-04), and its success handler's ids go to the server's verify route through
  * the same step the fake path uses; the screen shows the server's state. Dismissal and a failed attempt show what the server says:
- * I6 slice 0 (OQ-183) reads the payment after a plain dismissal (`GET /me/payments/{paymentId}`) and shows its state; "nothing
- * was charged" stays only when the server has no such payment.
+ * I6 slice 0 (OQ-183) reads the payment after a plain dismissal (`GET /me/payments/{paymentId}`) and shows its state; when the
+ * server has no such payment here it says so and points to My payments (never "nothing was charged").
  * OQ-101: the real Razorpay sandbox run with the owner's own test keys is the launch gate; CI uses the fake checkout step.
  */
 export default function RazorpayCheckoutPage() {
@@ -118,7 +118,7 @@ function Checkout({ ctx }: { ctx: BillingCtx }) {
   );
 }
 
-/** I6 slice 0 (OQ-183): the server's payment after a plain dismissal; the fallback text only when it has none (404). */
+/** I6 slice 0 (OQ-183): the server's payment after a plain dismissal; the neutral not-found text when it has none here (404). */
 function Dismissed({
   view,
   busy,
