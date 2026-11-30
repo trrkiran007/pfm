@@ -87,6 +87,8 @@ export const amenityPriceRule = bookingsSchema.table('amenity_price_rule', {
   fromMinute: smallint('from_minute'),
   toMinute: smallint('to_minute'),
   currency: text('currency').notNull(),
+  // I6 slice 1 (migration 0091, AMN-04 / OQ-208): the receivables charge head of the fee, standard row only (no FK).
+  chargeHeadId: uuid('charge_head_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),

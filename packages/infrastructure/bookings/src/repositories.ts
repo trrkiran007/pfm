@@ -338,6 +338,7 @@ export class DrizzlePriceRepository implements PriceRepository {
             }
           : null,
       currency: standard.currency,
+      chargeHeadId: standard.chargeHeadId ?? null,
     };
   }
 
@@ -356,7 +357,14 @@ export class DrizzlePriceRepository implements PriceRepository {
       updatedBy: this.actorUserId,
     };
     const values = [
-      { ...base, id: this.ids.next(), kind: 'standard', amountMinor: t.standardMinor, depositMinor: t.depositMinor },
+      {
+        ...base,
+        id: this.ids.next(),
+        kind: 'standard',
+        amountMinor: t.standardMinor,
+        depositMinor: t.depositMinor,
+        chargeHeadId: t.chargeHeadId ?? null,
+      },
       ...(t.weekendMinor !== null
         ? [{ ...base, id: this.ids.next(), kind: 'weekend', amountMinor: t.weekendMinor, depositMinor: 0n }]
         : []),
