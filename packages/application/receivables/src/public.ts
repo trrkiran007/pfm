@@ -11,3 +11,5 @@ export {
   type BookingChargeRefusal,
   type BookingChargeRequest,
 } from './booking-charge-query';
+// I6 slice 2 (BKG-02, OQ-213, BR-BIL-05): the usable advance credit of accounts by party (read-only, batched).
+export { AdvanceCreditQuery, type UsableCredit, type UsableCreditRequest } from './advance-credit-query';
