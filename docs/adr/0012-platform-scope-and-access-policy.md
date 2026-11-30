@@ -70,3 +70,13 @@ ADM-05, ADM-06, IAM-05, IAM-06, IAM-09, ORG-01, BR-ACC-01, BR-ACC-02, NFR-08; AD
   unrestricted `member:read`. Qualified grants (`own`, `own_profile`) never list other people.
 - **Consumer invitations (IAM-04):** staff holding `member:create` in the property (property manager,
   front desk) may invite CONSUMERs there; staff roles keep the "below own level" rule.
+
+## Addendum B (2026-11-30, I6 slice 1 architect review)
+
+- **Ids named in a request body:** an id the body names as a reference (a charge head, a fee plan, a collecting entity
+  and the like) that is missing, deleted, or belongs to another property or tenant gets one uniform 400
+  `VALIDATION_FAILED` on that field, the same body whichever case applies, and no denial row. 404 with a denial row
+  (BR-ACC-01) stays the answer for the resource named in the path. The path checks (404, then 409) run first. This
+  records what I4 already does for charge heads, fee plan lines, invoice lines, parking billing and payment settings.
+- Counting these 400s on a security metric (no PII) so probing stays visible is I8 hardening.
+

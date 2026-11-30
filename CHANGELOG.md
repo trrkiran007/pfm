@@ -9,6 +9,10 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Contracts for the paid-booking events (payment unplaced, refund due, deposit released, booking refund credited, booking credit reserved) and optional charge facts on confirmed and approved bookings; producers strict, consumers lenient (OQ-128, BR-BKG-03, BR-BKG-05, BKG-12, BR-MNY-01, OQ-224, OQ-226).
 - P1 flag `bkg.deposit_release`, platform default on, migration 0090 (BKG-12, OQ-220).
 
+### Added (I6 slice 1: pricing with a charge head)
+- A paid amenity price rule names a receivables charge head (migration 0091); a paid rule without one is refused (422 `CHARGE_HEAD_REQUIRED`); the staff price form selects it (AMN-04, OQ-208, OQ-227, OQ-231).
+- Receivables `BookingChargeQuery`: the booking fee taxed at the head's rate, the deposit untaxed, round-off as its own line, equal to a posted invoice; refusals carry a stable reason code (AMN-04, OQ-208, BR-MNY-02, OQ-232).
+
 ### Fixed (I6 slice 0)
 - The start-month re-key test no longer fails on the last day of a month (OQ-68, OQ-223).
 
