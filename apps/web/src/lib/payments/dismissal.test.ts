@@ -42,10 +42,10 @@ describe('OQ-183 the read after a dismissed checkout', () => {
     expect(dismissalView(null)).toEqual({ kind: 'error', error: { error: { code: 'NETWORK' } } });
   });
 
-  it('OQ-183: the checkout page keeps “nothing was charged” only without a payment; with one it says what the server has', () => {
-    expect(dismissalNoticeKey('checkout', { kind: 'none' })).toBe('payments.checkout.dismissed');
+  it('OQ-183 / F10: without a payment (404) each page says the payment was not found here, never that nothing was charged; with one it says what the server has', () => {
+    expect(dismissalNoticeKey('checkout', { kind: 'none' })).toBe('payments.checkout.notFoundHere');
     expect(dismissalNoticeKey('checkout', { kind: 'payment', payment })).toBe('payments.checkout.dismissedState');
-    expect(dismissalNoticeKey('return', { kind: 'none' })).toBe('payments.return.noCheckout');
+    expect(dismissalNoticeKey('return', { kind: 'none' })).toBe('payments.return.notFoundHere');
     expect(dismissalNoticeKey('return', { kind: 'payment', payment })).toBe('payments.return.dismissedState');
     expect(dismissalNoticeKey('checkout', { kind: 'error', error: null })).toBeNull();
   });
@@ -58,15 +58,28 @@ describe('OQ-183 the read after a dismissed checkout', () => {
 
   it('NFR-15: every string the dismissal shows is in messages/en.json', () => {
     for (const key of [
-      'payments.checkout.dismissed',
+      'payments.checkout.notFoundHere',
       'payments.checkout.dismissedState',
       'payments.checkout.notPaidYet',
       'payments.checkout.checking',
-      'payments.return.noCheckout',
+      'payments.return.notFoundHere',
       'payments.return.dismissedState',
     ])
       expect(keys[key], key).toBeTruthy();
     // The fallback says nothing was charged only where it stays: without a payment.
     expect(keys['payments.checkout.dismissedState']).not.toMatch(/nothing was charged/i);
+  });
+
+  it('OQ-183 / F10: a 404 may be another property’s payment, so its copy never says nothing was charged and points to My payments', () => {
+    for (const key of ['payments.checkout.notFoundHere', 'payments.return.notFoundHere']) {
+      expect(keys[key], key).not.toMatch(/nothing was charged|not charged|no money/i);
+      expect(keys[key], key).toMatch(/not find this payment here/i);
+      expect(keys[key], key).toContain(keys['payments.mine.title']);
+    }
+  });
+
+  it('OQ-183 / F10: “not paid yet” names no invoice (a booking payment has none)', () => {
+    expect(keys['payments.checkout.notPaidYet']).not.toMatch(/invoice/i);
+    expect(keys['payments.checkout.notPaidYet']).toMatch(/not been made yet/i);
   });
 });
