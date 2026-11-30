@@ -3,3 +3,11 @@
 export type { CollectingEntityChange, CollectingEntityChangedPayload } from './events';
 // m5 (PRP-07): the unit detail's published query of receivables (batched by unit ids).
 export { UnitInvoiceQuery, type UnitInvoicesPage, type UnitInvoiceView } from './unit-invoices';
+// I6 slice 1 (AMN-04, BKG-02, OQ-208): the booking charge (tax per line, round-off, total) from the receivables domain.
+export {
+  BookingChargeQuery,
+  type BookingChargeFeeLine,
+  type BookingChargePrice,
+  type BookingChargeRefusal,
+  type BookingChargeRequest,
+} from './booking-charge-query';

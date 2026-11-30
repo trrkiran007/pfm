@@ -36,5 +36,10 @@ export const ReceivablesErrorCodes = {
    * confirmation; the approver confirms with an explicit allocation override, or rejects.
    */
   ALLOCATION_STALE: 'ALLOCATION_STALE',
+  /**
+   * I6 slice 1 (OQ-208): a booking charge the property could not post (an unusable charge head, no collecting entity in
+   * force, a taxed fee without the entity's tax registration, or an amount an invoice could not state). 422.
+   */
+  BOOKING_CHARGE_NOT_POSTABLE: 'BOOKING_CHARGE_NOT_POSTABLE',
 } as const;
 export type ReceivablesErrorCode = (typeof ReceivablesErrorCodes)[keyof typeof ReceivablesErrorCodes];
