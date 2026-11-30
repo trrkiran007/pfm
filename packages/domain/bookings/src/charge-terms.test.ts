@@ -81,6 +81,7 @@ const snapshotOf = (
 ) => {
   const r = bookingChargeSnapshot({ feeMinor, depositMinor, chargeHeadId: head, charge: c });
   if (!r.ok) throw new Error(JSON.stringify(r.error));
+  if (r.value === null) throw new Error('a paid fixture has a snapshot');
   return r.value;
 };
 

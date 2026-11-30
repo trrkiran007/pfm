@@ -14,3 +14,4 @@ export * from './booking';
 export * from './lifecycle';
 export * from './scheduled';
 export * from './affected-bookings';
+export * from './charge-terms';
