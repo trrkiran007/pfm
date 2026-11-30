@@ -79,7 +79,8 @@ export const tiersView = (tiers: readonly CancellationTier[]) => tiers.map((t) =
 export const amenityDetailView = (d: AmenityDetail) => ({
   amenity: amenityView(d.amenity),
   schedule: d.schedule.map(windowView),
-  pricing: priceView(d.pricing),
+  // OQ-228 (I6 slice 2): whether the paid rule's charge head is usable now (null for a free rule).
+  pricing: { ...priceView(d.pricing), chargeHeadUsable: d.chargeHeadUsable },
   cancellationPolicy: tiersView(d.cancellationPolicy),
 });
 
@@ -106,6 +107,8 @@ export const quoteView = (v: QuoteView) => ({
   tax: v.quote.taxMinor.toString(),
   deposit: v.quote.depositMinor.toString(),
   total: v.quote.totalMinor.toString(),
+  // BR-MNY-02 (I6 slice 2): the round-off Receivables priced, signed; included in total.
+  roundOff: v.quote.roundOffMinor.toString(),
   requiresPayment: v.quote.requiresPayment,
   lines: v.quote.lines.map((l) => ({ code: l.code, amount: l.amountMinor.toString(), description: l.description })),
   slots: v.quote.slotCharges.map((c) => ({
@@ -117,6 +120,30 @@ export const quoteView = (v: QuoteView) => ({
   rulesText: v.quote.rulesText,
   cancellationPolicy: tiersView(v.quote.cancellationPolicy),
   termsHash: v.termsHash,
+  // BKG-02 / OQ-208 (I6 slice 2): the charge facts the terms hash covers; null for a free quote.
+  charge: v.quote.charge
+    ? {
+        chargeHeadId: v.quote.charge.chargeHeadId,
+        taxRateBp: v.quote.charge.taxRateBp,
+        hsnSac: v.quote.charge.hsnSac,
+        lineDescription: v.quote.charge.lineDescription,
+        collectingEntityId: v.quote.charge.collectingEntityId,
+        roundOffEnabled: v.quote.charge.roundOffEnabled,
+      }
+    : null,
+  termsVersion: v.quote.termsVersion,
+  // OQ-213: consumers only; staff quotes carry no credit key.
+  ...(v.credit === undefined
+    ? {}
+    : {
+        credit: v.credit
+          ? {
+              accountId: v.credit.accountId,
+              usable: v.credit.usableMinor.toString(),
+              coversTotal: v.credit.coversTotal,
+            }
+          : null,
+      }),
 });
 
 /** BKG-03 / BKG-09: the booking as the contract shows it (money as integer paise strings). */

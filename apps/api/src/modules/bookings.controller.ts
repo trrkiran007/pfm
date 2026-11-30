@@ -9,6 +9,7 @@ import {
   ClosureBody,
   CreateBookingBody,
   QuoteBody,
+  QuoteQuery,
   RejectBody,
   VersionBody,
 } from '@propsquare/contracts';
@@ -17,6 +18,7 @@ import { ApiError } from '../http/api-error';
 import { Idempotent, IdempotencyKey, type BoundIdempotency } from '../http/idempotency';
 import { CurrentActor, Meta } from '../http/decorators';
 import { parse, unwrap } from '../http/result';
+import { parseList, shape } from '../http/shape';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
 import { SERVICES, type AppServices } from '../composition/tokens';
 import { bookingPageOut, bookingView, quoteView } from './bookings-views';
@@ -44,18 +46,26 @@ export class BookingsController {
     @CurrentActor() actor: Actor,
     @Param('propertyId', ParseUuidV7Pipe) id: string,
     @Body() body: unknown,
+    @Query() query: unknown,
     @Meta() meta: RequestMeta,
   ) {
     const b = parse(QuoteBody, body);
+    // API-08 (I6 slice 2): `fields` trims the top-level fields; `include` names nothing yet (unknown names are ignored).
+    const q = parse(QuoteQuery, query);
     const view = unwrap(
       await this.s.slots.quote(
         actor,
         id,
-        { amenityId: b.amenityId, startsAt: b.startsAt.map((s) => new Date(s)), headCount: b.headCount },
+        {
+          amenityId: b.amenityId,
+          startsAt: b.startsAt.map((s) => new Date(s)),
+          headCount: b.headCount,
+          unitId: b.unitId ?? null,
+        },
         meta,
       ),
     );
-    return quoteView(view);
+    return shape(quoteView(view), parseList(q.fields));
   }
 
   /** BKG-03 / BKG-06: book. Idempotency-Key required (ADR-0007); a repeat with the same key returns the first booking. */
