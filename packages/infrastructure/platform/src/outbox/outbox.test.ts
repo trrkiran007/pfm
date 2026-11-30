@@ -1,4 +1,4 @@
-import { FixedClock } from '@propsquare/shared-kernel';
+import { FixedClock, type IdGenerator, type Uuid } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
 import type { PoolClient } from '../db/pool';
 import { appendOutboxEvent } from './outbox';
@@ -14,7 +14,7 @@ const ID = '0195f3a0-0000-7000-8000-000000000001';
 const OTHER = '0195f3a0-0000-7000-8000-000000000002';
 let n = 0;
 const deps = {
-  ids: { next: () => `0195f3a0-0000-7000-8000-${String(++n).padStart(12, '0')}` },
+  ids: { next: () => `0195f3a0-0000-7000-8000-${String(++n).padStart(12, '0')}` as Uuid } as IdGenerator,
   clock: new FixedClock(new Date('2026-12-01T10:00:00Z')),
 };
 function fakeClient() {

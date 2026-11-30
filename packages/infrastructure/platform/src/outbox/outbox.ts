@@ -1,4 +1,9 @@
-import { EVENT_TYPE_RE, type EventEnvelope } from '@propsquare/contracts';
+import {
+  EVENT_TYPE_RE,
+  PAID_BOOKING_NEW_EVENT_TYPES,
+  assertProducerEventPayload,
+  type EventEnvelope,
+} from '@propsquare/contracts';
 import { isUuid, type Clock, type IdGenerator } from '@propsquare/shared-kernel';
 import { quoteSchema } from '../db/identifiers';
 import type { PoolClient } from '../db/pool';
@@ -31,6 +36,10 @@ export async function appendOutboxEvent<P extends Record<string, unknown>>(
     if (!isUuid(v)) throw new Error(`${k} must be a UUID`);
   }
   if (event.propertyId !== null && !isUuid(event.propertyId)) throw new Error('propertyId must be a UUID or null');
+  // I6 slice 0 fix (OQ-128): producers strict. A new paid-booking event is parsed with its strict producer schema, as the
+  // insert below serialises it (bigint money as digit strings), before anything is written. Released types are unchanged.
+  if (PAID_BOOKING_NEW_EVENT_TYPES.includes(event.type))
+    assertProducerEventPayload(event.type, JSON.parse(JSON.stringify(event.payload, bigintReplacer)));
 
   const envelope: EventEnvelope<P> = {
     id: deps.ids.next(),
