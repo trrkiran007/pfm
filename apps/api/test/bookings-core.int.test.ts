@@ -4,7 +4,7 @@ import { drainMemberInvitations } from './support/consumers';
 import { startHarness, type Harness } from './support/harness';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { acceptInviteRaw, buildWorld, switchTo, type TenantWorld, type World } from './support/world';
-import { bookingChargeHead, putAmenityWrite } from './support/amenity';
+import { putAmenityWrite, zeroRatedBookingHead } from './support/amenity';
 
 /**
  * I3 slice 3: booking core (BKG-03, BKG-05, BKG-06, BKG-09; BR-BKG-01, 02, 04, 07, 08; ADR-0007). Every endpoint has
@@ -107,7 +107,7 @@ beforeAll(async () => {
     await putAmenityWrite(h, `/properties/${p1}/amenities/${amenities.paid}/price-rules`, tok, {
       basis: 'per_slot',
       standard: '50000',
-      chargeHeadId: await bookingChargeHead(h, p1, a.admin.accessToken),
+      chargeHeadId: await zeroRatedBookingHead(h, p1, a.admin.accessToken),
     }),
     200,
   );

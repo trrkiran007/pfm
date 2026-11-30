@@ -51,3 +51,45 @@ export async function bookingChargeHead(h: Harness, propertyId: string, token: s
   if (res.status !== 201) throw new Error(`charge head fixture: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body.id as string;
 }
+
+/**
+ * I6 slice 2 (BKG-02, OQ-208, OQ-227): an I3 paid price-rule fixture that is quotable now that quotes are priced by
+ * Receivables: a zero-rated charge head (GST at 0 per cent, so the I3 quote figures stay the figures the I3 tests state) and a
+ * collecting entity in force in the property (created once per property, with a synthetic registration). Fixture data only;
+ * the taxed quote is proved by the I6 slice 2 tests with 18 per cent heads. Created with a token allowed to manage charge
+ * heads and collecting entities (the tenant admin in the tests).
+ */
+let entitySerial = 0;
+export async function zeroRatedBookingHead(h: Harness, propertyId: string, token: string): Promise<string> {
+  const entities = await h.get(`/properties/${propertyId}/collecting-entities`, token);
+  if (entities.status !== 200) throw new Error(`collecting entity fixture: ${entities.status}`);
+  if ((entities.body.items as unknown[]).length === 0) {
+    entitySerial += 1;
+    const created = await h.req('post', `/properties/${propertyId}/collecting-entities`, {
+      token,
+      body: {
+        legalName: 'Synthetic Amenity Trust',
+        taxRegistration: `29QABKG${String(entitySerial).padStart(4, '0')}Q1Z5`,
+        bank: {
+          accountHolderName: 'Synthetic Amenity Trust',
+          accountNumber: '510020030041',
+          ifsc: 'TEST0QABK02',
+          bankName: 'Synthetic Test Bank',
+        },
+      },
+      headers: { 'Idempotency-Key': `i6s2-entity-${h.ids.next()}` },
+    });
+    if (created.status !== 201)
+      throw new Error(`collecting entity fixture: ${created.status} ${JSON.stringify(created.body)}`);
+  }
+  headSerial += 1;
+  const res = await h.post(`/properties/${propertyId}/charge-heads`, token, {
+    name: `Amenity booking zero rated ${headSerial} ${h.ids.next().slice(-6)}`,
+    taxRateBp: 0,
+    hsnSac: '999652',
+    ledgerCode: 'GL-4400',
+    allocationPriority: 900 + headSerial,
+  });
+  if (res.status !== 201) throw new Error(`charge head fixture: ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body.id as string;
+}
