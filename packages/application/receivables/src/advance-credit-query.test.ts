@@ -169,7 +169,7 @@ describe('OQ-213 / BKG-02 AdvanceCreditQuery.usable: the usable advance credit o
     expect(probe.runs).toEqual([{ tenantId: TENANT, propertyId: PROPERTY, userId: null }]);
     expect(probe.peeks).toHaveLength(1);
     expect(probe.lotReads).toEqual([[ACCOUNT, MEMBER_ACCOUNT]]);
-    expect(out.map((c) => [c.accountId, c.usableMinor])).toEqual([
+    expect(out.map((c) => [c?.accountId, c?.usableMinor])).toEqual([
       [ACCOUNT, 0n],
       [null, 0n],
       [MEMBER_ACCOUNT, 7n],
@@ -185,7 +185,7 @@ describe('OQ-213 / BKG-02 AdvanceCreditQuery.usable: the usable advance credit o
         { kind: 'unit', id: UNIT },
       ]),
     );
-    expect(out.map((c) => c.usableMinor)).toEqual([12n, 12n]);
+    expect(out.map((c) => c?.usableMinor)).toEqual([12n, 12n]);
     expect(probe.peeks).toEqual([[{ kind: 'unit', id: UNIT }]]);
   });
 
