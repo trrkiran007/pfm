@@ -17,6 +17,8 @@ export const BookingErrorCodes = {
   NOT_ELIGIBLE: 'NOT_ELIGIBLE',
   /** AMN-04 / OQ-40: a non-zero quote cannot be booked until I6 (422). */
   PAID_BOOKING_NOT_AVAILABLE: 'PAID_BOOKING_NOT_AVAILABLE',
+  /** AMN-04 / OQ-208: a paid price rule without the receivables charge head its fee is taxed under (422). */
+  CHARGE_HEAD_REQUIRED: 'CHARGE_HEAD_REQUIRED',
   /** BKG-02: creation without the accepted terms hash (400). */
   TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
   /** BKG-02: the terms changed since the quote was shown (409). */
