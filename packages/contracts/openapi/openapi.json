@@ -5596,7 +5596,7 @@
               "boolean",
               "null"
             ],
-            "description": "OQ-228 (I6): true when the paid rule names a live charge head of this property now; false when it names none or one that was edited away or deleted (the amenity cannot be quoted: 422 BOOKING_CHARGE_NOT_POSTABLE, charge_head_unusable); null for a free rule."
+            "description": "OQ-228 (I6): true when the paid rule names a live charge head of this property now; false when it names none or one that was edited away or deleted (the amenity cannot be quoted: 422 BOOKING_CHARGE_NOT_POSTABLE, charge_head_unusable); null for a free rule. It says only that the head is live: it does not say the amenity can be quoted (a quote may still be refused for the collecting entity, the tax registration, the amount or a disabled billing module)."
           }
         },
         "required": [
@@ -6490,7 +6490,7 @@
           "usable",
           "coversTotal"
         ],
-        "description": "OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, or when the quote names no unit in a property with units. The defaulter status of BR-BKG-06 is added with I6 slice 7."
+        "description": "OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, when the quote names no unit in a property with units, or when Receivables does not let the consumer see the account now (not an active occupant of the unit, not an active member). The defaulter status of BR-BKG-06 is added with I6 slice 7."
       },
       "BookingQuote": {
         "type": "object",
@@ -6528,7 +6528,7 @@
           "total": {
             "type": "string",
             "pattern": "^\\d{1,10}$",
-            "description": "Integer paise (BR-MNY-01).",
+            "description": "Integer paise (BR-MNY-01). BKG-02 (I6): the sum of `lines` plus `roundOff` (fee, tax and deposit, then the signed round-off). At most 9999999999.",
             "example": "50000"
           },
           "roundOff": {
@@ -6643,7 +6643,7 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 2,
-            "description": "BKG-02 (I6): 2 when the terms hash covers the charge facts (fee, tax rate, tax, round-off, deposit, total, charge head, HSN/SAC, entity); 1 for a free quote (the I3 terms)."
+            "description": "BKG-02 (I6): 2 when the terms hash covers the charge facts (fee, tax rate, tax, round-off setting and amount, deposit, total, charge head, HSN/SAC, the line description the invoice will carry, entity); 1 for a free quote (the I3 terms)."
           },
           "credit": {
             "$ref": "#/components/schemas/BookingQuoteCredit"
@@ -27836,7 +27836,7 @@
           "bookings"
         ],
         "summary": "Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)",
-        "description": "BKG-02 / OQ-208 (I6). A paid selection is priced by Receivables on the property-local day of the request: tax per line (half-up), round-off as its own amount, the untaxed deposit and the total, with the charge head, HSN/SAC and collecting entity; the terms hash then covers those charge facts (termsVersion 2; a free quote keeps the I3 terms, version 1). When the property cannot post the charge the answer is 422 BOOKING_CHARGE_NOT_POSTABLE with the reason as the stable `code` of the detail (`charge_head_unusable`, `no_collecting_entity`, `tax_registration_required`, `amount_not_postable`). A consumer quote also carries `credit`, the usable advance credit of the account the booking would be made against (the unit named by `unitId`, which must be one the consumer occupies today, else 400 VALIDATION_FAILED on unitId; the member account in a property without units). `fields` and `include` follow API-08.\n\nRequirements: BKG-01, BKG-02, AMN-04, BR-BKG-07",
+        "description": "BKG-02 / OQ-208 (I6). A paid selection is priced by Receivables on the property-local day of the request: tax per line (half-up), round-off as its own amount, the untaxed deposit and the total, with the charge head, HSN/SAC and collecting entity; the terms hash then covers those charge facts (termsVersion 2; a free quote keeps the I3 terms, version 1). When the property cannot post the charge the answer is 422 BOOKING_CHARGE_NOT_POSTABLE with the reason as the stable `code` of the detail (`charge_head_unusable`, `no_collecting_entity`, `tax_registration_required`, `amount_not_postable`). When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes) before any pricing; free amenities are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted). A consumer quote also carries `credit`, the usable advance credit of the account the booking would be made against (the unit named by `unitId`, which the consumer must occupy on the first slot's day, else 400 VALIDATION_FAILED on unitId; the member account in a property without units); Receivables decides whether the consumer may see that account now, else `credit` is null. `fields` and `include` follow API-08.\n\nRequirements: BKG-01, BKG-02, AMN-04, BR-BKG-07",
         "security": [
           {
             "bearerAuth": []
@@ -28056,7 +28056,7 @@
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, BOOKING_CHARGE_NOT_POSTABLE.",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, BOOKING_CHARGE_NOT_POSTABLE, BOOKING_AMOUNT_TOO_LARGE.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28082,6 +28082,24 @@
                 }
               }
             }
+          },
+          "500": {
+            "description": "Internal error; nothing was written, retry later (INTERNAL). Operation codes: BOOKING_CHARGE_INVARIANT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "BOOKING_CHARGE_INVARIANT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -28093,7 +28111,7 @@
           "bookings"
         ],
         "summary": "Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key",
-        "description": "ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); paid holds open with I6 slice 3, until then a charged quote is refused with 422 PAID_BOOKING_NOT_AVAILABLE.\n\nRequirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08",
+        "description": "ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); paid holds open with I6 slice 3, until then a charged quote is refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included). The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).\n\nRequirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08",
         "security": [
           {
             "bearerAuth": []
@@ -28279,7 +28297,7 @@
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, BOOKING_LIMIT_REACHED, PAID_BOOKING_NOT_AVAILABLE, BOOKING_CHARGE_NOT_POSTABLE, IDEMPOTENCY_KEY_REUSED.",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, BOOKING_LIMIT_REACHED, PAID_BOOKING_NOT_AVAILABLE, BOOKING_CHARGE_NOT_POSTABLE, BOOKING_AMOUNT_TOO_LARGE, IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28302,6 +28320,24 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error; nothing was written, retry later (INTERNAL). Operation codes: BOOKING_CHARGE_INVARIANT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "BOOKING_CHARGE_INVARIANT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }

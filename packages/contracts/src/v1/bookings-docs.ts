@@ -184,7 +184,10 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED', 'NOT_ELIGIBLE'],
     404: ['NOT_FOUND'],
     // I6 slice 2 (OQ-208, OQ-232): Receivables cannot post the charge; the reason is the stable code of the detail.
-    422: ['SLOT_UNAVAILABLE', 'BOOKING_CHARGE_NOT_POSTABLE'],
+    // Fix F9: a selection whose amounts exceed 9999999999 paise.
+    422: ['SLOT_UNAVAILABLE', 'BOOKING_CHARGE_NOT_POSTABLE', 'BOOKING_AMOUNT_TOO_LARGE'],
+    // Fix F6: Receivables' price does not match the quote (an internal invariant, alerted).
+    500: ['BOOKING_CHARGE_INVARIANT'],
   },
   createBooking: {
     400: ['VALIDATION_FAILED', 'TERMS_NOT_ACCEPTED'],
@@ -199,7 +202,11 @@ export const codes = {
       'PAID_BOOKING_NOT_AVAILABLE',
       // I6 slice 2 (OQ-208): the charge is priced before the booking transaction; a refusal comes before any hold.
       'BOOKING_CHARGE_NOT_POSTABLE',
+      // Fix F9: a selection whose amounts exceed 9999999999 paise.
+      'BOOKING_AMOUNT_TOO_LARGE',
     ],
+    // Fix F6: Receivables' price does not match the quote (an internal invariant, alerted).
+    500: ['BOOKING_CHARGE_INVARIANT'],
   },
   listBookings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getBooking: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },

@@ -225,7 +225,7 @@ export const AmenityPricingView = z
     ...PriceRulesView.shape,
     chargeHeadUsable: z.boolean().nullable().openapi({
       description:
-        'OQ-228 (I6): true when the paid rule names a live charge head of this property now; false when it names none or one that was edited away or deleted (the amenity cannot be quoted: 422 BOOKING_CHARGE_NOT_POSTABLE, charge_head_unusable); null for a free rule.',
+        'OQ-228 (I6): true when the paid rule names a live charge head of this property now; false when it names none or one that was edited away or deleted (the amenity cannot be quoted: 422 BOOKING_CHARGE_NOT_POSTABLE, charge_head_unusable); null for a free rule. It says only that the head is live: it does not say the amenity can be quoted (a quote may still be refused for the collecting entity, the tax registration, the amount or a disabled billing module).',
     }),
   })
   .openapi('AmenityPricingView');
@@ -319,7 +319,10 @@ export const QuoteResponse = z
     fee: Paise,
     tax: Paise,
     deposit: Paise,
-    total: Paise,
+    total: Paise.openapi({
+      description:
+        'Integer paise (BR-MNY-01). BKG-02 (I6): the sum of `lines` plus `roundOff` (fee, tax and deposit, then the signed round-off). At most 9999999999.',
+    }),
     roundOff: SignedPaise.openapi({
       description:
         'BR-MNY-02 (I6): the round-off Receivables priced, its own untaxed amount (0 when the property has round-off off); included in total. Not one of `lines`.',
@@ -339,11 +342,11 @@ export const QuoteResponse = z
     }),
     termsVersion: z.number().int().min(1).max(2).openapi({
       description:
-        'BKG-02 (I6): 2 when the terms hash covers the charge facts (fee, tax rate, tax, round-off, deposit, total, charge head, HSN/SAC, entity); 1 for a free quote (the I3 terms).',
+        'BKG-02 (I6): 2 when the terms hash covers the charge facts (fee, tax rate, tax, round-off setting and amount, deposit, total, charge head, HSN/SAC, the line description the invoice will carry, entity); 1 for a free quote (the I3 terms).',
     }),
     credit: QuoteCredit.nullable().optional().openapi({
       description:
-        'OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, or when the quote names no unit in a property with units. The defaulter status of BR-BKG-06 is added with I6 slice 7.',
+        'OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, when the quote names no unit in a property with units, or when Receivables does not let the consumer see the account now (not an active occupant of the unit, not an active member). The defaulter status of BR-BKG-06 is added with I6 slice 7.',
     }),
   })
   .openapi('BookingQuote');
