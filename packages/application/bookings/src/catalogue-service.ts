@@ -1,10 +1,19 @@
-import { abort, abortable, AppErrorCodes, auditBy, type Page, type RequestMeta } from '@propsquare/application-kernel';
+import {
+  abort,
+  abortable,
+  AppErrorCodes,
+  auditBy,
+  must,
+  type Page,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
 import {
   DEFAULT_BOOKING_SETTINGS,
   DEFAULT_CANCELLATION_TIERS,
   createAmenity,
   defaultPriceTable,
   newBlackout,
+  requireChargeHeadForPaidRule,
   updateAmenity,
   validateBookingSettings,
   validateCancellationTiers,
@@ -67,7 +76,10 @@ export interface PriceRulesInput {
     readonly toMinute: number;
     readonly amountMinor: bigint;
   } | null;
-  /** AMN-04 / OQ-208: the receivables charge head of the fee (null or absent for none). */
+  /**
+   * AMN-04 / OQ-208: the receivables charge head of the fee. Absent keeps the stored head (F2); null clears it. A free
+   * rule never keeps one.
+   */
   readonly chargeHeadId?: string | null;
 }
 
@@ -585,6 +597,7 @@ export class CatalogueService {
       'amenities',
     );
     if (!e.ok) return e;
+    const named = input.chargeHeadId;
     const table: PriceTable = {
       basis: input.basis,
       standardMinor: input.standardMinor,
@@ -592,21 +605,29 @@ export class CatalogueService {
       weekendMinor: input.weekendMinor,
       peak: input.peak ? { ...input.peak, weekdays: [...input.peak.weekdays] } : null,
       currency: 'INR',
-      chargeHeadId: input.chargeHeadId ?? null,
+      chargeHeadId: named ?? null,
     };
     const valid = validatePriceTable(table);
     if (!valid.ok) return valid;
+    // OQ-208 / F3: a named head is checked through Receivables' published query before the bookings transaction opens
+    // (no cross-context call inside it); the answer is applied after the amenity is found and locked, so 404 and 409
+    // still come first. A missing, deleted, other-property or other-tenant head is the same 400 (the I4 rule).
+    const headUsable =
+      named === undefined || named === null
+        ? true
+        : (await this.d.charges.usableChargeHeads(e.value.tenantId, propertyId, [named])).has(named);
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
       const bumped = await this.lockAndBump(tx, amenityId, expectedVersion, deny);
       if (!bumped.ok) return bumped;
-      // OQ-208: the head must be a live head of this property, checked through Receivables' published query after the
-      // amenity is found and locked (404 and 409 come first). A missing, deleted, other-property or other-tenant head is
-      // the same answer (the I4 rule for heads named by a line); the abort rolls the version bump back.
-      const head = valid.value.chargeHeadId ?? null;
-      if (head !== null && !(await this.d.charges.usableChargeHeads(e.value.tenantId, propertyId, [head])).has(head))
-        abort(invalidField('chargeHeadId', 'must name a charge head of this property'));
+      // The abort rolls the version bump back.
+      if (!headUsable) abort(invalidField('chargeHeadId', 'must name a charge head of this property'));
       const before = (await tx.prices.get(amenityId)) ?? defaultPriceTable();
-      await tx.prices.replace(amenityId, valid.value);
+      // F2: an absent head keeps the stored one on a paid rule; a free rule carries none.
+      const chargeHeadId =
+        named !== undefined ? named : valid.value.basis === 'free' ? null : (before.chargeHeadId ?? null);
+      // F1 (AMN-04 / OQ-208): a paid rule without a head is 422 CHARGE_HEAD_REQUIRED.
+      const saved = must(requireChargeHeadForPaidRule({ ...valid.value, chargeHeadId }));
+      await tx.prices.replace(amenityId, saved);
       await tx.audit.record({
         ...auditBy(actor, meta),
         action: 'bookings.amenity-price-rules.set',
@@ -615,9 +636,9 @@ export class CatalogueService {
         tenantId: e.value.tenantId,
         propertyId,
         before: priceAudit(before),
-        after: { ...priceAudit(valid.value), amenityVersion: bumped.value.version },
+        after: { ...priceAudit(saved), amenityVersion: bumped.value.version },
       });
-      return ok({ table: valid.value, amenityVersion: bumped.value.version });
+      return ok({ table: saved, amenityVersion: bumped.value.version });
     });
   }
 

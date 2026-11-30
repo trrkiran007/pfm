@@ -56,6 +56,7 @@ export interface BookingMembers {
  */
 export interface BookingChargeQuote {
   readonly chargeHeadId: string | null;
+  /** The head's current rate at the read; the caller snapshots it (heads keep no rate history). */
   readonly taxRateBp: number;
   readonly collectingEntityId: string | null;
   readonly fee: {
@@ -63,6 +64,9 @@ export interface BookingChargeQuote {
     readonly taxMinor: bigint;
     readonly cgstMinor: bigint;
     readonly sgstMinor: bigint;
+    /** F4: the head's HSN/SAC and the line description, snapshotted with the booking (slice 2). */
+    readonly hsnSac: string | null;
+    readonly description: string;
   } | null;
   readonly depositMinor: bigint;
   readonly subtotalMinor: bigint;
