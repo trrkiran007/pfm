@@ -137,6 +137,8 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT'],
+    // I6 slice 1 (AMN-04, OQ-208): a paid rule (any basis but free) without a charge head.
+    422: ['CHARGE_HEAD_REQUIRED'],
   },
   setAmenityCancellationPolicy: {
     400: ['VALIDATION_FAILED'],

@@ -6069,7 +6069,7 @@ export interface components {
       peak?: components['schemas']['PeakRate'];
       /**
        * Format: uuid
-       * @description AMN-04 / OQ-208 (I6): the receivables charge head the fee is taxed under; a live head of this property. Not allowed on a free rule. Optional (additive).
+       * @description AMN-04 / OQ-208 (I6): the receivables charge head the fee is taxed under; a live head of this property (any other id is 400 VALIDATION_FAILED on chargeHeadId). Not allowed on a free rule. Optional (additive): absent keeps the stored head of a paid rule (a free rule keeps none); null clears it. A paid rule left without a head is 422 CHARGE_HEAD_REQUIRED.
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       chargeHeadId?: string | null;
@@ -17722,6 +17722,25 @@ export interface operations {
           [name: string]: unknown;
         };
         content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: CHARGE_HEAD_REQUIRED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "CHARGE_HEAD_REQUIRED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

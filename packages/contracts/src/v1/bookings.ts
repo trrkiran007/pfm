@@ -177,7 +177,7 @@ export const PriceRulesBody = z
     peak: PeakBody.nullish(),
     chargeHeadId: UuidV7Schema.nullish().openapi({
       description:
-        'AMN-04 / OQ-208 (I6): the receivables charge head the fee is taxed under; a live head of this property. Not allowed on a free rule. Optional (additive).',
+        'AMN-04 / OQ-208 (I6): the receivables charge head the fee is taxed under; a live head of this property (any other id is 400 VALIDATION_FAILED on chargeHeadId). Not allowed on a free rule. Optional (additive): absent keeps the stored head of a paid rule (a free rule keeps none); null clears it. A paid rule left without a head is 422 CHARGE_HEAD_REQUIRED.',
     }),
   })
   .openapi('AmenityPriceRules');
