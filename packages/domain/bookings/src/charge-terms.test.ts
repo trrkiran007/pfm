@@ -7,9 +7,10 @@ import {
   type BookingChargeFacts,
   type BookingChargeSnapshot,
 } from './charge-terms';
+import { createBooking } from './booking';
 import { DEFAULT_CANCELLATION_TIERS } from './policy';
 import type { PriceTable } from './pricing';
-import { quoteBooking, type QuoteAmenity } from './quote';
+import { MAX_QUOTE_MINOR, quoteBooking, type QuoteAmenity } from './quote';
 import { slotGrid } from './slots';
 
 /**
@@ -90,9 +91,9 @@ const V1_PAID =
   '{"v":1,"amenityId":"0193a1c2-7b4e-7c1d-9f00-0000000000a2","mode":"exclusive","headCount":1,"currency":"INR","basis":"per_slot","standardMinor":"50000","weekendMinor":null,"peak":null,"depositMinor":"100000","rulesText":"Non-marking shoes only","cancellation":[{"hoursBefore":24,"refundPercent":100},{"hoursBefore":0,"refundPercent":0}],"slots":[["2026-11-23T03:30:00.000Z","2026-11-23T04:30:00.000Z","50000"],["2026-11-23T04:30:00.000Z","2026-11-23T05:30:00.000Z","50000"]],"feeMinor":"100000","taxMinor":"0","totalMinor":"200000"}';
 const V1_FREE =
   '{"v":1,"amenityId":"0193a1c2-7b4e-7c1d-9f00-0000000000a2","mode":"exclusive","headCount":1,"currency":"INR","basis":"free","standardMinor":"0","weekendMinor":null,"peak":null,"depositMinor":"0","rulesText":"Non-marking shoes only","cancellation":[{"hoursBefore":24,"refundPercent":100},{"hoursBefore":0,"refundPercent":0}],"slots":[["2026-11-23T03:30:00.000Z","2026-11-23T04:30:00.000Z","0"],["2026-11-23T04:30:00.000Z","2026-11-23T05:30:00.000Z","0"]],"feeMinor":"0","taxMinor":"0","totalMinor":"0"}';
-/** Terms v2 of the paid fixture with the 18 per cent charge above. */
+/** Terms v2 of the paid fixture with the 18 per cent charge above (F3: with the line description and round-off setting). */
 const V2_PAID =
-  '{"v":2,"amenityId":"0193a1c2-7b4e-7c1d-9f00-0000000000a2","mode":"exclusive","headCount":1,"currency":"INR","basis":"per_slot","standardMinor":"50000","weekendMinor":null,"peak":null,"depositMinor":"100000","rulesText":"Non-marking shoes only","cancellation":[{"hoursBefore":24,"refundPercent":100},{"hoursBefore":0,"refundPercent":0}],"slots":[["2026-11-23T03:30:00.000Z","2026-11-23T04:30:00.000Z","50000"],["2026-11-23T04:30:00.000Z","2026-11-23T05:30:00.000Z","50000"]],"charge":{"feeMinor":"100000","taxRateBp":1800,"taxMinor":"18000","roundOffMinor":"0","depositMinor":"100000","totalMinor":"218000","chargeHeadId":"0193a1c2-7b4e-7c1d-9f00-0000000000c1","hsnSac":"999652","collectingEntityId":"0193a1c2-7b4e-7c1d-9f00-0000000000e1"}}';
+  '{"v":2,"amenityId":"0193a1c2-7b4e-7c1d-9f00-0000000000a2","mode":"exclusive","headCount":1,"currency":"INR","basis":"per_slot","standardMinor":"50000","weekendMinor":null,"peak":null,"depositMinor":"100000","rulesText":"Non-marking shoes only","cancellation":[{"hoursBefore":24,"refundPercent":100},{"hoursBefore":0,"refundPercent":0}],"slots":[["2026-11-23T03:30:00.000Z","2026-11-23T04:30:00.000Z","50000"],["2026-11-23T04:30:00.000Z","2026-11-23T05:30:00.000Z","50000"]],"charge":{"feeMinor":"100000","taxRateBp":1800,"taxMinor":"18000","roundOffEnabled":true,"roundOffMinor":"0","depositMinor":"100000","totalMinor":"218000","chargeHeadId":"0193a1c2-7b4e-7c1d-9f00-0000000000c1","hsnSac":"999652","lineDescription":"Amenity booking","collectingEntityId":"0193a1c2-7b4e-7c1d-9f00-0000000000e1"}}';
 
 describe('OQ-229 / BR-BKG-08 the charge snapshot a hold stores', () => {
   it('OQ-229: a priced paid charge gives every snapshot field named in the I6 plan', () => {
@@ -184,7 +185,7 @@ describe('OQ-229 / BR-BKG-08 the charge snapshot a hold stores', () => {
     ['a currency other than INR', { currency: 'USD' }, {}],
     ['a fee without its priced line', { fee: null }, {}],
     ['a priced fee line for a zero fee', {}, { fee: 0n }],
-  ])('OQ-208: the snapshot is refused (INVALID_STATE) when %s', (_name, over, input) => {
+  ])('OQ-208 / F6: the snapshot is refused (BOOKING_CHARGE_INVARIANT) when %s', (_name, over, input) => {
     const r = bookingChargeSnapshot({
       feeMinor: input.fee ?? 100_000n,
       depositMinor: input.deposit ?? 100_000n,
@@ -192,7 +193,7 @@ describe('OQ-229 / BR-BKG-08 the charge snapshot a hold stores', () => {
       charge: charge(over),
     });
     expect(r.ok).toBe(false);
-    if (!r.ok) expect(r.error.code).toBe('INVALID_STATE');
+    if (!r.ok) expect(r.error.code).toBe('BOOKING_CHARGE_INVARIANT');
   });
 
   it('OQ-208: a free selection that Receivables priced with money is refused', () => {
@@ -242,15 +243,15 @@ describe('BKG-02 the quote shows the charge Receivables priced', () => {
     expect(r.value.canonicalTerms).toBe(V1_FREE);
   });
 
-  it('OQ-208: a paid quote without a priced charge, or a free quote with one, is refused (INVALID_STATE)', () => {
+  it('OQ-208 / F6: a paid quote without a priced charge, or a free quote with one, is refused (BOOKING_CHARGE_INVARIANT)', () => {
     const missing = chargeQuote(quoteOf(paidPrices), null);
     expect(missing.ok).toBe(false);
-    if (!missing.ok) expect(missing.error.code).toBe('INVALID_STATE');
+    if (!missing.ok) expect(missing.error.code).toBe('BOOKING_CHARGE_INVARIANT');
     const extra = chargeQuote(quoteOf(freePrices), snapshotOf(charge()));
     expect(extra.ok).toBe(false);
   });
 
-  it('OQ-208: a snapshot priced for another fee or deposit than the quote is refused (INVALID_STATE)', () => {
+  it('OQ-208 / F6: a snapshot priced for another fee or deposit than the quote is refused (BOOKING_CHARGE_INVARIANT)', () => {
     const r = chargeQuote(
       quoteOf(paidPrices),
       snapshotOf(
@@ -294,11 +295,16 @@ describe('BKG-02 terms hash v2: the accepted terms cover the charge facts', () =
     ['the head', { chargeHeadId: '0193a1c2-7b4e-7c1d-9f00-0000000000c2' }],
     ['the HSN/SAC', { fee: { ...charge().fee!, hsnSac: '999653' } }],
     ['the collecting entity', { collectingEntityId: '0193a1c2-7b4e-7c1d-9f00-0000000000e2' }],
-  ])('BKG-02: a change of %s changes terms v2', (_name, over) => {
+    // F3 (contract-tester m3, architect m6): the line description the invoice carries and the round-off setting.
+    ['the line description (a renamed head)', { fee: { ...charge().fee!, description: 'Banquet booking' } }],
+    ['the round-off setting (round-off 0 either way)', { roundOffEnabled: false }],
+  ])('BKG-02 / F3: a change of %s changes terms v2', (_name, over) => {
     const head = over.chargeHeadId ?? HEAD;
     const changed = chargeQuote(quoteOf(paidPrices), snapshotOf(charge(over), 100_000n, 100_000n, head));
-    expect(changed.ok).toBe(true);
-    if (changed.ok) expect(changed.value.canonicalTerms).not.toBe(V2_PAID);
+    const base = chargeQuote(quoteOf(paidPrices), snapshotOf(charge()));
+    expect(changed.ok && base.ok).toBe(true);
+    // F3: compared with the text the same code gives the unchanged charge (not only the pinned vector).
+    if (changed.ok && base.ok) expect(changed.value.canonicalTerms).not.toBe(base.value.canonicalTerms);
   });
 
   it('BKG-02: v2 never equals v1 for the same selection, so a v1 hash cannot be accepted for a paid quote', () => {
@@ -309,5 +315,120 @@ describe('BKG-02 terms hash v2: the accepted terms cover the charge facts', () =
   it('BKG-02: terms v2 is built only on terms v1 text', () => {
     expect(canonicalTermsV2('{"v":2}', snapshotOf(charge())).ok).toBe(false);
     expect(canonicalTermsV2('not json', snapshotOf(charge())).ok).toBe(false);
+  });
+});
+
+describe('F7 / BR-MNY-02 the snapshot builder takes whole-rupee round-off only', () => {
+  it.each([50n, -50n])('BR-MNY-02 / F7: a round-off of %s paise is kept', (roundOffMinor) => {
+    const r = bookingChargeSnapshot({
+      feeMinor: 100_000n,
+      depositMinor: 100_000n,
+      chargeHeadId: HEAD,
+      charge: charge({ roundOffMinor, totalMinor: 218_000n + roundOffMinor }),
+    });
+    expect(r.ok && r.value?.roundOffMinor).toBe(roundOffMinor);
+  });
+
+  it.each([51n, -51n, 100n])(
+    'BR-MNY-02 / F7: a round-off of %s paise (more than half a rupee) is refused (BOOKING_CHARGE_INVARIANT)',
+    (roundOffMinor) => {
+      const r = bookingChargeSnapshot({
+        feeMinor: 100_000n,
+        depositMinor: 100_000n,
+        chargeHeadId: HEAD,
+        charge: charge({ roundOffMinor, totalMinor: 218_000n + roundOffMinor }),
+      });
+      expect(r.ok).toBe(false);
+      if (!r.ok) {
+        expect(r.error.code).toBe('BOOKING_CHARGE_INVARIANT');
+        expect(r.error.details).toEqual([expect.objectContaining({ field: 'roundOff' })]);
+      }
+    },
+  );
+});
+
+describe('F9 the quote never states an amount its schema refuses', () => {
+  const pricesOf = (standardMinor: bigint, depositMinor: bigint): PriceTable => ({
+    ...paidPrices,
+    standardMinor,
+    depositMinor,
+  });
+  const quoteFor = (prices: PriceTable) =>
+    quoteBooking({
+      amenity: court,
+      prices,
+      policy: DEFAULT_CANCELLATION_TIERS,
+      slots: [GRID[0]!, GRID[1]!],
+      headCount: 1,
+      zone: KOLKATA,
+    });
+
+  it('F9: the largest amount a quote states is 9,999,999,999 paise (the documented 10-digit pattern)', () => {
+    expect(MAX_QUOTE_MINOR).toBe(9_999_999_999n);
+  });
+
+  it('F9: a fee plus deposit at the limit is quoted; one paisa more is 422 BOOKING_AMOUNT_TOO_LARGE', () => {
+    // Two slots of 4,999,999,999 paise and a deposit of 1 paisa: fee + deposit = 9,999,999,999.
+    expect(quoteFor(pricesOf(4_999_999_999n, 1n)).ok).toBe(true);
+    const over = quoteFor(pricesOf(4_999_999_999n, 2n));
+    expect(over.ok).toBe(false);
+    if (!over.ok) {
+      expect(over.error.code).toBe('BOOKING_AMOUNT_TOO_LARGE');
+      expect(over.error.details).toEqual([expect.objectContaining({ field: 'total' })]);
+    }
+  });
+
+  it('F9: a priced total above the limit (tax included) is 422 BOOKING_AMOUNT_TOO_LARGE; at the limit it is quoted', () => {
+    const q = quoteFor(pricesOf(2_500_000_000n, 0n));
+    if (!q.ok) throw new Error('fixture');
+    const snap = (taxMinor: bigint) =>
+      snapshotOf(
+        charge({
+          fee: { ...charge().fee!, amountMinor: 5_000_000_000n, taxMinor },
+          depositMinor: 0n,
+          taxMinor,
+          totalMinor: 5_000_000_000n + taxMinor,
+        }),
+        5_000_000_000n,
+        0n,
+      );
+    expect(chargeQuote(q.value, snap(4_999_999_999n)).ok).toBe(true);
+    const over = chargeQuote(q.value, snap(5_000_000_000n));
+    expect(over.ok).toBe(false);
+    if (!over.ok) expect(over.error.code).toBe('BOOKING_AMOUNT_TOO_LARGE');
+  });
+});
+
+describe('F8 the interim paid refusal states the snapshot total', () => {
+  it('OQ-40 / F8: PAID_BOOKING_NOT_AVAILABLE carries the total given (round-off included), never a recomputed one', () => {
+    const r = createBooking({
+      id: '0193a1c2-7b4e-7c1d-9f00-0000000000f1',
+      tenantId: '0193a1c2-7b4e-7c1d-9f00-0000000000f2',
+      propertyId: '0193a1c2-7b4e-7c1d-9f00-0000000000f3',
+      amenityId: court.id,
+      unitId: null,
+      memberId: '0193a1c2-7b4e-7c1d-9f00-0000000000f4',
+      startsAt: GRID[0]!.startsAt,
+      endsAt: GRID[0]!.endsAt,
+      blockedUntil: GRID[0]!.blockedUntil,
+      headCount: 1,
+      exclusive: true,
+      approvalMode: 'auto_confirm',
+      feeMinor: 100_050n,
+      taxMinor: 18_009n,
+      depositMinor: 0n,
+      totalMinor: 118_100n,
+      currency: 'INR',
+      termsHash: 'a'.repeat(64),
+      canonicalTerms: '{}',
+      cancellationTiers: DEFAULT_CANCELLATION_TIERS,
+      amenitySnapshot: { mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'auto_confirm' },
+      createdByKind: 'consumer',
+    });
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.error.code).toBe('PAID_BOOKING_NOT_AVAILABLE');
+      expect(r.error.details).toEqual([{ totalMinor: '118100' }]);
+    }
   });
 });

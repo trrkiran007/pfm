@@ -13,7 +13,7 @@ import { Sha256TermsDigest } from './digest';
 /**
  * I6 slice 2 (BKG-02): fixed terms-hash vectors through the production digest. Terms v1 of a free and of a paid selection
  * are the hashes I3 gave them (computed by the I3 code before slice 2 and pinned); terms v2 of the paid selection with an
- * 18 per cent charge is pinned here. Any change to the canonical text or the digest changes these and fails.
+ * 18 per cent charge is pinned here (F3: it covers the line description and the round-off setting). Any change to the canonical text or the digest changes these and fails.
  */
 const digest = new Sha256TermsDigest();
 const KOLKATA = 'Asia/Kolkata';
@@ -64,7 +64,7 @@ describe('BKG-02 terms hash vectors (v1 from I3, v2 from I6 slice 2)', () => {
     );
   });
 
-  it('BKG-02: terms v2 of the paid fixture at 18 per cent hashes to the pinned value; the free fixture keeps its v1 hash', () => {
+  it('BKG-02 / F3: terms v2 of the paid fixture at 18 per cent (line description and round-off setting included) hashes to the pinned value; the free fixture keeps its v1 hash', () => {
     const snapshot = bookingChargeSnapshot({
       feeMinor: 100_000n,
       depositMinor: 100_000n,
@@ -85,7 +85,7 @@ describe('BKG-02 terms hash vectors (v1 from I3, v2 from I6 slice 2)', () => {
     if (!snapshot.ok) throw new Error('fixture');
     const paid = chargeQuote(quoteOf(PAID), snapshot.value);
     expect(paid.ok && digest.sha256Hex(paid.value.canonicalTerms)).toBe(
-      '53d92d099564b8b3eefcc1635d2a158e5a837fc8e35a144c6be83dc46680b751',
+      '60706e4c5ec86c4a3bffc7a5d6cd7e63b7925f06364b0c1a4a5f03a5d5f43b77',
     );
     const free = chargeQuote(quoteOf(FREE), null);
     expect(free.ok && digest.sha256Hex(free.value.canonicalTerms)).toBe(
