@@ -23,6 +23,13 @@ export const BookingErrorCodes = {
   TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
   /** BKG-02: the terms changed since the quote was shown (409). */
   TERMS_CHANGED: 'TERMS_CHANGED',
+  /**
+   * I6 slice 2 fix F6 (OQ-208): Receivables' price does not match the quote it was asked for. An internal invariant, never a
+   * client error: the API answers 500 with this stable code, and the application logs ids and raises an alert.
+   */
+  BOOKING_CHARGE_INVARIANT: 'BOOKING_CHARGE_INVARIANT',
+  /** I6 slice 2 fix F9: a selection whose amounts exceed what a quote states (10-digit paise, 422). */
+  BOOKING_AMOUNT_TOO_LARGE: 'BOOKING_AMOUNT_TOO_LARGE',
 } as const;
 
 export interface FieldIssue {

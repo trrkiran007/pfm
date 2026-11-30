@@ -82,6 +82,18 @@ export interface QuoteInput {
   readonly zone: string;
 }
 
+/**
+ * I6 slice 2 fix F9: the largest amount a quote states, in paise (the 10-digit decimal string of the documented money
+ * pattern). A selection whose fee plus deposit, or whose priced total, is larger is 422 BOOKING_AMOUNT_TOO_LARGE.
+ */
+export const MAX_QUOTE_MINOR = 9_999_999_999n;
+
+/** F9: the refusal of a selection whose amounts a quote cannot state. */
+export const amountTooLarge = (): DomainError =>
+  domainError(BookingErrorCodes.BOOKING_AMOUNT_TOO_LARGE, 'The selection costs more than one booking can state', [
+    { field: 'total', message: `must be at most ${MAX_QUOTE_MINOR} paise` },
+  ]);
+
 /** BKG-02: the price breakdown of a selection. Pure; the same input always gives the same canonical terms. */
 export function quoteBooking(input: QuoteInput): Result<Quote, DomainError> {
   const { amenity, prices, slots } = input;
@@ -113,6 +125,8 @@ export function quoteBooking(input: QuoteInput): Result<Quote, DomainError> {
   const taxMinor = 0n;
   const depositMinor = prices.depositMinor;
   const totalMinor = feeMinor + taxMinor + depositMinor;
+  // F9: every amount a quote states (each slot, the fee, the deposit) is at most the fee plus the deposit.
+  if (totalMinor > MAX_QUOTE_MINOR) return err(amountTooLarge());
   const lines: QuoteLine[] = [
     { code: 'fee', amountMinor: feeMinor, description: 'Booking fee' },
     { code: 'tax', amountMinor: taxMinor, description: 'Tax' },

@@ -39,6 +39,11 @@ export interface NewBookingInput {
   readonly feeMinor: bigint;
   readonly taxMinor: bigint;
   readonly depositMinor: bigint;
+  /**
+   * I6 slice 2 fix F8: the total of the priced charge snapshot (round-off included), stated by the interim paid refusal.
+   * Absent for callers before I6, which state fee + tax + deposit.
+   */
+  readonly totalMinor?: bigint | undefined;
   readonly currency: string;
   /** SHA-256 hex of the terms the consumer accepted (BKG-02). */
   readonly termsHash: string;
@@ -116,7 +121,7 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
       domainError(
         BookingErrorCodes.PAID_BOOKING_NOT_AVAILABLE,
         'Paid bookings are not available yet; the quote has a charge',
-        [{ totalMinor: charged.toString() }],
+        [{ totalMinor: (input.totalMinor ?? charged).toString() }],
       ),
     );
   }
