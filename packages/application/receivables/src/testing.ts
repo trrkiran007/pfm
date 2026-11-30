@@ -379,6 +379,7 @@ export class FakeReceivables {
     const chargeHeads: ChargeHeadRepository = {
       page: async (request) => pageOf(live(s.chargeHeads).filter(here), request),
       get: async (id) => live(s.chargeHeads).find((r) => r.id === id && here(r)) ?? null,
+      getMany: async (ids) => live(s.chargeHeads).filter((r) => ids.includes(r.id) && here(r)),
       listLive: async () =>
         live(s.chargeHeads)
           .filter(here)

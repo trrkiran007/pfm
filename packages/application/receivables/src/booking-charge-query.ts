@@ -8,12 +8,13 @@ import {
   compareLocalDate,
   domainError,
   err,
+  isUuid,
   ok,
   type DomainError,
   type LocalDate,
   type Result,
 } from '@propsquare/shared-kernel';
-import type { CollectingEntityRow, ReceivablesDeps } from './ports';
+import type { ChargeHeadRow, CollectingEntityRow, ReceivablesDeps } from './ports';
 
 /**
  * I6 slice 1 (AMN-04, BKG-02, OQ-208): what Bookings asks Receivables about a booking's money. Plain values only; money is
@@ -37,11 +38,19 @@ export interface BookingChargeFeeLine {
   readonly taxMinor: bigint;
   readonly cgstMinor: bigint;
   readonly sgstMinor: bigint;
+  /** F4: the head's HSN/SAC code as an invoice line from the head carries it (null when the head has none). */
+  readonly hsnSac: string | null;
+  /** F4: the line description an invoice line from the head carries by default (the head's name). */
+  readonly description: string;
 }
 
 export interface BookingChargePrice {
+  /** The head of the fee line; null when there is no fee (a deposit-only or free charge reads no head, F5). */
   readonly chargeHeadId: string | null;
-  /** The head's rate (basis points) on the day; 0 when there is no fee. */
+  /**
+   * The head's current rate (basis points) at the time of the read; 0 when there is no fee. Heads keep no rate history,
+   * so the caller snapshots this value with the booking and the booking invoice uses the snapshot (OQ-208).
+   */
   readonly taxRateBp: number;
   /** The entity in force on `onDate`; null only for a free booking (nothing to post). */
   readonly collectingEntityId: string | null;
@@ -61,14 +70,29 @@ export interface BookingChargePrice {
 export type BookingChargeRefusal =
   'charge_head_unusable' | 'no_collecting_entity' | 'tax_registration_required' | 'amount_not_postable';
 
+const REASON_TEXT: Readonly<Record<BookingChargeRefusal, string>> = {
+  charge_head_unusable: 'The charge head of the fee is not a live charge head of this property',
+  no_collecting_entity: 'No collecting entity is in force on the day',
+  tax_registration_required: 'A taxed fee needs the collecting entity to have a tax registration',
+  amount_not_postable: 'The amount cannot be stated on an invoice',
+};
+
+/**
+ * F6: the reason travels in the stable `code` of the detail (`{ field: 'reason', code }`, the stable-detail shape the
+ * receivables opening import uses for its faults); the message beside it is translatable text only.
+ */
 const refused = (reason: BookingChargeRefusal): Result<never, DomainError> =>
   err(
     domainError(
       ReceivablesErrorCodes.BOOKING_CHARGE_NOT_POSTABLE,
       'The property cannot post this booking charge (OQ-208)',
-      [{ field: 'reason', message: reason }],
+      [{ field: 'reason', code: reason, message: REASON_TEXT[reason] }],
     ),
   );
+
+/** F7: a head counts only when the read itself proves it live, of this tenant and of this property. */
+const usableIn = (h: ChargeHeadRow, tenantId: string, propertyId: string): boolean =>
+  h.tenantId === tenantId && h.propertyId === propertyId && h.deletedAt === null;
 
 /** OQ-67: the live entity whose period holds the day (from inclusive, to exclusive). A later one is not yet in force. */
 const inForceOn = (entities: readonly CollectingEntityRow[], day: LocalDate): CollectingEntityRow | null =>
@@ -92,7 +116,7 @@ export class BookingChargeQuery {
     const free = input.feeMinor === 0n && input.depositMinor === 0n;
     if (free)
       return ok({
-        chargeHeadId: input.chargeHeadId,
+        chargeHeadId: null,
         taxRateBp: 0,
         collectingEntityId: null,
         fee: null,
@@ -104,61 +128,69 @@ export class BookingChargeQuery {
         totalMinor: 0n,
         currency: 'INR',
       });
+    // F5: the head is looked up only for a fee; a zero fee (a deposit alone) has no taxed line and needs no head.
+    const fee = input.feeMinor > 0n;
+    // F10: a malformed id is a typed refusal before any read (the database would reject it as a uuid).
+    if (fee && (input.chargeHeadId === null || !isUuid(input.chargeHeadId))) return refused('charge_head_unusable');
     return this.d.uow.run({ tenantId: input.tenantId, propertyId: input.propertyId, userId: null }, async (tx) => {
-      let taxRateBp = 0;
-      if (input.chargeHeadId !== null) {
-        const head = await tx.chargeHeads.get(input.chargeHeadId);
-        if (!head) return refused('charge_head_unusable');
-        taxRateBp = head.taxRateBp;
-      } else if (input.feeMinor > 0n) return refused('charge_head_unusable');
-      const fee = input.feeMinor > 0n;
+      let head: ChargeHeadRow | null = null;
+      if (fee && input.chargeHeadId !== null) {
+        head = await tx.chargeHeads.get(input.chargeHeadId);
+        if (!head || !usableIn(head, input.tenantId, input.propertyId)) return refused('charge_head_unusable');
+      }
+      const taxRateBp = head?.taxRateBp ?? 0;
 
       const entity = inForceOn(await tx.entities.listForProperty(), input.onDate);
       if (!entity) return refused('no_collecting_entity');
       // OQ-70: a taxed line needs the issuing entity's tax registration; an untaxed fee or a deposit does not.
-      if (fee && taxRateBp > 0 && entity.taxRegistration === null) return refused('tax_registration_required');
+      if (head && taxRateBp > 0 && entity.taxRegistration === null) return refused('tax_registration_required');
 
       const roundOffEnabled = ((await tx.settings.get())?.settings ?? DEFAULT_BILLING_SETTINGS).roundOffEnabled;
       const charge = bookingCharge({
         feeMinor: input.feeMinor,
         depositMinor: input.depositMinor,
-        taxRateBp: BigInt(fee ? taxRateBp : 0),
+        taxRateBp: BigInt(taxRateBp),
         roundOffEnabled,
       });
       if (!charge.ok) return refused('amount_not_postable');
-      return ok(priceOf(input.chargeHeadId, fee ? taxRateBp : 0, entity.id, roundOffEnabled, charge.value));
+      return ok(priceOf(head, entity.id, roundOffEnabled, charge.value));
     });
   }
 
-  /** AMN-04: the ids (of those given) that name a live charge head of this tenant and property. One read for the batch. */
+  /**
+   * AMN-04: the ids (of those given) that name a live charge head of this tenant and property. F7: one batched read of the
+   * named ids only, filtered here as well as by the repository and RLS; a malformed id is never sent to the database.
+   */
   async usableChargeHeads(tenantId: string, propertyId: string, ids: readonly string[]): Promise<Set<string>> {
-    if (ids.length === 0) return new Set();
-    const wanted = new Set(ids);
+    const wanted: string[] = [...new Set(ids.filter((id) => isUuid(id)))];
+    if (wanted.length === 0) return new Set();
     return this.d.uow.run({ tenantId, propertyId, userId: null }, async (tx) => {
-      const live = await tx.chargeHeads.listLive();
-      return new Set(live.filter((h) => h.tenantId === tenantId && wanted.has(h.id)).map((h) => h.id));
+      const found = await tx.chargeHeads.getMany(wanted);
+      return new Set(found.filter((h) => wanted.includes(h.id) && usableIn(h, tenantId, propertyId)).map((h) => h.id));
     });
   }
 }
 
 const priceOf = (
-  chargeHeadId: string | null,
-  taxRateBp: number,
+  head: ChargeHeadRow | null,
   collectingEntityId: string,
   roundOffEnabled: boolean,
   c: BookingCharge,
 ): BookingChargePrice => ({
-  chargeHeadId,
-  taxRateBp,
+  chargeHeadId: c.fee && head ? head.id : null,
+  taxRateBp: c.fee && head ? head.taxRateBp : 0,
   collectingEntityId,
-  fee: c.fee
-    ? {
-        amountMinor: c.fee.amountMinor,
-        taxMinor: c.fee.taxMinor,
-        cgstMinor: c.fee.cgstMinor,
-        sgstMinor: c.fee.sgstMinor,
-      }
-    : null,
+  fee:
+    c.fee && head
+      ? {
+          amountMinor: c.fee.amountMinor,
+          taxMinor: c.fee.taxMinor,
+          cgstMinor: c.fee.cgstMinor,
+          sgstMinor: c.fee.sgstMinor,
+          hsnSac: head.hsnSac,
+          description: head.name,
+        }
+      : null,
   depositMinor: c.deposit?.amountMinor ?? 0n,
   subtotalMinor: c.subtotalMinor,
   taxMinor: c.taxMinor,

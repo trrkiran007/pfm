@@ -115,6 +115,17 @@ export class DrizzleChargeHeadRepository implements ChargeHeadRepository {
     return r ? toHead(r) : null;
   }
 
+  /** I6 slice 1 (OQ-208, F7): the live heads of this tenant and property among the named ids, in one query. */
+  async getMany(ids: readonly string[]): Promise<ChargeHeadRow[]> {
+    if (ids.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(s.chargeHead)
+      .where(and(this.live(), inArray(s.chargeHead.id, [...ids])))
+      .orderBy(asc(s.chargeHead.id));
+    return rows.map(toHead);
+  }
+
   async listLive(): Promise<ChargeHeadRow[]> {
     const rows = await this.db
       .select()

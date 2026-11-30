@@ -938,6 +938,8 @@ export interface ChargeHeadRow {
 export interface ChargeHeadRepository {
   page(request: PageRequest): Promise<Page<ChargeHeadRow>>;
   get(id: string): Promise<ChargeHeadRow | null>;
+  /** I6 slice 1 (OQ-208, F7): the live heads of the property among the named ids, in one read (no N+1). */
+  getMany(ids: readonly string[]): Promise<ChargeHeadRow[]>;
   /** The live heads of the property, in allocation order. */
   listLive(): Promise<ChargeHeadRow[]>;
   insert(row: ChargeHeadRow, createdBy: string | null): Promise<void>;
