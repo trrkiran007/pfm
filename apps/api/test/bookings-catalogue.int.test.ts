@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
-import { amenityVersion, putAmenityWrite } from './support/amenity';
+import { amenityVersion, bookingChargeHead, putAmenityWrite } from './support/amenity';
 import { auditRows, buildWorld, type TenantWorld, type World } from './support/world';
 
 /**
@@ -11,12 +11,15 @@ let h: Harness;
 let w: World;
 let a: TenantWorld;
 let b: TenantWorld;
+/** A2 (OQ-208): the live charge head a paid price-rule fixture names. */
+let p1Head: string;
 
 beforeAll(async () => {
   h = await startHarness();
   w = await buildWorld(h);
   a = w.alpha;
   b = w.beta;
+  p1Head = await bookingChargeHead(h, a.p1, a.admin.accessToken);
 }, 240_000);
 afterAll(async () => {
   await h?.close();
@@ -497,6 +500,7 @@ describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
       weekend: '70000',
       peak: { weekdays: [1, 2, 3, 4, 5], from: '18:00', to: '22:00', amount: '80000' },
       deposit: '100000',
+      chargeHeadId: p1Head,
     });
     expect(res.status).toBe(200);
     expect(res.body).toMatchObject({ basis: 'per_slot', standard: '50000', weekend: '70000', deposit: '100000' });
@@ -565,6 +569,7 @@ describe('AMN-04 price rules and AMN-08 cancellation policy', () => {
     const priceOk = await h.put(`/properties/${a.p1}/amenities/${id}/price-rules`, a.pm.accessToken, {
       basis: 'per_hour',
       standard: '30000',
+      chargeHeadId: p1Head,
       version: v,
     });
     expect(priceOk.status).toBe(200);

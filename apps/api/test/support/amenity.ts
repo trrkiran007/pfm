@@ -32,3 +32,22 @@ export async function putAmenityWrite(
   const version = read.status === 200 ? (read.body.amenity.version as number) : 1;
   return h.put(path, token, { ...body, version });
 }
+
+/**
+ * I6 slice 1 (AMN-04, OQ-208, authorisation A2): a live charge head of the property for a paid price-rule fixture (a paid
+ * rule names the receivables head its fee is taxed under). Synthetic values; created with a token allowed to manage
+ * charge heads (the tenant admin in the tests).
+ */
+let headSerial = 0;
+export async function bookingChargeHead(h: Harness, propertyId: string, token: string): Promise<string> {
+  headSerial += 1;
+  const res = await h.post(`/properties/${propertyId}/charge-heads`, token, {
+    name: `Amenity booking ${headSerial} ${h.ids.next().slice(-6)}`,
+    taxRateBp: 1800,
+    hsnSac: '999652',
+    ledgerCode: 'GL-4400',
+    allocationPriority: 900 + headSerial,
+  });
+  if (res.status !== 201) throw new Error(`charge head fixture: ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body.id as string;
+}

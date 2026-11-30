@@ -2,7 +2,7 @@ import { withRequestTransaction, type RequestDbContext } from '@propsquare/platf
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { buildWorld, createStaff, login, switchTo, type World } from './support/world';
-import { putAmenityWrite } from './support/amenity';
+import { bookingChargeHead, putAmenityWrite } from './support/amenity';
 
 let h: Harness;
 let w: World;
@@ -252,6 +252,7 @@ async function seedBookings(t: World['alpha']) {
   await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/price-rules`, tok, {
     basis: 'per_slot',
     standard: '50000',
+    chargeHeadId: await bookingChargeHead(h, t.p1, tok),
   });
   await putAmenityWrite(h, `/properties/${t.p1}/amenities/${id}/cancellation-policy`, tok, {
     tiers: [

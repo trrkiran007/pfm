@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { auditRows, buildWorld, type TenantWorld, type World } from './support/world';
-import { putAmenityWrite } from './support/amenity';
+import { bookingChargeHead, putAmenityWrite } from './support/amenity';
 
 /**
  * I3 slice 2: availability (BKG-01, BKG-05 view) and quotes (BKG-02), with BR-BKG-07 timezone rules. Every endpoint
@@ -76,6 +76,7 @@ beforeAll(async () => {
     weekend: '70000',
     peak: { weekdays: [1, 2, 3, 4, 5], from: '18:00', to: '20:00', amount: '80000' },
     deposit: '100000',
+    chargeHeadId: await bookingChargeHead(h, a.p1, a.admin.accessToken),
   });
   await putAmenityWrite(h, `/properties/${a.p1}/amenities/${pool}/price-rules`, tok, { basis: 'free', standard: '0' });
 }, 240_000);
