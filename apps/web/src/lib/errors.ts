@@ -10,6 +10,8 @@ const TRANSLATED = new Set([
   'TERMS_NOT_ACCEPTED',
   'NOT_ELIGIBLE',
   'PAID_BOOKING_NOT_AVAILABLE',
+  // I6 slice 1 (AMN-04, OQ-208): a paid price rule without its charge head (422).
+  'CHARGE_HEAD_REQUIRED',
   'VERSION_CONFLICT',
   'INVALID_STATE',
   'MODULE_DISABLED',
