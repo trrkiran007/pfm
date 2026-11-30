@@ -1,5 +1,7 @@
 import { z } from '../zod';
 import { UuidSchema } from '../common';
+import { CanonicalPaise, CanonicalSignedPaise, allOrNone, paiseOf, sumPaise } from './paise';
+import { lenientSchema } from './receivables';
 
 /**
  * Payload schemas of the bookings context's outbox events (ADR-0006, CLAUDE.md section 9). Identifiers, status, dates
@@ -42,10 +44,38 @@ export const BookingLifecyclePayloadSchema = BookingCorePayloadSchema.extend({
 export type BookingLifecyclePayload = z.infer<typeof BookingLifecyclePayloadSchema>;
 
 // ---------- I6 slice 0 (ADR-0006, OQ-128): the paid-booking saga, contracts only (no producer or consumer yet) ----------
+//
+// Producers strict, consumers lenient (OQ-128). Each widened I3 type keeps a plain lenient object in the registry (unknown keys
+// stripped, so an I3 consumer is unaffected) and gains a strict producer schema with the payload refines
+// (`<Name>ProducerPayloadSchema`). Each new I6 type is defined once as its strict producer schema with refines; the registry holds
+// its lenient consumer form (`lenientSchema`: unknown keys ignored at any depth, every known field and refine still checked).
+// Producers call `assertProducerEventPayload` (./paid-booking) before they append; the outbox append path enforces it for the
+// five new types. Money is canonical digit-string paise (./paise). No names, numbers or free-text reasons: a `systemReason` is a
+// closed code.
 
-/** Paise as a digit string (BR-MNY-01); a round-off may be negative (BR-MNY-02, its own line). */
-const Paise = z.string().regex(/^\d+$/, 'must be a non-negative integer in paise');
-const SignedPaise = z.string().regex(/^-?\d+$/, 'must be an integer in paise');
+/** BR-BKG-05 / OQ-222 / OQ-217: the codes of a system decision (no initiator acted). */
+const CancelSystemReason = z.enum(['payment_reversed']);
+const RejectSystemReason = z.enum(['not_decided_before_start']);
+
+/** AMN-04 / OQ-208 / OQ-213 / OQ-215: the charge facts snapshotted at hold time; all present on a paid booking, none on a free one. */
+const ChargeFacts = {
+  accountId: UuidSchema.optional(),
+  paymentOption: z.enum(['online', 'offline', 'account_credit', 'add_to_invoice']).optional(),
+  chargeHeadId: UuidSchema.optional(),
+  taxRateBp: z.number().int().min(0).max(10_000).optional(),
+  feeMinor: CanonicalPaise.optional(),
+  taxMinor: CanonicalPaise.optional(),
+  roundOffMinor: CanonicalSignedPaise.optional(),
+  depositMinor: CanonicalPaise.optional(),
+};
+const CHARGE_FACT_KEYS = Object.keys(ChargeFacts);
+const chargeFactsAllOrNone = (v: Record<string, unknown>, ctx: z.RefinementCtx) =>
+  allOrNone(v, CHARGE_FACT_KEYS, ctx, 'charge facts');
+
+const SETTLES_ON =
+  'Receivables settles a paid booking on either event: `bookings.booking.confirmed.v1` (a booking confirmed directly) or ' +
+  '`bookings.booking.approved.v1` (a staff-approval amenity); an approval never also emits confirmed, so each paid booking ' +
+  'carries its charge facts on exactly one of the two.';
 
 /**
  * `bookings.booking.confirmed.v1` (AMN-04, OQ-208, OQ-213, OQ-215; additive, optional): a paid confirmation carries the charge
@@ -53,28 +83,80 @@ const SignedPaise = z.string().regex(/^-?\d+$/, 'must be an integer in paise');
  * charge head and its rate in basis points, and the fee, tax, round-off and deposit in paise. A free booking and every I3
  * payload carry none of them.
  */
-export const BookingConfirmedPayloadSchema = BookingCorePayloadSchema.extend({
-  accountId: UuidSchema.optional(),
-  paymentOption: z.enum(['online', 'offline', 'account_credit', 'add_to_invoice']).optional(),
-  chargeHeadId: UuidSchema.optional(),
-  taxRateBp: z.number().int().min(0).max(10_000).optional(),
-  feeMinor: Paise.optional(),
-  taxMinor: Paise.optional(),
-  roundOffMinor: SignedPaise.optional(),
-  depositMinor: Paise.optional(),
-});
+export const BookingConfirmedPayloadSchema = BookingCorePayloadSchema.extend(ChargeFacts).describe(
+  `Booking confirmed. ${SETTLES_ON}`,
+);
 export type BookingConfirmedPayload = z.infer<typeof BookingConfirmedPayloadSchema>;
+/** F5 / F6: the confirmed producer parse: strict, charge facts all or none. */
+export const BookingConfirmedProducerPayloadSchema =
+  BookingConfirmedPayloadSchema.strict().superRefine(chargeFactsAllOrNone);
 
 /**
- * `bookings.booking.cancelled.v1` (BR-BKG-05, OQ-209; additive, optional): the refund split into its fee, tax and deposit parts
- * beside the I3 total `refundMinor`. A free booking and every I3 payload carry none of them.
+ * `bookings.booking.approved.v1` (BKG-07, AMN-04, OQ-208; additive, optional): the lifecycle plus the same charge facts as
+ * confirmed, with the same refines. Every I3 approved payload carries none of them.
+ */
+export const BookingApprovedPayloadSchema = BookingLifecyclePayloadSchema.extend(ChargeFacts).describe(
+  `Booking approved. ${SETTLES_ON}`,
+);
+export type BookingApprovedPayload = z.infer<typeof BookingApprovedPayloadSchema>;
+export const BookingApprovedProducerPayloadSchema =
+  BookingApprovedPayloadSchema.strict().superRefine(chargeFactsAllOrNone);
+
+const REFUND_SPLIT_KEYS = ['refundFeeMinor', 'refundTaxMinor', 'refundDepositMinor'] as const;
+
+/**
+ * `bookings.booking.cancelled.v1` (BR-BKG-05, OQ-209, OQ-217; additive, optional): the refund split into its fee, tax and deposit
+ * parts beside the I3 total `refundMinor`, and `systemReason` when the system cancelled (no initiator: the released initiator
+ * values stay consumer, staff and property). A free booking and every I3 payload carry none of them. This event never moves
+ * money: a refund is credited only from `bookings.booking.refund-due.v1`.
  */
 export const BookingCancelledPayloadSchema = BookingLifecyclePayloadSchema.extend({
-  refundFeeMinor: Paise.optional(),
-  refundTaxMinor: Paise.optional(),
-  refundDepositMinor: Paise.optional(),
-});
+  refundFeeMinor: CanonicalPaise.optional(),
+  refundTaxMinor: CanonicalPaise.optional(),
+  refundDepositMinor: CanonicalPaise.optional(),
+  systemReason: CancelSystemReason.optional(),
+}).describe(
+  'Booking cancelled. It never moves money: the refund is credited only from bookings.booking.refund-due.v1. ' +
+    'systemReason (payment_reversed, OQ-217) is present exactly when the system cancelled, with no initiator.',
+);
 export type BookingCancelledPayload = z.infer<typeof BookingCancelledPayloadSchema>;
+/** F5 / F6: strict; the split all or none and summing to the total; a system code exactly when there is no initiator. */
+export const BookingCancelledProducerPayloadSchema = BookingCancelledPayloadSchema.strict().superRefine((v, ctx) => {
+  allOrNone(v, REFUND_SPLIT_KEYS, ctx, 'refund split');
+  if (v.refundFeeMinor !== undefined && v.refundTaxMinor !== undefined && v.refundDepositMinor !== undefined) {
+    const sum = sumPaise(v.refundFeeMinor, v.refundTaxMinor, v.refundDepositMinor);
+    const total = paiseOf(v.refundMinor);
+    if (sum !== null && total !== null && sum !== total)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['refundMinor'],
+        message: 'refund must equal fee + tax + deposit',
+      });
+  }
+  if ((v.cancelInitiator === null) !== (v.systemReason !== undefined))
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['systemReason'],
+      message: 'a system code exactly when the system cancelled (no initiator)',
+    });
+});
+
+/**
+ * `bookings.booking.rejected.v1` (BKG-07, OQ-222; additive, optional): `systemReason` `not_decided_before_start` when the system
+ * rejected a pending paid booking at its start; a staff rejection carries none. Every I3 payload parses unchanged.
+ */
+export const BookingRejectedPayloadSchema = BookingLifecyclePayloadSchema.extend({
+  systemReason: RejectSystemReason.optional(),
+}).describe('Booking rejected. systemReason (not_decided_before_start, OQ-222) only when the system rejected it.');
+export type BookingRejectedPayload = z.infer<typeof BookingRejectedPayloadSchema>;
+export const BookingRejectedProducerPayloadSchema = BookingRejectedPayloadSchema.strict().superRefine((v, ctx) => {
+  if (v.systemReason !== undefined && v.cancelInitiator !== null)
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['systemReason'],
+      message: 'a system rejection has no initiator',
+    });
+});
 
 export const BOOKING_PAYMENT_UNPLACED_V1 = 'bookings.booking.payment-unplaced.v1';
 export const BOOKING_REFUND_DUE_V1 = 'bookings.booking.refund-due.v1';
@@ -82,69 +164,148 @@ export const DEPOSIT_RELEASED_V1 = 'bookings.deposit.released.v1';
 
 /**
  * BR-BKG-03 / OQ-216 / OQ-212: a booking payment that confirmed nothing; its money stays credit and its reservation is released.
- * The outcome is a stable code of the decision table: the booking was cancelled, rejected or otherwise closed, the slot is taken,
- * the start has passed, the amount differs from the booking total, the capture is flagged for review, the booking is already
- * paid, or the payment is not final (a cheque subject to realisation).
+ * The outcome is a stable code of the decision table: `booking_not_found` (no such booking in the tenant: the booking's status,
+ * amenity, member and unit are then null), `booking_closed` (cancelled, rejected or otherwise closed), `slot_taken` (an
+ * exclusive slot is taken), `capacity_full` (a shared amenity has no room left), `start_passed`, `amount_mismatch` (the amount
+ * differs from the booking total), `capture_review` (the capture is flagged for review), `already_paid`, or `not_final` (a
+ * non-final realisation, a cheque subject to realisation: confirms nothing and releases the reservation).
  */
-export const BookingPaymentUnplacedPayloadSchema = z.object({
-  bookingId: UuidSchema,
-  amenityId: UuidSchema,
-  memberId: UuidSchema,
-  unitId: UuidSchema.nullable(),
-  accountId: UuidSchema,
-  paymentId: UuidSchema,
-  amountMinor: Paise,
-  bookingStatus: Status,
-  outcome: z.enum([
-    'booking_closed',
-    'slot_taken',
-    'start_passed',
-    'amount_mismatch',
-    'capture_review',
-    'already_paid',
-    'not_final',
-  ]),
-});
+const UNPLACED_DOC =
+  'Booking payment unplaced. Outcomes: booking_not_found, booking_closed, slot_taken, capacity_full, start_passed, ' +
+  'amount_mismatch, capture_review, already_paid, not_final (a non-final realisation confirms nothing and releases the ' +
+  'reservation). The money stays account credit.';
+export const BookingPaymentUnplacedPayloadSchema = z
+  .object({
+    bookingId: UuidSchema,
+    amenityId: UuidSchema.nullable(),
+    memberId: UuidSchema.nullable(),
+    unitId: UuidSchema.nullable(),
+    accountId: UuidSchema,
+    paymentId: UuidSchema,
+    amountMinor: CanonicalPaise,
+    bookingStatus: Status.nullable(),
+    outcome: z.enum([
+      'booking_not_found',
+      'booking_closed',
+      'slot_taken',
+      'capacity_full',
+      'start_passed',
+      'amount_mismatch',
+      'capture_review',
+      'already_paid',
+      'not_final',
+    ]),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const notFound = v.outcome === 'booking_not_found';
+    for (const k of ['bookingStatus', 'amenityId', 'memberId'] as const)
+      if ((v[k] === null) !== notFound)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [k],
+          message: 'null exactly when the booking was not found',
+        });
+    if (notFound && v.unitId !== null)
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['unitId'], message: 'null when the booking was not found' });
+  })
+  .describe(UNPLACED_DOC);
 export type BookingPaymentUnplacedPayload = z.infer<typeof BookingPaymentUnplacedPayloadSchema>;
 
 /**
  * BR-BKG-05 / OQ-209 / OQ-210 / BKG-07 / AMN-09 / OQ-222: the refund a paid booking is due on cancellation or rejection, split
- * into its fee, tax and deposit parts (each rounded half-up in the domain) and the total; Receivables credits it, capped at what
- * the booking invoice received. The initiator is the consumer, staff, the property (a property cancellation or a closure) or the
- * system (a pending booking undecided at its start).
+ * into its fee, tax and deposit parts (each rounded half-up in the domain) and the total (refund = fee + tax + deposit);
+ * Receivables credits it, capped at what the booking invoice received. The initiator is the consumer, staff, the property (a
+ * property cancellation or a closure) or the system (a pending booking undecided at its start: `systemReason`
+ * `not_decided_before_start`, present exactly then). This is the only money trigger for a cancellation or rejection refund:
+ * `cancelled.v1` and `rejected.v1` never move money. Receivables credits it idempotent per booking id (one refund per booking,
+ * however often the event is delivered).
  */
-export const BookingRefundDuePayloadSchema = z.object({
-  bookingId: UuidSchema,
-  amenityId: UuidSchema,
-  memberId: UuidSchema,
-  unitId: UuidSchema.nullable(),
-  accountId: UuidSchema,
-  status: z.enum(['cancelled', 'rejected']),
-  initiator: z.enum(['consumer', 'staff', 'property', 'system']),
-  feeMinor: Paise,
-  taxMinor: Paise,
-  depositMinor: Paise,
-  refundMinor: Paise,
-});
+export const BookingRefundDuePayloadSchema = z
+  .object({
+    bookingId: UuidSchema,
+    amenityId: UuidSchema,
+    memberId: UuidSchema,
+    unitId: UuidSchema.nullable(),
+    accountId: UuidSchema,
+    status: z.enum(['cancelled', 'rejected']),
+    initiator: z.enum(['consumer', 'staff', 'property', 'system']),
+    systemReason: RejectSystemReason.optional(),
+    feeMinor: CanonicalPaise,
+    taxMinor: CanonicalPaise,
+    depositMinor: CanonicalPaise,
+    refundMinor: CanonicalPaise,
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const sum = sumPaise(v.feeMinor, v.taxMinor, v.depositMinor);
+    const total = paiseOf(v.refundMinor);
+    if (sum !== null && total !== null && sum !== total)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['refundMinor'],
+        message: 'refund must equal fee + tax + deposit',
+      });
+    if ((v.initiator === 'system') !== (v.systemReason !== undefined))
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['systemReason'],
+        message: 'a system code exactly when the system initiated the refund',
+      });
+  })
+  .describe(
+    'Booking refund due: the only money trigger for a cancellation or rejection refund (cancelled.v1 and rejected.v1 never ' +
+      'move money); Receivables credits it idempotent per booking id, capped at what the booking invoice received.',
+  );
 export type BookingRefundDuePayload = z.infer<typeof BookingRefundDuePayloadSchema>;
 
 /**
- * BKG-12 / OQ-220 / OQ-221: a deposit released after the event, in full, in part or not at all (forfeited: released 0), by staff
- * or by the system (the flag off releases it in full). The deduction's reason stays on the deposit row, never in the event.
+ * BKG-12 / OQ-220 / OQ-221: a deposit decision after the event, in full, in part or not at all (forfeited: released 0), by staff
+ * or by the system (the flag off releases it in full). `releasedMinor` is the requested release (held = released + deducted);
+ * Receivables credits it as a `deposit_release` lot capped at the booking's deposit line actually received, net of reversals,
+ * and reports the credited amount in `receivables.booking-refund.credited.v1` (origin `deposit_release`). The deduction's
+ * reason stays on the deposit row, never in the event.
  */
-export const DepositReleasedPayloadSchema = z.object({
-  bookingId: UuidSchema,
-  depositId: UuidSchema,
-  amenityId: UuidSchema,
-  memberId: UuidSchema,
-  accountId: UuidSchema,
-  state: z.enum(['released', 'partially_released', 'forfeited']),
-  heldMinor: Paise,
-  releasedMinor: Paise,
-  deductedMinor: Paise,
-  decidedBy: z.enum(['staff', 'system']),
-  version: z.number().int().min(1),
-});
+export const DepositReleasedPayloadSchema = z
+  .object({
+    bookingId: UuidSchema,
+    depositId: UuidSchema,
+    amenityId: UuidSchema,
+    memberId: UuidSchema,
+    accountId: UuidSchema,
+    state: z.enum(['released', 'partially_released', 'forfeited']),
+    heldMinor: CanonicalPaise,
+    releasedMinor: CanonicalPaise,
+    deductedMinor: CanonicalPaise,
+    decidedBy: z.enum(['staff', 'system']),
+    version: z.number().int().min(1),
+  })
+  .strict()
+  .superRefine((v, ctx) => {
+    const held = paiseOf(v.heldMinor);
+    const rel = paiseOf(v.releasedMinor);
+    const ded = paiseOf(v.deductedMinor);
+    if (held === null || rel === null || ded === null) return;
+    const zero = BigInt(0);
+    if (held !== rel + ded)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['heldMinor'],
+        message: 'held must equal released + deducted',
+      });
+    const fits =
+      v.state === 'released' ? ded === zero : v.state === 'forfeited' ? rel === zero : rel > zero && ded > zero;
+    if (!fits)
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['state'],
+        message: 'released: nothing deducted; forfeited: nothing released; partially released: both above 0',
+      });
+  })
+  .describe(
+    'Deposit released: releasedMinor is the requested release; the credited amount (capped at the deposit received, net of ' +
+      'reversals) is in receivables.booking-refund.credited.v1 with origin deposit_release.',
+  );
 export type DepositReleasedPayload = z.infer<typeof DepositReleasedPayloadSchema>;
 
 /** BKG-10: one reminder of a confirmed booking, due `offsetHours` before the start. */
@@ -177,9 +338,10 @@ export const BOOKINGS_EVENT_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
   // I6 slice 0 (AMN-04, OQ-208): the core plus the optional charge facts (additive).
   'bookings.booking.confirmed.v1': BookingConfirmedPayloadSchema,
   'bookings.booking.pending-approval.v1': BookingCorePayloadSchema,
-  'bookings.booking.approved.v1': BookingLifecyclePayloadSchema,
-  'bookings.booking.rejected.v1': BookingLifecyclePayloadSchema,
-  // I6 slice 0 (BR-BKG-05, OQ-209): the lifecycle plus the optional refund split (additive).
+  // I6 slice 0 (AMN-04, OQ-208, OQ-222): the lifecycle plus the optional charge facts, or the optional system code (additive).
+  'bookings.booking.approved.v1': BookingApprovedPayloadSchema,
+  'bookings.booking.rejected.v1': BookingRejectedPayloadSchema,
+  // I6 slice 0 (BR-BKG-05, OQ-209, OQ-217): the lifecycle plus the optional refund split and system code (additive).
   'bookings.booking.cancelled.v1': BookingCancelledPayloadSchema,
   'bookings.booking.checked-in.v1': BookingLifecyclePayloadSchema,
   'bookings.booking.completed.v1': BookingLifecyclePayloadSchema,
@@ -187,8 +349,9 @@ export const BOOKINGS_EVENT_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
   'bookings.booking.expired.v1': BookingLifecyclePayloadSchema,
   'bookings.booking.reminder-due.v1': ReminderDuePayloadSchema,
   'bookings.amenity.closed.v1': AmenityClosedPayloadSchema,
-  // I6 slice 0 (ADR-0006): the paid-booking saga's bookings events, contracts only until their producers arrive.
-  [BOOKING_PAYMENT_UNPLACED_V1]: BookingPaymentUnplacedPayloadSchema,
-  [BOOKING_REFUND_DUE_V1]: BookingRefundDuePayloadSchema,
-  [DEPOSIT_RELEASED_V1]: DepositReleasedPayloadSchema,
+  // I6 slice 0 (ADR-0006, OQ-128): the paid-booking saga's bookings events in their lenient consumer form, contracts only until
+  // their producers arrive (producers parse with the strict schemas above).
+  [BOOKING_PAYMENT_UNPLACED_V1]: lenientSchema(BookingPaymentUnplacedPayloadSchema),
+  [BOOKING_REFUND_DUE_V1]: lenientSchema(BookingRefundDuePayloadSchema),
+  [DEPOSIT_RELEASED_V1]: lenientSchema(DepositReleasedPayloadSchema),
 };

@@ -396,6 +396,13 @@ export function lenientSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
   if (schema instanceof z.ZodArray) return z.array(lenientSchema(schema.element as z.ZodTypeAny));
   if (schema instanceof z.ZodNullable) return lenientSchema(schema.unwrap() as z.ZodTypeAny).nullable();
   if (schema instanceof z.ZodOptional) return lenientSchema(schema.unwrap() as z.ZodTypeAny).optional();
+  // I6 slice 0 fix (OQ-128): a strict object with payload refines (the paid-booking events) is relaxed inside and keeps its
+  // refines; an effect over anything else (a refined string, a date) is returned unchanged, as before.
+  if (schema instanceof z.ZodEffects) {
+    const inner = schema.innerType() as z.ZodTypeAny;
+    const relaxed = lenientSchema(inner);
+    return relaxed === inner ? schema : new z.ZodEffects({ ...schema._def, schema: relaxed });
+  }
   return schema;
 }
 

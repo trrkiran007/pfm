@@ -28,3 +28,4 @@ export * from './events/receivables-receipt-documents';
 export * from './v1/receivables-p1';
 export * from './events/receivables-p1';
 export * from './events/receivables-bookings';
+export * from './events/paid-booking';

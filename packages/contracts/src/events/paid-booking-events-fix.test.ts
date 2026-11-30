@@ -455,14 +455,16 @@ describe('OQ-128 / F6 payload refines (one test per refine, both sides)', () => 
   });
 
   it('OQ-212 / F6: a booking-payment lot names its payment and an account-credit lot names none', () => {
-    const [pay, cred] = reserved.lots;
-    for (const [lot, good] of [
+    type Lot = { creditId: string; source: string; paymentId: string | null; amountMinor: string };
+    const [pay, cred] = reserved.lots as unknown as [Lot, Lot];
+    const lots: [Lot, boolean][] = [
       [pay, true],
       [cred, true],
       [{ ...pay, paymentId: null }, false],
       [{ ...cred, paymentId: OTHER }, false],
-    ] as const) {
-      const payload = { ...reserved, lots: [lot], totalReservedMinor: lot!.amountMinor };
+    ];
+    for (const [lot, good] of lots) {
+      const payload = { ...reserved, lots: [lot], totalReservedMinor: lot.amountMinor };
       expect(ok(BookingCreditReservedPayloadSchema, payload), JSON.stringify(lot)).toBe(good);
     }
   });
