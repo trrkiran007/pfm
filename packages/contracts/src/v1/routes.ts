@@ -1604,8 +1604,11 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: BD.examples.quoteBooking,
     summary:
       'Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)',
+    description:
+      'BKG-02 / OQ-208 (I6). A paid selection is priced by Receivables on the property-local day of the request: tax per line (half-up), round-off as its own amount, the untaxed deposit and the total, with the charge head, HSN/SAC and collecting entity; the terms hash then covers those charge facts (termsVersion 2; a free quote keeps the I3 terms, version 1). When the property cannot post the charge the answer is 422 BOOKING_CHARGE_NOT_POSTABLE with the reason as the stable `code` of the detail (`charge_head_unusable`, `no_collecting_entity`, `tax_registration_required`, `amount_not_postable`). A consumer quote also carries `credit`, the usable advance credit of the account the booking would be made against (the unit named by `unitId`, which must be one the consumer occupies today, else 400 VALIDATION_FAILED on unitId; the member account in a property without units). `fields` and `include` follow API-08.',
     requirements: ['BKG-01', 'BKG-02', 'AMN-04', 'BR-BKG-07'],
     params: B.AmenityParams,
+    query: B.QuoteQuery,
     body: B.QuoteBody,
     response: B.QuoteResponse,
     errors: [400, 403, 404, 422],
@@ -1619,7 +1622,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     summary:
       'Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key',
     description:
-      'ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is refused until I6 (422 PAID_BOOKING_NOT_AVAILABLE).',
+      'ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); paid holds open with I6 slice 3, until then a charged quote is refused with 422 PAID_BOOKING_NOT_AVAILABLE.',
     requirements: [
       'BKG-03',
       'BKG-05',

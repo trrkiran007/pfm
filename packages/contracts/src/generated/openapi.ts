@@ -2044,7 +2044,9 @@ export interface paths {
     put?: never;
     /**
      * Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)
-     * @description Requirements: BKG-01, BKG-02, AMN-04, BR-BKG-07
+     * @description BKG-02 / OQ-208 (I6). A paid selection is priced by Receivables on the property-local day of the request: tax per line (half-up), round-off as its own amount, the untaxed deposit and the total, with the charge head, HSN/SAC and collecting entity; the terms hash then covers those charge facts (termsVersion 2; a free quote keeps the I3 terms, version 1). When the property cannot post the charge the answer is 422 BOOKING_CHARGE_NOT_POSTABLE with the reason as the stable `code` of the detail (`charge_head_unusable`, `no_collecting_entity`, `tax_registration_required`, `amount_not_postable`). A consumer quote also carries `credit`, the usable advance credit of the account the booking would be made against (the unit named by `unitId`, which must be one the consumer occupies today, else 400 VALIDATION_FAILED on unitId; the member account in a property without units). `fields` and `include` follow API-08.
+     *
+     *     Requirements: BKG-01, BKG-02, AMN-04, BR-BKG-07
      */
     post: operations['quoteBooking'];
     delete?: never;
@@ -2068,7 +2070,7 @@ export interface paths {
     put?: never;
     /**
      * Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key
-     * @description ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is refused until I6 (422 PAID_BOOKING_NOT_AVAILABLE).
+     * @description ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); paid holds open with I6 slice 3, until then a charged quote is refused with 422 PAID_BOOKING_NOT_AVAILABLE.
      *
      *     Requirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08
      */
@@ -5893,7 +5895,7 @@ export interface components {
     };
     /** @enum {string} */
     PriceBasis: 'free' | 'per_slot' | 'per_hour' | 'per_head';
-    AmenityPriceRulesView: {
+    AmenityPricingView: {
       basis: components['schemas']['PriceBasis'];
       /**
        * @description Integer paise (BR-MNY-01).
@@ -5929,6 +5931,8 @@ export interface components {
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       chargeHeadId: string | null;
+      /** @description OQ-228 (I6): true when the paid rule names a live charge head of this property now; false when it names none or one that was edited away or deleted (the amenity cannot be quoted: 422 BOOKING_CHARGE_NOT_POSTABLE, charge_head_unusable); null for a free rule. */
+      chargeHeadUsable: boolean | null;
     };
     AmenityDetail: {
       amenity: components['schemas']['Amenity'];
@@ -5939,7 +5943,7 @@ export interface components {
         /** @example 06:30 */
         closes: string;
       }[];
-      pricing: components['schemas']['AmenityPriceRulesView'];
+      pricing: components['schemas']['AmenityPricingView'];
       cancellationPolicy: {
         hoursBefore: number;
         refundPercent: number;
@@ -6027,6 +6031,43 @@ export interface components {
        */
       endsAt: string;
       reason: string;
+    };
+    AmenityPriceRulesView: {
+      basis: components['schemas']['PriceBasis'];
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      standard: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      deposit: string;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      weekend: string | null;
+      peak: {
+        weekdays: number[];
+        /** @example 06:30 */
+        from: string;
+        /** @example 06:30 */
+        to: string;
+        /**
+         * @description Integer paise (BR-MNY-01).
+         * @example 50000
+         */
+        amount: string;
+      } | null;
+      currency: string;
+      /**
+       * Format: uuid
+       * @description AMN-04 / OQ-208 (I6): the receivables charge head of the fee, or null (a free rule, or a rule set before I6).
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      chargeHeadId: string | null;
     };
     AmenityPriceRulesWriteView: components['schemas']['AmenityPriceRulesView'] & {
       /**
@@ -6156,6 +6197,43 @@ export interface components {
     };
     /** @enum {string} */
     RateKind: 'standard' | 'peak' | 'weekend';
+    /** @description BKG-02 / OQ-208 (I6): the charge Receivables priced for a paid quote (tax per line half-up, round-off, entity); null for a free quote. */
+    BookingQuoteCharge: {
+      /**
+       * Format: uuid
+       * @description The charge head of the fee; null for a deposit alone.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      chargeHeadId: string | null;
+      /** @description The head's rate in basis points (0 without a fee). */
+      taxRateBp: number;
+      hsnSac: string | null;
+      /** @description The fee line description an invoice from the head carries. */
+      lineDescription: string | null;
+      /**
+       * Format: uuid
+       * @description The collecting entity in force on the day of the request (OQ-230).
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      collectingEntityId: string;
+      roundOffEnabled: boolean;
+    } | null;
+    /** @description OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, or when the quote names no unit in a property with units. The defaulter status of BR-BKG-06 is added with I6 slice 7. */
+    BookingQuoteCredit: {
+      /**
+       * Format: uuid
+       * @description The account; null while it has had no posting.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      accountId: string | null;
+      /**
+       * @description Integer paise (BR-MNY-01).
+       * @example 50000
+       */
+      usable: string;
+      /** @description True when the usable credit covers the whole total. */
+      coversTotal: boolean;
+    } | null;
     BookingQuote: {
       /**
        * Format: uuid
@@ -6184,6 +6262,11 @@ export interface components {
        * @example 50000
        */
       total: string;
+      /**
+       * @description BR-MNY-02 (I6): the round-off Receivables priced, its own untaxed amount (0 when the property has round-off off); included in total. Not one of `lines`.
+       * @example -40
+       */
+      roundOff: string;
       requiresPayment: boolean;
       lines: {
         /** @enum {string} */
@@ -6220,6 +6303,10 @@ export interface components {
       }[];
       /** @description BKG-02: echo it back when booking (TERMS_CHANGED on mismatch). */
       termsHash: string;
+      charge: components['schemas']['BookingQuoteCharge'];
+      /** @description BKG-02 (I6): 2 when the terms hash covers the charge facts (fee, tax rate, tax, round-off, deposit, total, charge head, HSN/SAC, entity); 1 for a free quote (the I3 terms). */
+      termsVersion: number;
+      credit?: components['schemas']['BookingQuoteCredit'];
     };
     BookingQuoteRequest: {
       /**
@@ -6230,6 +6317,12 @@ export interface components {
       startsAt: string[];
       /** @default 1 */
       headCount: number;
+      /**
+       * Format: uuid
+       * @description OQ-20 / OQ-213 (I6): the unit the consumer would book for; the quote then shows the usable credit of that unit account. Optional. A unit the consumer does not occupy today is 400 VALIDATION_FAILED on unitId. Staff quotes ignore it.
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      unitId?: string | null;
     };
     /** @enum {string} */
     BookingStatus:
@@ -16761,7 +16854,8 @@ export interface operations {
            *         "weekend": "70000",
            *         "peak": null,
            *         "currency": "INR",
-           *         "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005"
+           *         "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
+           *         "chargeHeadUsable": true
            *       },
            *       "cancellationPolicy": [
            *         {
@@ -18636,7 +18730,10 @@ export interface operations {
   };
   quoteBooking: {
     parameters: {
-      query?: never;
+      query?: {
+        fields?: string;
+        include?: string;
+      };
       header?: {
         'x-client-version'?: string;
       };
@@ -18672,16 +18769,27 @@ export interface operations {
            *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
            *       "currency": "INR",
            *       "headCount": 1,
-           *       "fee": "0",
-           *       "tax": "0",
-           *       "deposit": "0",
-           *       "total": "0",
-           *       "requiresPayment": false,
+           *       "fee": "100000",
+           *       "tax": "18000",
+           *       "deposit": "100000",
+           *       "total": "218000",
+           *       "roundOff": "0",
+           *       "requiresPayment": true,
            *       "lines": [
            *         {
            *           "code": "fee",
-           *           "amount": "0",
-           *           "description": "Free amenity"
+           *           "amount": "100000",
+           *           "description": "Booking fee"
+           *         },
+           *         {
+           *           "code": "tax",
+           *           "amount": "18000",
+           *           "description": "Tax"
+           *         },
+           *         {
+           *           "code": "deposit",
+           *           "amount": "100000",
+           *           "description": "Refundable deposit"
            *         }
            *       ],
            *       "slots": [
@@ -18689,13 +18797,13 @@ export interface operations {
            *           "startsAt": "2026-12-07T04:30:00Z",
            *           "endsAt": "2026-12-07T05:30:00Z",
            *           "rateKind": "standard",
-           *           "amount": "0"
+           *           "amount": "50000"
            *         },
            *         {
            *           "startsAt": "2026-12-07T05:30:00Z",
            *           "endsAt": "2026-12-07T06:30:00Z",
            *           "rateKind": "standard",
-           *           "amount": "0"
+           *           "amount": "50000"
            *         }
            *       ],
            *       "rulesText": "Non-marking shoes only.",
@@ -18709,7 +18817,21 @@ export interface operations {
            *           "refundPercent": 0
            *         }
            *       ],
-           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f"
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "charge": {
+           *         "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
+           *         "taxRateBp": 1800,
+           *         "hsnSac": "999652",
+           *         "lineDescription": "Amenity booking",
+           *         "collectingEntityId": "0196f3c0-6666-7aaa-8bbb-000000000006",
+           *         "roundOffEnabled": true
+           *       },
+           *       "termsVersion": 2,
+           *       "credit": {
+           *         "accountId": "0196f3c0-7777-7aaa-8bbb-000000000007",
+           *         "usable": "250000",
+           *         "coversTotal": true
+           *       }
            *     }
            */
           'application/json': components['schemas']['BookingQuote'];
@@ -18790,7 +18912,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, BOOKING_CHARGE_NOT_POSTABLE. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -19120,7 +19242,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, BOOKING_LIMIT_REACHED, PAID_BOOKING_NOT_AVAILABLE, IDEMPOTENCY_KEY_REUSED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, BOOKING_LIMIT_REACHED, PAID_BOOKING_NOT_AVAILABLE, BOOKING_CHARGE_NOT_POSTABLE, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;

@@ -1,7 +1,7 @@
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
 import { OccupancyTypeSchema } from './residency';
-import { paginated, VersionSchema } from './shared';
+import { paginated, ReadParamsSchema, VersionSchema } from './shared';
 
 /** m10: writes of the weekly hours, price rules and cancellation policy are optimistic on the amenity version. */
 const AmenityVersionRead = z
@@ -22,6 +22,11 @@ const Paise = z
   .string()
   .regex(/^\d{1,10}$/, 'integer paise as a decimal string')
   .openapi({ example: '50000', description: 'Integer paise (BR-MNY-01).' });
+/** BR-MNY-02 (I6 slice 2): a round-off line, positive or negative integer paise as a decimal string. */
+const SignedPaise = z
+  .string()
+  .regex(/^-?\d{1,10}$/, 'integer paise as a decimal string, optionally negative')
+  .openapi({ example: '-40', description: 'Integer paise, may be negative (BR-MNY-01, BR-MNY-02).' });
 const LocalDate = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD')
@@ -212,11 +217,24 @@ export const CancellationPolicyWriteView = z
   .object({ tiers: z.array(Tier), amenityVersion: AmenityVersionRead })
   .openapi('CancellationPolicyWriteView');
 
+/** I6 slice 2 (OQ-228): the amenity detail's pricing, with whether the paid rule's charge head is usable now. */
+export const AmenityPricingView = z
+  .object({
+    // A plain object (not an extension of AmenityPriceRulesView), so the document carries no allOf and the change stays
+    // additive under oasdiff.
+    ...PriceRulesView.shape,
+    chargeHeadUsable: z.boolean().nullable().openapi({
+      description:
+        'OQ-228 (I6): true when the paid rule names a live charge head of this property now; false when it names none or one that was edited away or deleted (the amenity cannot be quoted: 422 BOOKING_CHARGE_NOT_POSTABLE, charge_head_unusable); null for a free rule.',
+    }),
+  })
+  .openapi('AmenityPricingView');
+
 export const AmenityDetailSchema = z
   .object({
     amenity: AmenitySchema,
     schedule: z.array(Window),
-    pricing: PriceRulesView,
+    pricing: AmenityPricingView,
     cancellationPolicy: z.array(Tier),
   })
   .openapi('AmenityDetail');
@@ -250,8 +268,48 @@ export const QuoteBody = z
     amenityId: UuidV7Schema,
     startsAt: z.array(Instant).min(1).max(48),
     headCount: z.number().int().min(1).max(500).default(1),
+    unitId: UuidV7Schema.nullish().openapi({
+      description:
+        'OQ-20 / OQ-213 (I6): the unit the consumer would book for; the quote then shows the usable credit of that unit account. Optional. A unit the consumer does not occupy today is 400 VALIDATION_FAILED on unitId. Staff quotes ignore it.',
+    }),
   })
   .openapi('BookingQuoteRequest');
+
+/** API-08: the quote's read parameters (`fields` trims the top-level fields; `include` names nothing yet, unknown names are ignored). */
+export const QuoteQuery = ReadParamsSchema.openapi('BookingQuoteQuery');
+
+/** OQ-229 (I6 slice 2): the charge facts of a paid quote, as the hold will snapshot them and the terms hash covers them. */
+const QuoteCharge = z
+  .object({
+    chargeHeadId: UuidV7Schema.nullable().openapi({
+      description: 'The charge head of the fee; null for a deposit alone.',
+    }),
+    taxRateBp: z
+      .number()
+      .int()
+      .min(0)
+      .max(10000)
+      .openapi({ description: "The head's rate in basis points (0 without a fee)." }),
+    hsnSac: z.string().nullable(),
+    lineDescription: z
+      .string()
+      .nullable()
+      .openapi({ description: 'The fee line description an invoice from the head carries.' }),
+    collectingEntityId: UuidV7Schema.openapi({
+      description: 'The collecting entity in force on the day of the request (OQ-230).',
+    }),
+    roundOffEnabled: z.boolean(),
+  })
+  .openapi('BookingQuoteCharge');
+
+/** OQ-213 (I6 slice 2): the usable advance credit of the account a consumer's booking would be made against. */
+const QuoteCredit = z
+  .object({
+    accountId: UuidV7Schema.nullable().openapi({ description: 'The account; null while it has had no posting.' }),
+    usable: Paise,
+    coversTotal: z.boolean().openapi({ description: 'True when the usable credit covers the whole total.' }),
+  })
+  .openapi('BookingQuoteCredit');
 
 export const QuoteResponse = z
   .object({
@@ -262,6 +320,10 @@ export const QuoteResponse = z
     tax: Paise,
     deposit: Paise,
     total: Paise,
+    roundOff: SignedPaise.openapi({
+      description:
+        'BR-MNY-02 (I6): the round-off Receivables priced, its own untaxed amount (0 when the property has round-off off); included in total. Not one of `lines`.',
+    }),
     requiresPayment: z.boolean(),
     lines: z.array(z.object({ code: z.enum(['fee', 'tax', 'deposit']), amount: Paise, description: z.string() })),
     slots: z.array(z.object({ startsAt: Instant, endsAt: Instant, rateKind: RateKindSchema, amount: Paise })),
@@ -271,6 +333,18 @@ export const QuoteResponse = z
       .string()
       .regex(/^[0-9a-f]{64}$/)
       .openapi({ description: 'BKG-02: echo it back when booking (TERMS_CHANGED on mismatch).' }),
+    charge: QuoteCharge.nullable().openapi({
+      description:
+        'BKG-02 / OQ-208 (I6): the charge Receivables priced for a paid quote (tax per line half-up, round-off, entity); null for a free quote.',
+    }),
+    termsVersion: z.number().int().min(1).max(2).openapi({
+      description:
+        'BKG-02 (I6): 2 when the terms hash covers the charge facts (fee, tax rate, tax, round-off, deposit, total, charge head, HSN/SAC, entity); 1 for a free quote (the I3 terms).',
+    }),
+    credit: QuoteCredit.nullable().optional().openapi({
+      description:
+        'OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, or when the quote names no unit in a property with units. The defaulter status of BR-BKG-06 is added with I6 slice 7.',
+    }),
   })
   .openapi('BookingQuote');
 

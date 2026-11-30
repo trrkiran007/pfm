@@ -75,23 +75,41 @@ const booking = {
 } as const;
 
 const page = <T>(items: T[]) => ({ items, pageInfo: { nextCursor: null, hasNextPage: false } });
+/** I6 slice 2 (BKG-02, OQ-208, OQ-213): a paid consumer quote: fee 1,000.00, GST 18% 180.00, deposit 1,000.00 untaxed. */
+const ENTITY = '0196f3c0-6666-7aaa-8bbb-000000000006';
+const ACCOUNT = '0196f3c0-7777-7aaa-8bbb-000000000007';
 const quote = {
   amenityId: AMENITY,
   currency: 'INR',
   headCount: 1,
-  fee: '0',
-  tax: '0',
-  deposit: '0',
-  total: '0',
-  requiresPayment: false,
-  lines: [{ code: 'fee', amount: '0', description: 'Free amenity' }],
-  slots: [SLOT_A, SLOT_B].map((s) => ({ ...s, rateKind: 'standard', amount: '0' })),
+  fee: '100000',
+  tax: '18000',
+  deposit: '100000',
+  total: '218000',
+  roundOff: '0',
+  requiresPayment: true,
+  lines: [
+    { code: 'fee', amount: '100000', description: 'Booking fee' },
+    { code: 'tax', amount: '18000', description: 'Tax' },
+    { code: 'deposit', amount: '100000', description: 'Refundable deposit' },
+  ],
+  slots: [SLOT_A, SLOT_B].map((s) => ({ ...s, rateKind: 'standard', amount: '50000' })),
   rulesText: 'Non-marking shoes only.',
   cancellationPolicy: [
     { hoursBefore: 24, refundPercent: 100 },
     { hoursBefore: 0, refundPercent: 0 },
   ],
   termsHash: TERMS,
+  charge: {
+    chargeHeadId: CHARGE_HEAD,
+    taxRateBp: 1800,
+    hsnSac: '999652',
+    lineDescription: 'Amenity booking',
+    collectingEntityId: ENTITY,
+    roundOffEnabled: true,
+  },
+  termsVersion: 2,
+  credit: { accountId: ACCOUNT, usable: '250000', coversTotal: true },
 };
 const policy = [
   { hoursBefore: 48, refundPercent: 100 },
@@ -165,7 +183,8 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED', 'NOT_ELIGIBLE'],
     404: ['NOT_FOUND'],
-    422: ['SLOT_UNAVAILABLE'],
+    // I6 slice 2 (OQ-208, OQ-232): Receivables cannot post the charge; the reason is the stable code of the detail.
+    422: ['SLOT_UNAVAILABLE', 'BOOKING_CHARGE_NOT_POSTABLE'],
   },
   createBooking: {
     400: ['VALIDATION_FAILED', 'TERMS_NOT_ACCEPTED'],
@@ -178,6 +197,8 @@ export const codes = {
       'CAPACITY_EXCEEDED',
       'BOOKING_LIMIT_REACHED',
       'PAID_BOOKING_NOT_AVAILABLE',
+      // I6 slice 2 (OQ-208): the charge is priced before the booking transaction; a refusal comes before any hold.
+      'BOOKING_CHARGE_NOT_POSTABLE',
     ],
   },
   listBookings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
@@ -261,6 +282,7 @@ export const examples = {
         peak: null,
         currency: 'INR',
         chargeHeadId: CHARGE_HEAD,
+        chargeHeadUsable: true,
       },
       cancellationPolicy: policy,
     },
