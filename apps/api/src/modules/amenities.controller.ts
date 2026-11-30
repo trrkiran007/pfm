@@ -258,7 +258,8 @@ export class AmenitiesController {
                 amountMinor: BigInt(b.peak.amount),
               }
             : null,
-          chargeHeadId: b.chargeHeadId ?? null,
+          // F2 (OQ-208): absent keeps the stored head, null clears it; the use case decides.
+          ...(b.chargeHeadId !== undefined ? { chargeHeadId: b.chargeHeadId } : {}),
         },
         b.version,
         meta,

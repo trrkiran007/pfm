@@ -354,38 +354,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const residency = new ResidencyService(residencyDeps);
   const registration = new RegistrationService(residencyDeps);
 
-  // I6 slice 1 (OQ-208): the BookingCharges port, bound to Receivables' published BookingChargeQuery (created with the
-  // receivables dependencies below; the port only calls it once a request runs).
-  const bookingCharges: BookingCharges = {
-    price: (input) => bookingChargeQuery.price(input),
-    usableChargeHeads: (t, p, chargeHeadIds) => bookingChargeQuery.usableChargeHeads(t, p, chargeHeadIds),
-  };
-  const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
-  const bookingsDeps: BookingsDeps = {
-    uow: bookingsUow,
-    denials,
-    ids,
-    clock,
-    properties: {
-      find: async (t, p) => {
-        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
-        return brief ? { timezone: brief.timezone, hasUnits: brief.hasUnits } : null;
-      },
-    },
-    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
-    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
-    structure: { ancestry: (t, p, nodeIds) => registryQueries.getStructureAncestry(t, p, nodeIds) },
-    digest: new Sha256TermsDigest(),
-    members: residencyQueries,
-    charges: bookingCharges,
-    photos: uploads,
-  };
-  const catalogue = new CatalogueService(bookingsDeps);
-  const slots = new SlotService(bookingsDeps);
-  const bookings = new BookingService(bookingsDeps);
-  const lifecycle = new BookingLifecycleService(bookingsDeps);
-  const blackoutImpact = new BlackoutImpactService(bookingsDeps);
-
   // I4 slice 1 (RWA-01): bank details are sealed with the receivables key; a development fallback only outside production.
   const receivablesKek = parseReceivablesKek(secret(env, 'RECEIVABLES_KEK', env.RECEIVABLES_KEK, DEV_RECEIVABLES_KEK));
   const receivablesDeps: ReceivablesDeps = {
@@ -474,6 +442,39 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
         })),
     },
   };
+  // I6 slice 1 (OQ-208, F9): Receivables' published BookingChargeQuery is built from the receivables dependencies before
+  // the bookings dependencies that bind it as their BookingCharges port (no forward reference).
+  const bookingChargeQuery = new BookingChargeQuery(receivablesDeps);
+  const bookingCharges: BookingCharges = {
+    price: (input) => bookingChargeQuery.price(input),
+    usableChargeHeads: (t, p, chargeHeadIds) => bookingChargeQuery.usableChargeHeads(t, p, chargeHeadIds),
+  };
+  const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
+  const bookingsDeps: BookingsDeps = {
+    uow: bookingsUow,
+    denials,
+    ids,
+    clock,
+    properties: {
+      find: async (t, p) => {
+        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
+        return brief ? { timezone: brief.timezone, hasUnits: brief.hasUnits } : null;
+      },
+    },
+    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    structure: { ancestry: (t, p, nodeIds) => registryQueries.getStructureAncestry(t, p, nodeIds) },
+    digest: new Sha256TermsDigest(),
+    members: residencyQueries,
+    charges: bookingCharges,
+    photos: uploads,
+  };
+  const catalogue = new CatalogueService(bookingsDeps);
+  const slots = new SlotService(bookingsDeps);
+  const bookings = new BookingService(bookingsDeps);
+  const lifecycle = new BookingLifecycleService(bookingsDeps);
+  const blackoutImpact = new BlackoutImpactService(bookingsDeps);
+
   // OQ-85: the request hash of a receivables write is keyed under a subkey of the receivables key, never a bare SHA-256.
   const receivablesFingerprintKey = deriveFingerprintKey(receivablesKek);
   // I4 slice 7 (API-07): the documents live in the object store of the S3 settings; a local composition without an endpoint keeps them in memory.
@@ -494,7 +495,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
   });
   const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
-  const bookingChargeQuery = new BookingChargeQuery(receivablesDeps);
   /** BR-ACC-02: residency's facts about the signed-in consumer, read in one batched query per request. */
   const consumerFacts = {
     consumerFacts: async (i: { tenantId: string; propertyId: string; userId: string; asOf: Date }) => {
