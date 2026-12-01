@@ -1,0 +1,329 @@
+import { systemRequest, type AuditEntry, type NotificationPort } from '@propsquare/application-kernel';
+import {
+  decidePaymentArrival,
+  decidePaymentReversal,
+  DEFAULT_BOOKING_SETTINGS,
+  lateSlotCheck,
+  overlapsAnyBlackout,
+  type ArrivalDecision,
+  type ArrivingPayment,
+  type Booking,
+  type UnplacedOutcome,
+} from '@propsquare/domain-bookings';
+import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import { bookingAudit } from './booking-service';
+import { BookingEvents, bookingPayload, chargeFacts, lifecyclePayload } from './events';
+import type { BookingPaymentRow, BookingsMonitor, BookingsTx, BookingsUnitOfWork } from './ports';
+
+/** Inbox consumer names (ADR-0006): stable, part of the dedupe key. */
+export const BOOKING_PAYMENT_CONSUMER = 'bookings.payment-succeeded';
+export const BOOKING_REVERSAL_CONSUMER = 'bookings.payment-reversed';
+/** NFR-13 (I6 plan): booking payments that confirmed nothing; ids and outcome only. */
+export const BOOKING_PAYMENT_UNPLACED_METRIC = 'booking_payment_unplaced';
+/** OQ-217: the staff alert of a confirmed booking whose payment was reversed (ids only). */
+export const BOOKING_PAYMENT_REVERSED_ALERT = 'booking_payment_reversed';
+
+const HOUR_MS = 3_600_000;
+
+export interface BookingPaymentDeciderDeps {
+  readonly uow: BookingsUnitOfWork;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly notifications: NotificationPort;
+  readonly monitor?: BookingsMonitor | undefined;
+}
+
+/** The worker's parse of `receivables.payment.succeeded.v1` (lenient; ids, codes and digit-string paise). */
+export interface PaymentSucceededInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string | null;
+  readonly payload: {
+    readonly paymentId: string;
+    readonly accountId: string;
+    readonly amountMinor: string;
+    readonly realisation: 'final' | 'subject_to_realisation';
+    readonly purpose?: 'invoices' | 'booking' | undefined;
+    readonly bookingId?: string | undefined;
+    readonly captureReview?: 'amount_mismatch' | 'second_capture' | undefined;
+  };
+}
+
+/** The worker's parse of `receivables.payment.reversed.v1` (the fields this consumer reads). */
+export interface PaymentReversedInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string | null;
+  readonly payload: {
+    readonly paymentId: string;
+    readonly accountId: string;
+    readonly purpose?: 'invoices' | 'booking' | undefined;
+    readonly bookingId?: string | undefined;
+  };
+}
+
+export type ArrivalOutcome = 'confirmed' | 'pending_approval' | 'unplaced' | 'ignored' | 'duplicate';
+export type ReversalOutcome = 'cancelled' | 'flagged' | 'recorded' | 'ignored' | 'duplicate';
+
+const systemAudit = (ids: IdGenerator, b: Booking, action: string, before: Booking): AuditEntry => ({
+  action,
+  entityType: 'booking',
+  entityId: b.id,
+  tenantId: b.tenantId,
+  propertyId: b.propertyId,
+  actorUserId: null,
+  actorKind: 'system',
+  meta: systemRequest(ids.next()),
+  before: bookingAudit(before),
+  after: bookingAudit(b),
+});
+
+/**
+ * One decided arrival of money for a booking, in the caller's transaction (amenity lock and booking lock already held): the
+ * moved booking written with its reminders, audit and event (a confirmation carries the charge facts Receivables settles from,
+ * AMN-04), or the unplaced announcement (BR-BKG-03); and its `booking_payment` row. Shared by the payment consumer and pay from
+ * credit (OQ-213).
+ */
+export async function applyArrival(
+  tx: BookingsTx,
+  d: { readonly ids: IdGenerator; readonly monitor?: BookingsMonitor | undefined },
+  decision: ArrivalDecision,
+  input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly before: Booking | null;
+    readonly bookingId: string;
+    readonly accountId: string;
+    readonly amountMinor: bigint;
+    readonly paymentId: string | null;
+    readonly reservationId: string | null;
+    readonly source: 'online' | 'account_credit';
+    readonly now: Date;
+  },
+): Promise<BookingPaymentRow> {
+  const row = (outcome: BookingPaymentRow['outcome'], reason: string | null): BookingPaymentRow => ({
+    id: d.ids.next(),
+    bookingId: input.bookingId,
+    paymentId: input.paymentId,
+    reservationId: input.reservationId,
+    accountId: input.accountId,
+    amountMinor: input.amountMinor,
+    source: input.source,
+    outcome,
+    reason,
+  });
+  if (decision.kind === 'confirm') {
+    const before = input.before as Booking;
+    const next = decision.booking;
+    if (!(await tx.bookings.update(next, before.version, input.now)))
+      throw new Error(`booking ${next.id} changed under its row lock`);
+    if (next.status === 'confirmed') {
+      const settings = (await tx.settings.get()) ?? DEFAULT_BOOKING_SETTINGS;
+      const reminders = settings.reminderOffsetsHours
+        .map((offsetHours) => ({ offsetHours, dueAt: new Date(next.startsAt.getTime() - offsetHours * HOUR_MS) }))
+        .filter((r) => r.dueAt.getTime() > input.now.getTime());
+      if (reminders.length > 0) await tx.bookings.addReminders(next.id, reminders);
+    }
+    const confirmed = next.status === 'confirmed';
+    await tx.audit.record(
+      systemAudit(d.ids, next, confirmed ? 'bookings.booking.confirmed' : 'bookings.booking.pending-approval', before),
+    );
+    await tx.outbox.append({
+      type: confirmed ? BookingEvents.confirmed : BookingEvents.pendingApproval,
+      tenantId: next.tenantId,
+      propertyId: next.propertyId,
+      aggregateId: next.id,
+      payload: confirmed ? { ...bookingPayload(next), ...chargeFacts(next, input.accountId) } : bookingPayload(next),
+    });
+    const r = row(next.status === 'confirmed' ? 'confirmed' : 'pending_approval', null);
+    await tx.payments.insert(r);
+    return r;
+  }
+  const b = input.before;
+  const r = row('unplaced', decision.outcome);
+  await tx.payments.insert(r);
+  if (input.paymentId !== null) {
+    await tx.outbox.append({
+      type: BookingEvents.paymentUnplaced,
+      tenantId: input.tenantId,
+      propertyId: input.propertyId,
+      aggregateId: input.bookingId,
+      payload: unplacedPayload(
+        b,
+        input.bookingId,
+        input.accountId,
+        input.paymentId,
+        input.amountMinor,
+        decision.outcome,
+      ),
+    });
+  }
+  d.monitor?.count(BOOKING_PAYMENT_UNPLACED_METRIC, { bookingId: input.bookingId, outcome: decision.outcome });
+  return r;
+}
+
+const unplacedPayload = (
+  b: Booking | null,
+  bookingId: string,
+  accountId: string,
+  paymentId: string,
+  amountMinor: bigint,
+  outcome: UnplacedOutcome,
+): Record<string, unknown> => ({
+  bookingId,
+  amenityId: b?.amenityId ?? null,
+  memberId: b?.memberId ?? null,
+  unitId: b?.unitId ?? null,
+  accountId,
+  paymentId,
+  amountMinor: amountMinor.toString(),
+  bookingStatus: b?.status ?? null,
+  outcome,
+});
+
+/**
+ * The slot re-check of a late arrival, under the amenity lock (BR-BKG-01, BR-BKG-02, AMN-09): the other bookings that block
+ * time over the booking's range at `now`, the amenity's capacity, and whether it is still open (active, no blackout over it).
+ */
+export async function lateSlotOf(tx: BookingsTx, b: Booking, now: Date) {
+  const amenity = await tx.amenities.get(b.amenityId);
+  if (!amenity) return 'slot_taken' as const;
+  const others = await tx.bookings.overlapping(b.amenityId, b.startsAt, b.blockedUntil);
+  const blackouts = await tx.blackouts.list(b.amenityId);
+  const open = amenity.status === 'active' && !overlapsAnyBlackout(b.startsAt, b.endsAt, blackouts);
+  return lateSlotCheck(b, others, { capacity: amenity.capacity, open }, now);
+}
+
+/**
+ * ADR-0006 steps 4 and 6 (I6 slice 4; BR-BKG-03, OQ-09, OQ-216, OQ-217, OQ-224): the Bookings consumers of Receivables' payment
+ * events. Each event is handled in one bookings transaction with its inbox row. A payment for a booking: the amenity row lock
+ * first, the clock read under it (I3 rule: decisions use the injected clock), then the booking row lock, the decision table,
+ * and one `booking_payment` row per payment id. A reversal touches the booking row alone (it only releases capacity).
+ */
+export class BookingPaymentDecider {
+  constructor(private readonly d: BookingPaymentDeciderDeps) {}
+
+  async paymentSucceeded(e: PaymentSucceededInput): Promise<ArrivalOutcome> {
+    if (e.propertyId === null) throw new Error(`payment event ${e.eventId} has no property`);
+    const p = e.payload;
+    const scope = { tenantId: e.tenantId, propertyId: e.propertyId, userId: null };
+    const result = await this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(BOOKING_PAYMENT_CONSUMER, e.eventId)) return { outcome: 'duplicate' as const };
+      const done = async <T extends ArrivalOutcome>(outcome: T) => {
+        await tx.inbox.record(BOOKING_PAYMENT_CONSUMER, e.eventId, e.tenantId);
+        return { outcome };
+      };
+      if (p.purpose !== 'booking' || !p.bookingId) return done('ignored');
+      if (await tx.payments.forPayment(p.paymentId)) return done('duplicate');
+      const amountMinor = BigInt(p.amountMinor);
+      const payment: ArrivingPayment = {
+        amountMinor,
+        realisation: p.realisation,
+        captureReview: p.captureReview !== undefined,
+      };
+      const found = await tx.bookings.get(p.bookingId);
+      let booking: Booking | null = null;
+      let now = this.d.clock.now();
+      if (found) {
+        // ADR-0006 / I6 plan "the race": the amenity row lock first, then the booking row lock.
+        await tx.amenities.get(found.amenityId, { forUpdate: true });
+        now = this.d.clock.now();
+        booking = await tx.bookings.get(p.bookingId, { forUpdate: true });
+      }
+      const alreadyPaid = booking
+        ? (await tx.payments.ofBooking(booking.id)).some((r) => r.outcome !== 'unplaced')
+        : false;
+      const needsSlot =
+        booking !== null &&
+        !(booking.status === 'held' && booking.holdExpiresAt !== null && booking.holdExpiresAt > now);
+      const slot = needsSlot && booking ? await lateSlotOf(tx, booking, now) : 'free';
+      const decision = decidePaymentArrival({ booking, payment, alreadyPaid, slot, now, source: 'online' });
+      await applyArrival(tx, this.d, decision, {
+        tenantId: e.tenantId,
+        propertyId: scope.propertyId,
+        before: booking,
+        bookingId: p.bookingId,
+        accountId: p.accountId,
+        amountMinor,
+        paymentId: p.paymentId,
+        reservationId: null,
+        source: 'online',
+        now,
+      });
+      if (decision.kind === 'confirm') return done(decision.booking.status as 'confirmed' | 'pending_approval');
+      const r = await done('unplaced' as const);
+      return { ...r, memberId: booking?.memberId ?? null, bookingId: p.bookingId };
+    });
+    // BKG-10 (paid): "payment received but the slot was lost, kept as credit" (notification port fake until I7; ids only).
+    if (result.outcome === 'unplaced' && 'memberId' in result && result.memberId)
+      await this.d.notifications.send({
+        tenantId: e.tenantId,
+        propertyId: e.propertyId,
+        recipient: { memberId: result.memberId },
+        templateKey: 'booking.payment_unplaced',
+        data: { bookingId: result.bookingId, paymentId: p.paymentId, amountMinor: p.amountMinor },
+        idempotencyKey: e.eventId,
+      });
+    return result.outcome;
+  }
+
+  async paymentReversed(e: PaymentReversedInput): Promise<ReversalOutcome> {
+    if (e.propertyId === null) throw new Error(`payment event ${e.eventId} has no property`);
+    const p = e.payload;
+    const scope = { tenantId: e.tenantId, propertyId: e.propertyId, userId: null };
+    const result = await this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(BOOKING_REVERSAL_CONSUMER, e.eventId)) return 'duplicate' as const;
+      const done = async <T extends ReversalOutcome>(outcome: T) => {
+        await tx.inbox.record(BOOKING_REVERSAL_CONSUMER, e.eventId, e.tenantId);
+        return outcome;
+      };
+      if (p.purpose !== 'booking' || !p.bookingId) return done('ignored');
+      const decided = await tx.payments.forPayment(p.paymentId);
+      if (!decided) {
+        // Reordered delivery: the reversal came first; the success that follows must confirm nothing.
+        await tx.payments.insert({
+          id: this.d.ids.next(),
+          bookingId: p.bookingId,
+          paymentId: p.paymentId,
+          reservationId: null,
+          accountId: p.accountId,
+          amountMinor: 0n,
+          source: 'online',
+          outcome: 'unplaced',
+          reason: 'payment_reversed',
+        });
+        return done('recorded');
+      }
+      const booking = await tx.bookings.get(p.bookingId, { forUpdate: true });
+      if (!booking) return done('ignored');
+      const now = this.d.clock.now();
+      const decision = decidePaymentReversal(booking, decided.outcome, now);
+      if (decision.kind === 'none') return done('ignored');
+      const next = decision.booking;
+      if (!(await tx.bookings.update(next, booking.version, now)))
+        throw new Error(`booking ${next.id} changed under its row lock`);
+      if (decision.kind === 'cancel') {
+        await tx.bookings.voidReminders(next.id, now);
+        await tx.audit.record(systemAudit(this.d.ids, next, 'bookings.booking.cancelled', booking));
+        await tx.outbox.append({
+          type: BookingEvents.cancelled,
+          tenantId: next.tenantId,
+          propertyId: next.propertyId,
+          aggregateId: next.id,
+          payload: { ...lifecyclePayload(next), systemReason: 'payment_reversed' },
+        });
+        return done('cancelled');
+      }
+      await tx.audit.record(systemAudit(this.d.ids, next, 'bookings.booking.payment_reversed', booking));
+      return done('flagged');
+    });
+    if (result === 'flagged')
+      this.d.monitor?.alert(BOOKING_PAYMENT_REVERSED_ALERT, {
+        tenantId: e.tenantId,
+        propertyId: e.propertyId,
+        bookingId: p.bookingId ?? '',
+        paymentId: p.paymentId,
+      });
+    return result;
+  }
+}

@@ -1,5 +1,24 @@
 import type { Booking } from '@propsquare/domain-bookings';
 
+/**
+ * I6 slice 4 (AMN-04, OQ-208, OQ-213, ADR-0006 step 5): the charge facts a paid confirmation or approval carries, so Receivables
+ * settles the booking invoice: the booking's account, the option, the head (absent when there is no fee), the rate and the money
+ * in paise. Empty for a free booking.
+ */
+export const chargeFacts = (b: Booking, accountId: string | null): Record<string, unknown> => {
+  if (!b.charge || !b.paymentOption || accountId === null) return {};
+  return {
+    accountId,
+    paymentOption: b.paymentOption,
+    ...(b.charge.chargeHeadId ? { chargeHeadId: b.charge.chargeHeadId } : {}),
+    taxRateBp: b.charge.taxRateBp,
+    feeMinor: b.charge.feeMinor.toString(),
+    taxMinor: b.charge.taxMinor.toString(),
+    roundOffMinor: b.charge.roundOffMinor.toString(),
+    depositMinor: b.charge.depositMinor.toString(),
+  };
+};
+
 /** Outbox event types of the bookings context (CLAUDE.md section 9, I3 plan "Events"). */
 export const BookingEvents = {
   created: 'bookings.booking.created.v1',
@@ -18,6 +37,8 @@ export const BookingEvents = {
   reminderDue: 'bookings.booking.reminder-due.v1',
   /** AMN-09: one closure of an amenity period. */
   amenityClosed: 'bookings.amenity.closed.v1',
+  /** I6 slice 4 (BR-BKG-03, OQ-216): a booking payment that confirmed nothing; the money stays account credit. */
+  paymentUnplaced: 'bookings.booking.payment-unplaced.v1',
 } as const;
 
 export const bookingPayload = (b: Booking): Record<string, unknown> => ({

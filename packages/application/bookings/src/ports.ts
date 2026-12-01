@@ -337,6 +337,32 @@ export interface SettingsRepository {
   save(s: BookingSettings, expectedVersion: number): Promise<boolean>;
 }
 
+/**
+ * I6 slice 4 (OQ-216, ADR-0006 step 4): one decision per arrival of money for a booking (migration 0094): an online payment (its
+ * payment id, unique) or reserved account credit (its reservation, OQ-213). Redelivery and reordering change nothing: a payment
+ * already recorded is never decided again.
+ */
+export interface BookingPaymentRow {
+  readonly id: string;
+  readonly bookingId: string;
+  /** The receivables payment (online); null for account credit. */
+  readonly paymentId: string | null;
+  /** The receivables credit reservation (account credit); null for an online payment. */
+  readonly reservationId: string | null;
+  readonly accountId: string;
+  readonly amountMinor: bigint;
+  readonly source: 'online' | 'account_credit';
+  readonly outcome: 'confirmed' | 'pending_approval' | 'unplaced';
+  /** The unplaced outcome code (OQ-216), or `payment_reversed` for a reversal seen first; null when it confirmed. */
+  readonly reason: string | null;
+}
+
+export interface BookingPaymentRepository {
+  forPayment(paymentId: string): Promise<BookingPaymentRow | null>;
+  ofBooking(bookingId: string): Promise<BookingPaymentRow[]>;
+  insert(row: BookingPaymentRow): Promise<void>;
+}
+
 /** Everything one bookings transaction can touch (its own schema only). */
 export interface BookingsTx {
   /** The context's idempotency ledger on this transaction (ADR-0007): claim and response commit with the effect. */
@@ -350,6 +376,8 @@ export interface BookingsTx {
   readonly settings: SettingsRepository;
   /** ADR-0006: the context's inbox, checked and recorded in the same transaction as a consumer's effect. */
   readonly inbox: BookingInbox;
+  /** I6 slice 4 (OQ-216): the money decisions of bookings (one per payment). */
+  readonly payments: BookingPaymentRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
 }

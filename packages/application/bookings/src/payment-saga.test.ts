@@ -10,10 +10,9 @@ import {
   BOOKING_PAYMENT_CONSUMER,
   BOOKING_REVERSAL_CONSUMER,
   BookingPaymentDecider,
-  type BookingPaymentRow,
   type PaymentSucceededInput,
 } from './payment-saga';
-import type { BookingsTx } from './ports';
+import type { BookingPaymentRow, BookingsTx } from './ports';
 
 /**
  * I6 slice 4 application (BR-BKG-03, BKG-04, BKG-07, OQ-09, OQ-128, OQ-142, OQ-216, OQ-217, OQ-224; ADR-0006 steps 4 and 6). The
