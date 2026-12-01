@@ -191,6 +191,9 @@ export const PaymentSucceededPayloadSchema = z
     // I5 slice 4 fix (OQ-147, additive): what an online payment is for and the booking it pays (I6).
     purpose: z.enum(['invoices', 'booking']).optional(),
     bookingId: UuidSchema.optional(),
+    // I6 slice 4 (OQ-142, OQ-216, additive): a capture posted straight to advance credit and flagged for review; a booking is
+    // never confirmed by it.
+    captureReview: z.enum(['amount_mismatch', 'second_capture']).optional(),
   })
   .strict();
 export type PaymentSucceededPayload = z.infer<typeof PaymentSucceededPayloadSchema>;
