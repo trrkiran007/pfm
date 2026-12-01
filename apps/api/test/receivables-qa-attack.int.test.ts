@@ -539,6 +539,8 @@ describe('OQ-68 / OQ-66 start-month changes re-key the unused series, round and 
     // OQ-223: a fixed mid-month day, so tomorrow (the replacing entity's effective date) never crosses a month and the
     // expected shift, taken from today, is the server's (the test failed on 30 Nov, whose tomorrow starts a December year).
     h.clock.setAt(twentiethOfThisMonth());
+    // OQ-242: before the 20th the clock moves forward past the access token's lifetime; sign in again at the new time.
+    tokenOverride = await freshToken(h, a.admin);
     try {
       const p = await prop('Rekey');
       const first = await postEntity(admin(), p, entityBody({ invoicePrefix: 'RK1', openingPrefix: 'RK2' }));
@@ -601,6 +603,7 @@ describe('OQ-68 / OQ-66 start-month changes re-key the unused series, round and 
       );
       expect(moved[0]!.n).toBe(stored.reduce((t, r) => t + r.version - 1, 0));
     } finally {
+      tokenOverride = null;
       h.clock.reset();
     }
   });
