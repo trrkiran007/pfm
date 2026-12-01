@@ -229,6 +229,9 @@ export class BookingPaymentDecider {
         await tx.amenities.get(found.amenityId, { forUpdate: true });
         now = this.d.clock.now();
         booking = await tx.bookings.get(p.bookingId, { forUpdate: true });
+        // Under the locks a delivery of the same event or payment that ran meanwhile is visible: it decides nothing again.
+        if (await tx.inbox.seen(BOOKING_PAYMENT_CONSUMER, e.eventId)) return { outcome: 'duplicate' as const };
+        if (await tx.payments.forPayment(p.paymentId)) return done('duplicate');
       }
       const alreadyPaid = booking
         ? (await tx.payments.ofBooking(booking.id)).some((r) => r.outcome !== 'unplaced')
@@ -278,6 +281,9 @@ export class BookingPaymentDecider {
         return outcome;
       };
       if (p.purpose !== 'booking' || !p.bookingId) return done('ignored');
+      // The booking row lock first (a reversal only releases capacity): two deliveries of one reversal run one after the other.
+      const locked = await tx.bookings.get(p.bookingId, { forUpdate: true });
+      if (await tx.inbox.seen(BOOKING_REVERSAL_CONSUMER, e.eventId)) return 'duplicate' as const;
       const decided = await tx.payments.forPayment(p.paymentId);
       if (!decided) {
         // Reordered delivery: the reversal came first; the success that follows must confirm nothing.
@@ -294,7 +300,7 @@ export class BookingPaymentDecider {
         });
         return done('recorded');
       }
-      const booking = await tx.bookings.get(p.bookingId, { forUpdate: true });
+      const booking = locked;
       if (!booking) return done('ignored');
       const now = this.d.clock.now();
       const decision = decidePaymentReversal(booking, decided.outcome, now);
