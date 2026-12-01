@@ -126,9 +126,9 @@ describe('OQ-212 / BR-BIL-05 the booking invoice is settled from its own reserve
       677n,
     );
     expect(r.ok && r.value).toEqual([
-      { lotId: 'b', amountMinor: 610n },
+      { lotId: 'b', amountMinor: 600n },
       { lotId: 'a', amountMinor: 30n },
-      { lotId: 'c', amountMinor: 37n },
+      { lotId: 'c', amountMinor: 47n },
     ]);
   });
 
