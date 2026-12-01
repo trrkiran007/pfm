@@ -348,7 +348,8 @@ describe('BKG-04 saga step 1: a consumer online paid selection is held (I6 slice
     expect(probe.checkoutCalls).toHaveLength(0);
   });
 
-  it.each(['account_credit', 'offline', 'add_to_invoice'])(
+  // A6 (I6 slice 4, OQ-213): account_credit opens a hold now (the test after this one); offline and add to invoice stay.
+  it.each(['offline', 'add_to_invoice'])(
     'OQ-40: option %s is still 422 PAID_BOOKING_NOT_AVAILABLE; nothing written',
     async (paymentOption) => {
       const probe = newProbe();
@@ -358,6 +359,15 @@ describe('BKG-04 saga step 1: a consumer online paid selection is held (I6 slice
       expect(probe.outbox).toHaveLength(0);
     },
   );
+
+  it('OQ-213 (I6 slice 4): a consumer account_credit selection is held like an online one, announced as created only', async () => {
+    const probe = newProbe();
+    const r = await create(probe, consumer, await hashFor(), { paymentOption: 'account_credit' });
+    expect(r.ok, JSON.stringify(!r.ok && r.error)).toBe(true);
+    expect(probe.inserted[0]).toMatchObject({ status: 'held', paymentOption: 'account_credit' });
+    expect(probe.outbox.map((e) => e.type)).toEqual(['bookings.booking.created.v1']);
+    expect(probe.checkoutCalls).toHaveLength(0);
+  });
 
   it('OQ-40: staff naming online for a member is still 422 PAID_BOOKING_NOT_AVAILABLE (staff options arrive with slice 6)', async () => {
     const probe = newProbe();
