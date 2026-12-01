@@ -152,6 +152,20 @@ export const quoteView = (v: QuoteView) => ({
             }
           : null,
       }),
+  // PAY-09 / OQ-246 (I6 slice 3 fix, R17): consumers only, present only while a convenience fee applies.
+  ...(v.convenienceFees
+    ? {
+        convenienceFees: {
+          methodRequired: v.convenienceFees.methodRequired,
+          methods: v.convenienceFees.methods.map((m) => ({
+            method: m.method,
+            bearer: m.bearer,
+            convenienceFee: m.convenienceFeeMinor.toString(),
+            amountPayable: m.orderAmountMinor.toString(),
+          })),
+        },
+      }
+    : {}),
 });
 
 /** BKG-03 / BKG-09: the booking as the contract shows it (money as integer paise strings). */
@@ -202,4 +216,12 @@ export const bookingPaymentOrderView = (o: BookingPaymentOrderDto) => ({
   checkout: { provider: o.checkout.provider, keyId: o.checkout.keyId, orderId: o.checkout.orderId },
   holdExpiresAt: o.holdExpiresAt,
   checkoutTimeoutSeconds: o.checkoutTimeoutSeconds,
+  // PAY-09 / OQ-08 (I6 slice 3 fix, R17): only when the payer bears a convenience fee.
+  ...(o.convenienceFee
+    ? {
+        convenienceFee: { method: o.convenienceFee.method, amount: o.convenienceFee.amountMinor },
+        ...(o.orderAmountMinor ? { orderAmount: o.orderAmountMinor } : {}),
+        ...(o.checkoutRestriction ? { checkoutRestriction: { method: o.checkoutRestriction.method } } : {}),
+      }
+    : {}),
 });

@@ -491,8 +491,13 @@ describe('BKG-04 / PAY-01 saga step 2: the resident opens the payment order of t
     const a1 = await order(resident, P, first, key);
     expect(a1.status, JSON.stringify(a1.body)).toBe(201);
     const a2 = await order(resident, P, first, key);
-    expect([a2.status, a2.body]).toEqual([201, a1.body]);
-    const otherBody = await order(resident, P, first, key, { note: 'x' });
+    // I6 slice 3 fix F3 (OQ-218): a replay answers the hold remaining at the replay; everything else is the first answer.
+    const { checkoutTimeoutSeconds: t1, ...first1 } = a1.body;
+    const { checkoutTimeoutSeconds: t2, ...first2 } = a2.body;
+    expect([a2.status, first2]).toEqual([201, first1]);
+    expect(t2).toBeLessThanOrEqual(t1);
+    // I6 slice 3 fix F6: the body is strict (method, convenienceFee); another valid body with the key is the reuse.
+    const otherBody = await order(resident, P, first, key, { method: 'upi' });
     expect([otherBody.status, otherBody.body.error?.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED']);
     const otherBooking = await order(resident, P, second, key);
     expect([otherBooking.status, otherBooking.body.error?.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED']);

@@ -9,6 +9,7 @@ import {
   CancelBody,
   ClosureBody,
   CreateBookingBody,
+  OpenBookingPaymentOrderBody,
   QuoteBody,
   QuoteQuery,
   RejectBody,
@@ -111,15 +112,22 @@ export class BookingsController {
     @CurrentActor() actor: Actor,
     @Param('propertyId', ParseUuidV7Pipe) id: string,
     @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
     @Meta() meta: RequestMeta,
     @IdempotencyKey() idem: BoundIdempotency,
   ) {
     const p = parse(BookingParams, { propertyId: id, bookingId });
+    // PAY-09 / R17 (I6 slice 3 fix): the online method and the convenience fee the quote showed; both optional.
+    const b = parse(OpenBookingPaymentOrderBody, body ?? {});
     const r = unwrap(
       await this.s.bookingPayments.openOrder(
         actor,
         p.propertyId,
         p.bookingId,
+        {
+          method: b.method ?? null,
+          convenienceFeeMinor: b.convenienceFee === undefined ? null : BigInt(b.convenienceFee),
+        },
         { key: idem.key, requestHash: idem.requestHash },
         meta,
       ),
