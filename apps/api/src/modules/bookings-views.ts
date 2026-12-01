@@ -1,5 +1,11 @@
 import type { Page } from '@propsquare/application-kernel';
-import type { AmenityDetail, AvailabilityView, BookingDto, QuoteView } from '@propsquare/application-bookings';
+import type {
+  AmenityDetail,
+  AvailabilityView,
+  BookingDto,
+  BookingPaymentOrderDto,
+  QuoteView,
+} from '@propsquare/application-bookings';
 import {
   formatMinute,
   type Amenity,
@@ -8,6 +14,8 @@ import {
   type PriceTable,
   type WeeklyWindow,
 } from '@propsquare/application-bookings';
+
+import { shape } from '../http/shape';
 
 /** Presentation mapping: domain objects to the contract shapes (no domain entities leave the API, CLAUDE.md section 4). */
 
@@ -169,9 +177,29 @@ export const bookingView = (b: BookingDto) => ({
   cancelInitiator: b.cancelInitiator,
   cancelReason: b.cancelReason,
   version: b.version,
+  // I6 slice 3 (BKG-04, OQ-229, OQ-235): the hold, the payment option and the charge snapshot. A response stored for an
+  // idempotent replay before slice 3 has none of them: null, round-off 0 and the total of fee, tax and deposit.
+  holdExpiresAt: b.holdExpiresAt ?? null,
+  paymentOption: b.paymentOption ?? null,
+  roundOff: b.roundOffMinor ?? '0',
+  total: b.totalMinor ?? (BigInt(b.feeMinor) + BigInt(b.taxMinor) + BigInt(b.depositMinor)).toString(),
+  charge: b.charge ?? null,
 });
 
-export const bookingPageOut = (p: Page<BookingDto>) => ({
-  items: p.items.map(bookingView),
+/** API-08: `fields` trims each booking's top-level fields (`id` always kept); `include` names nothing yet. */
+export const bookingPageOut = (p: Page<BookingDto>, fields: Set<string> = new Set()) => ({
+  items: p.items.map((b) => shape(bookingView(b), fields)),
   pageInfo: { nextCursor: p.nextCursor, hasNextPage: p.nextCursor !== null },
+});
+
+/** BKG-04 / PAY-01 / OQ-218 (I6 slice 3): the payment order of a held booking (hosted checkout data only, BR-PAY-09). */
+export const bookingPaymentOrderView = (o: BookingPaymentOrderDto) => ({
+  bookingId: o.bookingId,
+  paymentId: o.paymentId,
+  state: o.state,
+  amount: o.amountMinor,
+  currency: o.currency,
+  checkout: { provider: o.checkout.provider, keyId: o.checkout.keyId, orderId: o.checkout.orderId },
+  holdExpiresAt: o.holdExpiresAt,
+  checkoutTimeoutSeconds: o.checkoutTimeoutSeconds,
 });

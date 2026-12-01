@@ -3,6 +3,7 @@ import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   BookingListQuery,
   BookingParams,
+  BookingReadQuery,
   BookingSettingsBody,
   BookingSettingsParams,
   CancelBody,
@@ -21,7 +22,7 @@ import { parse, unwrap } from '../http/result';
 import { parseList, shape } from '../http/shape';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
 import { SERVICES, type AppServices } from '../composition/tokens';
-import { bookingPageOut, bookingView, quoteView } from './bookings-views';
+import { bookingPageOut, bookingPaymentOrderView, bookingView, quoteView } from './bookings-views';
 
 /** A property-local calendar date from the query, or a 400 naming the field (API-08). */
 const localDate = (value: string | undefined, field: string): LocalDate | undefined => {
@@ -90,12 +91,40 @@ export class BookingsController {
           unitId: b.unitId ?? null,
           memberId: b.memberId ?? null,
           acceptedTermsHash: b.acceptedTermsHash ?? null,
+          // I6 slice 3 (BKG-04): a consumer's online paid selection is held; absent keeps the interim refusal (OQ-40).
+          paymentOption: b.paymentOption ?? null,
           idempotency: { key: idem.key, requestHash: idem.requestHash },
         },
         meta,
       ),
     );
     return bookingView(r.body);
+  }
+
+  /**
+   * BKG-04 / PAY-01 (I6 slice 3, ADR-0006 step 2): the consumer opens the online payment order of their held paid booking.
+   * Idempotency-Key required (ADR-0007); the answer is the hosted checkout data and the remaining hold (OQ-218).
+   */
+  @Post(':propertyId/bookings/:bookingId/payment-order')
+  @Idempotent()
+  async openPaymentOrder(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const p = parse(BookingParams, { propertyId: id, bookingId });
+    const r = unwrap(
+      await this.s.bookingPayments.openOrder(
+        actor,
+        p.propertyId,
+        p.bookingId,
+        { key: idem.key, requestHash: idem.requestHash },
+        meta,
+      ),
+    );
+    return bookingPaymentOrderView(r.body);
   }
 
   /** BKG-09: staff calendar and daily list (filters: amenity, member, status, date range); consumers see their own. */
@@ -123,7 +152,8 @@ export class BookingsController {
         meta,
       ),
     );
-    return bookingPageOut(page);
+    // API-08 (I6 slice 3): `fields` trims each booking; `include` names nothing yet.
+    return bookingPageOut(page, parseList(query.fields));
   }
 
   @Get(':propertyId/bookings/:bookingId')
@@ -131,10 +161,16 @@ export class BookingsController {
     @CurrentActor() actor: Actor,
     @Param('propertyId', ParseUuidV7Pipe) id: string,
     @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Query() query: unknown,
     @Meta() meta: RequestMeta,
   ) {
     const p = parse(BookingParams, { propertyId: id, bookingId });
-    return bookingView(unwrap(await this.s.bookings.get(actor, p.propertyId, p.bookingId, meta)));
+    // API-08 (I6 slice 3): `fields` trims the top-level fields; `include` names nothing yet.
+    const q = parse(BookingReadQuery, query);
+    return shape(
+      bookingView(unwrap(await this.s.bookings.get(actor, p.propertyId, p.bookingId, meta))),
+      parseList(q.fields),
+    );
   }
 
   /** BKG-07: approve a pending booking (booking:update, OQ-38). */

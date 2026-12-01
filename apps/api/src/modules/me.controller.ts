@@ -1,12 +1,13 @@
 import { Body, Controller, Delete, Get, HttpCode, Inject, Param, Patch, Put, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
-import { ChangePasswordBody, MyBookingsQuery, PatchMemberBody } from '@propsquare/contracts';
+import { ChangePasswordBody, MyBookingQuery, MyBookingsQuery, PatchMemberBody } from '@propsquare/contracts';
 import type { Actor } from '@propsquare/shared-kernel';
 import { SERVICES, type AppServices } from '../composition/tokens';
 import { CurrentActor, Meta } from '../http/decorators';
 import { parse, unwrap } from '../http/result';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
 import { ApiError } from '../http/api-error';
+import { parseList, shape } from '../http/shape';
 import { bookingPageOut, bookingView } from './bookings-views';
 import { memberView } from './residency-views';
 
@@ -67,6 +68,8 @@ export class MeController {
           meta,
         ),
       ),
+      // API-08 (I6 slice 3): `fields` trims each booking; `include` names nothing yet.
+      parseList(query.fields),
     );
   }
 
@@ -78,13 +81,16 @@ export class MeController {
     @Query() q: unknown,
     @Meta() meta: RequestMeta,
   ) {
-    const query = parse(MyBookingsQuery.pick({ propertyId: true }), q);
+    const query = parse(MyBookingQuery, q);
     const propertyId = query.propertyId ?? actor.activePropertyId;
     if (!propertyId)
       throw new ApiError(400, 'VALIDATION_FAILED', 'Validation failed', [
         { field: 'propertyId', message: 'choose a property, or sign in to one' },
       ]);
-    return bookingView(unwrap(await this.s.bookings.getMine(actor, propertyId, bookingId, meta)));
+    return shape(
+      bookingView(unwrap(await this.s.bookings.getMine(actor, propertyId, bookingId, meta))),
+      parseList(query.fields),
+    );
   }
 
   /** IAM-06 / ORG-08: tenants and properties the user can switch to, with display names. */
