@@ -2,6 +2,7 @@ import type {
   BlackoutImpactService,
   BookingLifecycleService,
   BookingCharges,
+  BookingPaymentService,
   BookingService,
   CatalogueService,
   SlotService,
@@ -82,6 +83,8 @@ export interface AppServices {
   readonly slots: SlotService;
   readonly bookings: BookingService;
   readonly lifecycle: BookingLifecycleService;
+  /** I6 slice 3 (BKG-04, PAY-01): the payment order of a consumer's held paid booking (Receivables' BookingCheckout). */
+  readonly bookingPayments: BookingPaymentService;
   /** I6 slice 1 (OQ-208): Receivables' published booking-charge query, as the BookingCharges port of Bookings. */
   readonly bookingCharges: BookingCharges;
   /** I4 slice 1: collecting entity (RWA-01), billing settings (BIL-04) and number series (ADM-04). */

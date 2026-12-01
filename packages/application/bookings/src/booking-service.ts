@@ -20,6 +20,7 @@ import {
   defaultPriceTable,
   DEFAULT_BOOKING_SETTINGS,
   DEFAULT_CANCELLATION_TIERS,
+  PAYMENT_OPTIONS,
   quoteBooking,
   selectSlots,
   slotGrid,
@@ -28,7 +29,9 @@ import {
   type Booking,
   type BookingChargeSnapshot,
   type BookingState,
+  type HoldPayment,
   type OccupancyType,
+  type PaymentOption,
 } from '@propsquare/domain-bookings';
 import {
   addDays,
@@ -65,6 +68,8 @@ interface PrePriced {
   readonly chargeHeadId: string | null;
   readonly feeMinor: bigint;
   readonly depositMinor: bigint;
+  /** I6 slice 3 (OQ-230, OQ-235): the property-local day the charge was priced on, stored with the hold as `priced_on`. */
+  readonly pricedOn: LocalDate;
   readonly outcome: Result<BookingChargeSnapshot, DomainError>;
 }
 
@@ -85,6 +90,11 @@ export interface CreateBookingInput {
   readonly memberId: string | null;
   /** BKG-02: the terms hash the consumer saw in the quote. */
   readonly acceptedTermsHash: string | null;
+  /**
+   * I6 slice 3 (BKG-04): how a paid selection is paid. `online` (a consumer) opens a hold; absent or another option keeps the
+   * interim 422 PAID_BOOKING_NOT_AVAILABLE until its slice (OQ-40). A free selection takes none.
+   */
+  readonly paymentOption?: PaymentOption | null;
   /** ADR-0007: the Idempotency-Key and the request hash computed by presentation. */
   readonly idempotency: { readonly key: string; readonly requestHash: string };
 }
@@ -150,6 +160,8 @@ export class BookingService {
     if (!input.acceptedTermsHash) {
       return err(domainError(BookingErrorCodes.TERMS_NOT_ACCEPTED, 'The booking terms must be accepted first'));
     }
+    if (input.paymentOption != null && !(PAYMENT_OPTIONS as readonly string[]).includes(input.paymentOption))
+      return err(validation('paymentOption', `must be one of ${PAYMENT_OPTIONS.join(', ')}`));
     if (scope.hasUnits && input.unitId === null) return err(validation('unitId', 'required in a property with units'));
     if (input.unitId !== null && !isUuid(input.unitId)) return err(validation('unitId', 'must be a UUID or null'));
 
@@ -429,7 +441,20 @@ export class BookingService {
     });
     if (!limits.ok) return limits;
 
-    // 8. The booking (BKG-03, BR-BKG-08 snapshot). A charged quote is refused here until I6 (OQ-40).
+    // 8. The booking (BKG-03, BR-BKG-08 snapshot). I6 slice 3 (BKG-04): a consumer's online paid selection is held until the
+    //    injected clock plus the stored hold minutes, with the snapshot priced before this transaction; every other option is
+    //    still refused (OQ-40).
+    const settings = (await tx.settings.get()) ?? DEFAULT_BOOKING_SETTINGS;
+    const payment: HoldPayment | null =
+      input.paymentOption != null
+        ? {
+            option: input.paymentOption,
+            charge: snapshot,
+            pricedOn: prePriced?.pricedOn ?? null,
+            now,
+            holdMinutes: settings.holdMinutes,
+          }
+        : null;
     const created = createBooking({
       id: this.d.ids.next(),
       tenantId,
@@ -459,6 +484,7 @@ export class BookingService {
       },
       cancellationTiers: ctx.policy,
       createdByKind: scope.own ? 'consumer' : 'staff',
+      payment,
     });
     if (!created.ok) return created;
     const booking = created.value;
@@ -467,7 +493,6 @@ export class BookingService {
     //    (BKG-10), audit and outbox, all in this transaction (ADR-0006, ADR-0007).
     await tx.bookings.insert(booking);
     if (booking.status === 'confirmed') {
-      const settings = (await tx.settings.get()) ?? DEFAULT_BOOKING_SETTINGS;
       const reminders = settings.reminderOffsetsHours
         .map((offsetHours) => ({ offsetHours, dueAt: new Date(booking.startsAt.getTime() - offsetHours * HOUR_MS) }))
         .filter((r) => r.dueAt.getTime() > now.getTime());
@@ -489,13 +514,16 @@ export class BookingService {
       aggregateId: booking.id,
       payload: bookingPayload(booking),
     });
-    await tx.outbox.append({
-      type: booking.status === 'confirmed' ? BookingEvents.confirmed : BookingEvents.pendingApproval,
-      tenantId,
-      propertyId,
-      aggregateId: booking.id,
-      payload: bookingPayload(booking),
-    });
+    // ADR-0006 step 1: a hold is announced as created only; it confirms (or waits for approval) on its payment (slice 4).
+    if (booking.status !== 'held') {
+      await tx.outbox.append({
+        type: booking.status === 'confirmed' ? BookingEvents.confirmed : BookingEvents.pendingApproval,
+        tenantId,
+        propertyId,
+        aggregateId: booking.id,
+        payload: bookingPayload(booking),
+      });
+    }
     return ok(booking);
   }
 
@@ -546,19 +574,23 @@ export class BookingService {
       depositMinor: read.quote.depositMinor,
     };
     // F2 (owner R12): with billing disabled a paid selection is never priced; the refusal waits for the slot decisions.
+    // OQ-230: the property-local day of the request, priced on and stored with the hold (OQ-235).
+    const pricedOn = localDateInZone(this.d.clock.now(), zone);
     if (!(await billingEnabled(this.d, scope.tenantId, propertyId)))
-      return ok({ ...priced, outcome: err(billingDisabled()) });
+      return ok({ ...priced, pricedOn, outcome: err(billingDisabled()) });
     const snapshot = await priceSelection(
       this.d,
       { tenantId: scope.tenantId, propertyId, timezone: zone },
       read.quote,
       read.chargeHeadId,
+      pricedOn,
     );
     // F6: an internal invariant is answered at once (already counted and alerted); it is no decision about the slots.
     if (!snapshot.ok && snapshot.error.code === BookingErrorCodes.BOOKING_CHARGE_INVARIANT) return snapshot;
     if (snapshot.ok && snapshot.value === null) return ok(null);
     return ok({
       ...priced,
+      pricedOn,
       outcome: snapshot.ok ? ok(snapshot.value!) : err(snapshot.error),
     });
   }

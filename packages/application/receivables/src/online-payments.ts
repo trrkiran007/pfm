@@ -41,6 +41,8 @@ import { liveAllocationRows } from './payment-money';
 import type { ReceiptRefDto, ReceiptTokenIssuer } from './payments';
 import { enterPostingGate, type PostingContext } from './posting';
 import type {
+  AccountParty,
+  GatewayCredentialRow,
   GatewayEventOutcome,
   GatewayMonitor,
   GatewayPayment,
@@ -114,6 +116,44 @@ const SIGNATURE = /^[0-9a-f]{64}$/;
 interface IdempotencyKeyInput {
   readonly key: string;
   readonly requestHash: string;
+}
+
+/** OQ-239: a booking order never asks more than a booking quote can state (10-digit paise). */
+export const MAX_BOOKING_ORDER_MINOR = 9_999_999_999n;
+
+/**
+ * I6 slice 3 (BKG-04, PAY-01, OQ-147, OQ-235): Bookings' request for the order of a held paid booking. Plain values; bigint paise.
+ * The party is the booking's account holder (its unit, or its member in a property without units, OQ-20); the collecting
+ * entity and the amount are the booking's charge snapshot.
+ */
+export interface BookingOrderRequest {
+  readonly tenantId: string;
+  readonly propertyId: string;
+  /** The property's timezone (the payment date and the entity in force are its local day, BR-MNY-06). */
+  readonly timezone: string;
+  readonly bookingId: string;
+  readonly party: AccountParty;
+  readonly amountMinor: bigint;
+  readonly collectingEntityId: string;
+  readonly actor: Actor;
+  readonly meta: RequestMeta;
+}
+
+/**
+ * Idempotent per booking (I6 plan, BookingCheckout): the order is kept under a key derived from the booking id, with a hash of
+ * what was asked (booking, party, amount, entity), so a second request for the same booking answers the kept payment.
+ */
+function bookingOrderKey(input: BookingOrderRequest): IdempotencyKeyInput {
+  return {
+    key: `booking-order:${input.bookingId}`,
+    requestHash: [
+      'booking-order',
+      input.bookingId,
+      `${input.party.kind}:${input.party.id}`,
+      input.amountMinor.toString(),
+      input.collectingEntityId,
+    ].join('|'),
+  };
 }
 
 /** PAY-01: the order a client opens hosted checkout with, and later the state of its payment. Never a secret (BR-PAY-09). */
@@ -475,28 +515,12 @@ export class OnlinePaymentService {
 
     // 2. The gateway order, outside any transaction; our payment id is its receipt (ids only in the notes).
     const paymentId = this.d.ids.next();
-    let order;
-    try {
-      order = await this.gateway.createOrder(credential, {
-        amountMinor: orderMinor,
-        currency: 'INR',
-        receipt: paymentId,
-        // C1: only when the payer bears a fee for the method (so every other order is asked exactly as before).
-        ...(feeMinor > 0n && withFee?.method ? { method: withFee.method } : {}),
-        notes: { paymentId, propertyId },
-      });
-    } catch {
-      this.monitor.alert(GATEWAY_UNAVAILABLE_ALERT, { tenantId: e.tenantId, propertyId, call: 'create_order' });
-      return err(unavailable());
-    }
-    if (order.amountMinor !== orderMinor || order.currency !== 'INR' || !GATEWAY_ID.test(order.orderId)) {
-      this.monitor.alert(GATEWAY_UNAVAILABLE_ALERT, {
-        tenantId: e.tenantId,
-        propertyId,
-        call: 'create_order_mismatch',
-      });
-      return err(unavailable());
-    }
+    const opened = await this.gatewayOrder(e.tenantId, propertyId, credential, paymentId, orderMinor, {
+      // C1: only when the payer bears a fee for the method (so every other order is asked exactly as before).
+      ...(feeMinor > 0n && withFee?.method ? { method: withFee.method } : {}),
+    });
+    if (!opened.ok) return opened;
+    const order = opened.value;
 
     // 3. The payment `initiated`, keyed (ADR-0007), under the gate and the payer's account (ADR-0015 addendum E).
     return abortable(() =>
@@ -582,6 +606,184 @@ export class OnlinePaymentService {
         const body = await this.viewOf(tx, id);
         if (!body) throw new Error('the online payment response was not built');
         return ok({ status: written.status, body, replayed: written.replayed });
+      }),
+    );
+  }
+
+  /**
+   * PAY-01 / BR-PAY-01: the gateway order of one payment, outside any transaction (ADR-0007); our payment id is its receipt and
+   * the notes carry ids only. An unreachable gateway, or an answer that is not the order asked for, alerts and is
+   * GATEWAY_UNAVAILABLE with nothing stored. Shared by the invoice orders (I5) and the booking orders (I6 slice 3).
+   */
+  private async gatewayOrder(
+    tenantId: string,
+    propertyId: string,
+    credential: GatewayCredentialRow,
+    paymentId: string,
+    orderMinor: bigint,
+    extra: { readonly method?: ConvenienceFeeMethod },
+  ): R<{ readonly orderId: string; readonly amountMinor: bigint }> {
+    let order;
+    try {
+      order = await this.gateway.createOrder(credential, {
+        amountMinor: orderMinor,
+        currency: 'INR',
+        receipt: paymentId,
+        ...extra,
+        notes: { paymentId, propertyId },
+      });
+    } catch {
+      this.monitor.alert(GATEWAY_UNAVAILABLE_ALERT, { tenantId, propertyId, call: 'create_order' });
+      return err(unavailable());
+    }
+    if (order.amountMinor !== orderMinor || order.currency !== 'INR' || !GATEWAY_ID.test(order.orderId)) {
+      this.monitor.alert(GATEWAY_UNAVAILABLE_ALERT, { tenantId, propertyId, call: 'create_order_mismatch' });
+      return err(unavailable());
+    }
+    return ok({ orderId: order.orderId, amountMinor: order.amountMinor });
+  }
+
+  // ---------- Booking orders (I6 slice 3: BKG-04, PAY-01, OQ-147, OQ-218, OQ-235) ----------
+
+  /**
+   * ADR-0006 step 2 (I6 slice 3): the online order of a held paid booking, for Bookings' published command `BookingCheckout`.
+   * The I5 order with `purpose = booking`, the booking as its reference, no invoices, the snapshot total (no convenience fee)
+   * and the order validity unchanged (OQ-141, OQ-218). Bookings decided who may pay (the consumer of the booking) and that the
+   * hold is live; Receivables decides the money: billing enabled (R12), the shared per-user order limit (NFR-07), the entity
+   * in force must still be the snapshot's (OQ-235, owner ruling R10: else 409 COLLECTING_ENTITY_CHANGED and the client
+   * re-quotes), its live credential (PAY-08), and the booking's account (created at its first use, OQ-64). Idempotent per
+   * booking: the order is kept under a key derived from the booking, so asking again answers the same payment without a
+   * second gateway order.
+   */
+  async openBookingOrder(input: BookingOrderRequest): R<OnlinePaymentDto> {
+    const { tenantId, propertyId, actor, meta } = input;
+    if (!isUuid(input.bookingId)) return err(invalid('bookingId', 'must be a booking id'));
+    if ((input.party.kind !== 'unit' && input.party.kind !== 'member') || !isUuid(input.party.id))
+      return err(invalid('party', 'must name a unit or a member by id'));
+    if (!isUuid(input.collectingEntityId)) return err(invalid('collectingEntityId', 'must be a collecting entity id'));
+    if (input.amountMinor < 1n || input.amountMinor > MAX_BOOKING_ORDER_MINOR)
+      return err(invalid('amountMinor', `must be 1 to ${MAX_BOOKING_ORDER_MINOR} paise`));
+    if (!(await this.d.modules.isEnabled(tenantId, propertyId, 'billing')))
+      return err(
+        domainError('MODULE_DISABLED', 'The billing module is not enabled for this property', [{ module: 'billing' }]),
+      );
+    const scope = { tenantId, propertyId, userId: actor.userId };
+    const idem = bookingOrderKey(input);
+    // Idempotent per booking: an order already kept for this booking is answered as it is now.
+    const stored = await this.d.uow.storedIdempotency(scope, actor.userId, idem.key);
+    if (stored && stored.statusCode !== null && stored.requestHash === idem.requestHash) {
+      const { paymentId } = stored.response as { paymentId: string };
+      const body = await this.d.uow.run(scope, (tx) => this.viewOf(tx, paymentId));
+      if (!body) throw new Error('the stored booking payment was not found');
+      return ok(body);
+    }
+    const hit = await this.d.numberLookups.hit(
+      `online-order:${tenantId}:${actor.userId}`,
+      ONLINE_ORDERS_PER_HOUR,
+      3600,
+    );
+    if (!hit.allowed) return limited('1h', ONLINE_ORDERS_PER_HOUR);
+    const ctx = { timezone: input.timezone, clock: this.d.clock };
+    const entityChanged = () =>
+      domainError(
+        AppErrorCodes.COLLECTING_ENTITY_CHANGED,
+        'The collecting entity changed since the quote; quote again',
+        [{ reason: 'entity_changed' }],
+      );
+
+    // 1. Read and decide: the entity in force now must be the snapshot's, with a live credential.
+    const planned = await abortable(() =>
+      this.d.uow.run(scope, async (tx) => {
+        const gate = await enterPostingGate(tx, ctx);
+        if (gate.entity.id !== input.collectingEntityId) return err(entityChanged());
+        const credential = await tx.gatewayCredentials.liveFor(gate.entity.id);
+        if (!credential)
+          return err(
+            domainError(
+              OnlinePaymentErrorCodes.GATEWAY_NOT_CONFIGURED,
+              'The collecting entity has no payment gateway credential (PAY-08)',
+            ),
+          );
+        return ok({ credential, today: gate.today });
+      }),
+    );
+    if (!planned.ok) return planned;
+    const { credential, today } = planned.value;
+
+    // 2. The gateway order, outside any transaction.
+    const paymentId = this.d.ids.next();
+    const opened = await this.gatewayOrder(tenantId, propertyId, credential, paymentId, input.amountMinor, {});
+    if (!opened.ok) return opened;
+
+    // 3. The payment `initiated`, kept under the booking's key, under the gate and the booking's account (ADR-0015).
+    return abortable(() =>
+      this.d.uow.run(scope, async (tx) => {
+        const written = await idempotentWrite(
+          tx.idempotency,
+          { ...idem, tenantId, actorId: actor.userId, now: this.d.clock.now() },
+          async () => {
+            const gate = await enterPostingGate(tx, ctx);
+            if (gate.entity.id !== input.collectingEntityId) abort(entityChanged());
+            const [account] = await tx.accounts.lockParties([{ kind: input.party.kind, id: input.party.id }]);
+            if (!account) abort(domainError('NOT_FOUND', 'Not found'));
+            const row: PaymentRow = {
+              id: paymentId,
+              tenantId,
+              propertyId,
+              accountId: account.id,
+              collectingEntityId: input.collectingEntityId,
+              channel: 'online',
+              mode: 'online',
+              state: 'initiated',
+              amountMinor: input.amountMinor,
+              paymentDate: today,
+              reference: null,
+              bankName: null,
+              instrumentUploadKey: null,
+              recordedBy: actor.userId,
+              cashLimitMinor: null,
+              backdateLimitDays: null,
+              manualAllocation: null,
+              gatewayCredentialId: credential.id,
+              gatewayOrderId: opened.value.orderId,
+              gatewayPaymentId: null,
+              // OQ-147: a booking order pays no invoice; the booking invoice is posted at confirmation (slice 4).
+              orderInvoiceIds: null,
+              purpose: 'booking',
+              bookingReference: input.bookingId,
+              openedBy: 'consumer',
+              captureReview: null,
+              convenienceFeeMinor: 0n,
+              convenienceFeeMethod: null,
+              postedAt: null,
+              createdAt: this.d.clock.now(),
+              version: 1,
+            };
+            await tx.payments.insert(row);
+            await tx.audit.record({
+              action: 'receivables.payment.order_created',
+              entityType: 'payment',
+              entityId: row.id,
+              tenantId,
+              propertyId,
+              ...auditBy(actor, meta),
+              after: {
+                accountId: row.accountId,
+                amountMinor: row.amountMinor.toString(),
+                invoices: [],
+                credentialId: credential.id,
+                consumer: true,
+                purpose: 'booking',
+                bookingId: input.bookingId,
+              },
+            });
+            return { status: 201, body: { paymentId: row.id } };
+          },
+        );
+        const id = (written.body as { paymentId: string }).paymentId;
+        const body = await this.viewOf(tx, id);
+        if (!body) throw new Error('the booking payment response was not built');
+        return ok(body);
       }),
     );
   }

@@ -26,6 +26,27 @@ export interface BookingDto {
   readonly cancelInitiator: Booking['cancelInitiator'];
   readonly cancelReason: string | null;
   readonly version: number;
+  /**
+   * I6 slice 3 (BKG-04, OQ-229, OQ-235): when a hold lapses (null when not held), how a paid booking is paid, its round-off and
+   * total, and its charge snapshot with the day it was priced on (null for a free booking). Optional because a response stored
+   * for an idempotent replay before I6 slice 3 has none; the API answers null (round-off 0, total fee + tax + deposit) then.
+   */
+  readonly holdExpiresAt?: string | null;
+  readonly paymentOption?: NonNullable<Booking['paymentOption']> | null;
+  readonly roundOffMinor?: string;
+  readonly totalMinor?: string;
+  readonly charge?: BookingChargeDto | null;
+}
+
+/** OQ-229: the charge snapshot of a paid booking as the API shows it (ids, rate, codes and the round-off setting). */
+export interface BookingChargeDto {
+  readonly chargeHeadId: string | null;
+  readonly taxRateBp: number;
+  readonly hsnSac: string | null;
+  readonly lineDescription: string | null;
+  readonly collectingEntityId: string;
+  readonly roundOffEnabled: boolean;
+  readonly pricedOn: string | null;
 }
 
 export function toBookingDto(b: Booking): BookingDto {
@@ -51,5 +72,20 @@ export function toBookingDto(b: Booking): BookingDto {
     cancelInitiator: b.cancelInitiator,
     cancelReason: b.cancelReason,
     version: b.version,
+    holdExpiresAt: b.holdExpiresAt ? b.holdExpiresAt.toISOString() : null,
+    paymentOption: b.paymentOption ?? null,
+    roundOffMinor: (b.charge?.roundOffMinor ?? 0n).toString(),
+    totalMinor: (b.charge?.totalMinor ?? b.feeMinor + b.taxMinor + b.depositMinor).toString(),
+    charge: b.charge
+      ? {
+          chargeHeadId: b.charge.chargeHeadId,
+          taxRateBp: b.charge.taxRateBp,
+          hsnSac: b.charge.hsnSac,
+          lineDescription: b.charge.lineDescription,
+          collectingEntityId: b.charge.collectingEntityId,
+          roundOffEnabled: b.charge.roundOffEnabled,
+          pricedOn: b.pricedOn ?? null,
+        }
+      : null,
   };
 }

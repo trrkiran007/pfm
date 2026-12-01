@@ -1,0 +1,40 @@
+import { ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import type { BookingOrderRequest, OnlinePaymentService } from './online-payments';
+import type { PaymentRow } from './ports';
+
+export type { BookingOrderRequest } from './online-payments';
+
+/**
+ * I6 slice 3 (BKG-04, PAY-01, OQ-218): the order Bookings gives the consumer's hosted checkout. Plain values (bigint paise); never
+ * a secret (BR-PAY-09): the public key id and the gateway order id only.
+ */
+export interface BookingOrder {
+  readonly paymentId: string;
+  readonly state: PaymentRow['state'];
+  readonly amountMinor: bigint;
+  readonly keyId: string;
+  readonly orderId: string;
+}
+
+/**
+ * Receivables' published booking checkout command (ADR-0005, ADR-0006 step 2, I6 plan "BookingCheckout.openOrder"). It runs
+ * in Receivables' own transactions, is idempotent per booking (asking again answers the same payment) and may fail: the
+ * caller leaves the hold to expire (ADR-0006). A refusal is a typed error: 409 COLLECTING_ENTITY_CHANGED when the entity in
+ * force is not the snapshot's (OQ-235), 422 GATEWAY_NOT_CONFIGURED, 503 GATEWAY_UNAVAILABLE, 429 RATE_LIMITED, 403
+ * MODULE_DISABLED (billing). Account credit and offline booking payments arrive with slices 4 and 6.
+ */
+export class BookingCheckout {
+  constructor(private readonly online: OnlinePaymentService) {}
+
+  async openOrder(input: BookingOrderRequest): Promise<Result<BookingOrder, DomainError>> {
+    const r = await this.online.openBookingOrder(input);
+    if (!r.ok) return r;
+    return ok({
+      paymentId: r.value.paymentId,
+      state: r.value.state,
+      amountMinor: BigInt(r.value.amountMinor),
+      keyId: r.value.checkout.keyId,
+      orderId: r.value.checkout.orderId,
+    });
+  }
+}

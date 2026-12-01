@@ -54,7 +54,9 @@ import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import {
   BlackoutImpactService,
   BookingLifecycleService,
+  BookingPaymentService,
   BookingService,
+  type BookingCheckout as BookingCheckoutPort,
   CatalogueService,
   SlotService,
   type AmenityPhotoStorage,
@@ -64,7 +66,7 @@ import {
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 // I6 slice 1 (OQ-208, ADR-0005): Bookings reaches Receivables' booking charge only through receivables' public.ts.
-import { AdvanceCreditQuery, BookingChargeQuery } from '@propsquare/application-receivables/public';
+import { AdvanceCreditQuery, BookingChargeQuery, BookingCheckout } from '@propsquare/application-receivables/public';
 import {
   areaHundredths,
   AccountService,
@@ -466,6 +468,30 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     opts.logger ?? { info: () => undefined, error: () => undefined },
     opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
   );
+  // I5 slice 4 (PAY-01 to PAY-03, OQ-101; fix m14, OQ-143): the gateway named by PAYMENT_GATEWAY (the deterministic fake by
+  // default in development and test; razorpay elsewhere, fake refused there at startup) and the NFR-13 monitor. The webhook
+  // path names its tenant, so the API holds no ps_system pool for it (ADR-0016 as reworked).
+  const paymentGateway: PaymentGateway =
+    opts.paymentGateway ??
+    createPaymentGateway(paymentGatewayChoice(env.NODE_ENV, env.PAYMENT_GATEWAY), receivablesDeps.gatewaySecrets);
+  const monitorLogger = opts.logger ?? { info: () => undefined, error: () => undefined };
+  const gatewayMonitor: GatewayMonitor =
+    opts.gatewayMonitor ??
+    new LoggingGatewayMonitor(
+      monitorLogger,
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    );
+  const onlinePayments = new OnlinePaymentService(
+    receivablesDeps,
+    new ReceiptTokenVault(receivablesKek),
+    consumerFacts,
+    paymentGateway,
+    gatewayMonitor,
+  );
+  // I6 slice 3 (BKG-04, PAY-01, OQ-147): Receivables' published booking checkout command, bound as the bookings
+  // BookingCheckout port (the I5 online order with purpose booking; built before the bookings dependencies that bind it).
+  const bookingCheckoutCommand = new BookingCheckout(onlinePayments);
+  const bookingCheckout: BookingCheckoutPort = { openOrder: (input) => bookingCheckoutCommand.openOrder(input) };
   const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
   const bookingsDeps: BookingsDeps = {
     uow: bookingsUow,
@@ -485,6 +511,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     members: residencyQueries,
     charges: bookingCharges,
     credit: bookingCredit,
+    checkout: bookingCheckout,
     monitor: bookingsMonitor,
     photos: uploads,
   };
@@ -492,6 +519,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const slots = new SlotService(bookingsDeps);
   const bookings = new BookingService(bookingsDeps);
   const lifecycle = new BookingLifecycleService(bookingsDeps);
+  const bookingPayments = new BookingPaymentService(bookingsDeps);
   const blackoutImpact = new BlackoutImpactService(bookingsDeps);
 
   // OQ-85: the request hash of a receivables write is keyed under a subkey of the receivables key, never a bare SHA-256.
@@ -514,19 +542,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
   });
   const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
-  // I5 slice 4 (PAY-01 to PAY-03, OQ-101; fix m14, OQ-143): the gateway named by PAYMENT_GATEWAY (the deterministic fake by
-  // default in development and test; razorpay elsewhere, fake refused there at startup) and the NFR-13 monitor. The webhook
-  // path names its tenant, so the API holds no ps_system pool for it (ADR-0016 as reworked).
-  const paymentGateway: PaymentGateway =
-    opts.paymentGateway ??
-    createPaymentGateway(paymentGatewayChoice(env.NODE_ENV, env.PAYMENT_GATEWAY), receivablesDeps.gatewaySecrets);
-  const monitorLogger = opts.logger ?? { info: () => undefined, error: () => undefined };
-  const gatewayMonitor: GatewayMonitor =
-    opts.gatewayMonitor ??
-    new LoggingGatewayMonitor(
-      monitorLogger,
-      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
-    );
   const staffNames = createStaffNameQueries(identityUow);
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
@@ -543,13 +558,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       consumerFacts,
       instrumentUploads,
     ),
-    online: new OnlinePaymentService(
-      receivablesDeps,
-      new ReceiptTokenVault(receivablesKek),
-      consumerFacts,
-      paymentGateway,
-      gatewayMonitor,
-    ),
+    online: onlinePayments,
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),
@@ -626,6 +635,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       slots,
       bookings,
       lifecycle,
+      bookingPayments,
       receivables,
       // I6 slice 1 (OQ-208): Receivables' published booking-charge query as Bookings sees it (integration tests read it).
       bookingCharges,

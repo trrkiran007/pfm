@@ -5,6 +5,7 @@ import type {
   IdempotencyLedger,
   Page,
   PageRequest,
+  RequestMeta,
 } from '@propsquare/application-kernel';
 import type {
   ActiveBooking,
@@ -20,7 +21,7 @@ import type {
   PriceTable,
   WeeklyWindow,
 } from '@propsquare/domain-bookings';
-import type { Clock, IdGenerator, LocalDate, Result, DomainError } from '@propsquare/shared-kernel';
+import type { Actor, Clock, IdGenerator, LocalDate, Result, DomainError } from '@propsquare/shared-kernel';
 
 /** Property facts from the tenancy published query (ADR-0005): existence and the timezone of booking times. */
 export interface PropertyDirectory {
@@ -116,6 +117,38 @@ export interface BookingCredit {
       readonly usableMinor: bigint;
     } | null)[]
   >;
+}
+
+/**
+ * I6 slice 3 (BKG-04, PAY-01, OQ-147, OQ-218, OQ-235; ADR-0005, ADR-0006 step 2): Receivables' published booking checkout
+ * command, declared structurally so this context never imports receivables. Composition binds it to `BookingCheckout` of
+ * receivables' public.ts. It runs in Receivables' own transactions (never inside a bookings transaction), is idempotent per
+ * booking and may refuse with a typed error (409 COLLECTING_ENTITY_CHANGED when the entity in force is not the snapshot's,
+ * 422 GATEWAY_NOT_CONFIGURED, 503 GATEWAY_UNAVAILABLE, 429 RATE_LIMITED, 403 MODULE_DISABLED); the hold then expires.
+ */
+export interface BookingCheckoutOrder {
+  readonly paymentId: string;
+  readonly state: string;
+  readonly amountMinor: bigint;
+  /** Hosted checkout data only (BR-PAY-09): the public key id and the gateway order id. */
+  readonly keyId: string;
+  readonly orderId: string;
+}
+
+export interface BookingCheckout {
+  openOrder(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly timezone: string;
+    readonly bookingId: string;
+    /** OQ-20: the booking's account holder: its unit, or its member in a property without units. */
+    readonly party: BookingCreditParty;
+    /** The snapshot total and entity (OQ-229, OQ-235). */
+    readonly amountMinor: bigint;
+    readonly collectingEntityId: string;
+    readonly actor: Actor;
+    readonly meta: RequestMeta;
+  }): Promise<Result<BookingCheckoutOrder, DomainError>>;
 }
 
 /**
@@ -387,6 +420,8 @@ export interface BookingsDeps {
   readonly charges: BookingCharges;
   /** I6 slice 2 (OQ-213): Receivables' published usable-credit query (the consumer quote). */
   readonly credit: BookingCredit;
+  /** I6 slice 3 (OQ-147): Receivables' published booking checkout command (absent where no order is opened). */
+  readonly checkout?: BookingCheckout | undefined;
   /** I6 slice 2 fix F6: invariant metrics and alerts (absent in tests that do not observe them). */
   readonly monitor?: BookingsMonitor | undefined;
   /** AMN-01: amenity photo storage (object keys are UUID paths, never names or numbers). */

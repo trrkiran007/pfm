@@ -13,3 +13,5 @@ export {
 } from './booking-charge-query';
 // I6 slice 2 (BKG-02, OQ-213, BR-BIL-05): the usable advance credit of accounts by party (read-only, batched).
 export { AdvanceCreditQuery, type UsableCredit, type UsableCreditRequest } from './advance-credit-query';
+// I6 slice 3 (BKG-04, PAY-01, OQ-147, OQ-218, OQ-235): the booking order command (hosted checkout of a held paid booking).
+export { BookingCheckout, type BookingOrder, type BookingOrderRequest } from './booking-checkout';

@@ -40,6 +40,10 @@ export const AppErrorCodes = {
   NOT_ELIGIBLE: 'NOT_ELIGIBLE',
   // I6 slice 2 fix F6 (OQ-208): Receivables' price does not match the quote; an internal invariant, never a client error.
   BOOKING_CHARGE_INVARIANT: 'BOOKING_CHARGE_INVARIANT',
+  // I6 slice 3 (BKG-04, OQ-218): the payment order of a lapsed or expired hold; the client quotes again.
+  HOLD_EXPIRED: 'HOLD_EXPIRED',
+  // I6 slice 3 (OQ-235, owner ruling R10): the collecting entity in force is not the one of the accepted quote.
+  COLLECTING_ENTITY_CHANGED: 'COLLECTING_ENTITY_CHANGED',
   // Receivables (I4, RWA-01, OQ-67, OQ-68, BR-MNY-05): documented in the receivables contract.
   ENTITY_CHANGE_BLOCKED: 'ENTITY_CHANGE_BLOCKED',
   ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',
@@ -119,6 +123,9 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   // I6 slice 2 fix F6 (architect m1): a price that does not match the quote is an internal error (500 with its stable code,
   // logged with ids and alerted by the use case), never a 409 the client could act on.
   BOOKING_CHARGE_INVARIANT: 500,
+  // I6 slice 3 (BKG-04, OQ-218, OQ-235 / R10): a lapsed hold and a changed collecting entity are conflicts; the client re-quotes.
+  HOLD_EXPIRED: 409,
+  COLLECTING_ENTITY_CHANGED: 409,
   // Receivables (I4): an entity change blocked or pending, a series locked after first use, are conflicts.
   ENTITY_CHANGE_BLOCKED: 409,
   ENTITY_CHANGE_PENDING: 409,

@@ -6,7 +6,15 @@ import {
   type ChargedQuote,
   type Quote,
 } from '@propsquare/domain-bookings';
-import { domainError, err, localDateInZone, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import {
+  domainError,
+  err,
+  localDateInZone,
+  ok,
+  type DomainError,
+  type LocalDate,
+  type Result,
+} from '@propsquare/shared-kernel';
 import type { BookingsDeps, R } from './ports';
 
 /** Where a charge is priced: the tenant, the property and its zone (the day of the request is the property-local day). */
@@ -74,6 +82,8 @@ export async function priceSelection(
   scope: ChargeScope,
   quote: Quote,
   chargeHeadId: string | null,
+  /** I6 slice 3 (OQ-230): the property-local day to price on, when the caller stores it with the hold; else today. */
+  onDate: LocalDate = localDateInZone(d.clock.now(), scope.timezone),
 ): R<BookingChargeSnapshot | null> {
   if (!quote.requiresPayment) return ok(null);
   const priced = await d.charges.price({
@@ -82,7 +92,7 @@ export async function priceSelection(
     chargeHeadId,
     feeMinor: quote.feeMinor,
     depositMinor: quote.depositMinor,
-    onDate: localDateInZone(d.clock.now(), scope.timezone),
+    onDate,
   });
   if (!priced.ok) return priced;
   return reported(
