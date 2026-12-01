@@ -94,6 +94,9 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // retried request answers the first copy. Appended in route order; the existing entries are unchanged.
       'POST /properties/{propertyId}/receipts/{receiptId}/reprints',
       'POST /properties/{propertyId}/receipts/{receiptId}/resend',
+      // I6 slice 3 (ADR-0007, BKG-04, PAY-01, OQ-113 ruling: appended): opening a held booking's payment order creates an order at
+      // the gateway, so a repeated request must answer the first order. Appended last; the existing entries are unchanged.
+      'POST /properties/{propertyId}/bookings/{bookingId}/payment-order',
     ]);
   });
 });

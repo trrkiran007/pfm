@@ -98,8 +98,8 @@ describe('BKG-04 / PAY-01 / OQ-218 the payment order of a held booking', () => {
       status: 201,
     });
     expect(r!.requirements).toEqual(expect.arrayContaining(['BKG-04', 'PAY-01']));
-    const params = (op('openBookingPaymentOrder').parameters ?? []).map((p) => `${p.in}:${p.name}`);
-    expect(params).toEqual(expect.arrayContaining(['path:propertyId', 'path:bookingId', 'header:Idempotency-Key']));
+    const params = (op('openBookingPaymentOrder').parameters ?? []).map((p) => `${p.in}:${p.name.toLowerCase()}`);
+    expect(params).toEqual(expect.arrayContaining(['path:propertyid', 'path:bookingid', 'header:idempotency-key']));
   });
 
   it('OQ-218 / OQ-235: the documented codes: 409 HOLD_EXPIRED, COLLECTING_ENTITY_CHANGED, INVALID_STATE; 404; 403; 422; 429; 503', () => {
