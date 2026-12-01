@@ -97,7 +97,7 @@ const held = (over: Partial<Booking> = {}): Booking => ({
   ...over,
 });
 
-type ReserveInput = Parameters<BookingCheckout['reserveCredit']>[0];
+type ReserveInput = Parameters<NonNullable<BookingCheckout['reserveCredit']>>[0];
 
 interface Probe {
   booking: Booking;
@@ -111,7 +111,7 @@ interface Probe {
   completed: { status: number; body: unknown }[];
   replay: { requestHash: string; statusCode: number; response: unknown } | null;
   reserveCalls: ReserveInput[];
-  reserveAnswer: Awaited<ReturnType<BookingCheckout['reserveCredit']>>;
+  reserveAnswer: Awaited<ReturnType<NonNullable<BookingCheckout['reserveCredit']>>>;
   releases: string[];
   orderExtras: unknown[];
   denials: number;

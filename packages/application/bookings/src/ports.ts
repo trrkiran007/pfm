@@ -10,6 +10,7 @@ import type {
 import type {
   ActiveBooking,
   Amenity,
+  BookingChargeSnapshot,
   AmenityStatus,
   Blackout,
   Booking,
@@ -161,25 +162,60 @@ export interface BookingFeeQuote {
   }[];
 }
 
+/**
+ * I6 slice 4 (OQ-213): the credit Receivables reserved for a booking (`reserveCredit`): the decision's id, the account and the
+ * amount (the snapshot total).
+ */
+export interface BookingCreditReservation {
+  readonly reservationId: string;
+  readonly accountId: string;
+  readonly reservedMinor: bigint;
+}
+
 export interface BookingCheckout {
-  openOrder(input: {
+  openOrder(
+    input: {
+      readonly tenantId: string;
+      readonly propertyId: string;
+      readonly timezone: string;
+      readonly bookingId: string;
+      /** OQ-20: the booking's account holder: its unit, or its member in a property without units. */
+      readonly party: BookingCreditParty;
+      /** The snapshot total and entity (OQ-229, OQ-235). */
+      readonly amountMinor: bigint;
+      readonly collectingEntityId: string;
+      /** Fix F4 (owner ruling R15): who opens the order; Receivables authorises the account party on its own. */
+      readonly openedBy: 'consumer';
+      /** Fix F6 (R17): the method the payer chose, and the fee the quote showed for it (a different fee now is 409). */
+      readonly method: CheckoutMethod | null;
+      readonly expectedConvenienceFeeMinor: bigint | null;
+      readonly actor: Actor;
+      readonly meta: RequestMeta;
+    },
+    /** I6 slice 4 (OQ-229): the booking's charge snapshot, which Receivables keeps for the booking invoice. */
+    extra?: { readonly charge: BookingChargeSnapshot },
+  ): Promise<Result<BookingCheckoutOrder, DomainError>>;
+  /**
+   * I6 slice 4 (OQ-213, OQ-236, R11): reserves the account's usable credit for a held booking when it covers the snapshot total
+   * (422 INSUFFICIENT_CREDIT otherwise), in Receivables' own transaction; idempotent per booking.
+   */
+  reserveCredit?(input: {
     readonly tenantId: string;
     readonly propertyId: string;
     readonly timezone: string;
     readonly bookingId: string;
-    /** OQ-20: the booking's account holder: its unit, or its member in a property without units. */
     readonly party: BookingCreditParty;
-    /** The snapshot total and entity (OQ-229, OQ-235). */
     readonly amountMinor: bigint;
-    readonly collectingEntityId: string;
-    /** Fix F4 (owner ruling R15): who opens the order; Receivables authorises the account party on its own. */
-    readonly openedBy: 'consumer';
-    /** Fix F6 (R17): the method the payer chose, and the fee the quote showed for it (a different fee now is 409). */
-    readonly method: CheckoutMethod | null;
-    readonly expectedConvenienceFeeMinor: bigint | null;
+    readonly charge: BookingChargeSnapshot;
     readonly actor: Actor;
     readonly meta: RequestMeta;
-  }): Promise<Result<BookingCheckoutOrder, DomainError>>;
+  }): Promise<Result<BookingCreditReservation, DomainError>>;
+  /** I6 slice 4 (OQ-213): releases a booking's account-credit reservations it could not confirm; idempotent. */
+  releaseCredit?(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly bookingId: string;
+  }): Promise<number>;
   /** Fix F3 (OQ-218): the payment state as Receivables holds it now (a replay reads it live); null when not found. */
   orderState(input: {
     readonly tenantId: string;

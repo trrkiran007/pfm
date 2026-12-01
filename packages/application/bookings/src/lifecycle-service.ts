@@ -31,7 +31,7 @@ import {
   type Deny,
   type Entered,
 } from './access';
-import { BookingEvents, lifecyclePayload } from './events';
+import { BookingEvents, chargeFacts, lifecyclePayload } from './events';
 import { toBookingDto, type BookingDto } from './dto';
 import { bookingAudit } from './booking-service';
 import type { BookingsDeps, BookingsTx, R } from './ports';
@@ -373,12 +373,18 @@ export class BookingLifecycleService {
       before: bookingAudit(b),
       after: bookingAudit(next),
     });
+    // I6 slice 4 (AMN-04, ADR-0006 step 5): a paid booking's approval carries the charge facts Receivables settles from, with the
+    // account of the payment (or credit) that put it in pending approval.
+    const paid =
+      spec.event === BookingEvents.approved && next.charge
+        ? (await tx.payments.ofBooking(next.id)).find((r) => r.outcome === 'pending_approval')
+        : undefined;
     await tx.outbox.append({
       type: spec.event,
       tenantId: scope.tenantId,
       propertyId,
       aggregateId: next.id,
-      payload: lifecyclePayload(next),
+      payload: { ...lifecyclePayload(next), ...(paid ? chargeFacts(next, paid.accountId) : {}) },
     });
     return ok(toBookingDto(next));
   }
