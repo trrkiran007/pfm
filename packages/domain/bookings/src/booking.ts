@@ -119,6 +119,8 @@ export interface Booking {
   readonly paymentOption?: PaymentOption | null;
   readonly charge?: BookingChargeSnapshot | null;
   readonly pricedOn?: string | null;
+  /** I6 slice 4 (OQ-217): when the payment of a confirmed booking was reversed; the booking stays confirmed. */
+  readonly paymentReversedAt?: Date | null;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -155,8 +157,10 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
   if (charged === 0n) {
     if (payment !== null) return invalidField('paymentOption', 'a free booking has no payment option');
   } else {
-    // OQ-40: every option not built yet (and a selection naming none) keeps the interim refusal; staff open no online hold.
-    if (payment === null || payment.option !== 'online' || input.createdByKind !== 'consumer') {
+    // OQ-40: every option not built yet (and a selection naming none) keeps the interim refusal; staff open no paid hold.
+    // I6 slice 4 (OQ-213): a consumer's account-credit selection is held like an online one, then paid from credit.
+    const holdable = payment !== null && (payment.option === 'online' || payment.option === 'account_credit');
+    if (payment === null || !holdable || input.createdByKind !== 'consumer') {
       return err(
         domainError(
           BookingErrorCodes.PAID_BOOKING_NOT_AVAILABLE,
@@ -165,7 +169,7 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
         ),
       );
     }
-    return holdOnline(input, payment);
+    return holdPaid(input, payment);
   }
   return ok({
     ...bookingOf(input),
@@ -182,10 +186,10 @@ const chargeMismatch = (field: string): DomainError =>
   ]);
 
 /**
- * BKG-04 / BR-BKG-08 / OQ-229: a consumer's online paid hold. `held` until the injected clock plus the property's hold minutes;
+ * BKG-04 / BR-BKG-08 / OQ-229 / OQ-213: a consumer's paid hold (online, or account credit since slice 4). `held` until the injected clock plus the property's hold minutes;
  * the charge snapshot is the one the quote priced (same fee, tax, deposit and total) and is stored as it is.
  */
-function holdOnline(input: NewBookingInput, payment: HoldPayment): Result<Booking, DomainError> {
+function holdPaid(input: NewBookingInput, payment: HoldPayment): Result<Booking, DomainError> {
   if (!Number.isInteger(payment.holdMinutes) || payment.holdMinutes < 1 || payment.holdMinutes > 60)
     return invalidField('holdMinutes', 'must be 1 to 60 minutes');
   let pricedOn: string;
@@ -208,7 +212,7 @@ function holdOnline(input: NewBookingInput, payment: HoldPayment): Result<Bookin
     ...bookingOf(input),
     status: 'held',
     holdExpiresAt: new Date(payment.now.getTime() + payment.holdMinutes * MINUTE_MS),
-    paymentOption: 'online',
+    paymentOption: payment.option,
     charge: { ...c },
     pricedOn,
   });

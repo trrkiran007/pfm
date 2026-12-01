@@ -16,6 +16,8 @@ export type BookingStatus =
 
 /** The part of a booking that availability needs. `blockedUntil` includes the buffer (BR-BKG-01). */
 export interface ActiveBooking {
+  /** I6 slice 4 (OQ-09): the booking's id, when the reader knows it (a late payment re-check excludes its own booking). */
+  readonly id?: string;
   readonly startsAt: Date;
   readonly blockedUntil: Date;
   readonly headCount: number;

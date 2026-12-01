@@ -15,3 +15,4 @@ export * from './lifecycle';
 export * from './scheduled';
 export * from './affected-bookings';
 export * from './charge-terms';
+export * from './payment-arrival';
