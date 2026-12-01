@@ -17,6 +17,7 @@ import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import {
+  BookingSettlement,
   DEFAULT_SIGNED_LINK_SECONDS,
   InvoiceDocumentService,
   InvoiceRunPoster,
@@ -35,7 +36,8 @@ import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables'
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
-import { BookingNotifier } from '@propsquare/application-bookings';
+import { BookingNotifier, BookingPaymentDecider } from '@propsquare/application-bookings';
+import { bookingPaymentHandlers, bookingSettlementHandlers } from '../bookings/payment-saga-handlers';
 import { bookingNotificationHandlers } from '../bookings/notification-handlers';
 import { ReceiptReprintRenderedNotificationHandler } from '../receivables/receipt-copy-handlers';
 import { SettlementUnmatchedAlertHandler } from '../receivables/settlement-alert-handler';
@@ -98,6 +100,16 @@ export interface WorkerDeps {
   readonly webBaseUrl?: string;
   /** I5 slice 6 fix (m4, NFR-13): the alert sink of the receipt render latency (receipt_render_slow); main passes it. */
   readonly alerts?: { alert(name: string, context: Readonly<Record<string, unknown>>): void };
+  /**
+   * I6 slice 4 (ADR-0006 steps 4 to 6): register the paid booking saga's consumers (Bookings on the payment events, Receivables on
+   * the Bookings decisions). Production always passes it (main.ts); the worker suites of earlier slices compose without it.
+   */
+  readonly paidBookingSaga?: boolean;
+  /** I6 slice 4 (NFR-13): the counters and alerts of the saga consumers (ids and codes only); main passes the logging monitor. */
+  readonly sagaMonitor?: {
+    count(metric: string, attrs: Readonly<Record<string, string>>): void;
+    alert(name: string, attrs: Readonly<Record<string, string>>): void;
+  };
 }
 
 /** Every event consumer of the worker, registered once. */
@@ -200,6 +212,25 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   );
   // I5 slice 4 fix (OQ-143): the backstop of the payment webhook applies a stored event the inline fast path did not.
   if (deps.gatewayEvents) dispatcher.register(new GatewayEventReceivedHandler(deps.gatewayEvents));
+  // I6 slice 4 (ADR-0006 steps 4 to 6): the paid booking saga. Bookings decides on each booking payment (and its reversal);
+  // Receivables posts the booking invoice from the snapshot, settles it from the reserved lot, or releases the reservation.
+  if (deps.paidBookingSaga) {
+    const monitor = deps.sagaMonitor ?? { count: () => undefined, alert: () => undefined };
+    const decider = new BookingPaymentDecider({
+      uow: bookingsUow,
+      ids: deps.ids,
+      clock: deps.clock,
+      notifications: deps.notifications,
+      monitor,
+    });
+    for (const handler of bookingPaymentHandlers(decider)) dispatcher.register(handler);
+    const settlement = new BookingSettlement(
+      receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+      { issue: async () => refusedTokens() },
+      monitor,
+    );
+    for (const handler of bookingSettlementHandlers(settlement)) dispatcher.register(handler);
+  }
   return dispatcher;
 }
 
@@ -285,4 +316,9 @@ function tenancyLookupOf(deps: WorkerDeps): TenancyLookup {
     properties: (t, ids) => queries.getProperties(t, ids),
     flagEnabled: async (t, key) => (await queries.getFlags(t))[key as never] === true,
   };
+}
+
+/** I6 slice 4: the settlement posts invoices only, never a receipt, so it issues no receipt token. */
+function refusedTokens(): never {
+  throw new Error('the booking settlement issues no receipt token');
 }

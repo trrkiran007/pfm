@@ -44,7 +44,6 @@ const units: Record<string, string> = {};
 const KEY_ID = 'rzp_test_SYNTHS40401';
 const WEBHOOK_SECRET = 'SYNTH-WEBHOOK-SECRET-S4-0401';
 const SWEEP_KEK = randomBytes(32);
-const MINUTE = 60_000;
 const ALL_DAYS = Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, opens: '06:00', closes: '22:00' }));
 
 let slotSerial = 0;

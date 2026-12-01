@@ -16,6 +16,7 @@ import {
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import {
+  LoggingGatewayMonitor,
   parseReceivablesKek,
   paymentGatewayChoice,
   PgReceiptTokenRenderReader,
@@ -154,6 +155,9 @@ async function main(): Promise<void> {
     webBaseUrl: env.WEB_BASE_URL,
     // m4 / NFR-13: a first receipt render later than 60 seconds after issue alerts (receipt_render_slow).
     alerts,
+    // I6 slice 4 (ADR-0006 steps 4 to 6): the paid booking saga's consumers, with their counters and alerts (ids only).
+    paidBookingSaga: true,
+    sagaMonitor: new LoggingGatewayMonitor(logger, alerts),
   };
   const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);

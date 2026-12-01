@@ -2,7 +2,7 @@ import { BOOKING_PAYMENT_CONSUMER, BOOKING_REVERSAL_CONSUMER } from '@propsquare
 import { BOOKING_SETTLEMENT_CONSUMER } from '@propsquare/application-receivables';
 import { PAYMENT_REVERSED_V1, PAYMENT_SUCCEEDED_V1, type EventEnvelope } from '@propsquare/contracts';
 import { describe, expect, it } from 'vitest';
-import { buildDispatcher } from '../composition/build';
+import { buildDispatcher, type WorkerDeps } from '../composition/build';
 import { DEFAULT_EVENT_ATTEMPTS } from './notification-attempts';
 import {
   bookingPaymentHandlers,
@@ -159,14 +159,14 @@ describe('ADR-0006 the worker registers the saga consumers in production (paidBo
   };
 
   it('ADR-0006: with the saga on, the payment and decision events are routed and both source schemas are drained', () => {
-    const d = buildDispatcher({ ...deps, paidBookingSaga: true });
+    const d = buildDispatcher({ ...deps, paidBookingSaga: true } as unknown as WorkerDeps);
     for (const t of [PAYMENT_SUCCEEDED_V1, PAYMENT_REVERSED_V1, ...PAID_BOOKING_SETTLEMENT_EVENTS])
       expect(d.eventTypes, t).toContain(t);
     expect(d.sourceSchemas).toEqual(expect.arrayContaining(['bookings', 'receivables']));
   });
 
   it('ADR-0006: a composition without the saga (the I3 to I5 worker tests) registers none of its consumers', () => {
-    const d = buildDispatcher(deps);
+    const d = buildDispatcher(deps as unknown as WorkerDeps);
     expect(d.eventTypes).not.toContain(PAYMENT_REVERSED_V1);
     expect(d.eventTypes).not.toContain('bookings.booking.payment-unplaced.v1');
   });
