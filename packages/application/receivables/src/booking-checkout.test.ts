@@ -23,8 +23,8 @@ const consumer: Actor = {
   isPlatformAdmin: false,
   activeTenantId: TENANT,
   activePropertyId: PROPERTY,
-  grants: [{ role: 'CONSUMER', tenantId: TENANT, propertyId: PROPERTY, qualifier: 'own' }],
-} as Actor;
+  grants: [{ role: 'CONSUMER', tenantId: TENANT, propertyId: PROPERTY }],
+};
 const tokens: ReceiptTokenIssuer = {
   issue: async () => ({ hmac: Uint8Array.of(1), hmacKeyVersion: 1, sealed: Uint8Array.of(2), sealKeyVersion: 1 }),
 };
