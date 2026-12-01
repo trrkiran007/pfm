@@ -9,6 +9,14 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Contracts for the paid-booking events (payment unplaced, refund due, deposit released, booking refund credited, booking credit reserved) and optional charge facts on confirmed and approved bookings; producers strict, consumers lenient (OQ-128, BR-BKG-03, BR-BKG-05, BKG-12, BR-MNY-01, OQ-224, OQ-226).
 - P1 flag `bkg.deposit_release`, platform default on, migration 0090 (BKG-12, OQ-220).
 
+### Added (I6 slice 2: quote with tax and credit)
+- The booking quote shows real tax, round-off, the untaxed deposit and the total from Receivables, and the resident's usable account credit; the accepted terms (v2) cover the whole charge (BKG-02, OQ-208, OQ-213, OQ-228 to OQ-230, OQ-235 to OQ-239).
+- A paid booking in a property with billing disabled is refused with 403 `MODULE_DISABLED` (OQ-237).
+
+### Fixed (I6)
+- Two invoice-run stale posting sweep tests no longer fail after a fixed date; they backdate from the simulated clock (BIL-05, OQ-241).
+- The start-month re-key test no longer fails before the 20th of a month; it signs in again after moving the clock (OQ-68, OQ-242).
+
 ### Added (I6 slice 1: pricing with a charge head)
 - A paid amenity price rule names a receivables charge head (migration 0091); a paid rule without one is refused (422 `CHARGE_HEAD_REQUIRED`); the staff price form selects it (AMN-04, OQ-208, OQ-227, OQ-231).
 - Receivables `BookingChargeQuery`: the booking fee taxed at the head's rate, the deposit untaxed, round-off as its own line, equal to a posted invoice; refusals carry a stable reason code (AMN-04, OQ-208, BR-MNY-02, OQ-232).
