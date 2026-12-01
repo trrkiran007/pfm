@@ -215,3 +215,23 @@ export const inboxEvent = bookingsSchema.table(
   },
   (t) => [primaryKey({ columns: [t.consumer, t.eventId] })],
 );
+
+/** I6 slice 4 (migration 0094, OQ-216): one decision per booking payment or credit reservation (append-only). */
+export const bookingPayment = bookingsSchema.table('booking_payment', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  bookingId: uuid('booking_id').notNull(),
+  paymentId: uuid('payment_id'),
+  reservationId: uuid('reservation_id'),
+  accountId: uuid('account_id').notNull(),
+  amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+  source: text('source').notNull(),
+  outcome: text('outcome').notNull(),
+  reason: text('reason'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  version: integer('version').notNull(),
+});

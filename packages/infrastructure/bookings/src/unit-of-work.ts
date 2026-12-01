@@ -10,7 +10,7 @@ import type {
 } from '@propsquare/application-bookings';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import {
-  appendOutboxEvent,
+  appendProducerCheckedOutboxEvent,
   PgIdempotencyLedger,
   withRequestTransaction,
   withTenantTransaction,
@@ -22,6 +22,7 @@ import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-ke
 import {
   DrizzleAmenityRepository,
   DrizzleBlackoutRepository,
+  DrizzleBookingPaymentRepository,
   DrizzleBookingRepository,
   DrizzleHoldJobRepository,
   DrizzleInboxRepository,
@@ -52,7 +53,8 @@ export class SchemaOutbox implements EventOutbox {
   ) {}
 
   async append(event: OutboxEvent): Promise<void> {
-    await appendOutboxEvent(this.client, this.schema, event, this.deps);
+    // I6 slice 4 (OQ-226): the widened I3 booking types are checked against their strict producer contract here.
+    await appendProducerCheckedOutboxEvent(this.client, this.schema, event, this.deps);
   }
 }
 
@@ -143,6 +145,7 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
           bookings: new DrizzleBookingRepository(db, tenantId, propertyId, actor, this.d.ids),
           settings: new DrizzleSettingsRepository(db, tenantId, propertyId, actor, this.d.ids),
           inbox: new DrizzleInboxRepository(db, tenantId),
+          payments: new DrizzleBookingPaymentRepository(db, tenantId, propertyId, actor),
           audit: new PgAuditRecorder(client, this.d),
           outbox: new SchemaOutbox(client, BOOKINGS_SCHEMA, this.d),
         });

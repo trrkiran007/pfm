@@ -4,6 +4,8 @@ import type {
   BlackoutRepository,
   BookingInbox,
   BookingListFilter,
+  BookingPaymentRepository,
+  BookingPaymentRow,
   BookingRepository,
   DueReminder,
   HoldJobRepository,
@@ -481,6 +483,8 @@ const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
     version: r.version,
     // I6 slice 3 (0092): a paid booking's option, snapshot and priced day; absent on free bookings and rows before 0092.
     ...(r.paymentOption ? paidFieldsOf(r) : {}),
+    // I6 slice 4 (OQ-217): present once the payment of a confirmed booking was reversed.
+    ...(r.paymentReversedAt ? { paymentReversedAt: new Date(r.paymentReversedAt) } : {}),
   };
 };
 
@@ -523,6 +527,7 @@ export class DrizzleBookingRepository implements BookingRepository {
   async overlapping(amenityId: string, from: Date, to: Date): Promise<ActiveBooking[]> {
     const rows = await this.db
       .select({
+        id: s.booking.id,
         startsAt: s.booking.startsAt,
         blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})`,
         headCount: s.booking.headCount,
@@ -539,6 +544,7 @@ export class DrizzleBookingRepository implements BookingRepository {
         ),
       );
     return rows.map((r) => ({
+      id: r.id,
       startsAt: new Date(r.startsAt),
       blockedUntil: new Date(r.blockedUntil),
       headCount: r.headCount,
@@ -639,6 +645,8 @@ export class DrizzleBookingRepository implements BookingRepository {
         decisionReason: b.decisionReason,
         cancelInitiator: b.cancelInitiator,
         cancelReason: b.cancelReason,
+        // I6 slice 4 (OQ-217): set once, never cleared.
+        ...(b.paymentReversedAt ? { paymentReversedAt: b.paymentReversedAt } : {}),
         ...stamps,
         updatedAt: at,
         updatedBy: this.actorUserId,
@@ -924,6 +932,64 @@ export class DrizzleHoldJobRepository implements HoldJobRepository {
     return rows.length === 1;
   }
 }
+
+/** I6 slice 4 (OQ-216, migration 0094): the money decisions of bookings, append-only (insert and read only). */
+export class DrizzleBookingPaymentRepository implements BookingPaymentRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async forPayment(paymentId: string): Promise<BookingPaymentRow | null> {
+    const [r] = await this.db
+      .select()
+      .from(s.bookingPayment)
+      .where(and(eq(s.bookingPayment.paymentId, paymentId), eq(s.bookingPayment.propertyId, this.propertyId)));
+    return r ? toBookingPayment(r) : null;
+  }
+
+  async ofBooking(bookingId: string): Promise<BookingPaymentRow[]> {
+    const rows = await this.db
+      .select()
+      .from(s.bookingPayment)
+      .where(and(eq(s.bookingPayment.bookingId, bookingId), eq(s.bookingPayment.propertyId, this.propertyId)))
+      .orderBy(asc(s.bookingPayment.createdAt), asc(s.bookingPayment.id));
+    return rows.map(toBookingPayment);
+  }
+
+  async insert(row: BookingPaymentRow): Promise<void> {
+    await this.db.insert(s.bookingPayment).values({
+      id: row.id,
+      tenantId: this.tenantId,
+      propertyId: this.propertyId,
+      bookingId: row.bookingId,
+      paymentId: row.paymentId,
+      reservationId: row.reservationId,
+      accountId: row.accountId,
+      amountMinor: row.amountMinor,
+      source: row.source,
+      outcome: row.outcome,
+      reason: row.reason,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+      version: 1,
+    });
+  }
+}
+
+const toBookingPayment = (r: typeof s.bookingPayment.$inferSelect): BookingPaymentRow => ({
+  id: r.id,
+  bookingId: r.bookingId,
+  paymentId: r.paymentId,
+  reservationId: r.reservationId,
+  accountId: r.accountId,
+  amountMinor: BigInt(r.amountMinor),
+  source: r.source as BookingPaymentRow['source'],
+  outcome: r.outcome as BookingPaymentRow['outcome'],
+  reason: r.reason,
+});
 
 /** ADR-0006 inbox of the bookings context (tenant-scoped by RLS). */
 export class DrizzleInboxRepository implements BookingInbox {
