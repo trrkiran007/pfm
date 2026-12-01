@@ -183,6 +183,10 @@ export class BookingSettlement {
   ) {
     const charges = need(tx.bookingCharges, 'booking charges');
     const liveOfBooking = need(tx.invoices.liveOfBooking, 'booking invoice lookup');
+    // ADR-0015 order: the gate (FOR SHARE), then the account FOR UPDATE, before the one-invoice-per-booking check, so two
+    // deliveries of one confirmation run one after the other and the second finds the first's invoice.
+    await tx.settings.lockGateForShare();
+    await tx.accounts.get(f.accountId, { forUpdate: true });
     if (await liveOfBooking.call(tx.invoices, f.bookingId)) return done('duplicate');
     const charge = await charges.get(f.bookingId);
     const refuse = async (reason: string) => {
