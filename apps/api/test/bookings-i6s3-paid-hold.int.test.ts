@@ -158,9 +158,9 @@ async function consumerFor(propertyId: string, unitCode: string, token = admin):
   return switchTo(h, accepted.body.accessToken as string, { tenantId: a.tenantId, propertyId });
 }
 
-/** The BKG-04 stale-hold sweep of the tenant, as the worker runs it (ps_system, the tenant named; the harness clock). */
+/** The BKG-04 stale-hold sweep of the tenant, as the worker's tenant child runs it (ps_app under the tenant's RLS; the harness clock). */
 const sweep = () =>
-  withTenantTransaction(h.db.systemPool, { tenantId: a.tenantId }, (tx) =>
+  withTenantTransaction(h.db.appPool, { tenantId: a.tenantId }, (tx) =>
     new BookingScheduledJobs({
       uow: new TenantTxBookingJobsUnitOfWork(tx, { kek: SWEEP_KEK, ids: h.ids, clock: h.clock }),
       clock: h.clock,
@@ -524,7 +524,7 @@ describe('BKG-04 / PAY-01 saga step 2: the resident opens the payment order of t
 });
 
 describe('BR-ACC-01 / NFR-08 permission and isolation of both routes, with exact denial-row counts', () => {
-  it('BR-ACC-01: every staff role is 403 on the order (no denial row); no token is 401; a non-UUID id is 400', async () => {
+  it('BR-ACC-01: every staff role is 403 on the order (no denial row); no token is 401; a malformed id is 404 (H-2)', async () => {
     const id = (await hold(resident, hall, 'H-1')).res.body.id as string;
     const before = await denials(id);
     for (const persona of [a.admin, a.pm, a.accountant, a.frontDesk, a.auditor]) {
@@ -533,7 +533,7 @@ describe('BR-ACC-01 / NFR-08 permission and isolation of both routes, with exact
     }
     expect(await denials(id)).toBe(before);
     expect((await order(null, P, id)).status).toBe(401);
-    expect((await order(resident, P, 'not-a-booking')).status).toBe(400);
+    expect((await order(resident, P, 'not-a-booking')).status).toBe(404);
     expect(await paymentsOf(id)).toHaveLength(0);
   });
 
@@ -560,21 +560,37 @@ describe('BR-ACC-01 / NFR-08 permission and isolation of both routes, with exact
     expect(await denials(id)).toBe(before + 2);
     expect(await paymentsOf(id)).toHaveLength(0);
 
-    // The paid hold itself: Beta's consumer and admin creating on Alpha's hall are the audited 404, nothing written.
-    const hallBefore = await denials(hall);
+    // The paid hold itself (creation names no booking yet: the denial row is the tenant's): Alpha's resident on another
+    // property, and Beta's consumer and admin on Alpha's hall, are the audited 404, nothing written.
+    const tenantDenials = async (tenantId: string) =>
+      Number(
+        (
+          await sql<{ n: string }>(
+            h,
+            `SELECT count(*)::text AS n FROM audit.audit_log WHERE action = 'access.denied' AND tenant_id = $1`,
+            [tenantId],
+          )
+        )[0]!.n,
+      );
     const { day, hhmm } = freshSlot();
+    const paidBody = {
+      amenityId: hall,
+      startsAt: [at(day, hhmm)],
+      headCount: 1,
+      unitId: units['H-1'],
+      acceptedTermsHash: 'a'.repeat(64),
+      paymentOption: 'online',
+    };
+    const alphaBefore = await tenantDenials(a.tenantId);
+    const elsewhere = await book(resident, a.p2, paidBody);
+    expect(elsewhere.status, JSON.stringify(elsewhere.body)).toBe(404);
+    expect(await tenantDenials(a.tenantId)).toBe(alphaBefore + 1);
+    const betaBefore = await tenantDenials(b.tenantId);
     for (const token of [await freshToken(h, b.admin), await freshToken(h, b.consumer)]) {
-      const res = await book(token, P, {
-        amenityId: hall,
-        startsAt: [at(day, hhmm)],
-        headCount: 1,
-        unitId: units['H-1'],
-        acceptedTermsHash: 'a'.repeat(64),
-        paymentOption: 'online',
-      });
+      const res = await book(token, P, paidBody);
       expect(res.status, JSON.stringify(res.body)).toBe(404);
     }
-    expect(await denials(hall)).toBe(hallBefore + 2);
+    expect(await tenantDenials(b.tenantId)).toBe(betaBefore + 2);
     const rows = await sql<{ n: string }>(
       h,
       `SELECT count(*)::text AS n FROM bookings.booking WHERE amenity_id = $1 AND starts_at = $2`,
