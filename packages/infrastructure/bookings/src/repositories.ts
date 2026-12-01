@@ -479,8 +479,29 @@ const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
     cancelInitiator: r.cancelInitiator as Booking['cancelInitiator'],
     cancelReason: r.cancelReason,
     version: r.version,
+    // I6 slice 3 (0092): a paid booking's option, snapshot and priced day; absent on free bookings and rows before 0092.
+    ...(r.paymentOption ? paidFieldsOf(r) : {}),
   };
 };
+
+/** OQ-229: the payment option and charge snapshot of a paid booking row (every column is set: booking_payment_snapshot). */
+const paidFieldsOf = (r: BookingRow): Pick<Booking, 'paymentOption' | 'charge' | 'pricedOn'> => ({
+  paymentOption: r.paymentOption as NonNullable<Booking['paymentOption']>,
+  charge: {
+    chargeHeadId: r.chargeHeadId,
+    taxRateBp: r.taxRateBp ?? 0,
+    hsnSac: r.hsnSac,
+    lineDescription: r.lineDescription,
+    roundOffEnabled: r.roundOffEnabled ?? false,
+    collectingEntityId: r.collectingEntityId ?? '',
+    feeMinor: BigInt(r.feeMinor),
+    taxMinor: BigInt(r.taxMinor),
+    depositMinor: BigInt(r.depositMinor),
+    roundOffMinor: BigInt(r.roundOffMinor),
+    totalMinor: BigInt(r.totalMinor ?? 0n),
+  },
+  pricedOn: r.pricedOn,
+});
 
 export class DrizzleBookingRepository implements BookingRepository {
   constructor(
@@ -575,6 +596,17 @@ export class DrizzleBookingRepository implements BookingRepository {
       createdByKind: b.createdByKind,
       // BKG-04: a held booking carries its hold expiry (constraint booking_check3); other statuses carry null.
       holdExpiresAt: b.holdExpiresAt,
+      // I6 slice 3 (0092, OQ-229): the round-off and total of every booking, and a paid booking's option and snapshot.
+      roundOffMinor: b.charge?.roundOffMinor ?? 0n,
+      totalMinor: b.charge?.totalMinor ?? b.feeMinor + b.taxMinor + b.depositMinor,
+      paymentOption: b.paymentOption ?? null,
+      chargeHeadId: b.charge?.chargeHeadId ?? null,
+      taxRateBp: b.charge ? b.charge.taxRateBp : null,
+      hsnSac: b.charge?.hsnSac ?? null,
+      lineDescription: b.charge?.lineDescription ?? null,
+      roundOffEnabled: b.charge ? b.charge.roundOffEnabled : null,
+      collectingEntityId: b.charge?.collectingEntityId ?? null,
+      pricedOn: b.pricedOn ?? null,
       version: b.version,
       createdBy: this.actorUserId,
       updatedBy: this.actorUserId,

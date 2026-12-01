@@ -2,6 +2,7 @@ import {
   bigint,
   boolean,
   customType,
+  date,
   integer,
   jsonb,
   pgSchema,
@@ -147,6 +148,19 @@ export const booking = bookingsSchema.table('booking', {
   createdBy: uuid('created_by'),
   updatedBy: uuid('updated_by'),
   version: integer('version').notNull(),
+  // I6 slice 3 (migration 0092; BKG-04, OQ-229, OQ-235): the payment option and the charge snapshot, fixed when written.
+  paymentOption: text('payment_option'),
+  chargeHeadId: uuid('charge_head_id'),
+  taxRateBp: integer('tax_rate_bp'),
+  hsnSac: text('hsn_sac'),
+  lineDescription: text('line_description'),
+  roundOffEnabled: boolean('round_off_enabled'),
+  collectingEntityId: uuid('collecting_entity_id'),
+  roundOffMinor: bigint('round_off_minor', { mode: 'bigint' }).notNull().default(0n),
+  totalMinor: bigint('total_minor', { mode: 'bigint' }),
+  pricedOn: date('priced_on', { mode: 'string' }),
+  defaulterOverrideReason: text('defaulter_override_reason'),
+  paymentReversedAt: ts('payment_reversed_at'),
 });
 
 /** What the booking keeps as text and amenity facts at creation (BR-BKG-08). Stored in `terms_snapshot`. */
