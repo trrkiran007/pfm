@@ -32,7 +32,21 @@ export const BookingErrorCodes = {
   BOOKING_AMOUNT_TOO_LARGE: 'BOOKING_AMOUNT_TOO_LARGE',
   /** I6 slice 3 (BKG-04, OQ-218): the payment order of a hold that has lapsed or expired (409); the client re-quotes. */
   HOLD_EXPIRED: 'HOLD_EXPIRED',
+  /**
+   * I6 slice 3 fix F5 (owner ruling R16): a paid charge the property cannot post (422). Receivables' code and reason shape
+   * (`{ field: 'reason', code }`), raised here for a paid total of 0 after round-off (`amount_not_postable`).
+   */
+  BOOKING_CHARGE_NOT_POSTABLE: 'BOOKING_CHARGE_NOT_POSTABLE',
 } as const;
+
+/**
+ * R16: a paid selection whose total is 0 after round-off (or less) has nothing an invoice can state: 422
+ * BOOKING_CHARGE_NOT_POSTABLE with the stable reason `amount_not_postable`, at quote and at hold.
+ */
+export const amountNotPostable = (): DomainError =>
+  domainError(BookingErrorCodes.BOOKING_CHARGE_NOT_POSTABLE, 'The property cannot post this booking charge (OQ-208)', [
+    { field: 'reason', code: 'amount_not_postable', message: 'The amount cannot be stated on an invoice' },
+  ]);
 
 export interface FieldIssue {
   readonly field: string;

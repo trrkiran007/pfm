@@ -1,5 +1,5 @@
 import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
-import { BookingErrorCodes } from './errors';
+import { amountNotPostable, BookingErrorCodes } from './errors';
 import { amountTooLarge, MAX_QUOTE_MINOR, type Quote, type QuoteLine } from './quote';
 
 /**
@@ -100,6 +100,8 @@ export function bookingChargeSnapshot(
     return err(mismatch('roundOff', 'a round-off is to the whole rupee (at most 50 paise either way)'));
   if (c.totalMinor !== input.feeMinor + c.taxMinor + c.depositMinor + c.roundOffMinor)
     return err(mismatch('total', 'the total is the sum of the fee, tax, deposit and round-off'));
+  // Fix F5 (owner ruling R16): a paid charge must leave at least one paisa to post after round-off.
+  if (c.totalMinor < 1n) return err(amountNotPostable());
   return ok({
     chargeHeadId: c.fee ? c.chargeHeadId : null,
     taxRateBp: c.fee ? c.taxRateBp : 0,

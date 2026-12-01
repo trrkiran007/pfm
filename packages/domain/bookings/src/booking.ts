@@ -2,7 +2,7 @@ import { domainError, err, isUuid, ok, parseLocalDate, type DomainError, type Re
 import type { ApprovalMode, BookingMode } from './amenity';
 import type { SlotView } from './availability';
 import type { BookingChargeSnapshot } from './charge-terms';
-import { BookingErrorCodes, invalidField, Issues } from './errors';
+import { amountNotPostable, BookingErrorCodes, invalidField, Issues } from './errors';
 import type { BookingState } from './booking-state';
 import type { CancellationTier } from './policy';
 
@@ -202,6 +202,8 @@ function holdOnline(input: NewBookingInput, payment: HoldPayment): Result<Bookin
   const total = input.totalMinor ?? c.feeMinor + c.taxMinor + c.depositMinor + c.roundOffMinor;
   if (c.totalMinor !== total || c.totalMinor !== c.feeMinor + c.taxMinor + c.depositMinor + c.roundOffMinor)
     return err(chargeMismatch('total'));
+  // Fix F5 (owner ruling R16): a hold always has something to pay.
+  if (c.totalMinor < 1n) return err(amountNotPostable());
   return ok({
     ...bookingOf(input),
     status: 'held',
@@ -243,6 +245,14 @@ function bookingOf(input: NewBookingInput): Omit<Booking, 'status' | 'holdExpire
   };
 }
 
+/**
+ * OQ-218 (fix F3): the whole seconds left on a hold at `now` (the injected clock), rounded down and never below 0. The client
+ * closes hosted checkout after this many seconds; at 0 it must not open checkout.
+ */
+export function holdSecondsLeft(expiresAt: Date, now: Date): number {
+  return Math.max(0, Math.floor((expiresAt.getTime() - now.getTime()) / 1000));
+}
+
 /** OQ-218: what the payment order of a live online hold needs: the snapshot total and entity, and the remaining hold. */
 export interface OrderableHold {
   readonly totalMinor: bigint;
@@ -264,7 +274,7 @@ export function orderableHold(b: Booking, now: Date): Result<OrderableHold, Doma
     );
   }
   const expiresAt = b.holdExpiresAt;
-  const remainingSeconds = expiresAt ? Math.floor((expiresAt.getTime() - now.getTime()) / 1000) : 0;
+  const remainingSeconds = expiresAt ? holdSecondsLeft(expiresAt, now) : 0;
   if (b.status === 'expired' || (b.status === 'held' && remainingSeconds < 1)) {
     return err(domainError(BookingErrorCodes.HOLD_EXPIRED, 'The hold on this slot has expired; quote again'));
   }

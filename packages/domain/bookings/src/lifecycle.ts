@@ -112,7 +112,7 @@ export interface CancelInput {
 
 /**
  * BKG-08 / BR-BKG-05 / AMN-09: cancel a held, pending or confirmed booking (section 12 and OQ-10). The refund is
- * computed from the tiers stored on the booking and recorded on it. A consumer or staff cancellation after the
+ * computed from the tiers stored on the booking and recorded on it; a held booking (no money received) refunds 0. A consumer or staff cancellation after the
  * start is INVALID_STATE; a property (closure) cancellation is allowed at any time.
  */
 export function cancelBooking(b: Booking, input: CancelInput): Result<Booking, DomainError> {
@@ -130,13 +130,18 @@ export function cancelBooking(b: Booking, input: CancelInput): Result<Booking, D
   }
   const moved = move(b, 'cancelled', input.expectedVersion);
   if (!moved.ok) return moved;
-  const refund = computeRefund({
-    feeMinor: b.feeMinor,
-    depositMinor: b.depositMinor,
-    tiers: b.cancellationTiers,
-    hoursBefore: hoursBeforeStart(b.startsAt, input.now),
-    initiator: input.initiator,
-  });
+  // I6 slice 3 fix F2 (OQ-210, OQ-216, OQ-217): a held booking has received no money (its payment confirms it), so its
+  // cancellation refunds nothing, whoever cancels; tier refunds apply only once money was received.
+  const refund =
+    b.status === 'held'
+      ? 0n
+      : computeRefund({
+          feeMinor: b.feeMinor,
+          depositMinor: b.depositMinor,
+          tiers: b.cancellationTiers,
+          hoursBefore: hoursBeforeStart(b.startsAt, input.now),
+          initiator: input.initiator,
+        });
   return ok({
     ...moved.value,
     refundMinor: refund,
