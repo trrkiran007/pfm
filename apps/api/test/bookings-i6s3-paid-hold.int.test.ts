@@ -389,9 +389,11 @@ describe('OQ-40 / BKG-02 what a paid hold still refuses', () => {
       await sql<{ n: string }>(h, `SELECT count(*)::text AS n FROM bookings.booking WHERE amenity_id = $1`, [amenityId])
     )[0]!.n;
 
-  it('OQ-40: account_credit and offline from a resident, online from staff and no option at all stay 422 PAID_BOOKING_NOT_AVAILABLE; nothing written', async () => {
+  // A6 (I6 slice 4, OQ-213): account_credit from a resident is held now (bookings-i6s4-saga.int.test.ts); offline, no option
+  // and staff online keep the interim refusal.
+  it('OQ-40: offline from a resident, online from staff and no option at all stay 422 PAID_BOOKING_NOT_AVAILABLE; nothing written', async () => {
     const am = await newAmenity(P, admin, { basis: 'per_slot', standard: '150000', chargeHeadId: head18 });
-    for (const paymentOption of ['account_credit', 'offline', undefined]) {
+    for (const paymentOption of ['offline', undefined]) {
       const { res } = await hold(resident, am, 'H-1', { paymentOption });
       expect([res.status, res.body.error?.code], String(paymentOption)).toEqual([422, 'PAID_BOOKING_NOT_AVAILABLE']);
       expect(res.body.error.details).toEqual([{ totalMinor: '177000' }]);
