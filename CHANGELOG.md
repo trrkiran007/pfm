@@ -9,6 +9,11 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Contracts for the paid-booking events (payment unplaced, refund due, deposit released, booking refund credited, booking credit reserved) and optional charge facts on confirmed and approved bookings; producers strict, consumers lenient (OQ-128, BR-BKG-03, BR-BKG-05, BKG-12, BR-MNY-01, OQ-224, OQ-226).
 - P1 flag `bkg.deposit_release`, platform default on, migration 0090 (BKG-12, OQ-220).
 
+### Added (I6 slice 3: paid hold and payment order)
+- A resident can hold a paid amenity for online payment; the price is fixed at the hold and the slot frees itself when the hold lapses (BKG-04, BR-BKG-01, BR-BKG-02, OQ-229, OQ-243, OQ-255).
+- `POST /properties/{propertyId}/bookings/{bookingId}/payment-order` opens the Razorpay checkout for the held amount, with the time left on the hold; a changed collecting entity or convenience fee asks the resident to re-quote (PAY-01, OQ-218, OQ-235, OQ-246, OQ-254).
+- Cancelling an unpaid hold refunds nothing (BR-BKG-08, OQ-244).
+
 ### Added (I6 slice 2: quote with tax and credit)
 - The booking quote shows real tax, round-off, the untaxed deposit and the total from Receivables, and the resident's usable account credit; the accepted terms (v2) cover the whole charge (BKG-02, OQ-208, OQ-213, OQ-228 to OQ-230, OQ-235 to OQ-239).
 - A paid booking in a property with billing disabled is refused with 403 `MODULE_DISABLED` (OQ-237).
