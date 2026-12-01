@@ -148,7 +148,8 @@ describe('OQ-40 the interim refusal stays for every option not built yet', () =>
     expect([...PAYMENT_OPTIONS]).toEqual(['online', 'offline', 'account_credit', 'add_to_invoice']);
   });
 
-  it.each(['offline', 'account_credit', 'add_to_invoice'] as const)(
+  // A6 (I6 slice 4, OQ-213): account_credit opens a hold now (see payment-arrival.test.ts); offline and add to invoice stay.
+  it.each(['offline', 'add_to_invoice'] as const)(
     'OQ-40: a paid selection with option %s is still 422 PAID_BOOKING_NOT_AVAILABLE, stating the total',
     (option) => {
       const r = createBooking(base({ payment: online({ option }) }));
