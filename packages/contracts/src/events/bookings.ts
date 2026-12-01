@@ -69,8 +69,16 @@ const ChargeFacts = {
   depositMinor: CanonicalPaise.optional(),
 };
 const CHARGE_FACT_KEYS = Object.keys(ChargeFacts);
+/** I6 slice 4 (AMN-04): a deposit-only charge (fee 0) has no fee line, so no charge head; every other fact is still required. */
 const chargeFactsAllOrNone = (v: Record<string, unknown>, ctx: z.RefinementCtx) =>
-  allOrNone(v, CHARGE_FACT_KEYS, ctx, 'charge facts');
+  allOrNone(
+    v,
+    v.feeMinor === '0' && v.chargeHeadId === undefined
+      ? CHARGE_FACT_KEYS.filter((k) => k !== 'chargeHeadId')
+      : CHARGE_FACT_KEYS,
+    ctx,
+    'charge facts',
+  );
 
 const SETTLES_ON =
   'Receivables settles a paid booking on either event: `bookings.booking.confirmed.v1` (a booking confirmed directly) or ' +
