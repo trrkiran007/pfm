@@ -28,7 +28,8 @@ const consumer: Actor = {
 const tokens: ReceiptTokenIssuer = {
   issue: async () => ({ hmac: Uint8Array.of(1), hmacKeyVersion: 1, sealed: Uint8Array.of(2), sealKeyVersion: 1 }),
 };
-const facts = { consumerFacts: async () => ({ memberId: null, activeUnitIds: new Set<string>() }) };
+// I6 slice 3 fix F4 (R15): the consumer occupies the booking's unit today, so Receivables' own authorisation lets the order on.
+const facts = { consumerFacts: async () => ({ memberId: null, activeUnitIds: new Set<string>([UNIT]) }) };
 
 function checkout(opts: { allowed?: boolean } = {}) {
   const fake = new FakeReceivables();
@@ -61,6 +62,9 @@ const request = (over: Record<string, unknown> = {}) => ({
   party: { kind: 'unit' as const, id: UNIT },
   amountMinor: 677_000n,
   collectingEntityId: ENTITY,
+  openedBy: 'consumer' as const,
+  method: null,
+  expectedConvenienceFeeMinor: null,
   actor: consumer,
   meta: META,
   ...over,

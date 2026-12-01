@@ -1,8 +1,9 @@
+import type { ConvenienceFeeMethod } from '@propsquare/domain-receivables';
 import { ok, type DomainError, type Result } from '@propsquare/shared-kernel';
-import type { BookingOrderRequest, OnlinePaymentService } from './online-payments';
+import type { BookingFeeQuoteDto, BookingOrderRequest, OnlinePaymentService } from './online-payments';
 import type { PaymentRow } from './ports';
 
-export type { BookingOrderRequest } from './online-payments';
+export type { BookingFeeQuoteDto, BookingOrderRequest } from './online-payments';
 
 /**
  * I6 slice 3 (BKG-04, PAY-01, OQ-218): the order Bookings gives the consumer's hosted checkout. Plain values (bigint paise); never
@@ -14,6 +15,9 @@ export interface BookingOrder {
   readonly amountMinor: bigint;
   readonly keyId: string;
   readonly orderId: string;
+  /** Fix F6 (PAY-09, R17): the payer-borne fee and its method (0 and null when none); the gateway order is the sum. */
+  readonly convenienceFeeMinor: bigint;
+  readonly convenienceFeeMethod: ConvenienceFeeMethod | null;
 }
 
 /**
@@ -35,6 +39,27 @@ export class BookingCheckout {
       amountMinor: BigInt(r.value.amountMinor),
       keyId: r.value.checkout.keyId,
       orderId: r.value.checkout.orderId,
+      convenienceFeeMinor: BigInt(r.value.convenienceFee?.amountMinor ?? 0),
+      convenienceFeeMethod: r.value.convenienceFee?.method ?? null,
     });
+  }
+
+  /** Fix F3 (OQ-218): the payment state of a booking order now; null when there is none. */
+  orderState(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly paymentId: string;
+    readonly userId: string;
+  }): Promise<string | null> {
+    return this.online.bookingOrderState(input);
+  }
+
+  /** Fix F6 (PAY-09, OQ-246, R17): the convenience fee per online method on a booking total; null when none applies. */
+  convenienceFees(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly amountMinor: bigint;
+  }): Promise<BookingFeeQuoteDto | null> {
+    return this.online.bookingFeeQuote(input);
   }
 }

@@ -135,15 +135,39 @@ export interface BookingOrderRequest {
   readonly party: AccountParty;
   readonly amountMinor: bigint;
   readonly collectingEntityId: string;
+  /**
+   * Fix F4 (owner ruling R15): who opens the order, taken from the request. Only `consumer` in slice 3 (the booker); staff
+   * booking orders arrive with slice 6. Receivables checks on its own that the consumer may view the party's account now.
+   */
+  readonly openedBy: PaymentRow['openedBy'];
+  /** Fix F6 (PAY-09, R17): the online method chosen; needed only while a fee applies (ignored with the flag off). */
+  readonly method: string | null;
+  /** Fix F6 (R17): the fee the booking quote showed for that method; a different fee now is 409 CONVENIENCE_FEE_CHANGED. */
+  readonly expectedConvenienceFeeMinor: bigint | null;
   readonly actor: Actor;
   readonly meta: RequestMeta;
 }
 
+/** Fix F6 (PAY-09, OQ-246, R17): the convenience fee per online method on a booking total (null when none applies). */
+export interface BookingFeeQuoteDto {
+  readonly methodRequired: boolean;
+  readonly methods: readonly {
+    readonly method: ConvenienceFeeMethod;
+    readonly bearer: ConvenienceFeeBearer;
+    readonly convenienceFeeMinor: bigint;
+    readonly orderAmountMinor: bigint;
+  }[];
+}
+
+/** The parts of a booking order's request hash, in order: the booking, its party, amount and entity, then the method. */
+const BOOKING_ORDER_FIXED_PARTS = 5;
+
 /**
  * Idempotent per booking (I6 plan, BookingCheckout): the order is kept under a key derived from the booking id, with a hash of
- * what was asked (booking, party, amount, entity), so a second request for the same booking answers the kept payment.
+ * what was asked (booking, party, amount, entity and, while a fee applies, the method), so a second request for the same
+ * booking answers the kept payment.
  */
-function bookingOrderKey(input: BookingOrderRequest): IdempotencyKeyInput {
+function bookingOrderKey(input: BookingOrderRequest, method: ConvenienceFeeMethod | null): IdempotencyKeyInput {
   return {
     key: `booking-order:${input.bookingId}`,
     requestHash: [
@@ -152,6 +176,7 @@ function bookingOrderKey(input: BookingOrderRequest): IdempotencyKeyInput {
       `${input.party.kind}:${input.party.id}`,
       input.amountMinor.toString(),
       input.collectingEntityId,
+      method ?? '-',
     ].join('|'),
   };
 }
@@ -663,15 +688,64 @@ export class OnlinePaymentService {
     if (!isUuid(input.collectingEntityId)) return err(invalid('collectingEntityId', 'must be a collecting entity id'));
     if (input.amountMinor < 1n || input.amountMinor > MAX_BOOKING_ORDER_MINOR)
       return err(invalid('amountMinor', `must be 1 to ${MAX_BOOKING_ORDER_MINOR} paise`));
+    // Fix F4 (R15): the booker opens it; staff booking orders arrive with slice 6.
+    if (input.openedBy !== 'consumer') return err(invalid('openedBy', 'only the consumer of the booking opens it'));
+    // I5 slice 9 (PAY-09): a method, when named, is one of the online methods (checked before anything else is read).
+    if (input.method != null && !isConvenienceFeeMethod(input.method)) return invalidMethod();
+    const expectedFee = input.expectedConvenienceFeeMinor;
+    if (expectedFee !== null && (typeof expectedFee !== 'bigint' || expectedFee < 0n))
+      return err(invalid('convenienceFee', 'must be a whole number of paise'));
     if (!(await this.d.modules.isEnabled(tenantId, propertyId, 'billing')))
       return err(
         domainError('MODULE_DISABLED', 'The billing module is not enabled for this property', [{ module: 'billing' }]),
       );
+    // Fix F4 (owner ruling R15, BR-ACC-02): Receivables authorises on its own: the party must be an account the consumer may
+    // view now (their member account, or a unit they occupy today). A booking made for a slot after a future move-in is
+    // refused today.
+    const facts = await this.facts.consumerFacts({
+      tenantId,
+      propertyId,
+      userId: actor.userId,
+      asOf: this.d.clock.now(),
+    });
+    const party = {
+      id: input.party.id,
+      unitId: input.party.kind === 'unit' ? input.party.id : null,
+      memberId: input.party.kind === 'member' ? input.party.id : null,
+    };
+    if (!canViewAccount(party, facts))
+      return err(
+        domainError(
+          AppErrorCodes.BOOKING_ACCOUNT_NOT_VISIBLE,
+          'The account this booking is paid into is not one you can pay now',
+          [{ reason: 'account_not_visible' }],
+        ),
+      );
+    // I5 slice 9 (PAY-09, Q-12): the fee rules apply only while the flag is on (read before any transaction opens).
+    const feesOn = await this.d.flags.isEnabled(tenantId, 'pay.convenience_fee');
+    const method = feesOn ? ((input.method ?? null) as ConvenienceFeeMethod | null) : null;
     const scope = { tenantId, propertyId, userId: actor.userId };
-    const idem = bookingOrderKey(input);
+    const idem = bookingOrderKey(input, method);
     // Idempotent per booking: an order already kept for this booking is answered as it is now.
     const stored = await this.d.uow.storedIdempotency(scope, actor.userId, idem.key);
-    if (stored && stored.statusCode !== null && stored.requestHash === idem.requestHash) {
+    if (stored && stored.statusCode !== null) {
+      if (stored.requestHash !== idem.requestHash) {
+        const kept = stored.requestHash.split('|');
+        const asked = idem.requestHash.split('|');
+        // R17: the order of this booking is open for another method; it stays as it is until the hold lapses.
+        if (kept.slice(0, BOOKING_ORDER_FIXED_PARTS).join('|') === asked.slice(0, BOOKING_ORDER_FIXED_PARTS).join('|'))
+          return err(
+            domainError(AppErrorCodes.INVALID_STATE, 'The payment of this booking is already open for another method', [
+              {
+                reason: 'order_method_differs',
+                method: kept[BOOKING_ORDER_FIXED_PARTS] === '-' ? null : kept[BOOKING_ORDER_FIXED_PARTS],
+              },
+            ]),
+          );
+        // Fix F1 (architect m8): the booking, party, amount and entity of a booking are fixed at hold, so another request
+        // under its key is an internal invariant broken: fail before any gateway call (ids only; 500 on the API).
+        throw new Error(`the booking order key of booking ${input.bookingId} holds another request`);
+      }
       const { paymentId } = stored.response as { paymentId: string };
       const body = await this.d.uow.run(scope, (tx) => this.viewOf(tx, paymentId));
       if (!body) throw new Error('the stored booking payment was not found');
@@ -691,7 +765,7 @@ export class OnlinePaymentService {
         [{ reason: 'entity_changed' }],
       );
 
-    // 1. Read and decide: the entity in force now must be the snapshot's, with a live credential.
+    // 1. Read and decide: the entity in force now must be the snapshot's, with a live credential; the fee of the method.
     const planned = await abortable(() =>
       this.d.uow.run(scope, async (tx) => {
         const gate = await enterPostingGate(tx, ctx);
@@ -704,15 +778,21 @@ export class OnlinePaymentService {
               'The collecting entity has no payment gateway credential (PAY-08)',
             ),
           );
-        return ok({ credential, today: gate.today });
+        const fee = feesOn ? await this.bookingFee(tx, input.amountMinor, method, expectedFee) : ok(null);
+        if (!fee.ok) return fee;
+        return ok({ credential, today: gate.today, withFee: fee.value });
       }),
     );
     if (!planned.ok) return planned;
-    const { credential, today } = planned.value;
+    const { credential, today, withFee } = planned.value;
+    const feeMinor = withFee?.convenienceFeeMinor ?? 0n;
 
-    // 2. The gateway order, outside any transaction.
+    // 2. The gateway order, outside any transaction: the booking total plus any payer-borne fee (OQ-08).
     const paymentId = this.d.ids.next();
-    const opened = await this.gatewayOrder(tenantId, propertyId, credential, paymentId, input.amountMinor, {});
+    const opened = await this.gatewayOrder(tenantId, propertyId, credential, paymentId, input.amountMinor + feeMinor, {
+      // C1: only when the payer bears a fee for the method (so every other order is asked exactly as before).
+      ...(feeMinor > 0n && withFee?.method ? { method: withFee.method } : {}),
+    });
     if (!opened.ok) return opened;
 
     // 3. The payment `initiated`, kept under the booking's key, under the gate and the booking's account (ADR-0015).
@@ -751,10 +831,12 @@ export class OnlinePaymentService {
               orderInvoiceIds: null,
               purpose: 'booking',
               bookingReference: input.bookingId,
-              openedBy: 'consumer',
+              // Fix F4 (R15): from the request.
+              openedBy: input.openedBy,
               captureReview: null,
-              convenienceFeeMinor: 0n,
-              convenienceFeeMethod: null,
+              // Fix F6 (PAY-09, OQ-08): the payer-borne fee as its own line; never allocated, never advance.
+              convenienceFeeMinor: feeMinor,
+              convenienceFeeMethod: feeMinor > 0n ? (withFee?.method ?? null) : null,
               postedAt: null,
               createdAt: this.d.clock.now(),
               version: 1,
@@ -772,9 +854,12 @@ export class OnlinePaymentService {
                 amountMinor: row.amountMinor.toString(),
                 invoices: [],
                 credentialId: credential.id,
-                consumer: true,
+                consumer: input.openedBy === 'consumer',
                 purpose: 'booking',
                 bookingId: input.bookingId,
+                ...(feeMinor > 0n
+                  ? { convenienceFeeMinor: feeMinor.toString(), convenienceFeeMethod: withFee?.method ?? null }
+                  : {}),
               },
             });
             return { status: 201, body: { paymentId: row.id } };
@@ -786,6 +871,79 @@ export class OnlinePaymentService {
         return ok(body);
       }),
     );
+  }
+
+  /**
+   * Fix F6 (PAY-09, OQ-08, owner ruling R17): the convenience fee of a booking order with the I5 rules, unchanged: the method
+   * is required while some method passes its fee to the payer, and then so is the fee the quote showed for it; a fee that
+   * is not the fee now is 409 CONVENIENCE_FEE_CHANGED (the client re-quotes, as R10).
+   */
+  private async bookingFee(
+    tx: ReceivablesTx,
+    amountMinor: bigint,
+    method: ConvenienceFeeMethod | null,
+    expectedFee: bigint | null,
+  ): R<OrderWithConvenienceFee> {
+    const fees = (await tx.paymentSettings.convenienceFees())?.fees ?? DEFAULT_CONVENIENCE_FEES;
+    const withFee = orderWithConvenienceFee(amountMinor, fees, method);
+    if (!withFee.ok) return withFee;
+    if (expectedFee === null && payerBearsAnyFee(fees))
+      return err(
+        invalid('convenienceFee', 'name the convenience fee the booking quote showed for the method (PAY-09)'),
+      );
+    if (expectedFee !== null && expectedFee !== withFee.value.convenienceFeeMinor)
+      return err(
+        domainError(
+          AppErrorCodes.CONVENIENCE_FEE_CHANGED,
+          'The convenience fee of this method changed since the quote; quote again',
+          [{ reason: 'fee_changed', method }],
+        ),
+      );
+    return withFee;
+  }
+
+  /**
+   * Fix F6 (PAY-09, OQ-246, owner ruling R17): what each online method adds to paying a booking total, before any order (the
+   * booking quote shows it). Null while `pay.convenience_fee` is off (the launch default, OQ-187) or every method is absorbed:
+   * the quote then shows nothing new. Nothing is written.
+   */
+  async bookingFeeQuote(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly amountMinor: bigint;
+  }): Promise<BookingFeeQuoteDto | null> {
+    if (!(await this.d.flags.isEnabled(input.tenantId, 'pay.convenience_fee'))) return null;
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    const fees = await this.d.uow.run(
+      scope,
+      async (tx) => (await tx.paymentSettings.convenienceFees())?.fees ?? DEFAULT_CONVENIENCE_FEES,
+    );
+    if (!payerBearsAnyFee(fees)) return null;
+    const methods: BookingFeeQuoteDto['methods'][number][] = [];
+    for (const method of CONVENIENCE_FEE_METHODS) {
+      const quoted = orderWithConvenienceFee(input.amountMinor, fees, method);
+      if (!quoted.ok) return null;
+      methods.push({
+        method,
+        bearer: fees[method].bearer,
+        convenienceFeeMinor: quoted.value.convenienceFeeMinor,
+        orderAmountMinor: quoted.value.orderAmountMinor,
+      });
+    }
+    return { methodRequired: true, methods };
+  }
+
+  /** Fix F3 (OQ-218): the state of a booking order's payment now (an idempotent replay reads it live); null if none. */
+  async bookingOrderState(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly paymentId: string;
+    readonly userId: string;
+  }): Promise<PaymentRow['state'] | null> {
+    if (!isUuid(input.paymentId)) return null;
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: input.userId };
+    const row = await this.d.uow.run(scope, (tx) => tx.payments.get(input.paymentId));
+    return row && row.purpose === 'booking' ? row.state : null;
   }
 
   // ---------- Server verification (PAY-03) ----------

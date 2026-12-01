@@ -491,7 +491,12 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   // I6 slice 3 (BKG-04, PAY-01, OQ-147): Receivables' published booking checkout command, bound as the bookings
   // BookingCheckout port (the I5 online order with purpose booking; built before the bookings dependencies that bind it).
   const bookingCheckoutCommand = new BookingCheckout(onlinePayments);
-  const bookingCheckout: BookingCheckoutPort = { openOrder: (input) => bookingCheckoutCommand.openOrder(input) };
+  // I6 slice 3 fix F3 / F6: a replay reads the order state live; the quote and order carry the I5 convenience fee.
+  const bookingCheckout: BookingCheckoutPort = {
+    openOrder: (input) => bookingCheckoutCommand.openOrder(input),
+    orderState: (input) => bookingCheckoutCommand.orderState(input),
+    convenienceFees: (input) => bookingCheckoutCommand.convenienceFees(input),
+  };
   const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
   const bookingsDeps: BookingsDeps = {
     uow: bookingsUow,
