@@ -97,6 +97,9 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // I6 slice 3 (ADR-0007, BKG-04, PAY-01, OQ-113 ruling: appended): opening a held booking's payment order creates an order at
       // the gateway, so a repeated request must answer the first order. Appended last; the existing entries are unchanged.
       'POST /properties/{propertyId}/bookings/{bookingId}/payment-order',
+      // I6 slice 4 (ADR-0007, OQ-213, OQ-113 ruling: appended): paying a held booking from credit reserves money, so a repeated
+      // request must answer the first answer. Appended last; the existing entries are unchanged.
+      'POST /properties/{propertyId}/bookings/{bookingId}/pay-from-credit',
     ]);
   });
 });
