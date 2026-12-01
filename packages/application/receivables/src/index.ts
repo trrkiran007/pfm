@@ -38,3 +38,4 @@ export * from './p1-ports';
 export * from './convenience-fees';
 export * from './settlements';
 export * from './receipt-reprints';
+export * from './booking-settlement';

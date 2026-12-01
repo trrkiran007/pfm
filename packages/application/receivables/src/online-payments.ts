@@ -192,8 +192,6 @@ export interface BookingCreditReservation {
 
 /** OQ-247: the counter of concurrent first orders of one booking that met the one-live-order index and were replayed. */
 export const BOOKING_ORDER_RACE_METRIC = 'receivables_booking_order_race';
-/** OQ-247 (actor-independent key): the idempotency actor of every booking order, whoever opens it. */
-const BOOKING_ORDER_ACTOR = 'booking-order';
 
 /** Fix F6 (PAY-09, OQ-246, R17): the convenience fee per online method on a booking total (null when none applies). */
 export interface BookingFeeQuoteDto {
@@ -796,7 +794,8 @@ export class OnlinePaymentService {
     const scope = { tenantId, propertyId, userId: actor.userId };
     const idem = bookingOrderKey(input, method);
     // Idempotent per booking: an order already kept for this booking is answered as it is now.
-    const stored = await this.d.uow.storedIdempotency(scope, BOOKING_ORDER_ACTOR, idem.key);
+    // OQ-247 (actor-independent key): a booking's order is kept under the booking id as its idempotency actor, whoever opens it.
+    const stored = await this.d.uow.storedIdempotency(scope, input.bookingId, idem.key);
     if (stored && stored.statusCode !== null) {
       if (stored.requestHash !== idem.requestHash) {
         const kept = stored.requestHash.split('|');
@@ -869,7 +868,7 @@ export class OnlinePaymentService {
       this.d.uow.run(scope, async (tx) => {
         const written = await idempotentWrite(
           tx.idempotency,
-          { ...idem, tenantId, actorId: BOOKING_ORDER_ACTOR, now: this.d.clock.now() },
+          { ...idem, tenantId, actorId: input.bookingId, now: this.d.clock.now() },
           async () => {
             const gate = await enterPostingGate(tx, ctx);
             if (gate.entity.id !== input.collectingEntityId) abort(entityChanged());
