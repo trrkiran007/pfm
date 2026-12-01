@@ -126,7 +126,9 @@ async function updateAsOwner(tenantId: string, bookingId: string, set: string) {
     return null;
   } catch (e) {
     await c.query('ROLLBACK');
-    return (e as { code?: string }).code ?? 'unknown';
+    const { code, message } = e as { code?: string; message?: string };
+    // The guard's own refusal (a column check such as currency = 'INR' would answer 23514 with another message).
+    return /fixed when it is written/.test(message ?? '') ? (code ?? 'unknown') : `${code}:${message}`;
   } finally {
     c.release();
   }
@@ -146,7 +148,7 @@ describe('F7 / BR-BKG-08 the guard also fixes who and what a booking is, its ter
   it.each(GUARDED)('BR-MNY-03 / OQ-229: ps_app cannot change %s of a stored booking (23514)', async (_c, set) => {
     const { tenantId, propertyId, booking } = await storedHold();
     const other = await seedAmenity(tenantId, propertyId);
-    let code: string | null;
+    let refused: { code?: string; message?: string } | null;
     try {
       await withTenantTransaction(db.appPool, { tenantId, propertyId }, (tx) =>
         tx.client.query(
@@ -154,11 +156,12 @@ describe('F7 / BR-BKG-08 the guard also fixes who and what a booking is, its ter
           [booking.id, other].slice(0, set.includes('$2') ? 2 : 1),
         ),
       );
-      code = null;
+      refused = null;
     } catch (e) {
-      code = (e as { code?: string }).code ?? 'unknown';
+      refused = e as { code?: string; message?: string };
     }
-    expect(code).toBe('23514');
+    // The guard itself refuses it (not only a column check: `currency` also has CHECK currency = 'INR' since 0022).
+    expect(refused).toMatchObject({ code: '23514', message: expect.stringMatching(/fixed when it is written/) });
   });
 
   it.each([
