@@ -251,6 +251,14 @@ export const codes = {
     429: ['RATE_LIMITED'],
     503: ['GATEWAY_UNAVAILABLE'],
   },
+  // I6 slice 4 (OQ-213, OQ-236, R11): pay a held account-credit booking from the account's usable credit.
+  payBookingFromCredit: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['HOLD_EXPIRED', 'INVALID_STATE', 'COLLECTING_ENTITY_CHANGED'],
+    422: ['INSUFFICIENT_CREDIT', 'BOOKING_ACCOUNT_NOT_VISIBLE', 'NO_COLLECTING_ENTITY'],
+  },
   approveBooking: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
@@ -463,6 +471,11 @@ export const examples = {
       holdExpiresAt: '2026-12-01T04:40:00Z',
       checkoutTimeoutSeconds: 360,
     },
+  },
+  // I6 slice 4 (OQ-213): the booking confirmed from account credit.
+  payBookingFromCredit: {
+    request: {},
+    response: { ...heldBooking, status: 'confirmed', paymentOption: 'account_credit', holdExpiresAt: null, version: 2 },
   },
   listBookings: { response: page([booking]) },
   listBlackoutAffectedBookings: { response: page([booking]) },

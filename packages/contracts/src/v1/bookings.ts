@@ -588,6 +588,9 @@ export const OpenBookingPaymentOrderBody = z
   .strict()
   .openapi('OpenBookingPaymentOrder');
 
+/** I6 slice 4 (OQ-213): pay from credit takes no input: the booking's snapshot total is reserved from the account's credit. */
+export const PayBookingFromCreditBody = z.object({}).strict().openapi('PayBookingFromCredit');
+
 /** Optimistic lifecycle write (BKG-07, BKG-11): the version the caller read (CLAUDE.md section 8). */
 export const VersionBody = z.object({ version: VersionSchema }).openapi('VersionedWrite');
 /** BKG-07: rejection needs a reason (400 when blank). */

@@ -2070,7 +2070,7 @@ export interface paths {
     put?: never;
     /**
      * Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key
-     * @description ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. Any other option (account_credit, offline, add_to_invoice), no option, and staff naming online are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. A paid selection whose total is 0 after round-off is 422 BOOKING_CHARGE_NOT_POSTABLE (a total of 0 cannot be posted: amount_not_postable, owner ruling R16); no hold is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).
+     * @description ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. I6 slice 4 (OQ-213): a consumer naming `account_credit` is held the same way and then pays from the account credit (POST .../bookings/{bookingId}/pay-from-credit). Any other option (offline, add_to_invoice), no option, and staff naming online or account_credit are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. A paid selection whose total is 0 after round-off is 422 BOOKING_CHARGE_NOT_POSTABLE (a total of 0 cannot be posted: amount_not_postable, owner ruling R16); no hold is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).
      *
      *     Requirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08
      */
@@ -4203,6 +4203,28 @@ export interface paths {
      *     Requirements: BKG-04, PAY-01, PAY-03, BR-PAY-01, BR-PAY-09, BR-ACC-01, OQ-218, OQ-235
      */
     post: operations['openBookingPaymentOrder'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/pay-from-credit': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Pay a held booking from the account credit (the consumer of the booking; no mixed payment)
+     * @description OQ-213 / OQ-236 / BKG-04 (I6 slice 4). The consumer who holds an account-credit booking pays it from the usable advance credit of the booking's account (the unit's account, or their member account; any active occupant who may see the unit's account may spend its credit, owner ruling R11). Receivables re-checks under the account lock that the usable credit (credit already reserved for other bookings excluded) covers the whole booking total and reserves it (no mixed credit and gateway payment in MVP), then the booking is confirmed as for a payment (or moves to pending approval on a staff-approval amenity) and its invoice is posted and settled from the reserved credit. Idempotency-Key required: the same key answers the first answer; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Refused: credit that does not cover the total is 422 INSUFFICIENT_CREDIT (nothing is reserved); an account the consumer may not see now is 422 BOOKING_ACCOUNT_NOT_VISIBLE; a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held account-credit booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no pay-from-credit of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED. A booking that can no longer be confirmed after the credit was reserved (cancelled meanwhile, or its slot taken after the hold lapsed) answers 409 and the credit is released.
+     *
+     *     Requirements: BKG-04, BR-BIL-05, BR-ACC-01, BR-ACC-02, OQ-212, OQ-213, OQ-236
+     */
+    post: operations['payBookingFromCredit'];
     delete?: never;
     options?: never;
     head?: never;
@@ -8864,6 +8886,7 @@ export interface components {
        */
       convenienceFee?: string;
     };
+    PayBookingFromCredit: Record<string, never>;
   };
   responses: never;
   parameters: never;
@@ -37349,6 +37372,197 @@ export interface operations {
            *       }
            *     }
            */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  payBookingFromCredit: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /** @example {} */
+        'application/json': components['schemas']['PayBookingFromCredit'];
+      };
+    };
+    responses: {
+      /** @description Pay a held booking from the account credit (the consumer of the booking; no mixed payment) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T06:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "confirmed",
+           *       "fee": "100000",
+           *       "tax": "18000",
+           *       "deposit": "100000",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 2,
+           *       "holdExpiresAt": null,
+           *       "paymentOption": "account_credit",
+           *       "roundOff": "-40",
+           *       "total": "217960",
+           *       "charge": {
+           *         "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
+           *         "taxRateBp": 1800,
+           *         "hsnSac": "999652",
+           *         "lineDescription": "Amenity booking",
+           *         "collectingEntityId": "0196f3c0-6666-7aaa-8bbb-000000000006",
+           *         "roundOffEnabled": true,
+           *         "pricedOn": "2026-12-01"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: HOLD_EXPIRED, INVALID_STATE, COLLECTING_ENTITY_CHANGED, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "HOLD_EXPIRED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: INSUFFICIENT_CREDIT, BOOKING_ACCOUNT_NOT_VISIBLE, NO_COLLECTING_ENTITY, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "INSUFFICIENT_CREDIT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
