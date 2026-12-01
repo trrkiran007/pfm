@@ -1,5 +1,6 @@
 import { UuidV7Schema } from '../common';
 import { z } from '../zod';
+import { ConvenienceFeeMethodSchema } from './receivables-p1';
 import { OccupancyTypeSchema } from './residency';
 import { paginated, ReadParamsSchema, VersionSchema } from './shared';
 
@@ -311,6 +312,26 @@ const QuoteCredit = z
   })
   .openapi('BookingQuoteCredit');
 
+/** PAY-09 / OQ-246 (I6 slice 3 fix, R17): what each online method adds to paying the booking total (the I5 fee rules). */
+const QuoteConvenienceFees = z
+  .object({
+    methodRequired: z.boolean().openapi({
+      description:
+        'True when some method passes its fee to the payer: the payment order then names its method and fee.',
+    }),
+    methods: z.array(
+      z.object({
+        method: ConvenienceFeeMethodSchema,
+        bearer: z.enum(['property', 'payer']),
+        convenienceFee: Paise.openapi({
+          description: 'Integer paise: the fee the payer bears with this method (0 when absorbed).',
+        }),
+        amountPayable: Paise.openapi({ description: 'Integer paise: the booking total plus the fee (OQ-08).' }),
+      }),
+    ),
+  })
+  .openapi('BookingQuoteConvenienceFees');
+
 export const QuoteResponse = z
   .object({
     amenityId: UuidV7Schema,
@@ -343,6 +364,10 @@ export const QuoteResponse = z
     termsVersion: z.number().int().min(1).max(2).openapi({
       description:
         'BKG-02 (I6): 2 when the terms hash covers the charge facts (fee, tax rate, tax, round-off setting and amount, deposit, total, charge head, HSN/SAC, the line description the invoice will carry, entity); 1 for a free quote (the I3 terms).',
+    }),
+    convenienceFees: QuoteConvenienceFees.optional().openapi({
+      description:
+        "PAY-09 / OQ-246 (I6 slice 3 fix, owner ruling R17): consumers only, present only while a convenience fee applies (the tenant flag `pay.convenience_fee`, off at launch, and the property passing some method's fee to the payer); absent otherwise. Per online method the fee and the amount payable (the booking total plus the fee); `methodRequired` says the payment order must name its method and the fee shown. The fee is gross, outside the booking charge, snapshot, invoice and terms.",
     }),
     credit: QuoteCredit.nullable().optional().openapi({
       description:
@@ -529,12 +554,39 @@ export const BookingPaymentOrderSchema = z
       orderId: z.string().openapi({ description: 'The gateway order id hosted checkout opens.' }),
     }),
     holdExpiresAt: Instant,
-    checkoutTimeoutSeconds: z.number().int().min(1).max(3600).openapi({
+    checkoutTimeoutSeconds: z.number().int().min(0).max(3600).openapi({
       description:
-        'OQ-218: close hosted checkout after this many seconds (the hold remaining when the order was answered); a capture after the hold expired follows BR-BKG-03.',
+        'OQ-218: close hosted checkout after this many seconds: the hold remaining when this answer was given (a replay of the same key answers it again for that moment), never below 0. At 0 the client must not open checkout; it should time out from holdExpiresAt rather than from this count. A capture after the hold expired follows BR-BKG-03.',
     }),
+    convenienceFee: z.object({ method: ConvenienceFeeMethodSchema.nullable(), amount: Paise }).optional().openapi({
+      description:
+        'PAY-09 / OQ-08 (R17): present only when the payer bears a convenience fee: the fee as its own line, gross, never allocated or advance and outside the booking charge.',
+    }),
+    orderAmount: Paise.optional().openapi({
+      description:
+        'OQ-08: present with convenienceFee: the order amount at the gateway (the booking total plus the fee).',
+    }),
+    checkoutRestriction: z
+      .object({ method: ConvenienceFeeMethodSchema })
+      .optional()
+      .openapi({ description: 'C1: present with convenienceFee: hosted checkout offers only this method.' }),
   })
   .openapi('BookingPaymentOrder');
+
+/**
+ * PAY-09 / OQ-246 (I6 slice 3 fix, R17): the online method the consumer chose and the convenience fee the booking quote showed
+ * for it. Both optional; needed only while a fee applies (the quote's `methodRequired`), ignored while `pay.convenience_fee` is off.
+ */
+export const OpenBookingPaymentOrderBody = z
+  .object({
+    method: ConvenienceFeeMethodSchema.optional(),
+    convenienceFee: Paise.optional().openapi({
+      description:
+        'Integer paise: the fee the quote showed for the method; a different fee now is 409 CONVENIENCE_FEE_CHANGED.',
+    }),
+  })
+  .strict()
+  .openapi('OpenBookingPaymentOrder');
 
 /** Optimistic lifecycle write (BKG-07, BKG-11): the version the caller read (CLAUDE.md section 8). */
 export const VersionBody = z.object({ version: VersionSchema }).openapi('VersionedWrite');

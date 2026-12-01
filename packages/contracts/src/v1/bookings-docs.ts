@@ -245,8 +245,9 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['HOLD_EXPIRED', 'INVALID_STATE', 'COLLECTING_ENTITY_CHANGED'],
-    422: ['GATEWAY_NOT_CONFIGURED', 'NO_COLLECTING_ENTITY'],
+    // I6 slice 3 fix: a convenience fee that changed since the quote (R17); the account the consumer cannot view now (R15).
+    409: ['HOLD_EXPIRED', 'INVALID_STATE', 'COLLECTING_ENTITY_CHANGED', 'CONVENIENCE_FEE_CHANGED'],
+    422: ['GATEWAY_NOT_CONFIGURED', 'NO_COLLECTING_ENTITY', 'BOOKING_ACCOUNT_NOT_VISIBLE'],
     429: ['RATE_LIMITED'],
     503: ['GATEWAY_UNAVAILABLE'],
   },
@@ -450,6 +451,8 @@ export const examples = {
     response: heldBooking,
   },
   openBookingPaymentOrder: {
+    // I6 slice 3 fix (R17): no convenience fee applies at launch (pay.convenience_fee off), so the body names nothing.
+    request: {},
     response: {
       bookingId: BOOKING,
       paymentId: PAYMENT,

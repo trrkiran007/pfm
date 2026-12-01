@@ -132,7 +132,8 @@ describe('BKG-04 / PAY-01 / OQ-218 the payment order of a held booking', () => {
       ].sort(),
     );
     expect(Object.keys(parsed.checkout).sort()).toEqual(['keyId', 'orderId', 'provider']);
-    expect(B.BookingPaymentOrderSchema.safeParse({ ...example, checkoutTimeoutSeconds: 0 }).success).toBe(false);
+    // I6 slice 3 fix F3 (OQ-218): 0 is a valid answer (the client must not open checkout); a negative count is not.
+    expect(B.BookingPaymentOrderSchema.safeParse({ ...example, checkoutTimeoutSeconds: -1 }).success).toBe(false);
     expect(JSON.stringify(doc.components?.schemas?.BookingPaymentOrder ?? {})).not.toMatch(/secret/i);
   });
 });

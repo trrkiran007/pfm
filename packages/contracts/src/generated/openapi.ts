@@ -2044,7 +2044,7 @@ export interface paths {
     put?: never;
     /**
      * Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)
-     * @description BKG-02 / OQ-208 (I6). A paid selection is priced by Receivables on the property-local day of the request: tax per line (half-up), round-off as its own amount, the untaxed deposit and the total, with the charge head, HSN/SAC and collecting entity; the terms hash then covers those charge facts (termsVersion 2; a free quote keeps the I3 terms, version 1). When the property cannot post the charge the answer is 422 BOOKING_CHARGE_NOT_POSTABLE with the reason as the stable `code` of the detail (`charge_head_unusable`, `no_collecting_entity`, `tax_registration_required`, `amount_not_postable`). When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes) before any pricing; free amenities are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted). A consumer quote also carries `credit`, the usable advance credit of the account the booking would be made against (the unit named by `unitId`, which the consumer must occupy on the first slot's day, else 400 VALIDATION_FAILED on unitId; the member account in a property without units); Receivables decides whether the consumer may see that account now, else `credit` is null. `fields` and `include` follow API-08.
+     * @description BKG-02 / OQ-208 (I6). A paid selection is priced by Receivables on the property-local day of the request: tax per line (half-up), round-off as its own amount, the untaxed deposit and the total, with the charge head, HSN/SAC and collecting entity; the terms hash then covers those charge facts (termsVersion 2; a free quote keeps the I3 terms, version 1). When the property cannot post the charge the answer is 422 BOOKING_CHARGE_NOT_POSTABLE with the reason as the stable `code` of the detail (`charge_head_unusable`, `no_collecting_entity`, `tax_registration_required`, `amount_not_postable`). A paid selection whose total is 0 after round-off is refused the same way (a total of 0 cannot be posted: amount_not_postable, owner ruling R16). When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes) before any pricing; free amenities are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted). A consumer quote also carries `credit`, the usable advance credit of the account the booking would be made against (the unit named by `unitId`, which the consumer must occupy on the first slot's day, else 400 VALIDATION_FAILED on unitId; the member account in a property without units); Receivables decides whether the consumer may see that account now, else `credit` is null. I6 slice 3 fix (PAY-09, OQ-246, owner ruling R17): while a convenience fee applies (the tenant flag `pay.convenience_fee`, off at launch until the tax treatment is confirmed, OQ-187, and the property passing some method's fee to the payer) a consumer quote also carries `convenienceFees`: per online method the bearer, the fee and the amount payable (the booking total plus the fee) and `methodRequired`; absent otherwise. The fee is gross and never part of the booking charge, the terms hash or the invoice. `fields` and `include` follow API-08.
      *
      *     Requirements: BKG-01, BKG-02, AMN-04, BR-BKG-07
      */
@@ -2070,7 +2070,7 @@ export interface paths {
     put?: never;
     /**
      * Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key
-     * @description ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. Any other option (account_credit, offline, add_to_invoice), no option, and staff naming online are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).
+     * @description ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. Any other option (account_credit, offline, add_to_invoice), no option, and staff naming online are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. A paid selection whose total is 0 after round-off is 422 BOOKING_CHARGE_NOT_POSTABLE (a total of 0 cannot be posted: amount_not_postable, owner ruling R16); no hold is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).
      *
      *     Requirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08
      */
@@ -2174,7 +2174,7 @@ export interface paths {
     put?: never;
     /**
      * Cancel a held, pending or confirmed booking; the refund is computed from the policy tiers and recorded (consumer own bookings, or staff)
-     * @description ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3.
+     * @description ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3. I6 slice 3 fix (OQ-210, OQ-216): a held booking has received no money, so a held booking cancelled by anyone refunds 0; the tier refund applies once money was received.
      *
      *     Requirements: BKG-08, BR-BKG-05, BR-BKG-08
      */
@@ -4198,7 +4198,7 @@ export interface paths {
     put?: never;
     /**
      * Open the online payment order of a held paid booking (the consumer of the booking; hosted checkout data and the remaining hold)
-     * @description ADR-0006 step 2 / BKG-04 / PAY-01 (I6 slice 3). The consumer who holds the booking opens its booking-purpose online order through Receivables (the I5 order: purpose booking, the booking as its reference, no invoices, the snapshot total, order validity unchanged). The answer is the hosted checkout data only (provider, public key id, gateway order id, BR-PAY-09), the payment id (the return page reads GET /me/payments/{paymentId} and may verify it), the hold expiry and checkoutTimeoutSeconds, the hold remaining when the order was answered (OQ-218). Idempotency-Key required: the same key answers the first answer, another request with it is 422 IDEMPOTENCY_KEY_REUSED; asking again with a new key answers the same order (one order per booking). Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held online booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again, owner ruling R10); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no checkout of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED; no collecting entity 422 NO_COLLECTING_ENTITY; no gateway credential 422 GATEWAY_NOT_CONFIGURED; the shared online order limit 429; the gateway unreachable 503. Nothing here confirms the booking: the payment webhook and confirmation are I6 slice 4.
+     * @description ADR-0006 step 2 / BKG-04 / PAY-01 (I6 slice 3). The consumer who holds the booking opens its booking-purpose online order through Receivables (the I5 order: purpose booking, the booking as its reference, no invoices, the snapshot total, order validity unchanged). The answer is the hosted checkout data only (provider, public key id, gateway order id, BR-PAY-09), the payment id (the return page reads GET /me/payments/{paymentId} and may verify it), the hold expiry and checkoutTimeoutSeconds, the hold remaining when the order was answered (OQ-218). Idempotency-Key required: the same key answers the first answer, another request with it is 422 IDEMPOTENCY_KEY_REUSED; asking again with a new key answers the same order (one order per booking). Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held online booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again, owner ruling R10); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no checkout of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED; no collecting entity 422 NO_COLLECTING_ENTITY; no gateway credential 422 GATEWAY_NOT_CONFIGURED; the shared online order limit 429; the gateway unreachable 503. Nothing here confirms the booking: the payment webhook and confirmation are I6 slice 4. I6 slice 3 fix: checkoutTimeoutSeconds is the hold remaining when this answer was given (a replay answers it for the moment of the replay, with the payment state as it is now) and is never below 0; at 0 the client must not open checkout, and it should time out from holdExpiresAt. Receivables authorises the payer on its own (owner ruling R15): the booking's account must be one the consumer may view now (their member account, or a unit they occupy today), else 422 BOOKING_ACCOUNT_NOT_VISIBLE (a booking made for a slot after a future move-in cannot be paid before the move-in). Convenience fee (PAY-09, OQ-246, owner ruling R17; the I5 rules unchanged): while the tenant flag `pay.convenience_fee` is on and the property passes some method's fee to the payer, the body names the method and the fee the quote showed for it (400 VALIDATION_FAILED on method or convenienceFee when missing); the gateway order is the booking total plus that fee, hosted checkout is restricted to the method, and the answer carries convenienceFee, orderAmount and checkoutRestriction; a fee that changed since the quote is 409 CONVENIENCE_FEE_CHANGED (quote again); an order already open for the booking with another method is 409 INVALID_STATE (reason order_method_differs). With the flag off the body is ignored and nothing changes.
      *
      *     Requirements: BKG-04, PAY-01, PAY-03, BR-PAY-01, BR-PAY-09, BR-ACC-01, OQ-218, OQ-235
      */
@@ -6242,6 +6242,31 @@ export interface components {
       collectingEntityId: string;
       roundOffEnabled: boolean;
     } | null;
+    /**
+     * @description PAY-09: the online payment method the payer chose.
+     * @enum {string}
+     */
+    ConvenienceFeeMethod: 'upi' | 'card' | 'netbanking' | 'wallet';
+    /** @description PAY-09 / OQ-246 (I6 slice 3 fix, owner ruling R17): consumers only, present only while a convenience fee applies (the tenant flag `pay.convenience_fee`, off at launch, and the property passing some method's fee to the payer); absent otherwise. Per online method the fee and the amount payable (the booking total plus the fee); `methodRequired` says the payment order must name its method and the fee shown. The fee is gross, outside the booking charge, snapshot, invoice and terms. */
+    BookingQuoteConvenienceFees: {
+      /** @description True when some method passes its fee to the payer: the payment order then names its method and fee. */
+      methodRequired: boolean;
+      methods: {
+        method: components['schemas']['ConvenienceFeeMethod'];
+        /** @enum {string} */
+        bearer: 'property' | 'payer';
+        /**
+         * @description Integer paise: the fee the payer bears with this method (0 when absorbed).
+         * @example 50000
+         */
+        convenienceFee: string;
+        /**
+         * @description Integer paise: the booking total plus the fee (OQ-08).
+         * @example 50000
+         */
+        amountPayable: string;
+      }[];
+    };
     /** @description OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, when the quote names no unit in a property with units, or when Receivables does not let the consumer see the account now (not an active occupant of the unit, not an active member). The defaulter status of BR-BKG-06 is added with I6 slice 7. */
     BookingQuoteCredit: {
       /**
@@ -6330,6 +6355,7 @@ export interface components {
       charge: components['schemas']['BookingQuoteCharge'];
       /** @description BKG-02 (I6): 2 when the terms hash covers the charge facts (fee, tax rate, tax, round-off setting and amount, deposit, total, charge head, HSN/SAC, the line description the invoice will carry, entity); 1 for a free quote (the I3 terms). */
       termsVersion: number;
+      convenienceFees?: components['schemas']['BookingQuoteConvenienceFees'];
       credit?: components['schemas']['BookingQuoteCredit'];
     };
     BookingQuoteRequest: {
@@ -8583,11 +8609,6 @@ export interface components {
         wallet?: components['schemas']['ConvenienceFeeRule'];
       };
     };
-    /**
-     * @description PAY-09: the online payment method the payer chose.
-     * @enum {string}
-     */
-    ConvenienceFeeMethod: 'upi' | 'card' | 'netbanking' | 'wallet';
     PayQuote: {
       /**
        * Format: uuid
@@ -8814,8 +8835,34 @@ export interface components {
        * @example 2026-12-07T04:30:00Z
        */
       holdExpiresAt: string;
-      /** @description OQ-218: close hosted checkout after this many seconds (the hold remaining when the order was answered); a capture after the hold expired follows BR-BKG-03. */
+      /** @description OQ-218: close hosted checkout after this many seconds: the hold remaining when this answer was given (a replay of the same key answers it again for that moment), never below 0. At 0 the client must not open checkout; it should time out from holdExpiresAt rather than from this count. A capture after the hold expired follows BR-BKG-03. */
       checkoutTimeoutSeconds: number;
+      /** @description PAY-09 / OQ-08 (R17): present only when the payer bears a convenience fee: the fee as its own line, gross, never allocated or advance and outside the booking charge. */
+      convenienceFee?: {
+        method: components['schemas']['ConvenienceFeeMethod'] & (string | null);
+        /**
+         * @description Integer paise (BR-MNY-01).
+         * @example 50000
+         */
+        amount: string;
+      };
+      /**
+       * @description OQ-08: present with convenienceFee: the order amount at the gateway (the booking total plus the fee).
+       * @example 50000
+       */
+      orderAmount?: string;
+      /** @description C1: present with convenienceFee: hosted checkout offers only this method. */
+      checkoutRestriction?: {
+        method: components['schemas']['ConvenienceFeeMethod'];
+      };
+    };
+    OpenBookingPaymentOrder: {
+      method?: components['schemas']['ConvenienceFeeMethod'];
+      /**
+       * @description Integer paise: the fee the quote showed for the method; a different fee now is 409 CONVENIENCE_FEE_CHANGED.
+       * @example 50000
+       */
+      convenienceFee?: string;
     };
   };
   responses: never;
@@ -37113,7 +37160,12 @@ export interface operations {
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody: {
+      content: {
+        /** @example {} */
+        'application/json': components['schemas']['OpenBookingPaymentOrder'];
+      };
+    };
     responses: {
       /** @description Open the online payment order of a held paid booking (the consumer of the booking; hosted checkout data and the remaining hold) */
       201: {
@@ -37206,7 +37258,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: HOLD_EXPIRED, INVALID_STATE, COLLECTING_ENTITY_CHANGED, IDEMPOTENCY_IN_PROGRESS. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: HOLD_EXPIRED, INVALID_STATE, COLLECTING_ENTITY_CHANGED, CONVENIENCE_FEE_CHANGED, IDEMPOTENCY_IN_PROGRESS. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -37225,7 +37277,16 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: GATEWAY_NOT_CONFIGURED, NO_COLLECTING_ENTITY, IDEMPOTENCY_KEY_REUSED. */
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: GATEWAY_NOT_CONFIGURED, NO_COLLECTING_ENTITY, BOOKING_ACCOUNT_NOT_VISIBLE, IDEMPOTENCY_KEY_REUSED. */
       422: {
         headers: {
           [name: string]: unknown;
