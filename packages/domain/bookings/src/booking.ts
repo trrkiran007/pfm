@@ -1,9 +1,31 @@
-import { domainError, err, isUuid, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { domainError, err, isUuid, ok, parseLocalDate, type DomainError, type Result } from '@propsquare/shared-kernel';
 import type { ApprovalMode, BookingMode } from './amenity';
 import type { SlotView } from './availability';
-import { BookingErrorCodes, Issues } from './errors';
+import type { BookingChargeSnapshot } from './charge-terms';
+import { BookingErrorCodes, invalidField, Issues } from './errors';
 import type { BookingState } from './booking-state';
 import type { CancellationTier } from './policy';
+
+/**
+ * I6 (OQ-213, OQ-214, OQ-215, 0092): how a paid booking is paid. `online` is the consumer's hosted checkout (slice 3);
+ * `account_credit` (slice 4), `offline` and `add_to_invoice` (staff, slice 6) are refused until their slices are built.
+ */
+export const PAYMENT_OPTIONS = ['online', 'offline', 'account_credit', 'add_to_invoice'] as const;
+export type PaymentOption = (typeof PAYMENT_OPTIONS)[number];
+
+/**
+ * I6 slice 3 (BKG-04, OQ-229, OQ-230): what a paid hold needs from the insert transaction: the option, the charge snapshot
+ * priced before the transaction (never recomputed), the property-local day it was priced on, the transaction's injected
+ * clock and the property's stored hold minutes.
+ */
+export interface HoldPayment {
+  readonly option: PaymentOption;
+  readonly charge: BookingChargeSnapshot | null;
+  /** YYYY-MM-DD: the property-local day Receivables priced the charge on (OQ-230); stored as `priced_on` (OQ-235). */
+  readonly pricedOn: string | null;
+  readonly now: Date;
+  readonly holdMinutes: number;
+}
 
 /**
  * BR-BKG-08 snapshot: the amenity settings that govern the booking, copied at creation. Later edits to the amenity
@@ -53,6 +75,11 @@ export interface NewBookingInput {
   readonly cancellationTiers: readonly CancellationTier[];
   readonly amenitySnapshot: AmenitySnapshot;
   readonly createdByKind: CreatedByKind;
+  /**
+   * I6 slice 3 (BKG-04): how a paid selection is paid. Absent or null keeps the interim refusal (OQ-40); `online` by a consumer
+   * opens a hold. A free selection takes none.
+   */
+  readonly payment?: HoldPayment | null | undefined;
 }
 
 /** A booking as the domain sees it. Money is integer paise. `status` follows section 12. */
@@ -85,13 +112,21 @@ export interface Booking {
   readonly cancelInitiator: CancelInitiator | null;
   readonly cancelReason: string | null;
   readonly version: number;
+  /**
+   * I6 slice 3 (0092, OQ-229, OQ-235): a paid booking's payment option, its charge snapshot (fixed at hold; the invoice posts
+   * from it) and the property-local day it was priced on. Absent on free bookings and on bookings made before I6.
+   */
+  readonly paymentOption?: PaymentOption | null;
+  readonly charge?: BookingChargeSnapshot | null;
+  readonly pricedOn?: string | null;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
 
 /**
  * BKG-03 / BR-BKG-08: the booking created by a valid request. A free booking is confirmed at once, or waits as
- * pending approval when the amenity needs staff approval. A booking with any charge is refused until I6 (OQ-40).
+ * pending approval when the amenity needs staff approval. A booking with any charge is held for payment when a consumer
+ * pays online (BKG-04, I6 slice 3); any other payment option is refused until its slice is built (OQ-40).
  */
 export function createBooking(input: NewBookingInput): Result<Booking, DomainError> {
   const issues = new Issues();
@@ -116,17 +151,70 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
   if (issues.failed) return issues.result({} as Booking);
 
   const charged = input.feeMinor + input.taxMinor + input.depositMinor;
-  if (charged > 0n) {
-    return err(
-      domainError(
-        BookingErrorCodes.PAID_BOOKING_NOT_AVAILABLE,
-        'Paid bookings are not available yet; the quote has a charge',
-        [{ totalMinor: (input.totalMinor ?? charged).toString() }],
-      ),
-    );
+  const payment = input.payment ?? null;
+  if (charged === 0n) {
+    if (payment !== null) return invalidField('paymentOption', 'a free booking has no payment option');
+  } else {
+    // OQ-40: every option not built yet (and a selection naming none) keeps the interim refusal; staff open no online hold.
+    if (payment === null || payment.option !== 'online' || input.createdByKind !== 'consumer') {
+      return err(
+        domainError(
+          BookingErrorCodes.PAID_BOOKING_NOT_AVAILABLE,
+          'Paid bookings are not available yet; the quote has a charge',
+          [{ totalMinor: (input.totalMinor ?? charged).toString() }],
+        ),
+      );
+    }
+    return holdOnline(input, payment);
   }
-
   return ok({
+    ...bookingOf(input),
+    status: input.approvalMode === 'staff_approval' ? 'pending_approval' : 'confirmed',
+    holdExpiresAt: null,
+  });
+}
+
+const MINUTE_MS = 60_000;
+
+const chargeMismatch = (field: string): DomainError =>
+  domainError(BookingErrorCodes.BOOKING_CHARGE_INVARIANT, 'The booking charge does not match the quote', [
+    { field, message: 'the stored snapshot is the charge the quote priced' },
+  ]);
+
+/**
+ * BKG-04 / BR-BKG-08 / OQ-229: a consumer's online paid hold. `held` until the injected clock plus the property's hold minutes;
+ * the charge snapshot is the one the quote priced (same fee, tax, deposit and total) and is stored as it is.
+ */
+function holdOnline(input: NewBookingInput, payment: HoldPayment): Result<Booking, DomainError> {
+  if (!Number.isInteger(payment.holdMinutes) || payment.holdMinutes < 1 || payment.holdMinutes > 60)
+    return invalidField('holdMinutes', 'must be 1 to 60 minutes');
+  let pricedOn: string;
+  try {
+    pricedOn = parseLocalDate(payment.pricedOn ?? '');
+  } catch {
+    return invalidField('pricedOn', 'must be a calendar date (YYYY-MM-DD)');
+  }
+  const c = payment.charge;
+  if (c === null) return err(chargeMismatch('charge'));
+  if (c.feeMinor !== input.feeMinor) return err(chargeMismatch('fee'));
+  if (c.taxMinor !== input.taxMinor) return err(chargeMismatch('tax'));
+  if (c.depositMinor !== input.depositMinor) return err(chargeMismatch('deposit'));
+  const total = input.totalMinor ?? c.feeMinor + c.taxMinor + c.depositMinor + c.roundOffMinor;
+  if (c.totalMinor !== total || c.totalMinor !== c.feeMinor + c.taxMinor + c.depositMinor + c.roundOffMinor)
+    return err(chargeMismatch('total'));
+  return ok({
+    ...bookingOf(input),
+    status: 'held',
+    holdExpiresAt: new Date(payment.now.getTime() + payment.holdMinutes * MINUTE_MS),
+    paymentOption: 'online',
+    charge: { ...c },
+    pricedOn,
+  });
+}
+
+/** The fields every new booking shares (BR-BKG-08 snapshot); status and hold are set by the caller. */
+function bookingOf(input: NewBookingInput): Omit<Booking, 'status' | 'holdExpiresAt'> {
+  return {
     id: input.id,
     tenantId: input.tenantId,
     propertyId: input.propertyId,
@@ -138,8 +226,6 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
     blockedUntil: input.blockedUntil,
     headCount: input.headCount,
     exclusive: input.exclusive,
-    status: input.approvalMode === 'staff_approval' ? 'pending_approval' : 'confirmed',
-    holdExpiresAt: null,
     feeMinor: input.feeMinor,
     taxMinor: input.taxMinor,
     depositMinor: input.depositMinor,
@@ -154,6 +240,46 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
     cancelInitiator: null,
     cancelReason: null,
     version: 1,
+  };
+}
+
+/** OQ-218: what the payment order of a live online hold needs: the snapshot total and entity, and the remaining hold. */
+export interface OrderableHold {
+  readonly totalMinor: bigint;
+  readonly collectingEntityId: string;
+  readonly holdExpiresAt: Date;
+  /** The client's checkout timeout: the remaining hold in whole seconds (rounded down, at least 1). */
+  readonly remainingSeconds: number;
+}
+
+/**
+ * BKG-04 / OQ-218 / OQ-235: the payment order may be opened only for a consumer's online hold that is still live at `now` (the
+ * injected clock). A hold that has lapsed (with less than a whole second left, at its expiry instant or after) or was expired
+ * is HOLD_EXPIRED (409): the client re-quotes. A booking with no online payment, or in any other state, is INVALID_STATE.
+ */
+export function orderableHold(b: Booking, now: Date): Result<OrderableHold, DomainError> {
+  if (b.paymentOption !== 'online' || !b.charge) {
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'This booking is not paid online', [{ entity: 'Booking' }]),
+    );
+  }
+  const expiresAt = b.holdExpiresAt;
+  const remainingSeconds = expiresAt ? Math.floor((expiresAt.getTime() - now.getTime()) / 1000) : 0;
+  if (b.status === 'expired' || (b.status === 'held' && remainingSeconds < 1)) {
+    return err(domainError(BookingErrorCodes.HOLD_EXPIRED, 'The hold on this slot has expired; quote again'));
+  }
+  if (b.status !== 'held' || !expiresAt) {
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'This booking has no payment to open', [
+        { entity: 'Booking', status: b.status },
+      ]),
+    );
+  }
+  return ok({
+    totalMinor: b.charge.totalMinor,
+    collectingEntityId: b.charge.collectingEntityId,
+    holdExpiresAt: expiresAt,
+    remainingSeconds,
   });
 }
 

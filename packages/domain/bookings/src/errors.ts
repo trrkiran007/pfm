@@ -30,6 +30,8 @@ export const BookingErrorCodes = {
   BOOKING_CHARGE_INVARIANT: 'BOOKING_CHARGE_INVARIANT',
   /** I6 slice 2 fix F9: a selection whose amounts exceed what a quote states (10-digit paise, 422). */
   BOOKING_AMOUNT_TOO_LARGE: 'BOOKING_AMOUNT_TOO_LARGE',
+  /** I6 slice 3 (BKG-04, OQ-218): the payment order of a hold that has lapsed or expired (409); the client re-quotes. */
+  HOLD_EXPIRED: 'HOLD_EXPIRED',
 } as const;
 
 export interface FieldIssue {
