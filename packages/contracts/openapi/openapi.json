@@ -6723,6 +6723,83 @@
           "expired"
         ]
       },
+      "BookingPaymentOption": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "online",
+          "offline",
+          "account_credit",
+          "add_to_invoice"
+        ],
+        "description": "How a paid booking is paid; null when free."
+      },
+      "BookingCharge": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "chargeHeadId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The charge head of the fee; null for a deposit alone.",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "taxRateBp": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10000
+          },
+          "hsnSac": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineDescription": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "collectingEntityId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The collecting entity the charge was priced under; the payment order is refused when it changed (OQ-235).",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "roundOffEnabled": {
+            "type": "boolean"
+          },
+          "pricedOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The property-local day the charge was priced on (OQ-230).",
+            "example": "2026-12-07"
+          }
+        },
+        "required": [
+          "chargeHeadId",
+          "taxRateBp",
+          "hsnSac",
+          "lineDescription",
+          "collectingEntityId",
+          "roundOffEnabled",
+          "pricedOn"
+        ],
+        "description": "OQ-229 (I6 slice 3): the charge snapshot of a paid booking; null for a free booking."
+      },
       "Booking": {
         "type": "object",
         "properties": {
@@ -6840,6 +6917,33 @@
           },
           "version": {
             "type": "integer"
+          },
+          "holdExpiresAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "BKG-04 (I6 slice 3): when a held booking lapses (the property hold minutes from its creation); null when not held. A lapsed hold frees its slot at once, before the sweep marks it expired.",
+            "example": "2026-12-07T04:30:00Z"
+          },
+          "paymentOption": {
+            "$ref": "#/components/schemas/BookingPaymentOption"
+          },
+          "roundOff": {
+            "type": "string",
+            "pattern": "^-?\\d{1,10}$",
+            "description": "BR-MNY-02: the signed round-off of the charge (0 when free).",
+            "example": "-40"
+          },
+          "total": {
+            "type": "string",
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise: fee + tax + deposit + round-off.",
+            "example": "50000"
+          },
+          "charge": {
+            "$ref": "#/components/schemas/BookingCharge"
           }
         },
         "required": [
@@ -6863,7 +6967,12 @@
           "decisionReason",
           "cancelInitiator",
           "cancelReason",
-          "version"
+          "version",
+          "holdExpiresAt",
+          "paymentOption",
+          "roundOff",
+          "total",
+          "charge"
         ]
       },
       "CreateBooking": {
@@ -6918,6 +7027,16 @@
             ],
             "maxLength": 64,
             "description": "BKG-02: the termsHash of the quote. Missing is 400 TERMS_NOT_ACCEPTED; a changed one is 409 TERMS_CHANGED."
+          },
+          "paymentOption": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/BookingPaymentOption"
+              },
+              {
+                "description": "BKG-04 (I6 slice 3): how a paid selection is paid. A consumer naming `online` gets a hold (status held, holdExpiresAt) and then opens its payment order. Absent, null, `account_credit` (slice 4), `offline` and `add_to_invoice` (staff, slice 6), and staff naming `online`, are still 422 PAID_BOOKING_NOT_AVAILABLE. A free selection naming any option is 400 VALIDATION_FAILED on paymentOption."
+              }
+            ]
           }
         },
         "required": [
@@ -13328,6 +13447,90 @@
           "items"
         ],
         "description": "The copies of the receipt, newest first (at most 50)."
+      },
+      "BookingPaymentOrder": {
+        "type": "object",
+        "properties": {
+          "bookingId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "paymentId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The payment of the order; the checkout return page reads it at GET /me/payments/{paymentId}.",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "initiated",
+              "success",
+              "failed"
+            ],
+            "description": "The payment as Receivables holds it; only a verified gateway capture makes it success (PAY-03)."
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise: the booking total of the charge snapshot.",
+            "example": "50000"
+          },
+          "currency": {
+            "type": "string",
+            "enum": [
+              "INR"
+            ]
+          },
+          "checkout": {
+            "type": "object",
+            "properties": {
+              "provider": {
+                "type": "string",
+                "enum": [
+                  "razorpay"
+                ]
+              },
+              "keyId": {
+                "type": "string",
+                "description": "The public key id of the collecting entity's gateway account."
+              },
+              "orderId": {
+                "type": "string",
+                "description": "The gateway order id hosted checkout opens."
+              }
+            },
+            "required": [
+              "provider",
+              "keyId",
+              "orderId"
+            ]
+          },
+          "holdExpiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "example": "2026-12-07T04:30:00Z"
+          },
+          "checkoutTimeoutSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 3600,
+            "description": "OQ-218: close hosted checkout after this many seconds (the hold remaining when the order was answered); a capture after the hold expired follows BR-BKG-03."
+          }
+        },
+        "required": [
+          "bookingId",
+          "paymentId",
+          "state",
+          "amount",
+          "currency",
+          "checkout",
+          "holdExpiresAt",
+          "checkoutTimeoutSeconds"
+        ]
       }
     },
     "parameters": {}
@@ -28111,7 +28314,7 @@
           "bookings"
         ],
         "summary": "Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key",
-        "description": "ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); paid holds open with I6 slice 3, until then a charged quote is refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included). The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).\n\nRequirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08",
+        "description": "ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. Any other option (account_credit, offline, add_to_invoice), no option, and staff naming online are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).\n\nRequirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08",
         "security": [
           {
             "bearerAuth": []
@@ -28165,7 +28368,8 @@
                 ],
                 "headCount": 1,
                 "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
-                "acceptedTermsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f"
+                "acceptedTermsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                "paymentOption": "online"
               }
             }
           }
@@ -28188,10 +28392,10 @@
                   "endsAt": "2026-12-07T06:30:00Z",
                   "headCount": 1,
                   "exclusive": true,
-                  "status": "confirmed",
-                  "fee": "0",
-                  "tax": "0",
-                  "deposit": "0",
+                  "status": "held",
+                  "fee": "100000",
+                  "tax": "18000",
+                  "deposit": "100000",
                   "refund": "0",
                   "currency": "INR",
                   "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
@@ -28199,7 +28403,20 @@
                   "decisionReason": null,
                   "cancelInitiator": null,
                   "cancelReason": null,
-                  "version": 1
+                  "version": 1,
+                  "holdExpiresAt": "2026-12-01T04:40:00Z",
+                  "paymentOption": "online",
+                  "roundOff": "-40",
+                  "total": "217960",
+                  "charge": {
+                    "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
+                    "taxRateBp": 1800,
+                    "hsnSac": "999652",
+                    "lineDescription": "Amenity booking",
+                    "collectingEntityId": "0196f3c0-6666-7aaa-8bbb-000000000006",
+                    "roundOffEnabled": true,
+                    "pricedOn": "2026-12-01"
+                  }
                 }
               }
             }
@@ -28499,7 +28716,12 @@
                       "decisionReason": null,
                       "cancelInitiator": null,
                       "cancelReason": null,
-                      "version": 1
+                      "version": 1,
+                      "holdExpiresAt": null,
+                      "paymentOption": null,
+                      "roundOff": "0",
+                      "total": "0",
+                      "charge": null
                     }
                   ],
                   "pageInfo": {
@@ -28713,7 +28935,12 @@
                       "decisionReason": null,
                       "cancelInitiator": null,
                       "cancelReason": null,
-                      "version": 1
+                      "version": 1,
+                      "holdExpiresAt": null,
+                      "paymentOption": null,
+                      "roundOff": "0",
+                      "total": "0",
+                      "charge": null
                     }
                   ],
                   "pageInfo": {
@@ -28808,7 +29035,7 @@
           "bookings"
         ],
         "summary": "Read one booking (consumers: own bookings only, others are 404)",
-        "description": "Requirements: BKG-09",
+        "description": "BKG-09. I6 slice 3: a paid booking carries its hold expiry, payment option, round-off, total and charge snapshot. API-08: fields selects top-level fields; include names nothing yet.\n\nRequirements: BKG-09, API-08",
         "security": [
           {
             "bearerAuth": []
@@ -28836,6 +29063,26 @@
             "required": true,
             "name": "bookingId",
             "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
           },
           {
             "schema": {
@@ -28876,7 +29123,12 @@
                   "decisionReason": null,
                   "cancelInitiator": null,
                   "cancelReason": null,
-                  "version": 1
+                  "version": 1,
+                  "holdExpiresAt": null,
+                  "paymentOption": null,
+                  "roundOff": "0",
+                  "total": "0",
+                  "charge": null
                 }
               }
             }
@@ -29028,7 +29280,12 @@
                   "decisionReason": null,
                   "cancelInitiator": null,
                   "cancelReason": null,
-                  "version": 2
+                  "version": 2,
+                  "holdExpiresAt": null,
+                  "paymentOption": null,
+                  "roundOff": "0",
+                  "total": "0",
+                  "charge": null
                 }
               }
             }
@@ -29227,7 +29484,12 @@
                   "decisionReason": "Court booked for coaching",
                   "cancelInitiator": null,
                   "cancelReason": null,
-                  "version": 2
+                  "version": 2,
+                  "holdExpiresAt": null,
+                  "paymentOption": null,
+                  "roundOff": "0",
+                  "total": "0",
+                  "charge": null
                 }
               }
             }
@@ -29437,7 +29699,12 @@
                   "decisionReason": null,
                   "cancelInitiator": "consumer",
                   "cancelReason": "Plans changed",
-                  "version": 3
+                  "version": 3,
+                  "holdExpiresAt": null,
+                  "paymentOption": null,
+                  "roundOff": "0",
+                  "total": "0",
+                  "charge": null
                 }
               }
             }
@@ -29653,7 +29920,12 @@
                   "decisionReason": null,
                   "cancelInitiator": null,
                   "cancelReason": null,
-                  "version": 3
+                  "version": 3,
+                  "holdExpiresAt": null,
+                  "paymentOption": null,
+                  "roundOff": "0",
+                  "total": "0",
+                  "charge": null
                 }
               }
             }
@@ -29851,7 +30123,12 @@
                   "decisionReason": null,
                   "cancelInitiator": null,
                   "cancelReason": null,
-                  "version": 4
+                  "version": 4,
+                  "holdExpiresAt": null,
+                  "paymentOption": null,
+                  "roundOff": "0",
+                  "total": "0",
+                  "charge": null
                 }
               }
             }
@@ -30049,7 +30326,12 @@
                   "decisionReason": null,
                   "cancelInitiator": null,
                   "cancelReason": null,
-                  "version": 3
+                  "version": 3,
+                  "holdExpiresAt": null,
+                  "paymentOption": null,
+                  "roundOff": "0",
+                  "total": "0",
+                  "charge": null
                 }
               }
             }
@@ -30439,6 +30721,24 @@
           {
             "schema": {
               "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
               "description": "Client semver (API-05)."
             },
             "required": false,
@@ -30477,7 +30777,12 @@
                       "decisionReason": null,
                       "cancelInitiator": null,
                       "cancelReason": null,
-                      "version": 1
+                      "version": 1,
+                      "holdExpiresAt": null,
+                      "paymentOption": null,
+                      "roundOff": "0",
+                      "total": "0",
+                      "charge": null
                     }
                   ],
                   "pageInfo": {
@@ -30572,7 +30877,7 @@
           "me"
         ],
         "summary": "One of the signed-in consumer’s bookings (anything else is 404)",
-        "description": "Requirements: BKG-09",
+        "description": "Requirements: BKG-09, API-08",
         "security": [
           {
             "bearerAuth": []
@@ -30600,6 +30905,24 @@
             },
             "required": false,
             "name": "propertyId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            },
+            "required": false,
+            "name": "include",
             "in": "query"
           },
           {
@@ -30641,7 +30964,12 @@
                   "decisionReason": null,
                   "cancelInitiator": null,
                   "cancelReason": null,
-                  "version": 1
+                  "version": 1,
+                  "holdExpiresAt": null,
+                  "paymentOption": null,
+                  "roundOff": "0",
+                  "total": "0",
+                  "charge": null
                 }
               }
             }
@@ -51273,6 +51601,237 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/bookings/{bookingId}/payment-order": {
+      "post": {
+        "operationId": "openBookingPaymentOrder",
+        "tags": [
+          "bookings"
+        ],
+        "summary": "Open the online payment order of a held paid booking (the consumer of the booking; hosted checkout data and the remaining hold)",
+        "description": "ADR-0006 step 2 / BKG-04 / PAY-01 (I6 slice 3). The consumer who holds the booking opens its booking-purpose online order through Receivables (the I5 order: purpose booking, the booking as its reference, no invoices, the snapshot total, order validity unchanged). The answer is the hosted checkout data only (provider, public key id, gateway order id, BR-PAY-09), the payment id (the return page reads GET /me/payments/{paymentId} and may verify it), the hold expiry and checkoutTimeoutSeconds, the hold remaining when the order was answered (OQ-218). Idempotency-Key required: the same key answers the first answer, another request with it is 422 IDEMPOTENCY_KEY_REUSED; asking again with a new key answers the same order (one order per booking). Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held online booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again, owner ruling R10); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no checkout of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED; no collecting entity 422 NO_COLLECTING_ENTITY; no gateway credential 422 GATEWAY_NOT_CONFIGURED; the shared online order limit 429; the gateway unreachable 503. Nothing here confirms the booking: the payment webhook and confirmation are I6 slice 4.\n\nRequirements: BKG-04, PAY-01, PAY-03, BR-PAY-01, BR-PAY-09, BR-ACC-01, OQ-218, OQ-235",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "bookingId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Open the online payment order of a held paid booking (the consumer of the booking; hosted checkout data and the remaining hold)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BookingPaymentOrder"
+                },
+                "example": {
+                  "bookingId": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "paymentId": "0196f3c0-8888-7aaa-8bbb-000000000008",
+                  "state": "initiated",
+                  "amount": "217960",
+                  "currency": "INR",
+                  "checkout": {
+                    "provider": "razorpay",
+                    "keyId": "rzp_test_SYNTHEXAMPLE1",
+                    "orderId": "order_SYNTHEXAMPLE0001"
+                  },
+                  "holdExpiresAt": "2026-12-01T04:40:00Z",
+                  "checkoutTimeoutSeconds": 360
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: HOLD_EXPIRED, INVALID_STATE, COLLECTING_ENTITY_CHANGED, IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "HOLD_EXPIRED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: GATEWAY_NOT_CONFIGURED, NO_COLLECTING_ENTITY, IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "GATEWAY_NOT_CONFIGURED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable, retry later (GATEWAY_UNAVAILABLE). Operation codes: GATEWAY_UNAVAILABLE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "GATEWAY_UNAVAILABLE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }

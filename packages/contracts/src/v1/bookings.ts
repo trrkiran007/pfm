@@ -384,6 +384,11 @@ export const BookingStatusSchema = z
   ])
   .openapi('BookingStatus');
 
+/** I6 (BKG-04, OQ-213, OQ-214, OQ-215): how a paid booking is paid. */
+export const PaymentOptionSchema = z
+  .enum(['online', 'offline', 'account_credit', 'add_to_invoice'])
+  .openapi('BookingPaymentOption');
+
 /** BKG-03 / BKG-06: `acceptedTermsHash` is the termsHash of the quote the booker saw (BKG-02). */
 export const CreateBookingBody = z
   .object({
@@ -400,10 +405,36 @@ export const CreateBookingBody = z
       description:
         'BKG-02: the termsHash of the quote. Missing is 400 TERMS_NOT_ACCEPTED; a changed one is 409 TERMS_CHANGED.',
     }),
+    paymentOption: PaymentOptionSchema.nullish().openapi({
+      description:
+        'BKG-04 (I6 slice 3): how a paid selection is paid. A consumer naming `online` gets a hold (status held, holdExpiresAt) and then opens its payment order. Absent, null, `account_credit` (slice 4), `offline` and `add_to_invoice` (staff, slice 6), and staff naming `online`, are still 422 PAID_BOOKING_NOT_AVAILABLE. A free selection naming any option is 400 VALIDATION_FAILED on paymentOption.',
+    }),
   })
   .openapi('CreateBooking');
 
 export const BookingParams = AmenityParams.extend({ bookingId: UuidV7Schema });
+/** API-08 (I6 slice 3): the read parameters of one booking (`fields` trims top-level fields; `include` names nothing yet). */
+export const BookingReadQuery = ReadParamsSchema.openapi('BookingReadQuery');
+
+/** OQ-229 / OQ-235 (I6 slice 3): the charge snapshot of a paid booking, fixed at hold; the booking invoice posts from it. */
+const BookingCharge = z
+  .object({
+    chargeHeadId: UuidV7Schema.nullable().openapi({
+      description: 'The charge head of the fee; null for a deposit alone.',
+    }),
+    taxRateBp: z.number().int().min(0).max(10000),
+    hsnSac: z.string().nullable(),
+    lineDescription: z.string().nullable(),
+    collectingEntityId: UuidV7Schema.openapi({
+      description:
+        'The collecting entity the charge was priced under; the payment order is refused when it changed (OQ-235).',
+    }),
+    roundOffEnabled: z.boolean(),
+    pricedOn: LocalDate.nullable().openapi({
+      description: 'The property-local day the charge was priced on (OQ-230).',
+    }),
+  })
+  .openapi('BookingCharge');
 export const MyBookingParams = z.object({ bookingId: UuidV7Schema });
 
 export const BookingSchema = z
@@ -429,6 +460,18 @@ export const BookingSchema = z
     cancelInitiator: z.enum(['consumer', 'staff', 'property']).nullable(),
     cancelReason: z.string().nullable(),
     version: z.number().int(),
+    holdExpiresAt: Instant.nullable().openapi({
+      description:
+        'BKG-04 (I6 slice 3): when a held booking lapses (the property hold minutes from its creation); null when not held. A lapsed hold frees its slot at once, before the sweep marks it expired.',
+    }),
+    paymentOption: PaymentOptionSchema.nullable().openapi({
+      description: 'How a paid booking is paid; null when free.',
+    }),
+    roundOff: SignedPaise.openapi({ description: 'BR-MNY-02: the signed round-off of the charge (0 when free).' }),
+    total: Paise.openapi({ description: 'Integer paise: fee + tax + deposit + round-off.' }),
+    charge: BookingCharge.nullable().openapi({
+      description: 'OQ-229 (I6 slice 3): the charge snapshot of a paid booking; null for a free booking.',
+    }),
   })
   .openapi('Booking');
 export const BookingPage = paginated('BookingPage', BookingSchema);
@@ -458,7 +501,40 @@ export const MyBookingsQuery = z.object({
   propertyId: UuidV7Schema.optional().openapi({ description: 'Defaults to the active property of the token.' }),
   limit: z.coerce.number().int().min(1).max(200).default(50),
   cursor: z.string().max(500).optional(),
+  // API-08 (I6 slice 3): `fields` trims each booking's top-level fields; `include` names nothing yet.
+  fields: z.string().max(500).optional(),
+  include: z.string().max(200).optional(),
 });
+/** API-08 (I6 slice 3): one of the consumer's bookings: the property (defaults to the active one) and the read parameters. */
+export const MyBookingQuery = MyBookingsQuery.pick({ propertyId: true, fields: true, include: true });
+
+/**
+ * BKG-04 / PAY-01 / OQ-218 (I6 slice 3): the payment order of a held booking: hosted checkout data only (BR-PAY-09), the
+ * amount (the snapshot total), the hold expiry and the client checkout timeout (the remaining hold).
+ */
+export const BookingPaymentOrderSchema = z
+  .object({
+    bookingId: UuidV7Schema,
+    paymentId: UuidV7Schema.openapi({
+      description: 'The payment of the order; the checkout return page reads it at GET /me/payments/{paymentId}.',
+    }),
+    state: z.enum(['initiated', 'success', 'failed']).openapi({
+      description: 'The payment as Receivables holds it; only a verified gateway capture makes it success (PAY-03).',
+    }),
+    amount: Paise.openapi({ description: 'Integer paise: the booking total of the charge snapshot.' }),
+    currency: z.literal('INR'),
+    checkout: z.object({
+      provider: z.literal('razorpay'),
+      keyId: z.string().openapi({ description: "The public key id of the collecting entity's gateway account." }),
+      orderId: z.string().openapi({ description: 'The gateway order id hosted checkout opens.' }),
+    }),
+    holdExpiresAt: Instant,
+    checkoutTimeoutSeconds: z.number().int().min(1).max(3600).openapi({
+      description:
+        'OQ-218: close hosted checkout after this many seconds (the hold remaining when the order was answered); a capture after the hold expired follows BR-BKG-03.',
+    }),
+  })
+  .openapi('BookingPaymentOrder');
 
 /** Optimistic lifecycle write (BKG-07, BKG-11): the version the caller read (CLAUDE.md section 8). */
 export const VersionBody = z.object({ version: VersionSchema }).openapi('VersionedWrite');

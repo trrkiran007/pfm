@@ -1622,7 +1622,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     summary:
       'Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key',
     description:
-      'ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); paid holds open with I6 slice 3, until then a charged quote is refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included). The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).',
+      'ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. Any other option (account_credit, offline, add_to_invoice), no option, and staff naming online are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).',
     requirements: [
       'BKG-03',
       'BKG-05',
@@ -1675,8 +1675,11 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: BD.codes.getBooking,
     examples: BD.examples.getBooking,
     summary: 'Read one booking (consumers: own bookings only, others are 404)',
-    requirements: ['BKG-09'],
+    description:
+      'BKG-09. I6 slice 3: a paid booking carries its hold expiry, payment option, round-off, total and charge snapshot. API-08: fields selects top-level fields; include names nothing yet.',
+    requirements: ['BKG-09', 'API-08'],
     params: B.BookingParams,
+    query: B.BookingReadQuery,
     response: B.BookingSchema,
     errors: [403, 404],
   }),
@@ -1807,9 +1810,9 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: BD.examples.getMyBooking,
     tag: 'me',
     summary: 'One of the signed-in consumer’s bookings (anything else is 404)',
-    requirements: ['BKG-09'],
+    requirements: ['BKG-09', 'API-08'],
     params: B.MyBookingParams,
-    query: B.MyBookingsQuery.pick({ propertyId: true }),
+    query: B.MyBookingQuery,
     response: B.BookingSchema,
     errors: [403, 404],
   }),
@@ -3486,6 +3489,25 @@ export const V1_ROUTES: readonly RouteDef[] = [
     query: RDX.ConsumerReadQuery,
     response: RP.ConsumerPaymentView,
     errors: [400, 403, 404],
+  }),
+  // I6 slice 3 (BKG-04, PAY-01, OQ-218, OQ-235): the payment order of a held booking. Appended at the end of the table so the
+  // idempotent-route list gains it as its last entry (OQ-113 ruling: new entries appended, existing ones unchanged).
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/bookings/{bookingId}/payment-order',
+    operationId: 'openBookingPaymentOrder',
+    codes: BD.codes.openBookingPaymentOrder,
+    examples: BD.examples.openBookingPaymentOrder,
+    summary:
+      'Open the online payment order of a held paid booking (the consumer of the booking; hosted checkout data and the remaining hold)',
+    description:
+      "ADR-0006 step 2 / BKG-04 / PAY-01 (I6 slice 3). The consumer who holds the booking opens its booking-purpose online order through Receivables (the I5 order: purpose booking, the booking as its reference, no invoices, the snapshot total, order validity unchanged). The answer is the hosted checkout data only (provider, public key id, gateway order id, BR-PAY-09), the payment id (the return page reads GET /me/payments/{paymentId} and may verify it), the hold expiry and checkoutTimeoutSeconds, the hold remaining when the order was answered (OQ-218). Idempotency-Key required: the same key answers the first answer, another request with it is 422 IDEMPOTENCY_KEY_REUSED; asking again with a new key answers the same order (one order per booking). Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held online booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again, owner ruling R10); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no checkout of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED; no collecting entity 422 NO_COLLECTING_ENTITY; no gateway credential 422 GATEWAY_NOT_CONFIGURED; the shared online order limit 429; the gateway unreachable 503. Nothing here confirms the booking: the payment webhook and confirmation are I6 slice 4.",
+    requirements: ['BKG-04', 'PAY-01', 'PAY-03', 'BR-PAY-01', 'BR-PAY-09', 'BR-ACC-01', 'OQ-218', 'OQ-235'],
+    params: B.BookingParams,
+    response: B.BookingPaymentOrderSchema,
+    status: 201,
+    idempotent: true,
+    errors: [400, 403, 404, 409, 422, 429, 503],
   }),
 ];
 

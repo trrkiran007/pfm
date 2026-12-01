@@ -72,6 +72,36 @@ const booking = {
   cancelInitiator: null,
   cancelReason: null,
   version: 1,
+  // I6 slice 3 (BKG-04, OQ-229): a free booking has no hold, option or charge.
+  holdExpiresAt: null,
+  paymentOption: null,
+  roundOff: '0',
+  total: '0',
+  charge: null,
+} as const;
+
+/** I6 slice 3 (BKG-04, OQ-229, OQ-235): a consumer's held online booking with its charge snapshot (synthetic). */
+const PAYMENT = '0196f3c0-8888-7aaa-8bbb-000000000008';
+const heldBooking = {
+  ...booking,
+  endsAt: SLOT_B.endsAt,
+  status: 'held',
+  fee: '100000',
+  tax: '18000',
+  deposit: '100000',
+  holdExpiresAt: '2026-12-01T04:40:00Z',
+  paymentOption: 'online',
+  roundOff: '-40',
+  total: '217960',
+  charge: {
+    chargeHeadId: CHARGE_HEAD,
+    taxRateBp: 1800,
+    hsnSac: '999652',
+    lineDescription: 'Amenity booking',
+    collectingEntityId: '0196f3c0-6666-7aaa-8bbb-000000000006',
+    roundOffEnabled: true,
+    pricedOn: '2026-12-01',
+  },
 } as const;
 
 const page = <T>(items: T[]) => ({ items, pageInfo: { nextCursor: null, hasNextPage: false } });
@@ -210,6 +240,16 @@ export const codes = {
   },
   listBookings: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   getBooking: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  // I6 slice 3 (BKG-04, PAY-01, OQ-218, OQ-235): the payment order of a held booking.
+  openBookingPaymentOrder: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['HOLD_EXPIRED', 'INVALID_STATE', 'COLLECTING_ENTITY_CHANGED'],
+    422: ['GATEWAY_NOT_CONFIGURED', 'NO_COLLECTING_ENTITY'],
+    429: ['RATE_LIMITED'],
+    503: ['GATEWAY_UNAVAILABLE'],
+  },
   approveBooking: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
@@ -404,8 +444,22 @@ export const examples = {
       headCount: 1,
       unitId: UNIT,
       acceptedTermsHash: TERMS,
+      // I6 slice 3 (BKG-04): a consumer pays online; the paid selection is held.
+      paymentOption: 'online',
     },
-    response: { ...booking, endsAt: SLOT_B.endsAt, version: 1 },
+    response: heldBooking,
+  },
+  openBookingPaymentOrder: {
+    response: {
+      bookingId: BOOKING,
+      paymentId: PAYMENT,
+      state: 'initiated',
+      amount: '217960',
+      currency: 'INR',
+      checkout: { provider: 'razorpay', keyId: 'rzp_test_SYNTHEXAMPLE1', orderId: 'order_SYNTHEXAMPLE0001' },
+      holdExpiresAt: '2026-12-01T04:40:00Z',
+      checkoutTimeoutSeconds: 360,
+    },
   },
   listBookings: { response: page([booking]) },
   listBlackoutAffectedBookings: { response: page([booking]) },
