@@ -455,8 +455,8 @@ describe('BIL-06 scheduled recurring runs (I4 slice 6)', () => {
     const { deps } = await setUp(t, { runMode: 'auto_post' }, clock);
     await new InvoiceRunScheduler(deps).runTenant(t.id, 'req-stuck');
     await db.superPool.query(
-      `UPDATE receivables.invoice_run SET updated_at = now() - interval '2 hours' WHERE property_id = $1`,
-      [t.property],
+      `UPDATE receivables.invoice_run SET updated_at = $2::timestamptz - interval '2 hours' WHERE property_id = $1`,
+      [t.property, clock.now()],
     );
     const before = (await outboxOf('receivables.invoice-run.post-requested.v1', t.property)).length;
     const swept = await new InvoiceRunScheduler(deps).sweepStalePosting(t.id, 3_600_000, 'req-sweep');
