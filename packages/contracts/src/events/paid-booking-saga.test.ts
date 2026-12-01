@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { BookingApprovedProducerPayloadSchema, BookingConfirmedProducerPayloadSchema } from './bookings';
 import { PaymentSucceededPayloadSchema } from './receivables';
 
 /**
@@ -36,5 +37,46 @@ describe('OQ-142 / OQ-216 receivables.payment.succeeded.v1 captureReview (additi
   it('OQ-142: the review code is a closed code', () => {
     expect(PaymentSucceededPayloadSchema.safeParse({ ...booking, captureReview: 'looks odd' }).success).toBe(false);
     expect(PaymentSucceededPayloadSchema.safeParse({ ...booking, captureReview: null }).success).toBe(false);
+  });
+});
+
+describe('AMN-04 / OQ-208 a deposit-only paid confirmation has no charge head (I6 slice 4)', () => {
+  const core = {
+    bookingId: ID,
+    amenityId: ID,
+    memberId: ID,
+    unitId: null,
+    startsAt: '2026-12-05T12:30:00.000Z',
+    endsAt: '2026-12-05T16:30:00.000Z',
+    headCount: 1,
+    status: 'confirmed',
+    createdByKind: 'consumer',
+  };
+  const depositOnly = {
+    ...core,
+    accountId: ID,
+    paymentOption: 'online',
+    taxRateBp: 0,
+    feeMinor: '0',
+    taxMinor: '0',
+    roundOffMinor: '0',
+    depositMinor: '500000',
+  };
+
+  it('AMN-04: with a fee of 0 the charge facts are complete without a head (producer and approved alike)', () => {
+    expect(BookingConfirmedProducerPayloadSchema.safeParse(depositOnly).success).toBe(true);
+    expect(
+      BookingApprovedProducerPayloadSchema.safeParse({
+        ...depositOnly,
+        status: 'confirmed',
+        cancelInitiator: null,
+        refundMinor: '0',
+      }).success,
+    ).toBe(true);
+  });
+
+  it('AMN-04: a fee above 0 still needs its head; a head alone is still incomplete', () => {
+    expect(BookingConfirmedProducerPayloadSchema.safeParse({ ...depositOnly, feeMinor: '1' }).success).toBe(false);
+    expect(BookingConfirmedProducerPayloadSchema.safeParse({ ...core, chargeHeadId: ID }).success).toBe(false);
   });
 });
