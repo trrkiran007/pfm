@@ -273,6 +273,17 @@ export class PgPaymentRepository implements PaymentRepository {
     return rows[0] ? toPayment(rows[0]) : null;
   }
 
+  /** I6 slice 4 (OQ-247): the one online order of a booking (0097's index), not a capture posted for review; or null. */
+  async liveBookingOrder(bookingId: string): Promise<PaymentRow | null> {
+    const { rows } = await this.client.query<PaymentDbRow>(
+      `SELECT ${PAYMENT_COLUMNS} FROM receivables.payment p
+        WHERE p.tenant_id = $1 AND p.property_id = $2 AND p.booking_reference = $3 AND p.purpose = 'booking'
+          AND p.channel = 'online' AND p.capture_review IS NULL AND p.deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    return rows[0] ? toPayment(rows[0]) : null;
+  }
+
   /** I5 slice 4 fix (BR-PAY-02): the payment of this property that recorded the credential's gateway payment, or null. */
   async byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null> {
     const { rows } = await this.client.query<PaymentDbRow>(

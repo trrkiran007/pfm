@@ -233,7 +233,7 @@ describe('OQ-229 the booking charge snapshot kept by Receivables (migration 0095
     await inTx(s, (tx) => tx.bookingCharges!.insertIfAbsent(snapshot(s, booking)));
     await inTx(s, (tx) =>
       tx.bookingCharges!.insertIfAbsent(
-        snapshot(s, booking, { feeMinor: 1n, totalMinor: 528_001n, taxMinor: 27_000n }),
+        snapshot(s, booking, { feeMinor: 1n, totalMinor: 527_001n, taxMinor: 27_000n }),
       ),
     );
     const read = await inTx(s, (tx) => tx.bookingCharges!.get(booking));

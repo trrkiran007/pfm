@@ -20,9 +20,13 @@ import { checkedCursor, type PoolClient } from '@propsquare/platform';
 import { domainError, type IdGenerator, type LocalDate } from '@propsquare/shared-kernel';
 import { allocateSeriesNumber, NumberSeriesNotFoundError } from './allocation';
 import type {
+  BookingChargeRepository,
+  BookingChargeRow,
   CreditApplicationRow,
   CreditLotRow,
   CreditRepository,
+  CreditReservationRow,
+  ReservationRelease,
   OpeningImportRepository,
   OpeningImportRow,
 } from '@propsquare/application-receivables';
@@ -206,7 +210,7 @@ export interface InvoiceDbRow {
   collecting_entity_id: string;
   entity_legal_name: string;
   entity_tax_registration: string | null;
-  source: 'ad_hoc' | 'opening' | 'recurring';
+  source: 'ad_hoc' | 'opening' | 'recurring' | 'booking';
   status: InvoiceState;
   issue_date: string | null;
   due_date: string | null;
@@ -226,6 +230,8 @@ export interface InvoiceDbRow {
   document_template_version: number | null;
   created_at: Date;
   version: number;
+  /** I6 slice 4 (0095): the booking of a booking invoice. */
+  booking_reference?: string | null;
 }
 
 /**
@@ -243,7 +249,7 @@ export const INVOICE_COLUMNS = `id, tenant_id, property_id, account_id, number_s
   collecting_entity_id, entity_legal_name, entity_tax_registration, source, status,
   issue_date::text AS issue_date, due_date::text AS due_date, subtotal_minor, tax_minor, round_off_minor, total_minor,
   amount_paid_minor, previous_balance_minor, bill_to_member_id, bill_to_sealed, unit_label, pdf_key, cancelled_at, cancel_reason, created_at, version,
-  cancelled_on::text AS cancelled_on, document_template_version`;
+  cancelled_on::text AS cancelled_on, document_template_version, booking_reference`;
 
 export const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   id: r.id,
@@ -277,6 +283,7 @@ export const toInvoice = (r: InvoiceDbRow): InvoiceRow => ({
   createdAt: r.created_at,
   version: r.version,
   documentTemplateVersion: r.document_template_version,
+  ...(r.booking_reference ? { bookingReference: r.booking_reference } : {}),
 });
 
 interface LineDbRow {
@@ -396,9 +403,9 @@ export class PgInvoiceRepository implements InvoiceRepository {
          id, tenant_id, property_id, account_id, status, collecting_entity_id, entity_legal_name,
          entity_tax_registration, source, subtotal_minor, tax_minor, round_off_minor, total_minor, amount_paid_minor,
          previous_balance_minor, bill_to_member_id, bill_to_sealed, created_at, created_by, updated_by, version,
-         fee_plan_id, period_start, period_end, run_id, unit_label)
+         fee_plan_id, period_start, period_end, run_id, unit_label, booking_reference)
        VALUES ($1, $2, $3, $4, 'draft', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18, $19,
-         $20, $21, $22, $23, $24)`,
+         $20, $21, $22, $23, $24, $25)`,
       [
         row.id,
         this.tenantId,
@@ -424,6 +431,7 @@ export class PgInvoiceRepository implements InvoiceRepository {
         row.periodEnd ?? null,
         row.runId ?? null,
         row.unitLabel ?? null,
+        row.bookingReference ?? null,
       ],
     );
     if (lines.length > 0) {
@@ -643,6 +651,16 @@ export class PgInvoiceRepository implements InvoiceRepository {
     );
     return rows[0]?.n ?? 0n;
   }
+
+  /** I6 slice 4 (AMN-04): the non-cancelled booking invoice of a booking (0095's unique index keeps at most one). */
+  async liveOfBooking(bookingId: string): Promise<InvoiceRow | null> {
+    const { rows } = await this.client.query<InvoiceDbRow>(
+      `SELECT ${INVOICE_COLUMNS} FROM receivables.invoice
+        WHERE tenant_id = $1 AND property_id = $2 AND booking_reference = $3 AND status <> 'cancelled'`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    return rows[0] ? toInvoice(rows[0]) : null;
+  }
 }
 
 /** ADR-0015 / OQ-71: the ledger, append-only; every row carries its property-local business date (BR-MNY-06). */
@@ -826,9 +844,14 @@ export class PgCreditRepository implements CreditRepository {
     return (await this.lotsOfMany([accountId])).get(accountId) ?? [];
   }
 
-  async lotsOfMany(accountIds: readonly string[]): Promise<Map<string, CreditLotRow[]>> {
+  async lotsOfMany(
+    accountIds: readonly string[],
+    opts: { readonly reservedFor?: string } = {},
+  ): Promise<Map<string, CreditLotRow[]>> {
     const grouped = new Map<string, CreditLotRow[]>();
     if (accountIds.length === 0) return grouped;
+    // I6 slice 4 (OQ-212, BR-BIL-05): every live reservation (a reserve row no release row names) is subtracted from the lot's
+    // usable remainder in this read; the part reserved for `reservedFor` is answered on its own.
     const { rows } = await this.client.query<{
       id: string;
       account_id: string;
@@ -836,16 +859,26 @@ export class PgCreditRepository implements CreditRepository {
       original_minor: bigint;
       origin: CreditLotRow['origin'];
       remaining: bigint;
+      reserved_own: bigint;
     }>(
-      `SELECT l.id, l.account_id, l.credit_on::text AS credit_on, l.original_minor, l.origin,
+      `WITH live AS (
+         SELECT r.lot_id, r.booking_id, r.amount_minor
+           FROM receivables.advance_reservation r
+          WHERE r.tenant_id = $1 AND r.property_id = $2 AND r.account_id = ANY($3::uuid[]) AND r.kind = 'reserve'
+            AND NOT EXISTS (SELECT 1 FROM receivables.advance_reservation x WHERE x.releases_id = r.id))
+       SELECT l.id, l.account_id, l.credit_on::text AS credit_on, l.original_minor, l.origin,
               (l.original_minor - COALESCE((SELECT SUM(a.amount_minor) FROM receivables.credit_application a
                                              WHERE a.lot_id = l.id AND a.tenant_id = l.tenant_id
-                                               AND a.property_id = l.property_id), 0))::bigint AS remaining
+                                               AND a.property_id = l.property_id), 0)
+                                - COALESCE((SELECT SUM(v.amount_minor) FROM live v WHERE v.lot_id = l.id), 0))::bigint
+                AS remaining,
+              COALESCE((SELECT SUM(v.amount_minor) FROM live v
+                         WHERE v.lot_id = l.id AND v.booking_id = $4::uuid), 0)::bigint AS reserved_own
          FROM receivables.advance_credit l
         WHERE l.tenant_id = $1 AND l.property_id = $2 AND l.account_id = ANY($3::uuid[]) AND l.deleted_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM receivables.advance_credit_reversal v WHERE v.lot_id = l.id)
         ORDER BY l.credit_on, l.id`,
-      [this.tenantId, this.propertyId, [...accountIds]],
+      [this.tenantId, this.propertyId, [...accountIds], opts.reservedFor ?? null],
     );
     for (const r of rows) {
       const lot: CreditLotRow = {
@@ -855,10 +888,73 @@ export class PgCreditRepository implements CreditRepository {
         originalMinor: r.original_minor,
         remainingMinor: r.remaining,
         origin: r.origin,
+        ...(opts.reservedFor ? { reservedMinor: BigInt(r.reserved_own) } : {}),
       };
       grouped.set(r.account_id, [...(grouped.get(r.account_id) ?? []), lot]);
     }
     return grouped;
+  }
+
+  /** I6 slice 4 (OQ-212, OQ-213): reservations, append-only, under the caller's account lock. */
+  async insertReservations(rows: readonly CreditReservationRow[]): Promise<void> {
+    for (const r of rows)
+      await this.client.query(
+        `INSERT INTO receivables.advance_reservation (
+           id, tenant_id, property_id, account_id, lot_id, booking_id, payment_id, kind, amount_minor, created_by, updated_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'reserve', $8, $9, $9)`,
+        [
+          r.id,
+          this.tenantId,
+          this.propertyId,
+          r.accountId,
+          r.lotId,
+          r.bookingId,
+          r.paymentId,
+          m(r.amountMinor),
+          this.actorId,
+        ],
+      );
+  }
+
+  async liveReservationsOf(bookingId: string): Promise<CreditReservationRow[]> {
+    const { rows } = await this.client.query<{
+      id: string;
+      account_id: string;
+      lot_id: string;
+      booking_id: string;
+      payment_id: string | null;
+      amount_minor: bigint;
+    }>(
+      `SELECT r.id, r.account_id, r.lot_id, r.booking_id, r.payment_id, r.amount_minor
+         FROM receivables.advance_reservation r
+        WHERE r.tenant_id = $1 AND r.property_id = $2 AND r.booking_id = $3 AND r.kind = 'reserve'
+          AND NOT EXISTS (SELECT 1 FROM receivables.advance_reservation x WHERE x.releases_id = r.id)
+        ORDER BY r.created_at, r.id`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      accountId: r.account_id,
+      lotId: r.lot_id,
+      bookingId: r.booking_id,
+      paymentId: r.payment_id,
+      amountMinor: BigInt(r.amount_minor),
+    }));
+  }
+
+  /** One release row per reservation, copying its lot, account, booking and amount; a second release is refused (unique). */
+  async releaseReservations(reservationIds: readonly string[], reason: ReservationRelease): Promise<void> {
+    for (const id of reservationIds)
+      await this.client.query(
+        `INSERT INTO receivables.advance_reservation (
+           id, tenant_id, property_id, account_id, lot_id, booking_id, payment_id, kind, amount_minor, releases_id, release_reason,
+           created_by, updated_by)
+         SELECT $1, r.tenant_id, r.property_id, r.account_id, r.lot_id, r.booking_id, r.payment_id, 'release', r.amount_minor,
+                r.id, $4, $5, $5
+           FROM receivables.advance_reservation r
+          WHERE r.id = $2 AND r.tenant_id = $3 AND r.kind = 'reserve'`,
+        [this.ids.next(), id, this.tenantId, reason, this.actorId],
+      );
   }
 
   async getLot(id: string): Promise<(CreditLotRow & { readonly reversed: boolean }) | null> {
@@ -1098,5 +1194,112 @@ export class PgOpeningImportRepository implements OpeningImportRepository {
       [this.tenantId, this.propertyId, unitIds, memberIds],
     );
     return new Set(rows.map((r) => r.key));
+  }
+}
+
+/**
+ * I6 slice 4 (AMN-04, OQ-229, OQ-240; migration 0095): the charge snapshots of paid bookings and their settlement outcome, on the
+ * caller's connection. Written once per booking (a second write keeps the first); only the settlement columns change.
+ */
+export class PgBookingChargeRepository implements BookingChargeRepository {
+  constructor(
+    private readonly client: PoolClient,
+    private readonly ids: IdGenerator,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorId: string | null,
+  ) {}
+
+  async insertIfAbsent(row: Omit<BookingChargeRow, 'settlement' | 'settlementReason' | 'invoiceId'>): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.booking_charge (
+         id, tenant_id, property_id, booking_id, account_id, collecting_entity_id, charge_head_id, tax_rate_bp, hsn_sac,
+         line_description, round_off_enabled, fee_minor, tax_minor, deposit_minor, round_off_minor, total_minor, created_by,
+         updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $17)
+       ON CONFLICT (tenant_id, property_id, booking_id) DO NOTHING`,
+      [
+        this.ids.next(),
+        this.tenantId,
+        this.propertyId,
+        row.bookingId,
+        row.accountId,
+        row.collectingEntityId,
+        row.chargeHeadId,
+        row.taxRateBp,
+        row.hsnSac,
+        row.lineDescription,
+        row.roundOffEnabled,
+        m(row.feeMinor),
+        m(row.taxMinor),
+        m(row.depositMinor),
+        m(row.roundOffMinor),
+        m(row.totalMinor),
+        this.actorId,
+      ],
+    );
+  }
+
+  async get(bookingId: string): Promise<BookingChargeRow | null> {
+    const { rows } = await this.client.query<{
+      booking_id: string;
+      account_id: string;
+      collecting_entity_id: string;
+      charge_head_id: string | null;
+      tax_rate_bp: number;
+      hsn_sac: string | null;
+      line_description: string | null;
+      round_off_enabled: boolean;
+      fee_minor: bigint;
+      tax_minor: bigint;
+      deposit_minor: bigint;
+      round_off_minor: bigint;
+      total_minor: bigint;
+      settlement: BookingChargeRow['settlement'];
+      settlement_reason: string | null;
+      invoice_id: string | null;
+    }>(
+      `SELECT booking_id, account_id, collecting_entity_id, charge_head_id, tax_rate_bp, hsn_sac, line_description,
+              round_off_enabled, fee_minor, tax_minor, deposit_minor, round_off_minor, total_minor, settlement,
+              settlement_reason, invoice_id
+         FROM receivables.booking_charge WHERE tenant_id = $1 AND property_id = $2 AND booking_id = $3`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    const r = rows[0];
+    if (!r) return null;
+    return {
+      bookingId: r.booking_id,
+      accountId: r.account_id,
+      collectingEntityId: r.collecting_entity_id,
+      chargeHeadId: r.charge_head_id,
+      taxRateBp: r.tax_rate_bp,
+      hsnSac: r.hsn_sac,
+      lineDescription: r.line_description,
+      roundOffEnabled: r.round_off_enabled,
+      feeMinor: BigInt(r.fee_minor),
+      taxMinor: BigInt(r.tax_minor),
+      depositMinor: BigInt(r.deposit_minor),
+      roundOffMinor: BigInt(r.round_off_minor),
+      totalMinor: BigInt(r.total_minor),
+      settlement: r.settlement,
+      settlementReason: r.settlement_reason,
+      invoiceId: r.invoice_id,
+    };
+  }
+
+  async settle(
+    bookingId: string,
+    to: {
+      readonly settlement: BookingChargeRow['settlement'];
+      readonly reason: string | null;
+      readonly invoiceId: string | null;
+    },
+  ): Promise<void> {
+    await this.client.query(
+      `UPDATE receivables.booking_charge
+          SET settlement = $4, settlement_reason = $5, invoice_id = $6, updated_at = now(), updated_by = $7, version = version + 1
+        WHERE tenant_id = $1 AND property_id = $2 AND booking_id = $3`,
+      [this.tenantId, this.propertyId, bookingId, to.settlement, to.reason, to.invoiceId, this.actorId],
+    );
   }
 }

@@ -28,6 +28,7 @@ import { PgCollectionsReader } from './collections-repository';
 import {
   PgAccountRepository,
   PgCreditRepository,
+  PgBookingChargeRepository,
   PgInvoiceRepository,
   PgLedgerRepository,
   PgNumbering,
@@ -121,6 +122,14 @@ function mapSqlError(e: unknown): never {
   )
     abort(
       domainError(ReceivablesErrorCodes.ALREADY_INVOICED, 'The account is already invoiced for this plan and period'),
+    );
+  // I6 slice 4 (OQ-247): a racing first order of a booking met the one-live-order index; the order command replays the kept
+  // payment when it sees this constraint named.
+  if (code === '23505' && constraint === 'payment_one_live_booking_order')
+    abort(
+      appError(AppErrorCodes.CONFLICT, 'The payment of this booking is already open', [
+        { constraint: 'payment_one_live_booking_order' },
+      ]),
     );
   if (code === '23505') {
     const known = UNIQUE_CONFLICTS[constraint ?? ''];
@@ -384,6 +393,8 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       numbering: new PgNumbering(client, tenantId, propertyId),
       billTo: new SubjectBillToSeal(client, this.d.kek, tenantId),
       credit: new PgCreditRepository(client, this.d.ids, tenantId, propertyId, actor),
+      // I6 slice 4 (OQ-229, migration 0095): the charge snapshots of paid bookings.
+      bookingCharges: new PgBookingChargeRepository(client, this.d.ids, tenantId, propertyId, actor),
       openings: new PgOpeningImportRepository(client, this.d.ids, tenantId, propertyId, actor),
       chargeHeads: new DrizzleChargeHeadRepository(db, tenantId, propertyId, actor),
       feePlans: new DrizzleFeePlanRepository(db, tenantId, propertyId, actor),
