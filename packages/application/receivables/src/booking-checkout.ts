@@ -1,6 +1,7 @@
 import type { ConvenienceFeeMethod } from '@propsquare/domain-receivables';
 import { ok, type DomainError, type Result } from '@propsquare/shared-kernel';
 import type {
+  BookingChargeSnapshotInput,
   BookingCreditRequest,
   BookingCreditReservation,
   BookingFeeQuoteDto,
@@ -42,8 +43,12 @@ export interface BookingOrder {
 export class BookingCheckout {
   constructor(private readonly online: OnlinePaymentService) {}
 
-  async openOrder(input: BookingOrderRequest): Promise<Result<BookingOrder, DomainError>> {
-    const r = await this.online.openBookingOrder(input);
+  async openOrder(
+    input: BookingOrderRequest,
+    /** I6 slice 4 (OQ-229): the booking's charge snapshot, kept with the order for the booking invoice. */
+    extra?: { readonly charge: BookingChargeSnapshotInput },
+  ): Promise<Result<BookingOrder, DomainError>> {
+    const r = await this.online.openBookingOrder(extra ? { ...input, charge: extra.charge } : input);
     if (!r.ok) return r;
     return ok({
       paymentId: r.value.paymentId,
