@@ -22,6 +22,7 @@ import {
   type ConvenienceFees,
   type OrderInvoice,
   type OrderWithConvenienceFee,
+  reserveCreditFor,
 } from '@propsquare/domain-receivables';
 import { domainError, err, isUuid, ok, type Actor, type DomainError } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enter, type Entered } from './access';
@@ -37,7 +38,8 @@ import {
   WEBHOOK_VERIFICATION_FAILED_ALERT,
   WEBHOOK_VERIFICATION_FAILED_METRIC,
 } from './online-engine';
-import { liveAllocationRows } from './payment-money';
+import { releaseBooking } from './booking-settlement';
+import { liveAllocationRows, reserveLots } from './payment-money';
 import type { ReceiptRefDto, ReceiptTokenIssuer } from './payments';
 import { enterPostingGate, type PostingContext } from './posting';
 import type {
@@ -144,9 +146,54 @@ export interface BookingOrderRequest {
   readonly method: string | null;
   /** Fix F6 (R17): the fee the booking quote showed for that method; a different fee now is 409 CONVENIENCE_FEE_CHANGED. */
   readonly expectedConvenienceFeeMinor: bigint | null;
+  /**
+   * I6 slice 4 (AMN-04, OQ-229): the booking's charge snapshot; Receivables keeps it with the order so the booking invoice posts
+   * from it at confirmation (never repriced). Optional for callers before slice 4.
+   */
+  readonly charge?: BookingChargeSnapshotInput;
   readonly actor: Actor;
   readonly meta: RequestMeta;
 }
+
+/** I6 slice 4 (OQ-229): the charge snapshot of a booking as Bookings stored it at hold time. Plain values; bigint paise. */
+export interface BookingChargeSnapshotInput {
+  readonly chargeHeadId: string | null;
+  readonly taxRateBp: number;
+  readonly hsnSac: string | null;
+  readonly lineDescription: string | null;
+  readonly roundOffEnabled: boolean;
+  readonly collectingEntityId: string;
+  readonly feeMinor: bigint;
+  readonly taxMinor: bigint;
+  readonly depositMinor: bigint;
+  readonly roundOffMinor: bigint;
+  readonly totalMinor: bigint;
+}
+
+/** I6 slice 4 (OQ-213, OQ-236): Bookings' request to pay a held booking from the account's usable credit. */
+export interface BookingCreditRequest {
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly timezone: string;
+  readonly bookingId: string;
+  readonly party: AccountParty;
+  readonly amountMinor: bigint;
+  readonly charge: BookingChargeSnapshotInput;
+  readonly actor: Actor;
+  readonly meta: RequestMeta;
+}
+
+/** I6 slice 4 (OQ-213): the credit reserved for a booking (the decision's id, the account and the amount). */
+export interface BookingCreditReservation {
+  readonly reservationId: string;
+  readonly accountId: string;
+  readonly reservedMinor: bigint;
+}
+
+/** OQ-247: the counter of concurrent first orders of one booking that met the one-live-order index and were replayed. */
+export const BOOKING_ORDER_RACE_METRIC = 'receivables_booking_order_race';
+/** OQ-247 (actor-independent key): the idempotency actor of every booking order, whoever opens it. */
+const BOOKING_ORDER_ACTOR = 'booking-order';
 
 /** Fix F6 (PAY-09, OQ-246, R17): the convenience fee per online method on a booking total (null when none applies). */
 export interface BookingFeeQuoteDto {
@@ -158,6 +205,28 @@ export interface BookingFeeQuoteDto {
     readonly orderAmountMinor: bigint;
   }[];
 }
+
+/** I6 slice 4 (OQ-229): the snapshot row Receivables keeps for a booking's invoice. */
+const chargeRowOf = (bookingId: string, accountId: string, c: BookingChargeSnapshotInput) => ({
+  bookingId,
+  accountId,
+  collectingEntityId: c.collectingEntityId,
+  chargeHeadId: c.chargeHeadId,
+  taxRateBp: c.taxRateBp,
+  hsnSac: c.hsnSac,
+  lineDescription: c.lineDescription,
+  roundOffEnabled: c.roundOffEnabled,
+  feeMinor: c.feeMinor,
+  taxMinor: c.taxMinor,
+  depositMinor: c.depositMinor,
+  roundOffMinor: c.roundOffMinor,
+  totalMinor: c.totalMinor,
+});
+
+/** OQ-247: the refusal of the one-live-order index (the infrastructure maps it to CONFLICT naming the constraint). */
+const isLiveOrderRace = (e: DomainError): boolean =>
+  e.code === AppErrorCodes.CONFLICT &&
+  (e.details ?? []).some((d) => (d as { constraint?: unknown }).constraint === 'payment_one_live_booking_order');
 
 /** The parts of a booking order's request hash, in order: the booking, its party, amount and entity, then the method. */
 const BOOKING_ORDER_FIXED_PARTS = 5;
@@ -727,7 +796,7 @@ export class OnlinePaymentService {
     const scope = { tenantId, propertyId, userId: actor.userId };
     const idem = bookingOrderKey(input, method);
     // Idempotent per booking: an order already kept for this booking is answered as it is now.
-    const stored = await this.d.uow.storedIdempotency(scope, actor.userId, idem.key);
+    const stored = await this.d.uow.storedIdempotency(scope, BOOKING_ORDER_ACTOR, idem.key);
     if (stored && stored.statusCode !== null) {
       if (stored.requestHash !== idem.requestHash) {
         const kept = stored.requestHash.split('|');
@@ -796,11 +865,11 @@ export class OnlinePaymentService {
     if (!opened.ok) return opened;
 
     // 3. The payment `initiated`, kept under the booking's key, under the gate and the booking's account (ADR-0015).
-    return abortable(() =>
+    const kept = await abortable(() =>
       this.d.uow.run(scope, async (tx) => {
         const written = await idempotentWrite(
           tx.idempotency,
-          { ...idem, tenantId, actorId: actor.userId, now: this.d.clock.now() },
+          { ...idem, tenantId, actorId: BOOKING_ORDER_ACTOR, now: this.d.clock.now() },
           async () => {
             const gate = await enterPostingGate(tx, ctx);
             if (gate.entity.id !== input.collectingEntityId) abort(entityChanged());
@@ -842,6 +911,9 @@ export class OnlinePaymentService {
               version: 1,
             };
             await tx.payments.insert(row);
+            // I6 slice 4 (OQ-229): the booking's charge snapshot, kept once per booking for its invoice at confirmation.
+            if (input.charge && tx.bookingCharges)
+              await tx.bookingCharges.insertIfAbsent(chargeRowOf(input.bookingId, account.id, input.charge));
             await tx.audit.record({
               action: 'receivables.payment.order_created',
               entityType: 'payment',
@@ -871,6 +943,132 @@ export class OnlinePaymentService {
         return ok(body);
       }),
     );
+    if (kept.ok || !isLiveOrderRace(kept.error)) return kept;
+    // OQ-247: another first order of this booking committed meanwhile (the one-live-order index refused this one): answer the
+    // kept payment, as a replay does; the extra gateway order is never used and expires at the gateway.
+    this.monitor.count(BOOKING_ORDER_RACE_METRIC, { tenantId, propertyId, bookingId: input.bookingId });
+    const live = this.d.uow.run(scope, async (tx) => {
+      const found = tx.payments.liveBookingOrder ? await tx.payments.liveBookingOrder(input.bookingId) : null;
+      return found ? this.viewOf(tx, found.id) : null;
+    });
+    const body = await live;
+    if (!body) return kept;
+    return ok(body);
+  }
+
+  /**
+   * I6 slice 4 (OQ-213, OQ-236, R11, R12; ADR-0005, ADR-0015): pay a held booking from the account's usable credit. Refused before
+   * any transaction when malformed, with billing disabled (403 MODULE_DISABLED) or when the consumer may not see the account now
+   * (422 BOOKING_ACCOUNT_NOT_VISIBLE). Then one transaction: the posting gate FOR SHARE and the entity in force (409
+   * COLLECTING_ENTITY_CHANGED unless it is the snapshot's, R10), the account FOR UPDATE, its usable lots (reservations of every
+   * booking subtracted), coverage of the whole total re-checked under the lock (422 INSUFFICIENT_CREDIT, no mixed payment), the
+   * lots reserved oldest first for the booking with `booking-credit.reserved.v1`, and the snapshot kept for the invoice.
+   * Idempotent per booking: a live credit reservation of the booking is answered as it is.
+   */
+  async reserveBookingCredit(input: BookingCreditRequest): R<BookingCreditReservation> {
+    const { tenantId, propertyId, actor, meta } = input;
+    if (!isUuid(input.bookingId)) return err(invalid('bookingId', 'must be a booking id'));
+    if ((input.party.kind !== 'unit' && input.party.kind !== 'member') || !isUuid(input.party.id))
+      return err(invalid('party', 'must name a unit or a member by id'));
+    if (input.amountMinor < 1n || input.amountMinor > MAX_BOOKING_ORDER_MINOR)
+      return err(invalid('amountMinor', `must be 1 to ${MAX_BOOKING_ORDER_MINOR} paise`));
+    if (input.charge.totalMinor !== input.amountMinor || !isUuid(input.charge.collectingEntityId))
+      return err(invalid('charge', 'must be the booking snapshot of this total'));
+    if (!(await this.d.modules.isEnabled(tenantId, propertyId, 'billing')))
+      return err(
+        domainError('MODULE_DISABLED', 'The billing module is not enabled for this property', [{ module: 'billing' }]),
+      );
+    const facts = await this.facts.consumerFacts({
+      tenantId,
+      propertyId,
+      userId: actor.userId,
+      asOf: this.d.clock.now(),
+    });
+    const party = {
+      id: input.party.id,
+      unitId: input.party.kind === 'unit' ? input.party.id : null,
+      memberId: input.party.kind === 'member' ? input.party.id : null,
+    };
+    if (!canViewAccount(party, facts))
+      return err(
+        domainError(
+          AppErrorCodes.BOOKING_ACCOUNT_NOT_VISIBLE,
+          'The account this booking is paid into is not one you can pay now',
+          [{ reason: 'account_not_visible' }],
+        ),
+      );
+    const scope = { tenantId, propertyId, userId: actor.userId };
+    const ctx = { timezone: input.timezone, clock: this.d.clock };
+    return abortable(() =>
+      this.d.uow.run(scope, async (tx) => {
+        const gate = await enterPostingGate(tx, ctx);
+        if (gate.entity.id !== input.charge.collectingEntityId)
+          return err(
+            domainError(
+              AppErrorCodes.COLLECTING_ENTITY_CHANGED,
+              'The collecting entity changed since the quote; quote again',
+              [{ reason: 'entity_changed' }],
+            ),
+          );
+        const [account] = await tx.accounts.lockParties([{ kind: input.party.kind, id: input.party.id }]);
+        if (!account) abort(domainError('NOT_FOUND', 'Not found'));
+        const live = tx.credit.liveReservationsOf ? await tx.credit.liveReservationsOf(input.bookingId) : [];
+        const credit = live.filter((r) => r.paymentId === null);
+        if (credit.length > 0)
+          return ok({
+            reservationId: credit[0]!.id,
+            accountId: account.id,
+            reservedMinor: credit.reduce((sum, r) => sum + r.amountMinor, 0n),
+          });
+        const lots = (await tx.credit.lotsOfMany([account.id])).get(account.id) ?? [];
+        const uses = reserveCreditFor(lots, input.amountMinor);
+        if (!uses.ok) return uses;
+        const ctxOf: PostingContext = {
+          tenantId,
+          propertyId,
+          timezone: input.timezone,
+          actor,
+          meta,
+          ids: this.d.ids,
+          clock: this.d.clock,
+        };
+        const reservationId = await reserveLots(
+          tx,
+          ctxOf,
+          gate.today,
+          account.id,
+          input.bookingId,
+          uses.value.map((u) => ({ lotId: u.lotId, amountMinor: u.amountMinor, paymentId: null })),
+        );
+        if (tx.bookingCharges)
+          await tx.bookingCharges.insertIfAbsent(chargeRowOf(input.bookingId, account.id, input.charge));
+        await tx.audit.record({
+          action: 'receivables.booking_credit.reserved',
+          entityType: 'account',
+          entityId: account.id,
+          tenantId,
+          propertyId,
+          ...auditBy(actor, meta),
+          after: { bookingId: input.bookingId, reservationId, amountMinor: input.amountMinor.toString() },
+        });
+        return ok({ reservationId, accountId: account.id, reservedMinor: input.amountMinor });
+      }),
+    );
+  }
+
+  /**
+   * I6 slice 4 (OQ-213): Bookings could not confirm a booking it reserved credit for (the hold lapsed and its slot was taken):
+   * the booking's account-credit reservations are released (the credit is ordinary again). Idempotent; a payment's lot is not
+   * touched.
+   */
+  async releaseBookingCredit(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly bookingId: string;
+  }): Promise<number> {
+    if (!isUuid(input.bookingId)) return 0;
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    return this.d.uow.run(scope, (tx) => releaseBooking(tx, input.bookingId, 'unplaced', (r) => r.paymentId === null));
   }
 
   /**

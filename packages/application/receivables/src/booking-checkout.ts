@@ -1,9 +1,21 @@
 import type { ConvenienceFeeMethod } from '@propsquare/domain-receivables';
 import { ok, type DomainError, type Result } from '@propsquare/shared-kernel';
-import type { BookingFeeQuoteDto, BookingOrderRequest, OnlinePaymentService } from './online-payments';
+import type {
+  BookingCreditRequest,
+  BookingCreditReservation,
+  BookingFeeQuoteDto,
+  BookingOrderRequest,
+  OnlinePaymentService,
+} from './online-payments';
 import type { PaymentRow } from './ports';
 
-export type { BookingFeeQuoteDto, BookingOrderRequest } from './online-payments';
+export type {
+  BookingChargeSnapshotInput,
+  BookingCreditRequest,
+  BookingCreditReservation,
+  BookingFeeQuoteDto,
+  BookingOrderRequest,
+} from './online-payments';
 
 /**
  * I6 slice 3 (BKG-04, PAY-01, OQ-218): the order Bookings gives the consumer's hosted checkout. Plain values (bigint paise); never
@@ -52,6 +64,19 @@ export class BookingCheckout {
     readonly userId: string;
   }): Promise<string | null> {
     return this.online.bookingOrderState(input);
+  }
+
+  /**
+   * I6 slice 4 (OQ-213, OQ-236): reserves the account's usable credit for a held booking when it covers the total (422
+   * INSUFFICIENT_CREDIT otherwise), in Receivables' own transaction; idempotent per booking.
+   */
+  reserveCredit(input: BookingCreditRequest): Promise<Result<BookingCreditReservation, DomainError>> {
+    return this.online.reserveBookingCredit(input);
+  }
+
+  /** I6 slice 4 (OQ-213): releases a booking's account-credit reservations when Bookings could not confirm it; idempotent. */
+  releaseCredit(input: { readonly tenantId: string; readonly propertyId: string; readonly bookingId: string }) {
+    return this.online.releaseBookingCredit(input);
   }
 
   /** Fix F6 (PAY-09, OQ-246, R17): the convenience fee per online method on a booking total; null when none applies. */

@@ -6,6 +6,7 @@ import {
   invoiceMachine,
   invoiceTotals,
   allocateCredit,
+  allocateBookingCredit,
   nextLedgerEntry,
   ReceivablesErrorCodes,
   settlementOf,
@@ -68,7 +69,11 @@ export interface PostingDraft {
   /** BIL-07 / BR-BIL-03: the unit code at this posting; null for a member account. */
   readonly unitLabel?: string | null;
   /** OQ-02: an opening due (no credit, no round-off, numbered on the opening series). Ad-hoc when absent. */
-  readonly source?: 'ad_hoc' | 'opening' | 'recurring';
+  readonly source?: 'ad_hoc' | 'opening' | 'recurring' | 'booking';
+  /** I6 slice 4 (AMN-04, OQ-212): a booking draft names its booking; it is settled from the booking's reserved lots first. */
+  readonly bookingId?: string;
+  /** I6 slice 4 (OQ-229): a booking draft rounds as its charge snapshot did, whatever the property's setting is now. */
+  readonly roundOffEnabled?: boolean;
   /** OQ-02: the original due date of an opening due; an ad-hoc invoice takes the property's offset. */
   readonly dueDate?: LocalDate;
   /** I4 slice 5 (OQ-03): a recurring draft names its plan and period, and the run that posts it. */
@@ -85,8 +90,14 @@ export interface PostedInvoice {
 const partyKey = (p: AccountParty) => `${p.kind}:${p.id}`;
 
 /** The invoice source of a draft: a run's recurring draft, an opening due, or an ad-hoc invoice (BIL-05, OQ-02). */
-const sourceOf = (draft: PostingDraft, opening: boolean): 'ad_hoc' | 'opening' | 'recurring' =>
-  draft.source === 'recurring' ? 'recurring' : opening ? 'opening' : 'ad_hoc';
+const sourceOf = (draft: PostingDraft, opening: boolean): 'ad_hoc' | 'opening' | 'recurring' | 'booking' =>
+  draft.source === 'recurring'
+    ? 'recurring'
+    : draft.source === 'booking' && draft.bookingId
+      ? 'booking'
+      : opening
+        ? 'opening'
+        : 'ad_hoc';
 
 /** The series of an entity for a financial year and kind: open already, or opened now from the latest prefix (OQ-84). */
 async function seriesFor(
@@ -198,6 +209,11 @@ export async function postInvoices(
   tx: ReceivablesTx,
   ctx: PostingContext,
   drafts: readonly PostingDraft[],
+  /**
+   * I6 slice 4 (OQ-229, OQ-230, ADR-0015 addendum E): a booking invoice posts under the entity its charge snapshot (and its
+   * payment) were recorded with, whatever entity is in force; every other posting takes the entity in force.
+   */
+  opts: { readonly entityId?: string } = {},
 ): Promise<PostedInvoice[]> {
   // M4 / OQ-02: the series is derived from the source of the drafts, never passed in. A batch mixes neither (each kind has
   // its own series and its own rules), so a mixed batch is refused before any lock is taken.
@@ -210,11 +226,13 @@ export async function postInvoices(
     settings,
     entity,
     today: gateToday,
-  } = await enterPostingGate(tx, {
-    timezone: ctx.timezone,
-    clock: ctx.clock,
-    issueOn: ctx.issueOn,
-  });
+  } = opts.entityId
+    ? await enterPostingGateFor(tx, { timezone: ctx.timezone, clock: ctx.clock }, opts.entityId)
+    : await enterPostingGate(tx, {
+        timezone: ctx.timezone,
+        clock: ctx.clock,
+        issueOn: ctx.issueOn,
+      });
   const today = ctx.issueOn ?? gateToday;
   const now = ctx.clock.now();
   // OQ-70: a taxed line needs the issuing entity's tax registration. Untaxed lines still post without one.
@@ -233,7 +251,12 @@ export async function postInvoices(
   for (const row of locked)
     accounts.set(partyKey({ kind: row.unitId ? 'unit' : 'member', id: row.unitId ?? row.memberId ?? '' }), row);
   // M1: the lots of every locked account in one read (one query for the id list, not one per account).
-  const lotsById = await tx.credit.lotsOfMany(locked.map((row) => row.id));
+  // I6 slice 4 (OQ-212): reserved lots are never ordinary credit; a booking draft reads its own booking's reservations too.
+  const reservedFor = drafts.find((d) => d.source === 'booking' && d.bookingId)?.bookingId;
+  const lotsById = await tx.credit.lotsOfMany(
+    locked.map((row) => row.id),
+    reservedFor ? { reservedFor } : {},
+  );
   const lots = new Map<string, CreditLotRow[]>();
   for (const row of locked) {
     const key = partyKey({ kind: row.unitId ? 'unit' : 'member', id: row.unitId ?? row.memberId ?? '' });
@@ -251,7 +274,7 @@ export async function postInvoices(
     const account = accounts.get(key);
     if (!account) abort(domainError('INVALID_STATE', 'The account of a party could not be locked'));
     // BR-MNY-02 / BR-BIL-07 (ADR-0015): an opening invoice carries no round-off line, so its total is exactly its dues.
-    const totals = must(invoiceTotals(draft.lines, settings.roundOffEnabled && !opening));
+    const totals = must(invoiceTotals(draft.lines, draft.roundOffEnabled ?? (settings.roundOffEnabled && !opening)));
     const id = ctx.ids.next();
     const invoiceNext = must(
       nextLedgerEntry(positionOf(account), { balanceDelta: totals.totalMinor, advanceDelta: 0n }),
@@ -261,12 +284,25 @@ export async function postInvoices(
     const lotsOfAccount = lots.get(key) ?? [];
     const uses = opening
       ? []
-      : must(
-          allocateCredit(
-            lotsOfAccount.map((l) => ({ id: l.id, creditOn: l.creditOn, remainingMinor: l.remainingMinor })),
-            totals.totalMinor,
-          ),
-        );
+      : draft.source === 'booking' && draft.bookingId
+        ? // OQ-212: the booking's own reserved lots first, then ordinary credit oldest first (BR-BIL-05).
+          must(
+            allocateBookingCredit(
+              lotsOfAccount.map((l) => ({
+                id: l.id,
+                creditOn: l.creditOn,
+                remainingMinor: l.remainingMinor,
+                reservedMinor: l.reservedMinor ?? 0n,
+              })),
+              totals.totalMinor,
+            ),
+          )
+        : must(
+            allocateCredit(
+              lotsOfAccount.map((l) => ({ id: l.id, creditOn: l.creditOn, remainingMinor: l.remainingMinor })),
+              totals.totalMinor,
+            ),
+          );
     const credits = uses.map((u) => {
       const applicationId = ctx.ids.next();
       const step = must(nextLedgerEntry(position, { balanceDelta: -u.amountMinor, advanceDelta: -u.amountMinor }));
@@ -284,7 +320,17 @@ export async function postInvoices(
       key,
       lotsOfAccount.map((l) => {
         const used = uses.find((u) => u.lotId === l.id);
-        return used ? { ...l, remainingMinor: l.remainingMinor - used.amountMinor } : l;
+        if (!used) return l;
+        // A booking draft uses the reserved part first; the rest of the use comes off the ordinary remainder.
+        const fromReserved = (l.reservedMinor ?? 0n) < used.amountMinor ? (l.reservedMinor ?? 0n) : used.amountMinor;
+        const ownBooking = draft.source === 'booking' && draft.bookingId;
+        return ownBooking
+          ? {
+              ...l,
+              reservedMinor: (l.reservedMinor ?? 0n) - fromReserved,
+              remainingMinor: l.remainingMinor - (used.amountMinor - fromReserved),
+            }
+          : { ...l, remainingMinor: l.remainingMinor - used.amountMinor };
       }),
     );
     const allocated = uses.reduce((sum, u) => sum + u.amountMinor, 0n);
@@ -331,6 +377,7 @@ export async function postInvoices(
       periodStart: p.draft.recurring?.periodStart ?? null,
       periodEnd: p.draft.recurring?.periodEnd ?? null,
       runId: p.draft.runId ?? null,
+      bookingReference: p.draft.source === 'booking' ? (p.draft.bookingId ?? null) : null,
       issueDate: today,
       dueDate,
       subtotalMinor: p.totals.subtotalMinor,
@@ -470,7 +517,10 @@ export async function postInvoices(
       roundOffMinor: p.totals.roundOffMinor.toString(),
       totalMinor: total.toString(),
       state: 'posted',
-      source: sourceOf(p.draft, p.opening),
+      // I6 slice 4: the released event's source enum has no `booking`; a booking invoice leaves it out (it is optional).
+      ...(sourceOf(p.draft, p.opening) === 'booking'
+        ? {}
+        : { source: sourceOf(p.draft, p.opening) as 'ad_hoc' | 'opening' | 'recurring' }),
       creditAppliedMinor: p.allocated.toString(),
       amountDueMinor: (total - p.allocated).toString(),
     };

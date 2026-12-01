@@ -103,6 +103,25 @@ export interface PaymentSucceededPayload extends Record<string, unknown> {
   readonly purpose?: 'invoices' | 'booking';
   /** The booking's id (OQ-147's booking reference; F10 forbids a field named for a reference in this event). */
   readonly bookingId?: string;
+  /** I6 slice 4 (OQ-142, OQ-216): a capture posted straight to advance credit and flagged for review. */
+  readonly captureReview?: 'amount_mismatch' | 'second_capture';
+}
+
+/** I6 slice 4 (OQ-212, OQ-213): credit reserved for one booking until Bookings decides (one event per reservation decision). */
+export const BOOKING_CREDIT_RESERVED = 'receivables.booking-credit.reserved.v1';
+
+export interface BookingCreditReservedPayload extends Record<string, unknown> {
+  readonly reservationId: string;
+  readonly bookingId: string;
+  readonly accountId: string;
+  readonly lots: readonly {
+    readonly creditId: string;
+    readonly source: 'booking_payment' | 'account_credit';
+    readonly paymentId: string | null;
+    readonly amountMinor: string;
+  }[];
+  readonly totalReservedMinor: string;
+  readonly reservedOn: string;
 }
 
 export interface ReceiptIssuedPayload extends Record<string, unknown> {

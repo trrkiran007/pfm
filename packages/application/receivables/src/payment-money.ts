@@ -11,7 +11,7 @@ import {
 } from '@propsquare/domain-receivables';
 import { domainError, type LocalDate } from '@propsquare/shared-kernel';
 import { versionConflict } from './access';
-import type { PaymentSucceededPayload } from './events';
+import { BOOKING_CREDIT_RESERVED, type BookingCreditReservedPayload, type PaymentSucceededPayload } from './events';
 import type { PostingContext } from './posting';
 import type {
   AccountRow,
@@ -153,9 +153,10 @@ export async function writeEffectiveMoney(
     advance: next.advanceAfter,
     ledgerSeq: next.seq,
   });
-  if (effects.advanceMinor > 0n)
+  if (effects.advanceMinor > 0n) {
+    const lotId = ctx.ids.next();
     await tx.credit.insertLot({
-      id: ctx.ids.next(),
+      id: lotId,
       accountId: account.id,
       creditOn: today,
       originalMinor: effects.advanceMinor,
@@ -163,7 +164,60 @@ export async function writeEffectiveMoney(
       refType: 'payment',
       refId: payment.id,
     });
+    // I6 slice 4 (OQ-212, ADR-0006 step 3): a booking payment's lot is reserved for its booking until Bookings decides; it is
+    // never ordinary credit before that (runs, postings and usable credit skip it).
+    if (payment.purpose === 'booking' && payment.bookingReference)
+      await reserveLots(tx, ctx, today, account.id, payment.bookingReference, [
+        { lotId, amountMinor: effects.advanceMinor, paymentId: payment.id },
+      ]);
+  }
   return { effects, allocations };
+}
+
+/**
+ * I6 slice 4 (OQ-212, OQ-213): reserves (parts of) lots for a booking under the caller's account lock, in one decision, and
+ * announces it (`receivables.booking-credit.reserved.v1`). Answers the reservation decision's id (its first row).
+ */
+export async function reserveLots(
+  tx: ReceivablesTx,
+  ctx: PostingContext,
+  today: LocalDate,
+  accountId: string,
+  bookingId: string,
+  lots: readonly { readonly lotId: string; readonly amountMinor: bigint; readonly paymentId: string | null }[],
+): Promise<string> {
+  if (!tx.credit.insertReservations) throw new Error('the credit repository does not reserve lots');
+  const rows = lots.map((l) => ({
+    id: ctx.ids.next(),
+    accountId,
+    lotId: l.lotId,
+    bookingId,
+    paymentId: l.paymentId,
+    amountMinor: l.amountMinor,
+  }));
+  await tx.credit.insertReservations(rows);
+  const reservationId = rows[0]?.id ?? ctx.ids.next();
+  const payload: BookingCreditReservedPayload = {
+    reservationId,
+    bookingId,
+    accountId,
+    lots: rows.map((r) => ({
+      creditId: r.lotId,
+      source: r.paymentId ? 'booking_payment' : 'account_credit',
+      paymentId: r.paymentId,
+      amountMinor: r.amountMinor.toString(),
+    })),
+    totalReservedMinor: rows.reduce((sum, r) => sum + r.amountMinor, 0n).toString(),
+    reservedOn: today,
+  };
+  await tx.outbox.append({
+    type: BOOKING_CREDIT_RESERVED,
+    tenantId: ctx.tenantId,
+    propertyId: ctx.propertyId,
+    aggregateId: reservationId,
+    payload,
+  });
+  return reservationId;
 }
 
 /** Architect m6 / ADR-0006 / OQ-128: the `payment.succeeded.v1` payload of money that just took effect on `postedOn`. */
@@ -198,5 +252,7 @@ export function succeededPayload(
     // I5 slice 4 fix (OQ-147): an online payment names what it is for (additive, optional).
     ...(payment.purpose ? { purpose: payment.purpose } : {}),
     ...(payment.bookingReference ? { bookingId: payment.bookingReference } : {}),
+    // I6 slice 4 (OQ-142, OQ-216): a capture flagged for review never confirms a booking.
+    ...(payment.captureReview ? { captureReview: payment.captureReview } : {}),
   };
 }

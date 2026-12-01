@@ -139,7 +139,9 @@ function toInvoiceDto(
     number: row.number,
     financialYear: row.financialYear,
     status: row.status,
-    source: row.source,
+    // I6 slice 4 (OQ-260 proposed): the released response enum has no `booking` (oasdiff ERR, ignore file unchanged); a booking
+    // invoice reads as `ad_hoc` until the owner rules on widening it.
+    source: row.source === 'booking' ? 'ad_hoc' : row.source,
     issueDate: row.issueDate,
     dueDate: row.dueDate,
     isOverdue: isOverdue(row.dueDate, today, row.status),

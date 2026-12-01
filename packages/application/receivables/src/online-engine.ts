@@ -27,6 +27,7 @@ import { versionConflict } from './access';
 import { PAYMENT_FAILED, type PaymentFailedPayload } from './events';
 import { postPayment, type ReceiptTokenIssuer } from './payments';
 import { enterPostingGateFor, type PostingContext } from './posting';
+import { resolveIssuer } from './posting-plan';
 import type {
   GatewayCredentialRow,
   GatewayEventOutcome,
@@ -62,6 +63,8 @@ export const GATEWAY_EVENT_APPLY_FAILED_METRIC = 'receivables_gateway_event_appl
 export const GATEWAY_EVENT_REVIEW_ALERT = 'receivables_gateway_event_review';
 export const GATEWAY_EVENT_UNPROCESSED_ALERT = 'receivables_gateway_event_unprocessed';
 export const GATEWAY_UNAVAILABLE_ALERT = 'receivables_gateway_unavailable';
+/** I6 slice 4 (OQ-240): a booking capture under the order's entity while another is in force (ids only). */
+export const BOOKING_CAPTURE_ENTITY_CHANGED_ALERT = 'receivables_booking_capture_entity_changed';
 
 /** NFR-13: a signed event still unprocessed this long after it was stored is alerted (the backstop has not caught up). */
 export const UNPROCESSED_EVENT_ALERT_MINUTES = 15;
@@ -96,6 +99,11 @@ export interface Applied {
    * (the fee is never rewritten), flagged for review and alerted.
    */
   readonly review?: 'method_mismatch';
+  /**
+   * I6 slice 4 (OQ-240, OQ-142): a booking capture posted under the entity its order was opened with while another entity is in
+   * force now (or a change is pending): posted and reserved as usual, never refused or retried, and alerted.
+   */
+  readonly entityChanged?: boolean;
 }
 
 export interface PropertyScope {
@@ -118,6 +126,29 @@ const transient = (e: unknown): boolean =>
   e.error.code === AppErrorCodes.VERSION_CONFLICT ||
   e.error.code === AppErrorCodes.CONFLICT ||
   e.error.code === ReceivablesErrorCodes.ENTITY_CHANGE_PENDING;
+
+/**
+ * OQ-240: whether `entityId` is the entity in force on the property-local day (a pending change or no entity in force counts as
+ * not), read without refusing: the capture has already posted under the order's entity (OQ-142).
+ */
+async function entityInForceIs(
+  tx: ReceivablesTx,
+  ctx: { readonly timezone: string; readonly clock: { now(): Date } },
+  entityId: string,
+): Promise<boolean> {
+  const today = localDateInZone(ctx.clock.now(), ctx.timezone);
+  const entities = await tx.entities.listForProperty();
+  const issuer = resolveIssuer(
+    entities.map((e) => ({
+      id: e.id,
+      effectiveFrom: e.effectiveFrom,
+      effectiveTo: e.effectiveTo,
+      cancelled: e.cancelledAt !== null,
+    })),
+    today,
+  );
+  return issuer.ok && issuer.value.id === entityId;
+}
 
 /** The gateway payment a stored projection carries (amounts back to bigint paise), or null. */
 export function paymentOfProjection(p: GatewayEventProjection | null): GatewayPayment | null {
@@ -287,11 +318,14 @@ export class OnlinePaymentEngine {
             undefined,
             payment.orderInvoiceIds ?? [],
           );
-          return (
-            review
-              ? { outcome: 'applied', paymentId: payment.id, review }
-              : { outcome: 'applied', paymentId: payment.id }
-          ) as Applied;
+          const entityChanged =
+            payment.purpose === 'booking' && !(await entityInForceIs(tx, ctx, payment.collectingEntityId));
+          return {
+            outcome: 'applied',
+            paymentId: payment.id,
+            ...(review ? { review } : {}),
+            ...(entityChanged ? { entityChanged } : {}),
+          } as Applied;
         }
         // OQ-142: captured money always reaches the ledger: its own payment, straight to advance, flagged for review.
         const extra: PaymentRow = {
@@ -360,6 +394,11 @@ export class OnlinePaymentEngine {
     const attrs = { ...scope, credentialId };
     if (applied.outcome === 'applied') this.monitor.count(PAYMENT_SUCCEEDED_METRIC, attrs);
     if (applied.outcome === 'attempt_failed') this.monitor.count(PAYMENT_FAILED_METRIC, attrs);
+    if (applied.entityChanged)
+      this.monitor.alert(BOOKING_CAPTURE_ENTITY_CHANGED_ALERT, {
+        ...attrs,
+        ...(applied.paymentId ? { paymentId: applied.paymentId } : {}),
+      });
     if (REVIEW_OUTCOMES.has(applied.outcome) || applied.review !== undefined)
       this.monitor.alert(GATEWAY_EVENT_REVIEW_ALERT, {
         ...attrs,

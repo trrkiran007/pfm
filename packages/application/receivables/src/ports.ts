@@ -371,6 +371,8 @@ export interface ReceivablesTx {
   readonly settlements: SettlementRepository;
   /** I5 slice 9 (RCT-07, migration 0082): the duplicate copies of receipts (re-prints and re-sends). */
   readonly receiptReprints: ReceiptReprintRepository;
+  /** I6 slice 4 (AMN-04, OQ-229, migration 0095): the charge snapshots of paid bookings and their settlement outcome. */
+  readonly bookingCharges?: BookingChargeRepository;
   /** I4 slice 5 (ADR-0006): the inbox of this context, written in the transaction of the consumer's effect. */
   readonly inbox: {
     seen(consumer: string, eventId: string): Promise<boolean>;
@@ -638,7 +640,8 @@ export interface AccountRepository {
   advance(id: string, next: { balance: bigint; advance: bigint; ledgerSeq: number }): Promise<void>;
 }
 
-export type InvoiceSource = 'ad_hoc' | 'opening' | 'recurring';
+/** I6 slice 4 (AMN-04, OQ-11): `booking` is the invoice of a paid booking, posted at its confirmation (migration 0095). */
+export type InvoiceSource = 'ad_hoc' | 'opening' | 'recurring' | 'booking';
 
 /** One invoice as stored (BIL-07, BIL-09). A number is null exactly while the invoice is a draft (BR-MNY-05). */
 export interface InvoiceRow {
@@ -684,6 +687,8 @@ export interface InvoiceRow {
   readonly periodStart?: LocalDate | null;
   readonly periodEnd?: LocalDate | null;
   readonly runId?: string | null;
+  /** I6 slice 4 (AMN-04, 0095): the booking a `booking` invoice is for (cross-context id); one live invoice per booking. */
+  readonly bookingReference?: string | null;
 }
 
 export interface InvoiceLineRow {
@@ -770,6 +775,8 @@ export interface InvoiceRepository {
   update(row: InvoiceRow, expectedVersion: number): Promise<boolean>;
   /** BR-BIL-08: the net credit applied to the invoice (applications less their reversals), zero when none. */
   appliedCredit(invoiceId: string): Promise<bigint>;
+  /** I6 slice 4 (AMN-04): the non-cancelled booking invoice of a booking, or null. */
+  liveOfBooking?(bookingId: string): Promise<InvoiceRow | null>;
 }
 
 /** One append-only ledger row (BR-MNY-03). `businessDate` is the property-local day of the change, given by the writer. */
@@ -844,7 +851,26 @@ export interface CreditLotRow {
   readonly originalMinor: bigint;
   readonly remainingMinor: bigint;
   readonly origin: 'opening_advance' | 'payment_overpayment';
+  /**
+   * I6 slice 4 (OQ-212): what the lot holds reserved for the booking the reader asked about (`lotsOfMany` with `reservedFor`);
+   * 0 otherwise. `remainingMinor` never counts any reservation.
+   */
+  readonly reservedMinor?: bigint;
 }
+
+/** I6 slice 4 (OQ-212, OQ-213, 0096): one live reservation of (part of) a lot for a booking (append-only rows). */
+export interface CreditReservationRow {
+  readonly id: string;
+  readonly accountId: string;
+  readonly lotId: string;
+  readonly bookingId: string;
+  /** The booking payment whose lot it is (OQ-212); null for account credit reserved by pay from credit (OQ-213). */
+  readonly paymentId: string | null;
+  readonly amountMinor: bigint;
+}
+
+/** Why a reservation was released (the money stays ordinary credit unless it settled the booking invoice). */
+export type ReservationRelease = 'settled' | 'unplaced' | 'rejected' | 'cancelled' | 'expired' | 'refused';
 
 /** One credit application (positive: applied to an invoice) or its reversal (negative, `reversesId` set; OQ-62). */
 export interface CreditApplicationRow {
@@ -862,8 +888,21 @@ export interface CreditApplicationRow {
 export interface CreditRepository {
   /** The lots of one account, oldest credit date first then id (BR-BIL-05); a lot's remainder is computed here. */
   lotsOf(accountId: string): Promise<CreditLotRow[]>;
-  /** M1: the lots of several accounts in one read, grouped by account in the same order as `lotsOf`. */
-  lotsOfMany(accountIds: readonly string[]): Promise<Map<string, CreditLotRow[]>>;
+  /**
+   * M1: the lots of several accounts in one read, grouped by account in the same order as `lotsOf`. I6 slice 4 (OQ-212): every
+   * live reservation is subtracted from a lot's remainder in the same SQL; with `reservedFor` the part reserved for that booking
+   * is answered as `reservedMinor`.
+   */
+  lotsOfMany(
+    accountIds: readonly string[],
+    opts?: { readonly reservedFor?: string },
+  ): Promise<Map<string, CreditLotRow[]>>;
+  /** I6 slice 4 (OQ-212): writes reservations (append-only) under the caller's account lock. */
+  insertReservations?(rows: readonly CreditReservationRow[]): Promise<void>;
+  /** I6 slice 4: the live (unreleased) reservations of a booking, oldest first. */
+  liveReservationsOf?(bookingId: string): Promise<CreditReservationRow[]>;
+  /** I6 slice 4: releases live reservations (one release row each, append-only), under the caller's account lock. */
+  releaseReservations?(reservationIds: readonly string[], reason: ReservationRelease): Promise<void>;
   /** OQ-74: one opening advance lot of the property, with whether it has been reversed; null when not in this property. */
   getLot(id: string): Promise<(CreditLotRow & { readonly reversed: boolean }) | null>;
   /** OQ-74 / OQ-62: writes the reversal of an unused opening lot (append-only) in the caller's transaction. */
@@ -893,6 +932,44 @@ export interface CreditRepository {
    * (one query).
    */
   liveApplicationsOfLots(lotIds: readonly string[]): Promise<CreditApplicationRow[]>;
+}
+
+/**
+ * I6 slice 4 (AMN-04, OQ-208, OQ-229, OQ-240; migration 0095): the charge snapshot of a paid booking as Bookings gave it with its
+ * order or credit reservation, kept by Receivables so the booking invoice posts from it (never repriced), and the settlement
+ * outcome: `awaiting` until Bookings decides, then `invoiced`, `released`, or `not_postable` (alerted, never retried).
+ */
+export interface BookingChargeRow {
+  readonly bookingId: string;
+  readonly accountId: string;
+  readonly collectingEntityId: string;
+  readonly chargeHeadId: string | null;
+  readonly taxRateBp: number;
+  readonly hsnSac: string | null;
+  readonly lineDescription: string | null;
+  readonly roundOffEnabled: boolean;
+  readonly feeMinor: bigint;
+  readonly taxMinor: bigint;
+  readonly depositMinor: bigint;
+  readonly roundOffMinor: bigint;
+  readonly totalMinor: bigint;
+  readonly settlement: 'awaiting' | 'invoiced' | 'released' | 'not_postable';
+  readonly settlementReason: string | null;
+  readonly invoiceId: string | null;
+}
+
+export interface BookingChargeRepository {
+  /** Writes the snapshot once per booking; a second write is ignored (the first stands). */
+  insertIfAbsent(row: Omit<BookingChargeRow, 'settlement' | 'settlementReason' | 'invoiceId'>): Promise<void>;
+  get(bookingId: string): Promise<BookingChargeRow | null>;
+  settle(
+    bookingId: string,
+    to: {
+      readonly settlement: BookingChargeRow['settlement'];
+      readonly reason: string | null;
+      readonly invoiceId: string | null;
+    },
+  ): Promise<void>;
 }
 
 /** BIL-11 / OQ-74: the opening import record and the opening sets already in force. */
@@ -1493,6 +1570,8 @@ export interface PaymentRepository {
    * (never a capture posted as its own payment), or null (no lock).
    */
   byGatewayOrder(credentialId: string, gatewayOrderId: string): Promise<PaymentRow | null>;
+  /** I6 slice 4 (OQ-247): the one live online order of a booking (not a capture posted for review), or null. */
+  liveBookingOrder?(bookingId: string): Promise<PaymentRow | null>;
   /** I5 slice 4 fix (BR-PAY-02): the payment of the property that recorded this gateway payment of the credential, or null. */
   byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null>;
   /** I5 slice 4 fix (OQ-141): the gateway payment ids already recorded on any payment of this credential's order. */
