@@ -10,6 +10,7 @@ import {
   ClosureBody,
   CreateBookingBody,
   OpenBookingPaymentOrderBody,
+  PayBookingFromCreditBody,
   QuoteBody,
   QuoteQuery,
   RejectBody,
@@ -133,6 +134,35 @@ export class BookingsController {
       ),
     );
     return bookingPaymentOrderView(r.body);
+  }
+
+  /**
+   * OQ-213 / OQ-236 (I6 slice 4): the consumer pays their held account-credit booking from the account's usable credit.
+   * Idempotency-Key required (ADR-0007); the answer is the booking (confirmed, or pending approval).
+   */
+  @Post(':propertyId/bookings/:bookingId/pay-from-credit')
+  @HttpCode(200)
+  @Idempotent()
+  async payFromCredit(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const p = parse(BookingParams, { propertyId: id, bookingId });
+    parse(PayBookingFromCreditBody, body ?? {});
+    const r = unwrap(
+      await this.s.bookingPayments.payFromCredit(
+        actor,
+        p.propertyId,
+        p.bookingId,
+        { key: idem.key, requestHash: idem.requestHash },
+        meta,
+      ),
+    );
+    return bookingView(r.body);
   }
 
   /** BKG-09: staff calendar and daily list (filters: amenity, member, status, date range); consumers see their own. */

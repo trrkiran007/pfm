@@ -734,11 +734,14 @@ describe('@concurrency the mandatory harness of the plan (BR-BKG-01, BR-BKG-02, 
 
   it('@concurrency BR-BKG-02: late payments on a shared amenity never exceed its capacity', async () => {
     const slot = freshSlot();
-    const residents = await Promise.all(['S-5', 'S-6', 'S-7', 'S-8'].map((u) => consumerFor(u)));
+    const residents: string[] = [];
+    // The member invitations are drained one resident at a time (the drain is not itself concurrent-safe).
+    for (const u of ['S-5', 'S-6', 'S-7']) residents.push(await consumerFor(u));
+    // Three holds of one place fill the pavilion (capacity 3); all three are paid late.
     const checkouts = [];
     for (const [i, tok] of residents.entries())
-      checkouts.push(await paidCheckout(tok, pavilion, ['S-5', 'S-6', 'S-7', 'S-8'][i]!, slot, 1));
-    const moved = await pastExpiry(checkouts[3]!.id);
+      checkouts.push(await paidCheckout(tok, pavilion, ['S-5', 'S-6', 'S-7'][i]!, slot, 1));
+    const moved = await pastExpiry(checkouts[2]!.id);
     try {
       await sweep();
       // Another resident takes two of the three places after the holds lapsed.
@@ -752,7 +755,7 @@ describe('@concurrency the mandatory harness of the plan (BR-BKG-01, BR-BKG-02, 
       const confirmed = (await Promise.all(checkouts.map((c) => statusOf(c.id)))).filter((s) => s === 'confirmed');
       expect(confirmed).toHaveLength(1);
       const outcomes = (await Promise.all(checkouts.map((c) => decisionsOf(c.id)))).flat().map((d) => d.reason);
-      expect(outcomes.filter((r) => r === 'capacity_full')).toHaveLength(3);
+      expect(outcomes.filter((r) => r === 'capacity_full')).toHaveLength(2);
     } finally {
       h.clock.advanceMs(-moved);
     }
