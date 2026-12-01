@@ -159,6 +159,8 @@ const newProbe = (over: Partial<Probe> = {}): Probe => ({
     amountMinor: 217_960n,
     keyId: 'rzp_test_SYNTH0301',
     orderId: 'order_SYNTH000000301',
+    convenienceFeeMinor: 0n,
+    convenienceFeeMethod: null,
   }),
   denials: 0,
   ...over,
@@ -212,6 +214,9 @@ function fakeDeps(probe: Probe): BookingsDeps {
       probe.checkoutCalls.push(input);
       return probe.checkoutAnswer;
     },
+    // I6 slice 3 fix F3 / F6: a replay reads the payment state live; no convenience fee applies in these tests.
+    orderState: async () => 'initiated',
+    convenienceFees: async () => null,
   };
   return {
     uow: {
@@ -397,7 +402,14 @@ async function heldBooking(over: Partial<Booking> = {}): Promise<Booking> {
 }
 
 const order = (probe: Probe, actor: Actor = consumer, bookingId = BOOKING, requestHash = 'h-order') =>
-  new BookingPaymentService(fakeDeps(probe)).openOrder(actor, P, bookingId, { key: 'k-order', requestHash }, META);
+  new BookingPaymentService(fakeDeps(probe)).openOrder(
+    actor,
+    P,
+    bookingId,
+    { method: null, convenienceFeeMinor: null },
+    { key: 'k-order', requestHash },
+    META,
+  );
 
 describe('BKG-04 / PAY-01 saga step 2: the consumer opens the payment order of their live hold', () => {
   it('OQ-218 / OQ-235: Receivables opens the order once, outside every transaction, for the snapshot total and entity and the unit account; the answer carries the checkout data and the remaining hold', async () => {
@@ -414,6 +426,9 @@ describe('BKG-04 / PAY-01 saga step 2: the consumer opens the payment order of t
         party: { kind: 'unit', id: UNIT },
         amountMinor: 217_960n,
         collectingEntityId: ENTITY,
+        openedBy: 'consumer',
+        method: null,
+        expectedConvenienceFeeMinor: null,
         actor: consumer,
         meta: META,
       },
@@ -441,7 +456,16 @@ describe('BKG-04 / PAY-01 saga step 2: the consumer opens the payment order of t
   });
 
   it('ADR-0007: the same key answers the first answer without calling Receivables; another request with it is 422 IDEMPOTENCY_KEY_REUSED', async () => {
-    const first = { bookingId: BOOKING, paymentId: PAYMENT };
+    const first = {
+      bookingId: BOOKING,
+      paymentId: PAYMENT,
+      state: 'initiated',
+      amountMinor: '217960',
+      currency: 'INR',
+      checkout: { provider: 'razorpay', keyId: 'rzp_test_SYNTH0301', orderId: 'order_SYNTH000000301' },
+      holdExpiresAt: new Date(NOW.getTime() + 10 * MINUTE).toISOString(),
+      checkoutTimeoutSeconds: 600,
+    };
     const probe = newProbe({ replay: { requestHash: 'h-order', statusCode: 201, response: first } });
     const r = await order(probe);
     expect(r.ok && r.value).toEqual({ status: 201, body: first, replayed: true });
@@ -489,11 +513,12 @@ describe('BKG-04 / PAY-01 saga step 2: the consumer opens the payment order of t
     expect(probe.checkoutCalls).toHaveLength(0);
   });
 
-  it('PAY-01: a booking id that is not a UUID is 400 before any transaction', async () => {
+  it('PAY-01 / H-2: a booking id that is not a UUID finds nothing (404 with one denial row); Receivables is never called', async () => {
     const probe = newProbe();
     const r = await order(probe, consumer, 'not-a-booking');
-    expect(!r.ok && r.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'bookingId' }] });
-    expect(probe.txRuns).toBe(0);
+    expect(!r.ok && r.error.code).toBe('NOT_FOUND');
+    expect(probe.denials).toBe(1);
+    expect(probe.checkoutCalls).toHaveLength(0);
   });
 
   it('OQ-235 / R10: a refusal of Receivables (the entity in force changed) passes on as it is; nothing is kept under the key', async () => {

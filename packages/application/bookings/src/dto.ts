@@ -72,7 +72,8 @@ export function toBookingDto(b: Booking): BookingDto {
     cancelInitiator: b.cancelInitiator,
     cancelReason: b.cancelReason,
     version: b.version,
-    holdExpiresAt: b.holdExpiresAt ? b.holdExpiresAt.toISOString() : null,
+    // Fix F8: the expiry of a hold only while it is held (the row keeps it after expiry, confirmation or cancellation).
+    holdExpiresAt: b.status === 'held' && b.holdExpiresAt ? b.holdExpiresAt.toISOString() : null,
     paymentOption: b.paymentOption ?? null,
     roundOffMinor: (b.charge?.roundOffMinor ?? 0n).toString(),
     totalMinor: (b.charge?.totalMinor ?? b.feeMinor + b.taxMinor + b.depositMinor).toString(),

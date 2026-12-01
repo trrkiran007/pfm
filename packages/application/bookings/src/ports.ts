@@ -133,6 +133,32 @@ export interface BookingCheckoutOrder {
   /** Hosted checkout data only (BR-PAY-09): the public key id and the gateway order id. */
   readonly keyId: string;
   readonly orderId: string;
+  /**
+   * I6 slice 3 fix F6 (PAY-09, OQ-08, owner ruling R17): the payer-borne convenience fee of the order and the method it was
+   * computed for (the checkout is restricted to it); 0 and null when no fee applies. The fee is gross, outside the booking
+   * charge: the order amount at the gateway is `amountMinor` plus the fee.
+   */
+  readonly convenienceFeeMinor: bigint;
+  readonly convenienceFeeMethod: CheckoutMethod | null;
+}
+
+/** PAY-09: the online methods hosted checkout offers, which a convenience fee can differ by (Receivables' list). */
+export type CheckoutMethod = 'upi' | 'card' | 'netbanking' | 'wallet';
+
+/**
+ * I6 slice 3 fix F6 (PAY-09, OQ-246, owner ruling R17): what each online method would add to paying a booking total, as
+ * Receivables computes it with the I5 mechanism. Null when no fee applies (`pay.convenience_fee` off, the launch default, or
+ * every method absorbed by the property): the quote then shows nothing new.
+ */
+export interface BookingFeeQuote {
+  /** True when some method passes its fee to the payer: the order must then name its method. */
+  readonly methodRequired: boolean;
+  readonly methods: readonly {
+    readonly method: CheckoutMethod;
+    readonly bearer: 'property' | 'payer';
+    readonly convenienceFeeMinor: bigint;
+    readonly orderAmountMinor: bigint;
+  }[];
 }
 
 export interface BookingCheckout {
@@ -146,9 +172,27 @@ export interface BookingCheckout {
     /** The snapshot total and entity (OQ-229, OQ-235). */
     readonly amountMinor: bigint;
     readonly collectingEntityId: string;
+    /** Fix F4 (owner ruling R15): who opens the order; Receivables authorises the account party on its own. */
+    readonly openedBy: 'consumer';
+    /** Fix F6 (R17): the method the payer chose, and the fee the quote showed for it (a different fee now is 409). */
+    readonly method: CheckoutMethod | null;
+    readonly expectedConvenienceFeeMinor: bigint | null;
     readonly actor: Actor;
     readonly meta: RequestMeta;
   }): Promise<Result<BookingCheckoutOrder, DomainError>>;
+  /** Fix F3 (OQ-218): the payment state as Receivables holds it now (a replay reads it live); null when not found. */
+  orderState(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly paymentId: string;
+    readonly userId: string;
+  }): Promise<string | null>;
+  /** Fix F6 (R17): the convenience fee per online method on a booking total; null when none applies. */
+  convenienceFees(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly amountMinor: bigint;
+  }): Promise<BookingFeeQuote | null>;
 }
 
 /**

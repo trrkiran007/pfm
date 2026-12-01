@@ -29,7 +29,7 @@ import {
   type Result,
 } from '@propsquare/shared-kernel';
 import { enter, notFoundAudited, type Entered } from './access';
-import type { BookingCreditParty, BookingsDeps, BookingsTx, R } from './ports';
+import type { BookingCreditParty, BookingFeeQuote, BookingsDeps, BookingsTx, R } from './ports';
 import { billingDisabled, billingEnabled, priceQuote } from './quote-charge';
 
 /** The most days one availability request may span (a week view is the common case). */
@@ -75,6 +75,12 @@ export interface QuoteView {
    * or a quote that names no unit in a property with units.
    */
   readonly credit?: QuoteCredit | null;
+  /**
+   * Fix F6 (PAY-09, OQ-246, R17): consumers only, present only while a convenience fee applies: per online method the fee and
+   * the amount payable (the booking total plus the fee), and whether the order must name its method. Never part of the
+   * booking charge, the snapshot or the terms.
+   */
+  readonly convenienceFees?: BookingFeeQuote;
 }
 
 /** What the read transaction of a quote answers: the domain quote and the rule's charge head (I6 slice 2). */
@@ -212,7 +218,18 @@ export class SlotService {
       slots: read.value.slots,
     };
     if (e.value.staff) return ok(view);
-    return ok({ ...view, credit: await this.creditOf(scope, actor.userId, party.value, charged.value) });
+    const credit = await this.creditOf(scope, actor.userId, party.value, charged.value);
+    // Fix F6 (PAY-09, OQ-246, owner ruling R17): the I5 convenience fee per online method on the quoted total, as Receivables
+    // computes it; shown only when a fee applies (flag on and a property passing a fee to the payer), else nothing changes.
+    const fees =
+      charged.value.requiresPayment && this.d.checkout
+        ? await this.d.checkout.convenienceFees({
+            tenantId: scope.tenantId,
+            propertyId,
+            amountMinor: charged.value.totalMinor,
+          })
+        : null;
+    return ok({ ...view, credit, ...(fees ? { convenienceFees: fees } : {}) });
   }
 
   /**

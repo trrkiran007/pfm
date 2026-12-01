@@ -327,7 +327,6 @@ export class BookingService {
   ): R<Booking> {
     const tenantId = scope.tenantId;
     const zone = scope.timezone;
-    const now = this.d.clock.now();
     const amenityId = input.amenityId;
     const memberId = booker.memberId;
 
@@ -336,6 +335,9 @@ export class BookingService {
     if (!amenity || (scope.own && amenity.status === 'hidden')) {
       return deny({ type: 'amenity', id: amenityId });
     }
+    // Fix F9 (architect m7): the clock is read once the lock is held, so a hold that lapsed while this request waited for the
+    // lock is expired below and its slot is free; every decision of this transaction uses this one reading.
+    const now = this.d.clock.now();
 
     // 2. Expire lapsed holds for this amenity (BKG-04), so they do not block the insert below.
     // m5: each expired hold is audited and announced in this transaction, as the sweep does.
