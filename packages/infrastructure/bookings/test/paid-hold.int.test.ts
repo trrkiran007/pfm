@@ -230,11 +230,12 @@ describe('BKG-04 / OQ-229 / OQ-235 a paid hold stores the charge snapshot (migra
       db.superPool.query(
         `INSERT INTO bookings.booking (id, tenant_id, property_id, amenity_id, member_id, starts_at, ends_at, blocked_during,
                                        head_count, exclusive, status, hold_expires_at, created_by_kind, version, fee_minor,
+                                       charge_head_id, line_description,
                                        payment_option, collecting_entity_id, total_minor, priced_on, round_off_minor,
                                        tax_rate_bp, round_off_enabled)
          SELECT $1, tenant_id, property_id, amenity_id, member_id, starts_at + interval '1 day', ends_at + interval '1 day',
                 tstzrange(starts_at + interval '1 day', ends_at + interval '1 day', '[)'), 1, true, 'held',
-                hold_expires_at, 'consumer', 1, 1000, ${over}
+                hold_expires_at, 'consumer', 1, 1000, tenant_id, 'Amenity booking', ${over}
            FROM bookings.booking WHERE id = $2`,
         [ids.next(), booking.id],
       );
@@ -251,21 +252,24 @@ describe('BKG-04 / OQ-229 / OQ-235 a paid hold stores the charge snapshot (migra
 
   it('BR-MNY-02: total = fee + tax + deposit + round-off, and a round-off is at most 50 paise either way (check constraints)', async () => {
     const { booking } = await storedHold();
+    // I6 slice 3 fix F7 (0093): a round-off belongs to a paid row with round-off on (a row without an option has none), so
+    // the cases are a paid snapshot: 1.00 + 0.18 + 10.32 = 11.50, half-up +50 to 12.00.
     const insert = (total: number, roundOff: number) =>
       db.superPool.query(
         `INSERT INTO bookings.booking (id, tenant_id, property_id, amenity_id, member_id, starts_at, ends_at, blocked_during,
                                        head_count, exclusive, status, created_by_kind, version, fee_minor, tax_minor,
-                                       deposit_minor, total_minor, round_off_minor)
+                                       deposit_minor, total_minor, round_off_minor, payment_option, collecting_entity_id,
+                                       priced_on, tax_rate_bp, round_off_enabled, charge_head_id, line_description)
          SELECT $1, tenant_id, property_id, amenity_id, member_id, starts_at + interval '2 days', ends_at + interval '2 days',
                 tstzrange(starts_at + interval '2 days', ends_at + interval '2 days', '[)'), 1, true, 'confirmed', 'staff', 1,
-                100, 18, 1000, $3, $4
+                100, 18, 1032, $3, $4, 'online', tenant_id, '2026-12-01', 1800, true, tenant_id, 'Amenity booking'
            FROM bookings.booking WHERE id = $2`,
         [ids.next(), booking.id, total, roundOff],
       );
-    await expect(insert(1119, 0)).rejects.toMatchObject({ code: '23514' });
-    await expect(insert(1169, 51)).rejects.toMatchObject({ code: '23514' });
-    await expect(insert(1067, -51)).rejects.toMatchObject({ code: '23514' });
-    await expect(insert(1168, 50)).resolves.toBeDefined();
+    await expect(insert(1100, 0)).rejects.toMatchObject({ code: '23514' });
+    await expect(insert(1201, 51)).rejects.toMatchObject({ code: '23514' });
+    await expect(insert(1099, -51)).rejects.toMatchObject({ code: '23514' });
+    await expect(insert(1200, 50)).resolves.toBeDefined();
   });
 
   it('NFR-08: row-level security stays enabled and forced on bookings.booking', async () => {
