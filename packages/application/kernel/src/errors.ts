@@ -48,6 +48,8 @@ export const AppErrorCodes = {
   CONVENIENCE_FEE_CHANGED: 'CONVENIENCE_FEE_CHANGED',
   // I6 slice 3 fix F4 (owner ruling R15, BR-ACC-02): the booking's account is not one the consumer may view now.
   BOOKING_ACCOUNT_NOT_VISIBLE: 'BOOKING_ACCOUNT_NOT_VISIBLE',
+  // I6 slice 4 (OQ-213): the account's usable credit does not cover the booking total (no mixed payment in MVP).
+  INSUFFICIENT_CREDIT: 'INSUFFICIENT_CREDIT',
   // Receivables (I4, RWA-01, OQ-67, OQ-68, BR-MNY-05): documented in the receivables contract.
   ENTITY_CHANGE_BLOCKED: 'ENTITY_CHANGE_BLOCKED',
   ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',
@@ -133,6 +135,7 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   // I6 slice 3 fix F6 (R17): a changed fee is a conflict the client resolves by quoting again; F4 (R15) a business refusal.
   CONVENIENCE_FEE_CHANGED: 409,
   BOOKING_ACCOUNT_NOT_VISIBLE: 422,
+  INSUFFICIENT_CREDIT: 422,
   // Receivables (I4): an entity change blocked or pending, a series locked after first use, are conflicts.
   ENTITY_CHANGE_BLOCKED: 409,
   ENTITY_CHANGE_PENDING: 409,
