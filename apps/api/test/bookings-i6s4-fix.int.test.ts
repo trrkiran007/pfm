@@ -639,7 +639,7 @@ describe('F9 / F10 / F11 / F12 over HTTP', () => {
     expect(view.body).toMatchObject({ id: inv!.id, bookingId: c.id, source: 'ad_hoc' });
     expectDocumented('getInvoice', view, 'booking invoice view');
     expectShape('Invoice', view.body, 'booking invoice view');
-    const list = await h.get(`/properties/${P}/invoices`, adm, { query: { accountId: view.body.accountId } });
+    const list = await h.get(`/properties/${P}/invoices`, adm, { accountId: view.body.accountId as string });
     expect(list.status, JSON.stringify(list.body)).toBe(200);
     expect((list.body.items as Record<string, unknown>[]).find((i) => i.id === inv!.id)).toMatchObject({
       bookingId: c.id,

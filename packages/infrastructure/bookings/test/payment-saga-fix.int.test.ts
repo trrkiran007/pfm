@@ -3,7 +3,6 @@ import type { BookingPaymentRow } from '@propsquare/application-bookings';
 import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DrizzleBookingPaymentRepository, DrizzleBookingRepository } from '../src/repositories';
-import { PgBookingsUnitOfWork } from '../src/unit-of-work';
 import { startDb, type TestDb } from './support/db';
 
 /**
@@ -22,7 +21,6 @@ const ids = new UuidV7Generator();
 const START = new Date('2026-12-14T04:30:00Z');
 const END = new Date('2026-12-14T05:30:00Z');
 const NOW = new Date('2026-12-01T04:30:00Z');
-const KEK = Buffer.alloc(32, 4);
 
 beforeAll(async () => {
   db = await startDb();
