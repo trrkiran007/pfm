@@ -38,7 +38,7 @@ import {
   WEBHOOK_VERIFICATION_FAILED_ALERT,
   WEBHOOK_VERIFICATION_FAILED_METRIC,
 } from './online-engine';
-import { releaseBooking } from './booking-settlement';
+import { releaseBooking } from './booking-reservations';
 import { liveAllocationRows, reserveLots } from './payment-money';
 import type { ReceiptRefDto, ReceiptTokenIssuer } from './payments';
 import { enterPostingGate, type PostingContext } from './posting';

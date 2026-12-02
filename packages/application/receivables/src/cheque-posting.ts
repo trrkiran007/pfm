@@ -1,5 +1,5 @@
 import { abort, auditBy, must, UseCaseAbort } from '@propsquare/application-kernel';
-import { releaseBooking } from './booking-settlement';
+import { releaseBooking } from './booking-reservations';
 import {
   bounceAllowedWithReversal,
   bounceChargeDecision,
