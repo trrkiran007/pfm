@@ -372,9 +372,9 @@ describe('F16 the settlement mutants (S3, S5, S8)', () => {
     expect(w.released).toEqual([]);
   });
 
-  it('ADR-0015 / mutant S8: the gate and the booking account are locked before the posting', async () => {
+  it('ADR-0015 / mutant S8 / OQ-262 (I6 slice 5 fix F2): the booking lock, then the gate and the booking account are locked before the posting', async () => {
     const { w, settlement } = world();
     expect(await settlement.handle(confirmed())).toBe('invoiced');
-    expect(w.locks.slice(0, 3)).toEqual(['gate', `account:${ACCOUNT}`, 'savepoint']);
+    expect(w.locks.slice(0, 4)).toEqual(['booking', 'gate', `account:${ACCOUNT}`, 'savepoint']);
   });
 });
