@@ -9,6 +9,7 @@ import type {
   BookingRepository,
   DueReminder,
   HoldJobRepository,
+  PendingStartJobRepository,
   ReminderJobRepository,
   PolicyRepository,
   PriceRepository,
@@ -46,6 +47,7 @@ import {
   gt,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -485,8 +487,27 @@ const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
     ...(r.paymentOption ? paidFieldsOf(r) : {}),
     // I6 slice 4 (OQ-217): present once the payment of a confirmed booking was reversed.
     ...(r.paymentReversedAt ? { paymentReversedAt: new Date(r.paymentReversedAt) } : {}),
+    // I6 slice 5 (0101, BR-BKG-05): the refund split of a cancelled or rejected paid booking; null otherwise.
+    refundSplit:
+      r.refundFeeMinor !== null && r.refundTaxMinor !== null && r.refundDepositMinor !== null
+        ? {
+            feeMinor: BigInt(r.refundFeeMinor),
+            taxMinor: BigInt(r.refundTaxMinor),
+            depositMinor: BigInt(r.refundDepositMinor),
+          }
+        : null,
   };
 };
+
+/** I6 slice 5 (0101, BR-BKG-05): the refund split columns of a transition that recorded one (written once). */
+const refundSplitColumns = (b: Booking) =>
+  b.refundSplit
+    ? {
+        refundFeeMinor: b.refundSplit.feeMinor,
+        refundTaxMinor: b.refundSplit.taxMinor,
+        refundDepositMinor: b.refundSplit.depositMinor,
+      }
+    : {};
 
 /** OQ-229: the payment option and charge snapshot of a paid booking row (every column is set: booking_payment_snapshot). */
 const paidFieldsOf = (r: BookingRow): Pick<Booking, 'paymentOption' | 'charge' | 'pricedOn'> => ({
@@ -647,6 +668,8 @@ export class DrizzleBookingRepository implements BookingRepository {
         cancelReason: b.cancelReason,
         // I6 slice 4 (OQ-217): set once, never cleared.
         ...(b.paymentReversedAt ? { paymentReversedAt: b.paymentReversedAt } : {}),
+        // I6 slice 5 (BR-BKG-05): the refund split, written with the cancellation or rejection.
+        ...refundSplitColumns(b),
         ...stamps,
         updatedAt: at,
         updatedBy: this.actorUserId,
@@ -950,6 +973,75 @@ export class DrizzleHoldJobRepository implements HoldJobRepository {
       )
       .returning({ id: s.booking.id });
     return rows.length === 1;
+  }
+}
+
+/**
+ * I6 slice 5 (OQ-222): the pending-at-start sweep over the tenant (RLS-scoped; every property of the tenant): paid bookings still
+ * pending approval whose start has passed, and their rejection.
+ */
+export class DrizzlePendingStartJobRepository implements PendingStartJobRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async claimStarted(now: Date, limit: number): Promise<Booking[]> {
+    const rows = await this.db
+      .select({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` })
+      .from(s.booking)
+      .where(
+        and(
+          eq(s.booking.tenantId, this.tenantId),
+          eq(s.booking.status, 'pending_approval'),
+          isNotNull(s.booking.paymentOption),
+          lte(s.booking.startsAt, now),
+        ),
+      )
+      .orderBy(asc(s.booking.startsAt), asc(s.booking.id))
+      .limit(limit)
+      .for('update', { skipLocked: true });
+    return rows.map(toBooking);
+  }
+
+  async update(b: Booking, expectedVersion: number, at: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(s.booking)
+      .set({
+        status: b.status,
+        version: b.version,
+        refundMinor: b.refundMinor,
+        decisionReason: b.decisionReason,
+        cancelInitiator: b.cancelInitiator,
+        ...refundSplitColumns(b),
+        decidedAt: at,
+        decidedBy: this.actorUserId,
+        updatedAt: at,
+        updatedBy: this.actorUserId,
+      })
+      .where(
+        and(eq(s.booking.id, b.id), eq(s.booking.propertyId, b.propertyId), eq(s.booking.version, expectedVersion)),
+      )
+      .returning({ id: s.booking.id });
+    return rows.length === 1;
+  }
+}
+
+/** I6 slice 5 (OQ-210): the payment decisions of a booking, read tenant-wide (RLS) by the scheduled sweep. */
+export class DrizzleTenantBookingPaymentReader {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+  ) {}
+
+  async ofBooking(bookingId: string): Promise<BookingPaymentRow[]> {
+    const rows = await this.db
+      .select()
+      .from(s.bookingPayment)
+      .where(and(eq(s.bookingPayment.bookingId, bookingId), eq(s.bookingPayment.tenantId, this.tenantId)))
+      .orderBy(asc(s.bookingPayment.createdAt), asc(s.bookingPayment.id));
+    return rows.map(toBookingPayment);
   }
 }
 

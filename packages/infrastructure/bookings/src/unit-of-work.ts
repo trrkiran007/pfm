@@ -26,11 +26,13 @@ import {
   DrizzleBookingRepository,
   DrizzleHoldJobRepository,
   DrizzleInboxRepository,
+  DrizzlePendingStartJobRepository,
   DrizzlePolicyRepository,
   DrizzlePriceRepository,
   DrizzleReminderJobRepository,
   DrizzleScheduleRepository,
   DrizzleSettingsRepository,
+  DrizzleTenantBookingPaymentReader,
 } from './repositories';
 
 export const BOOKINGS_SCHEMA = 'bookings';
@@ -164,6 +166,9 @@ export function bookingJobTxOn(tx: Tx, tenantId: string, d: BookingJobsInfraDeps
   return {
     reminders: new DrizzleReminderJobRepository(tx.db, tenantId, null),
     holds: new DrizzleHoldJobRepository(tx.db, tenantId, null),
+    // I6 slice 5 (OQ-222, OQ-210): the pending-at-start sweep and the payment decisions its refund-due names an account from.
+    pendingStarts: new DrizzlePendingStartJobRepository(tx.db, tenantId, null),
+    payments: new DrizzleTenantBookingPaymentReader(tx.db, tenantId),
     audit: new PgAuditRecorder(tx.client, d),
     outbox: new SchemaOutbox(tx.client, BOOKINGS_SCHEMA, d),
   };

@@ -161,6 +161,10 @@ export const booking = bookingsSchema.table('booking', {
   pricedOn: date('priced_on', { mode: 'string' }),
   defaulterOverrideReason: text('defaulter_override_reason'),
   paymentReversedAt: ts('payment_reversed_at'),
+  // I6 slice 5 (migration 0101; BR-BKG-05, OQ-209): the refund split of a cancelled or rejected paid booking, written once.
+  refundFeeMinor: bigint('refund_fee_minor', { mode: 'bigint' }),
+  refundTaxMinor: bigint('refund_tax_minor', { mode: 'bigint' }),
+  refundDepositMinor: bigint('refund_deposit_minor', { mode: 'bigint' }),
 });
 
 /** What the booking keeps as text and amenity facts at creation (BR-BKG-08). Stored in `terms_snapshot`. */
