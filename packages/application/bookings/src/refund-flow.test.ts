@@ -251,6 +251,7 @@ describe('BKG-08 / BR-BKG-05 a cancellation of a paid booking writes its refund-
       taxMinor: '13500',
       depositMinor: '500000',
       refundMinor: '588500',
+      previousStatus: 'confirmed',
     });
     if (r.ok) expect(r.value.body).toMatchObject({ refundMinor: '588500', refundSplit: { feeMinor: '75000' } });
   });
@@ -312,11 +313,11 @@ describe('BKG-08 / BR-BKG-05 a cancellation of a paid booking writes its refund-
     expect(probe.outbox[0]?.payload).not.toHaveProperty('refundFeeMinor');
   });
 
-  it('OQ-210: a refund with no account to credit (no payment decision recorded) writes no refund-due and alerts (ids only)', async () => {
+  it('OQ-210: a refund with no account to credit (no payment decision recorded) writes refund-due without an account and alerts (ids only)', async () => {
     const probe = newProbe({ rows: [] });
     const r = await svc(probe).cancel(consumer, P, BOOKING, { version: 2, reason: null, idempotency: idem() }, META);
     expect(r.ok, JSON.stringify(!r.ok && r.error)).toBe(true);
-    expect(types(probe)).toEqual(['bookings.booking.cancelled.v1']);
+    expect(types(probe)).toEqual(['bookings.booking.cancelled.v1', 'bookings.booking.refund-due.v1']);
     expect(probe.alerts).toEqual([
       { name: 'booking_refund_without_account', attrs: { tenantId: TENANT, propertyId: P, bookingId: BOOKING } },
     ]);
