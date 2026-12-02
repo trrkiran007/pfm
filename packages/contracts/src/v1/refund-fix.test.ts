@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { generateOpenApiDocument } from '../openapi-registry';
 import {
@@ -161,7 +161,7 @@ describe('OQ-271 (R23, F9) the statement documents every ledger entry type', () 
   });
 
   it('BR-MNY-04 / OQ-271: every value of the database ledger entry-type check (the last migration that sets it) is documented', () => {
-    const dir = fileURLToPath(new URL('../../../../infra/db/migrations/', import.meta.url));
+    const dir = `${join(__dirname, '..', '..', '..', '..', 'infra', 'db', 'migrations')}/`;
     const files = readdirSync(dir)
       .filter((f) => f.endsWith('.sql'))
       .sort();

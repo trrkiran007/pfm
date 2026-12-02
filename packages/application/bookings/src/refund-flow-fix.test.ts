@@ -8,9 +8,7 @@ import {
 import type { AuditEntry } from '@propsquare/application-kernel';
 import { type Actor, type Grant } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
-import { BookingNotifier } from './booking-notifier';
 import { BookingLifecycleService } from './lifecycle-service';
-import { BOOKING_REFUND_NOTICE_CONSUMER, BookingPaymentDecider } from './payment-saga';
 import type { BookingJobTx, BookingPaymentRow, BookingsDeps, BookingsTx } from './ports';
 import { BookingScheduledJobs, type BookingJobsDeps } from './scheduled-jobs';
 
@@ -28,7 +26,6 @@ const TENANT = '0195f3a0-0000-7000-8000-000000000501';
 const P = '0195f3a0-0000-7000-8000-000000000502';
 const AMENITY = '0195f3a0-0000-7000-8000-000000000503';
 const MEMBER = '0195f3a0-0000-7000-8000-0000000005b1';
-const OTHER_MEMBER = '0195f3a0-0000-7000-8000-0000000005b2';
 const UNIT = '0195f3a0-0000-7000-8000-0000000005d1';
 const BOOKING = '0195f3a0-0000-7000-8000-0000000005aa';
 const ACCOUNT = '0195f3a0-0000-7000-8000-0000000005ac';
@@ -112,16 +109,6 @@ const booking = (status: BookingState, over: Partial<Booking> = {}): Booking => 
   pricedOn: '2026-12-01',
   ...over,
 });
-const free = (status: BookingState): Booking =>
-  booking(status, {
-    feeMinor: 0n,
-    taxMinor: 0n,
-    depositMinor: 0n,
-    paymentOption: null,
-    charge: null,
-    pricedOn: null,
-  });
-
 const decided = (outcome: 'confirmed' | 'pending_approval'): BookingPaymentRow => ({
   id: '0195f3a0-0000-7000-8000-0000000005e9',
   bookingId: BOOKING,

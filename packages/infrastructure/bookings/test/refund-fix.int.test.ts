@@ -113,8 +113,6 @@ async function stored(status: BookingState = 'confirmed', startsAt = START, tena
   return { tenantId, propertyId, amenityId, booking };
 }
 
-const SPLIT = { feeMinor: 75_000n, taxMinor: 13_500n, depositMinor: 500_000n };
-
 const asApp = async (tenantId: string, propertyId: string, sql: string, params: unknown[]) => {
   try {
     await withTenantTransaction(db.appPool, { tenantId, propertyId }, (tx) => tx.client.query(sql, params));

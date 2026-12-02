@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { PgInvoiceRepository, type FakePaymentGateway } from '@propsquare/infrastructure-receivables';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { putAmenityWrite } from './support/amenity';
@@ -545,7 +546,7 @@ describe('OQ-271 (R23, F9, PR1) the statement answers booking_refund within its 
     const types = (res.body.lines as { entryType: string }[]).map((l) => l.entryType);
     expect(types).toContain('booking_refund');
     const spec = JSON.parse(
-      readFileSync(new URL('../../../packages/contracts/openapi/openapi.json', import.meta.url), 'utf8'),
+      readFileSync(join(__dirname, '..', '..', '..', 'packages', 'contracts', 'openapi', 'openapi.json'), 'utf8'),
     ) as { components: { schemas: Record<string, { properties: { entryType: { enum: string[] } } }> } };
     const documented = spec.components.schemas.StatementLine!.properties.entryType.enum;
     expect(types.filter((t) => !documented.includes(t))).toEqual([]);
