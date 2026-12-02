@@ -341,12 +341,16 @@ describe('F6 / R17 / PAY-09 the convenience fee on a booking order (the I5 mecha
         { method: 'wallet', bearer: 'property', convenienceFeeMinor: 0n, orderAmountMinor: 677_000n },
       ],
     });
+    // OQ-249 / OQ-258 (A7): a payer-borne fee missing from the order body (no method, or no fee) is 409 CONVENIENCE_FEE_CHANGED.
     const none = await w.cmd.openOrder(request(w.entity.id));
-    expect(!none.ok && none.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'method' }] });
+    expect(!none.ok && none.error).toMatchObject({
+      code: 'CONVENIENCE_FEE_CHANGED',
+      details: [{ reason: 'fee_missing' }],
+    });
     const noFee = await w.cmd.openOrder(request(w.entity.id, { method: 'card' }));
     expect(!noFee.ok && noFee.error).toMatchObject({
-      code: 'VALIDATION_FAILED',
-      details: [{ field: 'convenienceFee' }],
+      code: 'CONVENIENCE_FEE_CHANGED',
+      details: [{ reason: 'fee_missing' }],
     });
     expect(w.gatewayCalls).toHaveLength(0);
   });
