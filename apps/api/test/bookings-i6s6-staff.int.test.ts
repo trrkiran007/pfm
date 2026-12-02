@@ -805,3 +805,85 @@ describe('BKG-06 @concurrency staff bookings racing', () => {
     await expectMoneyIdentities(h, a.tenantId, 'run race');
   }, 600_000);
 });
+
+describe('BKG-06 / NFR-08 the unpaid add-to-invoice invoice and the worker paths', () => {
+  it('F9 (slice 4): an unpaid add-to-invoice booking invoice is still not cancelled through the ad-hoc route (409 INVALID_STATE booking_invoice)', async () => {
+    const { res } = await staffBook(admin, hall, 'S-27', farSlot(), 'add_to_invoice');
+    const id = res.body.id as string;
+    await drainAll();
+    const invoice = (await invoiceOf(id))!;
+    const view = await h.get(`/properties/${P}/invoices/${invoice.id}`, admin);
+    const cancel = await h.req('post', `/properties/${P}/invoices/${invoice.id}/cancel`, {
+      token: admin,
+      body: { reason: 'Synthetic', version: view.body.version },
+      headers: { 'Idempotency-Key': newKey(h) },
+    });
+    expect([cancel.status, cancel.body.error?.code]).toEqual([409, 'INVALID_STATE']);
+    expect(cancel.body.error?.details).toEqual([expect.objectContaining({ reason: 'booking_invoice' })]);
+    expect(await invoiceOf(id)).toMatchObject({ status: 'posted', paid: '0' });
+  });
+
+  it("@isolation NFR-08: the worker's consumers and the ps_system hold sweep run in the event's tenant only: Beta's delivery of Alpha's booking changes nothing", async () => {
+    const { res } = await staffBook(admin, hall, 'S-28', farSlot(), 'offline');
+    const id = res.body.id as string;
+    await drainAll();
+    const before = await sql<{ status: string; version: number }>(
+      h,
+      `SELECT status, version FROM bookings.booking WHERE id = $1`,
+      [id],
+    );
+    const saga = sagaConsumers(h);
+    const [payment] = await paymentsOf(id);
+    // A forged offline succeeded event for Alpha's booking under Beta's tenant: the booking is not found there (RLS).
+    const outcome = await saga.decider.paymentSucceeded({
+      eventId: h.ids.next(),
+      tenantId: b.tenantId,
+      propertyId: b.p1,
+      payload: {
+        paymentId: h.ids.next(),
+        accountId: h.ids.next(),
+        amountMinor: '677000',
+        realisation: 'final',
+        purpose: 'booking',
+        bookingId: id,
+        channel: 'offline',
+      },
+    });
+    expect(outcome).toBe('unplaced');
+    // A forged confirmation for Alpha's booking under Beta's tenant: Beta has no snapshot of it; nothing is invoiced in Alpha.
+    const settled = await saga.settlement.handle({
+      eventId: h.ids.next(),
+      eventType: 'bookings.booking.confirmed.v1',
+      tenantId: b.tenantId,
+      propertyId: b.p1,
+      payload: {
+        bookingId: id,
+        accountId: h.ids.next(),
+        paymentOption: 'add_to_invoice',
+        taxRateBp: 1800,
+        feeMinor: '150000',
+        taxMinor: '27000',
+        roundOffMinor: '0',
+        depositMinor: '500000',
+      },
+    });
+    expect(settled).toBe('not_postable');
+    // The hold sweep under Beta's tenant expires nothing of Alpha's.
+    await withTenantTransaction(h.db.appPool, { tenantId: b.tenantId }, (tx) =>
+      new BookingScheduledJobs({
+        uow: new TenantTxBookingJobsUnitOfWork(tx, { kek: SWEEP_KEK, ids: h.ids, clock: h.clock }),
+        clock: h.clock,
+        ids: h.ids,
+        batchSize: 500,
+      }).sweepStaleHoldBatch(b.tenantId),
+    );
+    expect(
+      await sql<{ status: string; version: number }>(h, `SELECT status, version FROM bookings.booking WHERE id = $1`, [
+        id,
+      ]),
+    ).toEqual(before);
+    expect(await paymentsOf(id)).toEqual([payment]);
+    expect((await invoiceOf(id))!.status).toBe('paid');
+    await expectMoneyIdentities(h, a.tenantId, 'worker isolation');
+  });
+});
