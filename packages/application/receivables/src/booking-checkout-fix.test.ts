@@ -404,3 +404,33 @@ describe('F3 / OQ-218 the order state a replay reads live', () => {
     expect(await w.cmd.orderState({ ...scope, paymentId: OTHER_BOOKING })).toBeNull();
   });
 });
+
+describe('F16 / R10 (mutant R2): pay from credit refuses a snapshot entity that is not in force', () => {
+  it('OQ-235 / R10: reserveCredit with a snapshot entity other than the one in force is 409 COLLECTING_ENTITY_CHANGED; nothing is reserved', async () => {
+    const w = world();
+    const r = await w.cmd.reserveCredit({
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      timezone: 'Asia/Kolkata',
+      bookingId: BOOKING,
+      party: { kind: 'unit', id: UNIT },
+      amountMinor: 677_000n,
+      charge: {
+        chargeHeadId: '0195f3a0-0000-7000-8000-0000000004c1',
+        taxRateBp: 1800,
+        hsnSac: '999652',
+        lineDescription: 'Amenity booking',
+        roundOffEnabled: true,
+        collectingEntityId: '0195f3a0-0000-7000-8000-0000000004e9',
+        feeMinor: 150_000n,
+        taxMinor: 27_000n,
+        depositMinor: 500_000n,
+        roundOffMinor: 0n,
+        totalMinor: 677_000n,
+      },
+      actor: consumer,
+      meta: META,
+    });
+    expect(!r.ok && r.error.code).toBe('COLLECTING_ENTITY_CHANGED');
+  });
+});

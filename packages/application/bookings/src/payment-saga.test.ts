@@ -598,3 +598,60 @@ describe('I6 slice 4 fix pass: R18 late approval, R20 reversal event, F12 the un
     expect(probe.inbox.size).toBe(1);
   });
 });
+
+describe('F16 the decider mutants (D2, D4, D10)', () => {
+  it('OQ-216 / mutant D10: the clock is read under the amenity lock: a hold that lapsed while the lock was awaited is late (slot taken: unplaced)', async () => {
+    const other: ActiveBooking = {
+      id: '0195f3a0-0000-7000-8000-0000000000ab',
+      startsAt: START,
+      blockedUntil: new Date(START.getTime() + 60 * MINUTE),
+      headCount: 1,
+      status: 'held',
+      holdExpiresAt: new Date(NOW.getTime() + 30 * MINUTE),
+      exclusive: true,
+    };
+    const probe = newProbe({ others: [other] });
+    const d = decider(probe);
+    const lockAt = probe.locks.push.bind(probe.locks);
+    probe.locks.push = (...items: string[]) => {
+      if (items.includes('amenity')) probe.now = new Date(NOW.getTime() + 11 * MINUTE);
+      return lockAt(...items);
+    };
+    expect(await d.paymentSucceeded(succeeded())).toBe('unplaced');
+    expect(probe.rows[0]).toMatchObject({ outcome: 'unplaced', reason: 'slot_taken' });
+  });
+
+  it('OQ-216 / mutant D4: a held booking with another payment already decided confirmed for it is unplaced already_paid', async () => {
+    const probe = newProbe({
+      rows: [
+        {
+          id: '0195f3a0-0000-7000-8000-0000000007a9',
+          bookingId: BOOKING,
+          paymentId: PAYMENT_2,
+          reservationId: null,
+          accountId: ACCOUNT,
+          amountMinor: 217_960n,
+          source: 'online',
+          outcome: 'confirmed',
+          reason: null,
+        },
+      ],
+    });
+    expect(await decider(probe).paymentSucceeded(succeeded())).toBe('unplaced');
+    expect(probe.rows[1]).toMatchObject({ paymentId: PAYMENT, outcome: 'unplaced', reason: 'already_paid' });
+    expect(probe.booking?.status).toBe('held');
+  });
+
+  it('ADR-0006 / mutant D2: a delivery of the same event recorded while the locks were awaited is a duplicate under the locks', async () => {
+    const probe = newProbe();
+    const d = decider(probe);
+    const lockAt = probe.locks.push.bind(probe.locks);
+    probe.locks.push = (...items: string[]) => {
+      if (items.includes('booking')) probe.inbox.add(`${BOOKING_PAYMENT_CONSUMER}:${EVENT}`);
+      return lockAt(...items);
+    };
+    expect(await d.paymentSucceeded(succeeded())).toBe('duplicate');
+    expect(probe.rows).toEqual([]);
+    expect(probe.updates).toEqual([]);
+  });
+});

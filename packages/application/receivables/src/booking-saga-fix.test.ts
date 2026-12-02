@@ -353,3 +353,27 @@ describe('F9 a booking invoice is not cancelled through the staff cancellation (
     expect(writes).toEqual([]);
   });
 });
+
+describe('F16 the settlement mutants (S3, S5, S8)', () => {
+  it('AMN-04 / mutant S3: charge facts that differ from the kept snapshot are not_postable snapshot_mismatch; nothing posted', async () => {
+    const { w, settlement } = world();
+    const e = event('bookings.booking.confirmed.v1', { ...confirmedFacts, feeMinor: '149999' });
+    expect(await settlement.handle(e)).toBe('not_postable');
+    expect(w.settled).toEqual([{ settlement: 'not_postable', reason: 'snapshot_mismatch' }]);
+    expect(w.savepoints).toBe(0);
+  });
+
+  it('AMN-04 / mutant S5: a live booking invoice already posted makes a confirmation a duplicate; nothing posted or released', async () => {
+    const { w, tx, settlement } = world();
+    (tx.invoices as unknown as { liveOfBooking: () => Promise<unknown> }).liveOfBooking = async () => ({ id: 'x' });
+    expect(await settlement.handle(confirmed())).toBe('duplicate');
+    expect(w.savepoints).toBe(0);
+    expect(w.released).toEqual([]);
+  });
+
+  it('ADR-0015 / mutant S8: the gate and the booking account are locked before the posting', async () => {
+    const { w, settlement } = world();
+    expect(await settlement.handle(confirmed())).toBe('invoiced');
+    expect(w.locks.slice(0, 2)).toEqual(['gate', `account:${ACCOUNT}`]);
+  });
+});

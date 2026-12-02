@@ -282,3 +282,29 @@ describe('F16 the snapshot guard and the append-only trigger (mutants M6, M11)',
     expect(rows).toEqual([{ a: '100000' }]);
   });
 });
+
+describe('F16 the booking invoice lookup and the round-off bound (mutants Q4, M8)', () => {
+  it('AMN-04 / mutant Q4: a cancelled booking invoice is not the live invoice of its booking', async () => {
+    const s = await seed();
+    const booking = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.invoice (id, tenant_id, property_id, account_id, number_series_id, sequence_no, financial_year,
+         collecting_entity_id, entity_legal_name, source, status, issue_date, due_date, subtotal_minor, tax_minor,
+         round_off_minor, total_minor, amount_paid_minor, previous_balance_minor, number, booking_reference, cancelled_at,
+         cancel_reason)
+       VALUES ($1,$2,$3,$4,$5,7001,2026,$6,'Synthetic Entity','booking','cancelled','2026-12-01','2026-12-16',500000,0,0,500000,0,0,
+               'INV/2627/007001',$7,now(),'Synthetic')`,
+      [ids.next(), s.tenant, s.property, s.account, s.series, s.entity, booking],
+    );
+    expect(await inTx(s, (tx) => tx.invoices.liveOfBooking!(booking))).toBeNull();
+  });
+
+  it.each([-50n, 99n, -99n])(
+    'BR-MNY-02 / OQ-257 / mutant M8: a snapshot round-off of %s paise is refused (bound -49..+50)',
+    async (r) => {
+      const s = await seed();
+      const row = { ...snapshot(s, ids.next()), roundOffMinor: r, totalMinor: 677_000n + r };
+      expect(await codeOf(inTx(s, (tx) => tx.bookingCharges!.insertIfAbsent(row)))).not.toBeNull();
+    },
+  );
+});
