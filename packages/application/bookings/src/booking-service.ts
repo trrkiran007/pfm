@@ -47,6 +47,7 @@ import {
 } from '@propsquare/shared-kernel';
 import { auditDenialAfter, enterBooking, notFoundAudited, type BookingEntered, type Deny } from './access';
 import { BookingEvents, bookingPayload } from './events';
+import { bookingAudit } from './booking-audit';
 import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R, StaffOfflineDetails } from './ports';
@@ -724,19 +725,7 @@ const termsChanged = (): DomainError =>
 export const validation = (field: string, message: string): DomainError =>
   domainError(BookingErrorCodes.VALIDATION_FAILED, 'Validation failed', [{ field, message }]);
 
-export const bookingAudit = (b: Booking) => ({
-  amenityId: b.amenityId,
-  unitId: b.unitId,
-  memberId: b.memberId,
-  startsAt: b.startsAt.toISOString(),
-  endsAt: b.endsAt.toISOString(),
-  headCount: b.headCount,
-  status: b.status,
-  feeMinor: b.feeMinor.toString(),
-  taxMinor: b.taxMinor.toString(),
-  depositMinor: b.depositMinor.toString(),
-  termsHash: b.termsHash,
-  createdByKind: b.createdByKind,
-});
+// The audit shape of a booking lives in its own module (payment-saga reads it too, without a cycle through this file).
+export { bookingAudit };
 
 /** Event payload: identifiers and facts only; no names, contacts or free text (CLAUDE.md section 10). */

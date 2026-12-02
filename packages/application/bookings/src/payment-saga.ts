@@ -12,7 +12,7 @@ import {
   type UnplacedOutcome,
 } from '@propsquare/domain-bookings';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
-import { bookingAudit } from './booking-service';
+import { bookingAudit } from './booking-audit';
 import { BookingEvents, bookingPayload, chargeFacts, lifecyclePayload } from './events';
 import type { BookingPaymentRow, BookingsMonitor, BookingsTx, BookingsUnitOfWork } from './ports';
 
