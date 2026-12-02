@@ -957,6 +957,37 @@ export class PgCreditRepository implements CreditRepository {
       );
   }
 
+  /** I6 slice 5 fix F6 (OQ-274): the released reservations of a booking, each with the reason it was released for, oldest first. */
+  async releasedReservationsOf(
+    bookingId: string,
+  ): Promise<(CreditReservationRow & { readonly reason: ReservationRelease })[]> {
+    const { rows } = await this.client.query<{
+      id: string;
+      account_id: string;
+      lot_id: string;
+      booking_id: string;
+      payment_id: string | null;
+      amount_minor: bigint;
+      reason: ReservationRelease;
+    }>(
+      `SELECT r.id, r.account_id, r.lot_id, r.booking_id, r.payment_id, r.amount_minor, x.release_reason AS reason
+         FROM receivables.advance_reservation r
+         JOIN receivables.advance_reservation x ON x.releases_id = r.id AND x.tenant_id = r.tenant_id
+        WHERE r.tenant_id = $1 AND r.property_id = $2 AND r.booking_id = $3 AND r.kind = 'reserve'
+        ORDER BY r.created_at, r.id`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      accountId: r.account_id,
+      lotId: r.lot_id,
+      bookingId: r.booking_id,
+      paymentId: r.payment_id,
+      amountMinor: BigInt(r.amount_minor),
+      reason: r.reason,
+    }));
+  }
+
   /** Fix F13 (owner ruling R14): whether the booking ever had a reservation (a reserve row, released or not). */
   async anyReservationOf(bookingId: string): Promise<boolean> {
     const { rows } = await this.client.query<{ found: boolean }>(
