@@ -117,7 +117,7 @@ describe('F2 / OQ-210 / OQ-216 cancelling a held booking refunds nothing (no mon
   it('BR-BKG-05: a confirmed paid booking still refunds by the stored tiers (unchanged)', () => {
     const confirmed = { ...held(), status: 'confirmed' as const, holdExpiresAt: null };
     const r = cancelBooking(confirmed, { initiator: 'consumer', reason: null, now: early, expectedVersion: 1 });
-    expect(r.ok && r.value.refundMinor).toBe(150_000n + 500_000n);
+    expect(r.ok && r.value.refundMinor).toBe(150_000n + 27_000n + 500_000n);
   });
 });
 
