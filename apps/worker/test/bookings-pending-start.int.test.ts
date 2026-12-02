@@ -52,7 +52,7 @@ async function until(check: () => Promise<boolean>, timeoutMs = 30_000): Promise
 const settle = () => new Promise((r) => setTimeout(r, 400));
 
 /** A paid booking still pending approval (fee 1,500.00, tax 270.00, deposit 5,000.00) with its payment decision. */
-async function seedPaidPending(tenant: string, startsAt: Date) {
+async function seedPaidPending(tenant: string, startsAt: Date, opts: { decided?: boolean } = {}) {
   const scope = await seedScope(db, tenant);
   const id = ids.next();
   const account = ids.next();
@@ -84,11 +84,12 @@ async function seedPaidPending(tenant: string, startsAt: Date) {
       ids.next(),
     ],
   );
-  await db.superPool.query(
-    `INSERT INTO bookings.booking_payment (id, tenant_id, property_id, booking_id, payment_id, account_id, amount_minor,
-       source, outcome) VALUES ($1,$2,$3,$4,$5,$6,677000,'online','pending_approval')`,
-    [ids.next(), tenant, scope.property, id, ids.next(), account],
-  );
+  if (opts.decided !== false)
+    await db.superPool.query(
+      `INSERT INTO bookings.booking_payment (id, tenant_id, property_id, booking_id, payment_id, account_id, amount_minor,
+         source, outcome) VALUES ($1,$2,$3,$4,$5,$6,677000,'online','pending_approval')`,
+      [ids.next(), tenant, scope.property, id, ids.next(), account],
+    );
   return { id, account, property: scope.property };
 }
 
@@ -146,6 +147,49 @@ describe('@isolation OQ-222 the pending-at-start sweep (worker scheduler, simula
       await s.tick();
       await settle();
       expect(await outboxEnvelopes(db, tenantA, 'bookings.booking.refund-due.v1')).toHaveLength(1);
+    } finally {
+      await s.stop();
+    }
+  }, 120_000);
+});
+
+describe('OQ-210 / NFR-13 (I6 slice 5 fix F7) the sweep alerts through the worker monitor', () => {
+  it('OQ-210 / NFR-13: a paid pending booking with no decision naming an account is still rejected with refund-due (no account) and alerted with ids only', async () => {
+    const start = new Date('2027-03-03T04:30:00Z');
+    const clock = new FixedClock(start);
+    const tenant = await seedTenant(db);
+    const p = await seedPaidPending(tenant, start, { decided: false });
+    const alerts: { name: string; attrs: Readonly<Record<string, string>> }[] = [];
+    const monitor = {
+      count: () => undefined,
+      alert: (name: string, attrs: Readonly<Record<string, string>>) => void alerts.push({ name, attrs }),
+    };
+    const s = startWorkerScheduler({
+      connection,
+      appPool: db.appPool,
+      systemPool: db.systemPool,
+      clock,
+      ids,
+      alerts: { alert: () => undefined },
+      definitions: bookingsScheduledJobs({ ...CONFIG, monitor }),
+      tickMs: 3_600_000_000,
+      onTickError: () => undefined,
+    });
+    try {
+      await s.tick();
+      await until(async () => (await statusOf(p.id)) === 'rejected');
+      await settle();
+      const due = await outboxEnvelopes(db, tenant, 'bookings.booking.refund-due.v1');
+      expect(due.map((e) => e.payload)).toEqual([
+        expect.objectContaining({ bookingId: p.id, previousStatus: 'pending_approval', refundMinor: '677000' }),
+      ]);
+      expect(due[0]?.payload).not.toHaveProperty('accountId');
+      expect(alerts).toEqual([
+        {
+          name: 'booking_refund_without_account',
+          attrs: { tenantId: tenant, propertyId: p.property, bookingId: p.id },
+        },
+      ]);
     } finally {
       await s.stop();
     }
