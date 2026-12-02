@@ -82,11 +82,16 @@ describe('OQ-210 the booking_refund lot (migration 0102)', () => {
     expect(await inTx(s, (tx) => tx.credit.bookingRefundLotOf!(invoice), ids.next())).toBeNull();
   });
 
-  it('OQ-210: one booking_refund lot per invoice (unique, 23505)', async () => {
+  it('OQ-210: one booking_refund lot per invoice (the unique index; the unit of work answers CONFLICT)', async () => {
     const s = await seed();
     const invoice = ids.next();
     await inTx(s, (tx) => tx.credit.insertLot(refundLot(s, invoice)));
-    expect(await codeOf(inTx(s, (tx) => tx.credit.insertLot(refundLot(s, invoice))))).toBe('23505');
+    expect(await codeOf(inTx(s, (tx) => tx.credit.insertLot(refundLot(s, invoice))))).toBe('CONFLICT');
+    const { rows } = await db.superPool.query(
+      `SELECT count(*)::int AS n FROM receivables.advance_credit WHERE ref_id = $1 AND origin = 'booking_refund'`,
+      [invoice],
+    );
+    expect(rows[0]).toEqual({ n: 1 });
   });
 
   it('BR-MNY-03: the booking_refund ledger entry type is accepted; an unknown type is still refused', async () => {
