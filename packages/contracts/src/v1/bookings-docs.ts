@@ -259,6 +259,14 @@ export const codes = {
     409: ['HOLD_EXPIRED', 'INVALID_STATE', 'COLLECTING_ENTITY_CHANGED'],
     422: ['INSUFFICIENT_CREDIT', 'BOOKING_ACCOUNT_NOT_VISIBLE', 'NO_COLLECTING_ENTITY'],
   },
+  // I6 slice 4 fix F13 (owner ruling R14, OQ-253): the guarded online <-> account_credit switch of a held booking.
+  switchBookingPaymentOption: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['HOLD_EXPIRED', 'INVALID_STATE', 'VERSION_CONFLICT'],
+    422: ['IDEMPOTENCY_KEY_REUSED'],
+  },
   approveBooking: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
@@ -476,6 +484,11 @@ export const examples = {
   payBookingFromCredit: {
     request: {},
     response: { ...heldBooking, status: 'confirmed', paymentOption: 'account_credit', holdExpiresAt: null, version: 2 },
+  },
+  // I6 slice 4 fix F13 (R14): a held online booking switched to account credit.
+  switchBookingPaymentOption: {
+    request: { paymentOption: 'account_credit', version: 1 },
+    response: { ...heldBooking, paymentOption: 'account_credit', version: 2 },
   },
   listBookings: { response: page([booking]) },
   listBlackoutAffectedBookings: { response: page([booking]) },

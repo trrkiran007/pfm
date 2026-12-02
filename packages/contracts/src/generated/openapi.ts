@@ -4198,7 +4198,7 @@ export interface paths {
     put?: never;
     /**
      * Open the online payment order of a held paid booking (the consumer of the booking; hosted checkout data and the remaining hold)
-     * @description ADR-0006 step 2 / BKG-04 / PAY-01 (I6 slice 3). The consumer who holds the booking opens its booking-purpose online order through Receivables (the I5 order: purpose booking, the booking as its reference, no invoices, the snapshot total, order validity unchanged). The answer is the hosted checkout data only (provider, public key id, gateway order id, BR-PAY-09), the payment id (the return page reads GET /me/payments/{paymentId} and may verify it), the hold expiry and checkoutTimeoutSeconds, the hold remaining when the order was answered (OQ-218). Idempotency-Key required: the same key answers the first answer, another request with it is 422 IDEMPOTENCY_KEY_REUSED; asking again with a new key answers the same order (one order per booking). Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held online booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again, owner ruling R10); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no checkout of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED; no collecting entity 422 NO_COLLECTING_ENTITY; no gateway credential 422 GATEWAY_NOT_CONFIGURED; the shared online order limit 429; the gateway unreachable 503. Nothing here confirms the booking: the payment webhook and confirmation are I6 slice 4. I6 slice 3 fix: checkoutTimeoutSeconds is the hold remaining when this answer was given (a replay answers it for the moment of the replay, with the payment state as it is now) and is never below 0; at 0 the client must not open checkout, and it should time out from holdExpiresAt. Receivables authorises the payer on its own (owner ruling R15): the booking's account must be one the consumer may view now (their member account, or a unit they occupy today), else 422 BOOKING_ACCOUNT_NOT_VISIBLE (a booking made for a slot after a future move-in cannot be paid before the move-in). Convenience fee (PAY-09, OQ-246, owner ruling R17; the I5 rules unchanged): while the tenant flag `pay.convenience_fee` is on and the property passes some method's fee to the payer, the body names the method and the fee the quote showed for it (400 VALIDATION_FAILED on method or convenienceFee when missing); the gateway order is the booking total plus that fee, hosted checkout is restricted to the method, and the answer carries convenienceFee, orderAmount and checkoutRestriction; a fee that changed since the quote is 409 CONVENIENCE_FEE_CHANGED (quote again); an order already open for the booking with another method is 409 INVALID_STATE (reason order_method_differs). With the flag off the body is ignored and nothing changes.
+     * @description ADR-0006 step 2 / BKG-04 / PAY-01 (I6 slice 3). The consumer who holds the booking opens its booking-purpose online order through Receivables (the I5 order: purpose booking, the booking as its reference, no invoices, the snapshot total, order validity unchanged). The answer is the hosted checkout data only (provider, public key id, gateway order id, BR-PAY-09), the payment id (the return page reads GET /me/payments/{paymentId} and may verify it), the hold expiry and checkoutTimeoutSeconds, the hold remaining when the order was answered (OQ-218). Idempotency-Key required: the same key answers the first answer, another request with it is 422 IDEMPOTENCY_KEY_REUSED; asking again with a new key answers the same order (one order per booking). Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held online booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again, owner ruling R10); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no checkout of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED; no collecting entity 422 NO_COLLECTING_ENTITY; no gateway credential 422 GATEWAY_NOT_CONFIGURED; the shared online order limit 429; the gateway unreachable 503. Nothing here confirms the booking: the payment webhook and confirmation are I6 slice 4. I6 slice 3 fix: checkoutTimeoutSeconds is the hold remaining when this answer was given (a replay answers it for the moment of the replay, with the payment state as it is now) and is never below 0; at 0 the client must not open checkout, and it should time out from holdExpiresAt. Receivables authorises the payer on its own (owner ruling R15): the booking's account must be one the consumer may view now (their member account, or a unit they occupy today), else 422 BOOKING_ACCOUNT_NOT_VISIBLE (a booking made for a slot after a future move-in cannot be paid before the move-in). Convenience fee (PAY-09, OQ-246, owner ruling R17; the I5 rules unchanged): while the tenant flag `pay.convenience_fee` is on and the property passes some method's fee to the payer, the body names the method and the fee the quote showed for it (a fee missing from the body, no method or no fee, is 409 CONVENIENCE_FEE_CHANGED with reason fee_missing, OQ-249: quote again); the gateway order is the booking total plus that fee, hosted checkout is restricted to the method, and the answer carries convenienceFee, orderAmount and checkoutRestriction; a fee that changed since the quote is 409 CONVENIENCE_FEE_CHANGED (quote again); an order already open for the booking with another method is 409 INVALID_STATE (reason order_method_differs). With the flag off the body is ignored and nothing changes.
      *
      *     Requirements: BKG-04, PAY-01, PAY-03, BR-PAY-01, BR-PAY-09, BR-ACC-01, OQ-218, OQ-235
      */
@@ -4225,6 +4225,28 @@ export interface paths {
      *     Requirements: BKG-04, BR-BIL-05, BR-ACC-01, BR-ACC-02, OQ-212, OQ-213, OQ-236
      */
     post: operations['payBookingFromCredit'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/payment-option': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Switch a held booking between online payment and account credit (the consumer of the booking)
+     * @description Owner ruling R14 / OQ-253 (I6 slice 4 fix). The consumer who holds a paid booking changes how it will be paid, between `online` and `account_credit`, while the hold is live and before any money moved for it. The charge snapshot, the total and the hold expiry never change; only the option and the version move. Body: the option and the version the caller read. Idempotency-Key required: the same key answers the first answer; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a payment of the booking has started (an online order in any state, a credit reservation, or a recorded payment decision) is 409 INVALID_STATE with reason payment_started; a booking that is not a held online or account-credit booking, or the same option, is 409 INVALID_STATE; a stale version is 409 VERSION_CONFLICT; another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no switch of a consumer's booking (403 FORBIDDEN); the bookings module disabled is 403 MODULE_DISABLED. A payment that races a switch confirms nothing: the payment decision checks the booking's option and the money stays account credit.
+     *
+     *     Requirements: BKG-04, BR-ACC-01, BR-BKG-08, OQ-213, OQ-253
+     */
+    post: operations['switchBookingPaymentOption'];
     delete?: never;
     options?: never;
     head?: never;
@@ -6913,6 +6935,12 @@ export interface components {
       /** @enum {string} */
       source: 'ad_hoc' | 'recurring' | 'opening';
       /**
+       * Format: uuid
+       * @description The booking of a booking invoice (I6); absent for every other invoice.
+       * @example 0195f3a0-0000-7000-8000-0000000004b1
+       */
+      bookingId?: string;
+      /**
        * Format: date
        * @example 2026-11-23
        */
@@ -8887,6 +8915,12 @@ export interface components {
       convenienceFee?: string;
     };
     PayBookingFromCredit: Record<string, never>;
+    SwitchBookingPaymentOption: {
+      /** @enum {string} */
+      paymentOption: 'online' | 'account_credit';
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+    };
   };
   responses: never;
   parameters: never;
@@ -37548,6 +37582,202 @@ export interface operations {
            * @example {
            *       "error": {
            *         "code": "INSUFFICIENT_CREDIT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  switchBookingPaymentOption: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "paymentOption": "account_credit",
+         *       "version": 1
+         *     }
+         */
+        'application/json': components['schemas']['SwitchBookingPaymentOption'];
+      };
+    };
+    responses: {
+      /** @description Switch a held booking between online payment and account credit (the consumer of the booking) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T06:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "held",
+           *       "fee": "100000",
+           *       "tax": "18000",
+           *       "deposit": "100000",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 2,
+           *       "holdExpiresAt": "2026-12-01T04:40:00Z",
+           *       "paymentOption": "account_credit",
+           *       "roundOff": "-40",
+           *       "total": "217960",
+           *       "charge": {
+           *         "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
+           *         "taxRateBp": 1800,
+           *         "hsnSac": "999652",
+           *         "lineDescription": "Amenity booking",
+           *         "collectingEntityId": "0196f3c0-6666-7aaa-8bbb-000000000006",
+           *         "roundOffEnabled": true,
+           *         "pricedOn": "2026-12-01"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: HOLD_EXPIRED, INVALID_STATE, VERSION_CONFLICT, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "HOLD_EXPIRED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "IDEMPOTENCY_KEY_REUSED",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
