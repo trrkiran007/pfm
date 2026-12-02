@@ -494,6 +494,10 @@ const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
             feeMinor: BigInt(r.refundFeeMinor),
             taxMinor: BigInt(r.refundTaxMinor),
             depositMinor: BigInt(r.refundDepositMinor),
+            // OQ-268 (0103): present only when a full-basis refund returned a round-off.
+            ...(r.refundRoundOffMinor !== null && BigInt(r.refundRoundOffMinor) !== 0n
+              ? { roundOffMinor: BigInt(r.refundRoundOffMinor) }
+              : {}),
           }
         : null,
   };
@@ -506,6 +510,7 @@ const refundSplitColumns = (b: Booking) =>
         refundFeeMinor: b.refundSplit.feeMinor,
         refundTaxMinor: b.refundSplit.taxMinor,
         refundDepositMinor: b.refundSplit.depositMinor,
+        refundRoundOffMinor: b.refundSplit.roundOffMinor ? b.refundSplit.roundOffMinor : null,
       }
     : {};
 
@@ -996,6 +1001,10 @@ export class DrizzlePendingStartJobRepository implements PendingStartJobReposito
           eq(s.booking.tenantId, this.tenantId),
           eq(s.booking.status, 'pending_approval'),
           isNotNull(s.booking.paymentOption),
+          // F8 (arch m4): the charge snapshot the domain rejection needs (0092 makes it present with the option; stated here so
+          // the claim never takes a row the domain would refuse and a batch never stalls on it).
+          isNotNull(s.booking.totalMinor),
+          isNotNull(s.booking.collectingEntityId),
           lte(s.booking.startsAt, now),
         ),
       )

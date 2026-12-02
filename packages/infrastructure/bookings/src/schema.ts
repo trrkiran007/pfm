@@ -165,6 +165,8 @@ export const booking = bookingsSchema.table('booking', {
   refundFeeMinor: bigint('refund_fee_minor', { mode: 'bigint' }),
   refundTaxMinor: bigint('refund_tax_minor', { mode: 'bigint' }),
   refundDepositMinor: bigint('refund_deposit_minor', { mode: 'bigint' }),
+  // I6 slice 5 fix (migration 0103; OQ-268): the signed round-off a full-basis refund returned; NULL when none.
+  refundRoundOffMinor: bigint('refund_round_off_minor', { mode: 'bigint' }),
 });
 
 /** What the booking keeps as text and amenity facts at creation (BR-BKG-08). Stored in `terms_snapshot`. */
