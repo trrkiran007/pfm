@@ -78,6 +78,8 @@ const booking = {
   roundOff: '0',
   total: '0',
   charge: null,
+  // I6 slice 5 (BR-BKG-05): no refund recorded.
+  refundSplit: null,
 } as const;
 
 /** I6 slice 3 (BKG-04, OQ-229, OQ-235): a consumer's held online booking with its charge snapshot (synthetic). */
@@ -284,6 +286,13 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+  },
+  // I6 slice 5 (OQ-56, OQ-54).
+  getBookingCancellationPreview: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['INVALID_STATE'],
   },
   checkInBooking: {
     400: ['VALIDATION_FAILED'],
@@ -498,14 +507,33 @@ export const examples = {
     request: { version: 1, reason: 'Court booked for coaching' },
     response: { ...booking, status: 'rejected', decisionReason: 'Court booked for coaching', version: 2 },
   },
+  // I6 slice 5 (BR-BKG-05, OQ-209): a paid booking cancelled in its 50% tier: half the fee and half its tax, the deposit in full.
   cancelBooking: {
     request: { version: 2, reason: 'Plans changed' },
     response: {
-      ...booking,
+      ...heldBooking,
       status: 'cancelled',
+      holdExpiresAt: null,
+      refund: '159000',
+      refundSplit: { fee: '50000', tax: '9000', deposit: '100000' },
       cancelInitiator: 'consumer',
       cancelReason: 'Plans changed',
       version: 3,
+    },
+  },
+  // I6 slice 5 (OQ-56): the same booking's preview before the cancellation.
+  getBookingCancellationPreview: {
+    response: {
+      bookingId: BOOKING,
+      initiator: 'consumer',
+      basis: 'tier',
+      percent: 50,
+      fee: '50000',
+      tax: '9000',
+      deposit: '100000',
+      total: '159000',
+      currency: 'INR',
+      asOf: '2026-12-01T04:30:00Z',
     },
   },
   checkInBooking: { request: { version: 2 }, response: { ...booking, status: 'checked_in', version: 3 } },

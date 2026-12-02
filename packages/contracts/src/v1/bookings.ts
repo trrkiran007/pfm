@@ -462,6 +462,41 @@ const BookingCharge = z
   .openapi('BookingCharge');
 export const MyBookingParams = z.object({ bookingId: UuidV7Schema });
 
+/** BR-BKG-05 / OQ-209 (I6 slice 5): the parts of a refund in integer paise; their sum is the refund. */
+const BookingRefundSplit = z.object({ fee: Paise, tax: Paise, deposit: Paise }).strict().openapi('BookingRefundSplit');
+
+/**
+ * OQ-56 / OQ-54 (I6 slice 5): the cancellation preview's query: staff may ask for a property-initiated cancellation (100%,
+ * OQ-54); a consumer may not (403). API-08 `fields` and `include` as on every read.
+ */
+export const CancellationPreviewQuery = ReadParamsSchema.extend({
+  propertyInitiated: z
+    .enum(['true', 'false'])
+    .default('false')
+    .transform((v) => v === 'true')
+    .openapi({ description: 'OQ-54: staff only; `true` previews a cancellation initiated by the property (100%).' }),
+}).openapi('BookingCancellationPreviewQuery');
+
+/**
+ * OQ-56 / BR-BKG-05 / OQ-209 (I6 slice 5): what cancelling the booking now (`asOf`, the server clock) would refund, from the same
+ * rule the cancellation records: who would cancel, the basis (`unpaid` for a held booking, `tier` for the stored tiers, `full`
+ * for 100%), the percent applied to the fee and to its tax, and the parts in integer paise with their total.
+ */
+export const CancellationPreviewSchema = z
+  .object({
+    bookingId: UuidV7Schema,
+    initiator: z.enum(['consumer', 'staff', 'property']),
+    basis: z.enum(['unpaid', 'tier', 'full']),
+    percent: z.number().int().min(0).max(100),
+    fee: Paise,
+    tax: Paise,
+    deposit: Paise,
+    total: Paise.openapi({ description: 'fee + tax + deposit; the round-off line is never refunded.' }),
+    currency: z.literal('INR'),
+    asOf: Instant,
+  })
+  .openapi('BookingCancellationPreview');
+
 export const BookingSchema = z
   .object({
     id: UuidV7Schema,
@@ -496,6 +531,10 @@ export const BookingSchema = z
     total: Paise.openapi({ description: 'Integer paise: fee + tax + deposit + round-off.' }),
     charge: BookingCharge.nullable().openapi({
       description: 'OQ-229 (I6 slice 3): the charge snapshot of a paid booking; null for a free booking.',
+    }),
+    refundSplit: BookingRefundSplit.nullable().openapi({
+      description:
+        'BR-BKG-05 / OQ-209 (I6 slice 5): the refund a cancellation or rejection of a paid booking recorded, split into fee, tax and deposit (their sum is `refund`); null for a free booking and before any refund. The credit given for it is shown by Receivables (capped at what the booking invoice received, OQ-210).',
     }),
   })
   .openapi('Booking');
@@ -605,7 +644,15 @@ export const RejectBody = z
   .openapi('RejectBooking');
 /** BKG-08: a staff or property cancellation needs a reason; a consumer may leave it empty (the domain decides). */
 export const CancelBody = z
-  .object({ version: VersionSchema, reason: z.string().trim().max(300).nullable().optional() })
+  .object({
+    version: VersionSchema,
+    reason: z.string().trim().max(300).nullable().optional(),
+    // OQ-54 (I6 slice 5): staff only; the property's cancellation refunds 100% and needs a reason.
+    propertyInitiated: z.boolean().optional().openapi({
+      description:
+        'OQ-54: staff mark the cancellation as initiated by the property (100% refund; reason required). A consumer sending true is 403 FORBIDDEN.',
+    }),
+  })
   .openapi('CancelBooking');
 /** AMN-09: a maintenance closure of a period (start in the future, end after start). */
 export const ClosureBody = z

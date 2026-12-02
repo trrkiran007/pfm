@@ -1720,8 +1720,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     summary:
       'Cancel a held, pending or confirmed booking; the refund is computed from the policy tiers and recorded (consumer own bookings, or staff)',
     description:
-      'ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3. I6 slice 3 fix (OQ-210, OQ-216): a held booking has received no money, so a held booking cancelled by anyone refunds 0; the tier refund applies once money was received.',
-    requirements: ['BKG-08', 'BR-BKG-05', 'BR-BKG-08'],
+      'ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3. I6 slice 3 fix (OQ-210, OQ-216): a held booking has received no money, so a held booking cancelled by anyone refunds 0; the tier refund applies once money was received. I6 slice 5 (BR-BKG-05, OQ-209, OQ-54, OQ-212): a paid booking refunds the fee at the tier percent and the same percent of its tax (each half-up) and the deposit in full; a booking still pending approval refunds 100%; the round-off line is never refunded and the refund never exceeds the total paid. Staff may send propertyInitiated true (reason required) for a cancellation initiated by the property: 100% of fee, tax and deposit; a consumer sending it is 403 FORBIDDEN. The refund and its split are recorded on the booking (refundSplit) and announced by bookings.booking.refund-due.v1 in the same transaction; Receivables credits it to the account as a booking_refund credit, capped at what the booking invoice received (OQ-210). Preview it first with GET .../cancellation-preview (OQ-56).',
+    requirements: ['BKG-08', 'BR-BKG-05', 'BR-BKG-08', 'OQ-54', 'OQ-209'],
     params: B.BookingParams,
     body: B.CancelBody,
     response: B.BookingSchema,
@@ -3547,6 +3547,22 @@ export const V1_ROUTES: readonly RouteDef[] = [
     status: 200,
     idempotent: true,
     errors: [400, 403, 404, 409, 422],
+  }), // I6 slice 5 (OQ-56, OQ-54, BR-BKG-05): the refund preview before a cancellation (read-only; not idempotent-listed).
+  BKG({
+    method: 'get',
+    path: '/properties/{propertyId}/bookings/{bookingId}/cancellation-preview',
+    operationId: 'getBookingCancellationPreview',
+    codes: BD.codes.getBookingCancellationPreview,
+    examples: BD.examples.getBookingCancellationPreview,
+    summary: 'Preview the refund of cancelling a booking now (the consumer of the booking, or staff who may cancel)',
+    description:
+      "OQ-56 / BR-BKG-05 / OQ-209 (I6 slice 5). What cancelling the booking now (asOf, the server clock) would refund, from the same rule the cancellation records: for a paid booking the fee at the tier percent reached by the notice and the same percent of its tax (each rounded half-up), the deposit in full; 100% while it is still pending approval or when the property cancels (staff send propertyInitiated=true, OQ-54; a consumer sending it is 403 FORBIDDEN); 0 for a held booking (no money received, OQ-244); the round-off line is never refunded. Nothing is written; the refund recorded by a cancellation at the same instant equals it. A booking that could not be cancelled now (closed, or started unless the property cancels) is 409 INVALID_STATE. Another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); the bookings module disabled is 403 MODULE_DISABLED. API-08: fields trims the top-level fields; include names nothing.",
+    requirements: ['BKG-08', 'BR-BKG-05', 'BR-ACC-01', 'OQ-54', 'OQ-56', 'OQ-209', 'API-08'],
+    params: B.BookingParams,
+    query: B.CancellationPreviewQuery,
+    response: B.CancellationPreviewSchema,
+    status: 200,
+    errors: [400, 403, 404, 409],
   }),
 ];
 
