@@ -3,6 +3,7 @@ import type {
   AmenityDetail,
   AvailabilityView,
   BookingDto,
+  CancellationPreviewDto,
   BookingPaymentOrderDto,
   QuoteView,
 } from '@propsquare/application-bookings';
@@ -198,6 +199,24 @@ export const bookingView = (b: BookingDto) => ({
   roundOff: b.roundOffMinor ?? '0',
   total: b.totalMinor ?? (BigInt(b.feeMinor) + BigInt(b.taxMinor) + BigInt(b.depositMinor)).toString(),
   charge: b.charge ?? null,
+  // I6 slice 5 (BR-BKG-05, OQ-209): the recorded refund split of a paid booking; null otherwise (and for stored replays before).
+  refundSplit: b.refundSplit
+    ? { fee: b.refundSplit.feeMinor, tax: b.refundSplit.taxMinor, deposit: b.refundSplit.depositMinor }
+    : null,
+});
+
+/** OQ-56 (I6 slice 5): the cancellation preview (paise as decimal strings, the instant it was computed for). */
+export const cancellationPreviewView = (p: CancellationPreviewDto) => ({
+  bookingId: p.bookingId,
+  initiator: p.initiator,
+  basis: p.basis,
+  percent: p.percent,
+  fee: p.feeMinor,
+  tax: p.taxMinor,
+  deposit: p.depositMinor,
+  total: p.totalMinor,
+  currency: p.currency,
+  asOf: p.asOf,
 });
 
 /** API-08: `fields` trims each booking's top-level fields (`id` always kept); `include` names nothing yet. */

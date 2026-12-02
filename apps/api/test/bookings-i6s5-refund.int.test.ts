@@ -510,7 +510,7 @@ describe('ADR-0006 duplicate and reordered refund-due give one lot', () => {
 });
 
 describe('@isolation BR-ACC-01 / NFR-08 the cancellation preview and the refund consumers', () => {
-  it('@isolation BR-ACC-01: the booker and staff read the preview; an accountant is 403; another resident, another property and another tenant are 404 with exactly one denial row each; validation 400', async () => {
+  it('@isolation BR-ACC-01: the booker and staff read the preview; an accountant is 403; another resident, another property and another tenant are 404 with exactly one denial row each; validation 400 (a malformed path id 404, H-2)', async () => {
     const tok = await consumerFor('R-12');
     const c = await paidBooking(tok, hall, 'R-12', farSlot());
     expect((await preview(tok, c.id)).status).toBe(200);
@@ -529,7 +529,8 @@ describe('@isolation BR-ACC-01 / NFR-08 the cancellation preview and the refund 
     expect(Number((await denialRows(h, c.id))[0]!.n)).toBe(before + 2);
     expect((await preview(await freshToken(h, b.consumer), c.id, {}, b.p1)).status).toBe(404);
     expect(Number((await denialRows(h, c.id))[0]!.n)).toBe(before + 3);
-    expect((await preview(tok, 'not-a-uuid')).status).toBe(400);
+    // H-2: a malformed path id answers 404 like a missing record (reveals nothing); a bad query value is 400.
+    expect((await preview(tok, 'not-a-uuid')).status).toBe(404);
     expect((await preview(tok, c.id, { propertyInitiated: 'yes' })).status).toBe(400);
     expect((await preview(tok, c.id, { fields: 'total' })).body).toEqual({ total: '677000' });
     expect(await statusOf(c.id)).toBe('confirmed');

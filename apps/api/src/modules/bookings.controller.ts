@@ -7,6 +7,7 @@ import {
   BookingSettingsBody,
   BookingSettingsParams,
   CancelBody,
+  CancellationPreviewQuery,
   ClosureBody,
   CreateBookingBody,
   OpenBookingPaymentOrderBody,
@@ -25,7 +26,13 @@ import { parse, unwrap } from '../http/result';
 import { parseList, shape } from '../http/shape';
 import { ParseUuidV7Pipe } from '../http/uuid-v7.pipe';
 import { SERVICES, type AppServices } from '../composition/tokens';
-import { bookingPageOut, bookingPaymentOrderView, bookingView, quoteView } from './bookings-views';
+import {
+  bookingPageOut,
+  bookingPaymentOrderView,
+  bookingView,
+  cancellationPreviewView,
+  quoteView,
+} from './bookings-views';
 
 /** A property-local calendar date from the query, or a 400 naming the field (API-08). */
 const localDate = (value: string | undefined, field: string): LocalDate | undefined => {
@@ -290,11 +297,47 @@ export class BookingsController {
         actor,
         id,
         bookingId,
-        { version: b.version, reason: b.reason ?? null, idempotency: { key: idem.key, requestHash: idem.requestHash } },
+        {
+          version: b.version,
+          reason: b.reason ?? null,
+          // OQ-54 (I6 slice 5): staff only; the use case refuses a consumer.
+          propertyInitiated: b.propertyInitiated ?? false,
+          idempotency: { key: idem.key, requestHash: idem.requestHash },
+        },
         meta,
       ),
     );
     return bookingView(r.body);
+  }
+
+  /**
+   * OQ-56 / BR-BKG-05 (I6 slice 5): what cancelling the booking now would refund (read-only; the booker or staff who may cancel).
+   * API-08: `fields` trims the top-level fields; `include` names nothing.
+   */
+  @Get(':propertyId/bookings/:bookingId/cancellation-preview')
+  async cancellationPreview(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const p = parse(BookingParams, { propertyId: id, bookingId });
+    const q = parse(CancellationPreviewQuery, query);
+    return shape(
+      cancellationPreviewView(
+        unwrap(
+          await this.s.lifecycle.cancellationPreview(
+            actor,
+            p.propertyId,
+            p.bookingId,
+            { propertyInitiated: q.propertyInitiated },
+            meta,
+          ),
+        ),
+      ),
+      parseList(q.fields),
+    );
   }
 
   /** BKG-11: check-in (booking:update; flag bkg.attendance). */
