@@ -913,6 +913,13 @@ export interface CreditRepository {
   liveReservationsOf?(bookingId: string): Promise<CreditReservationRow[]>;
   /** I6 slice 4: releases live reservations (one release row each, append-only), under the caller's account lock. */
   releaseReservations?(reservationIds: readonly string[], reason: ReservationRelease): Promise<void>;
+  /**
+   * I6 slice 5 fix F6 (OQ-274): the released reservations of a booking with the reason each was released for, oldest first (what
+   * a release before the refund event gave back as ordinary credit).
+   */
+  releasedReservationsOf?(
+    bookingId: string,
+  ): Promise<(CreditReservationRow & { readonly reason: ReservationRelease })[]>;
   /** I6 slice 5 (OQ-210, migration 0102): the `booking_refund` lot of a booking invoice (one per invoice), or null. */
   bookingRefundLotOf?(invoiceId: string): Promise<string | null>;
   /** Fix F13 (R14): whether the booking ever had a reservation (live or released). */

@@ -197,6 +197,9 @@ export class BookingSettlement {
   ) {
     const charges = need(tx.bookingCharges, 'booking charges');
     const liveOfBooking = need(tx.invoices.liveOfBooking, 'booking invoice lookup');
+    // I6 slice 5 fix F2 (OQ-262): the booking lock first (the refund consumer takes it too), so a refund never reads the invoice
+    // and the charge half way through this settlement.
+    await charges.lockBooking(f.bookingId);
     // ADR-0015 order: the gate (FOR SHARE), then the account FOR UPDATE, before the one-invoice-per-booking check, so two
     // deliveries of one confirmation run one after the other and the second finds the first's invoice.
     await tx.settings.lockGateForShare();
