@@ -1,10 +1,12 @@
 import type { z } from '../zod';
 import {
+  BOOKING_PAYMENT_REVERSED_V1,
   BOOKING_PAYMENT_UNPLACED_V1,
   BOOKING_REFUND_DUE_V1,
   BookingApprovedProducerPayloadSchema,
   BookingCancelledProducerPayloadSchema,
   BookingConfirmedProducerPayloadSchema,
+  BookingPaymentReversedPayloadSchema,
   BookingPaymentUnplacedPayloadSchema,
   BookingRefundDuePayloadSchema,
   BookingRejectedProducerPayloadSchema,
@@ -27,6 +29,7 @@ import {
  */
 export const PAID_BOOKING_PRODUCER_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
   [BOOKING_PAYMENT_UNPLACED_V1]: BookingPaymentUnplacedPayloadSchema,
+  [BOOKING_PAYMENT_REVERSED_V1]: BookingPaymentReversedPayloadSchema,
   [BOOKING_REFUND_DUE_V1]: BookingRefundDuePayloadSchema,
   [DEPOSIT_RELEASED_V1]: DepositReleasedPayloadSchema,
   [BOOKING_REFUND_CREDITED_V1]: BookingRefundCreditedPayloadSchema,
@@ -44,6 +47,8 @@ export const PAID_BOOKING_NEW_EVENT_TYPES: readonly string[] = [
   DEPOSIT_RELEASED_V1,
   BOOKING_REFUND_CREDITED_V1,
   BOOKING_CREDIT_RESERVED_V1,
+  // I6 slice 4 fix F12 (OQ-261).
+  BOOKING_PAYMENT_REVERSED_V1,
 ];
 
 /** The strict producer parse of a paid-booking event payload; throws for a type that has no producer schema here. */

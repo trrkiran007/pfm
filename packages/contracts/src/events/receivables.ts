@@ -47,6 +47,8 @@ export const InvoicePostedPayloadSchema = z.object({
   source: z.enum(['ad_hoc', 'recurring', 'opening']).optional(),
   creditAppliedMinor: Paise.optional(),
   amountDueMinor: Paise.optional(),
+  // I6 slice 4 fix F11 (owner ruling R19, OQ-260; additive): the booking of a booking invoice. The source enum stays frozen.
+  bookingId: UuidSchema.optional(),
 });
 export type InvoicePostedPayload = z.infer<typeof InvoicePostedPayloadSchema>;
 

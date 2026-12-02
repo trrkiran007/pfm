@@ -123,9 +123,13 @@ export const BookingCancelledPayloadSchema = BookingLifecyclePayloadSchema.exten
   refundTaxMinor: CanonicalPaise.optional(),
   refundDepositMinor: CanonicalPaise.optional(),
   systemReason: CancelSystemReason.optional(),
+  // I6 slice 4 fix F2 (OQ-212, additive, optional): the status the booking left, so Receivables releases a reservation only for a
+  // cancellation before confirmation (held or pending approval).
+  previousStatus: Status.exclude(['cancelled']).optional(),
 }).describe(
   'Booking cancelled. It never moves money: the refund is credited only from bookings.booking.refund-due.v1. ' +
-    'systemReason (payment_reversed, OQ-217) is present exactly when the system cancelled, with no initiator.',
+    'systemReason (payment_reversed, OQ-217) is present exactly when the system cancelled, with no initiator. ' +
+    'previousStatus (OQ-212) is the status the booking left.',
 );
 export type BookingCancelledPayload = z.infer<typeof BookingCancelledPayloadSchema>;
 /** F5 / F6: strict; the split all or none and summing to the total; a system code exactly when there is no initiator. */
@@ -167,6 +171,8 @@ export const BookingRejectedProducerPayloadSchema = BookingRejectedPayloadSchema
 });
 
 export const BOOKING_PAYMENT_UNPLACED_V1 = 'bookings.booking.payment-unplaced.v1';
+/** I6 slice 4 fix F12 (owner ruling R20, OQ-261): a confirmed booking's payment was reversed (for I7 staff notification). */
+export const BOOKING_PAYMENT_REVERSED_V1 = 'bookings.booking.payment-reversed.v1';
 export const BOOKING_REFUND_DUE_V1 = 'bookings.booking.refund-due.v1';
 export const DEPOSIT_RELEASED_V1 = 'bookings.deposit.released.v1';
 
@@ -219,6 +225,21 @@ export const BookingPaymentUnplacedPayloadSchema = z
   })
   .describe(UNPLACED_DOC);
 export type BookingPaymentUnplacedPayload = z.infer<typeof BookingPaymentUnplacedPayloadSchema>;
+
+/**
+ * OQ-217 / OQ-261 (owner ruling R20): the payment that confirmed a booking was reversed; the booking stays as it is, flagged
+ * `payment_reversed_at` in the same transaction as this event (for the I7 staff notification). Ids and the instant only.
+ */
+export const BookingPaymentReversedPayloadSchema = z
+  .object({
+    bookingId: UuidSchema,
+    paymentId: UuidSchema,
+    amenityId: UuidSchema,
+    occurredAt: IsoInstant,
+  })
+  .strict()
+  .describe('Booking payment reversed: the booking stays as it is, flagged payment_reversed_at (OQ-217). Ids only.');
+export type BookingPaymentReversedPayload = z.infer<typeof BookingPaymentReversedPayloadSchema>;
 
 /**
  * BR-BKG-05 / OQ-209 / OQ-210 / BKG-07 / AMN-09 / OQ-222: the refund a paid booking is due on cancellation or rejection, split
@@ -360,6 +381,8 @@ export const BOOKINGS_EVENT_SCHEMAS: Readonly<Record<string, z.ZodTypeAny>> = {
   // I6 slice 0 (ADR-0006, OQ-128): the paid-booking saga's bookings events in their lenient consumer form, contracts only until
   // their producers arrive (producers parse with the strict schemas above).
   [BOOKING_PAYMENT_UNPLACED_V1]: lenientSchema(BookingPaymentUnplacedPayloadSchema),
+  // I6 slice 4 fix F12 (OQ-261): additive new type.
+  [BOOKING_PAYMENT_REVERSED_V1]: lenientSchema(BookingPaymentReversedPayloadSchema),
   [BOOKING_REFUND_DUE_V1]: lenientSchema(BookingRefundDuePayloadSchema),
   [DEPOSIT_RELEASED_V1]: lenientSchema(DepositReleasedPayloadSchema),
 };

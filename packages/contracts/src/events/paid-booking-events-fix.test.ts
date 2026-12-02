@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   BOOKINGS_EVENT_SCHEMAS,
+  BOOKING_PAYMENT_REVERSED_V1,
   BOOKING_PAYMENT_UNPLACED_V1,
   BOOKING_REFUND_DUE_V1,
   BookingApprovedPayloadSchema,
@@ -296,6 +297,16 @@ describe('OQ-128 / F5 producers strict, consumers lenient', () => {
     ['bookings.booking.approved.v1', approvedPaid],
     ['bookings.booking.cancelled.v1', cancelledPaid],
     ['bookings.booking.rejected.v1', { ...REJECTED, systemReason: 'not_decided_before_start' }],
+    // I6 slice 4 fix F12 (OQ-261, A7): the new payment-reversed type joins the map.
+    [
+      BOOKING_PAYMENT_REVERSED_V1,
+      {
+        bookingId: '0195f3a0-0000-7000-8000-000000000061',
+        paymentId: '0195f3a0-0000-7000-8000-000000000062',
+        amenityId: '0195f3a0-0000-7000-8000-000000000063',
+        occurredAt: '2026-12-02T06:00:00.000Z',
+      },
+    ],
   ];
 
   it('OQ-128 / F5: the producer map covers the five new I6 types and the four widened I3 types, nothing else', () => {
@@ -307,6 +318,7 @@ describe('OQ-128 / F5 producers strict, consumers lenient', () => {
         DEPOSIT_RELEASED_V1,
         BOOKING_REFUND_CREDITED_V1,
         BOOKING_CREDIT_RESERVED_V1,
+        BOOKING_PAYMENT_REVERSED_V1,
       ].sort(),
     );
   });
