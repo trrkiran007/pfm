@@ -194,10 +194,22 @@ describe('BR-BKG-03 / OQ-216 the payment-arrival decision table (one test per ro
     });
   });
 
-  it('OQ-256 (proposed): an expired hold of a staff-approval amenity has no legal move to pending approval, so it is unplaced booking_closed', () => {
-    expect(decide({ booking: held({ status: 'expired', amenitySnapshot: { ...approval } }) })).toEqual({
+  it('OQ-256 / R18: an expired hold of a staff-approval amenity paid late with its slot free, before the start, amount equal, moves to pending approval (payment trigger)', () => {
+    const r = decide({ booking: held({ status: 'expired', amenitySnapshot: { ...approval } }) });
+    expect(r.kind).toBe('confirm');
+    expect(r.kind === 'confirm' && r.booking.status).toBe('pending_approval');
+    expect(r.kind === 'confirm' && r.late).toBe(true);
+    expect(r.kind === 'confirm' && r.booking.version).toBe(2);
+  });
+
+  it('OQ-256 / R18: an expired hold of a staff-approval amenity whose slot was taken, whose start passed or whose amount differs is unplaced', () => {
+    const exp = () => held({ status: 'expired', amenitySnapshot: { ...approval } });
+    expect(decide({ booking: exp(), slot: 'slot_taken' })).toEqual({ kind: 'unplaced', outcome: 'slot_taken' });
+    expect(decide({ booking: exp(), slot: 'capacity_full' })).toEqual({ kind: 'unplaced', outcome: 'capacity_full' });
+    expect(decide({ booking: exp(), now: START })).toEqual({ kind: 'unplaced', outcome: 'start_passed' });
+    expect(decide({ booking: exp(), payment: { ...PAID, amountMinor: 1n } })).toEqual({
       kind: 'unplaced',
-      outcome: 'booking_closed',
+      outcome: 'amount_mismatch',
     });
   });
 
@@ -210,6 +222,48 @@ describe('BR-BKG-03 / OQ-216 the payment-arrival decision table (one test per ro
     expect(decide({ booking: held({ paymentOption: 'account_credit' }), source: 'account_credit' }).kind).toBe(
       'confirm',
     );
+  });
+
+  it('OQ-213 / F1: account credit confirms only a live hold: a lapsed or expired account-credit hold is refused hold_expired, slot free or not', () => {
+    const credit = (over: Partial<Booking>) => held({ paymentOption: 'account_credit', ...over });
+    for (const booking of [
+      credit({ holdExpiresAt: NOW }),
+      credit({ holdExpiresAt: new Date(NOW.getTime() - MINUTE) }),
+      credit({ status: 'expired' }),
+      credit({ status: 'expired', amenitySnapshot: { ...approval } }),
+    ])
+      for (const slot of ['free', 'slot_taken'] as const)
+        expect(decide({ booking, slot, source: 'account_credit' })).toEqual({
+          kind: 'refused',
+          reason: 'hold_expired',
+        });
+    const live = decide({ booking: credit({}), source: 'account_credit' });
+    expect(live.kind === 'confirm' && live.late).toBe(false);
+    const approvalLive = decide({ booking: credit({ amenitySnapshot: { ...approval } }), source: 'account_credit' });
+    expect(approvalLive.kind === 'confirm' && approvalLive.booking.status).toBe('pending_approval');
+  });
+
+  it('OQ-213 / F1: an account-credit decision keeps the earlier precedence (already paid, closed, amount, start) before hold_expired', () => {
+    const credit = (over: Partial<Booking>) => held({ paymentOption: 'account_credit', ...over });
+    expect(decide({ booking: credit({ status: 'expired' }), alreadyPaid: true, source: 'account_credit' })).toEqual({
+      kind: 'unplaced',
+      outcome: 'already_paid',
+    });
+    expect(decide({ booking: credit({ status: 'cancelled' }), source: 'account_credit' })).toEqual({
+      kind: 'unplaced',
+      outcome: 'booking_closed',
+    });
+    expect(
+      decide({
+        booking: credit({ status: 'expired' }),
+        payment: { ...PAID, amountMinor: 1n },
+        source: 'account_credit',
+      }),
+    ).toEqual({ kind: 'unplaced', outcome: 'amount_mismatch' });
+    expect(decide({ booking: credit({ status: 'expired' }), now: START, source: 'account_credit' })).toEqual({
+      kind: 'unplaced',
+      outcome: 'start_passed',
+    });
   });
 
   it('OQ-216: precedence: not found, then realisation, review, already paid, closed, amount, start, slot', () => {

@@ -319,17 +319,20 @@ describe('BKG-02 terms hash v2: the accepted terms cover the charge facts', () =
 });
 
 describe('F7 / BR-MNY-02 the snapshot builder takes whole-rupee round-off only', () => {
-  it.each([50n, -50n])('BR-MNY-02 / F7: a round-off of %s paise is kept', (roundOffMinor) => {
-    const r = bookingChargeSnapshot({
-      feeMinor: 100_000n,
-      depositMinor: 100_000n,
-      chargeHeadId: HEAD,
-      charge: charge({ roundOffMinor, totalMinor: 218_000n + roundOffMinor }),
-    });
-    expect(r.ok && r.value?.roundOffMinor).toBe(roundOffMinor);
-  });
+  it.each([50n, -49n])(
+    'BR-MNY-02 / F7 / OQ-257: a round-off of %s paise is kept (bound -49..+50, as migration 0095)',
+    (roundOffMinor) => {
+      const r = bookingChargeSnapshot({
+        feeMinor: 100_000n,
+        depositMinor: 100_000n,
+        chargeHeadId: HEAD,
+        charge: charge({ roundOffMinor, totalMinor: 218_000n + roundOffMinor }),
+      });
+      expect(r.ok && r.value?.roundOffMinor).toBe(roundOffMinor);
+    },
+  );
 
-  it.each([51n, -51n, 100n])(
+  it.each([51n, -50n, -51n, 100n])(
     'BR-MNY-02 / F7: a round-off of %s paise (more than half a rupee) is refused (BOOKING_CHARGE_INVARIANT)',
     (roundOffMinor) => {
       const r = bookingChargeSnapshot({
