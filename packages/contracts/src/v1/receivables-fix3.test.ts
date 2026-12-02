@@ -24,6 +24,8 @@ describe('m9 (fix 3, BIL-13, BR-BIL-06): closed value sets of the consumer docum
       'payment_reversed',
       'cheque_bounced',
       'allocation_cleared',
+      // OQ-271 (owner ruling R23, I6 slice 5 fix F9): a booking refund credited as a lot, appended.
+      'booking_refund',
     ]);
   });
 

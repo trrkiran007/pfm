@@ -77,7 +77,7 @@ describe('OQ-54 / BKG-08 cancel takes propertyInitiated; booking reads gain refu
   it('BR-BKG-05: a booking carries refundSplit, null or the fee, tax and deposit parts in paise; the cancel example shows a paid split', () => {
     const cancelled = route('cancelBooking')!.examples!.response as Record<string, unknown>;
     const parsed = B.BookingSchema.parse(cancelled);
-    expect(parsed.refundSplit).toEqual({ fee: '50000', tax: '9000', deposit: '100000' });
+    expect(parsed.refundSplit).toEqual({ fee: '50000', tax: '9000', deposit: '100000', roundOff: '0' });
     expect(parsed.refund).toBe('159000');
     const free = route('getBooking')!.examples!.response as Record<string, unknown>;
     expect(B.BookingSchema.parse(free).refundSplit).toBeNull();
