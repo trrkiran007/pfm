@@ -378,7 +378,8 @@ describe('F6 / R17 / PAY-09 the convenience fee on paid bookings (the I5 mechani
         ],
       });
       const noMethod = await order(tok, id);
-      expect([noMethod.status, noMethod.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+      // OQ-249 / OQ-258 (A7): a payer-borne fee missing from the body is 409 CONVENIENCE_FEE_CHANGED (was 400 VALIDATION_FAILED).
+      expect([noMethod.status, noMethod.body.error?.code]).toEqual([409, 'CONVENIENCE_FEE_CHANGED']);
       const key = newKey(h);
       const o = await order(tok, id, key, { method: 'card', convenienceFee: '13540' });
       expect(o.status, JSON.stringify(o.body)).toBe(201);

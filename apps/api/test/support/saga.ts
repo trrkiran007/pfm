@@ -103,7 +103,7 @@ export function sagaConsumers(h: Harness) {
   async function deliverDecisions(opts: { shuffle?: boolean } = {}) {
     const list = await rows('bookings', BOOKING_TYPES);
     if (opts.shuffle) list.reverse();
-    for (const r of list)
+    for (const r of list) {
       await settlement.handle({
         eventId: r.id,
         eventType: r.type,
@@ -111,6 +111,15 @@ export function sagaConsumers(h: Harness) {
         propertyId: r.property_id,
         payload: r.payload,
       });
+      // Fix F12 (BKG-10): the payer's notice of an unplaced payment is sent from the committed event, as the worker does.
+      if (r.type === 'bookings.booking.payment-unplaced.v1')
+        await decider.notifyUnplaced({
+          eventId: r.id,
+          tenantId: r.tenant_id,
+          propertyId: r.property_id,
+          payload: r.payload as never,
+        });
+    }
   }
 
   return {

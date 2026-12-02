@@ -617,8 +617,13 @@ describe('OQ-213 / OQ-236 POST .../bookings/{bookingId}/pay-from-credit', () => 
     const n = await payFromCredit(neighbour, held.id);
     expect(n.status).toBe(404);
     expect(Number((await denialRows(h, held.id))[0]!.n)).toBe(before + 1);
+    // F16 (A7): another property and another tenant are 404 with exactly one denial row each (was 403 or 404).
+    const otherProperty = await payFromCredit(tok, held.id, newKey(h), {}, a.p2);
+    expect(otherProperty.status).toBe(404);
+    expect(Number((await denialRows(h, held.id))[0]!.n)).toBe(before + 2);
     const otherTenant = await payFromCredit(await freshToken(h, b.consumer), held.id, newKey(h), {}, b.p1);
-    expect([403, 404]).toContain(otherTenant.status);
+    expect(otherTenant.status).toBe(404);
+    expect(Number((await denialRows(h, held.id))[0]!.n)).toBe(before + 3);
     const noKey = await payFromCredit(tok, held.id, null);
     expect(noKey.status).toBe(400);
     expect(await statusOf(held.id)).toBe('held');
