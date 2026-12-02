@@ -189,7 +189,7 @@ describe('BR-MNY-02 / OQ-268 (proposed) the round-off line is never refunded and
     const c = charge({ feeMinor: 100_040n, taxMinor: 18_007n, depositMinor: 0n, roundOffMinor: -47n });
     // lines 118,047 -> total 118,000 (round-off -47): a full refund of the lines would pay back 47 paise never received.
     expect(c.totalMinor).toBe(118_000n);
-    const r = bookingRefund(paidBooking('confirmed', c), { action: 'cancel', initiator: 'property', now: before(72) });
+    const r = bookingRefund(paidBooking('confirmed', c), { action: 'cancel', initiator: 'consumer', now: before(72) });
     expect(r.totalMinor).toBe(118_000n);
     // The excess comes off the fee part first.
     expect(split(r)).toEqual([99_993n, 18_007n, 0n, 118_000n]);
@@ -199,7 +199,7 @@ describe('BR-MNY-02 / OQ-268 (proposed) the round-off line is never refunded and
     const c = charge({ feeMinor: 100_020n, taxMinor: 18_004n, depositMinor: 0n, roundOffMinor: -24n });
     const up = charge({ feeMinor: 99_960n, taxMinor: 17_993n, depositMinor: 0n, roundOffMinor: 47n });
     expect(up.totalMinor).toBe(118_000n);
-    const r = bookingRefund(paidBooking('confirmed', up), { action: 'cancel', initiator: 'property', now: before(72) });
+    const r = bookingRefund(paidBooking('confirmed', up), { action: 'cancel', initiator: 'consumer', now: before(72) });
     expect(split(r)).toEqual([99_960n, 17_993n, 0n, 117_953n]);
     const r2 = bookingRefund(paidBooking('confirmed', c), { action: 'cancel', initiator: 'consumer', now: before(72) });
     expect(r2.totalMinor).toBe(c.totalMinor);
@@ -208,12 +208,12 @@ describe('BR-MNY-02 / OQ-268 (proposed) the round-off line is never refunded and
   it('BR-BKG-05: the cap takes the tax part once the fee part is spent, and the deposit last', () => {
     const c = charge({ feeMinor: 10n, taxMinor: 2n, depositMinor: 100_000n, roundOffMinor: -12n });
     expect(c.totalMinor).toBe(100_000n);
-    const r = bookingRefund(paidBooking('confirmed', c), { action: 'cancel', initiator: 'property', now: before(72) });
+    const r = bookingRefund(paidBooking('confirmed', c), { action: 'cancel', initiator: 'consumer', now: before(72) });
     expect(split(r)).toEqual([0n, 0n, 100_000n, 100_000n]);
     const deep = charge({ feeMinor: 10n, taxMinor: 2n, depositMinor: 100_030n, roundOffMinor: -42n });
     const d = bookingRefund(paidBooking('confirmed', deep), {
       action: 'cancel',
-      initiator: 'property',
+      initiator: 'consumer',
       now: before(72),
     });
     expect(split(d)).toEqual([0n, 0n, 100_000n, 100_000n]);
