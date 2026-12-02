@@ -569,7 +569,8 @@ describe('@isolation BR-ACC-01 / NFR-08 the cancellation preview and the refund 
         refundMinor: '677000',
       },
     });
-    expect(outcome).toBe('ignored');
+    // F7 (fix pass): nothing of the booking exists in tenant B: an alerted unplaced outcome that credits nothing.
+    expect(outcome).toBe('unplaced');
     expect(await usableOf('R-14')).toBe(0n);
     expect(await refundLotsOfBooking(c.id)).toBe(0);
   });

@@ -200,8 +200,14 @@ export const bookingView = (b: BookingDto) => ({
   total: b.totalMinor ?? (BigInt(b.feeMinor) + BigInt(b.taxMinor) + BigInt(b.depositMinor)).toString(),
   charge: b.charge ?? null,
   // I6 slice 5 (BR-BKG-05, OQ-209): the recorded refund split of a paid booking; null otherwise (and for stored replays before).
+  // OQ-268 (fix pass): the signed round-off a full-basis refund returned ("0" for a tier refund and stored replays before).
   refundSplit: b.refundSplit
-    ? { fee: b.refundSplit.feeMinor, tax: b.refundSplit.taxMinor, deposit: b.refundSplit.depositMinor }
+    ? {
+        fee: b.refundSplit.feeMinor,
+        tax: b.refundSplit.taxMinor,
+        deposit: b.refundSplit.depositMinor,
+        roundOff: b.refundSplit.roundOffMinor ?? '0',
+      }
     : null,
 });
 
@@ -214,6 +220,7 @@ export const cancellationPreviewView = (p: CancellationPreviewDto) => ({
   fee: p.feeMinor,
   tax: p.taxMinor,
   deposit: p.depositMinor,
+  roundOff: p.roundOffMinor,
   total: p.totalMinor,
   currency: p.currency,
   asOf: p.asOf,

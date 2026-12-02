@@ -568,6 +568,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       new ReceiptTokenVault(receivablesKek),
       consumerFacts,
       instrumentUploads,
+      // I6 slice 5 fix F1 (NFR-13): a refunded booking invoice a reversal left owing is alerted (ids only).
+      gatewayMonitor,
     ),
     online: onlinePayments,
     series: new NumberSeriesService(receivablesDeps),
