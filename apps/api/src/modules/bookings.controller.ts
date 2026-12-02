@@ -11,6 +11,7 @@ import {
   CreateBookingBody,
   OpenBookingPaymentOrderBody,
   PayBookingFromCreditBody,
+  SwitchBookingPaymentOptionBody,
   QuoteBody,
   QuoteQuery,
   RejectBody,
@@ -158,6 +159,36 @@ export class BookingsController {
         actor,
         p.propertyId,
         p.bookingId,
+        { key: idem.key, requestHash: idem.requestHash },
+        meta,
+      ),
+    );
+    return bookingView(r.body);
+  }
+
+  /**
+   * Fix F13 (owner ruling R14, OQ-253): the booker switches a held booking between online and account credit while the hold is
+   * live and no payment started. Idempotency-Key required (ADR-0007); the answer is the booking.
+   */
+  @Post(':propertyId/bookings/:bookingId/payment-option')
+  @HttpCode(200)
+  @Idempotent()
+  async switchPaymentOption(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const p = parse(BookingParams, { propertyId: id, bookingId });
+    const b = parse(SwitchBookingPaymentOptionBody, body);
+    const r = unwrap(
+      await this.s.bookingPayments.switchPaymentOption(
+        actor,
+        p.propertyId,
+        p.bookingId,
+        { paymentOption: b.paymentOption, version: b.version },
         { key: idem.key, requestHash: idem.requestHash },
         meta,
       ),

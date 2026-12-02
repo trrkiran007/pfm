@@ -498,6 +498,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     openOrder: (input, extra) => bookingCheckoutCommand.openOrder(input, extra),
     reserveCredit: (input) => bookingCheckoutCommand.reserveCredit(input),
     releaseCredit: (input) => bookingCheckoutCommand.releaseCredit(input),
+    // Fix F13 (R14, OQ-253): Receivables' published read guarding the payment option switch.
+    paymentActivity: (input) => bookingCheckoutCommand.paymentActivity(input),
     orderState: (input) => bookingCheckoutCommand.orderState(input),
     convenienceFees: (input) => bookingCheckoutCommand.convenienceFees(input),
   };

@@ -131,6 +131,8 @@ export interface InvoiceDto {
   readonly financialYear: number | null;
   readonly status: InvoiceState;
   readonly source: 'ad_hoc' | 'opening' | 'recurring';
+  /** Fix F11 (owner ruling R19, OQ-260): the booking of a booking invoice; absent otherwise. */
+  readonly bookingId?: string;
   readonly issueDate: LocalDate;
   readonly dueDate: LocalDate;
   /** BR-BIL-06: computed on read in the property's day; never stored. */

@@ -8,7 +8,7 @@ import { putAmenityWrite } from './support/amenity';
 import { drainMemberInvitations } from './support/consumers';
 import { startHarness, type Harness } from './support/harness';
 import { todayIst } from './support/receivables-invariants';
-import { expectDocumented } from './support/receivables-qa-s3';
+import { expectDocumented, expectShape } from './support/receivables-qa-s3';
 import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './support/receivables-s2';
 import { denialRows } from './support/receivables-s3';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
@@ -637,7 +637,8 @@ describe('F9 / F10 / F11 / F12 over HTTP', () => {
     const view = await h.get(`/properties/${P}/invoices/${inv!.id}`, adm);
     expect(view.status, JSON.stringify(view.body)).toBe(200);
     expect(view.body).toMatchObject({ id: inv!.id, bookingId: c.id, source: 'ad_hoc' });
-    expectDocumented('Invoice', view.body, 'booking invoice view');
+    expectDocumented('getInvoice', view, 'booking invoice view');
+    expectShape('Invoice', view.body, 'booking invoice view');
     const list = await h.get(`/properties/${P}/invoices`, adm, { query: { accountId: view.body.accountId } });
     expect(list.status, JSON.stringify(list.body)).toBe(200);
     expect((list.body.items as Record<string, unknown>[]).find((i) => i.id === inv!.id)).toMatchObject({
@@ -796,7 +797,8 @@ describe('R14 / OQ-253 / F13 POST .../bookings/{bookingId}/payment-option', () =
     const key = newKey(h);
     const r = await switchOption(tok, held.id, { paymentOption: 'account_credit', version: before.body.version }, key);
     expect(r.status, JSON.stringify(r.body)).toBe(200);
-    expectDocumented('Booking', r.body, 'switched booking');
+    expectDocumented('switchBookingPaymentOption', r, 'switched booking');
+    expectShape('Booking', r.body, 'switched booking');
     expect(r.body).toMatchObject({ paymentOption: 'account_credit', version: before.body.version + 1 });
     expect(r.body.total).toBe(before.body.total);
     expect(r.body.holdExpiresAt).toBe(before.body.holdExpiresAt);

@@ -518,8 +518,11 @@ export async function postInvoices(
       totalMinor: total.toString(),
       state: 'posted',
       // I6 slice 4: the released event's source enum has no `booking`; a booking invoice leaves it out (it is optional).
+      // Fix F11 (owner ruling R19, OQ-260): a booking invoice names its booking instead.
       ...(sourceOf(p.draft, p.opening) === 'booking'
-        ? {}
+        ? p.draft.bookingId
+          ? { bookingId: p.draft.bookingId }
+          : {}
         : { source: sourceOf(p.draft, p.opening) as 'ad_hoc' | 'opening' | 'recurring' }),
       creditAppliedMinor: p.allocated.toString(),
       amountDueMinor: (total - p.allocated).toString(),

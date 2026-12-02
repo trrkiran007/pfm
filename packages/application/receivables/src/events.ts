@@ -53,6 +53,8 @@ export interface InvoicePostedPayload extends Record<string, unknown> {
   readonly source?: 'ad_hoc' | 'opening' | 'recurring';
   readonly creditAppliedMinor?: string;
   readonly amountDueMinor?: string;
+  /** Fix F11 (owner ruling R19, OQ-260; additive): the booking of a booking invoice. */
+  readonly bookingId?: string;
 }
 
 export interface InvoiceCancelledPayload extends Record<string, unknown> {
