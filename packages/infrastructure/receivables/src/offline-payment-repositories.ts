@@ -295,6 +295,54 @@ export class PgPaymentRepository implements PaymentRepository {
     return rows[0]?.found === true;
   }
 
+  /** I6 slice 6 (BKG-06, OQ-214, migration 0105): the one offline payment of a staff booking in this property, or null. */
+  async offlineBookingPayment(bookingId: string): Promise<PaymentRow | null> {
+    const { rows } = await this.client.query<PaymentDbRow>(
+      `SELECT ${PAYMENT_COLUMNS} FROM receivables.payment p
+        WHERE p.tenant_id = $1 AND p.property_id = $2 AND p.booking_reference = $3 AND p.purpose = 'booking'
+          AND p.channel = 'offline' AND p.deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    return rows[0] ? toPayment(rows[0]) : null;
+  }
+
+  /**
+   * I6 slice 6 (BKG-06, API-08): per booking id of this property, its offline payment and that payment's latest receipt, and its
+   * live (non-cancelled) booking invoice, in one query (ids only). A booking with none of them is absent.
+   */
+  async bookingRefsOf(
+    bookingIds: readonly string[],
+  ): Promise<Map<string, { offlinePaymentId: string | null; receiptId: string | null; invoiceId: string | null }>> {
+    const out = new Map<
+      string,
+      { offlinePaymentId: string | null; receiptId: string | null; invoiceId: string | null }
+    >();
+    if (bookingIds.length === 0) return out;
+    const { rows } = await this.client.query<{
+      booking_id: string;
+      payment_id: string | null;
+      receipt_id: string | null;
+      invoice_id: string | null;
+    }>(
+      `SELECT b.booking_id::text AS booking_id, p.id::text AS payment_id,
+              (SELECT r.id::text FROM receivables.receipt r
+                WHERE r.tenant_id = $1 AND r.property_id = $2 AND r.payment_id = p.id
+                ORDER BY r.created_at DESC, r.id DESC LIMIT 1) AS receipt_id,
+              (SELECT i.id::text FROM receivables.invoice i
+                WHERE i.tenant_id = $1 AND i.property_id = $2 AND i.booking_reference = b.booking_id
+                  AND i.status <> 'cancelled' LIMIT 1) AS invoice_id
+         FROM unnest($3::uuid[]) AS b(booking_id)
+         LEFT JOIN receivables.payment p
+           ON p.tenant_id = $1 AND p.property_id = $2 AND p.booking_reference = b.booking_id
+          AND p.purpose = 'booking' AND p.channel = 'offline' AND p.deleted_at IS NULL`,
+      [this.tenantId, this.propertyId, [...bookingIds]],
+    );
+    for (const r of rows)
+      if (r.payment_id !== null || r.invoice_id !== null)
+        out.set(r.booking_id, { offlinePaymentId: r.payment_id, receiptId: r.receipt_id, invoiceId: r.invoice_id });
+    return out;
+  }
+
   /** I5 slice 4 fix (BR-PAY-02): the payment of this property that recorded the credential's gateway payment, or null. */
   async byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null> {
     const { rows } = await this.client.query<PaymentDbRow>(

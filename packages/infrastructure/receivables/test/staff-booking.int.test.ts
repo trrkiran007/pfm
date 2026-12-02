@@ -1,5 +1,5 @@
 import type { PaymentRow, ReceivablesTx } from '@propsquare/application-receivables';
-import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
+import { UuidV7Generator } from '@propsquare/platform';
 import type { LocalDate } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PgReceivablesUnitOfWork } from '../src/unit-of-work';
@@ -112,24 +112,22 @@ describe('OQ-214 an offline payment may name a booking (migration 0105)', () => 
       expect(await codeOf(inTx(s, (tx) => tx.payments.insert(offline(s, over)))), JSON.stringify(over)).toBe('23514');
   });
 
-  it('BR-PAY-02 / OQ-214: one offline payment per booking (a second is refused by the unique index)', async () => {
+  it('BR-PAY-02 / OQ-214: one offline payment per booking (a second is refused by the unique index, CONFLICT through the unit of work)', async () => {
     const s = await seed();
     const first = offline(s);
     await inTx(s, (tx) => tx.payments.insert(first));
     expect(
       await codeOf(inTx(s, (tx) => tx.payments.insert(offline(s, { bookingReference: first.bookingReference })))),
-    ).toBe('23505');
+    ).toBe('CONFLICT');
   });
 
-  it('BR-MNY-03: the booking of an offline payment is fixed (the 0066 guard)', async () => {
+  it('BR-MNY-03: the booking of an offline payment is fixed for every role, the owner included (the 0066 guard)', async () => {
     const s = await seed();
     const row = offline(s);
     await inTx(s, (tx) => tx.payments.insert(row));
     expect(
       await codeOf(
-        withTenantTransaction(db.appPool, { tenantId: s.tenant, propertyId: s.property }, (tx) =>
-          tx.client.query(`UPDATE receivables.payment SET booking_reference = $2 WHERE id = $1`, [row.id, ids.next()]),
-        ),
+        db.superPool.query(`UPDATE receivables.payment SET booking_reference = $2 WHERE id = $1`, [row.id, ids.next()]),
       ),
     ).toBe('23514');
   });
