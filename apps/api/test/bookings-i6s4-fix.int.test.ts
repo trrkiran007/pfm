@@ -998,3 +998,20 @@ describe('F16 pay from credit: isolation with denial rows, the approval amenity,
     await expectMoneyIdentities(h, a.tenantId, 'refusals');
   });
 });
+
+describe('OQ-247 / F16 one live online order per booking', () => {
+  it('@concurrency OQ-247: five first orders of one booking with different keys at once answer one payment; one payment row is kept', async () => {
+    const tok = await consumerFor('S-44');
+    const held = await hold(tok, hall, 'S-44');
+    const rs = await Promise.all(Array.from({ length: 5 }, () => order(tok, held.id)));
+    for (const r of rs) expect(r.status, JSON.stringify(r.body)).toBe(201);
+    expect(new Set(rs.map((r) => r.body.paymentId as string)).size).toBe(1);
+    const [n] = await sql<{ n: string }>(
+      h,
+      `SELECT count(*)::text AS n FROM receivables.payment WHERE booking_reference = $1 AND purpose = 'booking'`,
+      [held.id],
+    );
+    expect(n!.n).toBe('1');
+    await expectMoneyIdentities(h, a.tenantId, 'OQ-247');
+  });
+});
