@@ -17,7 +17,6 @@ import { startDb, type TestDb } from './support/db';
 let db: TestDb;
 const ids = new UuidV7Generator();
 const START = new Date('2026-12-14T04:30:00Z');
-const END = new Date('2026-12-14T05:30:00Z');
 const NOW = new Date('2026-12-01T04:30:00Z');
 const KEK = Buffer.alloc(32, 9);
 
