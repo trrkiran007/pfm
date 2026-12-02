@@ -9,6 +9,12 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Contracts for the paid-booking events (payment unplaced, refund due, deposit released, booking refund credited, booking credit reserved) and optional charge facts on confirmed and approved bookings; producers strict, consumers lenient (OQ-128, BR-BKG-03, BR-BKG-05, BKG-12, BR-MNY-01, OQ-224, OQ-226).
 - P1 flag `bkg.deposit_release`, platform default on, migration 0090 (BKG-12, OQ-220).
 
+### Added (I6 slice 5: refunds as credit)
+- Cancelling, rejecting or closing over a paid booking refunds to account credit by the booking's cancellation policy; a property-initiated cancellation, closure, rejection, pending-approval cancellation or a request not decided before the start refunds in full, round-off included (BR-BKG-05, BKG-07, BKG-08, AMN-09, OQ-222, OQ-268, OQ-270).
+- `GET /properties/{propertyId}/bookings/{bookingId}/cancellation-preview` shows the refund before cancelling (OQ-56).
+- The refund is credited against the booking invoice and applied to any open balance first, never cancelling the invoice; a later payment reversal takes back unspent refund credit first (BR-BIL-08, OQ-210, OQ-217).
+- Statements and statement PDFs show "Booking refund" lines (OQ-271, OQ-275).
+
 ### Added (I6 slice 4: paid booking saga)
 - A paid hold confirms when its online payment is captured; the money is reserved for the booking and the booking invoice is posted from the price fixed at the hold and paid from it (BKG-04, AMN-04, BR-MNY-05, OQ-212, OQ-259).
 - A payment that arrives after the hold lapsed confirms only if the slot is still free (or goes to approval on an approval amenity); otherwise it stays as account credit and the payer is told (BR-BKG-03, OQ-09, OQ-216, OQ-256).
