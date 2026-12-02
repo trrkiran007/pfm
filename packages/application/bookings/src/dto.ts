@@ -48,6 +48,8 @@ export interface RefundSplitDto {
   readonly feeMinor: string;
   readonly taxMinor: string;
   readonly depositMinor: string;
+  /** OQ-268 (R21): the signed round-off a full-basis refund returns; "0" otherwise. Optional for responses stored before. */
+  readonly roundOffMinor?: string;
 }
 
 /**
@@ -62,6 +64,8 @@ export interface CancellationPreviewDto {
   readonly feeMinor: string;
   readonly taxMinor: string;
   readonly depositMinor: string;
+  /** OQ-268 (R21): the signed round-off a full-basis refund returns; "0" for a tier refund. */
+  readonly roundOffMinor: string;
   readonly totalMinor: string;
   readonly currency: string;
   readonly asOf: string;
@@ -122,6 +126,7 @@ export function toBookingDto(b: Booking): BookingDto {
           feeMinor: b.refundSplit.feeMinor.toString(),
           taxMinor: b.refundSplit.taxMinor.toString(),
           depositMinor: b.refundSplit.depositMinor.toString(),
+          roundOffMinor: (b.refundSplit.roundOffMinor ?? 0n).toString(),
         }
       : null,
   };

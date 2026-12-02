@@ -4,7 +4,7 @@ import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingEvents, lifecyclePayload } from './events';
 import { appendRefundDue } from './refunds';
 import { recordHoldExpiry } from './hold-expiry';
-import type { BookingJobTx, BookingJobsUnitOfWork } from './ports';
+import type { BookingJobTx, BookingJobsUnitOfWork, BookingsMonitor } from './ports';
 
 export interface BookingJobsDeps {
   readonly uow: BookingJobsUnitOfWork;
@@ -12,6 +12,8 @@ export interface BookingJobsDeps {
   readonly ids: IdGenerator;
   /** Rows per claim. Bounded so one tick never holds a long transaction (NFR-02). */
   readonly batchSize: number;
+  /** I6 slice 5 fix F7 (NFR-13): alerts of the sweep (a refund no decision names an account for), ids only. */
+  readonly monitor?: BookingsMonitor | undefined;
 }
 
 export interface ReminderDispatchOutcome {
@@ -104,7 +106,9 @@ export class BookingScheduledJobs {
   /** OQ-222 (I6 slice 5): one batch of the pending-at-start sweep in its own tenant transaction (see rejectUndecidedAtStartIn). */
   async rejectUndecidedAtStartBatch(tenantId: string): Promise<BatchResult<{ readonly rejected: number }>> {
     const now = this.d.clock.now();
-    return this.d.uow.run(tenantId, (tx) => rejectUndecidedAtStartIn(tx, this.d.ids, now, this.d.batchSize));
+    return this.d.uow.run(tenantId, (tx) =>
+      rejectUndecidedAtStartIn(tx, this.d.ids, now, this.d.batchSize, this.d.monitor),
+    );
   }
 }
 
@@ -119,6 +123,7 @@ export async function rejectUndecidedAtStartIn(
   ids: IdGenerator,
   now: Date,
   limit: number,
+  monitor?: BookingsMonitor,
 ): Promise<BatchResult<{ readonly rejected: number }>> {
   const pending = tx.pendingStarts;
   const payments = tx.payments;
@@ -149,10 +154,12 @@ export async function rejectUndecidedAtStartIn(
       aggregateId: next.id,
       payload: { ...lifecyclePayload(next), systemReason: 'not_decided_before_start' },
     });
-    await appendRefundDue({ payments, outbox: tx.outbox }, next, {
-      initiator: 'system',
-      systemReason: 'not_decided_before_start',
-    });
+    await appendRefundDue(
+      { payments, outbox: tx.outbox },
+      next,
+      { initiator: 'system', systemReason: 'not_decided_before_start', previousStatus: b.status },
+      monitor,
+    );
     rejected += 1;
   }
   return { outcome: { rejected }, more: due.length === limit && rejected > 0 };

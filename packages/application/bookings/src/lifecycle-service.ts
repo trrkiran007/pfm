@@ -228,6 +228,7 @@ export class BookingLifecycleService {
           feeMinor: p.value.feeMinor.toString(),
           taxMinor: p.value.taxMinor.toString(),
           depositMinor: p.value.depositMinor.toString(),
+          roundOffMinor: (p.value.roundOffMinor ?? 0n).toString(),
           totalMinor: p.value.totalMinor.toString(),
           currency: b.currency,
           asOf: now.toISOString(),
@@ -450,8 +451,9 @@ export class BookingLifecycleService {
     });
     // I6 slice 5 (BR-BKG-05, BKG-07, OQ-210): the refund of a paid booking leaves in the same transaction.
     if (spec.event === BookingEvents.cancelled && next.cancelInitiator)
-      await appendRefundDue(tx, next, { initiator: next.cancelInitiator }, this.d.monitor);
-    if (spec.event === BookingEvents.rejected) await appendRefundDue(tx, next, { initiator: 'staff' }, this.d.monitor);
+      await appendRefundDue(tx, next, { initiator: next.cancelInitiator, previousStatus: b.status }, this.d.monitor);
+    if (spec.event === BookingEvents.rejected)
+      await appendRefundDue(tx, next, { initiator: 'staff', previousStatus: b.status }, this.d.monitor);
     return ok(toBookingDto(next));
   }
 
@@ -506,7 +508,7 @@ export class BookingLifecycleService {
         payload: { ...lifecyclePayload(next), ...refundSplitPayload(next), previousStatus: b.status },
       });
       // AMN-09 (I6 slice 5): a paid booking's 100% refund is due, in the closure's transaction.
-      await appendRefundDue(tx, next, { initiator: 'property' }, this.d.monitor);
+      await appendRefundDue(tx, next, { initiator: 'property', previousStatus: b.status }, this.d.monitor);
       cancelledIds.push(next.id);
     }
 

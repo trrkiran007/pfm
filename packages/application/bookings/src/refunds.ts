@@ -10,6 +10,11 @@ export const BOOKING_REFUND_WITHOUT_ACCOUNT_ALERT = 'booking_refund_without_acco
 export interface RefundDueCause {
   readonly initiator: 'consumer' | 'staff' | 'property' | 'system';
   readonly systemReason?: 'not_decided_before_start';
+  /**
+   * F5 (ADR-0006, OQ-212): the status the booking left, so Receivables releases money that was never confirmed (held or pending
+   * approval) whichever of refund-due and the cancelled or rejected event it sees first.
+   */
+  readonly previousStatus: Booking['status'];
 }
 
 /** BR-BKG-05 (additive on cancelled.v1): the refund split of a paid booking, digit-string paise; empty for a free one. */
@@ -19,6 +24,8 @@ export const refundSplitPayload = (b: Booking): Record<string, string> =>
         refundFeeMinor: b.refundSplit.feeMinor.toString(),
         refundTaxMinor: b.refundSplit.taxMinor.toString(),
         refundDepositMinor: b.refundSplit.depositMinor.toString(),
+        // OQ-268 (R21): the round-off a full-basis refund returns, only when there is one.
+        ...(b.refundSplit.roundOffMinor ? { refundRoundOffMinor: b.refundSplit.roundOffMinor.toString() } : {}),
       }
     : {};
 
@@ -28,9 +35,11 @@ export const placedAccountOf = (rows: readonly BookingPaymentRow[]): string | nu
 
 /**
  * BR-BKG-05 / OQ-209 / OQ-210 (ADR-0006): the only money trigger of a cancellation or rejection refund. Written in the
- * transaction that cancelled or rejected the paid booking, once per booking (the transition happens once), when its refund is
- * above 0: the fee, tax and deposit parts, the initiator and the account of the payment decision that placed the booking
- * (Receivables credits it, capped). A refund with no such decision is not announced and is alerted with ids only.
+ * transaction that cancelled or rejected the paid booking, once per booking (the transition happens once), whenever its refund is
+ * above 0: the fee, tax and deposit parts (and the round-off a full-basis refund returns, OQ-268), the initiator, the status the
+ * booking left (F5) and the account of the latest decision that placed the booking. F7: with no such decision the event still
+ * leaves without an account (Receivables places the refund from the booking invoice or the reservation) and the booking is
+ * alerted with ids only.
  */
 export async function appendRefundDue(
   tx: {
@@ -43,14 +52,13 @@ export async function appendRefundDue(
 ): Promise<boolean> {
   if (!b.charge || !b.refundSplit || b.refundMinor <= 0n) return false;
   const accountId = placedAccountOf(await tx.payments.ofBooking(b.id));
-  if (accountId === null) {
+  if (accountId === null)
     monitor?.alert(BOOKING_REFUND_WITHOUT_ACCOUNT_ALERT, {
       tenantId: b.tenantId,
       propertyId: b.propertyId,
       bookingId: b.id,
     });
-    return false;
-  }
+  const roundOff = b.refundSplit.roundOffMinor ?? 0n;
   await tx.outbox.append({
     type: BookingEvents.refundDue,
     tenantId: b.tenantId,
@@ -61,13 +69,15 @@ export async function appendRefundDue(
       amenityId: b.amenityId,
       memberId: b.memberId,
       unitId: b.unitId,
-      accountId,
+      ...(accountId !== null ? { accountId } : {}),
       status: b.status,
+      previousStatus: cause.previousStatus,
       initiator: cause.initiator,
       ...(cause.systemReason ? { systemReason: cause.systemReason } : {}),
       feeMinor: b.refundSplit.feeMinor.toString(),
       taxMinor: b.refundSplit.taxMinor.toString(),
       depositMinor: b.refundSplit.depositMinor.toString(),
+      ...(roundOff !== 0n ? { roundOffMinor: roundOff.toString() } : {}),
       refundMinor: b.refundMinor.toString(),
     },
   });

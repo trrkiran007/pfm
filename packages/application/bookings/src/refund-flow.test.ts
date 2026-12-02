@@ -389,6 +389,7 @@ describe('OQ-56 the cancellation preview', () => {
       feeMinor: '75000',
       taxMinor: '13500',
       depositMinor: '500000',
+      roundOffMinor: '0',
       totalMinor: '588500',
       currency: 'INR',
       asOf: NOW.toISOString(),
