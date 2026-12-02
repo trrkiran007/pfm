@@ -4,11 +4,9 @@ import { PAYMENT_REVERSED_V1, PAYMENT_SUCCEEDED_V1, type EventEnvelope } from '@
 import { describe, expect, it } from 'vitest';
 import { buildDispatcher, type WorkerDeps } from '../composition/build';
 import { DEFAULT_EVENT_ATTEMPTS } from './notification-attempts';
-import {
-  bookingPaymentHandlers,
-  bookingSettlementHandlers,
-  PAID_BOOKING_SETTLEMENT_EVENTS,
-} from './payment-saga-handlers';
+// F8 (A7): the settlement handlers moved to the receivables presentation.
+import { bookingSettlementHandlers, PAID_BOOKING_SETTLEMENT_EVENTS } from '../receivables/booking-settlement-handlers';
+import { bookingPaymentHandlers } from './payment-saga-handlers';
 
 /**
  * I6 slice 4, worker (ADR-0006 steps 4 to 6; OQ-128, OQ-216, OQ-217): the paid booking saga's consumers. Bookings consumes
