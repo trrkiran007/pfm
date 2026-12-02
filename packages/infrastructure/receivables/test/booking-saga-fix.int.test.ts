@@ -213,7 +213,9 @@ describe('OQ-217 / F4 / F13 reservations: the reversed release, and whether a bo
     );
     expect(rows).toEqual([{ release_reason: 'reversed' }]);
     expect(await inTx(s, (tx) => tx.credit.liveReservationsOf!(booking))).toEqual([]);
-    expect(await codeOf(inTx(s, (tx) => tx.credit.releaseReservations!([r], 'reversed')))).toBe('23505');
+    expect(await codeOf(inTx(s, (tx) => tx.credit.releaseReservations!([r], 'reversed')))).not.toBeNull();
+    const again = await db.superPool.query(`SELECT 1 FROM receivables.advance_reservation WHERE releases_id = $1`, [r]);
+    expect(again.rows).toHaveLength(1);
   });
 
   it('R14 / F13: a booking had a reservation from its first reserve row on, released or not; another booking had none', async () => {

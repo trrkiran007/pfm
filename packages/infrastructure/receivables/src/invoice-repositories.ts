@@ -957,6 +957,16 @@ export class PgCreditRepository implements CreditRepository {
       );
   }
 
+  /** Fix F13 (owner ruling R14): whether the booking ever had a reservation (a reserve row, released or not). */
+  async anyReservationOf(bookingId: string): Promise<boolean> {
+    const { rows } = await this.client.query<{ found: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM receivables.advance_reservation r
+                       WHERE r.tenant_id = $1 AND r.property_id = $2 AND r.booking_id = $3 AND r.kind = 'reserve') AS found`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    return rows[0]?.found === true;
+  }
+
   async getLot(id: string): Promise<(CreditLotRow & { readonly reversed: boolean }) | null> {
     const { rows } = await this.client.query<{
       id: string;
@@ -970,7 +980,12 @@ export class PgCreditRepository implements CreditRepository {
       `SELECT l.id, l.account_id, l.credit_on::text AS credit_on, l.original_minor, l.origin,
               (l.original_minor - COALESCE((SELECT SUM(a.amount_minor) FROM receivables.credit_application a
                                              WHERE a.lot_id = l.id AND a.tenant_id = l.tenant_id
-                                               AND a.property_id = l.property_id), 0))::bigint AS remaining,
+                                               AND a.property_id = l.property_id), 0)
+                                -- Fix F5 (architect m1): a live reservation is not usable, so a reserved lot is never whole.
+                                - COALESCE((SELECT SUM(r.amount_minor) FROM receivables.advance_reservation r
+                                             WHERE r.lot_id = l.id AND r.tenant_id = l.tenant_id AND r.kind = 'reserve'
+                                               AND NOT EXISTS (SELECT 1 FROM receivables.advance_reservation x
+                                                                WHERE x.releases_id = r.id)), 0))::bigint AS remaining,
               EXISTS (SELECT 1 FROM receivables.advance_credit_reversal v WHERE v.lot_id = l.id) AS reversed
          FROM receivables.advance_credit l
         WHERE l.id = $1 AND l.tenant_id = $2 AND l.property_id = $3 AND l.deleted_at IS NULL`,
@@ -1238,6 +1253,33 @@ export class PgBookingChargeRepository implements BookingChargeRepository {
         this.actorId,
       ],
     );
+  }
+
+  /** Fix F3 (OQ-262): the booking's transaction-scoped advisory lock (tenant and booking in the key), held until the end. */
+  async lockBooking(bookingId: string): Promise<void> {
+    await this.client.query(
+      `SELECT pg_advisory_xact_lock(hashtextextended('receivables.booking:' || $1 || ':' || $2, 0))`,
+      [this.tenantId, bookingId],
+    );
+  }
+
+  /** Fix F3 (OQ-262, 0098): the booking closed before confirmation; the first reason stands. */
+  async close(bookingId: string, reason: 'expired' | 'cancelled' | 'rejected'): Promise<void> {
+    await this.client.query(
+      `INSERT INTO receivables.booking_closure (id, tenant_id, property_id, booking_id, reason, created_by, updated_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $6)
+       ON CONFLICT (tenant_id, property_id, booking_id) DO NOTHING`,
+      [this.ids.next(), this.tenantId, this.propertyId, bookingId, reason, this.actorId],
+    );
+  }
+
+  async isClosed(bookingId: string): Promise<boolean> {
+    const { rows } = await this.client.query<{ found: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM receivables.booking_closure
+                       WHERE tenant_id = $1 AND property_id = $2 AND booking_id = $3) AS found`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    return rows[0]?.found === true;
   }
 
   async get(bookingId: string): Promise<BookingChargeRow | null> {

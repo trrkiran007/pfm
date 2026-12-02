@@ -284,6 +284,17 @@ export class PgPaymentRepository implements PaymentRepository {
     return rows[0] ? toPayment(rows[0]) : null;
   }
 
+  /** Fix F13 (owner ruling R14): whether the booking has an online booking order in any state (review captures included). */
+  async anyBookingOrder(bookingId: string): Promise<boolean> {
+    const { rows } = await this.client.query<{ found: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM receivables.payment p
+                       WHERE p.tenant_id = $1 AND p.property_id = $2 AND p.booking_reference = $3
+                         AND p.purpose = 'booking' AND p.channel = 'online') AS found`,
+      [this.tenantId, this.propertyId, bookingId],
+    );
+    return rows[0]?.found === true;
+  }
+
   /** I5 slice 4 fix (BR-PAY-02): the payment of this property that recorded the credential's gateway payment, or null. */
   async byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null> {
     const { rows } = await this.client.query<PaymentDbRow>(
