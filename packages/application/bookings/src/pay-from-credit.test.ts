@@ -113,6 +113,12 @@ interface Probe {
   reserveCalls: ReserveInput[];
   reserveAnswer: Awaited<ReturnType<NonNullable<BookingCheckout['reserveCredit']>>>;
   releases: string[];
+  /** Fix F3 (OQ-262): each release as asked, with the reservation it names. */
+  releaseInputs: Record<string, unknown>[];
+  /** Fix F13 (R14): what Receivables' published query reports for the booking, and how often it was asked. */
+  activity: { order: boolean; reservation: boolean };
+  activityCalls: number;
+  switches: Booking[];
   orderExtras: unknown[];
   denials: number;
   locks: string[];
@@ -131,6 +137,10 @@ const newProbe = (over: Partial<Probe> = {}): Probe => ({
   reserveCalls: [],
   reserveAnswer: ok({ reservationId: RESERVATION, accountId: ACCOUNT, reservedMinor: 217_960n }),
   releases: [],
+  releaseInputs: [],
+  activity: { order: false, reservation: false },
+  activityCalls: 0,
+  switches: [],
   orderExtras: [],
   denials: 0,
   locks: [],
@@ -163,6 +173,12 @@ function fakeDeps(probe: Probe): BookingsDeps {
       },
       addReminders: async () => undefined,
       voidReminders: async () => undefined,
+      switchPaymentOption: async (b: Booking, expected: number) => {
+        if (probe.booking.version !== expected) return false;
+        probe.switches.push(b);
+        probe.booking = b;
+        return true;
+      },
     },
     payments: {
       forPayment: async () => null,
@@ -214,7 +230,13 @@ function fakeDeps(probe: Probe): BookingsDeps {
     releaseCredit: async (input) => {
       outside('checkout.releaseCredit');
       probe.releases.push(input.bookingId);
+      probe.releaseInputs.push({ ...input });
       return 1;
+    },
+    paymentActivity: async () => {
+      outside('checkout.paymentActivity');
+      probe.activityCalls += 1;
+      return probe.activity;
     },
   };
   let n = 0;
@@ -395,5 +417,162 @@ describe('AMN-04 / OQ-229 the snapshot travels to Receivables with the order and
         depositMinor: '100000',
       },
     });
+  });
+});
+
+const OTHER_RESERVATION = '0195f3a0-0000-7000-8000-0000000000ae';
+const decidedRow = (over: Partial<BookingPaymentRow> = {}): BookingPaymentRow => ({
+  id: '0195f3a0-0000-7000-8000-0000000007a1',
+  bookingId: BOOKING,
+  paymentId: null,
+  reservationId: OTHER_RESERVATION,
+  accountId: ACCOUNT,
+  amountMinor: 217_960n,
+  source: 'account_credit',
+  outcome: 'confirmed',
+  reason: null,
+  ...over,
+});
+
+describe('I6 slice 4 fix F1 / F3 (OQ-213, OQ-262): credit never confirms late and never leaks a reservation', () => {
+  it('OQ-213 / F1: a hold that lapsed after the reservation is 409 HOLD_EXPIRED; nothing is written and the reservation it made is released by its id', async () => {
+    for (const lockedAs of [
+      held({ holdExpiresAt: new Date(NOW.getTime() - 1000), version: 1 }),
+      held({ status: 'expired', version: 2 }),
+    ]) {
+      const probe = newProbe({ lockedAs });
+      const r = await pay(probe);
+      expect(!r.ok && r.error.code).toBe('HOLD_EXPIRED');
+      expect(probe.rows).toEqual([]);
+      expect(probe.outbox).toEqual([]);
+      expect(probe.booking.status).toBe(lockedAs.status);
+      expect(probe.releaseInputs).toEqual([
+        { tenantId: TENANT, propertyId: P, bookingId: BOOKING, reservationId: RESERVATION },
+      ]);
+    }
+  });
+
+  it('OQ-262 / F3: already paid by another decision: the reservation this request made (unused) is released by its id', async () => {
+    const probe = newProbe({ rows: [decidedRow()] });
+    const r = await pay(probe);
+    expect(!r.ok && r.error.code).toBe('INVALID_STATE');
+    expect(!r.ok && r.error.details).toEqual([{ reason: 'already_paid' }]);
+    expect(probe.releaseInputs).toEqual([
+      { tenantId: TENANT, propertyId: P, bookingId: BOOKING, reservationId: RESERVATION },
+    ]);
+  });
+
+  it('OQ-262 / F3: a reservation another decision already used (the confirming request named it) is never released', async () => {
+    const probe = newProbe({ rows: [decidedRow({ reservationId: RESERVATION })] });
+    const r = await pay(probe);
+    expect(!r.ok && r.error.code).toBe('INVALID_STATE');
+    expect(probe.releaseInputs).toEqual([]);
+  });
+
+  it('OQ-213: a refusal that is no decision (Receivables refused, nothing reserved) releases nothing', async () => {
+    const probe = newProbe({
+      reserveAnswer: err(domainError('HOLD_EXPIRED', 'The hold on this slot has expired; quote again')),
+    });
+    const r = await pay(probe);
+    expect(!r.ok && r.error.code).toBe('HOLD_EXPIRED');
+    expect(probe.releaseInputs).toEqual([]);
+  });
+});
+
+const switchTo = (
+  probe: Probe,
+  paymentOption: 'online' | 'account_credit',
+  version = 1,
+  actor: Actor = consumer,
+  requestHash = 'h-switch',
+) =>
+  new BookingPaymentService(fakeDeps(probe)).switchPaymentOption(
+    actor,
+    P,
+    BOOKING,
+    { paymentOption, version },
+    { key: 'k-switch', requestHash },
+    META,
+  );
+
+describe('R14 / OQ-253 / F13 the guarded switch between online and account credit', () => {
+  it('R14: the booker switches a live online hold to account_credit, and back; only the option and the version move', async () => {
+    const probe = newProbe({ booking: held({ paymentOption: 'online' }) });
+    const r = await switchTo(probe, 'account_credit');
+    expect(r.ok, JSON.stringify(!r.ok && r.error)).toBe(true);
+    expect(r.ok && r.value.status).toBe(200);
+    expect(r.ok && r.value.body).toMatchObject({ id: BOOKING, paymentOption: 'account_credit', version: 2 });
+    expect(probe.activityCalls).toBe(1);
+    expect(probe.switches).toHaveLength(1);
+    expect(probe.booking.charge).toEqual(CHARGE);
+    expect(probe.audits).toEqual(['bookings.booking.payment_option_changed']);
+    expect(probe.locks).toEqual(['booking']);
+    const back = newProbe({ booking: held({ paymentOption: 'account_credit' }) });
+    const b = await switchTo(back, 'online');
+    expect(b.ok && b.value.body).toMatchObject({ paymentOption: 'online', version: 2 });
+  });
+
+  it('R14: Receivables reports an online order or a credit reservation (any state): 409 INVALID_STATE payment_started, nothing written', async () => {
+    for (const activity of [
+      { order: true, reservation: false },
+      { order: false, reservation: true },
+    ]) {
+      const probe = newProbe({ booking: held({ paymentOption: 'online' }), activity });
+      const r = await switchTo(probe, 'account_credit');
+      expect(!r.ok && r.error.code).toBe('INVALID_STATE');
+      expect(!r.ok && r.error.details).toEqual([expect.objectContaining({ reason: 'payment_started' })]);
+      expect(probe.switches).toEqual([]);
+    }
+  });
+
+  it('R14: a booking_payment row of the booking (any outcome): 409 INVALID_STATE payment_started', async () => {
+    const probe = newProbe({
+      booking: held({ paymentOption: 'online' }),
+      rows: [decidedRow({ outcome: 'unplaced', reason: 'payment_reversed', source: 'online', reservationId: null })],
+    });
+    const r = await switchTo(probe, 'account_credit');
+    expect(!r.ok && r.error.details).toEqual([expect.objectContaining({ reason: 'payment_started' })]);
+    expect(probe.switches).toEqual([]);
+  });
+
+  it('R14 / BKG-04: a lapsed hold is 409 HOLD_EXPIRED; a stale version 409 VERSION_CONFLICT; the same option 409 INVALID_STATE', async () => {
+    const lapsed = await switchTo(
+      newProbe({ booking: held({ paymentOption: 'online', holdExpiresAt: NOW }) }),
+      'account_credit',
+    );
+    expect(!lapsed.ok && lapsed.error.code).toBe('HOLD_EXPIRED');
+    const stale = await switchTo(newProbe({ booking: held({ paymentOption: 'online' }) }), 'account_credit', 7);
+    expect(!stale.ok && stale.error.code).toBe('VERSION_CONFLICT');
+    const same = await switchTo(newProbe({ booking: held({ paymentOption: 'online' }) }), 'online');
+    expect(!same.ok && same.error.code).toBe('INVALID_STATE');
+  });
+
+  it('BR-ACC-01: staff 403; another member’s booking 404 with one denial row; Receivables is not asked', async () => {
+    const s = newProbe({ booking: held({ paymentOption: 'online' }) });
+    const r1 = await switchTo(s, 'account_credit', 1, staff);
+    expect(!r1.ok && r1.error.code).toBe('FORBIDDEN');
+    const other = newProbe({
+      booking: held({ paymentOption: 'online', memberId: '0195f3a0-0000-7000-8000-0000000000b2' }),
+    });
+    const r2 = await switchTo(other, 'account_credit');
+    expect(!r2.ok && r2.error.code).toBe('NOT_FOUND');
+    expect(other.denials).toBe(1);
+    expect(s.activityCalls + other.activityCalls).toBe(0);
+  });
+
+  it('ADR-0007: the same key answers the first answer; another request with it is 422 IDEMPOTENCY_KEY_REUSED', async () => {
+    const first = { id: BOOKING, paymentOption: 'account_credit' };
+    const probe = newProbe({ replay: { requestHash: 'h-switch', statusCode: 200, response: first } });
+    const r = await switchTo(probe, 'account_credit');
+    expect(r.ok && r.value).toEqual({ status: 200, body: first, replayed: true });
+    expect(probe.activityCalls).toBe(0);
+    const other = await switchTo(
+      newProbe({ replay: { requestHash: 'h-switch', statusCode: 200, response: first } }),
+      'account_credit',
+      1,
+      consumer,
+      'h-other',
+    );
+    expect(!other.ok && other.error.code).toBe('IDEMPOTENCY_KEY_REUSED');
   });
 });

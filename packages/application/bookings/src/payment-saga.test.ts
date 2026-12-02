@@ -9,6 +9,7 @@ import { describe, expect, it } from 'vitest';
 import {
   BOOKING_PAYMENT_CONSUMER,
   BOOKING_REVERSAL_CONSUMER,
+  BOOKING_UNPLACED_NOTICE_CONSUMER,
   BookingPaymentDecider,
   type PaymentSucceededInput,
 } from './payment-saga';
@@ -350,7 +351,8 @@ describe('ADR-0006 step 4 / BR-BKG-03 / OQ-216 the payment-succeeded consumer of
     ]);
     expect(probe.rows[0]).toMatchObject({ outcome: 'unplaced', reason: 'slot_taken' });
     expect(probe.counts).toEqual(['booking_payment_unplaced']);
-    expect(probe.sent).toEqual([{ templateKey: 'booking.payment_unplaced', recipient: { memberId: MEMBER } }]);
+    // F12 (OQ-261, A7): the payer is told from the committed payment-unplaced.v1 (notifyUnplaced), never after commit here.
+    expect(probe.sent).toEqual([]);
   });
 
   it('OQ-216: a booking that does not exist: unplaced booking_not_found with null booking facts; no lock taken', async () => {
@@ -425,6 +427,7 @@ describe('ADR-0006 step 6 / OQ-217 the payment-reversed consumer of Bookings', (
           cancelInitiator: null,
           refundMinor: '0',
           systemReason: 'payment_reversed',
+          previousStatus: 'pending_approval',
         }),
       },
     ]);
@@ -453,7 +456,13 @@ describe('ADR-0006 step 6 / OQ-217 the payment-reversed consumer of Bookings', (
     expect(probe.booking?.paymentReversedAt).toEqual(NOW);
     expect(probe.alerts).toEqual(['booking_payment_reversed']);
     expect(probe.audits).toEqual(['bookings.booking.payment_reversed']);
-    expect(probe.outbox).toEqual([]);
+    // F12 (R20, OQ-261, A7): the flag and its event in one transaction; the ops alert stays.
+    expect(probe.outbox).toEqual([
+      {
+        type: 'bookings.booking.payment-reversed.v1',
+        payload: { bookingId: BOOKING, paymentId: PAYMENT, amenityId: AMENITY, occurredAt: NOW.toISOString() },
+      },
+    ]);
   });
 
   it('OQ-217: a reversal that arrives before its payment was decided is recorded, so the later success confirms nothing', async () => {
@@ -483,5 +492,109 @@ describe('ADR-0006 step 6 / OQ-217 the payment-reversed consumer of Bookings', (
     const before = probe.updates.length;
     expect(await d.paymentReversed(reversed())).toBe('ignored');
     expect(probe.updates.length).toBe(before);
+  });
+});
+
+describe('I6 slice 4 fix pass: R18 late approval, R20 reversal event, F12 the unplaced notice from the outbox', () => {
+  it('OQ-256 / R18: a late payment of an expired staff-approval hold, slot free, moves it to pending approval (announced, recorded)', async () => {
+    const probe = newProbe({
+      booking: held({
+        status: 'expired',
+        amenitySnapshot: { mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'staff_approval' },
+      }),
+      amenity: amenityOf(true),
+    });
+    expect(await decider(probe).paymentSucceeded(succeeded())).toBe('pending_approval');
+    expect(probe.booking?.status).toBe('pending_approval');
+    expect(probe.locks).toEqual(['amenity', 'booking']);
+    expect(probe.outbox.map((e) => e.type)).toEqual(['bookings.booking.pending-approval.v1']);
+    expect(probe.rows).toEqual([
+      expect.objectContaining({ paymentId: PAYMENT, outcome: 'pending_approval', reason: null }),
+    ]);
+  });
+
+  it('OQ-256 / R18: the same late approval payment with its slot taken stays unplaced slot_taken', async () => {
+    const probe = newProbe({
+      booking: held({
+        status: 'expired',
+        amenitySnapshot: { mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'staff_approval' },
+      }),
+      amenity: amenityOf(true),
+      others: [
+        {
+          id: '0195f3a0-0000-7000-8000-0000000000ab',
+          startsAt: START,
+          blockedUntil: new Date(START.getTime() + 60 * MINUTE),
+          headCount: 1,
+          status: 'confirmed',
+          holdExpiresAt: null,
+          exclusive: true,
+        },
+      ],
+    });
+    expect(await decider(probe).paymentSucceeded(succeeded())).toBe('unplaced');
+    expect(probe.booking?.status).toBe('expired');
+    expect(probe.rows[0]).toMatchObject({ outcome: 'unplaced', reason: 'slot_taken' });
+  });
+
+  it('OQ-217 / F2: a held booking cancelled by its reversal names the status it left (held)', async () => {
+    const probe = newProbe({
+      rows: [
+        {
+          id: '0195f3a0-0000-7000-8000-0000000007a1',
+          bookingId: BOOKING,
+          paymentId: PAYMENT,
+          reservationId: null,
+          accountId: ACCOUNT,
+          amountMinor: 217_960n,
+          source: 'online',
+          outcome: 'confirmed',
+          reason: null,
+        },
+      ],
+    });
+    expect(await decider(probe).paymentReversed(reversed())).toBe('cancelled');
+    expect(probe.outbox[0]?.payload).toMatchObject({ previousStatus: 'held', systemReason: 'payment_reversed' });
+  });
+
+  it('F12 (BKG-10, OQ-261): the payer is told once from payment-unplaced.v1 (inbox, idempotency key = event id); a redelivery sends nothing', async () => {
+    const probe = newProbe();
+    const d = decider(probe);
+    const notice = {
+      eventId: '0195f3a0-0000-7000-8000-0000000001f1',
+      tenantId: TENANT,
+      propertyId: P,
+      payload: {
+        bookingId: BOOKING,
+        memberId: MEMBER,
+        paymentId: PAYMENT,
+        amountMinor: '217960',
+        outcome: 'slot_taken',
+      },
+    };
+    expect(await d.notifyUnplaced(notice)).toBe('sent');
+    expect(probe.sent).toEqual([{ templateKey: 'booking.payment_unplaced', recipient: { memberId: MEMBER } }]);
+    expect(probe.inbox.has(`${BOOKING_UNPLACED_NOTICE_CONSUMER}:${notice.eventId}`)).toBe(true);
+    expect(await d.notifyUnplaced(notice)).toBe('duplicate');
+    expect(probe.sent).toHaveLength(1);
+  });
+
+  it('F12: a payment whose booking was not found (no member) is recorded and nobody is told', async () => {
+    const probe = newProbe();
+    const r = await decider(probe).notifyUnplaced({
+      eventId: '0195f3a0-0000-7000-8000-0000000001f2',
+      tenantId: TENANT,
+      propertyId: P,
+      payload: {
+        bookingId: BOOKING,
+        memberId: null,
+        paymentId: PAYMENT,
+        amountMinor: '217960',
+        outcome: 'booking_not_found',
+      },
+    });
+    expect(r).toBe('skipped');
+    expect(probe.sent).toEqual([]);
+    expect(probe.inbox.size).toBe(1);
   });
 });
