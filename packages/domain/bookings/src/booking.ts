@@ -5,6 +5,7 @@ import type { BookingChargeSnapshot } from './charge-terms';
 import { amountNotPostable, BookingErrorCodes, invalidField, Issues } from './errors';
 import type { BookingState } from './booking-state';
 import type { CancellationTier } from './policy';
+import type { RefundSplit } from './refund';
 
 /**
  * I6 (OQ-213, OQ-214, OQ-215, 0092): how a paid booking is paid. `online` is the consumer's hosted checkout (slice 3);
@@ -121,6 +122,12 @@ export interface Booking {
   readonly pricedOn?: string | null;
   /** I6 slice 4 (OQ-217): when the payment of a confirmed booking was reversed; the booking stays confirmed. */
   readonly paymentReversedAt?: Date | null;
+  /**
+   * I6 slice 5 (BR-BKG-05, OQ-209, migration 0101): the refund a cancellation or rejection of a paid booking recorded, split into
+   * its fee, tax and deposit parts (their sum is `refundMinor`); written once with the transition, never changed. Null for a free
+   * booking and for every booking not cancelled or rejected.
+   */
+  readonly refundSplit?: RefundSplit | null;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;

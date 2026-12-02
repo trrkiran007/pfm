@@ -3,6 +3,7 @@ import { type Booking, type CancelInitiator } from './booking';
 import { transitionBooking, type BookingState } from './booking-state';
 import { BookingErrorCodes } from './errors';
 import { refundPercentFor, type CancellationTier } from './policy';
+import { bookingRefund, type BookingRefund } from './refund';
 
 const HOUR_MS = 3_600_000;
 const MINUTE_MS = 60_000;
@@ -88,19 +89,62 @@ export function approveBooking(b: Booking, now: Date, expectedVersion: number): 
   return move(b, 'confirmed', expectedVersion);
 }
 
-/** BKG-07: a pending booking is rejected with a reason (required). The reason is kept on the booking. */
+/**
+ * BKG-07: a pending booking is rejected with a reason (required). The reason is kept on the booking. I6 slice 5 (BKG-07): a paid
+ * pending booking records a full refund and its split (fee, tax and deposit); a free one keeps the I3 result (no refund).
+ */
 export function rejectBooking(
   b: Booking,
   reason: string,
-  _now: Date,
+  now: Date,
   expectedVersion: number,
 ): Result<Booking, DomainError> {
   const issue = reasonIssue(reason, true);
   if (issue) return err(issue);
   const moved = move(b, 'rejected', expectedVersion);
   if (!moved.ok) return moved;
-  return ok({ ...moved.value, decisionReason: reason.trim() });
+  return ok({
+    ...moved.value,
+    decisionReason: reason.trim(),
+    ...refundFields(b, bookingRefund(b, rejection('staff', now))),
+  });
 }
+
+/** OQ-222: the decision reason code of a paid booking the system rejected at its start (no initiator, OQ-224). */
+export const NOT_DECIDED_BEFORE_START = 'not_decided_before_start';
+
+/**
+ * OQ-222 / BKG-07: a paid booking still pending approval at its start (`now`, the injected clock, at or after the start) is
+ * rejected by the system with the reason code `not_decided_before_start` and a full refund (fee, tax and deposit). A free pending
+ * booking keeps the I3 behaviour and any other status is not the sweep's: INVALID_STATE. The version is bumped.
+ */
+export function rejectUndecidedAtStart(b: Booking, now: Date): Result<Booking, DomainError> {
+  if (!b.charge || b.status !== 'pending_approval' || now.getTime() < b.startsAt.getTime()) {
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'Only a paid booking pending approval at its start is rejected', [
+        { entity: 'Booking', from: b.status },
+      ]),
+    );
+  }
+  const t = transitionBooking(b.status, 'rejected', 'system');
+  if (!t.ok) return err(t.error);
+  return ok({
+    ...b,
+    status: 'rejected',
+    version: b.version + 1,
+    decisionReason: NOT_DECIDED_BEFORE_START,
+    cancelInitiator: null,
+    ...refundFields(b, bookingRefund(b, rejection('system', now))),
+  });
+}
+
+const rejection = (initiator: 'staff' | 'system', now: Date) => ({ action: 'reject' as const, initiator, now });
+
+/** The refund recorded on the booking: the total always, the split only for a paid booking (BR-BKG-05, OQ-209). */
+const refundFields = (b: Booking, r: BookingRefund): Pick<Booking, 'refundMinor' | 'refundSplit'> => ({
+  refundMinor: r.totalMinor,
+  refundSplit: b.charge ? { feeMinor: r.feeMinor, taxMinor: r.taxMinor, depositMinor: r.depositMinor } : null,
+});
 
 export interface CancelInput {
   readonly initiator: CancelInitiator;
@@ -110,10 +154,47 @@ export interface CancelInput {
   readonly expectedVersion: number;
 }
 
+/** The statuses a cancellation may leave (section 12 with OQ-10). */
+const CANCELLABLE: ReadonlySet<Booking['status']> = new Set(['held', 'pending_approval', 'confirmed']);
+
 /**
- * BKG-08 / BR-BKG-05 / AMN-09: cancel a held, pending or confirmed booking (section 12 and OQ-10). The refund is
- * computed from the tiers stored on the booking and recorded on it; a held booking (no money received) refunds 0. A consumer or staff cancellation after the
- * start is INVALID_STATE; a property (closure) cancellation is allowed at any time.
+ * BKG-08 / OQ-48: whether `initiator` may cancel `b` at `now`: a cancellable status (held, pending approval, confirmed), and before
+ * the start unless the property cancels (a closure may cancel at any time).
+ */
+function cancellable(b: Booking, initiator: CancelInitiator, now: Date): Result<true, DomainError> {
+  if (!CANCELLABLE.has(b.status)) {
+    const t = transitionBooking(b.status, 'cancelled', 'staff');
+    if (!t.ok) return err(t.error);
+  }
+  if (initiator !== 'property' && now.getTime() >= b.startsAt.getTime()) {
+    return err(
+      domainError(BookingErrorCodes.INVALID_STATE, 'The booking has already started and cannot be cancelled', [
+        { entity: 'Booking' },
+      ]),
+    );
+  }
+  return ok(true as const);
+}
+
+/**
+ * OQ-56 / BR-BKG-05: the refund a cancellation by `initiator` at `now` would record, without cancelling: the same pure function
+ * the cancellation uses, so the preview equals the refund recorded at that instant. A booking that could not be cancelled then
+ * has no preview (INVALID_STATE).
+ */
+export function previewCancellation(
+  b: Booking,
+  input: { readonly initiator: CancelInitiator; readonly now: Date },
+): Result<BookingRefund, DomainError> {
+  const c = cancellable(b, input.initiator, input.now);
+  if (!c.ok) return err(c.error);
+  return ok(bookingRefund(b, { action: 'cancel', initiator: input.initiator, now: input.now }));
+}
+
+/**
+ * BKG-08 / BR-BKG-05 / AMN-09: cancel a held, pending or confirmed booking (section 12 and OQ-10). The refund is computed from the
+ * snapshot stored on the booking (`bookingRefund`) and recorded with its split for a paid booking; a held booking (no money
+ * received) refunds 0. A consumer or staff cancellation after the start is INVALID_STATE; a property (closure) cancellation is
+ * allowed at any time.
  */
 export function cancelBooking(b: Booking, input: CancelInput): Result<Booking, DomainError> {
   const required = input.initiator !== 'consumer';
@@ -121,30 +202,14 @@ export function cancelBooking(b: Booking, input: CancelInput): Result<Booking, D
   if (issue) return err(issue);
   const v = checkVersion(b, input.expectedVersion);
   if (!v.ok) return err(v.error);
-  if (input.initiator !== 'property' && input.now.getTime() >= b.startsAt.getTime()) {
-    return err(
-      domainError(BookingErrorCodes.INVALID_STATE, 'The booking has already started and cannot be cancelled', [
-        { entity: 'Booking' },
-      ]),
-    );
-  }
+  const allowed = cancellable(b, input.initiator, input.now);
+  if (!allowed.ok) return allowed;
   const moved = move(b, 'cancelled', input.expectedVersion);
   if (!moved.ok) return moved;
-  // I6 slice 3 fix F2 (OQ-210, OQ-216, OQ-217): a held booking has received no money (its payment confirms it), so its
-  // cancellation refunds nothing, whoever cancels; tier refunds apply only once money was received.
-  const refund =
-    b.status === 'held'
-      ? 0n
-      : computeRefund({
-          feeMinor: b.feeMinor,
-          depositMinor: b.depositMinor,
-          tiers: b.cancellationTiers,
-          hoursBefore: hoursBeforeStart(b.startsAt, input.now),
-          initiator: input.initiator,
-        });
+  const refund = bookingRefund(b, { action: 'cancel', initiator: input.initiator, now: input.now });
   return ok({
     ...moved.value,
-    refundMinor: refund,
+    ...refundFields(b, refund),
     cancelInitiator: input.initiator,
     cancelReason: input.reason?.trim() ? input.reason.trim() : null,
   });
