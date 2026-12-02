@@ -776,6 +776,7 @@
   "billing.statement.entryType.payment_reversed": "Payment reversed",
   "billing.statement.entryType.cheque_bounced": "Cheque bounced",
   "billing.statement.entryType.allocation_cleared": "Cheque cleared",
+  "billing.statement.entryType.booking_refund": "Booking refund",
   "billing.seriesKind.receipt": "Receipts",
   "errors.ALLOCATION_STALE": "The invoices changed since this payment was recorded. Confirm with a fresh allocation or reject it.",
   "errors.COLLECTION_LINES_LIMIT": "This day has more than 1,000 reversal or pending lines, too many to show on one screen. Use the reports instead.",
