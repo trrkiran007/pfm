@@ -41,6 +41,16 @@ export interface BookingDto {
    * deposit (their sum is `refundMinor`); null for a free booking and before any refund. Optional for responses stored before.
    */
   readonly refundSplit?: RefundSplitDto | null;
+  /**
+   * I6 slice 6 (BKG-06, API-08): the Receivables ids of a paid booking where known: its staff offline payment and that payment's
+   * receipt, and its booking invoice once posted (ids only, never document numbers, ADR-0008). Absent for a free booking and on
+   * responses that were not read with them.
+   */
+  readonly paymentRefs?: {
+    readonly offlinePaymentId: string | null;
+    readonly receiptId: string | null;
+    readonly invoiceId: string | null;
+  };
 }
 
 /** BR-BKG-05: the parts of a refund, integer paise as decimal strings. */

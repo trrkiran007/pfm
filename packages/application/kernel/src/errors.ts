@@ -50,6 +50,8 @@ export const AppErrorCodes = {
   BOOKING_ACCOUNT_NOT_VISIBLE: 'BOOKING_ACCOUNT_NOT_VISIBLE',
   // I6 slice 4 (OQ-213): the account's usable credit does not cover the booking total (no mixed payment in MVP).
   INSUFFICIENT_CREDIT: 'INSUFFICIENT_CREDIT',
+  // I6 slice 6 (BKG-06, OQ-214): an offline booking payment that would wait for an approval cannot hold a slot (422).
+  BOOKING_PAYMENT_NEEDS_APPROVAL: 'BOOKING_PAYMENT_NEEDS_APPROVAL',
   // Receivables (I4, RWA-01, OQ-67, OQ-68, BR-MNY-05): documented in the receivables contract.
   ENTITY_CHANGE_BLOCKED: 'ENTITY_CHANGE_BLOCKED',
   ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',

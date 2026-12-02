@@ -205,7 +205,7 @@ export interface BookingFeeQuoteDto {
 }
 
 /** I6 slice 4 (OQ-229): the snapshot row Receivables keeps for a booking's invoice. */
-const chargeRowOf = (bookingId: string, accountId: string, c: BookingChargeSnapshotInput) => ({
+export const chargeRowOf = (bookingId: string, accountId: string, c: BookingChargeSnapshotInput) => ({
   bookingId,
   accountId,
   collectingEntityId: c.collectingEntityId,

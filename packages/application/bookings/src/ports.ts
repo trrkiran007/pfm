@@ -172,6 +172,22 @@ export interface BookingCreditReservation {
   readonly reservedMinor: bigint;
 }
 
+/** I6 slice 6 (BKG-06, OQ-214): the offline details staff take (the amount is the snapshot total, checked before the hold). */
+export interface StaffOfflineDetails {
+  readonly mode: 'cash' | 'bank_transfer' | 'upi' | 'demand_draft';
+  /** YYYY-MM-DD: the property-local day the money was received. */
+  readonly receivedOn: string;
+  readonly reference: string | null;
+  readonly bankName: string | null;
+}
+
+/** I6 slice 6 (BKG-06, API-08): the Receivables ids of a paid booking, where known (ids only, never numbers). */
+export interface BookingPaymentRefs {
+  readonly offlinePaymentId: string | null;
+  readonly receiptId: string | null;
+  readonly invoiceId: string | null;
+}
+
 export interface BookingCheckout {
   openOrder(
     input: {
@@ -229,6 +245,67 @@ export interface BookingCheckout {
     readonly propertyId: string;
     readonly bookingId: string;
   }): Promise<{ readonly order: boolean; readonly reservation: boolean }>;
+  /**
+   * I6 slice 6 (BKG-06, OQ-214): before any hold, whether the staff member's offline payment of `amountMinor` would post at once
+   * (a cheque is 400 on mode; front desk records cash only: 403; a payment needing approval is 422
+   * BOOKING_PAYMENT_NEEDS_APPROVAL). Read-only.
+   */
+  offlinePlan?(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly timezone: string;
+    readonly amountMinor: bigint;
+    readonly offline: StaffOfflineDetails;
+    readonly actor: Actor;
+  }): Promise<Result<true, DomainError>>;
+  /**
+   * I6 slice 6 (BKG-06, OQ-214, OQ-259): records the offline payment of a staff booking's hold in Receivables' own transaction
+   * (posted `success` with the booking as its reference, its receipt issued, its whole amount reserved for the booking, the
+   * snapshot kept); idempotent per booking. 409 HOLD_EXPIRED for a booking closed meanwhile, 409 COLLECTING_ENTITY_CHANGED, 422
+   * BOOKING_PAYMENT_NEEDS_APPROVAL when the settings changed since the plan.
+   */
+  recordOffline?(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly timezone: string;
+    readonly bookingId: string;
+    readonly party: BookingCreditParty;
+    readonly amountMinor: bigint;
+    readonly charge: BookingChargeSnapshot;
+    readonly offline: StaffOfflineDetails;
+    readonly actor: Actor;
+    readonly meta: RequestMeta;
+  }): Promise<
+    Result<
+      {
+        readonly paymentId: string;
+        readonly receiptId: string;
+        readonly accountId: string;
+        readonly amountMinor: bigint;
+      },
+      DomainError
+    >
+  >;
+  /**
+   * I6 slice 6 (BKG-06, OQ-215, OQ-259): keeps the add-to-invoice charge of a staff booking's hold (the booking invoice is posted
+   * from it at confirmation) and answers the booking's account; no money moves. Idempotent per booking.
+   */
+  chargeToInvoice?(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly timezone: string;
+    readonly bookingId: string;
+    readonly party: BookingCreditParty;
+    readonly charge: BookingChargeSnapshot;
+    readonly actor: Actor;
+    readonly meta: RequestMeta;
+  }): Promise<Result<{ readonly accountId: string }, DomainError>>;
+  /** I6 slice 6 (BKG-06, API-08): the offline payment, receipt and booking invoice ids of bookings, where known; read-only. */
+  paymentRefs?(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly bookingIds: readonly string[];
+  }): Promise<ReadonlyMap<string, BookingPaymentRefs>>;
   /** Fix F3 (OQ-218): the payment state as Receivables holds it now (a replay reads it live); null when not found. */
   orderState(input: {
     readonly tenantId: string;
@@ -405,7 +482,8 @@ export interface BookingPaymentRow {
   readonly reservationId: string | null;
   readonly accountId: string;
   readonly amountMinor: bigint;
-  readonly source: 'online' | 'account_credit';
+  /** I6 slice 6 (BKG-06, migration 0104): a staff offline payment (its payment id) or an add-to-invoice charge (neither id). */
+  readonly source: 'online' | 'account_credit' | 'offline' | 'add_to_invoice';
   readonly outcome: 'confirmed' | 'pending_approval' | 'unplaced';
   /** The unplaced outcome code (OQ-216), or `payment_reversed` for a reversal seen first; null when it confirmed. */
   readonly reason: string | null;

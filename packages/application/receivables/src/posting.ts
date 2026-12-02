@@ -1,6 +1,7 @@
 import { abort, auditBy, must, type RequestMeta } from '@propsquare/application-kernel';
 import {
   dueDateFor,
+  nextRecurringDueDate,
   financialYearCode,
   formatNumber,
   invoiceMachine,
@@ -76,6 +77,11 @@ export interface PostingDraft {
   readonly roundOffEnabled?: boolean;
   /** OQ-02: the original due date of an opening due; an ad-hoc invoice takes the property's offset. */
   readonly dueDate?: LocalDate;
+  /**
+   * I6 slice 6 (BKG-06, OQ-215, OQ-81): an add-to-invoice booking invoice is due on the property's next recurring due date (the
+   * next invoice day after the posting day plus the due offset), from the billing settings read under the posting gate.
+   */
+  readonly dueRule?: 'next_recurring';
   /** I4 slice 5 (OQ-03): a recurring draft names its plan and period, and the run that posts it. */
   readonly recurring?: { readonly feePlanId: string; readonly periodStart: LocalDate; readonly periodEnd: LocalDate };
   readonly runId?: string;
@@ -354,7 +360,11 @@ export async function postInvoices(
     const number = must(
       formatNumber({ prefix: allocated.prefix, financialYearCode: fyCode, sequence: allocated.sequence }),
     );
-    const dueDate = p.draft.dueDate ?? dueDateFor(today, settings.dueOffsetDays);
+    const dueDate =
+      p.draft.dueDate ??
+      (p.draft.dueRule === 'next_recurring'
+        ? nextRecurringDueDate(today, settings)
+        : dueDateFor(today, settings.dueOffsetDays));
     const total = p.totals.totalMinor;
     // m1 / CLAUDE.md section 12: every state change of an invoice goes through the state machine.
     const settlement = must(settlementOf(total, p.allocated));

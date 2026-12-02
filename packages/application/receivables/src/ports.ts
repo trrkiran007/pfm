@@ -1604,6 +1604,20 @@ export interface PaymentRepository {
   liveBookingOrder?(bookingId: string): Promise<PaymentRow | null>;
   /** Fix F13 (R14): whether the booking has an online booking order in any state (a review capture included). */
   anyBookingOrder?(bookingId: string): Promise<boolean>;
+  /** I6 slice 6 (BKG-06, OQ-214, migration 0105): the one offline payment of a staff booking, or null. */
+  offlineBookingPayment?(bookingId: string): Promise<PaymentRow | null>;
+  /**
+   * I6 slice 6 (BKG-06, API-08): per booking id, its offline payment, that payment's receipt and its live booking invoice, where
+   * they exist (ids only). Bookings with none of them are absent.
+   */
+  bookingRefsOf?(
+    bookingIds: readonly string[],
+  ): Promise<
+    ReadonlyMap<
+      string,
+      { readonly offlinePaymentId: string | null; readonly receiptId: string | null; readonly invoiceId: string | null }
+    >
+  >;
   /** I5 slice 4 fix (BR-PAY-02): the payment of the property that recorded this gateway payment of the credential, or null. */
   byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null>;
   /** I5 slice 4 fix (OQ-141): the gateway payment ids already recorded on any payment of this credential's order. */

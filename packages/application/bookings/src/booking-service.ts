@@ -49,7 +49,8 @@ import { auditDenialAfter, enterBooking, notFoundAudited, type BookingEntered, t
 import { BookingEvents, bookingPayload } from './events';
 import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
-import type { BookingListFilter, BookingsDeps, BookingsTx, R } from './ports';
+import type { BookingListFilter, BookingsDeps, BookingsTx, R, StaffOfflineDetails } from './ports';
+import { StaffBookingSettlement, isStaffSettled } from './staff-booking';
 import { billingDisabled, billingEnabled, priceSelection, reportInvariant } from './quote-charge';
 
 const HOUR_MS = 3_600_000;
@@ -95,6 +96,11 @@ export interface CreateBookingInput {
    * interim 422 PAID_BOOKING_NOT_AVAILABLE until its slice (OQ-40). A free selection takes none.
    */
   readonly paymentOption?: PaymentOption | null;
+  /**
+   * I6 slice 6 (BKG-06, OQ-214): staff naming `offline` give the money taken: the mode, the amount (the booking total, no part
+   * payment), the property-local day it was received and an optional reference and bank. Refused with any other option.
+   */
+  readonly offline?: (StaffOfflineDetails & { readonly amountMinor: bigint }) | null;
   /** ADR-0007: the Idempotency-Key and the request hash computed by presentation. */
   readonly idempotency: { readonly key: string; readonly requestHash: string };
 }
@@ -155,13 +161,27 @@ export class BookingService {
           ),
         );
       }
-      return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
+      const first = stored.response as BookingDto;
+      // I6 slice 6 (BKG-06, ADR-0007): a staff offline or add-to-invoice booking stored at its hold resumes on a replay; every
+      // step after the hold is idempotent per booking, so the same key never takes a second payment or charge.
+      if (isStaffSettled(first))
+        return this.staffSettlement().settle(actor, scope, propertyId, first.id, input, meta, {
+          status: stored.statusCode,
+          replayed: true,
+        });
+      return ok({ status: stored.statusCode, body: first, replayed: true });
     }
     if (!input.acceptedTermsHash) {
       return err(domainError(BookingErrorCodes.TERMS_NOT_ACCEPTED, 'The booking terms must be accepted first'));
     }
     if (input.paymentOption != null && !(PAYMENT_OPTIONS as readonly string[]).includes(input.paymentOption))
       return err(validation('paymentOption', `must be one of ${PAYMENT_OPTIONS.join(', ')}`));
+    // I6 slice 6 (BKG-06, OQ-214): offline details go with staff naming `offline`, and staff naming it give them.
+    const offline = input.offline ?? null;
+    if (offline !== null && input.paymentOption !== 'offline')
+      return err(validation('offline', 'only with paymentOption offline'));
+    if (!scope.own && input.paymentOption === 'offline' && offline === null)
+      return err(validation('offline', 'required with paymentOption offline: the mode, amount and received date'));
     if (scope.hasUnits && input.unitId === null) return err(validation('unitId', 'required in a property with units'));
     if (input.unitId !== null && !isUuid(input.unitId)) return err(validation('unitId', 'must be a UUID or null'));
 
@@ -175,8 +195,17 @@ export class BookingService {
     // aborts; only an internal invariant (F6) is answered here.
     const prePriced = await this.prePrice(actor, scope, propertyId, input);
     if (!prePriced.ok) return prePriced;
+    // I6 slice 6 (BKG-06, OQ-214): staff offline money is checked before any hold: the whole total (no part payment), and a
+    // payment Receivables would send for approval is refused (422 BOOKING_PAYMENT_NEEDS_APPROVAL); nothing is written.
+    if (!scope.own && offline !== null && prePriced.value?.outcome.ok) {
+      const totalMinor = prePriced.value.outcome.value.totalMinor;
+      if (offline.amountMinor !== totalMinor)
+        return err(validation('offline.amount', `must equal the booking total (${totalMinor} paise); no part payment`));
+      const plan = await this.staffSettlement().plan(actor, scope, propertyId, totalMinor, offline);
+      if (!plan.ok) return plan;
+    }
 
-    return auditDenialAfter(this.d, actor, 'booking:create', scope, propertyId, meta, (deny) =>
+    const created = await auditDenialAfter(this.d, actor, 'booking:create', scope, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
           ok(
@@ -199,6 +228,38 @@ export class BookingService {
           ),
         ),
       ),
+    );
+    // I6 slice 6 (BKG-06): a staff offline or add-to-invoice hold goes on to Receivables and the decision (ADR-0006).
+    if (created.ok && !created.value.replayed && isStaffSettled(created.value.body))
+      return this.staffSettlement().settle(actor, scope, propertyId, created.value.body.id, input, meta, {
+        status: created.value.status,
+        replayed: false,
+      });
+    if (created.ok && !created.value.replayed)
+      return ok({
+        ...created.value,
+        body: (await this.withRefs(scope.tenantId, propertyId, [created.value.body]))[0]!,
+      });
+    return created;
+  }
+
+  private staffSettlement(): StaffBookingSettlement {
+    return new StaffBookingSettlement(this.d);
+  }
+
+  /**
+   * I6 slice 6 (BKG-06, API-08): the Receivables ids of the paid bookings among `dtos` (its published read, batched, may be
+   * stale); free bookings and a read without the query are answered as they are.
+   */
+  private async withRefs(tenantId: string, propertyId: string, dtos: readonly BookingDto[]): Promise<BookingDto[]> {
+    const paid = dtos.filter((b) => b.paymentOption != null).map((b) => b.id);
+    const refsOf = this.d.checkout?.paymentRefs?.bind(this.d.checkout);
+    if (paid.length === 0 || !refsOf) return [...dtos];
+    const refs = await refsOf({ tenantId, propertyId, bookingIds: paid });
+    return dtos.map((b) =>
+      b.paymentOption != null
+        ? { ...b, paymentRefs: refs.get(b.id) ?? { offlinePaymentId: null, receiptId: null, invoiceId: null } }
+        : b,
     );
   }
 
@@ -636,7 +697,7 @@ export class BookingService {
         { type: 'booking', id: bookingId },
         meta,
       );
-    return ok(toBookingDto(found));
+    return ok((await this.withRefs(e.value.tenantId, propertyId, [toBookingDto(found)]))[0]!);
   }
 
   private async readPage(
@@ -650,7 +711,10 @@ export class BookingService {
     const page = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, (tx) =>
       tx.bookings.list(filter, { limit, ...(cursor ? { cursor } : {}) }),
     );
-    return ok({ items: page.items.map(toBookingDto), nextCursor: page.nextCursor });
+    return ok({
+      items: await this.withRefs(e.tenantId, propertyId, page.items.map(toBookingDto)),
+      nextCursor: page.nextCursor,
+    });
   }
 }
 

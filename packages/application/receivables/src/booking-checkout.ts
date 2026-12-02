@@ -1,5 +1,5 @@
 import type { ConvenienceFeeMethod } from '@propsquare/domain-receivables';
-import { ok, type DomainError, type Result } from '@propsquare/shared-kernel';
+import { ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
 import type {
   BookingChargeSnapshotInput,
   BookingCreditRequest,
@@ -8,6 +8,14 @@ import type {
   BookingOrderRequest,
   OnlinePaymentService,
 } from './online-payments';
+import type {
+  BookingInvoiceChargeRequest,
+  BookingOfflineDetails,
+  BookingOfflineRecorded,
+  BookingOfflineRequest,
+  BookingPaymentRefs,
+  BookingStaffPayments,
+} from './booking-staff-payments';
 import type { PaymentRow } from './ports';
 
 export type {
@@ -41,7 +49,47 @@ export interface BookingOrder {
  * MODULE_DISABLED (billing). Account credit and offline booking payments arrive with slices 4 and 6.
  */
 export class BookingCheckout {
-  constructor(private readonly online: OnlinePaymentService) {}
+  constructor(
+    private readonly online: OnlinePaymentService,
+    /** I6 slice 6 (BKG-06): the staff booking commands (absent where staff bookings are not bound). */
+    private readonly staff?: BookingStaffPayments,
+  ) {}
+
+  private staffCommands(): BookingStaffPayments {
+    if (!this.staff) throw new Error('the staff booking commands are not bound');
+    return this.staff;
+  }
+
+  /** I6 slice 6 (BKG-06, OQ-214): whether an offline booking payment would post at once (422 when it needs an approval). */
+  offlinePlan(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly timezone: string;
+    readonly amountMinor: bigint;
+    readonly offline: BookingOfflineDetails;
+    readonly actor: Actor;
+  }): Promise<Result<true, DomainError>> {
+    return this.staffCommands().offlinePlan(input);
+  }
+
+  /** I6 slice 6 (BKG-06, OQ-214): records the offline payment of a staff booking's hold; idempotent per booking. */
+  recordOffline(input: BookingOfflineRequest): Promise<Result<BookingOfflineRecorded, DomainError>> {
+    return this.staffCommands().recordOffline(input);
+  }
+
+  /** I6 slice 6 (BKG-06, OQ-215): keeps the add-to-invoice charge of a staff booking and names its account; idempotent. */
+  chargeToInvoice(input: BookingInvoiceChargeRequest): Promise<Result<{ readonly accountId: string }, DomainError>> {
+    return this.staffCommands().chargeToInvoice(input);
+  }
+
+  /** I6 slice 6 (BKG-06, API-08): the offline payment, receipt and booking invoice ids of bookings, where known. */
+  paymentRefs(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly bookingIds: readonly string[];
+  }): Promise<ReadonlyMap<string, BookingPaymentRefs>> {
+    return this.staff ? this.staff.paymentRefs(input) : Promise.resolve(new Map());
+  }
 
   async openOrder(
     input: BookingOrderRequest,

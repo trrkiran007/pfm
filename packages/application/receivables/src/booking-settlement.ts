@@ -254,6 +254,9 @@ export class BookingSettlement {
               source: 'booking',
               bookingId: f.bookingId,
               roundOffEnabled: lines.value.roundOffEnabled,
+              // I6 slice 6 (BKG-06, OQ-215): an add-to-invoice booking is billed unpaid, due with the next recurring invoice;
+              // free credit is still applied as for any posted invoice (BR-BIL-05).
+              ...(f.paymentOption === 'add_to_invoice' ? { dueRule: 'next_recurring' as const } : {}),
             },
           ],
           { entityId: charge.collectingEntityId },

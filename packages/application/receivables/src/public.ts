@@ -22,5 +22,15 @@ export {
   type BookingOrder,
   type BookingOrderRequest,
 } from './booking-checkout';
+// I6 slice 6 (BKG-06, OQ-214, OQ-215): the staff booking commands (offline payment, add to the next invoice), bound into
+// BookingCheckout by the composition root.
+export {
+  BookingStaffPayments,
+  type BookingInvoiceChargeRequest,
+  type BookingOfflineDetails,
+  type BookingOfflineRecorded,
+  type BookingOfflineRequest,
+  type BookingPaymentRefs,
+} from './booking-staff-payments';
 // I6 slice 4 (ADR-0006 step 5, OQ-212): the consumer of the Bookings decisions (the worker binds it).
 export { BookingSettlement, BOOKING_SETTLEMENT_CONSUMER, BOOKING_SETTLEMENT_EVENTS } from './booking-settlement';

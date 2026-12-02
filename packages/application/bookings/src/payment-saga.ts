@@ -6,6 +6,7 @@ import {
   lateSlotCheck,
   overlapsAnyBlackout,
   type ArrivalDecision,
+  type ArrivalSource,
   type ArrivingPayment,
   type Booking,
   type UnplacedOutcome,
@@ -50,6 +51,8 @@ export interface PaymentSucceededInput {
     readonly purpose?: 'invoices' | 'booking' | undefined;
     readonly bookingId?: string | undefined;
     readonly captureReview?: 'amount_mismatch' | 'second_capture' | undefined;
+    /** I6 slice 6 (BKG-06): an offline payment of a staff booking is decided as `offline` (the booking's option). */
+    readonly channel?: 'online' | 'offline' | undefined;
   };
 }
 
@@ -130,7 +133,7 @@ export async function applyArrival(
     readonly amountMinor: bigint;
     readonly paymentId: string | null;
     readonly reservationId: string | null;
-    readonly source: 'online' | 'account_credit';
+    readonly source: ArrivalSource;
     readonly now: Date;
   },
 ): Promise<BookingPaymentRow> {
@@ -273,9 +276,12 @@ export class BookingPaymentDecider {
         booking !== null &&
         !(booking.status === 'held' && booking.holdExpiresAt !== null && booking.holdExpiresAt > now);
       const slot = needsSlot && booking ? await lateSlotOf(tx, booking, now) : 'free';
-      const decision = decidePaymentArrival({ booking, payment, alreadyPaid, slot, now, source: 'online' });
-      // Fix F1: only reserved account credit is ever refused (never an online payment).
-      if (decision.kind === 'refused') throw new Error(`online payment ${p.paymentId} met a credit-only refusal`);
+      // I6 slice 6 (BKG-06): a staff offline payment for a booking is decided here too when its recording request never decided
+      // it (a crash between Receivables' commit and the decision); the booking_payment row per payment id keeps it once.
+      const source = p.channel === 'offline' ? ('offline' as const) : ('online' as const);
+      const decision = decidePaymentArrival({ booking, payment, alreadyPaid, slot, now, source });
+      // Fix F1: only reserved account credit (and an add-to-invoice charge) is ever refused, never a payment.
+      if (decision.kind === 'refused') throw new Error(`payment ${p.paymentId} met a credit-only refusal`);
       await applyArrival(tx, this.d, decision, {
         tenantId: e.tenantId,
         propertyId: scope.propertyId,
@@ -285,7 +291,7 @@ export class BookingPaymentDecider {
         amountMinor,
         paymentId: p.paymentId,
         reservationId: null,
-        source: 'online',
+        source,
         now,
       });
       if (decision.kind === 'confirm') return done(decision.booking.status as 'confirmed' | 'pending_approval');

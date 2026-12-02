@@ -69,9 +69,8 @@ const POLICY: CancellationTier[] = [
 const PAID: PriceTable = {
   basis: 'per_slot',
   standardMinor: 50_000n,
-  peakMinor: null,
+  peak: null,
   weekendMinor: null,
-  peakWindows: [],
   depositMinor: 100_000n,
   currency: 'INR',
   chargeHeadId: HEAD,
