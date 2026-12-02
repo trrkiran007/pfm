@@ -56,6 +56,8 @@ export interface BookingChargeSnapshotInput {
 const MAX_RATE_BP = 10_000;
 /** BR-MNY-02: round-off is to the whole rupee, so it is never more than half a rupee either way (F7). */
 const MAX_ROUND_OFF_MINOR = 50n;
+/** OQ-257 (fix F15): half a rupee rounds up, so a round-off is -49..+50 paise, the bound migration 0095 checks. */
+const MIN_ROUND_OFF_MINOR = -49n;
 
 /**
  * F6 (architect m1): Receivables answered a price that is not the price of the quote. That is an internal invariant broken,
@@ -96,7 +98,7 @@ export function bookingChargeSnapshot(
   const feeTax = c.fee?.taxMinor ?? 0n;
   if (feeTax < 0n || c.taxMinor !== feeTax) return err(mismatch('tax', 'the tax is the tax of the fee line'));
   if (!c.roundOffEnabled && c.roundOffMinor !== 0n) return err(mismatch('roundOff', 'round-off is off'));
-  if (c.roundOffMinor > MAX_ROUND_OFF_MINOR || c.roundOffMinor < -MAX_ROUND_OFF_MINOR)
+  if (c.roundOffMinor > MAX_ROUND_OFF_MINOR || c.roundOffMinor < MIN_ROUND_OFF_MINOR)
     return err(mismatch('roundOff', 'a round-off is to the whole rupee (at most 50 paise either way)'));
   if (c.totalMinor !== input.feeMinor + c.taxMinor + c.depositMinor + c.roundOffMinor)
     return err(mismatch('total', 'the total is the sum of the fee, tax, deposit and round-off'));

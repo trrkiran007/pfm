@@ -39,7 +39,12 @@ export type ArrivalDecision =
       /** True when the hold had lapsed at `now` (BR-BKG-03); false for a live hold. */
       readonly late: boolean;
     }
-  | { readonly kind: 'unplaced'; readonly outcome: UnplacedOutcome };
+  | { readonly kind: 'unplaced'; readonly outcome: UnplacedOutcome }
+  /**
+   * Fix F1 (OQ-213): reserved account credit arrived for a hold that is no longer live. Credit never confirms late (only a
+   * payment does, OQ-09); the caller answers 409 HOLD_EXPIRED and releases the reservation. Never announced as unplaced.
+   */
+  | { readonly kind: 'refused'; readonly reason: 'hold_expired' };
 
 export interface ArrivalInput {
   /** The booking read under the amenity lock and its own row lock; null when the tenant has no such booking. */
@@ -71,8 +76,9 @@ const unplaced = (outcome: UnplacedOutcome): ArrivalDecision => ({ kind: 'unplac
  * OQ-128); a capture flagged for review (OQ-142); a booking already paid; a closed booking (cancelled, rejected) or money of
  * another kind than the booking's option; an amount other than the snapshot total; a start already passed (the injected clock);
  * then a live hold confirms (or waits for staff approval), and a lapsed or expired hold confirms late only when its slot is
- * free. An expired hold of a staff-approval amenity has no legal move to pending approval (section 12: only expired ->
- * confirmed, OQ-09), so it is unplaced `booking_closed` (OQ-256 proposed).
+ * free: to confirmed, or to pending approval on a staff-approval amenity (OQ-256, owner ruling R18: the payment-event edge
+ * expired -> pending_approval). Account credit (fix F1) confirms only a live hold: a lapsed or expired one is `refused`
+ * `hold_expired`, after the earlier checks.
  */
 export function decidePaymentArrival(input: ArrivalInput): ArrivalDecision {
   const b = input.booking;
@@ -87,8 +93,8 @@ export function decidePaymentArrival(input: ArrivalInput): ArrivalDecision {
   const approval = b.amenitySnapshot.approvalMode === 'staff_approval';
   const live = b.status === 'held' && b.holdExpiresAt !== null && b.holdExpiresAt.getTime() > input.now.getTime();
   if (!live) {
+    if (input.source === 'account_credit') return { kind: 'refused', reason: 'hold_expired' };
     if (input.slot !== 'free') return unplaced(input.slot);
-    if (b.status === 'expired' && approval) return unplaced('booking_closed');
   }
   const to: BookingState = approval ? 'pending_approval' : 'confirmed';
   const moved = transitionBooking(b.status, to, 'payment_event');

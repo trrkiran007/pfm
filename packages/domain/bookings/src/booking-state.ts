@@ -16,8 +16,8 @@ export const BOOKING_STATES = [
 export type BookingState = (typeof BOOKING_STATES)[number];
 
 /**
- * Who asks for a transition. Only the payment-event handler (I6) may move an expired hold to confirmed (OQ-09);
- * every other caller uses the default.
+ * Who asks for a transition. Only the payment-event handler (I6) may move an expired hold to confirmed (OQ-09) or, on a
+ * staff-approval amenity, to pending approval (OQ-256, owner ruling R18); every other caller uses the default.
  */
 export type TransitionTrigger = 'payment_event' | 'staff' | 'consumer' | 'system';
 
@@ -43,10 +43,10 @@ export function transitionBooking(
   to: BookingState,
   trigger: TransitionTrigger = 'staff',
 ): Result<BookingState, DomainError> {
-  if (from === 'expired' && to === 'confirmed') {
+  if (from === 'expired' && (to === 'confirmed' || to === 'pending_approval')) {
     if (trigger === 'payment_event') return ok(to);
     return err(
-      domainError(BookingErrorCodes.INVALID_STATE, 'Booking cannot move from expired to confirmed outside a payment', [
+      domainError(BookingErrorCodes.INVALID_STATE, `Booking cannot move from expired to ${to} outside a payment`, [
         { entity: 'Booking', from, to, trigger },
       ]),
     );
