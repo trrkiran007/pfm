@@ -658,6 +658,26 @@ export class DrizzleBookingRepository implements BookingRepository {
     return rows.length === 1;
   }
 
+  /**
+   * Fix F13 (owner ruling R14, OQ-253): writes only the payment option and version of a held booking (optimistic on the version).
+   * The database guard (migration 0100) allows exactly online <-> account_credit while held with no booking_payment row.
+   */
+  async switchPaymentOption(b: Booking, expectedVersion: number): Promise<boolean> {
+    const rows = await this.db
+      .update(s.booking)
+      .set({
+        paymentOption: b.paymentOption ?? null,
+        version: b.version,
+        updatedAt: sql`now()`,
+        updatedBy: this.actorUserId,
+      })
+      .where(
+        and(eq(s.booking.id, b.id), eq(s.booking.propertyId, this.propertyId), eq(s.booking.version, expectedVersion)),
+      )
+      .returning({ id: s.booking.id });
+    return rows.length === 1;
+  }
+
   async lockClosableOverlapping(amenityId: string, from: Date, to: Date): Promise<Booking[]> {
     const rows = await this.select()
       .from(s.booking)
