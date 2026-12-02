@@ -414,6 +414,23 @@ export const PaymentOptionSchema = z
   .enum(['online', 'offline', 'account_credit', 'add_to_invoice'])
   .openapi('BookingPaymentOption');
 
+/**
+ * I6 slice 6 (BKG-06, OQ-214): the money staff took offline for a member's paid booking: the mode (never a cheque), the amount
+ * (the booking total in integer paise: no part payment), the property-local day it was received (not in the future; back-dated
+ * beyond the property's window, or front-desk cash above its limit, needs an approval and is refused) and an optional reference
+ * and bank. The payment is recorded with its receipt; no instrument photo is taken here.
+ */
+export const BookingOfflinePaymentSchema = z
+  .object({
+    mode: z.enum(['cash', 'bank_transfer', 'upi', 'demand_draft']),
+    amount: Paise.openapi({ description: 'The booking total in integer paise (no part payment).' }),
+    receivedOn: LocalDate.openapi({ description: 'The property-local day the money was received.' }),
+    reference: z.string().trim().min(1).max(100).nullish().openapi({ example: 'UTR-SYNTH-0601' }),
+    bankName: z.string().trim().min(1).max(100).nullish().openapi({ example: 'Synthetic Test Bank' }),
+  })
+  .strict()
+  .openapi('BookingOfflinePayment');
+
 /** BKG-03 / BKG-06: `acceptedTermsHash` is the termsHash of the quote the booker saw (BKG-02). */
 export const CreateBookingBody = z
   .object({
@@ -432,7 +449,11 @@ export const CreateBookingBody = z
     }),
     paymentOption: PaymentOptionSchema.nullish().openapi({
       description:
-        'BKG-04 (I6 slice 3): how a paid selection is paid. A consumer naming `online` gets a hold (status held, holdExpiresAt) and then opens its payment order. Absent, null, `account_credit` (slice 4), `offline` and `add_to_invoice` (staff, slice 6), and staff naming `online`, are still 422 PAID_BOOKING_NOT_AVAILABLE. A free selection naming any option is 400 VALIDATION_FAILED on paymentOption.',
+        'BKG-04 (I6 slice 3): how a paid selection is paid. A consumer naming `online` gets a hold (status held, holdExpiresAt) and then opens its payment order; `account_credit` (slice 4) is held and paid from credit. I6 slice 6 (BKG-06): staff naming `offline` (with `offline`) or `add_to_invoice` book for the member and the booking is confirmed (or pending approval) in the request. Absent or null, a consumer naming `offline` or `add_to_invoice`, and staff naming `online` or `account_credit`, are 422 PAID_BOOKING_NOT_AVAILABLE. A free selection naming any option is 400 VALIDATION_FAILED on paymentOption.',
+    }),
+    offline: BookingOfflinePaymentSchema.nullish().openapi({
+      description:
+        'I6 slice 6 (BKG-06, OQ-214): required when staff name `offline`, refused with any other option (400 on offline).',
     }),
   })
   .openapi('CreateBooking');
@@ -517,6 +538,19 @@ export const CancellationPreviewSchema = z
   })
   .openapi('BookingCancellationPreview');
 
+/** I6 slice 6 (BKG-06, API-08, ADR-0008): the Receivables ids of a paid booking where known (never document numbers). */
+export const BookingPaymentRefsSchema = z
+  .object({
+    offlinePaymentId: UuidV7Schema.nullable().openapi({
+      description: 'The staff offline payment of the booking (BKG-06); null otherwise.',
+    }),
+    receiptId: UuidV7Schema.nullable().openapi({ description: 'The receipt of that offline payment; null otherwise.' }),
+    invoiceId: UuidV7Schema.nullable().openapi({
+      description: 'The booking invoice once Receivables posted it (at confirmation); null before.',
+    }),
+  })
+  .openapi('BookingPaymentRefs');
+
 export const BookingSchema = z
   .object({
     id: UuidV7Schema,
@@ -555,6 +589,10 @@ export const BookingSchema = z
     refundSplit: BookingRefundSplit.nullable().openapi({
       description:
         'BR-BKG-05 / OQ-209 (I6 slice 5): the refund a cancellation or rejection of a paid booking recorded, split into fee, tax and deposit (their sum is `refund`); null for a free booking and before any refund. The credit given for it is shown by Receivables (capped at what the booking invoice received, OQ-210).',
+    }),
+    paymentRefs: BookingPaymentRefsSchema.optional().openapi({
+      description:
+        'I6 slice 6 (BKG-06, API-08): on the reads and the creation of a paid booking, the Receivables ids where known (offline payment, its receipt, the booking invoice); absent for a free booking.',
     }),
   })
   .openapi('Booking');

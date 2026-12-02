@@ -103,6 +103,16 @@ export class BookingsController {
           acceptedTermsHash: b.acceptedTermsHash ?? null,
           // I6 slice 3 (BKG-04): a consumer's online paid selection is held; absent keeps the interim refusal (OQ-40).
           paymentOption: b.paymentOption ?? null,
+          // I6 slice 6 (BKG-06, OQ-214): the money staff took offline (the amount in paise as a decimal string).
+          offline: b.offline
+            ? {
+                mode: b.offline.mode,
+                amountMinor: BigInt(b.offline.amount),
+                receivedOn: b.offline.receivedOn,
+                reference: b.offline.reference ?? null,
+                bankName: b.offline.bankName ?? null,
+              }
+            : null,
           idempotency: { key: idem.key, requestHash: idem.requestHash },
         },
         meta,

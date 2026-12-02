@@ -6903,6 +6903,47 @@
         "additionalProperties": false,
         "description": "BR-BKG-05 / OQ-209 (I6 slice 5): the refund a cancellation or rejection of a paid booking recorded, split into fee, tax and deposit (their sum is `refund`); null for a free booking and before any refund. The credit given for it is shown by Receivables (capped at what the booking invoice received, OQ-210)."
       },
+      "BookingPaymentRefs": {
+        "type": "object",
+        "properties": {
+          "offlinePaymentId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The staff offline payment of the booking (BKG-06); null otherwise.",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "receiptId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The receipt of that offline payment; null otherwise.",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "invoiceId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "description": "The booking invoice once Receivables posted it (at confirmation); null before.",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          }
+        },
+        "required": [
+          "offlinePaymentId",
+          "receiptId",
+          "invoiceId"
+        ],
+        "description": "I6 slice 6 (BKG-06, API-08): on the reads and the creation of a paid booking, the Receivables ids where known (offline payment, its receipt, the booking invoice); absent for a free booking."
+      },
       "Booking": {
         "type": "object",
         "properties": {
@@ -7050,6 +7091,9 @@
           },
           "refundSplit": {
             "$ref": "#/components/schemas/BookingRefundSplit"
+          },
+          "paymentRefs": {
+            "$ref": "#/components/schemas/BookingPaymentRefs"
           }
         },
         "required": [
@@ -7081,6 +7125,60 @@
           "charge",
           "refundSplit"
         ]
+      },
+      "BookingOfflinePayment": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "cash",
+              "bank_transfer",
+              "upi",
+              "demand_draft"
+            ]
+          },
+          "amount": {
+            "type": "string",
+            "pattern": "^\\d{1,10}$",
+            "description": "The booking total in integer paise (no part payment).",
+            "example": "50000"
+          },
+          "receivedOn": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+            "description": "The property-local day the money was received.",
+            "example": "2026-12-07"
+          },
+          "reference": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "UTR-SYNTH-0601"
+          },
+          "bankName": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "maxLength": 100,
+            "example": "Synthetic Test Bank"
+          }
+        },
+        "required": [
+          "mode",
+          "amount",
+          "receivedOn"
+        ],
+        "additionalProperties": false,
+        "description": "I6 slice 6 (BKG-06, OQ-214): required when staff name `offline`, refused with any other option (400 on offline)."
       },
       "CreateBooking": {
         "type": "object",
@@ -7141,9 +7239,12 @@
                 "$ref": "#/components/schemas/BookingPaymentOption"
               },
               {
-                "description": "BKG-04 (I6 slice 3): how a paid selection is paid. A consumer naming `online` gets a hold (status held, holdExpiresAt) and then opens its payment order. Absent, null, `account_credit` (slice 4), `offline` and `add_to_invoice` (staff, slice 6), and staff naming `online`, are still 422 PAID_BOOKING_NOT_AVAILABLE. A free selection naming any option is 400 VALIDATION_FAILED on paymentOption."
+                "description": "BKG-04 (I6 slice 3): how a paid selection is paid. A consumer naming `online` gets a hold (status held, holdExpiresAt) and then opens its payment order; `account_credit` (slice 4) is held and paid from credit. I6 slice 6 (BKG-06): staff naming `offline` (with `offline`) or `add_to_invoice` book for the member and the booking is confirmed (or pending approval) in the request. Absent or null, a consumer naming `offline` or `add_to_invoice`, and staff naming `online` or `account_credit`, are 422 PAID_BOOKING_NOT_AVAILABLE. A free selection naming any option is 400 VALIDATION_FAILED on paymentOption."
               }
             ]
+          },
+          "offline": {
+            "$ref": "#/components/schemas/BookingOfflinePayment"
           }
         },
         "required": [
@@ -28598,7 +28699,7 @@
           "bookings"
         ],
         "summary": "Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key",
-        "description": "ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. I6 slice 4 (OQ-213): a consumer naming `account_credit` is held the same way and then pays from the account credit (POST .../bookings/{bookingId}/pay-from-credit). Any other option (offline, add_to_invoice), no option, and staff naming online or account_credit are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. A paid selection whose total is 0 after round-off is 422 BOOKING_CHARGE_NOT_POSTABLE (a total of 0 cannot be posted: amount_not_postable, owner ruling R16); no hold is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted).\n\nRequirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08",
+        "description": "ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. I6 slice 4 (OQ-213): a consumer naming `account_credit` is held the same way and then pays from the account credit (POST .../bookings/{bookingId}/pay-from-credit). Any other option (offline, add_to_invoice), no option, and staff naming online or account_credit are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. A paid selection whose total is 0 after round-off is 422 BOOKING_CHARGE_NOT_POSTABLE (a total of 0 cannot be posted: amount_not_postable, owner ruling R16); no hold is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted). I6 slice 6 (BKG-06, OQ-214, OQ-215): staff (tenant admin, property manager, front desk) book for a member with `paymentOption` `offline` or `add_to_invoice`. Offline: the body names `offline` (cash, bank_transfer, upi or demand_draft; the amount equal to the total, else 400 on offline.amount; the received day); a payment that would wait for an approval (front-desk cash above the property limit, a day back beyond the configured window) is 422 BOOKING_PAYMENT_NEEDS_APPROVAL before anything is written, and front desk records cash only (403). The slot is held, Receivables records the payment with its receipt and reserves it for the booking, and the booking is confirmed (pending_approval on an approval amenity) in the same request; the booking invoice is posted paid from that payment. Add to invoice: the slot is held, Receivables keeps the charge, the booking is confirmed (or pending approval) and its invoice is posted unpaid, due on the property next recurring due date (the next invoice day after the posting day plus the due offset). A hold that lapsed or a slot lost meanwhile is 409 HOLD_EXPIRED (an offline payment then stays account credit; details name the paymentId), a collecting entity changed since the quote 409 COLLECTING_ENTITY_CHANGED. Both answer `paymentRefs` (offline payment, receipt and invoice ids where known). A repeated Idempotency-Key resumes the same booking (never a second payment).\n\nRequirements: BKG-03, BKG-05, BKG-06, BKG-02, BR-BKG-01, BR-BKG-02, BR-BKG-04, BR-BKG-07, BR-BKG-08",
         "security": [
           {
             "bearerAuth": []
@@ -28771,7 +28872,7 @@
             }
           },
           "409": {
-            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: BOOKING_SLOT_TAKEN, TERMS_CHANGED, IDEMPOTENCY_IN_PROGRESS.",
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: BOOKING_SLOT_TAKEN, TERMS_CHANGED, HOLD_EXPIRED, INVALID_STATE, COLLECTING_ENTITY_CHANGED, IDEMPOTENCY_IN_PROGRESS.",
             "content": {
               "application/json": {
                 "schema": {
@@ -28799,7 +28900,7 @@
             }
           },
           "422": {
-            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, BOOKING_LIMIT_REACHED, PAID_BOOKING_NOT_AVAILABLE, BOOKING_CHARGE_NOT_POSTABLE, BOOKING_AMOUNT_TOO_LARGE, IDEMPOTENCY_KEY_REUSED.",
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, BOOKING_LIMIT_REACHED, PAID_BOOKING_NOT_AVAILABLE, BOOKING_CHARGE_NOT_POSTABLE, BOOKING_AMOUNT_TOO_LARGE, BOOKING_PAYMENT_NEEDS_APPROVAL, IDEMPOTENCY_KEY_REUSED.",
             "content": {
               "application/json": {
                 "schema": {

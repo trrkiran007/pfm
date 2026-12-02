@@ -209,6 +209,8 @@ export const bookingView = (b: BookingDto) => ({
         roundOff: b.refundSplit.roundOffMinor ?? '0',
       }
     : null,
+  // I6 slice 6 (BKG-06, API-08): the Receivables ids of a paid booking where known; absent when not read with them.
+  ...(b.paymentRefs ? { paymentRefs: { ...b.paymentRefs } } : {}),
 });
 
 /** OQ-56 (I6 slice 5): the cancellation preview (paise as decimal strings, the instant it was computed for). */

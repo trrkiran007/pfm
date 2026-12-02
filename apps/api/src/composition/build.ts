@@ -66,7 +66,12 @@ import {
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 // I6 slice 1 (OQ-208, ADR-0005): Bookings reaches Receivables' booking charge only through receivables' public.ts.
-import { AdvanceCreditQuery, BookingChargeQuery, BookingCheckout } from '@propsquare/application-receivables/public';
+import {
+  AdvanceCreditQuery,
+  BookingChargeQuery,
+  BookingCheckout,
+  BookingStaffPayments,
+} from '@propsquare/application-receivables/public';
 import {
   areaHundredths,
   AccountService,
@@ -490,7 +495,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   );
   // I6 slice 3 (BKG-04, PAY-01, OQ-147): Receivables' published booking checkout command, bound as the bookings
   // BookingCheckout port (the I5 online order with purpose booking; built before the bookings dependencies that bind it).
-  const bookingCheckoutCommand = new BookingCheckout(onlinePayments);
+  // I6 slice 6 (BKG-06, OQ-214, OQ-215): the staff booking commands (offline payment, add to the next invoice) ride on it.
+  const bookingCheckoutCommand = new BookingCheckout(
+    onlinePayments,
+    new BookingStaffPayments(receivablesDeps, new ReceiptTokenVault(receivablesKek)),
+  );
   // I6 slice 3 fix F3 / F6: a replay reads the order state live; the quote and order carry the I5 convenience fee.
   // I6 slice 4 (OQ-213, OQ-229): the order carries the booking's charge snapshot beside its request; pay from credit reserves
   // and releases the account's credit through the same published command.
@@ -502,6 +511,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     paymentActivity: (input) => bookingCheckoutCommand.paymentActivity(input),
     orderState: (input) => bookingCheckoutCommand.orderState(input),
     convenienceFees: (input) => bookingCheckoutCommand.convenienceFees(input),
+    // I6 slice 6 (BKG-06): staff offline payment and add to the next invoice, and the booking reads' payment references.
+    offlinePlan: (input) => bookingCheckoutCommand.offlinePlan(input),
+    recordOffline: (input) => bookingCheckoutCommand.recordOffline(input),
+    chargeToInvoice: (input) => bookingCheckoutCommand.chargeToInvoice(input),
+    paymentRefs: (input) => bookingCheckoutCommand.paymentRefs(input),
   };
   const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
   const bookingsDeps: BookingsDeps = {

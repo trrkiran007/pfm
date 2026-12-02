@@ -225,7 +225,8 @@ export const codes = {
     400: ['VALIDATION_FAILED', 'TERMS_NOT_ACCEPTED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED', 'NOT_ELIGIBLE'],
     404: ['NOT_FOUND'],
-    409: ['BOOKING_SLOT_TAKEN', 'TERMS_CHANGED'],
+    // I6 slice 6 (BKG-06): a staff booking whose hold lapsed or whose money could not be placed, or an entity that changed.
+    409: ['BOOKING_SLOT_TAKEN', 'TERMS_CHANGED', 'HOLD_EXPIRED', 'INVALID_STATE', 'COLLECTING_ENTITY_CHANGED'],
     422: [
       'SLOT_UNAVAILABLE',
       'OUTSIDE_BOOKING_WINDOW',
@@ -236,6 +237,8 @@ export const codes = {
       'BOOKING_CHARGE_NOT_POSTABLE',
       // Fix F9: a selection whose amounts exceed 9999999999 paise.
       'BOOKING_AMOUNT_TOO_LARGE',
+      // I6 slice 6 (BKG-06, OQ-214): an offline payment that would wait for an approval cannot pay a booking.
+      'BOOKING_PAYMENT_NEEDS_APPROVAL',
     ],
     // Fix F6: Receivables' price does not match the quote (an internal invariant, alerted).
     500: ['BOOKING_CHARGE_INVARIANT'],
