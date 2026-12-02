@@ -104,12 +104,15 @@ describe('BKG-06 / OQ-214 the offline booking payment refuses before any transac
     [{ bookingId: 'not-an-id' }, 'bookingId'],
     [{ party: { kind: 'unit', id: 'nope' } }, 'party'],
     [{ charge: { ...CHARGE, collectingEntityId: 'x' } }, 'charge'],
-  ] as const)('OQ-214: %j is 400 VALIDATION_FAILED on %s; nothing is read or written', async (over, field) => {
-    const { fake, cmd } = checkout();
-    const r = await cmd.recordOffline!(offlineRequest(over as Record<string, unknown>));
-    expect(!r.ok && r.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field }] });
-    expect(fake.txRuns).toBe(0);
-  });
+  ] as const)(
+    'OQ-214: case %# (%s) is 400 VALIDATION_FAILED on %s; nothing is read or written',
+    async (over, field) => {
+      const { fake, cmd } = checkout();
+      const r = await cmd.recordOffline!(offlineRequest(over as Record<string, unknown>));
+      expect(!r.ok && r.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field }] });
+      expect(fake.txRuns).toBe(0);
+    },
+  );
 
   it('OQ-214: the plan refuses a cheque on mode before reading the settings', async () => {
     const { fake, cmd } = checkout();
@@ -149,7 +152,7 @@ describe('BKG-06 / OQ-215 the add-to-invoice charge refuses before any transacti
     [{ bookingId: 'x' }, 'bookingId'],
     [{ party: { kind: 'tenant', id: UNIT } }, 'party'],
     [{ charge: { ...CHARGE, totalMinor: 0n } }, 'charge'],
-  ] as const)('OQ-215: %j is 400 VALIDATION_FAILED on %s', async (over, field) => {
+  ] as const)('OQ-215: case %# (%s) is 400 VALIDATION_FAILED on %s', async (over, field) => {
     const { fake, cmd } = checkout();
     const r = await cmd.chargeToInvoice!(invoiceRequest(over as Record<string, unknown>));
     expect(!r.ok && r.error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field }] });
