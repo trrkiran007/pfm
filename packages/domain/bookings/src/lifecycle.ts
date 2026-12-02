@@ -143,7 +143,14 @@ const rejection = (initiator: 'staff' | 'system', now: Date) => ({ action: 'reje
 /** The refund recorded on the booking: the total always, the split only for a paid booking (BR-BKG-05, OQ-209). */
 const refundFields = (b: Booking, r: BookingRefund): Pick<Booking, 'refundMinor' | 'refundSplit'> => ({
   refundMinor: r.totalMinor,
-  refundSplit: b.charge ? { feeMinor: r.feeMinor, taxMinor: r.taxMinor, depositMinor: r.depositMinor } : null,
+  refundSplit: b.charge
+    ? {
+        feeMinor: r.feeMinor,
+        taxMinor: r.taxMinor,
+        depositMinor: r.depositMinor,
+        ...(r.roundOffMinor !== undefined ? { roundOffMinor: r.roundOffMinor } : {}),
+      }
+    : null,
 });
 
 export interface CancelInput {

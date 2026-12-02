@@ -39,13 +39,16 @@ const ZERO: RefundSplit = { feeMinor: 0n, taxMinor: 0n, depositMinor: 0n };
  * approval refunds 100% (never confirmed: its reservation is released whole, OQ-212; a rejection, BKG-07; the OQ-222 rejection at
  * the start); a confirmed booking refunds 100% when the property cancels (OQ-54, AMN-09) and otherwise the fee at the tier percent
  * reached by the notice (half-up) plus the same percent of its tax (half-up, on its own, OQ-209); the deposit is always refunded in
- * full. The round-off line is never refunded, and the refund never exceeds the total paid: with a negative round-off the excess
- * comes off the fee part, then the tax part, then the deposit (slice 5 decision, proposed as OQ-268).
+ * full. OQ-268 (owner ruling R21): a full-basis refund returns the whole charge total, the round-off line included (positive or
+ * negative, as `roundOffMinor` beside the split); a tier refund excludes the round-off and never exceeds the total paid: with a
+ * negative round-off the excess comes off the fee part, then the tax part, then the deposit.
  *
- * A booking without a snapshot (free, or written before I6) keeps the I3 rule: tiers (or 100% for the property) on its fee and
- * tax, the deposit in full; a rejection refunds nothing.
+ * A held booking refunds 0 with or without a snapshot (F10, checked first). A booking without a snapshot (free, or written before
+ * I6) keeps the I3 rule: tiers (or 100% for the property) on its fee and tax, the deposit in full; a rejection refunds nothing.
  */
 export function bookingRefund(b: Booking, input: RefundInput): BookingRefund {
+  // F10 (OQ-244): a held booking has received nothing, with or without a snapshot.
+  if (b.status === 'held') return { ...ZERO, totalMinor: 0n, percent: 0, basis: 'unpaid' };
   const c = b.charge ?? null;
   if (c === null) {
     if (input.action === 'reject') return { ...ZERO, totalMinor: 0n, percent: 0, basis: 'unpaid' };
@@ -63,11 +66,13 @@ export function bookingRefund(b: Booking, input: RefundInput): BookingRefund {
       input.initiator === 'property' ? 'full' : 'tier',
     );
   }
-  if (b.status === 'held') return { ...ZERO, totalMinor: 0n, percent: 0, basis: 'unpaid' };
   const full = input.action === 'reject' || b.status === 'pending_approval' || input.initiator === 'property';
-  const percent = full
-    ? 100
-    : refundPercentFor(b.cancellationTiers, (b.startsAt.getTime() - input.now.getTime()) / HOUR_MS);
+  if (full) {
+    // OQ-268 (R21): the whole charge total, the round-off line included (positive or negative): exactly what was paid.
+    const whole: RefundSplit = { feeMinor: c.feeMinor, taxMinor: c.taxMinor, depositMinor: c.depositMinor };
+    return withTotal(c.roundOffMinor === 0n ? whole : { ...whole, roundOffMinor: c.roundOffMinor }, 100, 'full');
+  }
+  const percent = refundPercentFor(b.cancellationTiers, (b.startsAt.getTime() - input.now.getTime()) / HOUR_MS);
   const parts = capAtPaid(
     {
       feeMinor: percentOf(c.feeMinor, percent),
@@ -76,11 +81,12 @@ export function bookingRefund(b: Booking, input: RefundInput): BookingRefund {
     },
     c.totalMinor,
   );
-  return withTotal(parts, percent, full ? 'full' : 'tier');
+  return withTotal(parts, percent, 'tier');
 }
 
 function withTotal(parts: RefundSplit, percent: number, basis: RefundBasis): BookingRefund {
-  return { ...parts, totalMinor: parts.feeMinor + parts.taxMinor + parts.depositMinor, percent, basis };
+  const totalMinor = parts.feeMinor + parts.taxMinor + parts.depositMinor + (parts.roundOffMinor ?? 0n);
+  return { ...parts, totalMinor, percent, basis };
 }
 
 /** Never refunds more than was paid: the excess over the total comes off the fee, then the tax, then the deposit. */

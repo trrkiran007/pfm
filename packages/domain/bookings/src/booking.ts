@@ -87,6 +87,12 @@ export interface RefundSplit {
   readonly feeMinor: bigint;
   readonly taxMinor: bigint;
   readonly depositMinor: bigint;
+  /**
+   * I6 slice 5 fix (OQ-268, owner ruling R21): the charge's signed round-off line, present only when a full-basis refund returns it
+   * (a property cancellation or closure, a rejection, a cancellation while pending approval); absent means 0. The parts and it sum
+   * to the refund.
+   */
+  readonly roundOffMinor?: bigint;
 }
 
 /** A booking as the domain sees it. Money is integer paise. `status` follows section 12. */
