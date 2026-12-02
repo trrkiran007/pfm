@@ -37,7 +37,8 @@ import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingNotifier, BookingPaymentDecider } from '@propsquare/application-bookings';
-import { bookingPaymentHandlers, bookingSettlementHandlers } from '../bookings/payment-saga-handlers';
+import { bookingPaymentHandlers, bookingUnplacedNoticeHandlers } from '../bookings/payment-saga-handlers';
+import { bookingSettlementHandlers } from '../receivables/booking-settlement-handlers';
 import { bookingNotificationHandlers } from '../bookings/notification-handlers';
 import { ReceiptReprintRenderedNotificationHandler } from '../receivables/receipt-copy-handlers';
 import { SettlementUnmatchedAlertHandler } from '../receivables/settlement-alert-handler';
@@ -224,6 +225,8 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
       monitor,
     });
     for (const handler of bookingPaymentHandlers(decider)) dispatcher.register(handler);
+    // Fix F12 (BKG-10): the payer's unplaced notice from the committed payment-unplaced.v1.
+    for (const handler of bookingUnplacedNoticeHandlers(decider)) dispatcher.register(handler);
     const settlement = new BookingSettlement(
       receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
       { issue: async () => refusedTokens() },

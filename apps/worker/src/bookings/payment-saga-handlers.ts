@@ -1,10 +1,11 @@
 import {
   BOOKING_PAYMENT_CONSUMER,
   BOOKING_REVERSAL_CONSUMER,
+  BOOKING_UNPLACED_NOTICE_CONSUMER,
   type BookingPaymentDecider,
 } from '@propsquare/application-bookings';
-import { BOOKING_SETTLEMENT_CONSUMER, type BookingSettlement } from '@propsquare/application-receivables';
 import {
+  BOOKING_PAYMENT_UNPLACED_V1,
   BOOKINGS_EVENT_SCHEMAS,
   parseEventPayloadLeniently,
   PAYMENT_REVERSED_V1,
@@ -14,20 +15,10 @@ import {
   type EventEnvelope,
 } from '@propsquare/contracts';
 import type { EventHandler } from '../dispatcher';
-import { DEFAULT_EVENT_ATTEMPTS } from './notification-attempts';
-
-/** I6 slice 4 (ADR-0006 step 5): the Bookings decisions Receivables settles or releases on. */
-export const PAID_BOOKING_SETTLEMENT_EVENTS = [
-  'bookings.booking.confirmed.v1',
-  'bookings.booking.approved.v1',
-  'bookings.booking.payment-unplaced.v1',
-  'bookings.booking.rejected.v1',
-  'bookings.booking.cancelled.v1',
-  'bookings.booking.expired.v1',
-] as const;
+import { DEFAULT_EVENT_ATTEMPTS, NOTIFICATION_ATTEMPTS } from './notification-attempts';
 
 type Decider = Pick<BookingPaymentDecider, 'paymentSucceeded' | 'paymentReversed'>;
-type Settlement = Pick<BookingSettlement, 'handle'>;
+type Notice = Pick<BookingPaymentDecider, 'notifyUnplaced'>;
 
 const propertyOf = (event: EventEnvelope): string => {
   if (event.propertyId === null) throw new Error(`event ${event.id} of ${event.type} must name its property`);
@@ -75,26 +66,27 @@ export function bookingPaymentHandlers(decider: Decider): EventHandler[] {
 }
 
 /**
- * I6 slice 4 (ADR-0006 step 5; AMN-04, OQ-212, OQ-240): Receivables' consumer of the Bookings decisions, one handler per type. The
- * payload is parsed leniently with the bookings registry schema of its type; a malformed one throws (retried, then dead-lettered).
- * A booking invoice that cannot be posted is an explicit, alerted outcome inside the settlement, never a retry.
+ * Fix F12 (BKG-10, OQ-261): the payer's notice of an unplaced booking payment, from the committed
+ * `bookings.booking.payment-unplaced.v1` (the notification retry budget, BR-COM-04). The payload is parsed leniently with its
+ * contract schema; a malformed one or one without a property throws (retried, then dead-lettered). Idempotent on the bookings inbox.
  */
-export function bookingSettlementHandlers(settlement: Settlement): EventHandler[] {
-  return PAID_BOOKING_SETTLEMENT_EVENTS.map((eventType) => ({
-    consumer: BOOKING_SETTLEMENT_CONSUMER,
-    eventType,
-    attempts: DEFAULT_EVENT_ATTEMPTS,
-    async handle(event: EventEnvelope) {
-      const schema = BOOKINGS_EVENT_SCHEMAS[eventType];
-      const parsed = schema ? parseEventPayloadLeniently(schema, event.payload) : null;
-      if (!parsed?.success) throw new Error(`malformed ${eventType} payload for event ${event.id}`);
-      await settlement.handle({
-        eventId: event.id,
-        eventType,
-        tenantId: event.tenantId,
-        propertyId: propertyOf(event),
-        payload: parsed.data as Record<string, unknown>,
-      });
+export function bookingUnplacedNoticeHandlers(decider: Notice): EventHandler[] {
+  return [
+    {
+      consumer: BOOKING_UNPLACED_NOTICE_CONSUMER,
+      eventType: BOOKING_PAYMENT_UNPLACED_V1,
+      attempts: NOTIFICATION_ATTEMPTS,
+      async handle(event) {
+        const schema = BOOKINGS_EVENT_SCHEMAS[BOOKING_PAYMENT_UNPLACED_V1]!;
+        const parsed = parseEventPayloadLeniently(schema, event.payload);
+        if (!parsed.success) throw new Error(`malformed ${BOOKING_PAYMENT_UNPLACED_V1} payload for event ${event.id}`);
+        await decider.notifyUnplaced({
+          eventId: event.id,
+          tenantId: event.tenantId,
+          propertyId: propertyOf(event),
+          payload: parsed.data as Parameters<Notice['notifyUnplaced']>[0]['payload'],
+        });
+      },
     },
-  }));
+  ];
 }
