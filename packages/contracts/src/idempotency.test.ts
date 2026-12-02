@@ -100,6 +100,8 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // I6 slice 4 (ADR-0007, OQ-213, OQ-113 ruling: appended): paying a held booking from credit reserves money, so a repeated
       // request must answer the first answer. Appended last; the existing entries are unchanged.
       'POST /properties/{propertyId}/bookings/{bookingId}/pay-from-credit',
+      // I6 slice 4 fix F13 (ADR-0007, R14, OQ-113 ruling: appended): switching a held booking's payment option. Appended last.
+      'POST /properties/{propertyId}/bookings/{bookingId}/payment-option',
     ]);
   });
 });
