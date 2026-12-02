@@ -2,7 +2,7 @@ import { abort, auditBy, must } from '@propsquare/application-kernel';
 import { receiptMachine, reversalEntityCheck, reversalTransition } from '@propsquare/domain-receivables';
 import { domainError, type Clock } from '@propsquare/shared-kernel';
 import { versionConflict } from './access';
-import { reversePaymentMoney, type MoneyReversal } from './cheque-posting';
+import { reversePaymentMoney, type MoneyReversal, type RefundDebt } from './cheque-posting';
 import {
   PAYMENT_REVERSED,
   RECEIPT_CANCELLED,
@@ -61,6 +61,8 @@ export async function postReversal(
   payment: PaymentRow,
   account: AccountRow,
   request: ReversalRequestRow,
+  /** I6 slice 5 fix F1 (OQ-217): told of each refunded booking invoice its refund lot could no longer settle in full. */
+  onRefundDebt?: (debt: RefundDebt) => void,
 ): Promise<PaymentRow> {
   const target = must(reversalTransition(payment));
   // Architect m4 / BR-PAY-08: the one receipt is read and checked before any money moves; it is written last (addendum E).
@@ -68,6 +70,7 @@ export async function postReversal(
   if (!receipt) abort(domainError('INVALID_STATE', 'The payment has no receipt (BR-PAY-08)'));
   const state = must(receiptMachine.transition(receipt.state, 'cancelled'));
   const money = await reversePaymentMoney(tx, ctx, gate, payment, account, REVERSAL_CAUSE);
+  for (const debt of money.refundDebts ?? []) onRefundDebt?.(debt);
   const moved: PaymentRow = { ...payment, state: target, version: payment.version + 1 };
   if (!(await tx.payments.update(moved, payment.version))) abort(versionConflict());
   const now = ctx.clock.now();

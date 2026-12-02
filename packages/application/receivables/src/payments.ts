@@ -69,6 +69,8 @@ import { toMinor } from './dto';
 import { PAYMENT_SUCCEEDED, RECEIPT_ISSUED, type ReceiptIssuedPayload } from './events';
 import { allocationInvoiceOf, liveAllocationRows, succeededPayload, writeEffectiveMoney } from './payment-money';
 import { enterReversalGate, postReversal } from './payment-reversal';
+import type { RefundDebt } from './cheque-posting';
+
 import { NUMBER_LOOKUPS_PER_MINUTE, numberBudgetKey } from './invoices';
 import { enterPostingGate, type PostingContext, type PostingGate } from './posting';
 import type {
@@ -87,8 +89,12 @@ import type {
   ReceiptRow,
   ReceivablesDeps,
   ReceivablesTx,
+  GatewayMonitor,
   ReversalRequestRow,
 } from './ports';
+
+/** I6 slice 5 fix F1 (OQ-217, NFR-13): a refunded booking invoice a payment reversal left owing (its refund lot was spent). */
+export const REFUND_DEBT_ALERT = 'receivables_booking_refund_debt';
 
 export { allocationInvoiceOf } from './payment-money';
 export type { ChequeStatusInput } from './cheque-posting';
@@ -970,6 +976,8 @@ export class PaymentService {
     private readonly facts: ConsumerFactsPort,
     /** I5 slice 3 (OQ-119): the signer of instrument photo uploads; bound by the composition root. */
     private readonly uploads?: InstrumentUploadSigner,
+    /** I6 slice 5 fix F1 (NFR-13): alerts a refunded booking invoice a reversal left owing (ids only). */
+    private readonly monitor?: GatewayMonitor,
   ) {}
 
   /** The payment with its allocations, approvals, receipt and (a cheque) history, read in the caller's transaction. */
@@ -1606,9 +1614,11 @@ export class PaymentService {
     const roles = rolesOnProperty(actor, e.value.tenantId, propertyId);
     const ctx = ctxOf(this.d, e.value, propertyId, actor, meta);
     const scope = { tenantId: e.value.tenantId, propertyId, userId: actor.userId };
-    return auditDenialAfter(this.d, actor, permission, e.value, propertyId, meta, (deny) =>
+    const debts: RefundDebt[] = [];
+    const answer = await auditDenialAfter(this.d, actor, permission, e.value, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run(scope, async (tx) => {
+          debts.length = 0;
           let fresh: PaymentDto | null = null;
           const written = await idempotentWrite(
             tx.idempotency,
@@ -1660,7 +1670,7 @@ export class PaymentService {
                 ...auditBy(actor, meta),
                 after: { requestId: request.id, decision: 'approved' },
               });
-              const moved = await postReversal(tx, ctx, gate, payment, account, request);
+              const moved = await postReversal(tx, ctx, gate, payment, account, request, (d) => debts.push(d));
               fresh = await this.detail(tx, moved);
               return { status: 200, body: { paymentId } satisfies StoredPaymentAnswer };
             },
@@ -1673,6 +1683,16 @@ export class PaymentService {
         }),
       ),
     );
+    // F1 (NFR-13): after the commit, each refunded booking invoice left owing is alerted (ids only).
+    if (answer.ok)
+      for (const d of debts)
+        this.monitor?.alert(REFUND_DEBT_ALERT, {
+          tenantId: e.value.tenantId,
+          propertyId,
+          invoiceId: d.invoiceId,
+          lotId: d.lotId,
+        });
+    return answer;
   }
 
   /**
