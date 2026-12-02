@@ -1,7 +1,7 @@
 // Composition of the bookings scheduled jobs run by the worker (ADR-0006, BKG-10, BKG-04): binds the application jobs to
 // the bookings infrastructure. Each is a tenant job: the scheduler fans it out per active tenant, and the child runs
 // inside that tenant's RLS transaction.
-import { BookingScheduledJobs } from '@propsquare/application-bookings';
+import { BookingScheduledJobs, type BookingsMonitor } from '@propsquare/application-bookings';
 import { TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import {
   purgeExpiredIdempotencyKeys,
@@ -27,6 +27,8 @@ export interface BookingJobsWorkerConfig {
   readonly holdSweepEveryMs: number;
   /** Rows per claim (env BOOKINGS_JOB_BATCH_SIZE). */
   readonly batchSize: number;
+  /** I6 slice 5 fix F7 (NFR-13): the alerts of the jobs (a refund no decision names an account for), ids only. */
+  readonly monitor?: BookingsMonitor;
   /** How long an Idempotency-Key stays claimed (env IDEMPOTENCY_RETENTION_HOURS, ADR-0007). */
   readonly idempotencyRetentionMs: number;
   /** How often the idempotency purge runs per tenant (env IDEMPOTENCY_PURGE_INTERVAL_MS). */
@@ -44,6 +46,7 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
       clock,
       ids,
       batchSize: cfg.batchSize,
+      monitor: cfg.monitor,
     });
   };
   // The tenant jobs of this context are typed as the tenant kind (the no-transaction kind of M4 is a different member).

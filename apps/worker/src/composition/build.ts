@@ -240,8 +240,10 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     );
     for (const handler of bookingSettlementHandlers(settlement)) dispatcher.register(handler);
     // I6 slice 5 (BR-BKG-05, OQ-210, BKG-10): Receivables credits each refund due; Bookings tells the member it was credited.
+    // I6 slice 5 fix (F2, F3, F7; NFR-13): the refund consumer alerts what it cannot place or must keep reserved.
     const refunds = new BookingRefunds(
       receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+      monitor,
     );
     for (const handler of bookingRefundHandlers(refunds)) dispatcher.register(handler);
     for (const handler of bookingRefundNoticeHandlers(decider)) dispatcher.register(handler);

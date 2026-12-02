@@ -232,6 +232,8 @@ async function main(): Promise<void> {
         reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
         holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
         batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+        // I6 slice 5 fix F7 (NFR-13): the pending-at-start sweep alerts a refund no decision names an account for.
+        ...(composition.sagaMonitor ? { monitor: composition.sagaMonitor } : {}),
         idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
         idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
       }),
