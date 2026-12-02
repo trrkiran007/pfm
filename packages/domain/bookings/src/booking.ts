@@ -5,7 +5,6 @@ import type { BookingChargeSnapshot } from './charge-terms';
 import { amountNotPostable, BookingErrorCodes, invalidField, Issues } from './errors';
 import type { BookingState } from './booking-state';
 import type { CancellationTier } from './policy';
-import type { RefundSplit } from './refund';
 
 /**
  * I6 (OQ-213, OQ-214, OQ-215, 0092): how a paid booking is paid. `online` is the consumer's hosted checkout (slice 3);
@@ -81,6 +80,13 @@ export interface NewBookingInput {
    * opens a hold. A free selection takes none.
    */
   readonly payment?: HoldPayment | null | undefined;
+}
+
+/** I6 slice 5 (BR-BKG-05, OQ-209): the parts of a refund, integer paise (BR-MNY-01). */
+export interface RefundSplit {
+  readonly feeMinor: bigint;
+  readonly taxMinor: bigint;
+  readonly depositMinor: bigint;
 }
 
 /** A booking as the domain sees it. Money is integer paise. `status` follows section 12. */

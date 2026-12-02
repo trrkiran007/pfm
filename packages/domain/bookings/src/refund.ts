@@ -1,14 +1,7 @@
-import type { Booking, CancelInitiator } from './booking';
+import type { Booking, CancelInitiator, RefundSplit } from './booking';
 import { refundPercentFor } from './policy';
 
 const HOUR_MS = 3_600_000;
-
-/** I6 slice 5 (BR-BKG-05, OQ-209): the parts of a refund, integer paise (BR-MNY-01). */
-export interface RefundSplit {
-  readonly feeMinor: bigint;
-  readonly taxMinor: bigint;
-  readonly depositMinor: bigint;
-}
 
 /**
  * Why the refund is what it is: `unpaid` (a held booking has received no money, OQ-244), `tier` (the stored tiers, BR-BKG-05,
