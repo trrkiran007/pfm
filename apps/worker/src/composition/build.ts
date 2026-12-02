@@ -17,6 +17,7 @@ import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import {
+  BookingRefunds,
   BookingSettlement,
   DEFAULT_SIGNED_LINK_SECONDS,
   InvoiceDocumentService,
@@ -37,7 +38,12 @@ import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingNotifier, BookingPaymentDecider } from '@propsquare/application-bookings';
-import { bookingPaymentHandlers, bookingUnplacedNoticeHandlers } from '../bookings/payment-saga-handlers';
+import {
+  bookingPaymentHandlers,
+  bookingRefundNoticeHandlers,
+  bookingUnplacedNoticeHandlers,
+} from '../bookings/payment-saga-handlers';
+import { bookingRefundHandlers } from '../receivables/booking-refund-handlers';
 import { bookingSettlementHandlers } from '../receivables/booking-settlement-handlers';
 import { bookingNotificationHandlers } from '../bookings/notification-handlers';
 import { ReceiptReprintRenderedNotificationHandler } from '../receivables/receipt-copy-handlers';
@@ -233,6 +239,12 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
       monitor,
     );
     for (const handler of bookingSettlementHandlers(settlement)) dispatcher.register(handler);
+    // I6 slice 5 (BR-BKG-05, OQ-210, BKG-10): Receivables credits each refund due; Bookings tells the member it was credited.
+    const refunds = new BookingRefunds(
+      receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+    );
+    for (const handler of bookingRefundHandlers(refunds)) dispatcher.register(handler);
+    for (const handler of bookingRefundNoticeHandlers(decider)) dispatcher.register(handler);
   }
   return dispatcher;
 }

@@ -1,11 +1,14 @@
 import {
   BOOKING_PAYMENT_CONSUMER,
+  BOOKING_REFUND_NOTICE_CONSUMER,
   BOOKING_REVERSAL_CONSUMER,
   BOOKING_UNPLACED_NOTICE_CONSUMER,
   type BookingPaymentDecider,
 } from '@propsquare/application-bookings';
 import {
   BOOKING_PAYMENT_UNPLACED_V1,
+  BOOKING_REFUND_CREDITED_V1,
+  BookingRefundCreditedPayloadSchema,
   BOOKINGS_EVENT_SCHEMAS,
   parseEventPayloadLeniently,
   PAYMENT_REVERSED_V1,
@@ -19,6 +22,7 @@ import { DEFAULT_EVENT_ATTEMPTS, NOTIFICATION_ATTEMPTS } from './notification-at
 
 type Decider = Pick<BookingPaymentDecider, 'paymentSucceeded' | 'paymentReversed'>;
 type Notice = Pick<BookingPaymentDecider, 'notifyUnplaced'>;
+type RefundNotice = Pick<BookingPaymentDecider, 'notifyRefundCredited'>;
 
 const propertyOf = (event: EventEnvelope): string => {
   if (event.propertyId === null) throw new Error(`event ${event.id} of ${event.type} must name its property`);
@@ -85,6 +89,31 @@ export function bookingUnplacedNoticeHandlers(decider: Notice): EventHandler[] {
           tenantId: event.tenantId,
           propertyId: propertyOf(event),
           payload: parsed.data as Parameters<Notice['notifyUnplaced']>[0]['payload'],
+        });
+      },
+    },
+  ];
+}
+
+/**
+ * I6 slice 5 (BKG-10 paid, OQ-210): the member's "refund credited" notice, from the committed
+ * `receivables.booking-refund.credited.v1` (the notification retry budget, BR-COM-04). Parsed leniently with its contract schema; a
+ * malformed one or one without a property throws (retried, then dead-lettered). Idempotent on the bookings inbox.
+ */
+export function bookingRefundNoticeHandlers(decider: RefundNotice): EventHandler[] {
+  return [
+    {
+      consumer: BOOKING_REFUND_NOTICE_CONSUMER,
+      eventType: BOOKING_REFUND_CREDITED_V1,
+      attempts: NOTIFICATION_ATTEMPTS,
+      async handle(event) {
+        const parsed = parseEventPayloadLeniently(BookingRefundCreditedPayloadSchema, event.payload);
+        if (!parsed.success) throw new Error(`malformed ${BOOKING_REFUND_CREDITED_V1} payload for event ${event.id}`);
+        await decider.notifyRefundCredited({
+          eventId: event.id,
+          tenantId: event.tenantId,
+          propertyId: propertyOf(event),
+          payload: parsed.data as Parameters<RefundNotice['notifyRefundCredited']>[0]['payload'],
         });
       },
     },

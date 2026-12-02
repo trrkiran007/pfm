@@ -15,6 +15,8 @@ import type { Clock } from '@propsquare/shared-kernel';
 export const REMINDER_DISPATCH_JOB = 'bookings.reminder-dispatch';
 export const STALE_HOLD_SWEEP_JOB = 'bookings.stale-hold-sweep';
 export const IDEMPOTENCY_PURGE_JOB = 'bookings.idempotency-purge';
+/** I6 slice 5 (OQ-222): paid bookings still pending approval at their start are rejected with a full refund. */
+export const PENDING_START_SWEEP_JOB = 'bookings.pending-start-sweep';
 
 export interface BookingJobsWorkerConfig {
   /** Audit key-encryption key (ADR-0014); the bookings audit rows are written like the API's. */
@@ -58,6 +60,13 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
       name: STALE_HOLD_SWEEP_JOB,
       everyMs: cfg.holdSweepEveryMs,
       run: async ({ tenantId, tx, now }) => (await jobsAt(now, tx).sweepStaleHoldBatch(tenantId)).more,
+    },
+    {
+      kind: 'tenant',
+      // I6 slice 5 (OQ-222): on the stale-hold sweep's interval (env BOOKINGS_HOLD_SWEEP_INTERVAL_MS), one batch per transaction.
+      name: PENDING_START_SWEEP_JOB,
+      everyMs: cfg.holdSweepEveryMs,
+      run: async ({ tenantId, tx, now }) => (await jobsAt(now, tx).rejectUndecidedAtStartBatch(tenantId)).more,
     },
     {
       kind: 'tenant',
