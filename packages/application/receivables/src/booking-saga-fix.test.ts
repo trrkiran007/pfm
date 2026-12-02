@@ -147,6 +147,7 @@ function world(over: Partial<World> = {}) {
     },
     savepoint: async () => {
       w.savepoints += 1;
+      w.locks.push('savepoint');
       return w.savepoint();
     },
   } as unknown as ReceivablesTx;
@@ -374,6 +375,6 @@ describe('F16 the settlement mutants (S3, S5, S8)', () => {
   it('ADR-0015 / mutant S8: the gate and the booking account are locked before the posting', async () => {
     const { w, settlement } = world();
     expect(await settlement.handle(confirmed())).toBe('invoiced');
-    expect(w.locks.slice(0, 2)).toEqual(['gate', `account:${ACCOUNT}`]);
+    expect(w.locks.slice(0, 3)).toEqual(['gate', `account:${ACCOUNT}`, 'savepoint']);
   });
 });

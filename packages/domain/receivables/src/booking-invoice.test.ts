@@ -99,6 +99,12 @@ describe('AMN-04 / OQ-208 / OQ-229 booking invoice lines from the snapshot', () 
     },
   );
 
+  it('F16 / mutant B4: a round-off the lines do not give is refused on the round-off itself, even with the total left as the lines give it', () => {
+    const r = bookingInvoiceLines({ ...SNAP, roundOffMinor: 1n });
+    expect(!r.ok && r.error.code).toBe('BOOKING_CHARGE_INVARIANT');
+    expect(!r.ok && r.error.details).toEqual([expect.objectContaining({ field: 'roundOff' })]);
+  });
+
   it('OQ-208: a fee without its head or description, or a snapshot with nothing to post, is refused', () => {
     expect(bookingInvoiceLines({ ...SNAP, chargeHeadId: null }).ok).toBe(false);
     expect(bookingInvoiceLines({ ...SNAP, lineDescription: null }).ok).toBe(false);
