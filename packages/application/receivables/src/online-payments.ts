@@ -1000,6 +1000,8 @@ export class OnlinePaymentService {
     const ctx = { timezone: input.timezone, clock: this.d.clock };
     return abortable(() =>
       this.d.uow.run(scope, async (tx) => {
+        // Fix F3 (OQ-262): the booking lock first, so a closed marker written meanwhile is seen (or waits for this one).
+        if (tx.bookingCharges) await tx.bookingCharges.lockBooking(input.bookingId);
         const gate = await enterPostingGate(tx, ctx);
         if (gate.entity.id !== input.charge.collectingEntityId)
           return err(
@@ -1011,6 +1013,19 @@ export class OnlinePaymentService {
           );
         const [account] = await tx.accounts.lockParties([{ kind: input.party.kind, id: input.party.id }]);
         if (!account) abort(domainError('NOT_FOUND', 'Not found'));
+        // Fix F3 (OQ-262): a booking closed before confirmation (expired, cancelled, rejected) reserves nothing; a booking whose
+        // charge was already invoiced is paid.
+        if (tx.bookingCharges && (await tx.bookingCharges.isClosed(input.bookingId)))
+          return err(
+            domainError(AppErrorCodes.HOLD_EXPIRED, 'The hold on this slot has expired; quote again', [
+              { reason: 'booking_closed' },
+            ]),
+          );
+        const kept = tx.bookingCharges ? await tx.bookingCharges.get(input.bookingId) : null;
+        if (kept?.settlement === 'invoiced')
+          return err(
+            domainError(AppErrorCodes.INVALID_STATE, 'This booking is already paid', [{ reason: 'already_paid' }]),
+          );
         const live = tx.credit.liveReservationsOf ? await tx.credit.liveReservationsOf(input.bookingId) : [];
         const credit = live.filter((r) => r.paymentId === null);
         if (credit.length > 0)
@@ -1064,10 +1079,34 @@ export class OnlinePaymentService {
     readonly tenantId: string;
     readonly propertyId: string;
     readonly bookingId: string;
+    /** Fix F3 (OQ-262): the reservation this request made; released only while it is live (never another). */
+    readonly reservationId: string;
   }): Promise<number> {
-    if (!isUuid(input.bookingId)) return 0;
+    if (!isUuid(input.bookingId) || !isUuid(input.reservationId)) return 0;
     const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
-    return this.d.uow.run(scope, (tx) => releaseBooking(tx, input.bookingId, 'unplaced', (r) => r.paymentId === null));
+    return this.d.uow.run(scope, async (tx) => {
+      const live = tx.credit.liveReservationsOf ? await tx.credit.liveReservationsOf(input.bookingId) : [];
+      if (!live.some((r) => r.id === input.reservationId && r.paymentId === null)) return 0;
+      // One live account-credit reservation group per booking (reserveCredit answers a live one as it is): its rows go together.
+      return releaseBooking(tx, input.bookingId, 'unplaced', (r) => r.paymentId === null, input.reservationId);
+    });
+  }
+
+  /**
+   * Fix F13 (owner ruling R14, OQ-253): Bookings' guard of the payment option switch: whether the booking has an online order
+   * (any state) or a credit reservation (live or released). Read-only.
+   */
+  async bookingPaymentActivity(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly bookingId: string;
+  }): Promise<{ readonly order: boolean; readonly reservation: boolean }> {
+    if (!isUuid(input.bookingId)) return { order: false, reservation: false };
+    const scope = { tenantId: input.tenantId, propertyId: input.propertyId, userId: null };
+    return this.d.uow.run(scope, async (tx) => ({
+      order: tx.payments.anyBookingOrder ? await tx.payments.anyBookingOrder(input.bookingId) : false,
+      reservation: tx.credit.anyReservationOf ? await tx.credit.anyReservationOf(input.bookingId) : false,
+    }));
   }
 
   /**
@@ -1082,12 +1121,17 @@ export class OnlinePaymentService {
     expectedFee: bigint | null,
   ): R<OrderWithConvenienceFee> {
     const fees = (await tx.paymentSettings.convenienceFees())?.fees ?? DEFAULT_CONVENIENCE_FEES;
-    const withFee = orderWithConvenienceFee(amountMinor, fees, method);
-    if (!withFee.ok) return withFee;
+    // OQ-249 (fix F14): a client that quoted before a payer-borne fee applied sends no method or fee: 409, so it re-quotes.
     if (expectedFee === null && payerBearsAnyFee(fees))
       return err(
-        invalid('convenienceFee', 'name the convenience fee the booking quote showed for the method (PAY-09)'),
+        domainError(
+          AppErrorCodes.CONVENIENCE_FEE_CHANGED,
+          'A convenience fee applies to this booking since the quote; quote again',
+          [{ reason: 'fee_missing', method }],
+        ),
       );
+    const withFee = orderWithConvenienceFee(amountMinor, fees, method);
+    if (!withFee.ok) return withFee;
     if (expectedFee !== null && expectedFee !== withFee.value.convenienceFeeMinor)
       return err(
         domainError(

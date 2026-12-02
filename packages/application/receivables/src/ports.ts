@@ -870,7 +870,15 @@ export interface CreditReservationRow {
 }
 
 /** Why a reservation was released (the money stays ordinary credit unless it settled the booking invoice). */
-export type ReservationRelease = 'settled' | 'unplaced' | 'rejected' | 'cancelled' | 'expired' | 'refused';
+export type ReservationRelease =
+  | 'settled'
+  | 'unplaced'
+  | 'rejected'
+  | 'cancelled'
+  | 'expired'
+  | 'refused'
+  /** Fix F4 (migration 0099): the payment whose lot it is was reversed (OQ-217). */
+  | 'reversed';
 
 /** One credit application (positive: applied to an invoice) or its reversal (negative, `reversesId` set; OQ-62). */
 export interface CreditApplicationRow {
@@ -903,6 +911,8 @@ export interface CreditRepository {
   liveReservationsOf?(bookingId: string): Promise<CreditReservationRow[]>;
   /** I6 slice 4: releases live reservations (one release row each, append-only), under the caller's account lock. */
   releaseReservations?(reservationIds: readonly string[], reason: ReservationRelease): Promise<void>;
+  /** Fix F13 (R14): whether the booking ever had a reservation (live or released). */
+  anyReservationOf?(bookingId: string): Promise<boolean>;
   /** OQ-74: one opening advance lot of the property, with whether it has been reversed; null when not in this property. */
   getLot(id: string): Promise<(CreditLotRow & { readonly reversed: boolean }) | null>;
   /** OQ-74 / OQ-62: writes the reversal of an unused opening lot (append-only) in the caller's transaction. */
@@ -962,6 +972,14 @@ export interface BookingChargeRepository {
   /** Writes the snapshot once per booking; a second write is ignored (the first stands). */
   insertIfAbsent(row: Omit<BookingChargeRow, 'settlement' | 'settlementReason' | 'invoiceId'>): Promise<void>;
   get(bookingId: string): Promise<BookingChargeRow | null>;
+  /**
+   * Fix F3 (OQ-262): a transaction-scoped lock on the booking (advisory), taken first by the closed-marker writer and by
+   * reserveCredit, so a reservation never commits beside a closure that did not see it.
+   */
+  lockBooking(bookingId: string): Promise<void>;
+  /** Fix F3 (OQ-262, migration 0098): the booking closed before confirmation (expired, cancelled, rejected); once, append-only. */
+  close(bookingId: string, reason: 'expired' | 'cancelled' | 'rejected'): Promise<void>;
+  isClosed(bookingId: string): Promise<boolean>;
   settle(
     bookingId: string,
     to: {
@@ -1572,6 +1590,8 @@ export interface PaymentRepository {
   byGatewayOrder(credentialId: string, gatewayOrderId: string): Promise<PaymentRow | null>;
   /** I6 slice 4 (OQ-247): the one live online order of a booking (not a capture posted for review), or null. */
   liveBookingOrder?(bookingId: string): Promise<PaymentRow | null>;
+  /** Fix F13 (R14): whether the booking has an online booking order in any state (a review capture included). */
+  anyBookingOrder?(bookingId: string): Promise<boolean>;
   /** I5 slice 4 fix (BR-PAY-02): the payment of the property that recorded this gateway payment of the credential, or null. */
   byGatewayPayment(credentialId: string, gatewayPaymentId: string): Promise<PaymentRow | null>;
   /** I5 slice 4 fix (OQ-141): the gateway payment ids already recorded on any payment of this credential's order. */

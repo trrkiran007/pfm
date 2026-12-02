@@ -1,4 +1,5 @@
-import { auditBy, isContention, systemRequest, UseCaseAbort } from '@propsquare/application-kernel';
+import { abort, auditBy, isContention, systemRequest, UseCaseAbort } from '@propsquare/application-kernel';
+import { domainError } from '@propsquare/shared-kernel';
 import { bookingInvoiceLines } from '@propsquare/domain-receivables';
 import { SYSTEM_GATEWAY_ACTOR } from './online-engine';
 import type { ReceiptTokenIssuer } from './payments';
@@ -86,6 +87,12 @@ const differs = (c: BookingChargeRow, f: SettlementFacts): boolean =>
   c.taxRateBp !== f.taxRateBp ||
   (c.feeMinor > 0n && c.chargeHeadId !== f.chargeHeadId);
 
+/** Fix F2 (OQ-212): the statuses a cancellation releases from. */
+const PRE_CONFIRMATION: ReadonlySet<string> = new Set(['held', 'pending_approval']);
+
+const totalMismatch = () =>
+  domainError('TOTAL_MISMATCH', 'The booking invoice total is not the snapshot total', [{ reason: 'total_mismatch' }]);
+
 const need = <T>(v: T | undefined, what: string): T => {
   if (v === undefined) throw new Error(`the receivables unit of work has no ${what}`);
   return v;
@@ -142,6 +149,13 @@ export class BookingSettlement {
       if (settles) return facts ? this.settle(tx, ctx, facts, done) : done('ignored');
       const release = this.releaseFor(e);
       if (!release) return done('ignored');
+      // Fix F3 (OQ-262): a booking closed before confirmation is marked closed under the booking lock, even with nothing
+      // reserved yet, so a credit reservation that arrives later is refused (reserveCredit checks the marker under that lock).
+      if (release.closes) {
+        const charges = need(tx.bookingCharges, 'booking charges');
+        await charges.lockBooking(bookingId);
+        await charges.close(bookingId, release.closes);
+      }
       const released = await releaseBooking(tx, bookingId, release.reason, release.filter);
       return done(released > 0 ? 'released' : 'ignored');
     });
@@ -158,6 +172,7 @@ export class BookingSettlement {
   private releaseFor(e: BookingSettlementEvent): {
     readonly reason: ReservationRelease;
     readonly filter: (r: { paymentId: string | null }) => boolean;
+    readonly closes?: 'expired' | 'cancelled' | 'rejected';
   } | null {
     switch (e.eventType) {
       case BOOKING_SETTLEMENT_EVENTS.unplaced: {
@@ -165,11 +180,16 @@ export class BookingSettlement {
         return paymentId ? { reason: 'unplaced', filter: (r) => r.paymentId === paymentId } : null;
       }
       case BOOKING_SETTLEMENT_EVENTS.rejected:
-        return { reason: 'rejected', filter: () => true };
-      case BOOKING_SETTLEMENT_EVENTS.cancelled:
-        return { reason: 'cancelled', filter: () => true };
+        return { reason: 'rejected', filter: () => true, closes: 'rejected' };
+      case BOOKING_SETTLEMENT_EVENTS.cancelled: {
+        // Fix F2 (OQ-212): only a cancellation before confirmation releases; a confirmed (or later) booking's reservation
+        // stays for confirmed.v1. A payload without previousStatus (written before the field) releases as before.
+        const previous = e.payload.previousStatus;
+        if (typeof previous === 'string' && !PRE_CONFIRMATION.has(previous)) return null;
+        return { reason: 'cancelled', filter: () => true, closes: 'cancelled' };
+      }
       case BOOKING_SETTLEMENT_EVENTS.expired:
-        return { reason: 'expired', filter: (r) => r.paymentId === null };
+        return { reason: 'expired', filter: (r) => r.paymentId === null, closes: 'expired' };
       default:
         return null;
     }
@@ -204,7 +224,17 @@ export class BookingSettlement {
     };
     if (!charge) return refuse('no_snapshot');
     if (charge.settlement === 'invoiced') return done('duplicate');
+    // Fix F1 (OQ-212, OQ-213): the reservation this booking was to be settled from was released (expired, cancelled, rejected,
+    // reversed): it never posts from ordinary credit.
+    if (charge.settlement === 'released') return refuse('reservation_released');
     if (differs(charge, f)) return refuse('snapshot_mismatch');
+    // Fix F7: an internal invariant (ids only): every live reservation of the booking is on the charge's account.
+    const reservedHere = tx.credit.liveReservationsOf ? await tx.credit.liveReservationsOf(f.bookingId) : [];
+    const stray = reservedHere.find((r) => r.accountId !== charge.accountId);
+    if (stray)
+      throw new Error(
+        `booking ${f.bookingId}: reservation ${stray.id} is on account ${stray.accountId}, not the charge account ${charge.accountId}`,
+      );
     const lines = bookingInvoiceLines(charge);
     if (!lines.ok) return refuse('charge_invariant');
     const account = await tx.accounts.get(charge.accountId);
@@ -214,8 +244,8 @@ export class BookingSettlement {
       : ({ kind: 'member', id: account.memberId ?? '' } as const);
     let invoiceId: string;
     try {
-      const posted = await tx.savepoint(() =>
-        postInvoices(
+      const posted = await tx.savepoint(async () => {
+        const rows = await postInvoices(
           tx,
           ctx,
           [
@@ -230,10 +260,13 @@ export class BookingSettlement {
             },
           ],
           { entityId: charge.collectingEntityId },
-        ),
-      );
+        );
+        // Fix F6: a total other than the snapshot's rolls the posting back and is a recorded refusal, never a retry.
+        if (rows[0]?.invoice.totalMinor !== charge.totalMinor) abort(totalMismatch());
+        return rows;
+      });
       const invoice = posted[0]?.invoice;
-      if (!invoice || invoice.totalMinor !== charge.totalMinor) throw new Error('the booking invoice total moved');
+      if (!invoice || invoice.totalMinor !== charge.totalMinor) return refuse('total_mismatch');
       invoiceId = invoice.id;
     } catch (error) {
       // OQ-240: a deterministic refusal (no registration for a taxed line, an amount out of range, a missing entity) is an
@@ -256,6 +289,8 @@ export async function releaseBooking(
   bookingId: string,
   reason: ReservationRelease,
   filter: (r: { paymentId: string | null }) => boolean,
+  /** Fix F3 (OQ-262): release only while this reservation is still live (read under the account locks). */
+  requireLive?: string,
 ): Promise<number> {
   const live = need(tx.credit.liveReservationsOf, 'reservation reads');
   const release = need(tx.credit.releaseReservations, 'reservation releases');
@@ -266,15 +301,19 @@ export async function releaseBooking(
   // Read again under the account locks: a racing settlement or release decides first.
   const locked = (await live.call(tx.credit, bookingId)).filter(filter);
   if (locked.length === 0) return 0;
+  if (requireLive !== undefined && !locked.some((r) => r.id === requireLive)) return 0;
   await release.call(
     tx.credit,
     locked.map((r) => r.id),
     reason,
   );
   if (reason !== 'settled') {
+    // OQ-212: the charge is released only when nothing of the booking stays reserved (a second capture's release leaves the
+    // deciding payment's reservation for its settlement).
     const charges: BookingChargeRepository | undefined = tx.bookingCharges;
     const charge = charges ? await charges.get(bookingId) : null;
-    if (charges && charge?.settlement === 'awaiting')
+    const remaining = (await live.call(tx.credit, bookingId)).length;
+    if (charges && charge?.settlement === 'awaiting' && remaining === 0)
       await charges.settle(bookingId, { settlement: 'released', reason, invoiceId: null });
   }
   return locked.length;

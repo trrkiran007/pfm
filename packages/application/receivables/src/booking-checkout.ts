@@ -80,8 +80,18 @@ export class BookingCheckout {
   }
 
   /** I6 slice 4 (OQ-213): releases a booking's account-credit reservations when Bookings could not confirm it; idempotent. */
-  releaseCredit(input: { readonly tenantId: string; readonly propertyId: string; readonly bookingId: string }) {
+  releaseCredit(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly bookingId: string;
+    readonly reservationId: string;
+  }) {
     return this.online.releaseBookingCredit(input);
+  }
+
+  /** Fix F13 (R14, OQ-253): whether the booking has an online order (any state) or a credit reservation; read-only. */
+  paymentActivity(input: { readonly tenantId: string; readonly propertyId: string; readonly bookingId: string }) {
+    return this.online.bookingPaymentActivity(input);
   }
 
   /** Fix F6 (PAY-09, OQ-246, R17): the convenience fee per online method on a booking total; null when none applies. */

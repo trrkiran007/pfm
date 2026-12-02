@@ -1,4 +1,5 @@
 import { abort, auditBy, must, UseCaseAbort } from '@propsquare/application-kernel';
+import { releaseBooking } from './booking-settlement';
 import {
   bounceAllowedWithReversal,
   bounceChargeDecision,
@@ -329,6 +330,10 @@ export async function reversePaymentMoney(
     };
     if (!(await tx.invoices.update(next, invoice.version))) abort(versionConflict());
   }
+  // Fix F4 (architect m2, OQ-217): a reversed booking payment's lot is reserved for its booking no longer (released once, in
+  // this transaction, reason `reversed`), whatever order Bookings sees the success and the reversal in.
+  if (payment.purpose === 'booking' && payment.bookingReference)
+    await releaseBooking(tx, payment.bookingReference, 'reversed', (r) => r.paymentId === payment.id);
   for (const lot of result.bounce.lotReversals)
     await tx.credit.insertLotReversal({
       id: ctx.ids.next(),
