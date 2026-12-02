@@ -3,6 +3,7 @@ import {
   bookingRefund,
   createBooking,
   decidePaymentArrival,
+  type ArrivalSource,
   type ArrivingPayment,
   type Booking,
   type BookingChargeSnapshot,
@@ -121,7 +122,7 @@ describe('BKG-06 / OQ-214 / OQ-215 staff open a hold for an offline or add-to-in
 });
 
 const PAID: ArrivingPayment = { amountMinor: 677_000n, realisation: 'final', captureReview: false };
-const decide = (b: Booking, source: 'offline' | 'add_to_invoice', over: Record<string, unknown> = {}) =>
+const decide = (b: Booking, source: ArrivalSource, over: Record<string, unknown> = {}) =>
   decidePaymentArrival({ booking: b, payment: PAID, alreadyPaid: false, slot: 'free', now: NOW, source, ...over });
 const approval = { mode: 'exclusive', slotMinutes: 60, bufferMinutes: 0, approvalMode: 'staff_approval' } as const;
 

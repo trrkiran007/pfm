@@ -39,3 +39,4 @@ export * from './convenience-fee';
 export * from './settlement-matching';
 export * from './booking-invoice';
 export * from './booking-refund';
+export * from './booking-staff-payment';

@@ -28,6 +28,16 @@ export interface ArrivingPayment {
   readonly captureReview: boolean;
 }
 
+/** I6 slice 6 (BKG-06): the four ways a paid booking's money (or charge) arrives; the booking's option must match. */
+export type ArrivalSource = 'online' | 'account_credit' | 'offline' | 'add_to_invoice';
+
+/**
+ * Fix F1 (OQ-213) and I6 slice 6 (OQ-215): the sources that confirm only a live hold. Reserved credit and an add-to-invoice
+ * charge move no new money, so a lapsed or expired hold is refused (the caller answers 409 HOLD_EXPIRED); a payment (online or
+ * offline, BKG-06) that arrives late confirms only when the slot is still free (BR-BKG-03, OQ-09).
+ */
+const LIVE_HOLD_ONLY: ReadonlySet<ArrivalSource> = new Set<ArrivalSource>(['account_credit', 'add_to_invoice']);
+
 /** The slot of a late payment as re-checked under the amenity lock (BR-BKG-01, BR-BKG-02). */
 export type LateSlot = 'free' | 'slot_taken' | 'capacity_full';
 
@@ -56,8 +66,12 @@ export interface ArrivalInput {
   readonly slot: LateSlot;
   /** The transaction's injected clock (never the database clock). */
   readonly now: Date;
-  /** How the money arrived: an online payment for an `online` booking, reserved credit for an `account_credit` one. */
-  readonly source: 'online' | 'account_credit';
+  /**
+   * How the money arrived: an online payment for an `online` booking, reserved credit for an `account_credit` one, a staff
+   * offline payment for an `offline` one, or the add-to-invoice charge Receivables accepted for an `add_to_invoice` one (I6
+   * slice 6, BKG-06; no money moved, the amount is the snapshot total).
+   */
+  readonly source: ArrivalSource;
 }
 
 const PAID_STATES: ReadonlySet<BookingState> = new Set([
@@ -93,7 +107,7 @@ export function decidePaymentArrival(input: ArrivalInput): ArrivalDecision {
   const approval = b.amenitySnapshot.approvalMode === 'staff_approval';
   const live = b.status === 'held' && b.holdExpiresAt !== null && b.holdExpiresAt.getTime() > input.now.getTime();
   if (!live) {
-    if (input.source === 'account_credit') return { kind: 'refused', reason: 'hold_expired' };
+    if (LIVE_HOLD_ONLY.has(input.source)) return { kind: 'refused', reason: 'hold_expired' };
     if (input.slot !== 'free') return unplaced(input.slot);
   }
   const to: BookingState = approval ? 'pending_approval' : 'confirmed';

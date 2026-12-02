@@ -7,8 +7,9 @@ import type { BookingState } from './booking-state';
 import type { CancellationTier } from './policy';
 
 /**
- * I6 (OQ-213, OQ-214, OQ-215, 0092): how a paid booking is paid. `online` is the consumer's hosted checkout (slice 3);
- * `account_credit` (slice 4), `offline` and `add_to_invoice` (staff, slice 6) are refused until their slices are built.
+ * I6 (OQ-213, OQ-214, OQ-215, 0092): how a paid booking is paid. `online` is the consumer's hosted checkout (slice 3) and
+ * `account_credit` the consumer's usable credit (slice 4); `offline` and `add_to_invoice` are staff booking on behalf of a member
+ * (slice 6, BKG-06).
  */
 export const PAYMENT_OPTIONS = ['online', 'offline', 'account_credit', 'add_to_invoice'] as const;
 export type PaymentOption = (typeof PAYMENT_OPTIONS)[number];
@@ -176,10 +177,12 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
   if (charged === 0n) {
     if (payment !== null) return invalidField('paymentOption', 'a free booking has no payment option');
   } else {
-    // OQ-40: every option not built yet (and a selection naming none) keeps the interim refusal; staff open no paid hold.
+    // OQ-40: a selection naming no option keeps the interim refusal, and so does an option its booker may not use.
     // I6 slice 4 (OQ-213): a consumer's account-credit selection is held like an online one, then paid from credit.
-    const holdable = payment !== null && (payment.option === 'online' || payment.option === 'account_credit');
-    if (payment === null || !holdable || input.createdByKind !== 'consumer') {
+    // I6 slice 6 (BKG-06, OQ-214, OQ-215): staff hold a member's slot while Receivables records the offline payment or the
+    // add-to-invoice charge; consumers never use those two, and staff never open the booker's online or credit payment.
+    const holdable = payment !== null && HOLDABLE[input.createdByKind].has(payment.option);
+    if (payment === null || !holdable) {
       return err(
         domainError(
           BookingErrorCodes.PAID_BOOKING_NOT_AVAILABLE,
@@ -198,6 +201,12 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
 }
 
 const MINUTE_MS = 60_000;
+
+/** The payment options each booker may hold a paid selection with (OQ-40, OQ-213, OQ-214, OQ-215). */
+const HOLDABLE: Readonly<Record<CreatedByKind, ReadonlySet<PaymentOption>>> = {
+  consumer: new Set<PaymentOption>(['online', 'account_credit']),
+  staff: new Set<PaymentOption>(['offline', 'add_to_invoice']),
+};
 
 const chargeMismatch = (field: string): DomainError =>
   domainError(BookingErrorCodes.BOOKING_CHARGE_INVARIANT, 'The booking charge does not match the quote', [

@@ -66,6 +66,10 @@ export function bookingRefund(b: Booking, input: RefundInput): BookingRefund {
       input.initiator === 'property' ? 'full' : 'tier',
     );
   }
+  // I6 slice 6 (OQ-215, OQ-244): an add-to-invoice booking is invoiced only when it is confirmed; while it waits for approval it
+  // has received nothing, so its rejection or cancellation refunds 0.
+  if (b.paymentOption === 'add_to_invoice' && b.status === 'pending_approval')
+    return { ...ZERO, totalMinor: 0n, percent: 0, basis: 'unpaid' };
   const full = input.action === 'reject' || b.status === 'pending_approval' || input.initiator === 'property';
   if (full) {
     // OQ-268 (R21): the whole charge total, the round-off line included (positive or negative): exactly what was paid.
