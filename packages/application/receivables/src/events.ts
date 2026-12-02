@@ -126,6 +126,21 @@ export interface BookingCreditReservedPayload extends Record<string, unknown> {
   readonly reservedOn: string;
 }
 
+/** I6 slice 5 (OQ-210): a booking refund credited as a `booking_refund` lot (the deposit release origin is slice 8). */
+export const BOOKING_REFUND_CREDITED = 'receivables.booking-refund.credited.v1';
+
+export interface BookingRefundCreditedPayload extends Record<string, unknown> {
+  readonly bookingId: string;
+  readonly accountId: string;
+  readonly invoiceId: string | null;
+  readonly creditId: string;
+  readonly origin: 'booking_refund' | 'deposit_release';
+  readonly requestedMinor: string;
+  readonly creditedMinor: string;
+  readonly appliedMinor: string;
+  readonly creditedOn: string;
+}
+
 export interface ReceiptIssuedPayload extends Record<string, unknown> {
   readonly receiptId: string;
   readonly paymentId: string;

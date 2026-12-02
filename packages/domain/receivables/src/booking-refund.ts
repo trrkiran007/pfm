@@ -1,5 +1,9 @@
 import { domainError, err, ok, type DomainError, type Result } from '@propsquare/shared-kernel';
 
+/** I6 slice 5 (OQ-210, migration 0102): the ledger entry type of a booking refund credited as a lot (the ADR-0015 list grows). */
+export const BOOKING_LEDGER_ENTRY_TYPES = ['booking_refund'] as const;
+export type BookingLedgerEntryType = (typeof BOOKING_LEDGER_ENTRY_TYPES)[number];
+
 /** I6 slice 5 (OQ-210): what a booking refund is credited against: its booking invoice's total and what it has received. */
 export interface BookingRefundCreditInput {
   /** The refund due (Bookings' refund-due.v1 total, BR-BKG-05). */

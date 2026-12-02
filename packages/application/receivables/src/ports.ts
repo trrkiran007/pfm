@@ -791,6 +791,8 @@ export interface LedgerRecord {
     | 'invoice_cancelled'
     | 'credit_applied'
     | 'credit_reversed'
+    /** I6 slice 5 (OQ-210, migration 0102): a booking refund credited as a `booking_refund` lot. */
+    | 'booking_refund'
     | PaymentLedgerEntryType;
   /** The kind of document the reference names: the invoice, the credit application or the advance lot. */
   readonly refType: 'invoice' | 'credit_application' | 'advance_credit' | 'payment';
@@ -850,7 +852,7 @@ export interface CreditLotRow {
   readonly creditOn: LocalDate;
   readonly originalMinor: bigint;
   readonly remainingMinor: bigint;
-  readonly origin: 'opening_advance' | 'payment_overpayment';
+  readonly origin: 'opening_advance' | 'payment_overpayment' | 'booking_refund';
   /**
    * I6 slice 4 (OQ-212): what the lot holds reserved for the booking the reader asked about (`lotsOfMany` with `reservedFor`);
    * 0 otherwise. `remainingMinor` never counts any reservation.
@@ -911,6 +913,8 @@ export interface CreditRepository {
   liveReservationsOf?(bookingId: string): Promise<CreditReservationRow[]>;
   /** I6 slice 4: releases live reservations (one release row each, append-only), under the caller's account lock. */
   releaseReservations?(reservationIds: readonly string[], reason: ReservationRelease): Promise<void>;
+  /** I6 slice 5 (OQ-210, migration 0102): the `booking_refund` lot of a booking invoice (one per invoice), or null. */
+  bookingRefundLotOf?(invoiceId: string): Promise<string | null>;
   /** Fix F13 (R14): whether the booking ever had a reservation (live or released). */
   anyReservationOf?(bookingId: string): Promise<boolean>;
   /** OQ-74: one opening advance lot of the property, with whether it has been reversed; null when not in this property. */
@@ -929,8 +933,9 @@ export interface CreditRepository {
     readonly creditOn: LocalDate;
     readonly originalMinor: bigint;
     /** I5 slice 2 (OQ-71): a payment's remainder is a `payment_overpayment` lot that names its payment. */
-    readonly origin: 'opening_advance' | 'payment_overpayment';
-    readonly refType: 'opening_import' | 'payment';
+    /** I6 slice 5 (OQ-210): a booking refund is a `booking_refund` lot that names its booking invoice (`refType` invoice). */
+    readonly origin: 'opening_advance' | 'payment_overpayment' | 'booking_refund';
+    readonly refType: 'opening_import' | 'payment' | 'invoice';
     readonly refId: string;
   }): Promise<void>;
   /** Writes an application or a reversal row (append-only) in the caller's transaction. */
