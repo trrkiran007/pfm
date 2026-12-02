@@ -156,9 +156,15 @@ function world(over: Partial<World> = {}) {
         w.released.push({ ids, reason });
         w.live = w.live.filter((r) => !ids.includes(r.id));
       },
+      insertReservations: async (rows: readonly CreditReservationRow[]) => void w.live.push(...rows),
+      releasedReservationsOf: async () => [],
     },
     ledger: { append: async (row: Record<string, unknown>) => void w.ledger.push(row) },
     bookingCharges: {
+      lockBooking: async (id: string) => void w.locks.push(`booking:${id}`),
+      close: async () => {
+        w.closed = true;
+      },
       get: async () => w.charge,
       isClosed: async () => w.closed,
       settle: async (_b: string, to: { settlement: BookingChargeRow['settlement'] }) => {
@@ -207,7 +213,7 @@ describe('OQ-210 a refund on a paid booking invoice', () => {
     const { w, refunds } = world();
     const e = refundDue();
     expect(await refunds.handle(e)).toBe('credited');
-    expect(w.locks).toEqual(['gate', `account:${ACCOUNT}`, 'invoice']);
+    expect(w.locks).toEqual([`booking:${BOOKING}`, 'gate', `account:${ACCOUNT}`, 'invoice']);
     expect(w.lots).toEqual([
       {
         id: '0195f3a0-0000-7000-8000-000000000800',
@@ -354,7 +360,9 @@ describe('OQ-212 money still only reserved is released as ordinary credit, never
     ).toBe('released');
     expect(w.released).toEqual([{ ids: [reserved.id], reason: 'rejected' }]);
     expect(w.lots).toEqual([]);
-    expect(w.outbox).toEqual([]);
+    expect(w.outbox.map((o) => [o.type, o.payload.invoiceId, o.payload.creditedMinor])).toEqual([
+      ['receivables.booking-refund.credited.v1', null, '677000'],
+    ]);
   });
 
   it('OQ-240 / OQ-212: no invoice because the charge was not postable: the reservation left for staff is released as ordinary credit', async () => {
@@ -391,9 +399,9 @@ describe('OQ-212 money still only reserved is released as ordinary credit, never
     expect(w.lots).toEqual([]);
   });
 
-  it('OQ-210: no invoice and no charge kept (nothing was ever paid through Receivables): ignored', async () => {
+  it('OQ-210: no invoice and no charge kept (nothing was ever paid through Receivables): unplaced (alerted, F7)', async () => {
     const { w, refunds } = world({ invoice: null, charge: null });
-    expect(await refunds.handle(refundDue())).toBe('ignored');
+    expect(await refunds.handle(refundDue())).toBe('unplaced');
     expect(w.lots).toEqual([]);
   });
 
