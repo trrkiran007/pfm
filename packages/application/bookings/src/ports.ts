@@ -210,12 +210,25 @@ export interface BookingCheckout {
     readonly actor: Actor;
     readonly meta: RequestMeta;
   }): Promise<Result<BookingCreditReservation, DomainError>>;
-  /** I6 slice 4 (OQ-213): releases a booking's account-credit reservations it could not confirm; idempotent. */
+  /**
+   * I6 slice 4 (OQ-213), fix F3 (OQ-262): releases the account-credit reservation `reservationId` of a booking that this request
+   * could not confirm, only while that reservation is live (never another); idempotent.
+   */
   releaseCredit?(input: {
     readonly tenantId: string;
     readonly propertyId: string;
     readonly bookingId: string;
+    readonly reservationId: string;
   }): Promise<number>;
+  /**
+   * Fix F13 (owner ruling R14, OQ-253): Receivables' published read: whether the booking has an online order (any state) or a
+   * credit reservation (live or released). Read-only, may be stale.
+   */
+  paymentActivity?(input: {
+    readonly tenantId: string;
+    readonly propertyId: string;
+    readonly bookingId: string;
+  }): Promise<{ readonly order: boolean; readonly reservation: boolean }>;
   /** Fix F3 (OQ-218): the payment state as Receivables holds it now (a replay reads it live); null when not found. */
   orderState(input: {
     readonly tenantId: string;
@@ -329,6 +342,11 @@ export interface BookingRepository {
    * timestamp of the transition that changed the row (decided, cancelled, checked-in, completed, no-show) with `at`.
    */
   update(b: Booking, expectedVersion: number, at: Date): Promise<boolean>;
+  /**
+   * Fix F13 (owner ruling R14, OQ-253): writes only the payment option and version of a held booking (optimistic: false when the
+   * stored version is not `expectedVersion`); the database guard (migration 0100) allows exactly this change.
+   */
+  switchPaymentOption?(b: Booking, expectedVersion: number): Promise<boolean>;
   /**
    * AMN-09: the closure-cancellable bookings (held, pending approval, confirmed; a checked-in booking is not
    * cancelled by a closure, section 12) whose own time overlaps [from, to), locked FOR UPDATE in one statement so a

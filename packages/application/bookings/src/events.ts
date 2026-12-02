@@ -39,6 +39,8 @@ export const BookingEvents = {
   amenityClosed: 'bookings.amenity.closed.v1',
   /** I6 slice 4 (BR-BKG-03, OQ-216): a booking payment that confirmed nothing; the money stays account credit. */
   paymentUnplaced: 'bookings.booking.payment-unplaced.v1',
+  /** I6 slice 4 fix F12 (owner ruling R20, OQ-261): the payment of a confirmed booking was reversed (flag written with it). */
+  paymentReversed: 'bookings.booking.payment-reversed.v1',
 } as const;
 
 export const bookingPayload = (b: Booking): Record<string, unknown> => ({

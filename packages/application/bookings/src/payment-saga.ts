@@ -18,6 +18,8 @@ import type { BookingPaymentRow, BookingsMonitor, BookingsTx, BookingsUnitOfWork
 /** Inbox consumer names (ADR-0006): stable, part of the dedupe key. */
 export const BOOKING_PAYMENT_CONSUMER = 'bookings.payment-succeeded';
 export const BOOKING_REVERSAL_CONSUMER = 'bookings.payment-reversed';
+/** Fix F12 (BKG-10): the payer's notice of an unplaced payment, sent from the committed `payment-unplaced.v1`. */
+export const BOOKING_UNPLACED_NOTICE_CONSUMER = 'bookings.payment-unplaced-notice';
 /** NFR-13 (I6 plan): booking payments that confirmed nothing; ids and outcome only. */
 export const BOOKING_PAYMENT_UNPLACED_METRIC = 'booking_payment_unplaced';
 /** OQ-217: the staff alert of a confirmed booking whose payment was reversed (ids only). */
@@ -63,6 +65,21 @@ export interface PaymentReversedInput {
 }
 
 export type ArrivalOutcome = 'confirmed' | 'pending_approval' | 'unplaced' | 'ignored' | 'duplicate';
+export type UnplacedNoticeOutcome = 'sent' | 'skipped' | 'duplicate';
+
+/** The worker's parse of `bookings.booking.payment-unplaced.v1` (the fields the notice reads). */
+export interface PaymentUnplacedInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string | null;
+  readonly payload: {
+    readonly bookingId: string;
+    readonly memberId: string | null;
+    readonly paymentId: string;
+    readonly amountMinor: string;
+    readonly outcome: string;
+  };
+}
 export type ReversalOutcome = 'cancelled' | 'flagged' | 'recorded' | 'ignored' | 'duplicate';
 
 const systemAudit = (ids: IdGenerator, b: Booking, action: string, before: Booking): AuditEntry => ({
@@ -87,7 +104,7 @@ const systemAudit = (ids: IdGenerator, b: Booking, action: string, before: Booki
 export async function applyArrival(
   tx: BookingsTx,
   d: { readonly ids: IdGenerator; readonly monitor?: BookingsMonitor | undefined },
-  decision: ArrivalDecision,
+  decision: Exclude<ArrivalDecision, { readonly kind: 'refused' }>,
   input: {
     readonly tenantId: string;
     readonly propertyId: string;
@@ -241,6 +258,8 @@ export class BookingPaymentDecider {
         !(booking.status === 'held' && booking.holdExpiresAt !== null && booking.holdExpiresAt > now);
       const slot = needsSlot && booking ? await lateSlotOf(tx, booking, now) : 'free';
       const decision = decidePaymentArrival({ booking, payment, alreadyPaid, slot, now, source: 'online' });
+      // Fix F1: only reserved account credit is ever refused (never an online payment).
+      if (decision.kind === 'refused') throw new Error(`online payment ${p.paymentId} met a credit-only refusal`);
       await applyArrival(tx, this.d, decision, {
         tenantId: e.tenantId,
         propertyId: scope.propertyId,
@@ -254,20 +273,37 @@ export class BookingPaymentDecider {
         now,
       });
       if (decision.kind === 'confirm') return done(decision.booking.status as 'confirmed' | 'pending_approval');
-      const r = await done('unplaced' as const);
-      return { ...r, memberId: booking?.memberId ?? null, bookingId: p.bookingId };
+      return done('unplaced' as const);
     });
-    // BKG-10 (paid): "payment received but the slot was lost, kept as credit" (notification port fake until I7; ids only).
-    if (result.outcome === 'unplaced' && 'memberId' in result && result.memberId)
-      await this.d.notifications.send({
-        tenantId: e.tenantId,
-        propertyId: e.propertyId,
-        recipient: { memberId: result.memberId },
-        templateKey: 'booking.payment_unplaced',
-        data: { bookingId: result.bookingId, paymentId: p.paymentId, amountMinor: p.amountMinor },
-        idempotencyKey: e.eventId,
-      });
+    // Fix F12: the payer's notice leaves through the outbox (payment-unplaced.v1, consumed by notifyUnplaced), never here.
     return result.outcome;
+  }
+
+  /**
+   * Fix F12 (BKG-10 paid, ADR-0006): "payment received but the slot was lost, kept as credit", from the committed
+   * `payment-unplaced.v1`: the bookings inbox dedupes; the notice is sent before the inbox row with the event id as its
+   * idempotency key, so a crash in between resends the same notice and the adapter drops it. A payment whose booking was not
+   * found (no member) tells nobody. Ids only (notification port fake until I7).
+   */
+  async notifyUnplaced(e: PaymentUnplacedInput): Promise<UnplacedNoticeOutcome> {
+    if (e.propertyId === null) throw new Error(`bookings event ${e.eventId} has no property`);
+    const propertyId = e.propertyId;
+    const p = e.payload;
+    const scope = { tenantId: e.tenantId, propertyId, userId: null };
+    return this.d.uow.run(scope, async (tx) => {
+      if (await tx.inbox.seen(BOOKING_UNPLACED_NOTICE_CONSUMER, e.eventId)) return 'duplicate' as const;
+      if (p.memberId)
+        await this.d.notifications.send({
+          tenantId: e.tenantId,
+          propertyId,
+          recipient: { memberId: p.memberId },
+          templateKey: 'booking.payment_unplaced',
+          data: { bookingId: p.bookingId, paymentId: p.paymentId, amountMinor: p.amountMinor },
+          idempotencyKey: e.eventId,
+        });
+      await tx.inbox.record(BOOKING_UNPLACED_NOTICE_CONSUMER, e.eventId, e.tenantId);
+      return p.memberId ? ('sent' as const) : ('skipped' as const);
+    });
   }
 
   async paymentReversed(e: PaymentReversedInput): Promise<ReversalOutcome> {
@@ -316,11 +352,25 @@ export class BookingPaymentDecider {
           tenantId: next.tenantId,
           propertyId: next.propertyId,
           aggregateId: next.id,
-          payload: { ...lifecyclePayload(next), systemReason: 'payment_reversed' },
+          // Fix F2 (OQ-212): the status it left, so Receivables releases only before confirmation.
+          payload: { ...lifecyclePayload(next), systemReason: 'payment_reversed', previousStatus: booking.status },
         });
         return done('cancelled');
       }
       await tx.audit.record(systemAudit(this.d.ids, next, 'bookings.booking.payment_reversed', booking));
+      // Fix F12 (owner ruling R20, OQ-261): the flag and its event in one transaction (I7 notifies staff from it).
+      await tx.outbox.append({
+        type: BookingEvents.paymentReversed,
+        tenantId: next.tenantId,
+        propertyId: next.propertyId,
+        aggregateId: next.id,
+        payload: {
+          bookingId: next.id,
+          paymentId: p.paymentId,
+          amenityId: next.amenityId,
+          occurredAt: now.toISOString(),
+        },
+      });
       return done('flagged');
     });
     if (result === 'flagged')

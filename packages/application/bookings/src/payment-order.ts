@@ -12,11 +12,14 @@ import {
   decidePaymentArrival,
   holdSecondsLeft,
   orderableHold,
+  switchPaymentOption,
   type ArrivalDecision,
+  type SwitchableOption,
 } from '@propsquare/domain-bookings';
-import { abort } from '@propsquare/application-kernel';
+import { abort, auditBy, must } from '@propsquare/application-kernel';
 import { domainError, err, ok, type Actor } from '@propsquare/shared-kernel';
 import { enterBooking, notFoundAudited } from './access';
+import { bookingAudit } from './booking-service';
 import { toBookingDto, type BookingDto } from './dto';
 import { applyArrival, lateSlotOf } from './payment-saga';
 import type { BookingCheckoutOrder, BookingsDeps, CheckoutMethod, R } from './ports';
@@ -265,6 +268,9 @@ export class BookingPaymentService {
     });
     if (!reserved.ok) return reserved;
     const credit = reserved.value;
+    // Fix F3 (OQ-262): set when the decision table ran and did not confirm, and whether another decision already named this
+    // reservation (then it is that decision's and is never released here).
+    let undecided: { readonly usedElsewhere: boolean } | null = null;
     const written = await abortable(async () =>
       ok(
         await this.d.uow.run(uowScope, (tx) =>
@@ -282,9 +288,8 @@ export class BookingPaymentService {
               await tx.amenities.get(booking.amenityId, { forUpdate: true });
               const now = this.d.clock.now();
               const locked = await tx.bookings.get(booking.id, { forUpdate: true });
-              const alreadyPaid = locked
-                ? (await tx.payments.ofBooking(locked.id)).some((r) => r.outcome !== 'unplaced')
-                : false;
+              const decided = locked ? await tx.payments.ofBooking(locked.id) : [];
+              const alreadyPaid = decided.some((r) => r.outcome !== 'unplaced');
               const live =
                 locked !== null &&
                 locked.status === 'held' &&
@@ -299,7 +304,11 @@ export class BookingPaymentService {
                 now,
                 source: 'account_credit',
               });
-              if (decision.kind !== 'confirm') abort(creditRefusal(decision.outcome));
+              if (decision.kind !== 'confirm') {
+                undecided = { usedElsewhere: decided.some((r) => r.reservationId === credit.reservationId) };
+                // Fix F1 (OQ-213): credit confirms only a live hold; a lapsed or expired one is HOLD_EXPIRED.
+                abort(creditRefusal(decision.kind === 'refused' ? decision.reason : decision.outcome));
+              }
               await applyArrival(tx, this.d, decision, {
                 tenantId: scope.tenantId,
                 propertyId,
@@ -318,28 +327,128 @@ export class BookingPaymentService {
         ),
       ),
     );
-    // OQ-213: the credit reserved for a booking that could not be confirmed is ordinary credit again; an already-paid booking
-    // keeps its reservation for its settlement.
-    const refused = !written.ok ? (written.error.details ?? []).map((d) => (d as { reason?: unknown }).reason) : [];
-    if (refused.some((r) => typeof r === 'string' && RELEASING.has(r)))
-      await releaseCredit({ tenantId: scope.tenantId, propertyId, bookingId: booking.id });
+    // OQ-213, fix F3 (OQ-262): a decision that did not confirm releases the reservation this request made, by its id, unless
+    // another decision already named it (the confirming request's reservation stays for its settlement).
+    const refusal = undecided as { readonly usedElsewhere: boolean } | null;
+    if (!written.ok && refusal && !refusal.usedElsewhere)
+      await releaseCredit({
+        tenantId: scope.tenantId,
+        propertyId,
+        bookingId: booking.id,
+        reservationId: credit.reservationId,
+      });
     return written;
+  }
+
+  /**
+   * Fix F13 (owner ruling R14, OQ-253; ADR-0005, ADR-0007): the booker switches a held paid booking between `online` and
+   * `account_credit` while the hold is live and before any money moved for it. Order of checks as pay from credit:
+   * authorisation (staff 403), the Idempotency-Key replay, the booking (another member's: 404 with a denial row), the live hold
+   * (409 HOLD_EXPIRED), then Receivables' published `paymentActivity`, outside every bookings transaction: an online order in any
+   * state or a credit reservation is 409 INVALID_STATE `payment_started`. Then one bookings transaction under the key: the
+   * booking row lock, the version (409 VERSION_CONFLICT), no `booking_payment` row (409 `payment_started`), the domain switch,
+   * the write (only the option and version; migration 0100 guards it), an audit row. The money and snapshot never change. An
+   * order or a reservation that races the switch meets the decision table's source check (unplaced, the money credit).
+   */
+  async switchPaymentOption(
+    actor: Actor,
+    propertyId: string,
+    bookingId: string,
+    input: { readonly paymentOption: SwitchableOption; readonly version: number },
+    idem: { readonly key: string; readonly requestHash: string },
+    meta: RequestMeta,
+  ): R<IdempotentResponse<BookingDto>> {
+    const permission = 'booking:create' as const;
+    const e = await enterBooking(this.d, actor, propertyId, permission, meta, { type: 'booking', id: bookingId });
+    if (!e.ok) return e;
+    const scope = e.value;
+    if (!scope.own) {
+      return err(
+        domainError(AppErrorCodes.FORBIDDEN, 'Only the consumer of the booking changes how it is paid', [
+          { permission },
+        ]),
+      );
+    }
+    const activityOf = this.d.checkout?.paymentActivity?.bind(this.d.checkout);
+    if (!activityOf) throw new Error('the booking payment activity query is not bound');
+    const uowScope = { tenantId: scope.tenantId, propertyId, userId: actor.userId };
+    const stored = await this.d.uow.storedIdempotency({ tenantId: scope.tenantId, propertyId }, actor.userId, idem.key);
+    if (stored && stored.statusCode !== null) {
+      if (stored.requestHash !== idem.requestHash)
+        return err(
+          appError(
+            AppErrorCodes.IDEMPOTENCY_KEY_REUSED,
+            'This Idempotency-Key was already used for a different request',
+          ),
+        );
+      return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
+    }
+    const memberId = await this.d.members.memberIdForUser({
+      tenantId: scope.tenantId,
+      propertyId,
+      userId: actor.userId,
+    });
+    const booking = await this.d.uow.run(uowScope, async (tx) => {
+      const b = await tx.bookings.get(bookingId);
+      return b && memberId !== null && b.memberId === memberId ? b : null;
+    });
+    if (!booking)
+      return notFoundAudited(this.d, actor, permission, scope, propertyId, { type: 'booking', id: bookingId }, meta);
+    const first = switchPaymentOption(booking, input.paymentOption, this.d.clock.now());
+    if (!first.ok) return first;
+    const activity = await activityOf({ tenantId: scope.tenantId, propertyId, bookingId: booking.id });
+    if (activity.order || activity.reservation) return err(paymentStarted());
+    return abortable(async () =>
+      ok(
+        await this.d.uow.run(uowScope, (tx) =>
+          idempotentWrite(
+            tx.idempotency,
+            {
+              key: idem.key,
+              tenantId: scope.tenantId,
+              actorId: actor.userId,
+              requestHash: idem.requestHash,
+              now: this.d.clock.now(),
+            },
+            async () => {
+              const locked = await tx.bookings.get(booking.id, { forUpdate: true });
+              if (!locked) abort(domainError('NOT_FOUND', 'Not found'));
+              if (locked.version !== input.version)
+                abort(domainError('VERSION_CONFLICT', 'The record was changed by someone else; reload and retry'));
+              if ((await tx.payments.ofBooking(locked.id)).length > 0) abort(paymentStarted());
+              const next = must(switchPaymentOption(locked, input.paymentOption, this.d.clock.now()));
+              if (!tx.bookings.switchPaymentOption) throw new Error('the booking repository does not switch options');
+              if (!(await tx.bookings.switchPaymentOption(next, locked.version)))
+                abort(domainError('VERSION_CONFLICT', 'The record was changed by someone else; reload and retry'));
+              await tx.audit.record({
+                ...auditBy(actor, meta),
+                action: 'bookings.booking.payment_option_changed',
+                entityType: 'booking',
+                entityId: next.id,
+                tenantId: scope.tenantId,
+                propertyId,
+                before: bookingAudit(locked),
+                after: bookingAudit(next),
+              });
+              return { status: 200, body: toBookingDto(next) };
+            },
+          ),
+        ),
+      ),
+    );
   }
 }
 
-/** OQ-213: the decision codes after which the booking's credit reservation is released (never `already_paid`). */
-const RELEASING: ReadonlySet<string> = new Set([
-  'booking_not_found',
-  'booking_closed',
-  'slot_taken',
-  'capacity_full',
-  'start_passed',
-  'amount_mismatch',
-]);
+/** Fix F13 (R14): money already moved (or is moving) for the booking: its payment option is fixed. */
+const paymentStarted = () =>
+  domainError(BookingErrorCodes.INVALID_STATE, 'A payment of this booking has started; its payment option is fixed', [
+    { entity: 'Booking', reason: 'payment_started' },
+  ]);
 
 /** OQ-213: the answer of a credit payment the decision table did not confirm (the reason code in details). */
 function creditRefusal(outcome: string) {
-  const expired = outcome === 'slot_taken' || outcome === 'capacity_full' || outcome === 'start_passed';
+  const expired =
+    outcome === 'hold_expired' || outcome === 'slot_taken' || outcome === 'capacity_full' || outcome === 'start_passed';
   return domainError(
     expired ? BookingErrorCodes.HOLD_EXPIRED : BookingErrorCodes.INVALID_STATE,
     expired ? 'The hold on this slot has expired; quote again' : 'This booking cannot be paid now',

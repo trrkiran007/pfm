@@ -384,7 +384,12 @@ export class BookingLifecycleService {
       tenantId: scope.tenantId,
       propertyId,
       aggregateId: next.id,
-      payload: { ...lifecyclePayload(next), ...(paid ? chargeFacts(next, paid.accountId) : {}) },
+      payload: {
+        ...lifecyclePayload(next),
+        ...(paid ? chargeFacts(next, paid.accountId) : {}),
+        // Fix F2 (OQ-212): a cancellation names the status it left (Receivables releases only before confirmation).
+        ...(spec.event === BookingEvents.cancelled ? { previousStatus: b.status } : {}),
+      },
     });
     return ok(toBookingDto(next));
   }
@@ -436,7 +441,8 @@ export class BookingLifecycleService {
         tenantId: scope.tenantId,
         propertyId,
         aggregateId: next.id,
-        payload: lifecyclePayload(next),
+        // Fix F2 (OQ-212): the status it left.
+        payload: { ...lifecyclePayload(next), previousStatus: b.status },
       });
       cancelledIds.push(next.id);
     }
