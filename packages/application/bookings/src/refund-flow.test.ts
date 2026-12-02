@@ -564,7 +564,7 @@ describe('BKG-10 notices', () => {
       ids: deps.ids,
       clock: deps.clock,
       notifications: {
-        send: async (m) => {
+        send: async (m: unknown) => {
           sent.push(m as never);
           return { status: 'sent', deliveryId: 'd' };
         },

@@ -26,6 +26,8 @@ export interface BookingEventInput {
     /** Absent on reminder-due, whose rule fixes the status. */
     readonly status?: BookingState;
     readonly cancelInitiator?: 'consumer' | 'staff' | 'property' | null;
+    /** OQ-222 (I6 slice 5): a system rejection's code; absent for a staff rejection. */
+    readonly systemReason?: string;
     readonly refundMinor?: string;
     readonly offsetHours?: number;
   };
@@ -38,7 +40,12 @@ const RULES: Readonly<
   [BookingEvents.confirmed]: { status: 'confirmed', template: () => 'booking.confirmed' },
   [BookingEvents.pendingApproval]: { status: 'pending_approval', template: () => 'booking.pending_approval' },
   [BookingEvents.approved]: { status: 'confirmed', template: () => 'booking.approved' },
-  [BookingEvents.rejected]: { status: 'rejected', template: () => 'booking.rejected' },
+  // OQ-222 (I6 slice 5): a paid booking the system rejected at its start has its own notice (full refund as credit).
+  [BookingEvents.rejected]: {
+    status: 'rejected',
+    template: (p) =>
+      p.systemReason === 'not_decided_before_start' ? 'booking.rejected.not_decided_before_start' : 'booking.rejected',
+  },
   [BookingEvents.cancelled]: {
     status: 'cancelled',
     template: (p) => (p.cancelInitiator === 'property' ? 'booking.cancelled.property' : 'booking.cancelled'),

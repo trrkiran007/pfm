@@ -20,6 +20,8 @@ export const BOOKING_PAYMENT_CONSUMER = 'bookings.payment-succeeded';
 export const BOOKING_REVERSAL_CONSUMER = 'bookings.payment-reversed';
 /** Fix F12 (BKG-10): the payer's notice of an unplaced payment, sent from the committed `payment-unplaced.v1`. */
 export const BOOKING_UNPLACED_NOTICE_CONSUMER = 'bookings.payment-unplaced-notice';
+/** I6 slice 5 (BKG-10 paid): the member's "refund credited" notice, sent from `receivables.booking-refund.credited.v1`. */
+export const BOOKING_REFUND_NOTICE_CONSUMER = 'bookings.refund-credited-notice';
 /** NFR-13 (I6 plan): booking payments that confirmed nothing; ids and outcome only. */
 export const BOOKING_PAYMENT_UNPLACED_METRIC = 'booking_payment_unplaced';
 /** OQ-217: the staff alert of a confirmed booking whose payment was reversed (ids only). */
@@ -61,6 +63,20 @@ export interface PaymentReversedInput {
     readonly accountId: string;
     readonly purpose?: 'invoices' | 'booking' | undefined;
     readonly bookingId?: string | undefined;
+  };
+}
+
+/** The worker's lenient parse of `receivables.booking-refund.credited.v1` (the fields the notice reads). */
+export interface RefundCreditedInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string | null;
+  readonly payload: {
+    readonly bookingId: string;
+    readonly origin: 'booking_refund' | 'deposit_release';
+    readonly requestedMinor: string;
+    readonly creditedMinor: string;
+    readonly appliedMinor: string;
   };
 }
 
@@ -303,6 +319,37 @@ export class BookingPaymentDecider {
         });
       await tx.inbox.record(BOOKING_UNPLACED_NOTICE_CONSUMER, e.eventId, e.tenantId);
       return p.memberId ? ('sent' as const) : ('skipped' as const);
+    });
+  }
+
+  /**
+   * I6 slice 5 (BKG-10 paid, OQ-210): "refund credited" to the booking's member, from the committed
+   * `receivables.booking-refund.credited.v1` with origin `booking_refund` (the deposit release notice is slice 8). The bookings
+   * inbox dedupes; the notice carries the event id as its idempotency key. Ids and paise only.
+   */
+  async notifyRefundCredited(e: RefundCreditedInput): Promise<UnplacedNoticeOutcome> {
+    if (e.propertyId === null) throw new Error(`receivables event ${e.eventId} has no property`);
+    const propertyId = e.propertyId;
+    const p = e.payload;
+    return this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: null }, async (tx) => {
+      if (await tx.inbox.seen(BOOKING_REFUND_NOTICE_CONSUMER, e.eventId)) return 'duplicate' as const;
+      const b = p.origin === 'booking_refund' ? await tx.bookings.get(p.bookingId) : null;
+      if (b)
+        await this.d.notifications.send({
+          tenantId: e.tenantId,
+          propertyId,
+          recipient: { memberId: b.memberId },
+          templateKey: 'booking.refund_credited',
+          data: {
+            bookingId: p.bookingId,
+            requestedMinor: p.requestedMinor,
+            creditedMinor: p.creditedMinor,
+            appliedMinor: p.appliedMinor,
+          },
+          idempotencyKey: e.eventId,
+        });
+      await tx.inbox.record(BOOKING_REFUND_NOTICE_CONSUMER, e.eventId, e.tenantId);
+      return b ? ('sent' as const) : ('skipped' as const);
     });
   }
 

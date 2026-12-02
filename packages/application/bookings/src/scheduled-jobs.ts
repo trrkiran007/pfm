@@ -1,8 +1,10 @@
-import { expireStaleHold, reminderDisposition } from '@propsquare/domain-bookings';
+import { systemRequest } from '@propsquare/application-kernel';
+import { expireStaleHold, rejectUndecidedAtStart, reminderDisposition } from '@propsquare/domain-bookings';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
-import { BookingEvents } from './events';
+import { BookingEvents, lifecyclePayload } from './events';
+import { appendRefundDue } from './refunds';
 import { recordHoldExpiry } from './hold-expiry';
-import type { BookingJobsUnitOfWork } from './ports';
+import type { BookingJobTx, BookingJobsUnitOfWork } from './ports';
 
 export interface BookingJobsDeps {
   readonly uow: BookingJobsUnitOfWork;
@@ -98,6 +100,62 @@ export class BookingScheduledJobs {
       return { outcome: { expired }, more: lapsed.length === this.d.batchSize && expired > 0 };
     });
   }
+
+  /** OQ-222 (I6 slice 5): one batch of the pending-at-start sweep in its own tenant transaction (see rejectUndecidedAtStartIn). */
+  async rejectUndecidedAtStartBatch(tenantId: string): Promise<BatchResult<{ readonly rejected: number }>> {
+    const now = this.d.clock.now();
+    return this.d.uow.run(tenantId, (tx) => rejectUndecidedAtStartIn(tx, this.d.ids, now, this.d.batchSize));
+  }
+}
+
+/**
+ * OQ-222 / BKG-07 (I6 slice 5): one batch of the pending-at-start sweep. A paid booking still pending approval at its start (the
+ * injected clock) is rejected by the system with the code `not_decided_before_start`, no initiator (OQ-224) and a full refund;
+ * its audit row, `bookings.booking.rejected.v1` (with `systemReason`) and `bookings.booking.refund-due.v1` (initiator system)
+ * commit with it. Free pending bookings are never claimed (I3 behaviour). Idempotent: a rejected booking is not claimed again.
+ */
+export async function rejectUndecidedAtStartIn(
+  tx: BookingJobTx,
+  ids: IdGenerator,
+  now: Date,
+  limit: number,
+): Promise<BatchResult<{ readonly rejected: number }>> {
+  const pending = tx.pendingStarts;
+  const payments = tx.payments;
+  if (!pending || !payments) throw new Error('the bookings job transaction has no pending-start sweep');
+  const due = await pending.claimStarted(now, limit);
+  let rejected = 0;
+  for (const b of due) {
+    const moved = rejectUndecidedAtStart(b, now);
+    if (!moved.ok) continue;
+    const next = moved.value;
+    if (!(await pending.update(next, b.version, now))) continue;
+    await tx.audit.record({
+      action: 'bookings.booking.rejected',
+      entityType: 'booking',
+      entityId: next.id,
+      tenantId: next.tenantId,
+      propertyId: next.propertyId,
+      actorUserId: null,
+      actorKind: 'system',
+      meta: systemRequest(ids.next()),
+      before: { status: b.status },
+      after: { status: next.status, reasonCode: next.decisionReason, refundMinor: next.refundMinor.toString() },
+    });
+    await tx.outbox.append({
+      type: BookingEvents.rejected,
+      tenantId: next.tenantId,
+      propertyId: next.propertyId,
+      aggregateId: next.id,
+      payload: { ...lifecyclePayload(next), systemReason: 'not_decided_before_start' },
+    });
+    await appendRefundDue({ payments, outbox: tx.outbox }, next, {
+      initiator: 'system',
+      systemReason: 'not_decided_before_start',
+    });
+    rejected += 1;
+  }
+  return { outcome: { rejected }, more: due.length === limit && rejected > 0 };
 }
 
 /** A batch result: the outcome, and whether another batch in a new transaction may find due work (m17). */

@@ -36,6 +36,35 @@ export interface BookingDto {
   readonly roundOffMinor?: string;
   readonly totalMinor?: string;
   readonly charge?: BookingChargeDto | null;
+  /**
+   * I6 slice 5 (BR-BKG-05, OQ-209): the refund a cancellation or rejection of a paid booking recorded, split into fee, tax and
+   * deposit (their sum is `refundMinor`); null for a free booking and before any refund. Optional for responses stored before.
+   */
+  readonly refundSplit?: RefundSplitDto | null;
+}
+
+/** BR-BKG-05: the parts of a refund, integer paise as decimal strings. */
+export interface RefundSplitDto {
+  readonly feeMinor: string;
+  readonly taxMinor: string;
+  readonly depositMinor: string;
+}
+
+/**
+ * OQ-56 (I6 slice 5): what cancelling the booking now would refund, from the same pure function the cancellation uses at the
+ * injected clock (`asOf`): who would cancel, the basis and percent, and the fee, tax and deposit parts with their total.
+ */
+export interface CancellationPreviewDto {
+  readonly bookingId: string;
+  readonly initiator: 'consumer' | 'staff' | 'property';
+  readonly basis: 'unpaid' | 'tier' | 'full';
+  readonly percent: number;
+  readonly feeMinor: string;
+  readonly taxMinor: string;
+  readonly depositMinor: string;
+  readonly totalMinor: string;
+  readonly currency: string;
+  readonly asOf: string;
 }
 
 /** OQ-229: the charge snapshot of a paid booking as the API shows it (ids, rate, codes and the round-off setting). */
@@ -86,6 +115,13 @@ export function toBookingDto(b: Booking): BookingDto {
           collectingEntityId: b.charge.collectingEntityId,
           roundOffEnabled: b.charge.roundOffEnabled,
           pricedOn: b.pricedOn ?? null,
+        }
+      : null,
+    refundSplit: b.refundSplit
+      ? {
+          feeMinor: b.refundSplit.feeMinor.toString(),
+          taxMinor: b.refundSplit.taxMinor.toString(),
+          depositMinor: b.refundSplit.depositMinor.toString(),
         }
       : null,
   };

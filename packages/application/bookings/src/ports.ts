@@ -476,10 +476,28 @@ export interface HoldJobRepository {
   update(b: Booking, expectedVersion: number, at: Date): Promise<boolean>;
 }
 
+/**
+ * I6 slice 5 (OQ-222): tenant-wide access for the pending-at-start sweep: paid bookings still pending approval whose start has
+ * passed.
+ */
+export interface PendingStartJobRepository {
+  /**
+   * Paid bookings (with a charge snapshot) still `pending_approval` whose start is at or before `now`, locked FOR UPDATE SKIP
+   * LOCKED, at most `limit`, oldest start first.
+   */
+  claimStarted(now: Date, limit: number): Promise<Booking[]>;
+  /** Optimistic: false when the stored version is not `expectedVersion`. Writes the rejection and its refund fields. */
+  update(b: Booking, expectedVersion: number, at: Date): Promise<boolean>;
+}
+
 /** What one scheduled job transaction can touch: its own schema only (CLAUDE.md section 5). */
 export interface BookingJobTx {
   readonly reminders: ReminderJobRepository;
   readonly holds: HoldJobRepository;
+  /** I6 slice 5 (OQ-222): the pending-at-start sweep (absent where the sweep is not wired). */
+  readonly pendingStarts?: PendingStartJobRepository;
+  /** I6 slice 5 (OQ-210): the payment decisions a refund-due event names its account from. */
+  readonly payments?: Pick<BookingPaymentRepository, 'ofBooking'>;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
 }

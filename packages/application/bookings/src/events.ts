@@ -41,6 +41,8 @@ export const BookingEvents = {
   paymentUnplaced: 'bookings.booking.payment-unplaced.v1',
   /** I6 slice 4 fix F12 (owner ruling R20, OQ-261): the payment of a confirmed booking was reversed (flag written with it). */
   paymentReversed: 'bookings.booking.payment-reversed.v1',
+  /** I6 slice 5 (BR-BKG-05, OQ-210): the refund a cancelled or rejected paid booking is due; Receivables credits it. */
+  refundDue: 'bookings.booking.refund-due.v1',
 } as const;
 
 export const bookingPayload = (b: Booking): Record<string, unknown> => ({
