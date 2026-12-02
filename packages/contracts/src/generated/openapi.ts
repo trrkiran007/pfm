@@ -6497,6 +6497,11 @@ export interface components {
        * @example 50000
        */
       deposit: string;
+      /**
+       * @description OQ-268: the signed round-off a full-basis refund returns (property, closure, rejection); 0 for a tier refund.
+       * @example -40
+       */
+      roundOff: string;
     } | null;
     Booking: {
       /**
@@ -7232,7 +7237,8 @@ export interface components {
         | 'payment_received'
         | 'payment_reversed'
         | 'cheque_bounced'
-        | 'allocation_cleared';
+        | 'allocation_cleared'
+        | 'booking_refund';
       refType: string;
       /**
        * Format: uuid
@@ -8991,7 +8997,12 @@ export interface components {
        */
       deposit: string;
       /**
-       * @description fee + tax + deposit; the round-off line is never refunded.
+       * @description OQ-268: the signed round-off a full-basis refund returns (a property cancellation, a booking pending approval); 0 for a tier refund.
+       * @example -40
+       */
+      roundOff: string;
+      /**
+       * @description fee + tax + deposit + roundOff (a tier refund never returns the round-off).
        * @example 50000
        */
       total: string;
@@ -20296,7 +20307,8 @@ export interface operations {
            *       "refundSplit": {
            *         "fee": "50000",
            *         "tax": "9000",
-           *         "deposit": "100000"
+           *         "deposit": "100000",
+           *         "roundOff": "0"
            *       }
            *     }
            */
@@ -37939,6 +37951,7 @@ export interface operations {
            *       "fee": "50000",
            *       "tax": "9000",
            *       "deposit": "100000",
+           *       "roundOff": "0",
            *       "total": "159000",
            *       "currency": "INR",
            *       "asOf": "2026-12-01T04:30:00Z"

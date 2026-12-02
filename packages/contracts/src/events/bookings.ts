@@ -122,6 +122,8 @@ export const BookingCancelledPayloadSchema = BookingLifecyclePayloadSchema.exten
   refundFeeMinor: CanonicalPaise.optional(),
   refundTaxMinor: CanonicalPaise.optional(),
   refundDepositMinor: CanonicalPaise.optional(),
+  // I6 slice 5 fix F4 (OQ-268, additive): the signed round-off a full-basis refund returns, only with the split.
+  refundRoundOffMinor: CanonicalSignedPaise.optional(),
   systemReason: CancelSystemReason.optional(),
   // I6 slice 4 fix F2 (OQ-212, additive, optional): the status the booking left, so Receivables releases a reservation only for a
   // cancellation before confirmation (held or pending approval).
@@ -135,14 +137,20 @@ export type BookingCancelledPayload = z.infer<typeof BookingCancelledPayloadSche
 /** F5 / F6: strict; the split all or none and summing to the total; a system code exactly when there is no initiator. */
 export const BookingCancelledProducerPayloadSchema = BookingCancelledPayloadSchema.strict().superRefine((v, ctx) => {
   allOrNone(v, REFUND_SPLIT_KEYS, ctx, 'refund split');
+  if (v.refundRoundOffMinor !== undefined && v.refundFeeMinor === undefined)
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['refundRoundOffMinor'],
+      message: 'a refund round-off only with the refund split',
+    });
   if (v.refundFeeMinor !== undefined && v.refundTaxMinor !== undefined && v.refundDepositMinor !== undefined) {
-    const sum = sumPaise(v.refundFeeMinor, v.refundTaxMinor, v.refundDepositMinor);
+    const sum = sumPaise(v.refundFeeMinor, v.refundTaxMinor, v.refundDepositMinor, v.refundRoundOffMinor ?? '0');
     const total = paiseOf(v.refundMinor);
     if (sum !== null && total !== null && sum !== total)
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['refundMinor'],
-        message: 'refund must equal fee + tax + deposit',
+        message: 'refund must equal fee + tax + deposit + round-off',
       });
   }
   if ((v.cancelInitiator === null) !== (v.systemReason !== undefined))
@@ -256,24 +264,29 @@ export const BookingRefundDuePayloadSchema = z
     amenityId: UuidSchema,
     memberId: UuidSchema,
     unitId: UuidSchema.nullable(),
-    accountId: UuidSchema,
+    // I6 slice 5 fix F7 (OQ-210): optional; Receivables places the refund from the booking invoice or the reservation.
+    accountId: UuidSchema.optional(),
     status: z.enum(['cancelled', 'rejected']),
+    // I6 slice 5 fix F5 (OQ-212, additive): the status the booking left.
+    previousStatus: z.enum(['held', 'pending_approval', 'confirmed']).optional(),
     initiator: z.enum(['consumer', 'staff', 'property', 'system']),
     systemReason: RejectSystemReason.optional(),
     feeMinor: CanonicalPaise,
     taxMinor: CanonicalPaise,
     depositMinor: CanonicalPaise,
+    // I6 slice 5 fix F4 (OQ-268, additive): the signed round-off a full-basis refund returns; absent means 0.
+    roundOffMinor: CanonicalSignedPaise.optional(),
     refundMinor: CanonicalPaise,
   })
   .strict()
   .superRefine((v, ctx) => {
-    const sum = sumPaise(v.feeMinor, v.taxMinor, v.depositMinor);
+    const sum = sumPaise(v.feeMinor, v.taxMinor, v.depositMinor, v.roundOffMinor ?? '0');
     const total = paiseOf(v.refundMinor);
     if (sum !== null && total !== null && sum !== total)
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['refundMinor'],
-        message: 'refund must equal fee + tax + deposit',
+        message: 'refund must equal fee + tax + deposit + round-off',
       });
     if ((v.initiator === 'system') !== (v.systemReason !== undefined))
       ctx.addIssue({
@@ -284,7 +297,11 @@ export const BookingRefundDuePayloadSchema = z
   })
   .describe(
     'Booking refund due: the only money trigger for a cancellation or rejection refund (cancelled.v1 and rejected.v1 never ' +
-      'move money); Receivables credits it idempotent per booking id, capped at what the booking invoice received.',
+      'move money); refundMinor = fee + tax + deposit + roundOffMinor (the signed round-off only a full-basis refund returns, ' +
+      'OQ-268). Receivables credits it idempotent per booking id: a booking_refund lot of at most the booking invoice total, ' +
+      'applied first to the open balance of that invoice, so only what the invoice received becomes free credit (OQ-269); ' +
+      'money only reserved is released instead. previousStatus is the status the booking left (OQ-212); accountId is optional ' +
+      '(the invoice or the reservation names the account).',
   );
 export type BookingRefundDuePayload = z.infer<typeof BookingRefundDuePayloadSchema>;
 

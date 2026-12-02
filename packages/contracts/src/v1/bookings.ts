@@ -462,8 +462,22 @@ const BookingCharge = z
   .openapi('BookingCharge');
 export const MyBookingParams = z.object({ bookingId: UuidV7Schema });
 
-/** BR-BKG-05 / OQ-209 (I6 slice 5): the parts of a refund in integer paise; their sum is the refund. */
-const BookingRefundSplit = z.object({ fee: Paise, tax: Paise, deposit: Paise }).strict().openapi('BookingRefundSplit');
+/**
+ * BR-BKG-05 / OQ-209 (I6 slice 5): the parts of a refund in integer paise; their sum is the refund. OQ-268 (fix pass): `roundOff`
+ * is the signed round-off a full-basis refund returns (0 for a tier refund).
+ */
+const BookingRefundSplit = z
+  .object({
+    fee: Paise,
+    tax: Paise,
+    deposit: Paise,
+    roundOff: SignedPaise.openapi({
+      description:
+        'OQ-268: the signed round-off a full-basis refund returns (property, closure, rejection); 0 for a tier refund.',
+    }),
+  })
+  .strict()
+  .openapi('BookingRefundSplit');
 
 /**
  * OQ-56 / OQ-54 (I6 slice 5): the cancellation preview's query: staff may ask for a property-initiated cancellation (100%,
@@ -491,7 +505,13 @@ export const CancellationPreviewSchema = z
     fee: Paise,
     tax: Paise,
     deposit: Paise,
-    total: Paise.openapi({ description: 'fee + tax + deposit; the round-off line is never refunded.' }),
+    roundOff: SignedPaise.openapi({
+      description:
+        'OQ-268: the signed round-off a full-basis refund returns (a property cancellation, a booking pending approval); 0 for a tier refund.',
+    }),
+    total: Paise.openapi({
+      description: 'fee + tax + deposit + roundOff (a tier refund never returns the round-off).',
+    }),
     currency: z.literal('INR'),
     asOf: Instant,
   })

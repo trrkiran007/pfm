@@ -46,8 +46,11 @@ export const BookingRefundCreditedPayloadSchema = z
       ctx.addIssue({ code: custom, path: ['appliedMinor'], message: 'applied must not exceed credited' });
   })
   .describe(
-    'Booking credit given back (origin booking_refund or deposit_release); creditedMinor <= requestedMinor: a refund is capped ' +
-      'at what the booking invoice received, a deposit release at the deposit line received net of reversals.',
+    'Booking credit given back (origin booking_refund or deposit_release). A booking refund (OQ-269, as built): creditedMinor <= ' +
+      'min(requestedMinor, the booking invoice total); the open balance of that invoice is settled first (appliedMinor), so ' +
+      'creditedMinor - appliedMinor <= what the invoice had received. When the money was only reserved (no booking invoice: a ' +
+      'booking never confirmed, or a not_postable charge) the released amount is reported, invoiceId is null and appliedMinor ' +
+      'is 0. A deposit release is capped at the deposit line received net of reversals.',
   );
 export type BookingRefundCreditedPayload = z.infer<typeof BookingRefundCreditedPayloadSchema>;
 
