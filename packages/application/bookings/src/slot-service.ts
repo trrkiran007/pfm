@@ -1,5 +1,6 @@
 import { AppErrorCodes, type RequestMeta } from '@propsquare/application-kernel';
 import {
+  defaulterBlockApplies,
   computeAvailability,
   DEFAULT_CANCELLATION_TIERS,
   defaultPriceTable,
@@ -250,7 +251,11 @@ export class SlotService {
     // I6 slice 7 (BR-BKG-06, OQ-20): while the block is on, the defaulter status of the account the booking would be made against:
     // the consumer's (as for credit), or for staff the unit or member they name as residency checked it (fix F5).
     const account = party.value;
-    const defaulter = read.value.amenity.eligibility.blockDefaulters
+    // Fix F12 (OQ-289, R31): while billing is off for the property the block does not apply and the quote omits `defaulter`.
+    const blockApplies =
+      read.value.amenity.eligibility.blockDefaulters &&
+      defaulterBlockApplies(true, await billingEnabled(this.d, e.value.tenantId, propertyId));
+    const defaulter = blockApplies
       ? {
           defaulter:
             account === null

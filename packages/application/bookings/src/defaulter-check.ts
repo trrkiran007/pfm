@@ -1,4 +1,5 @@
 import {
+  defaulterBlockApplies,
   defaulterBlocked,
   defaulterStandingUnavailable,
   defaulterStatus,
@@ -93,8 +94,10 @@ export function decideDefaulter(
   amenity: Amenity,
   standing: StandingRead,
   reason: string | null,
+  billingOn: boolean,
 ): Result<DefaulterOverride | null, DomainError> {
-  if (!amenity.eligibility.blockDefaulters) return ok(null);
+  // Fix F12 (OQ-289, R31): no block while billing is off for the property (a staff reason is then ignored).
+  if (!defaulterBlockApplies(amenity.eligibility.blockDefaulters, billingOn)) return ok(null);
   const defaulterDays = amenity.eligibility.defaulterDays;
   if (standing.kind !== 'read') {
     if (reason === null) return err(defaulterStandingUnavailable());

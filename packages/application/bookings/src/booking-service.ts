@@ -208,8 +208,12 @@ export class BookingService {
     // I6 slice 7 (BR-BKG-06, OQ-20, OQ-219, ADR-0005): when the amenity's block is on, the booking account's standing is read once,
     // outside every bookings transaction, on the property day of the injected clock; the decision is taken under the amenity lock.
     // A consumer naming a unit they do not occupy is not asked about (the transaction answers NOT_ELIGIBLE first).
+    // Fix F12 (OQ-289, R31): while billing is off for the property the block does not apply: no standing read, no refusal, no
+    // override. Billing is read here, outside the transaction, only when the amenity's block is on (a block turned on after this
+    // read is decided as unavailable, F10).
+    const billingOn = pre.value.blockDefaulters ? await billingEnabled(this.d, scope.tenantId, propertyId) : true;
     const standing: StandingRead =
-      pre.value.blockDefaulters && (input.unitId === null || booker.value.occupancy !== null)
+      pre.value.blockDefaulters && billingOn && (input.unitId === null || booker.value.occupancy !== null)
         ? await readStanding(
             this.d,
             { tenantId: scope.tenantId, propertyId },
@@ -246,6 +250,7 @@ export class BookingService {
                   await this.book(tx, actor, propertyId, scope, input, booker.value, prePriced, meta, deny, {
                     standing,
                     reason: overrideReason,
+                    billingOn,
                   }),
                 );
                 // OQ-219: staff answers (and their stored replays) show an override reason; a consumer's never do.
@@ -442,7 +447,7 @@ export class BookingService {
     prePriced: PrePriced | null,
     meta: RequestMeta,
     deny: Deny,
-    defaulter: { readonly standing: StandingRead; readonly reason: string | null },
+    defaulter: { readonly standing: StandingRead; readonly reason: string | null; readonly billingOn: boolean },
   ): R<Booking> {
     const tenantId = scope.tenantId;
     const zone = scope.timezone;
@@ -564,7 +569,7 @@ export class BookingService {
 
     // 7b. BR-BKG-06 / OQ-219: the defaulter block, with the amenity as locked now and the standing read before the transaction.
     //     Refused (nothing written) unless staff override with a reason, which is then stored and audited below.
-    const override = decideDefaulter(amenity, defaulter.standing, defaulter.reason);
+    const override = decideDefaulter(amenity, defaulter.standing, defaulter.reason, defaulter.billingOn);
     if (!override.ok) return override;
 
     // 8. The booking (BKG-03, BR-BKG-08 snapshot). I6 slice 3 (BKG-04): a consumer's online paid selection is held until the

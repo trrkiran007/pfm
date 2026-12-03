@@ -12,6 +12,7 @@ import {
   DEFAULT_CANCELLATION_TIERS,
   createAmenity,
   defaultPriceTable,
+  defaulterBlockChange,
   newBlackout,
   requireChargeHeadForPaidRule,
   updateAmenity,
@@ -50,6 +51,7 @@ import {
   type Entered,
 } from './access';
 import type { BookingsDeps, BookingsTx, R } from './ports';
+import { billingEnabled } from './quote-charge';
 
 export interface AmenityDetail {
   readonly amenity: Amenity;
@@ -124,6 +126,11 @@ export class CatalogueService {
     const created = createAmenity(input, { id: this.d.ids.next(), tenantId: e.value.tenantId, propertyId });
     if (!created.ok) return created;
     const amenity = created.value;
+    // Fix F12 (OQ-289, R31): the defaulter block cannot be turned on while billing is off (read before the write transaction).
+    if (amenity.eligibility.blockDefaulters) {
+      const change = defaulterBlockChange(null, true, await billingEnabled(this.d, e.value.tenantId, propertyId));
+      if (!change.ok) return change;
+    }
     return this.write(e.value, propertyId, actor, meta, 'amenity:create', async (tx) => {
       await tx.amenities.insert(amenity);
       await tx.audit.record({
@@ -161,6 +168,9 @@ export class CatalogueService {
       const node = await this.structureNode(e.value, propertyId, patch.structureNodeId);
       if (!node.ok) return node;
     }
+    // Fix F12 (OQ-289, R31): billing is read before the write transaction when the patch would turn the block on.
+    const billingOn =
+      patch.eligibility?.blockDefaulters === true ? await billingEnabled(this.d, e.value.tenantId, propertyId) : true;
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx) => {
       const before = await tx.amenities.get(amenityId, { forUpdate: true });
       if (!before) return err(notFound());
@@ -171,6 +181,12 @@ export class CatalogueService {
           : 0;
       const after = updateAmenity(before, patch, future);
       if (!after.ok) return after;
+      const change = defaulterBlockChange(
+        before.eligibility.blockDefaulters,
+        after.value.eligibility.blockDefaulters,
+        billingOn,
+      );
+      if (!change.ok) return change;
       if (!(await tx.amenities.update(after.value, expectedVersion))) return err(versionConflict());
       await tx.audit.record({
         ...auditBy(actor, meta),
