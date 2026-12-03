@@ -31,6 +31,7 @@ import {
 import { enter, notFoundAudited, type Entered } from './access';
 import type { BookingCreditParty, BookingFeeQuote, BookingsDeps, BookingsTx, R } from './ports';
 import { billingDisabled, billingEnabled, priceQuote } from './quote-charge';
+import { quoteDefaulter, readStanding, type QuoteDefaulter } from './defaulter-check';
 
 /** The most days one availability request may span (a week view is the common case). */
 export const MAX_AVAILABILITY_DAYS = 31;
@@ -50,9 +51,14 @@ export interface QuoteRequest {
   readonly headCount: number;
   /**
    * I6 slice 2 (OQ-20, OQ-213): the unit the consumer would book for, naming the account whose usable credit the quote
-   * shows. Optional; staff quotes ignore it (they show no credit).
+   * shows. Optional; staff quotes show no credit. I6 slice 7 (BR-BKG-06): staff name it to see the unit account's defaulter status.
    */
   readonly unitId?: string | null | undefined;
+  /**
+   * I6 slice 7 (BR-BKG-06, OQ-20): staff only, in a property without units: the member whose account's defaulter status the quote
+   * shows. Consumers' quotes ignore it (their own member is used).
+   */
+  readonly memberId?: string | null | undefined;
 }
 
 /** OQ-213: the usable advance credit of the account a consumer's booking would be made against. */
@@ -81,6 +87,13 @@ export interface QuoteView {
    * booking charge, the snapshot or the terms.
    */
   readonly convenienceFees?: BookingFeeQuote;
+  /**
+   * I6 slice 7 (BR-BKG-06, OQ-219): present only while the amenity's defaulter block is on: whether creation would be refused for
+   * the account the booking would be made against and its days overdue (null days when the standing could not be read: blocked,
+   * fail closed). Null when the quote names no account (a consumer's quote without a unit in a property with units; a staff quote
+   * naming neither unit nor member). Never an amount or an invoice number (ADR-0008).
+   */
+  readonly defaulter?: QuoteDefaulter | null;
 }
 
 /** What the read transaction of a quote answers: the domain quote and the rule's charge head (I6 slice 2). */
@@ -88,6 +101,8 @@ interface ReadQuote {
   readonly quote: Quote;
   readonly slots: readonly Slot[];
   readonly chargeHeadId: string | null;
+  /** I6 slice 7 (BR-BKG-06): the amenity as read (its defaulter block and N days). */
+  readonly amenity: Amenity;
 }
 
 /** BKG-01 availability and BKG-02 quotes. Read-only: nothing is held or written (holds arrive with I6). */
@@ -161,6 +176,13 @@ export class SlotService {
     if (req.startsAt.length === 0) return err(rangeError('select at least one slot'));
     const unitId = req.unitId ?? null;
     if (unitId !== null && !isUuid(unitId)) return err(unitError('must be a UUID or null'));
+    const staffMemberId = e.value.staff ? (req.memberId ?? null) : null;
+    if (staffMemberId !== null && !isUuid(staffMemberId))
+      return err(
+        domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+          { field: 'memberId', message: 'must be a UUID or null' },
+        ]),
+      );
     const days = [...new Set(req.startsAt.map((s) => localDateInZone(s, e.value.timezone)))];
     const read = await this.snapshot<ReadQuote>(e.value, propertyId, actor, req.amenityId, meta, async (tx, ctx) => {
       if (ctx.amenity.status !== 'active')
@@ -197,7 +219,12 @@ export class SlotService {
         zone: e.value.timezone,
       });
       if (!quoted.ok) return quoted;
-      return ok({ quote: quoted.value, slots: picked.value, chargeHeadId: ctx.prices.chargeHeadId ?? null });
+      return ok({
+        quote: quoted.value,
+        slots: picked.value,
+        chargeHeadId: ctx.prices.chargeHeadId ?? null,
+        amenity: ctx.amenity,
+      });
     });
     if (!read.ok) return read;
 
@@ -217,7 +244,29 @@ export class SlotService {
       termsHash: this.d.digest.sha256Hex(charged.value.canonicalTerms),
       slots: read.value.slots,
     };
-    if (e.value.staff) return ok(view);
+    // I6 slice 7 (BR-BKG-06, OQ-20): while the block is on, the defaulter status of the account the booking would be made against:
+    // the consumer's (as for credit), or for staff the unit they name, else the member they name in a property without units.
+    const account =
+      party.value ??
+      (e.value.staff
+        ? unitId !== null
+          ? ({ kind: 'unit', id: unitId } as const)
+          : staffMemberId !== null && !e.value.hasUnits
+            ? ({ kind: 'member', id: staffMemberId } as const)
+            : null
+        : null);
+    const defaulter = read.value.amenity.eligibility.blockDefaulters
+      ? {
+          defaulter:
+            account === null
+              ? null
+              : quoteDefaulter(
+                  read.value.amenity,
+                  await readStanding(this.d, scope, account, localDateInZone(this.d.clock.now(), e.value.timezone)),
+                ),
+        }
+      : {};
+    if (e.value.staff) return ok({ ...view, ...defaulter });
     const credit = await this.creditOf(scope, actor.userId, party.value, charged.value);
     // Fix F6 (PAY-09, OQ-246, owner ruling R17): the I5 convenience fee per online method on the quoted total, as Receivables
     // computes it; shown only when a fee applies (flag on and a property passing a fee to the payer), else nothing changes.
@@ -229,7 +278,7 @@ export class SlotService {
             amountMinor: charged.value.totalMinor,
           })
         : null;
-    return ok({ ...view, credit, ...(fees ? { convenienceFees: fees } : {}) });
+    return ok({ ...view, credit, ...(fees ? { convenienceFees: fees } : {}), ...defaulter });
   }
 
   /**

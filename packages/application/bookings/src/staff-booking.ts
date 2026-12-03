@@ -364,7 +364,8 @@ export class StaffBookingSettlement {
             return err(refusal);
           }
           const dto: BookingDto = {
-            ...toBookingDto(decided.booking),
+            // OQ-219: a staff answer shows the defaulter override reason.
+            ...toBookingDto(decided.booking, { staff: true }),
             ...(money && money.duplicateReference && money.duplicateReference.length > 0
               ? { duplicateReference: { paymentIds: [...money.duplicateReference] } }
               : {}),
@@ -502,7 +503,7 @@ export class StaffBookingSettlement {
   }
 
   private async withRefs(scope: BookingEntered, propertyId: string, b: Booking): Promise<BookingDto> {
-    const dto = toBookingDto(b);
+    const dto = toBookingDto(b, { staff: true });
     const refsOf = this.d.checkout?.paymentRefs?.bind(this.d.checkout);
     if (!refsOf || dto.paymentOption == null) return dto;
     const refs = await refsOf({ tenantId: scope.tenantId, propertyId, bookingIds: [b.id] });

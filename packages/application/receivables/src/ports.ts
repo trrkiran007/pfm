@@ -29,6 +29,7 @@ import type {
   PaymentState,
   ReceiptSeriesKind,
   ReceiptState,
+  StandingInvoice,
 } from '@propsquare/domain-receivables';
 import type { Clock, DomainError, IdGenerator, LocalDate, Result } from '@propsquare/shared-kernel';
 
@@ -638,6 +639,23 @@ export interface AccountRepository {
   page(request: PageRequest): Promise<Page<AccountRow>>;
   /** Writes the caches and the sequence after one ledger row, and bumps the version. */
   advance(id: string, next: { balance: bigint; advance: bigint; ledgerSeq: number }): Promise<void>;
+  /**
+   * I6 slice 7 (BR-BKG-06, OQ-219): the accounts of the property named by id or by party, each with its invoices that may be
+   * overdue on `today` (posted or partially paid, due before today, not deleted), in one statement for the whole batch, read
+   * without a lock. An id or party the property does not hold is answered nothing. The caller re-checks with `isOverdue`.
+   */
+  standingOf?(
+    keys: { readonly accountIds: readonly string[]; readonly parties: readonly AccountParty[] },
+    today: LocalDate,
+  ): Promise<StandingRow[]>;
+}
+
+/** I6 slice 7 (BR-BKG-06): one account and its possibly overdue invoices, as `standingOf` reads them. */
+export interface StandingRow {
+  readonly accountId: string;
+  readonly unitId: string | null;
+  readonly memberId: string | null;
+  readonly invoices: readonly StandingInvoice[];
 }
 
 /** I6 slice 4 (AMN-04, OQ-11): `booking` is the invoice of a paid booking, posted at its confirmation (migration 0095). */

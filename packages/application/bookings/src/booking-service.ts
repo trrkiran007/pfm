@@ -20,6 +20,7 @@ import {
   defaultPriceTable,
   DEFAULT_BOOKING_SETTINGS,
   DEFAULT_CANCELLATION_TIERS,
+  defaulterOverrideReason,
   PAYMENT_OPTIONS,
   quoteBooking,
   selectSlots,
@@ -32,6 +33,7 @@ import {
   type HoldPayment,
   type OccupancyType,
   type PaymentOption,
+  type Quote,
 } from '@propsquare/domain-bookings';
 import {
   addDays,
@@ -53,6 +55,7 @@ import { toBookingDto, type BookingDto } from './dto';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R, StaffOfflineDetails } from './ports';
 import { StaffBookingSettlement, isStaffSettled, isStoredStaffRefusal, storedRefusalError } from './staff-booking';
 import { billingDisabled, billingEnabled, priceSelection, reportInvariant } from './quote-charge';
+import { decideDefaulter, readStanding, type StandingRead } from './defaulter-check';
 
 const HOUR_MS = 3_600_000;
 const WEEK_MS = 7 * 24 * HOUR_MS;
@@ -102,6 +105,11 @@ export interface CreateBookingInput {
    * payment), the property-local day it was received and an optional reference and bank. Refused with any other option.
    */
   readonly offline?: (StaffOfflineDetails & { readonly amountMinor: bigint }) | null;
+  /**
+   * I6 slice 7 (BR-BKG-06, OQ-219): staff only: the reason to override the defaulter block (trimmed, 1 to 300 characters). Stored
+   * on the booking and audited only when the block applied; ignored otherwise. A consumer naming it is 403 FORBIDDEN.
+   */
+  readonly defaulterOverrideReason?: string | null;
   /** ADR-0007: the Idempotency-Key and the request hash computed by presentation. */
   readonly idempotency: { readonly key: string; readonly requestHash: string };
 }
@@ -175,6 +183,14 @@ export class BookingService {
       return err(validation('offline', 'only with paymentOption offline'));
     if (!scope.own && input.paymentOption === 'offline' && offline === null)
       return err(validation('offline', 'required with paymentOption offline: the mode, amount and received date'));
+    // I6 slice 7 (OQ-219): only staff override the defaulter block; the reason is the domain's value object.
+    let overrideReason: string | null = null;
+    if (input.defaulterOverrideReason != null) {
+      if (scope.own) return err(overrideForbidden());
+      const reason = defaulterOverrideReason(input.defaulterOverrideReason);
+      if (!reason.ok) return reason;
+      overrideReason = reason.value;
+    }
     if (scope.hasUnits && input.unitId === null) return err(validation('unitId', 'required in a property with units'));
     if (input.unitId !== null && !isUuid(input.unitId)) return err(validation('unitId', 'must be a UUID or null'));
 
@@ -186,12 +202,25 @@ export class BookingService {
     // transaction opens (no Receivables call while the amenity lock is held). F4: a refusal (422 BOOKING_CHARGE_NOT_POSTABLE,
     // or 403 MODULE_DISABLED with billing disabled) is raised in the transaction after the slot decisions, which then
     // aborts; only an internal invariant (F6) is answered here.
-    const prePriced = await this.prePrice(actor, scope, propertyId, input);
-    if (!prePriced.ok) return prePriced;
+    const pre = await this.prePrice(actor, scope, propertyId, input);
+    if (!pre.ok) return pre;
+    const prePriced = pre.value.priced;
+    // I6 slice 7 (BR-BKG-06, OQ-20, OQ-219, ADR-0005): when the amenity's block is on, the booking account's standing is read once,
+    // outside every bookings transaction, on the property day of the injected clock; the decision is taken under the amenity lock.
+    // A consumer naming a unit they do not occupy is not asked about (the transaction answers NOT_ELIGIBLE first).
+    const standing: StandingRead =
+      pre.value.blockDefaulters && (input.unitId === null || booker.value.occupancy !== null)
+        ? await readStanding(
+            this.d,
+            { tenantId: scope.tenantId, propertyId },
+            input.unitId !== null ? { kind: 'unit', id: input.unitId } : { kind: 'member', id: booker.value.memberId },
+            localDateInZone(this.d.clock.now(), scope.timezone),
+          )
+        : { kind: 'skipped' };
     // I6 slice 6 (BKG-06, OQ-214): staff offline money is checked before any hold: the whole total (no part payment), and a
     // payment Receivables would send for approval is refused (422 BOOKING_PAYMENT_NEEDS_APPROVAL); nothing is written.
-    if (!scope.own && offline !== null && prePriced.value?.outcome.ok) {
-      const totalMinor = prePriced.value.outcome.value.totalMinor;
+    if (!scope.own && offline !== null && prePriced?.outcome.ok) {
+      const totalMinor = prePriced.outcome.value.totalMinor;
       if (offline.amountMinor !== totalMinor)
         return err(validation('offline.amount', `must equal the booking total (${totalMinor} paise); no part payment`));
       const plan = await this.staffSettlement().plan(actor, scope, propertyId, totalMinor, offline);
@@ -213,9 +242,13 @@ export class BookingService {
               },
               async () => {
                 const booking = must(
-                  await this.book(tx, actor, propertyId, scope, input, booker.value, prePriced.value, meta, deny),
+                  await this.book(tx, actor, propertyId, scope, input, booker.value, prePriced, meta, deny, {
+                    standing,
+                    reason: overrideReason,
+                  }),
                 );
-                return { status: 201, body: toBookingDto(booking) };
+                // OQ-219: staff answers (and their stored replays) show an override reason; a consumer's never do.
+                return { status: 201, body: toBookingDto(booking, { staff: !scope.own }) };
               },
             ),
           ),
@@ -309,7 +342,7 @@ export class BookingService {
       startsBefore: q.to ? zonedInstant(addDays(q.to, 1), 0, zone) : undefined,
       order: 'asc',
     };
-    return this.readPage(e.value, propertyId, actor, filter, q.limit, q.cursor);
+    return this.readPage(e.value, propertyId, actor, filter, q.limit, q.cursor, !e.value.own);
   }
 
   /** BKG-09: the signed-in consumer's upcoming or past bookings in one property (`/me/bookings`). */
@@ -329,7 +362,7 @@ export class BookingService {
       q.when === 'upcoming'
         ? { memberId, endsAfter: now, order: 'asc' }
         : { memberId, endsOnOrBefore: now, order: 'desc' };
-    return this.readPage(e.value, propertyId, actor, filter, q.limit, q.cursor);
+    return this.readPage(e.value, propertyId, actor, filter, q.limit, q.cursor, false);
   }
 
   /** BKG-09: one of the signed-in consumer's bookings in a property; anything else is 404. */
@@ -408,6 +441,7 @@ export class BookingService {
     prePriced: PrePriced | null,
     meta: RequestMeta,
     deny: Deny,
+    defaulter: { readonly standing: StandingRead; readonly reason: string | null },
   ): R<Booking> {
     const tenantId = scope.tenantId;
     const zone = scope.timezone;
@@ -527,6 +561,11 @@ export class BookingService {
     });
     if (!limits.ok) return limits;
 
+    // 7b. BR-BKG-06 / OQ-219: the defaulter block, with the amenity as locked now and the standing read before the transaction.
+    //     Refused (nothing written) unless staff override with a reason, which is then stored and audited below.
+    const override = decideDefaulter(amenity, defaulter.standing, defaulter.reason);
+    if (!override.ok) return override;
+
     // 8. The booking (BKG-03, BR-BKG-08 snapshot). I6 slice 3 (BKG-04): a consumer's online paid selection is held until the
     //    injected clock plus the stored hold minutes, with the snapshot priced before this transaction; every other option is
     //    still refused (OQ-40).
@@ -571,6 +610,7 @@ export class BookingService {
       cancellationTiers: ctx.policy,
       createdByKind: scope.own ? 'consumer' : 'staff',
       payment,
+      defaulterOverrideReason: override.value ? defaulter.reason : null,
     });
     if (!created.ok) return created;
     const booking = created.value;
@@ -593,6 +633,19 @@ export class BookingService {
       propertyId,
       after: bookingAudit(booking),
     });
+    // OQ-219: the accepted override, audited with the actor, the request, the account and the days overdue. The reason is held
+    // here and on the booking only; it never reaches a log line or an event (CLAUDE.md section 10).
+    if (override.value) {
+      await tx.audit.record({
+        ...auditBy(actor, meta),
+        action: 'bookings.booking.defaulter_override',
+        entityType: 'booking',
+        entityId: booking.id,
+        tenantId,
+        propertyId,
+        after: { ...override.value, reason: booking.defaulterOverrideReason ?? null },
+      });
+    }
     await tx.outbox.append({
       type: BookingEvents.created,
       tenantId,
@@ -624,10 +677,13 @@ export class BookingService {
     scope: BookingEntered,
     propertyId: string,
     input: CreateBookingInput,
-  ): R<PrePriced | null> {
+  ): R<{ readonly priced: PrePriced | null; readonly blockDefaulters: boolean }> {
     const zone = scope.timezone;
+    // I6 slice 7 (BR-BKG-06): the same read says whether the amenity's defaulter block is on (decided again under the lock).
+    let blockDefaulters = false;
     const read = await this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const amenity = await tx.amenities.get(input.amenityId);
+      if (amenity && !(scope.own && amenity.status === 'hidden')) blockDefaulters = amenity.eligibility.blockDefaulters;
       if (!amenity || amenity.status !== 'active') return null;
       const ctx = await this.loadTerms(tx, amenity);
       const days = [...new Set(input.startsAt.map((s) => localDateInZone(s, zone)))];
@@ -653,6 +709,18 @@ export class BookingService {
       if (!quoted.ok || !quoted.value.requiresPayment) return null;
       return { quote: quoted.value, chargeHeadId: ctx.prices.chargeHeadId ?? null };
     });
+    const priced = await this.priceRead(scope, propertyId, read);
+    if (!priced.ok) return priced;
+    return ok({ priced: priced.value, blockDefaulters });
+  }
+
+  /** I6 slice 2: prices a paid selection read by prePrice (null when there is nothing to price). */
+  private async priceRead(
+    scope: BookingEntered,
+    propertyId: string,
+    read: { readonly quote: Quote; readonly chargeHeadId: string | null } | null,
+  ): R<PrePriced | null> {
+    const zone = scope.timezone;
     if (read === null) return ok(null);
     const priced = {
       chargeHeadId: read.chargeHeadId,
@@ -720,7 +788,8 @@ export class BookingService {
         { type: 'booking', id: bookingId },
         meta,
       );
-    return ok((await this.withRefs(e.value.tenantId, propertyId, [toBookingDto(found)]))[0]!);
+    // OQ-219: the override reason is shown to staff only, never on a consumer's read or on `/me`.
+    return ok((await this.withRefs(e.value.tenantId, propertyId, [toBookingDto(found, { staff: !own })]))[0]!);
   }
 
   private async readPage(
@@ -730,16 +799,27 @@ export class BookingService {
     filter: BookingListFilter,
     limit: number,
     cursor: string | undefined,
+    staffView: boolean,
   ): R<Page<BookingDto>> {
     const page = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, (tx) =>
       tx.bookings.list(filter, { limit, ...(cursor ? { cursor } : {}) }),
     );
     return ok({
-      items: await this.withRefs(e.tenantId, propertyId, page.items.map(toBookingDto)),
+      items: await this.withRefs(
+        e.tenantId,
+        propertyId,
+        page.items.map((b) => toBookingDto(b, { staff: staffView })),
+      ),
       nextCursor: page.nextCursor,
     });
   }
 }
+
+/** OQ-219: the defaulter override is a staff `booking:create` with a reason, never a consumer's (403, no denial row). */
+const overrideForbidden = (): DomainError =>
+  domainError(AppErrorCodes.FORBIDDEN, 'Only staff may override the defaulter block', [
+    { field: 'defaulterOverrideReason', message: 'staff only' },
+  ]);
 
 const termsChanged = (): DomainError =>
   domainError(BookingErrorCodes.TERMS_CHANGED, 'The booking terms changed since the quote; review them again');

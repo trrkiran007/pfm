@@ -51,6 +51,11 @@ export interface BookingDto {
    * and reference match (a warning; ids only).
    */
   readonly duplicateReference?: { readonly paymentIds: readonly string[] };
+  /**
+   * I6 slice 7 (BR-BKG-06, OQ-219): the reason staff gave to override the defaulter block; on staff answers of a booking created
+   * with an override only (never on a consumer's read or `/me`).
+   */
+  readonly defaulterOverrideReason?: string;
   readonly paymentRefs?: {
     readonly offlinePaymentId: string | null;
     readonly receiptId: string | null;
@@ -97,7 +102,7 @@ export interface BookingChargeDto {
   readonly pricedOn: string | null;
 }
 
-export function toBookingDto(b: Booking): BookingDto {
+export function toBookingDto(b: Booking, view: { readonly staff?: boolean } = {}): BookingDto {
   return {
     id: b.id,
     propertyId: b.propertyId,
@@ -144,5 +149,7 @@ export function toBookingDto(b: Booking): BookingDto {
           roundOffMinor: (b.refundSplit.roundOffMinor ?? 0n).toString(),
         }
       : null,
+    // OQ-219: staff only.
+    ...(view.staff === true && b.defaulterOverrideReason ? { defaulterOverrideReason: b.defaulterOverrideReason } : {}),
   };
 }

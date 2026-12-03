@@ -212,6 +212,11 @@ function fakeDeps(
     credit: { usable: async () => [] },
     standing,
     standingTimeoutMs: 25,
+    // The composition root's time bound, as a test double with a real timer.
+    deadline: {
+      within: <T>(work: Promise<T>, ms: number) =>
+        Promise.race([work, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('deadline')), ms))]),
+    },
   } as unknown as BookingsDeps;
 }
 
