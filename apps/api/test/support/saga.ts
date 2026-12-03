@@ -71,8 +71,9 @@ export function sagaConsumers(h: Harness) {
         tenant_id: string;
         property_id: string | null;
         payload: Record<string, unknown>;
+        occurred_at: Date;
       }>(
-        `SELECT id, type, tenant_id, property_id, payload FROM ${schema}.outbox_event
+        `SELECT id, type, tenant_id, property_id, payload, occurred_at FROM ${schema}.outbox_event
           WHERE type = ANY($1::text[]) ORDER BY occurred_at, id`,
         [types],
       )
@@ -110,6 +111,8 @@ export function sagaConsumers(h: Harness) {
         tenantId: r.tenant_id,
         propertyId: r.property_id,
         payload: r.payload,
+        // I6 slice 6 fix F2 (R26, OQ-281): as the worker, the decision's own time.
+        occurredAt: new Date(r.occurred_at).toISOString(),
       });
       // Fix F12 (BKG-10): the payer's notice of an unplaced payment is sent from the committed event, as the worker does.
       if (r.type === 'bookings.booking.payment-unplaced.v1')
