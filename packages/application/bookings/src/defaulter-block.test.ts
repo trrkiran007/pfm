@@ -149,6 +149,8 @@ function fakeDeps(
     approval?: boolean;
     /** F5: what residency answers about the member staff name (default: an active member occupying the unit). */
     eligibility?: 'member' | 'no-member' | 'not-occupant';
+    /** F12 (OQ-289): whether billing is switched on for the property (default on). */
+    billing?: boolean;
   } = {},
 ): BookingsDeps {
   const locked = amenityOf(opts.block ?? true, opts.days ?? 60, opts.approval ?? false);
@@ -221,7 +223,9 @@ function fakeDeps(
     ids: { next: () => BOOKING },
     clock: { now: () => NOW },
     properties: { find: async () => ({ timezone: 'Asia/Kolkata', hasUnits: opts.hasUnits ?? true }) },
-    modules: { isEnabled: async () => true },
+    modules: {
+      isEnabled: async (_t: string, _p: string, m: string) => (m === 'billing' ? (opts.billing ?? true) : true),
+    },
     flags: { isEnabled: async () => true },
     digest: { sha256Hex: sha },
     members: {
@@ -644,5 +648,54 @@ describe('OQ-219 reads show the override reason to staff only', () => {
     expect(mine.ok && 'defaulterOverrideReason' in mine.value).toBe(false);
     const myList = await svc.listMine(consumer, { propertyId: P, when: 'upcoming', limit: 10 }, META);
     expect(myList.ok && myList.value.items.some((b) => 'defaulterOverrideReason' in b)).toBe(false);
+  });
+});
+
+describe('OQ-289 / R31 the overdue block does not apply while billing is off (F12)', () => {
+  const quote = (probe: Probe, actor: Actor, opts: Opts = {}) =>
+    new SlotService(fakeDeps(probe, opts)).quote(
+      actor,
+      P,
+      { amenityId: AMENITY, startsAt: [SLOT_9], headCount: 1, unitId: UNIT } as never,
+      META,
+    );
+
+  it.each([
+    [true, true, 'refused'],
+    [true, false, 'booked'],
+    [false, true, 'booked'],
+    [false, false, 'booked'],
+  ] as const)(
+    'OQ-289: block %s, billing %s: an account 61 days overdue (N 60) is %s at creation; the standing is read only when both are on',
+    async (block, billing, outcome) => {
+      const probe = newProbe({ due: '2026-10-02' });
+      const r = await create(probe, consumer, {}, { block, billing });
+      if (outcome === 'refused') expect(!r.ok && r.error.code).toBe('BOOKING_DEFAULTER_BLOCKED');
+      else expect(r.ok, JSON.stringify(r)).toBe(true);
+      expect(probe.standingCalls.length).toBe(block && billing ? 1 : 0);
+    },
+  );
+
+  it.each([
+    [true, true, true],
+    [true, false, false],
+    [false, true, false],
+    [false, false, false],
+  ] as const)('OQ-289: block %s, billing %s: the quote shows defaulter: %s', async (block, billing, shown) => {
+    const probe = newProbe({ due: '2026-10-02' });
+    const r = await quote(probe, consumer, { block, billing });
+    expect(r.ok).toBe(true);
+    expect(r.ok && 'defaulter' in r.value).toBe(shown);
+    expect(probe.standingCalls.length).toBe(shown ? 1 : 0);
+  });
+
+  it('OQ-289: with billing off a staff reason is ignored: booked, not stored, no override audit, no standing read', async () => {
+    const probe = newProbe({ due: '2026-10-02' });
+    const r = await create(probe, staff, { defaulterOverrideReason: REASON }, { billing: false });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect('defaulterOverrideReason' in probe.bookings[0]!).toBe(false);
+    expect(probe.audits.map((a) => a.action)).toEqual(['bookings.booking.created']);
+    expect(probe.standingCalls).toEqual([]);
+    expect(probe.counts).toEqual([]);
   });
 });
