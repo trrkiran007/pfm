@@ -201,6 +201,18 @@ describe('BKG-06 / OQ-216 the decisions of staff options (migration 0104)', () =
     ).toBe('23505');
   });
 
+  it('OQ-216 (fix F13, M4): a decision source outside online, account_credit, offline and add_to_invoice is refused by the source check', async () => {
+    const { tenantId, propertyId, booking } = await storedHold('offline');
+    // No payment and no reservation, so the shape check alone would admit it: the source check of 0104 is what refuses it.
+    const row = decision(booking.id, { paymentId: null, source: 'cheque' as BookingPaymentRow['source'] });
+    const refused = await inTx(tenantId, propertyId, ({ payments }) => payments.insert(row)).then(
+      () => null,
+      (e: unknown) => e as { code?: string; constraint?: string; cause?: { code?: string; constraint?: string } },
+    );
+    expect(refused?.code ?? refused?.cause?.code).toBe('23514');
+    expect(refused?.constraint ?? refused?.cause?.constraint).toBe('booking_payment_source_check');
+  });
+
   it('NFR-08: another tenant or another property reads no staff decision', async () => {
     const { tenantId, propertyId, booking } = await storedHold('offline');
     const row = decision(booking.id);

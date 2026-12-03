@@ -121,6 +121,38 @@ describe('OQ-214 an offline payment may name a booking (migration 0105)', () => 
     ).toBe('CONFLICT');
   });
 
+  it('OQ-214 (fix F13, M6): a booking reference without the booking purpose is refused NULL-safely, online too (0105)', async () => {
+    const s = await seed();
+    const credential = ids.next();
+    await db.superPool.query(
+      `INSERT INTO receivables.gateway_credential (id, tenant_id, property_id, collecting_entity_id, key_id, kek_version,
+         wrapped_dek, key_secret_sealed, webhook_secret_sealed)
+       VALUES ($1, $2, $3, $4, 'rzp_test_SYNTHM6', 1, '\\x01', '\\x02', '\\x03')`,
+      [credential, s.tenant, s.property, s.entity],
+    );
+    const online = (over: Partial<PaymentRow>) =>
+      offline(s, {
+        channel: 'online',
+        mode: 'online',
+        state: 'initiated',
+        postedAt: null,
+        gatewayCredentialId: credential,
+        gatewayOrderId: `order_SYNTH${ids.next().slice(-12)}`,
+        cashLimitMinor: null,
+        backdateLimitDays: null,
+        ...over,
+      });
+    // The 0066 check (purpose = 'booking') is satisfied by a NULL purpose; the 0105 check is what refuses it.
+    const refused = await inTx(s, (tx) =>
+      tx.payments.insert(online({ purpose: null, bookingReference: ids.next() })),
+    ).then(
+      () => 'stored',
+      (e: unknown) => String((e as Error).message),
+    );
+    expect(refused).toMatch(/23514.*payment_booking_reference_names_booking/);
+    await inTx(s, (tx) => tx.payments.insert(online({ purpose: 'booking', bookingReference: ids.next() })));
+  });
+
   it('BR-MNY-03: the booking of an offline payment is fixed for every role, the owner included (the 0066 guard)', async () => {
     const s = await seed();
     const row = offline(s);
