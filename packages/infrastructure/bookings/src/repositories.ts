@@ -485,6 +485,8 @@ const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
     version: r.version,
     // I6 slice 3 (0092): a paid booking's option, snapshot and priced day; absent on free bookings and rows before 0092.
     ...(r.paymentOption ? paidFieldsOf(r) : {}),
+    // I6 slice 7 (OQ-219): present only on a booking a staff member created over the defaulter block.
+    ...(r.defaulterOverrideReason !== null ? { defaulterOverrideReason: r.defaulterOverrideReason } : {}),
     // I6 slice 4 (OQ-217): present once the payment of a confirmed booking was reversed.
     ...(r.paymentReversedAt ? { paymentReversedAt: new Date(r.paymentReversedAt) } : {}),
     // I6 slice 5 (0101, BR-BKG-05): the refund split of a cancelled or rejected paid booking; null otherwise.
@@ -639,6 +641,8 @@ export class DrizzleBookingRepository implements BookingRepository {
       roundOffEnabled: b.charge ? b.charge.roundOffEnabled : null,
       collectingEntityId: b.charge?.collectingEntityId ?? null,
       pricedOn: b.pricedOn ?? null,
+      // I6 slice 7 (BR-BKG-06, OQ-219): a staff override of the defaulter block keeps its reason; the 0092 check bounds it.
+      defaulterOverrideReason: b.defaulterOverrideReason ?? null,
       version: b.version,
       createdBy: this.actorUserId,
       updatedBy: this.actorUserId,
