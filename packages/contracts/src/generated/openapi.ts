@@ -6611,6 +6611,17 @@ export interface components {
       total: string;
       charge: components['schemas']['BookingCharge'];
       refundSplit: components['schemas']['BookingRefundSplit'];
+      /**
+       * @description I6 slice 6 fix (BKG-06, OQ-125): on a staff offline booking creation only, when the non-cash reference matches other payments of the property that were not rejected (their ids). A warning: the booking and its payment are recorded all the same.
+       * @example {
+       *       "paymentIds": [
+       *         "0196f3c0-5555-7aaa-8bbb-000000000071"
+       *       ]
+       *     }
+       */
+      duplicateReference?: {
+        paymentIds: string[];
+      };
       paymentRefs?: components['schemas']['BookingPaymentRefs'];
     };
     /** @description I6 slice 6 (BKG-06, OQ-214): required when staff name `offline`, refused with any other option (400 on offline). */

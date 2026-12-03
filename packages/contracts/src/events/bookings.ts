@@ -54,7 +54,9 @@ export type BookingLifecyclePayload = z.infer<typeof BookingLifecyclePayloadSche
 // closed code.
 
 /** BR-BKG-05 / OQ-222 / OQ-217: the codes of a system decision (no initiator acted). */
-const CancelSystemReason = z.enum(['payment_reversed']);
+// I6 slice 6 fix F1 (OQ-283, R28, additive): `settlement_refused`, a staff hold released because Receivables refused its
+// settlement after the hold was placed (refund 0, previousStatus held).
+const CancelSystemReason = z.enum(['payment_reversed', 'settlement_refused']);
 const RejectSystemReason = z.enum(['not_decided_before_start']);
 
 /** AMN-04 / OQ-208 / OQ-213 / OQ-215: the charge facts snapshotted at hold time; all present on a paid booking, none on a free one. */
@@ -130,7 +132,7 @@ export const BookingCancelledPayloadSchema = BookingLifecyclePayloadSchema.exten
   previousStatus: Status.exclude(['cancelled']).optional(),
 }).describe(
   'Booking cancelled. It never moves money: the refund is credited only from bookings.booking.refund-due.v1. ' +
-    'systemReason (payment_reversed, OQ-217) is present exactly when the system cancelled, with no initiator. ' +
+    'systemReason (payment_reversed, OQ-217; settlement_refused, OQ-283) is present exactly when the system cancelled, with no initiator. ' +
     'previousStatus (OQ-212) is the status the booking left.',
 );
 export type BookingCancelledPayload = z.infer<typeof BookingCancelledPayloadSchema>;

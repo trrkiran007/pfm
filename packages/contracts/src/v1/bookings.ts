@@ -590,6 +590,14 @@ export const BookingSchema = z
       description:
         'BR-BKG-05 / OQ-209 (I6 slice 5): the refund a cancellation or rejection of a paid booking recorded, split into fee, tax and deposit (their sum is `refund`); null for a free booking and before any refund. The credit given for it is shown by Receivables (capped at what the booking invoice received, OQ-210).',
     }),
+    duplicateReference: z
+      .object({ paymentIds: z.array(UuidV7Schema) })
+      .optional()
+      .openapi({
+        description:
+          'I6 slice 6 fix (BKG-06, OQ-125): on a staff offline booking creation only, when the non-cash reference matches other payments of the property that were not rejected (their ids). A warning: the booking and its payment are recorded all the same.',
+        example: { paymentIds: ['0196f3c0-5555-7aaa-8bbb-000000000071'] },
+      }),
     paymentRefs: BookingPaymentRefsSchema.optional().openapi({
       description:
         'I6 slice 6 (BKG-06, API-08): on the reads and the creation of a paid booking, the Receivables ids where known (offline payment, its receipt, the booking invoice); absent for a free booking.',
