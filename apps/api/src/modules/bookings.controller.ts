@@ -10,6 +10,7 @@ import {
   CancellationPreviewQuery,
   ClosureBody,
   CreateBookingBody,
+  DepositReleaseBody,
   OpenBookingPaymentOrderBody,
   PayBookingFromCreditBody,
   SwitchBookingPaymentOptionBody,
@@ -394,6 +395,39 @@ export class BookingsController {
   ) {
     const b = parse(VersionBody, body);
     return bookingView(unwrap(await this.s.lifecycle.noShow(actor, id, bookingId, b.version, meta)));
+  }
+
+  /**
+   * BKG-12 / OQ-220 / OQ-225 (I6 slice 8): staff decide an ended booking's deposit once (booking:update; flag
+   * bkg.deposit_release). Idempotent (ADR-0007); the released part is credited by Receivables from the outbox event.
+   */
+  @Post(':propertyId/bookings/:bookingId/deposit-release')
+  @HttpCode(200)
+  @Idempotent()
+  async releaseDeposit(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('bookingId', ParseUuidV7Pipe) bookingId: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+    @IdempotencyKey() idem: BoundIdempotency,
+  ) {
+    const b = parse(DepositReleaseBody, body);
+    const r = unwrap(
+      await this.s.deposits.release(
+        actor,
+        id,
+        bookingId,
+        {
+          version: b.version,
+          releasedMinor: BigInt(b.released),
+          reason: b.reason ?? null,
+          idempotency: { key: idem.key, requestHash: idem.requestHash },
+        },
+        meta,
+      ),
+    );
+    return bookingView(r.body);
   }
 
   /** AMN-09: close an amenity for a period (amenity:update). Idempotent (ADR-0007). */

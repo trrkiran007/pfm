@@ -228,6 +228,20 @@ export const bookingView = (b: BookingDto) => ({
   ...(b.duplicateReference ? { duplicateReference: { paymentIds: [...b.duplicateReference.paymentIds] } } : {}),
   // I6 slice 7 (OQ-219): the staff override reason, set by the use case on staff views only.
   ...(b.defaulterOverrideReason ? { defaulterOverrideReason: b.defaulterOverrideReason } : {}),
+  // I6 slice 8 (BKG-12): the deposit's state and its release decision (the reason is on staff answers only, set by the use case).
+  ...(b.deposit
+    ? {
+        depositRelease: {
+          state: b.deposit.state,
+          held: b.deposit.heldMinor,
+          released: b.deposit.releasedMinor,
+          deducted: b.deposit.deductedMinor,
+          decidedBy: b.deposit.decidedBy,
+          decidedAt: b.deposit.decidedAt,
+          ...('reason' in b.deposit ? { reason: b.deposit.reason ?? null } : {}),
+        },
+      }
+    : {}),
 });
 
 /** OQ-56 (I6 slice 5): the cancellation preview (paise as decimal strings, the instant it was computed for). */

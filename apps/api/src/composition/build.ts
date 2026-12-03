@@ -54,6 +54,7 @@ import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import {
   BlackoutImpactService,
   BookingLifecycleService,
+  BookingDepositService,
   BookingPaymentService,
   BookingService,
   type BookingCheckout as BookingCheckoutPort,
@@ -581,6 +582,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const slots = new SlotService(bookingsDeps);
   const bookings = new BookingService(bookingsDeps);
   const lifecycle = new BookingLifecycleService(bookingsDeps);
+  const deposits = new BookingDepositService(bookingsDeps);
   const bookingPayments = new BookingPaymentService(bookingsDeps);
   const blackoutImpact = new BlackoutImpactService(bookingsDeps);
 
@@ -699,6 +701,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       slots,
       bookings,
       lifecycle,
+      deposits,
       bookingPayments,
       receivables,
       // I6 slice 1 (OQ-208): Receivables' published booking-charge query as Bookings sees it (integration tests read it).

@@ -162,22 +162,29 @@ const memberOf = async (unitCode: string) =>
     )
   )[0]!.member_id;
 
-let mobileSerial = 0;
-/** A resident of the unit (synthetic mobile), invited and accepted; answers a property token at the current clock. */
-async function consumerFor(unitCode: string): Promise<string> {
-  const mobile = `+9198000082${String(10 + mobileSerial++).padStart(2, '0')}`;
-  mobiles[unitCode] = mobile;
-  const name = `Slice Eight Resident ${mobileSerial}`;
+/** The residents of the units D-1 to D-17 (synthetic mobiles), invited and accepted once in `beforeAll` at the start clock. */
+async function inviteResidents(codes: readonly string[]) {
   const since = new Date(h.clock.now().getTime() - 30 * DAY).toISOString().slice(0, 10);
   const header = 'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary';
-  const csv = [header, `${name},${mobile},,en,,${unitCode},owner,${since},,no`].join('\r\n') + '\r\n';
-  const imported = await csvPost(h, `/properties/${P}/members/import?invite=true`, admin, csv);
+  const rows = codes.map((code, i) => {
+    mobiles[code] = `+9198000082${String(10 + i).padStart(2, '0')}`;
+    return `Slice Eight Resident ${i + 1},${mobiles[code]},,en,,${code},owner,${since},,no`;
+  });
+  const imported = await csvPost(
+    h,
+    `/properties/${P}/members/import?invite=true`,
+    admin,
+    [header, ...rows].join('\r\n') + '\r\n',
+  );
   expect(imported.status, JSON.stringify(imported.body)).toBe(200);
   await drainMemberInvitations(h);
-  const accepted = await acceptInviteRaw(h, mobile, { displayName: name });
-  expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
-  return switchTo(h, accepted.body.accessToken as string, { tenantId: a.tenantId, propertyId: P });
+  for (const [i, code] of codes.entries()) {
+    const accepted = await acceptInviteRaw(h, mobiles[code]!, { displayName: `Slice Eight Resident ${i + 1}` });
+    expect(accepted.status, JSON.stringify(accepted.body)).toBe(200);
+  }
 }
+/** The unit's resident (invited in `beforeAll`), signed in at the current clock (OQ-242). */
+const consumerFor = (unitCode: string) => consumer(unitCode);
 
 /** OQ-242: the resident signs in again (mobile OTP) at the current clock and enters the property. */
 async function consumer(unitCode: string): Promise<string> {
@@ -263,6 +270,7 @@ beforeAll(async () => {
     ].join('\r\n') + '\r\n';
   expect((await csvPost(h, `/properties/${P}/units/import`, admin, csv)).status).toBe(200);
   for (const u of await allItems(h, `/properties/${P}/units`, admin)) units[u.code as string] = u.id as string;
+  await inviteResidents(Array.from({ length: 17 }, (_, i) => `D-${i + 1}`));
   const entityId = (
     await expectStatus(
       await h.req('post', `/properties/${P}/collecting-entities`, {
@@ -449,15 +457,15 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
 
   it('BKG-12: before the end, cancelled and rejected bookings are 409 INVALID_STATE (their deposit was refunded or is still in use)', async () => {
     const tok = await consumerFor('D-5');
-    const future = await paidBooking(tok, 'D-5', slotAhead(50));
-    const cancelled = await paidBooking(tok, 'D-5', slotAhead(80));
+    const future = await paidBooking(tok, 'D-5', slotAhead(5));
+    const cancelled = await paidBooking(tok, 'D-5', slotAhead(7));
     const c = await h.req('post', `/properties/${P}/bookings/${cancelled.id}/cancel`, {
       token: tok,
       body: { version: await versionOf(cancelled.id), reason: 'Plans changed' },
       headers: { 'Idempotency-Key': newKey(h) },
     });
     expect(c.status, JSON.stringify(c.body)).toBe(200);
-    const pending = await paidBooking(tok, 'D-5', slotAhead(110), approvalHall);
+    const pending = await paidBooking(tok, 'D-5', slotAhead(9), approvalHall);
     const rej = await h.req('post', `/properties/${P}/bookings/${pending.id}/reject`, {
       token: admin,
       body: { version: await versionOf(pending.id), reason: 'Hall reserved for repairs' },
@@ -467,7 +475,7 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
     const early = await release(desk, future.id, { version: await versionOf(future.id), released: '500000' });
     expect([early.status, early.body.error?.code]).toEqual([409, 'INVALID_STATE']);
     // Past the end of all three: the cancelled and the rejected bookings still refuse (their deposit went back with the refund).
-    await moveTo(new Date(h.clock.now().getTime() + 120 * HOUR));
+    await moveTo(new Date(h.clock.now().getTime() + 12 * HOUR));
     const desk2 = await freshToken(h, a.frontDesk);
     for (const x of [cancelled.id, pending.id]) {
       const r = await release(desk2, x, { version: await versionOf(x), released: '500000' });
@@ -585,7 +593,8 @@ describe('BR-BKG-09 / OQ-221 a paid no-show keeps its fee; its deposit follows t
     });
     expect(ns.status, JSON.stringify(ns.body)).toBe(200);
     expect(ns.body).toMatchObject({ status: 'no_show', refund: '0' });
-    expect(ns.body.depositRelease).toMatchObject({ state: 'held', released: null });
+    const read = await h.get(`/properties/${P}/bookings/${id}`, desk);
+    expect(read.body.depositRelease).toMatchObject({ state: 'held', released: null });
     const res = await release(desk, id, {
       version: await versionOf(id),
       released: '300000',
