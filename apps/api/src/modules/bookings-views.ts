@@ -153,6 +153,10 @@ export const quoteView = (v: QuoteView) => ({
             }
           : null,
       }),
+  // BR-BKG-06 / AMN-05 (I6 slice 7): present only while the amenity blocks defaulters (days only, ADR-0008).
+  ...(v.defaulter !== undefined
+    ? { defaulter: v.defaulter ? { blocked: v.defaulter.blocked, daysOverdue: v.defaulter.daysOverdue } : null }
+    : {}),
   // PAY-09 / OQ-246 (I6 slice 3 fix, R17): consumers only, present only while a convenience fee applies.
   ...(v.convenienceFees
     ? {
@@ -213,6 +217,8 @@ export const bookingView = (b: BookingDto) => ({
   ...(b.paymentRefs ? { paymentRefs: { ...b.paymentRefs } } : {}),
   // I6 slice 6 fix F11 (OQ-125): the duplicate-reference warning of a staff offline creation (payment ids only).
   ...(b.duplicateReference ? { duplicateReference: { paymentIds: [...b.duplicateReference.paymentIds] } } : {}),
+  // I6 slice 7 (OQ-219): the staff override reason, set by the use case on staff views only.
+  ...(b.defaulterOverrideReason ? { defaulterOverrideReason: b.defaulterOverrideReason } : {}),
 });
 
 /** OQ-56 (I6 slice 5): the cancellation preview (paise as decimal strings, the instant it was computed for). */

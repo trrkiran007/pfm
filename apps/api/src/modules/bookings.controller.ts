@@ -72,6 +72,8 @@ export class BookingsController {
           startsAt: b.startsAt.map((s) => new Date(s)),
           headCount: b.headCount,
           unitId: b.unitId ?? null,
+          // I6 slice 7 (BR-BKG-06, OQ-20): staff only, the member whose account the defaulter status is read for.
+          memberId: b.memberId ?? null,
         },
         meta,
       ),
@@ -113,6 +115,8 @@ export class BookingsController {
                 bankName: b.offline.bankName ?? null,
               }
             : null,
+          // I6 slice 7 (BR-BKG-06, OQ-219): staff only, the reason to book over the defaulter block.
+          defaulterOverrideReason: b.defaulterOverrideReason ?? null,
           idempotency: { key: idem.key, requestHash: idem.requestHash },
         },
         meta,

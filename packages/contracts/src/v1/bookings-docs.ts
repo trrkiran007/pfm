@@ -239,6 +239,8 @@ export const codes = {
       'BOOKING_AMOUNT_TOO_LARGE',
       // I6 slice 6 (BKG-06, OQ-214): an offline payment that would wait for an approval cannot pay a booking.
       'BOOKING_PAYMENT_NEEDS_APPROVAL',
+      // I6 slice 7 (BR-BKG-06, OQ-219): the booking account is more than N days overdue (or its standing cannot be read).
+      'BOOKING_DEFAULTER_BLOCKED',
     ],
     // Fix F6: Receivables' price does not match the quote (an internal invariant, alerted).
     500: ['BOOKING_CHARGE_INVARIANT'],

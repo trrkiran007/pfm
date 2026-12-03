@@ -271,7 +271,11 @@ export const QuoteBody = z
     headCount: z.number().int().min(1).max(500).default(1),
     unitId: UuidV7Schema.nullish().openapi({
       description:
-        'OQ-20 / OQ-213 (I6): the unit the consumer would book for; the quote then shows the usable credit of that unit account. Optional. A unit the consumer does not occupy today is 400 VALIDATION_FAILED on unitId. Staff quotes ignore it.',
+        'OQ-20 / OQ-213 (I6): the unit the consumer would book for; the quote then shows the usable credit of that unit account. Optional. A unit the consumer does not occupy today is 400 VALIDATION_FAILED on unitId. Staff quotes use it only for the defaulter status (BR-BKG-06, I6 slice 7).',
+    }),
+    memberId: UuidV7Schema.nullish().openapi({
+      description:
+        'BR-BKG-06 / OQ-20 (I6 slice 7): staff only, optional: in a property without units, the member whose account the defaulter status of the quote is read for. Ignored for consumers and when a unit is named.',
     }),
   })
   .openapi('BookingQuoteRequest');
@@ -332,6 +336,20 @@ const QuoteConvenienceFees = z
   })
   .openapi('BookingQuoteConvenienceFees');
 
+/** BR-BKG-06 / AMN-05 (I6 slice 7): the defaulter status of the booking account on the property day (days only, ADR-0008). */
+const QuoteDefaulter = z
+  .object({
+    blocked: z.boolean().openapi({
+      description:
+        "True when the account is more than the amenity's defaulterDays overdue (or its standing could not be read): a consumer booking is refused 422 BOOKING_DEFAULTER_BLOCKED; staff may book with defaulterOverrideReason.",
+    }),
+    daysOverdue: z.number().int().min(0).nullable().openapi({
+      description:
+        'Days since the due date of the oldest overdue invoice (BR-BIL-06, property-local); 0 when nothing is overdue; null when the standing could not be read.',
+    }),
+  })
+  .openapi('BookingQuoteDefaulter');
+
 export const QuoteResponse = z
   .object({
     amenityId: UuidV7Schema,
@@ -371,7 +389,11 @@ export const QuoteResponse = z
     }),
     credit: QuoteCredit.nullable().optional().openapi({
       description:
-        'OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, when the quote names no unit in a property with units, or when Receivables does not let the consumer see the account now (not an active occupant of the unit, not an active member). The defaulter status of BR-BKG-06 is added with I6 slice 7.',
+        'OQ-213 (I6): consumers only, absent from staff quotes. Null for a free quote, when the quote names no unit in a property with units, or when Receivables does not let the consumer see the account now (not an active occupant of the unit, not an active member). The defaulter status of BR-BKG-06 is `defaulter`.',
+    }),
+    defaulter: QuoteDefaulter.nullable().optional().openapi({
+      description:
+        'BR-BKG-06 / AMN-05 (I6 slice 7): present only while the amenity blocks defaulters, for consumers and staff: the status of the booking account on the property day (days only: no amounts, no invoice numbers). Null when no account is named (a staff quote naming neither unit nor member). Absent while the block is off.',
     }),
   })
   .openapi('BookingQuote');
@@ -454,6 +476,11 @@ export const CreateBookingBody = z
     offline: BookingOfflinePaymentSchema.nullish().openapi({
       description:
         'I6 slice 6 (BKG-06, OQ-214): required when staff name `offline`, refused with any other option (400 on offline).',
+    }),
+    defaulterOverrideReason: z.string().min(1).max(300).nullish().openapi({
+      description:
+        "BR-BKG-06 / OQ-219 (I6 slice 7): staff only: why the booking is made over the amenity's defaulter block (1 to 300 characters after trimming). Stored on the booking and audited only when the block applied; ignored otherwise. A consumer naming it is 403 FORBIDDEN.",
+      example: 'Dues settled at the desk today',
     }),
   })
   .openapi('CreateBooking');
@@ -601,6 +628,10 @@ export const BookingSchema = z
     paymentRefs: BookingPaymentRefsSchema.optional().openapi({
       description:
         'I6 slice 6 (BKG-06, API-08): on the reads and the creation of a paid booking, the Receivables ids where known (offline payment, its receipt, the booking invoice); absent for a free booking.',
+    }),
+    defaulterOverrideReason: z.string().optional().openapi({
+      description:
+        "BR-BKG-06 / OQ-219 (I6 slice 7): staff reads only: the reason staff gave to book over the defaulter block; absent otherwise and never on the member's own reads.",
     }),
   })
   .openapi('Booking');

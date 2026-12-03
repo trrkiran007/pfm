@@ -62,11 +62,14 @@ import {
   type AmenityPhotoStorage,
   type BookingCharges,
   type BookingCredit,
+  type BookingStanding,
+  type Deadline,
   type BookingsDeps,
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 // I6 slice 1 (OQ-208, ADR-0005): Bookings reaches Receivables' booking charge only through receivables' public.ts.
 import {
+  AccountStandingQuery,
   AdvanceCreditQuery,
   BookingChargeQuery,
   BookingCheckout,
@@ -468,6 +471,26 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   // R12, OQ-94): it reads residency's facts for the consumer and decides which accounts' credit they may see.
   const advanceCreditQuery = new AdvanceCreditQuery(receivablesDeps, consumerFacts);
   const bookingCredit: BookingCredit = { usable: (input) => advanceCreditQuery.usable(input) };
+  // I6 slice 7 (BR-BKG-06, OQ-219, ADR-0005): Receivables' published, read-only AccountStanding query, bound as the bookings
+  // BookingStanding port; Bookings reads it once per creation outside every transaction, bounded in time by the deadline below.
+  const accountStandingQuery = new AccountStandingQuery(receivablesDeps);
+  const bookingStanding: BookingStanding = { forParties: (input) => accountStandingQuery.forParties(input) };
+  const bookingDeadline: Deadline = {
+    within: <T>(work: Promise<T>, ms: number) =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('the account standing did not answer in time')), ms);
+        work.then(
+          (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          (e: unknown) => {
+            clearTimeout(timer);
+            reject(e instanceof Error ? e : new Error(String(e)));
+          },
+        );
+      }),
+  };
   // I6 slice 2 fix F6 (NFR-13 pattern): broken booking-charge invariants are counted and alerted with ids only.
   const bookingsMonitor = new LoggingGatewayMonitor(
     opts.logger ?? { info: () => undefined, error: () => undefined },
@@ -536,6 +559,8 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     members: residencyQueries,
     charges: bookingCharges,
     credit: bookingCredit,
+    standing: bookingStanding,
+    deadline: bookingDeadline,
     checkout: bookingCheckout,
     monitor: bookingsMonitor,
     photos: uploads,
