@@ -271,7 +271,17 @@ describe('F2 / OQ-219 / NFR-13 PROBE-20: the standing read under a lock gives up
     const before = await bookingCount();
     const from = h.logs().length;
     const started = Date.now();
-    const res = await withAccountsLocked(() => book(tok, { ...body, acceptedTermsHash: q.body.termsHash }));
+    const { res, waiting } = await withAccountsLocked(async () => {
+      const r = await book(tok, { ...body, acceptedTermsHash: q.body.termsHash });
+      // Fix F3: by the time the refusal is answered the database has cancelled the read (lock timeout under the deadline):
+      // no runtime statement is still waiting on the lock.
+      const w = await sql<{ n: string }>(
+        h,
+        `SELECT count(*)::text AS n FROM pg_stat_activity WHERE usename = 'ps_app' AND wait_event_type = 'Lock'`,
+      );
+      return { res: r, waiting: Number(w[0]!.n) };
+    });
+    expect(waiting).toBe(0);
     expect(Date.now() - started).toBeLessThan(6_000);
     expect([res.status, res.body.error?.code], JSON.stringify(res.body)).toEqual([422, 'BOOKING_DEFAULTER_BLOCKED']);
     expect(res.body.error.details).toEqual([{ field: 'reason', code: 'standing_unavailable' }]);
