@@ -603,6 +603,26 @@ describe('F5 the crash points between recordOffline and the decision (ADR-0006, 
     expect(await usableOf('S-11')).toBe(0n);
   });
 
+  it('R6 / OQ-262: staff cancel an add-to-invoice hold before chargeToInvoice (closure marked): 409 INVALID_STATE booking_closed; no charge is kept', async () => {
+    admin = await freshToken(h, a.admin);
+    const r = await hooked(
+      'chargeToInvoice',
+      {
+        before: async (i) => {
+          expect((await staffCancel(i.bookingId)).status).toBe(200);
+          await drainAll();
+        },
+      },
+      () => staffBook(admin, hall, 'S-36', farSlot(), 'add_to_invoice'),
+    );
+    expect([r.res.status, r.res.body.error?.code], JSON.stringify(r.res.body)).toEqual([409, 'INVALID_STATE']);
+    const id = await latestOf('S-36');
+    expect(r.res.body.error.details[0]).toMatchObject({ reason: 'booking_closed', bookingId: id });
+    await drainAll();
+    expect(await chargeOf(id)).toBeUndefined();
+    expect(await invoicesOf(id)).toEqual([]);
+  });
+
   it('F12: staff cancel the held booking after Receivables committed: 409 INVALID_STATE booking_closed naming the payment; the money is credit exactly once', async () => {
     admin = await freshToken(h, a.admin);
     const r = await hooked(
@@ -981,6 +1001,21 @@ describe('R26 / OQ-281 the add-to-invoice due date is reckoned from the decision
     expect(await invoicesOf(res.body.id as string)).toEqual([
       expect.objectContaining({ status: 'paid', due: plusDays(istDay(), 15) }),
     ]);
+  });
+  it('R15 / BR-MNY-06: just after midnight IST (the UTC day is the day before) a payment received today records under the posting gate on the property day', async () => {
+    h.clock.setAt(new Date('2027-11-25T19:00:00Z')); // 26 Nov 00:30 IST
+    const { res } = await staffBook(
+      await freshToken(h, a.admin),
+      hall,
+      'S-32',
+      slotAhead(72),
+      'offline',
+      offlineOf('cash', '677000', '2027-11-26'),
+    );
+    expect([res.status, res.body.status], JSON.stringify(res.body)).toEqual([201, 'confirmed']);
+    const [payment] = await paymentsOf(res.body.id as string);
+    expect(payment).toMatchObject({ state: 'success' });
+    await drainAll();
   });
 });
 
