@@ -81,6 +81,11 @@ export interface NewBookingInput {
    * opens a hold. A free selection takes none.
    */
   readonly payment?: HoldPayment | null | undefined;
+  /**
+   * I6 slice 7 (BR-BKG-06, OQ-219): the reason staff gave to override the defaulter block (already the trimmed value object);
+   * absent or null when no block was overridden. Never on a consumer's booking.
+   */
+  readonly defaulterOverrideReason?: string | null | undefined;
 }
 
 /** I6 slice 5 (BR-BKG-05, OQ-209): the parts of a refund, integer paise (BR-MNY-01). */
@@ -141,6 +146,11 @@ export interface Booking {
    * booking and for every booking not cancelled or rejected.
    */
   readonly refundSplit?: RefundSplit | null;
+  /**
+   * I6 slice 7 (BR-BKG-06, OQ-219, 0092): the reason staff gave to override the defaulter block at creation; present only on a
+   * booking created with an override (shown to staff only, never on `/me`).
+   */
+  readonly defaulterOverrideReason?: string;
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -156,6 +166,15 @@ export function createBooking(input: NewBookingInput): Result<Booking, DomainErr
     if (!isUuid(input[field])) issues.add(field, 'must be a UUID');
   }
   if (input.unitId !== null && !isUuid(input.unitId)) issues.add('unitId', 'must be a UUID or null');
+  // OQ-219: only staff override the defaulter block, with the value object's reason (1 to 300 characters, trimmed).
+  const override = input.defaulterOverrideReason ?? null;
+  if (override !== null) {
+    const length = [...override].length;
+    if (input.createdByKind !== 'staff')
+      issues.add('defaulterOverrideReason', 'only staff override the defaulter block');
+    else if (override !== override.trim() || length < 1 || length > 300)
+      issues.add('defaulterOverrideReason', 'must be 1 to 300 characters');
+  }
   if (!(input.startsAt.getTime() < input.endsAt.getTime())) issues.add('endsAt', 'must be after the start');
   if (input.blockedUntil.getTime() < input.endsAt.getTime()) issues.add('blockedUntil', 'must not be before the end');
   if (!Number.isInteger(input.headCount) || input.headCount < 1)
@@ -274,6 +293,7 @@ function bookingOf(input: NewBookingInput): Omit<Booking, 'status' | 'holdExpire
     cancelInitiator: null,
     cancelReason: null,
     version: 1,
+    ...(input.defaulterOverrideReason ? { defaulterOverrideReason: input.defaulterOverrideReason } : {}),
   };
 }
 

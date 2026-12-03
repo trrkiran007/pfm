@@ -37,6 +37,11 @@ export const BookingErrorCodes = {
    * (`{ field: 'reason', code }`), raised here for a paid total of 0 after round-off (`amount_not_postable`).
    */
   BOOKING_CHARGE_NOT_POSTABLE: 'BOOKING_CHARGE_NOT_POSTABLE',
+  /**
+   * I6 slice 7 (BR-BKG-06, AMN-05, OQ-219): the booking's account has an invoice overdue by more than the amenity's N days, or its
+   * standing could not be read (fail closed); 422. Staff may override with a reason.
+   */
+  BOOKING_DEFAULTER_BLOCKED: 'BOOKING_DEFAULTER_BLOCKED',
 } as const;
 
 /**

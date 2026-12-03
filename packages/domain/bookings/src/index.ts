@@ -18,3 +18,4 @@ export * from './charge-terms';
 export * from './payment-arrival';
 export * from './payment-option';
 export * from './refund';
+export * from './defaulter';
