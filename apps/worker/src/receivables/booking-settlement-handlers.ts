@@ -40,6 +40,8 @@ export function bookingSettlementHandlers(settlement: Settlement): EventHandler[
         tenantId: event.tenantId,
         propertyId: propertyOf(event),
         payload: parsed.data as Record<string, unknown>,
+        // I6 slice 6 fix F2 (R26, OQ-281): the add-to-invoice due date is reckoned from the decision's own day.
+        occurredAt: event.occurredAt,
       });
     },
   }));
