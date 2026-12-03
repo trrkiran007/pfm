@@ -9,7 +9,12 @@ import {
   type DepositReleaseInput,
 } from './deposit-release';
 import { toBookingDto } from './dto';
-import { BOOKING_DEPOSIT_NOTICE_CONSUMER, BOOKING_REFUND_NOTICE_CONSUMER, BookingPaymentDecider } from './payment-saga';
+import {
+  BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER,
+  BOOKING_DEPOSIT_NOTICE_CONSUMER,
+  BOOKING_REFUND_NOTICE_CONSUMER,
+  BookingPaymentDecider,
+} from './payment-saga';
 import type { BookingDepositRow, BookingJobTx, BookingPaymentRow, BookingsDeps, BookingsTx } from './ports';
 import { BookingScheduledJobs, type BookingJobsDeps } from './scheduled-jobs';
 
@@ -698,5 +703,60 @@ describe('BKG-10 / BKG-12 the "deposit released" notice from credited.v1 (origin
     const { d, sent } = decider(newProbe());
     expect(await d.notifyDepositReleased(credited('booking_refund'))).toBe('skipped');
     expect(sent).toEqual([]);
+  });
+
+  // I6 slice 8 decision (BKG-10, BKG-12): a forfeiture credits nothing, so Receivables emits no credited.v1; the member is told
+  // from the bookings decision itself (deposit.released.v1, state forfeited). Ids and paise only, never the reason.
+  const decision = (
+    state: 'released' | 'partially_released' | 'forfeited',
+    eventId = '0195f3a0-0000-7000-8000-0000000008ef',
+  ) => ({
+    eventId,
+    tenantId: TENANT,
+    propertyId: P,
+    payload: {
+      bookingId: BOOKING,
+      depositId: '0195f3a0-0000-7000-8000-0000000008d1',
+      amenityId: '0195f3a0-0000-7000-8000-0000000008d2',
+      memberId: MEMBER,
+      accountId: ACCOUNT,
+      state,
+      heldMinor: '500000',
+      releasedMinor: state === 'forfeited' ? '0' : state === 'released' ? '500000' : '350000',
+      deductedMinor: state === 'forfeited' ? '500000' : state === 'released' ? '0' : '150000',
+      decidedBy: 'staff' as const,
+      version: 1,
+    },
+  });
+
+  it('BKG-10 / BKG-12: a forfeited deposit is told to the member once, from the decision (no credit follows), ids and paise only', async () => {
+    const { d, inbox, sent } = decider(newProbe());
+    const e = decision('forfeited');
+    expect(await d.notifyDepositForfeited(e)).toBe('sent');
+    expect(await d.notifyDepositForfeited(e)).toBe('duplicate');
+    expect(sent).toEqual([
+      {
+        tenantId: TENANT,
+        propertyId: P,
+        recipient: { memberId: MEMBER },
+        templateKey: 'booking.deposit_forfeited',
+        data: { bookingId: BOOKING, heldMinor: '500000', deductedMinor: '500000' },
+        idempotencyKey: e.eventId,
+      },
+    ]);
+    expect([...inbox]).toEqual([`${BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER}:${e.eventId}`]);
+    expect(BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER).not.toBe(BOOKING_DEPOSIT_NOTICE_CONSUMER);
+  });
+
+  it('BKG-10: a release in full or in part is not a forfeiture notice (its credited.v1 tells the member): skipped, recorded once', async () => {
+    const { d, inbox, sent } = decider(newProbe());
+    expect(await d.notifyDepositForfeited(decision('released', '0195f3a0-0000-7000-8000-0000000008f1'))).toBe(
+      'skipped',
+    );
+    expect(await d.notifyDepositForfeited(decision('partially_released', '0195f3a0-0000-7000-8000-0000000008f2'))).toBe(
+      'skipped',
+    );
+    expect(sent).toEqual([]);
+    expect(inbox.size).toBe(2);
   });
 });
