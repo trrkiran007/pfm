@@ -4,6 +4,7 @@ import {
   bookingInvoiceLines,
   DEFAULT_PAYMENT_SETTINGS,
   planBookingOfflinePayment,
+  ReceivablesErrorCodes,
   type BookingOfflineMode,
 } from '@propsquare/domain-receivables';
 import { enter } from './access';
@@ -93,18 +94,27 @@ const bookingClosed = () =>
   ]);
 const alreadyInvoiced = () =>
   domainError(AppErrorCodes.INVALID_STATE, 'This booking is already invoiced', [{ reason: 'already_paid' }]);
-const notPostable = (reason: string) =>
-  domainError('BOOKING_CHARGE_NOT_POSTABLE', 'This booking charge cannot be posted now; quote again', [{ reason }]);
+const NOT_POSTABLE_TEXT = {
+  amount_not_postable: 'The amount cannot be stated on an invoice',
+  tax_registration_required: 'A taxed fee needs the collecting entity to have a tax registration',
+} as const;
+/** The quote's refusal shape (OQ-208, F6 of slice 3): the reason is the stable `code` of the detail. */
+const notPostable = (reason: keyof typeof NOT_POSTABLE_TEXT) =>
+  domainError(
+    ReceivablesErrorCodes.BOOKING_CHARGE_NOT_POSTABLE,
+    'The property cannot post this booking charge (OQ-208)',
+    [{ field: 'reason', code: reason, message: NOT_POSTABLE_TEXT[reason] }],
+  );
 const notFound = () => domainError('NOT_FOUND', 'Not found');
 
 /**
  * Fix F4 (architect M2, OQ-264): the checks the booking settlement will run, run before any money is taken or any confirmation:
- * the snapshot's lines must give its tax, round-off and total (the BR-MNY-02 definition), and a taxed fee needs the snapshot
+ * the snapshot's lines must give its tax, round-off and total (the BR-MNY-02 definition; else amount_not_postable), and a taxed fee needs the snapshot
  * entity's tax registration (OQ-70). `not_postable` then arises only from drift after the confirmation.
  */
 function settlementPrecheck(charge: BookingChargeSnapshotInput, gate: PostingGate): DomainError | null {
   const lines = bookingInvoiceLines(chargeRowOf('', '', charge));
-  if (!lines.ok) return notPostable('charge_invariant');
+  if (!lines.ok) return notPostable('amount_not_postable');
   const taxed = lines.value.lines.some((l) => l.taxRateBp > 0n);
   if (taxed && gate.entity.taxRegistration === null) return notPostable('tax_registration_required');
   return null;
