@@ -1,4 +1,12 @@
-import { daysBetween, domainError, ok, type DomainError, type LocalDate, type Result } from '@propsquare/shared-kernel';
+import {
+  daysBetween,
+  domainError,
+  err,
+  ok,
+  type DomainError,
+  type LocalDate,
+  type Result,
+} from '@propsquare/shared-kernel';
 import { BookingErrorCodes, invalidField } from './errors';
 
 /**
@@ -63,3 +71,32 @@ export const defaulterStandingUnavailable = (): DomainError =>
     'The account standing could not be checked; the booking cannot be made now',
     [{ field: 'reason', code: 'standing_unavailable' }],
   );
+
+/**
+ * Fix F12 (OQ-289, owner ruling R31): the overdue block applies only while billing is on for the property (residents cannot see or
+ * pay invoices in the app while it is off). A block left on while billing is off is not applied: no standing read, no refusal.
+ */
+export function defaulterBlockApplies(blockDefaulters: boolean, billingEnabled: boolean): boolean {
+  return blockDefaulters && billingEnabled;
+}
+
+/** Fix F12 (OQ-289): 422 DEFAULTER_BLOCK_NEEDS_BILLING, on the field, naming the module. */
+export const defaulterBlockNeedsBilling = (): DomainError =>
+  domainError(
+    BookingErrorCodes.DEFAULTER_BLOCK_NEEDS_BILLING,
+    'The defaulter block needs the billing module of this property',
+    [{ field: 'eligibility.blockDefaulters', module: 'billing', message: 'needs the billing module' }],
+  );
+
+/**
+ * Fix F12 (OQ-289, R31): turning the block on (`before` null on create, or false) while billing is off is refused; leaving a block
+ * on, turning it off, or any change while billing is on is allowed.
+ */
+export function defaulterBlockChange(
+  before: boolean | null,
+  after: boolean,
+  billingEnabled: boolean,
+): Result<void, DomainError> {
+  if (after && before !== true && !billingEnabled) return err(defaulterBlockNeedsBilling());
+  return ok(undefined);
+}

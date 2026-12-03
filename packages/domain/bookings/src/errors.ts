@@ -42,6 +42,11 @@ export const BookingErrorCodes = {
    * standing could not be read (fail closed); 422. Staff may override with a reason.
    */
   BOOKING_DEFAULTER_BLOCKED: 'BOOKING_DEFAULTER_BLOCKED',
+  /**
+   * I6 slice 7 fix F12 (OQ-289, owner ruling R31): the defaulter block of an amenity cannot be turned on while billing is switched
+   * off for its property (422).
+   */
+  DEFAULTER_BLOCK_NEEDS_BILLING: 'DEFAULTER_BLOCK_NEEDS_BILLING',
 } as const;
 
 /**
