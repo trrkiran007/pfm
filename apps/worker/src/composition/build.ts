@@ -19,6 +19,7 @@ import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import {
   BookingRefunds,
   BookingSettlement,
+  DepositReleases,
   DEFAULT_SIGNED_LINK_SECONDS,
   InvoiceDocumentService,
   InvoiceRunPoster,
@@ -39,11 +40,13 @@ import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingNotifier, BookingPaymentDecider } from '@propsquare/application-bookings';
 import {
+  bookingDepositNoticeHandlers,
   bookingPaymentHandlers,
   bookingRefundNoticeHandlers,
   bookingUnplacedNoticeHandlers,
 } from '../bookings/payment-saga-handlers';
 import { bookingRefundHandlers } from '../receivables/booking-refund-handlers';
+import { depositReleaseHandlers } from '../receivables/deposit-release-handlers';
 import { bookingSettlementHandlers } from '../receivables/booking-settlement-handlers';
 import { bookingNotificationHandlers } from '../bookings/notification-handlers';
 import { ReceiptReprintRenderedNotificationHandler } from '../receivables/receipt-copy-handlers';
@@ -247,6 +250,14 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     );
     for (const handler of bookingRefundHandlers(refunds)) dispatcher.register(handler);
     for (const handler of bookingRefundNoticeHandlers(decider)) dispatcher.register(handler);
+    // I6 slice 8 (BKG-12, OQ-220, R13, BKG-10): Receivables credits each deposit decision (capped at the deposit received, applied
+    // first to what the booking invoice owes); Bookings tells the member it was released or forfeited.
+    const deposits = new DepositReleases(
+      receivablesWorkerDeps({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+      monitor,
+    );
+    for (const handler of depositReleaseHandlers(deposits)) dispatcher.register(handler);
+    for (const handler of bookingDepositNoticeHandlers(decider)) dispatcher.register(handler);
   }
   return dispatcher;
 }

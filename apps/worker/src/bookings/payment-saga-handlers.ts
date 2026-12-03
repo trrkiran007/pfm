@@ -1,4 +1,6 @@
 import {
+  BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER,
+  BOOKING_DEPOSIT_NOTICE_CONSUMER,
   BOOKING_PAYMENT_CONSUMER,
   BOOKING_REFUND_NOTICE_CONSUMER,
   BOOKING_REVERSAL_CONSUMER,
@@ -10,6 +12,7 @@ import {
   BOOKING_REFUND_CREDITED_V1,
   BookingRefundCreditedPayloadSchema,
   BOOKINGS_EVENT_SCHEMAS,
+  DEPOSIT_RELEASED_V1,
   parseEventPayloadLeniently,
   PAYMENT_REVERSED_V1,
   PAYMENT_SUCCEEDED_V1,
@@ -23,6 +26,7 @@ import { DEFAULT_EVENT_ATTEMPTS, NOTIFICATION_ATTEMPTS } from './notification-at
 type Decider = Pick<BookingPaymentDecider, 'paymentSucceeded' | 'paymentReversed'>;
 type Notice = Pick<BookingPaymentDecider, 'notifyUnplaced'>;
 type RefundNotice = Pick<BookingPaymentDecider, 'notifyRefundCredited'>;
+type DepositNotice = Pick<BookingPaymentDecider, 'notifyDepositReleased' | 'notifyDepositForfeited'>;
 
 const propertyOf = (event: EventEnvelope): string => {
   if (event.propertyId === null) throw new Error(`event ${event.id} of ${event.type} must name its property`);
@@ -114,6 +118,49 @@ export function bookingRefundNoticeHandlers(decider: RefundNotice): EventHandler
           tenantId: event.tenantId,
           propertyId: propertyOf(event),
           payload: parsed.data as Parameters<RefundNotice['notifyRefundCredited']>[0]['payload'],
+        });
+      },
+    },
+  ];
+}
+
+/**
+ * I6 slice 8 (BKG-10, BKG-12): the member's deposit notices (the notification retry budget, BR-COM-04): "deposit released" from
+ * the committed `receivables.booking-refund.credited.v1` (origin deposit_release; another origin is skipped), and "deposit
+ * forfeited" from the committed `bookings.deposit.released.v1` (state forfeited: Receivables credits nothing then; another state is
+ * skipped). Parsed leniently with their contract schemas; a malformed one or one without a property throws (retried, then
+ * dead-lettered). Each is idempotent on its own bookings inbox consumer.
+ */
+export function bookingDepositNoticeHandlers(decider: DepositNotice): EventHandler[] {
+  return [
+    {
+      consumer: BOOKING_DEPOSIT_NOTICE_CONSUMER,
+      eventType: BOOKING_REFUND_CREDITED_V1,
+      attempts: NOTIFICATION_ATTEMPTS,
+      async handle(event) {
+        const parsed = parseEventPayloadLeniently(BookingRefundCreditedPayloadSchema, event.payload);
+        if (!parsed.success) throw new Error(`malformed ${BOOKING_REFUND_CREDITED_V1} payload for event ${event.id}`);
+        await decider.notifyDepositReleased({
+          eventId: event.id,
+          tenantId: event.tenantId,
+          propertyId: propertyOf(event),
+          payload: parsed.data as Parameters<DepositNotice['notifyDepositReleased']>[0]['payload'],
+        });
+      },
+    },
+    {
+      consumer: BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER,
+      eventType: DEPOSIT_RELEASED_V1,
+      attempts: NOTIFICATION_ATTEMPTS,
+      async handle(event) {
+        const schema = BOOKINGS_EVENT_SCHEMAS[DEPOSIT_RELEASED_V1]!;
+        const parsed = parseEventPayloadLeniently(schema, event.payload);
+        if (!parsed.success) throw new Error(`malformed ${DEPOSIT_RELEASED_V1} payload for event ${event.id}`);
+        await decider.notifyDepositForfeited({
+          eventId: event.id,
+          tenantId: event.tenantId,
+          propertyId: propertyOf(event),
+          payload: parsed.data as Parameters<DepositNotice['notifyDepositForfeited']>[0]['payload'],
         });
       },
     },

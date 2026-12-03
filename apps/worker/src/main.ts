@@ -30,7 +30,7 @@ import { renderDeadLetterOnFailed, renderProcessor } from './render/processor';
 import { invoicePdfDeps } from './composition/invoice-pdf';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
-import { bookingsScheduledJobs } from './composition/bookings-jobs';
+import { bookingsScheduledJobs, tenantFlagReader } from './composition/bookings-jobs';
 import { receivablesScheduledJobs } from './receivables/jobs';
 import { receivablesRunJobs } from './receivables/run-jobs';
 import { receivablesRunServices } from './composition/receivables-runs';
@@ -236,6 +236,8 @@ async function main(): Promise<void> {
         ...(composition.sagaMonitor ? { monitor: composition.sagaMonitor } : {}),
         idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
         idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
+        // I6 slice 8 (OQ-220): the deposit sweep runs only for a tenant whose bkg.deposit_release is off.
+        flags: tenantFlagReader({ pool: appPool, kek, ids, clock: new SystemClock() }),
       }),
       // BIL-06 / R-01: the run scheduler, the stale-posting sweep and the nightly reconciliation (tenant jobs, run per tenant).
       ...receivablesRunJobs(

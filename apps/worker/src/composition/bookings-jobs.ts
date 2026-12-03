@@ -2,21 +2,26 @@
 // the bookings infrastructure. Each is a tenant job: the scheduler fans it out per active tenant, and the child runs
 // inside that tenant's RLS transaction.
 import { BookingScheduledJobs, type BookingsMonitor } from '@propsquare/application-bookings';
+import { createTenancyQueries } from '@propsquare/application-tenancy';
 import { TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
+import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import {
   purgeExpiredIdempotencyKeys,
   UuidV7Generator,
+  type Pool,
   type ScheduledJobDefinition,
   type TenantJobDefinition,
   type Tx,
 } from '@propsquare/platform';
-import type { Clock } from '@propsquare/shared-kernel';
+import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 
 export const REMINDER_DISPATCH_JOB = 'bookings.reminder-dispatch';
 export const STALE_HOLD_SWEEP_JOB = 'bookings.stale-hold-sweep';
 export const IDEMPOTENCY_PURGE_JOB = 'bookings.idempotency-purge';
 /** I6 slice 5 (OQ-222): paid bookings still pending approval at their start are rejected with a full refund. */
 export const PENDING_START_SWEEP_JOB = 'bookings.pending-start-sweep';
+/** I6 slice 8 (OQ-220, BKG-12): with `bkg.deposit_release` off, the deposits of ended paid bookings are released in full. */
+export const DEPOSIT_RELEASE_SWEEP_JOB = 'bookings.deposit-release-sweep';
 
 export interface BookingJobsWorkerConfig {
   /** Audit key-encryption key (ADR-0014); the bookings audit rows are written like the API's. */
@@ -33,6 +38,25 @@ export interface BookingJobsWorkerConfig {
   readonly idempotencyRetentionMs: number;
   /** How often the idempotency purge runs per tenant (env IDEMPOTENCY_PURGE_INTERVAL_MS). */
   readonly idempotencyPurgeEveryMs: number;
+  /**
+   * I6 slice 8 (OQ-220, Q-12): the tenant's P1 flags (tenancy's published query). The deposit sweep runs only for a tenant whose
+   * `bkg.deposit_release` is off; without a reader it does nothing (staff decide).
+   */
+  readonly flags?: { isEnabled(tenantId: string, key: 'bkg.deposit_release'): Promise<boolean> };
+}
+
+/**
+ * I6 slice 8 (OQ-220, Q-12): the tenant's P1 flags as the deposit sweep reads them, through tenancy's published query (its own
+ * transaction, never the job's: one context per transaction).
+ */
+export function tenantFlagReader(d: {
+  pool: Pool;
+  kek: Buffer;
+  ids: IdGenerator;
+  clock: Clock;
+}): NonNullable<BookingJobsWorkerConfig['flags']> {
+  const queries = createTenancyQueries(new PgTenancyUnitOfWork(d));
+  return { isEnabled: async (tenantId, key) => (await queries.getFlags(tenantId))[key] === true };
 }
 
 /** The worker's bookings scheduled jobs: reminder dispatch (BKG-10), the stale-hold sweep (BKG-04) and the idempotency purge (m2). */
@@ -47,6 +71,7 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
       ids,
       batchSize: cfg.batchSize,
       monitor: cfg.monitor,
+      flags: cfg.flags,
     });
   };
   // The tenant jobs of this context are typed as the tenant kind (the no-transaction kind of M4 is a different member).
@@ -70,6 +95,14 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
       name: PENDING_START_SWEEP_JOB,
       everyMs: cfg.holdSweepEveryMs,
       run: async ({ tenantId, tx, now }) => (await jobsAt(now, tx).rejectUndecidedAtStartBatch(tenantId)).more,
+    },
+    {
+      kind: 'tenant',
+      // I6 slice 8 (OQ-220): on the stale-hold sweep's interval, one batch per transaction; only while the tenant's
+      // bkg.deposit_release is off (each ended paid booking's deposit released in full by the system, once).
+      name: DEPOSIT_RELEASE_SWEEP_JOB,
+      everyMs: cfg.holdSweepEveryMs,
+      run: async ({ tenantId, tx, now }) => (await jobsAt(now, tx).releaseEndedDepositBatch(tenantId)).more,
     },
     {
       kind: 'tenant',
