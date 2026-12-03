@@ -31,6 +31,11 @@ export const BOOKING_UNPLACED_NOTICE_CONSUMER = 'bookings.payment-unplaced-notic
 export const BOOKING_REFUND_NOTICE_CONSUMER = 'bookings.refund-credited-notice';
 /** I6 slice 8 (BKG-10, BKG-12): the inbox consumer of the "deposit released" notice (credited.v1 with origin deposit_release). */
 export const BOOKING_DEPOSIT_NOTICE_CONSUMER = 'bookings.deposit-released-notice';
+/**
+ * I6 slice 8 (BKG-10, BKG-12): the inbox consumer of the "deposit forfeited" notice, from the bookings decision itself
+ * (`bookings.deposit.released.v1`, state forfeited): a forfeiture credits nothing, so no credited.v1 follows it.
+ */
+export const BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER = 'bookings.deposit-forfeited-notice';
 /** NFR-13 (I6 plan): booking payments that confirmed nothing; ids and outcome only. */
 export const BOOKING_PAYMENT_UNPLACED_METRIC = 'booking_payment_unplaced';
 /** OQ-217: the staff alert of a confirmed booking whose payment was reversed (ids only). */
@@ -90,6 +95,20 @@ export interface RefundCreditedInput {
     readonly requestedMinor: string;
     readonly creditedMinor: string;
     readonly appliedMinor: string;
+  };
+}
+
+/** The worker's lenient parse of `bookings.deposit.released.v1` (the fields the forfeiture notice reads). */
+export interface DepositDecidedInput {
+  readonly eventId: string;
+  readonly tenantId: string;
+  readonly propertyId: string | null;
+  readonly payload: {
+    readonly bookingId: string;
+    readonly memberId: string;
+    readonly state: 'released' | 'partially_released' | 'forfeited';
+    readonly heldMinor: string;
+    readonly deductedMinor: string;
   };
 }
 
@@ -409,6 +428,32 @@ export class BookingPaymentDecider {
         });
       await tx.inbox.record(BOOKING_DEPOSIT_NOTICE_CONSUMER, e.eventId, e.tenantId);
       return b ? ('sent' as const) : ('skipped' as const);
+    });
+  }
+
+  /**
+   * I6 slice 8 (BKG-10, BKG-12): "deposit forfeited" to the booking's member, from the committed `bookings.deposit.released.v1`
+   * with state forfeited (released 0: Receivables credits nothing and emits no credited.v1). A release in full or in part is
+   * skipped (recorded): its credited.v1 tells the member. Ids and paise only, never the reason; the event id is the idempotency key.
+   */
+  async notifyDepositForfeited(e: DepositDecidedInput): Promise<UnplacedNoticeOutcome> {
+    if (e.propertyId === null) throw new Error(`bookings event ${e.eventId} has no property`);
+    const propertyId = e.propertyId;
+    const p = e.payload;
+    return this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: null }, async (tx) => {
+      if (await tx.inbox.seen(BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER, e.eventId)) return 'duplicate' as const;
+      const forfeited = p.state === 'forfeited';
+      if (forfeited)
+        await this.d.notifications.send({
+          tenantId: e.tenantId,
+          propertyId,
+          recipient: { memberId: p.memberId },
+          templateKey: 'booking.deposit_forfeited',
+          data: { bookingId: p.bookingId, heldMinor: p.heldMinor, deductedMinor: p.deductedMinor },
+          idempotencyKey: e.eventId,
+        });
+      await tx.inbox.record(BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER, e.eventId, e.tenantId);
+      return forfeited ? ('sent' as const) : ('skipped' as const);
     });
   }
 
