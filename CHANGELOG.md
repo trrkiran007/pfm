@@ -9,6 +9,11 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Contracts for the paid-booking events (payment unplaced, refund due, deposit released, booking refund credited, booking credit reserved) and optional charge facts on confirmed and approved bookings; producers strict, consumers lenient (OQ-128, BR-BKG-03, BR-BKG-05, BKG-12, BR-MNY-01, OQ-224, OQ-226).
 - P1 flag `bkg.deposit_release`, platform default on, migration 0090 (BKG-12, OQ-220).
 
+### Added (I6 slice 6: staff booking with offline payment or add to invoice)
+- Staff book on behalf of a member and take the payment offline (cash, bank transfer, UPI, demand draft) with a receipt, or add the fee to the member's next invoice; payments that would need approval are refused (BKG-06, OQ-214, OQ-215, BR-PAY-06, BR-PAY-07).
+- An add-to-invoice booking invoice is due on the next recurring due date and never alters a run in flight (OQ-281); approval amenities wait for approval before invoicing or refund in full on rejection (OQ-282).
+- A refusal from billing after the hold releases the slot at once (OQ-283); booking reads show the payment, receipt and invoice ids.
+
 ### Added (I6 slice 5: refunds as credit)
 - Cancelling, rejecting or closing over a paid booking refunds to account credit by the booking's cancellation policy; a property-initiated cancellation, closure, rejection, pending-approval cancellation or a request not decided before the start refunds in full, round-off included (BR-BKG-05, BKG-07, BKG-08, AMN-09, OQ-222, OQ-268, OQ-270).
 - `GET /properties/{propertyId}/bookings/{bookingId}/cancellation-preview` shows the refund before cancelling (OQ-56).
