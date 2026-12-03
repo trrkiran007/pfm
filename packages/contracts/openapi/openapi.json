@@ -6995,6 +6995,83 @@
         ],
         "description": "I6 slice 6 (BKG-06, API-08): on the reads and the creation of a paid booking, the Receivables ids where known (offline payment, its receipt, the booking invoice); absent for a free booking."
       },
+      "BookingDeposit": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "held",
+              "released",
+              "partially_released",
+              "forfeited",
+              "refunded",
+              "not_taken"
+            ]
+          },
+          "held": {
+            "type": "string",
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise: the deposit of the charge snapshot.",
+            "example": "50000"
+          },
+          "released": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise given back as account credit; null before a decision.",
+            "example": "50000"
+          },
+          "deducted": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise kept (held - released); null before a decision.",
+            "example": "50000"
+          },
+          "decidedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "staff",
+              "system"
+            ]
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-12-07T04:30:00Z"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Staff reads only: the reason for a deduction (null when none); never on the member's own reads."
+          }
+        },
+        "required": [
+          "state",
+          "held",
+          "released",
+          "deducted",
+          "decidedBy",
+          "decidedAt"
+        ],
+        "description": "BKG-12 (I6 slice 8): the state of the deposit (`deposit`) of a booking that took one and its release decision; absent for a booking without a deposit."
+      },
       "Booking": {
         "type": "object",
         "properties": {
@@ -7172,6 +7249,9 @@
           "defaulterOverrideReason": {
             "type": "string",
             "description": "BR-BKG-06 / OQ-219 (I6 slice 7): staff reads only: the reason staff gave to book over the defaulter block; absent otherwise and never on the member's own reads."
+          },
+          "depositRelease": {
+            "$ref": "#/components/schemas/BookingDeposit"
           }
         },
         "required": [
@@ -9102,7 +9182,8 @@
               "payment_reversed",
               "cheque_bounced",
               "allocation_cleared",
-              "booking_refund"
+              "booking_refund",
+              "deposit_released"
             ],
             "description": "The ledger entry type (BR-MNY-04). OQ-121: values may be added before general availability; clients must tolerate unknown values."
           },
@@ -14002,6 +14083,35 @@
           "currency",
           "asOf"
         ]
+      },
+      "ReleaseBookingDeposit": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          },
+          "released": {
+            "type": "string",
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise given back as account credit; 0 forfeits the deposit.",
+            "example": "50000"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 300,
+            "description": "Required (1 to 300 characters after trimming) when less than the deposit is released; never shown to the member."
+          }
+        },
+        "required": [
+          "version",
+          "released"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {}
@@ -53051,6 +53161,258 @@
                 "example": {
                   "error": {
                     "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/bookings/{bookingId}/deposit-release": {
+      "post": {
+        "operationId": "releaseBookingDeposit",
+        "tags": [
+          "bookings"
+        ],
+        "summary": "Release, partly release or forfeit the deposit of an ended booking (staff, booking:update; flag bkg.deposit_release)",
+        "description": "BKG-12 / OQ-220 / OQ-225 / R13 (I6 slice 8). Once the booking ended (confirmed past its end, checked_in, completed or no_show), staff decide its deposit once: `released` is the integer paise given back as account credit (at most the deposit held; the whole deposit releases it, less keeps the rest, 0 forfeits it) and any deduction needs a `reason` (1 to 300 characters after trimming; never shown to the member, kept in the audit as its length only). The decision is final and does not change the booking's version; it is announced by bookings.deposit.released.v1 (ids and paise, no reason) in the same transaction, and Receivables credits the released amount to the booking's account as a deposit_release credit (applied first to anything the booking invoice still owes), never more than the deposit the invoice received. Idempotency-Key required: the same key answers the first decision; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Flag bkg.deposit_release (platform default on): off is 404 FEATURE_DISABLED and the system then releases every ended deposit in full. Refused: a booking that has not ended, was cancelled, rejected, expired or held (its deposit was refunded or never taken), took no deposit, whose deposit was already decided, or whose payment names no account is 409 INVALID_STATE; a stale version is 409 VERSION_CONFLICT; more than the deposit held is 422 DEPOSIT_RELEASE_EXCEEDS_HELD; a deduction without a reason is 400 VALIDATION_FAILED; consumers, accountants and auditors are 403 FORBIDDEN; another property's or tenant's booking, or none, is 404 (logged once, BR-ACC-01); the bookings module disabled is 403 MODULE_DISABLED.\n\nRequirements: BKG-12, BKG-10, BR-BKG-09, BR-ACC-01, OQ-220, OQ-225",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "bookingId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReleaseBookingDeposit"
+              },
+              "example": {
+                "version": 3,
+                "released": "70000",
+                "reason": "Broken chair"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Release, partly release or forfeit the deposit of an ended booking (staff, booking:update; flag bkg.deposit_release)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Booking"
+                },
+                "example": {
+                  "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+                  "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+                  "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+                  "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+                  "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+                  "startsAt": "2026-12-07T04:30:00Z",
+                  "endsAt": "2026-12-07T06:30:00Z",
+                  "headCount": 1,
+                  "exclusive": true,
+                  "status": "completed",
+                  "fee": "100000",
+                  "tax": "18000",
+                  "deposit": "100000",
+                  "refund": "0",
+                  "currency": "INR",
+                  "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+                  "createdByKind": "consumer",
+                  "decisionReason": null,
+                  "cancelInitiator": null,
+                  "cancelReason": null,
+                  "version": 3,
+                  "holdExpiresAt": null,
+                  "paymentOption": "online",
+                  "roundOff": "-40",
+                  "total": "217960",
+                  "charge": {
+                    "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
+                    "taxRateBp": 1800,
+                    "hsnSac": "999652",
+                    "lineDescription": "Amenity booking",
+                    "collectingEntityId": "0196f3c0-6666-7aaa-8bbb-000000000006",
+                    "roundOffEnabled": true,
+                    "pricedOn": "2026-12-01"
+                  },
+                  "refundSplit": null,
+                  "depositRelease": {
+                    "state": "partially_released",
+                    "held": "100000",
+                    "released": "70000",
+                    "deducted": "30000",
+                    "decidedBy": "staff",
+                    "decidedAt": "2026-12-07T08:00:00Z",
+                    "reason": "Broken chair"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: DEPOSIT_RELEASE_EXCEEDS_HELD, IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "DEPOSIT_RELEASE_EXCEEDS_HELD",
                     "message": "The request was refused; see the stable code.",
                     "details": [],
                     "requestId": "req-example-0001"

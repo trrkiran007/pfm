@@ -592,6 +592,30 @@ export const BookingPaymentRefsSchema = z
   })
   .openapi('BookingPaymentRefs');
 
+/**
+ * BKG-12 / OQ-220 / OQ-225 (I6 slice 8): the deposit of a booking that took one. `held` until staff decide after the end (or,
+ * with `bkg.deposit_release` off, the system releases it in full); then `released`, `partially_released` or `forfeited` with the
+ * amounts and who decided. `refunded` for a cancelled or rejected booking (the refund returned it), `not_taken` for a hold that
+ * never received money. The deduction reason is on staff reads only (never on the member's own reads).
+ */
+export const BookingDepositSchema = z
+  .object({
+    state: z.enum(['held', 'released', 'partially_released', 'forfeited', 'refunded', 'not_taken']),
+    held: Paise.openapi({ description: 'Integer paise: the deposit of the charge snapshot.' }),
+    released: Paise.nullable().openapi({
+      description: 'Integer paise given back as account credit; null before a decision.',
+    }),
+    deducted: Paise.nullable().openapi({
+      description: 'Integer paise kept (held - released); null before a decision.',
+    }),
+    decidedBy: z.enum(['staff', 'system']).nullable(),
+    decidedAt: Instant.nullable(),
+    reason: z.string().nullable().optional().openapi({
+      description: "Staff reads only: the reason for a deduction (null when none); never on the member's own reads.",
+    }),
+  })
+  .openapi('BookingDeposit');
+
 export const BookingSchema = z
   .object({
     id: UuidV7Schema,
@@ -646,6 +670,10 @@ export const BookingSchema = z
     defaulterOverrideReason: z.string().optional().openapi({
       description:
         "BR-BKG-06 / OQ-219 (I6 slice 7): staff reads only: the reason staff gave to book over the defaulter block; absent otherwise and never on the member's own reads.",
+    }),
+    depositRelease: BookingDepositSchema.nullable().optional().openapi({
+      description:
+        'BKG-12 (I6 slice 8): the state of the deposit (`deposit`) of a booking that took one and its release decision; absent for a booking without a deposit.',
     }),
   })
   .openapi('Booking');
@@ -753,6 +781,21 @@ export const VersionBody = z.object({ version: VersionSchema }).openapi('Version
 export const RejectBody = z
   .object({ version: VersionSchema, reason: z.string().trim().min(1).max(300) })
   .openapi('RejectBooking');
+/**
+ * BKG-12 / OQ-220 (I6 slice 8): staff's deposit decision after the booking ended: the version read, the amount released (integer
+ * paise, at most the deposit held; 0 forfeits it) and, for any deduction, the reason (1 to 300 characters after trimming).
+ */
+export const DepositReleaseBody = z
+  .object({
+    version: VersionSchema,
+    released: Paise.openapi({ description: 'Integer paise given back as account credit; 0 forfeits the deposit.' }),
+    reason: z.string().trim().max(300).nullable().optional().openapi({
+      description:
+        'Required (1 to 300 characters after trimming) when less than the deposit is released; never shown to the member.',
+    }),
+  })
+  .strict()
+  .openapi('ReleaseBookingDeposit');
 /** BKG-08: a staff or property cancellation needs a reason; a consumer may leave it empty (the domain decides). */
 export const CancelBody = z
   .object({

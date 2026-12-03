@@ -55,6 +55,8 @@ const ENTRY_TYPE_WORDS: Readonly<Record<string, string>> = {
   cheque_bounced: 'Cheque bounced',
   allocation_cleared: 'Cheque cleared',
   booking_refund: 'Booking refund',
+  // I6 slice 8 (R32 / OQ-294, BKG-12): a released booking deposit.
+  deposit_released: 'Deposit released',
 };
 
 const entryTypeWords = (t: string): string => (Object.hasOwn(ENTRY_TYPE_WORDS, t) ? ENTRY_TYPE_WORDS[t]! : t);

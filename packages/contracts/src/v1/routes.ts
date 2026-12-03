@@ -3570,6 +3570,26 @@ export const V1_ROUTES: readonly RouteDef[] = [
     status: 200,
     errors: [400, 403, 404, 409],
   }),
+  // I6 slice 8 (BKG-12, OQ-220, OQ-225, R13, ADR-0007): the deposit decision of an ended booking. Appended last so the
+  // idempotent-route list gains it as its last entry (OQ-113 ruling).
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/bookings/{bookingId}/deposit-release',
+    operationId: 'releaseBookingDeposit',
+    codes: BD.codes.releaseBookingDeposit,
+    examples: BD.examples.releaseBookingDeposit,
+    summary:
+      'Release, partly release or forfeit the deposit of an ended booking (staff, booking:update; flag bkg.deposit_release)',
+    description:
+      "BKG-12 / OQ-220 / OQ-225 / R13 (I6 slice 8). Once the booking ended (confirmed past its end, checked_in, completed or no_show), staff decide its deposit once: `released` is the integer paise given back as account credit (at most the deposit held; the whole deposit releases it, less keeps the rest, 0 forfeits it) and any deduction needs a `reason` (1 to 300 characters after trimming; never shown to the member, kept in the audit as its length only). The decision is final and does not change the booking's version; it is announced by bookings.deposit.released.v1 (ids and paise, no reason) in the same transaction, and Receivables credits the released amount to the booking's account as a deposit_release credit (applied first to anything the booking invoice still owes), never more than the deposit the invoice received. Idempotency-Key required: the same key answers the first decision; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Flag bkg.deposit_release (platform default on): off is 404 FEATURE_DISABLED and the system then releases every ended deposit in full. Refused: a booking that has not ended, was cancelled, rejected, expired or held (its deposit was refunded or never taken), took no deposit, whose deposit was already decided, or whose payment names no account is 409 INVALID_STATE; a stale version is 409 VERSION_CONFLICT; more than the deposit held is 422 DEPOSIT_RELEASE_EXCEEDS_HELD; a deduction without a reason is 400 VALIDATION_FAILED; consumers, accountants and auditors are 403 FORBIDDEN; another property's or tenant's booking, or none, is 404 (logged once, BR-ACC-01); the bookings module disabled is 403 MODULE_DISABLED.",
+    requirements: ['BKG-12', 'BKG-10', 'BR-BKG-09', 'BR-ACC-01', 'OQ-220', 'OQ-225'],
+    params: B.BookingParams,
+    body: B.DepositReleaseBody,
+    response: B.BookingSchema,
+    status: 200,
+    idempotent: true,
+    errors: [400, 403, 404, 409, 422],
+  }),
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */

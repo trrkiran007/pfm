@@ -7,8 +7,9 @@ import { I3_OPERATIONS, V1_ROUTES } from './routes';
  * I6 slice 8 contract (BKG-12, BR-BKG-09, OQ-220, OQ-225, R13, R32 / OQ-294, ADR-0007, ADR-0014). Staff decide a booking's
  * deposit once it ended: `POST /properties/{propertyId}/bookings/{bookingId}/deposit-release` with the version read, the amount
  * released (integer paise, 0 forfeits) and a reason for any deduction (1 to 300 characters after trimming). Idempotency-Key
- * required. The booking answer carries, additively, `deposit { state, held, released, deducted, decidedBy, decidedAt }` and the
- * reason on staff reads only (never on `/me`). The statement documents the `deposit_released` ledger type (R32). Synthetic only.
+ * required. The booking answer carries, additively, `depositRelease { state, held, released, deducted, decidedBy, decidedAt }`
+ * (the booking's `deposit` already names its amount) and the reason on staff reads only (never on `/me`). The statement
+ * documents the `deposit_released` ledger type (R32). Synthetic only.
  */
 const doc = generateOpenApiDocument('0.0.0-test');
 const route = (id: string) => I3_OPERATIONS.find((r) => r.operationId === id)!;
@@ -48,7 +49,7 @@ describe('BKG-12 the deposit release body', () => {
 });
 
 describe('BKG-12 the booking shows its deposit', () => {
-  it('BKG-12: deposit { state, held, released, deducted, decidedBy, decidedAt } parses with and without the staff reason; absent still parses', () => {
+  it('BKG-12: depositRelease { state, held, released, deducted, decidedBy, decidedAt } parses with and without the staff reason; absent still parses', () => {
     const example = route('getBooking').examples!.response as Record<string, unknown>;
     const decided = {
       state: 'partially_released',
@@ -58,11 +59,13 @@ describe('BKG-12 the booking shows its deposit', () => {
       decidedBy: 'staff',
       decidedAt: '2026-12-07T08:00:00Z',
     };
-    expect(B.BookingSchema.parse({ ...example, deposit: { ...decided, reason: 'Broken chair' } }).deposit).toEqual({
+    expect(
+      B.BookingSchema.parse({ ...example, depositRelease: { ...decided, reason: 'Broken chair' } }).depositRelease,
+    ).toEqual({
       ...decided,
       reason: 'Broken chair',
     });
-    expect('reason' in B.BookingSchema.parse({ ...example, deposit: decided }).deposit!).toBe(false);
+    expect('reason' in B.BookingSchema.parse({ ...example, depositRelease: decided }).depositRelease!).toBe(false);
     const held = {
       state: 'held',
       held: '500000',
@@ -71,9 +74,9 @@ describe('BKG-12 the booking shows its deposit', () => {
       decidedBy: null,
       decidedAt: null,
     };
-    expect(B.BookingSchema.parse({ ...example, deposit: held }).deposit).toEqual(held);
-    expect('deposit' in B.BookingSchema.parse(example)).toBe(false);
-    expect(B.BookingSchema.parse({ ...example, deposit: null }).deposit).toBeNull();
+    expect(B.BookingSchema.parse({ ...example, depositRelease: held }).depositRelease).toEqual(held);
+    expect('depositRelease' in B.BookingSchema.parse(example)).toBe(false);
+    expect(B.BookingSchema.parse({ ...example, depositRelease: null }).depositRelease).toBeNull();
   });
 
   it('BKG-12: the deposit states are held, released, partially_released, forfeited, refunded and not_taken; decidedBy staff or system', () => {
@@ -85,8 +88,8 @@ describe('BKG-12 the booking shows its deposit', () => {
     expect(props.state!.enum).toEqual(['held', 'released', 'partially_released', 'forfeited', 'refunded', 'not_taken']);
     expect(d.required ?? []).not.toContain('reason');
     const booking = schemas.Booking ?? {};
-    expect(Object.keys(booking.properties ?? {})).toContain('deposit');
-    expect(booking.required ?? []).not.toContain('deposit');
+    expect(Object.keys(booking.properties ?? {})).toContain('depositRelease');
+    expect(booking.required ?? []).not.toContain('depositRelease');
   });
 });
 
@@ -124,7 +127,7 @@ describe('BKG-12 the deposit release route', () => {
     const ex = r().examples!;
     expect(B.DepositReleaseBody.safeParse(ex.request).success).toBe(true);
     const res = B.BookingSchema.parse(ex.response);
-    expect(res.deposit).toMatchObject({ state: 'partially_released', reason: expect.any(String) });
+    expect(res.depositRelease).toMatchObject({ state: 'partially_released', reason: expect.any(String) });
   });
 
   it('OQ-113: it is the last route of the table (so the idempotent list gains it last)', () => {

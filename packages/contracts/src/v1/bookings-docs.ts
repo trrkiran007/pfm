@@ -335,6 +335,14 @@ export const codes = {
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT'],
   },
+  // I6 slice 8 (BKG-12, OQ-220, OQ-225).
+  releaseBookingDeposit: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+    409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+    422: ['DEPOSIT_RELEASE_EXCEEDS_HELD', 'IDEMPOTENCY_KEY_REUSED'],
+  },
 } as const;
 
 /** Media-type examples per operation (C2): `request` for the JSON body, `response` for the success body. */
@@ -567,5 +575,24 @@ export const examples = {
   updateBookingSettings: {
     request: { version: 0, reminderOffsetsHours: [24, 2] },
     response: { reminderOffsetsHours: [24, 2], graceMinutes: 30, holdMinutes: 10, version: 1 },
+  },
+  // I6 slice 8 (BKG-12): staff keep part of an ended paid booking's deposit, with a reason (synthetic values).
+  releaseBookingDeposit: {
+    request: { version: 3, released: '70000', reason: 'Broken chair' },
+    response: {
+      ...heldBooking,
+      status: 'completed',
+      holdExpiresAt: null,
+      version: 3,
+      depositRelease: {
+        state: 'partially_released',
+        held: '100000',
+        released: '70000',
+        deducted: '30000',
+        decidedBy: 'staff',
+        decidedAt: '2026-12-07T08:00:00Z',
+        reason: 'Broken chair',
+      },
+    },
   },
 } as const;
