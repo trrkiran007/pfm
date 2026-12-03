@@ -54,7 +54,7 @@ const actorWith = (role: Grant['role']): Actor => ({
 const staff = actorWith('FRONT_DESK');
 const consumer = actorWith('CONSUMER');
 
-const amenityOf = (block: boolean, days = 60): Amenity => {
+const amenityOf = (block: boolean, days = 60, approval = false): Amenity => {
   const r = createAmenity(
     { name: 'Party Hall', category: 'Hall', mode: 'exclusive', slotMinutes: 60 },
     { id: AMENITY, tenantId: TENANT, propertyId: P },
@@ -63,6 +63,7 @@ const amenityOf = (block: boolean, days = 60): Amenity => {
   return {
     ...r.value,
     status: 'active',
+    ...(approval ? { approvalMode: 'staff_approval' as const } : {}),
     eligibility: { ...r.value.eligibility, blockDefaulters: block, defaulterDays: days },
   };
 };
@@ -97,8 +98,12 @@ const PRICED: BookingChargeQuote = {
   currency: 'INR',
 };
 
-/** The standing Receivables answers: the account's oldest overdue due date (null when nothing is overdue). */
-type StandingMode = { due: string | null } | 'throws' | 'hangs';
+/**
+ * The standing Receivables answers: the account's oldest overdue due date (null when nothing is overdue); `throws` an error,
+ * `times-out` a TimeoutError of the read itself (the database's statement or lock timeout), `hangs` (the deadline answers), or
+ * `empty` (an answer without the party asked for).
+ */
+type StandingMode = { due: string | null } | 'throws' | 'times-out' | 'hangs' | 'empty';
 
 interface Probe {
   open: boolean;
@@ -108,6 +113,11 @@ interface Probe {
   standingCalls: Parameters<BookingStanding['forParties']>[0][];
   standing: StandingMode;
   replay: { requestHash: string; statusCode: number; response: unknown } | null;
+  /** F2: what the BookingsMonitor was told (metric or alert name and its attributes). */
+  counts: { metric: string; attrs: Record<string, string> }[];
+  alerts: { name: string; attrs: Record<string, string> }[];
+  /** F2: the bounds the deadline was asked to apply. */
+  deadlines: number[];
 }
 
 const newProbe = (standing: StandingMode = { due: null }, over: Partial<Probe> = {}): Probe => ({
@@ -118,16 +128,36 @@ const newProbe = (standing: StandingMode = { due: null }, over: Partial<Probe> =
   standingCalls: [],
   standing,
   replay: null,
+  counts: [],
+  alerts: [],
+  deadlines: [],
   ...over,
 });
 
+/** A TimeoutError, as the composition's deadline and the database's statement or lock timeout raise it. */
+const timeoutError = () => Object.assign(new Error('timed out'), { name: 'TimeoutError' });
+
 function fakeDeps(
   probe: Probe,
-  opts: { block?: boolean; days?: number; paid?: boolean; hasUnits?: boolean } = {},
+  opts: {
+    block?: boolean;
+    days?: number;
+    paid?: boolean;
+    hasUnits?: boolean;
+    /** F10: the block as the read before the transaction sees it, when it differs from the amenity as locked. */
+    blockAtRead?: boolean;
+    approval?: boolean;
+    /** F5: what residency answers about the member staff name (default: an active member occupying the unit). */
+    eligibility?: 'member' | 'no-member' | 'not-occupant';
+  } = {},
 ): BookingsDeps {
-  const amenity = amenityOf(opts.block ?? true, opts.days ?? 60);
+  const locked = amenityOf(opts.block ?? true, opts.days ?? 60, opts.approval ?? false);
+  const atRead = opts.blockAtRead === undefined ? locked : amenityOf(opts.blockAtRead, opts.days ?? 60, opts.approval);
   const tx = {
-    amenities: { get: async (id: string) => (id === AMENITY ? amenity : null) },
+    amenities: {
+      get: async (id: string, o?: { forUpdate?: boolean }) =>
+        id === AMENITY ? (o?.forUpdate ? locked : atRead) : null,
+    },
     schedules: { list: async () => WINDOWS },
     blackouts: { list: async () => [] },
     prices: { get: async () => (opts.paid ? PAID : null) },
@@ -157,27 +187,24 @@ function fakeDeps(
       },
     },
   } as unknown as BookingsTx;
+  // F9: the port answers only what Bookings uses: the party, its account and the oldest overdue due date.
   const answer = (input: Parameters<BookingStanding['forParties']>[0]): BookingStandingAnswer[] =>
     input.parties.map((party) => {
       const due = typeof probe.standing === 'object' ? probe.standing.due : null;
-      const days = due === null ? 0 : Math.round((Date.parse(input.today) - Date.parse(due)) / 86_400_000);
-      return {
-        party,
-        accountId: ACCOUNT,
-        oldestOverdueDueDate: due as never,
-        daysOverdue: days,
-        overdueMinor: due === null ? 0n : 118_000n,
-      };
+      return { party, accountId: ACCOUNT, oldestOverdueDueDate: due as never };
     });
   const standing: BookingStanding = {
     forParties: async (input) => {
       if (probe.open) throw new Error('the standing query was called while a bookings transaction is open');
       probe.standingCalls.push(input);
       if (probe.standing === 'throws') throw new Error('receivables unavailable');
+      if (probe.standing === 'times-out') throw timeoutError();
       if (probe.standing === 'hangs') return new Promise<never>(() => undefined);
+      if (probe.standing === 'empty') return [];
       return answer(input);
     },
   };
+  const eligibility = opts.eligibility ?? 'member';
   return {
     uow: {
       run: async <T>(_scope: unknown, fn: (t: BookingsTx) => Promise<T>): Promise<T> => {
@@ -199,11 +226,17 @@ function fakeDeps(
     digest: { sha256Hex: sha },
     members: {
       memberIdForUser: async () => MEMBER,
-      bookingEligibility: async () => ({
-        memberId: MEMBER,
-        memberStatus: 'active' as const,
-        occupancy: opts.hasUnits === false ? null : { type: 'owner' as const, isPrimary: true },
-      }),
+      bookingEligibility: async (i: { unitId: string | null }) =>
+        eligibility === 'no-member'
+          ? null
+          : {
+              memberId: MEMBER,
+              memberStatus: 'active' as const,
+              occupancy:
+                opts.hasUnits === false || i.unitId === null || eligibility === 'not-occupant'
+                  ? null
+                  : { type: 'owner' as const, isPrimary: true },
+            },
     },
     charges: {
       price: async () => ok(PRICED),
@@ -212,10 +245,16 @@ function fakeDeps(
     credit: { usable: async () => [] },
     standing,
     standingTimeoutMs: 25,
-    // The composition root's time bound, as a test double with a real timer.
+    // The composition root's time bound, as a test double with a real timer: it rejects with a TimeoutError.
     deadline: {
-      within: <T>(work: Promise<T>, ms: number) =>
-        Promise.race([work, new Promise<T>((_, reject) => setTimeout(() => reject(new Error('deadline')), ms))]),
+      within: <T>(work: Promise<T>, ms: number) => {
+        probe.deadlines.push(ms);
+        return Promise.race([work, new Promise<T>((_, reject) => setTimeout(() => reject(timeoutError()), ms))]);
+      },
+    },
+    monitor: {
+      count: (metric: string, attrs: Record<string, string>) => probe.counts.push({ metric, attrs: { ...attrs } }),
+      alert: (name: string, attrs: Record<string, string>) => probe.alerts.push({ name, attrs: { ...attrs } }),
     },
   } as unknown as BookingsDeps;
 }
@@ -318,6 +357,84 @@ describe('BR-BKG-06 / AMN-05 the consumer is blocked at creation (free and paid)
     },
   );
 
+  it.each([
+    ['throws', 'error'],
+    ['times-out', 'timeout'],
+    ['hangs', 'timeout'],
+    ['empty', 'error'],
+  ] as const)(
+    'F2 / NFR-13 / OQ-219: a standing that %s is never silent: counted (bookings_defaulter_standing_unavailable_total, reason %s) and alerted with ids only',
+    async (mode, reason) => {
+      const probe = newProbe(mode);
+      const r = await create(probe, consumer);
+      expect(!r.ok && r.error.details).toEqual([{ field: 'reason', code: 'standing_unavailable' }]);
+      const attrs = { tenantId: TENANT, propertyId: P, amenityId: AMENITY, operation: 'create', reason };
+      expect(probe.counts).toEqual([{ metric: 'bookings_defaulter_standing_unavailable_total', attrs }]);
+      expect(probe.alerts).toEqual([{ name: 'bookings_defaulter_standing_unavailable', attrs }]);
+    },
+  );
+
+  it('F2 / OQ-219: the read is bounded by the deadline the composition binds, for the configured time', async () => {
+    const probe = newProbe({ due: null });
+    expect((await create(probe, consumer)).ok).toBe(true);
+    expect(probe.deadlines).toEqual([25]);
+    expect(probe.counts).toEqual([]);
+    expect(probe.alerts).toEqual([]);
+  });
+
+  it('F10 / OQ-219: an answer that does not name the party asked for is fail closed (consumer refused, nothing written)', async () => {
+    const probe = newProbe('empty');
+    const r = await create(probe, consumer);
+    expect(!r.ok && r.error.code).toBe('BOOKING_DEFAULTER_BLOCKED');
+    expect(!r.ok && r.error.details).toEqual([{ field: 'reason', code: 'standing_unavailable' }]);
+    expect(probe.bookings).toEqual([]);
+  });
+
+  it('F10 / BR-BKG-06: the block turned on between the read and the amenity lock is decided as unavailable: the consumer is refused', async () => {
+    const probe = newProbe({ due: null });
+    const r = await create(probe, consumer, {}, { block: true, blockAtRead: false });
+    expect(!r.ok && r.error.code).toBe('BOOKING_DEFAULTER_BLOCKED');
+    expect(!r.ok && r.error.details).toEqual([{ field: 'reason', code: 'standing_unavailable' }]);
+    // The block was off when read: nothing was asked, nothing was counted as a failed read, nothing written.
+    expect(probe.standingCalls).toEqual([]);
+    expect(probe.counts).toEqual([]);
+    expect(probe.bookings).toEqual([]);
+  });
+
+  it('F10 / BR-BKG-06: the block turned on between the read and the lock: staff with a reason book; the audit says unavailable', async () => {
+    const probe = newProbe({ due: null });
+    const r = await create(probe, staff, { defaulterOverrideReason: REASON }, { block: true, blockAtRead: false });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(probe.bookings[0]!.defaulterOverrideReason).toBe(REASON);
+    const audit = probe.audits.find((a) => a.action === 'bookings.booking.defaulter_override');
+    expect(audit?.after).toEqual({
+      accountId: null,
+      daysOverdue: null,
+      defaulterDays: 60,
+      standingUnavailable: true,
+      reasonLength: REASON.length,
+    });
+  });
+
+  it('F10 / BR-BKG-06: the block turned off between the read and the lock: the booking is made without a decision', async () => {
+    const probe = newProbe({ due: '2026-08-01' });
+    const r = await create(probe, consumer, {}, { block: false, blockAtRead: true });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+  });
+
+  it('F10 / BR-BKG-06: an approval amenity: the consumer is refused; a staff override lands pending_approval with the reason stored', async () => {
+    const refused = newProbe({ due: '2026-10-02' });
+    const r = await create(refused, consumer, {}, { approval: true });
+    expect(!r.ok && r.error.details).toEqual([{ field: 'reason', code: 'account_overdue', daysOverdue: 61 }]);
+    expect(refused.bookings).toEqual([]);
+    const probe = newProbe({ due: '2026-10-02' });
+    const made = await create(probe, staff, { defaulterOverrideReason: REASON }, { approval: true });
+    expect(made.ok, JSON.stringify(made)).toBe(true);
+    expect(probe.bookings[0]!.status).toBe('pending_approval');
+    expect(probe.bookings[0]!.defaulterOverrideReason).toBe(REASON);
+    expect(probe.audits.filter((a) => a.action === 'bookings.booking.defaulter_override')).toHaveLength(1);
+  });
+
   it('OQ-219: a consumer naming defaulterOverrideReason is 403 FORBIDDEN before the standing is asked; nothing written', async () => {
     const probe = newProbe({ due: '2026-09-01' });
     const r = await create(probe, consumer, { defaulterOverrideReason: REASON });
@@ -365,11 +482,19 @@ describe('BR-BKG-06 / OQ-219 staff override with a reason (audited, stored)', ()
         entityId: BOOKING,
         tenantId: TENANT,
         propertyId: P,
-        after: { accountId: ACCOUNT, daysOverdue: 61, defaulterDays: 60, standingUnavailable: false, reason: REASON },
+        after: {
+          accountId: ACCOUNT,
+          daysOverdue: 61,
+          defaulterDays: 60,
+          standingUnavailable: false,
+          reasonLength: REASON.length,
+        },
       },
     ]);
     // The event payloads carry no free text (CLAUDE.md section 10).
     expect(JSON.stringify(probe.outbox)).not.toContain(REASON);
+    // F1 (CLAUDE.md section 11, ADR-0014, OQ-16): no audit row holds the reason's words, only its length.
+    expect(JSON.stringify(probe.audits)).not.toContain('Dues settled');
     // Staff answers show the reason.
     expect(r.ok && r.value.body.defaulterOverrideReason).toBe(REASON);
   });
@@ -384,8 +509,25 @@ describe('BR-BKG-06 / OQ-219 staff override with a reason (audited, stored)', ()
       daysOverdue: null,
       defaulterDays: 60,
       standingUnavailable: true,
-      reason: REASON,
+      reasonLength: REASON.length,
     });
+    expect(JSON.stringify(probe.audits)).not.toContain(REASON);
+  });
+
+  it('F1 / ADR-0014 / OQ-16: the override audit row (after and before) carries the reason length in code points, never its words', async () => {
+    const reason = `  Paid in cash \u{1F600} today  `;
+    const probe = newProbe({ due: '2026-10-02' });
+    const r = await create(probe, staff, { defaulterOverrideReason: reason });
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const row = probe.audits.find((a) => a.action === 'bookings.booking.defaulter_override') as
+      { after?: Record<string, unknown>; before?: unknown } | undefined;
+    expect(row?.after?.reasonLength).toBe(20);
+    expect(row?.before).toBeUndefined();
+    expect('reason' in (row?.after ?? {})).toBe(false);
+    const text = JSON.stringify(probe.audits);
+    expect(text).not.toContain('Paid in cash');
+    // The words live only on the booking.
+    expect(probe.bookings[0]!.defaulterOverrideReason).toBe('Paid in cash \u{1F600} today');
   });
 
   it('OQ-219: a reason without a block is ignored: not stored, not audited', async () => {
@@ -417,10 +559,10 @@ describe('BR-BKG-06 the quote explains the block before a hold', () => {
       META,
     );
 
-  it('BR-BKG-06: a consumer quote shows defaulter { blocked, daysOverdue } for the unit account', async () => {
+  it('BR-BKG-06: a consumer quote shows defaulter { blocked, daysOverdue, reason } for the unit account', async () => {
     const probe = newProbe({ due: '2026-10-02' });
     const r = await quote(probe, consumer);
-    expect(r.ok && r.value.defaulter).toEqual({ blocked: true, daysOverdue: 61 });
+    expect(r.ok && r.value.defaulter).toEqual({ blocked: true, daysOverdue: 61, reason: 'overdue' });
     expect(probe.standingCalls[0]!.parties).toEqual([{ kind: 'unit', id: UNIT }]);
   });
 
@@ -432,20 +574,57 @@ describe('BR-BKG-06 the quote explains the block before a hold', () => {
     expect(off.ok && 'defaulter' in off.value).toBe(false);
   });
 
-  it('BR-BKG-06: staff quotes show it too, for the unit or (without units) the member they name', async () => {
-    const unit = await quote(newProbe({ due: '2026-10-02' }), staff);
-    expect(unit.ok && unit.value.defaulter).toEqual({ blocked: true, daysOverdue: 61 });
+  it('BR-BKG-06 / F5: staff quotes show it for the unit and member they name (residency checks them), or without units the member', async () => {
+    const probe1 = newProbe({ due: '2026-10-02' });
+    const unit = await quote(probe1, staff, {}, { memberId: MEMBER });
+    expect(unit.ok && unit.value.defaulter).toEqual({ blocked: true, daysOverdue: 61, reason: 'overdue' });
+    expect(probe1.standingCalls[0]!.parties).toEqual([{ kind: 'unit', id: UNIT }]);
     const probe = newProbe({ due: '2026-10-02' });
     const member = await quote(probe, staff, { hasUnits: false }, { unitId: null, memberId: MEMBER });
-    expect(member.ok && member.value.defaulter).toEqual({ blocked: true, daysOverdue: 61 });
+    expect(member.ok && member.value.defaulter).toEqual({ blocked: true, daysOverdue: 61, reason: 'overdue' });
     expect(probe.standingCalls[0]!.parties).toEqual([{ kind: 'member', id: MEMBER }]);
   });
 
-  it('OQ-219: a quote naming no account says null; a failing query says blocked with unknown days', async () => {
+  it('F5 / BR-BKG-06: a staff quote naming a unit without its member cannot be checked: defaulter null, nothing read', async () => {
+    const probe = newProbe({ due: '2026-10-02' });
+    const r = await quote(probe, staff);
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(r.ok && r.value.defaulter).toBeNull();
+    expect(probe.standingCalls).toEqual([]);
+  });
+
+  it('F5 / BR-BKG-06: a staff quote naming a member the property does not hold is 400 on memberId; nothing read', async () => {
+    const probe = newProbe({ due: '2026-10-02' });
+    const r = await quote(probe, staff, { eligibility: 'no-member' }, { memberId: MEMBER });
+    expect(!r.ok && r.error.code).toBe('VALIDATION_FAILED');
+    expect(!r.ok && r.error.details).toEqual([{ field: 'memberId', message: 'must name a member of this property' }]);
+    expect(probe.standingCalls).toEqual([]);
+  });
+
+  it('F5 / BR-BKG-06: a staff quote naming a unit the member does not occupy is 400 on unitId; nothing read', async () => {
+    const probe = newProbe({ due: '2026-10-02' });
+    const r = await quote(probe, staff, { eligibility: 'not-occupant' }, { memberId: MEMBER });
+    expect(!r.ok && r.error.code).toBe('VALIDATION_FAILED');
+    expect(!r.ok && r.error.details).toEqual([
+      { field: 'unitId', message: 'must name a unit the member occupies in this property' },
+    ]);
+    expect(probe.standingCalls).toEqual([]);
+  });
+
+  it('OQ-219 / F7: a quote naming no account says null; a failing query says blocked, unknown days, reason unavailable (never overdue)', async () => {
     const none = await quote(newProbe({ due: '2026-10-02' }), staff, {}, { unitId: null });
     expect(none.ok && none.value.defaulter).toBeNull();
     const failed = await quote(newProbe('throws'), consumer);
-    expect(failed.ok && failed.value.defaulter).toEqual({ blocked: true, daysOverdue: null });
+    expect(failed.ok && failed.value.defaulter).toEqual({ blocked: true, daysOverdue: null, reason: 'unavailable' });
+  });
+
+  it('F2 / NFR-13: a quote whose standing times out is counted and alerted (operation quote, reason timeout)', async () => {
+    const probe = newProbe('hangs');
+    const r = await quote(probe, consumer);
+    expect(r.ok && r.value.defaulter).toEqual({ blocked: true, daysOverdue: null, reason: 'unavailable' });
+    const attrs = { tenantId: TENANT, propertyId: P, amenityId: AMENITY, operation: 'quote', reason: 'timeout' };
+    expect(probe.counts).toEqual([{ metric: 'bookings_defaulter_standing_unavailable_total', attrs }]);
+    expect(probe.alerts).toEqual([{ name: 'bookings_defaulter_standing_unavailable', attrs }]);
   });
 });
 
