@@ -248,12 +248,12 @@ export interface BookingCheckout {
   /**
    * I6 slice 6 (BKG-06, OQ-214): before any hold, whether the staff member's offline payment of `amountMinor` would post at once
    * (a cheque is 400 on mode; front desk records cash only: 403; a payment needing approval is 422
-   * BOOKING_PAYMENT_NEEDS_APPROVAL). Read-only.
+   * BOOKING_PAYMENT_NEEDS_APPROVAL). Read-only. Fix F9 (architect m5, m9): required; Receivables reads the property timezone
+   * itself (no caller zone is taken).
    */
-  offlinePlan?(input: {
+  offlinePlan(input: {
     readonly tenantId: string;
     readonly propertyId: string;
-    readonly timezone: string;
     readonly amountMinor: bigint;
     readonly offline: StaffOfflineDetails;
     readonly actor: Actor;
@@ -264,10 +264,9 @@ export interface BookingCheckout {
    * snapshot kept); idempotent per booking. 409 HOLD_EXPIRED for a booking closed meanwhile, 409 COLLECTING_ENTITY_CHANGED, 422
    * BOOKING_PAYMENT_NEEDS_APPROVAL when the settings changed since the plan.
    */
-  recordOffline?(input: {
+  recordOffline(input: {
     readonly tenantId: string;
     readonly propertyId: string;
-    readonly timezone: string;
     readonly bookingId: string;
     readonly party: BookingCreditParty;
     readonly amountMinor: bigint;
@@ -282,6 +281,8 @@ export interface BookingCheckout {
         readonly receiptId: string;
         readonly accountId: string;
         readonly amountMinor: bigint;
+        /** OQ-125 (fix F11): other payments of the property with this non-cash mode and reference (a warning, ids only). */
+        readonly duplicateReference?: readonly string[];
       },
       DomainError
     >
@@ -290,10 +291,9 @@ export interface BookingCheckout {
    * I6 slice 6 (BKG-06, OQ-215, OQ-259): keeps the add-to-invoice charge of a staff booking's hold (the booking invoice is posted
    * from it at confirmation) and answers the booking's account; no money moves. Idempotent per booking.
    */
-  chargeToInvoice?(input: {
+  chargeToInvoice(input: {
     readonly tenantId: string;
     readonly propertyId: string;
-    readonly timezone: string;
     readonly bookingId: string;
     readonly party: BookingCreditParty;
     readonly charge: BookingChargeSnapshot;

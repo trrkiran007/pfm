@@ -51,7 +51,7 @@ import { bookingAudit } from './booking-audit';
 import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R, StaffOfflineDetails } from './ports';
-import { StaffBookingSettlement, isStaffSettled } from './staff-booking';
+import { StaffBookingSettlement, isStaffSettled, isStoredStaffRefusal, storedRefusalError } from './staff-booking';
 import { billingDisabled, billingEnabled, priceSelection, reportInvariant } from './quote-charge';
 
 const HOUR_MS = 3_600_000;
@@ -162,15 +162,7 @@ export class BookingService {
           ),
         );
       }
-      const first = stored.response as BookingDto;
-      // I6 slice 6 (BKG-06, ADR-0007): a staff offline or add-to-invoice booking stored at its hold resumes on a replay; every
-      // step after the hold is idempotent per booking, so the same key never takes a second payment or charge.
-      if (isStaffSettled(first))
-        return this.staffSettlement().settle(actor, scope, propertyId, first.id, input, meta, {
-          status: stored.statusCode,
-          replayed: true,
-        });
-      return ok({ status: stored.statusCode, body: first, replayed: true });
+      return this.answerStored(actor, scope, propertyId, input, meta, stored.statusCode, stored.response);
     }
     if (!input.acceptedTermsHash) {
       return err(domainError(BookingErrorCodes.TERMS_NOT_ACCEPTED, 'The booking terms must be accepted first'));
@@ -230,18 +222,48 @@ export class BookingService {
         ),
       ),
     );
+    if (!created.ok) return created;
+    // Fix F6 (architect m1): a concurrent request with the same key waited for the first one's hold and replays it here; it is
+    // answered exactly as a stored replay (a staff hold resumes its settlement, never answers `held`).
+    if (created.value.replayed)
+      return this.answerStored(actor, scope, propertyId, input, meta, created.value.status, created.value.body);
     // I6 slice 6 (BKG-06): a staff offline or add-to-invoice hold goes on to Receivables and the decision (ADR-0006).
-    if (created.ok && !created.value.replayed && isStaffSettled(created.value.body))
+    if (isStaffSettled(created.value.body))
       return this.staffSettlement().settle(actor, scope, propertyId, created.value.body.id, input, meta, {
         status: created.value.status,
         replayed: false,
       });
-    if (created.ok && !created.value.replayed)
-      return ok({
-        ...created.value,
-        body: (await this.withRefs(scope.tenantId, propertyId, [created.value.body]))[0]!,
-      });
-    return created;
+    return ok({
+      ...created.value,
+      body: (await this.withRefs(scope.tenantId, propertyId, [created.value.body]))[0]!,
+    });
+  }
+
+  /**
+   * ADR-0007 (I6 slice 6 fix F1, F6): the answer a key already holds. A staff refusal stored after the hold is answered again (the
+   * same code and details; Receivables is not asked). A staff offline or add-to-invoice booking whose key still holds the hold's
+   * body (a crash after the hold, or a racing request) resumes its settlement; every step after the hold is idempotent per
+   * booking, so the same key never takes a second payment or charge, and the final answer is then stored. Any other first answer
+   * is returned as stored; a paid booking stored before its payment references were read gains them (contract-tester G4).
+   */
+  private async answerStored(
+    actor: Actor,
+    scope: BookingEntered,
+    propertyId: string,
+    input: CreateBookingInput,
+    meta: RequestMeta,
+    status: number,
+    response: unknown,
+  ): R<IdempotentResponse<BookingDto>> {
+    if (isStoredStaffRefusal(response)) return err(storedRefusalError(response));
+    const first = response as BookingDto;
+    if (isStaffSettled(first) && first.status === 'held')
+      return this.staffSettlement().settle(actor, scope, propertyId, first.id, input, meta, { status, replayed: true });
+    const body =
+      first.paymentOption != null && first.paymentRefs === undefined
+        ? (await this.withRefs(scope.tenantId, propertyId, [first]))[0]!
+        : first;
+    return ok({ status, body, replayed: true });
   }
 
   private staffSettlement(): StaffBookingSettlement {

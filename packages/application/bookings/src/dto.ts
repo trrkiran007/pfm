@@ -46,6 +46,11 @@ export interface BookingDto {
    * receipt, and its booking invoice once posted (ids only, never document numbers, ADR-0008). Absent for a free booking and on
    * responses that were not read with them.
    */
+  /**
+   * I6 slice 6 fix F11 (OQ-125): on a staff offline booking creation only, the other payments of the property whose non-cash mode
+   * and reference match (a warning; ids only).
+   */
+  readonly duplicateReference?: { readonly paymentIds: readonly string[] };
   readonly paymentRefs?: {
     readonly offlinePaymentId: string | null;
     readonly receiptId: string | null;

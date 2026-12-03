@@ -1,6 +1,6 @@
 import { abort, auditBy, isContention, systemRequest, UseCaseAbort } from '@propsquare/application-kernel';
-import { domainError } from '@propsquare/shared-kernel';
-import { bookingInvoiceLines } from '@propsquare/domain-receivables';
+import { domainError, localDateInZone, type LocalDate } from '@propsquare/shared-kernel';
+import { billingPeriodContaining, bookingInvoiceLines, nextRecurringDueDate } from '@propsquare/domain-receivables';
 import { SYSTEM_GATEWAY_ACTOR } from './online-engine';
 import type { ReceiptTokenIssuer } from './payments';
 import { releaseBooking } from './booking-reservations';
@@ -68,6 +68,11 @@ export interface BookingSettlementEvent {
   readonly tenantId: string;
   readonly propertyId: string | null;
   readonly payload: Record<string, unknown>;
+  /**
+   * Fix F2 (R26, OQ-281): the envelope's occurredAt (ISO 8601). The add-to-invoice due date is reckoned from its property-local
+   * day (the confirmation or approval day), never the consumer's run day; absent (an older caller) the consumer's clock is used.
+   */
+  readonly occurredAt?: string;
 }
 
 export type SettlementOutcome = 'invoiced' | 'released' | 'not_postable' | 'ignored' | 'duplicate';
@@ -140,7 +145,8 @@ export class BookingSettlement {
         return { outcome, reason };
       };
       if (!bookingId) return done('ignored');
-      if (settles) return facts ? this.settle(tx, ctx, facts, done) : done('ignored');
+      if (settles)
+        return facts ? this.settle(tx, ctx, facts, done, this.referenceDay(e, ctx.timezone)) : done('ignored');
       const release = this.releaseFor(e);
       if (!release) return done('ignored');
       // Fix F3 (OQ-262): a booking closed before confirmation is marked closed under the booking lock, even with nothing
@@ -151,6 +157,10 @@ export class BookingSettlement {
         await charges.close(bookingId, release.closes);
       }
       const released = await releaseBooking(tx, bookingId, release.reason, release.filter);
+      // Fix F10: a booking cancelled or rejected before settlement leaves no charge awaiting settlement once nothing of it stays
+      // reserved. An expiry does not: a late capture may still confirm the booking (OQ-09) and settle from the charge.
+      if (release.closes === 'cancelled' || release.closes === 'rejected')
+        await this.releaseAwaitingCharge(tx, bookingId, release.closes);
       return done(released > 0 ? 'released' : 'ignored');
     });
     if (result.outcome === 'not_postable')
@@ -161,6 +171,22 @@ export class BookingSettlement {
         reason: result.reason ?? 'unknown',
       });
     return result.outcome;
+  }
+
+  /** Fix F2 (R26, OQ-281): the property-local day of the decision event; the consumer's clock only when the event has none. */
+  private referenceDay(e: BookingSettlementEvent, timezone: string): LocalDate {
+    const at = e.occurredAt ? new Date(e.occurredAt) : null;
+    return localDateInZone(at && !Number.isNaN(at.getTime()) ? at : this.d.clock.now(), timezone);
+  }
+
+  /** Fix F10: the charge of a booking closed before settlement is marked released when no live reservation of it remains. */
+  private async releaseAwaitingCharge(tx: ReceivablesTx, bookingId: string, reason: string): Promise<void> {
+    const charges = need(tx.bookingCharges, 'booking charges');
+    const charge = await charges.get(bookingId);
+    if (!charge || charge.settlement !== 'awaiting') return;
+    const live = tx.credit.liveReservationsOf ? await tx.credit.liveReservationsOf(bookingId) : [];
+    if (live.length > 0) return;
+    await charges.settle(bookingId, { settlement: 'released', reason, invoiceId: null });
   }
 
   private releaseFor(e: BookingSettlementEvent): {
@@ -194,6 +220,7 @@ export class BookingSettlement {
     ctx: PostingContext,
     f: SettlementFacts,
     done: (outcome: SettlementOutcome, reason?: string) => Promise<{ outcome: SettlementOutcome; reason?: string }>,
+    referenceDay: LocalDate,
   ) {
     const charges = need(tx.bookingCharges, 'booking charges');
     const liveOfBooking = need(tx.invoices.liveOfBooking, 'booking invoice lookup');
@@ -202,7 +229,7 @@ export class BookingSettlement {
     await charges.lockBooking(f.bookingId);
     // ADR-0015 order: the gate (FOR SHARE), then the account FOR UPDATE, before the one-invoice-per-booking check, so two
     // deliveries of one confirmation run one after the other and the second finds the first's invoice.
-    await tx.settings.lockGateForShare();
+    const gate = await tx.settings.lockGateForShare();
     await tx.accounts.get(f.accountId, { forUpdate: true });
     if (await liveOfBooking.call(tx.invoices, f.bookingId)) return done('duplicate');
     const charge = await charges.get(f.bookingId);
@@ -236,6 +263,15 @@ export class BookingSettlement {
     if (!lines.ok) return refuse('charge_invariant');
     const account = await tx.accounts.get(charge.accountId);
     if (!account) return refuse('no_account');
+    // Fix F2 (R26, OQ-281): an add-to-invoice booking is due with the recurring invoice that follows its confirmation or
+    // approval day: on the invoice day itself, that period's due date until the period's recurring run has started.
+    let dueDate: LocalDate | undefined;
+    if (f.paymentOption === 'add_to_invoice' && gate) {
+      const period = billingPeriodContaining(referenceDay, gate.settings);
+      const started =
+        period.issueDate === referenceDay ? (await tx.runs.nonDiscardedRecurringFor(period.start)) !== null : true;
+      dueDate = nextRecurringDueDate(referenceDay, gate.settings, started);
+    }
     const party = account.unitId
       ? ({ kind: 'unit', id: account.unitId } as const)
       : ({ kind: 'member', id: account.memberId ?? '' } as const);
@@ -255,8 +291,8 @@ export class BookingSettlement {
               bookingId: f.bookingId,
               roundOffEnabled: lines.value.roundOffEnabled,
               // I6 slice 6 (BKG-06, OQ-215): an add-to-invoice booking is billed unpaid, due with the next recurring invoice;
-              // free credit is still applied as for any posted invoice (BR-BIL-05).
-              ...(f.paymentOption === 'add_to_invoice' ? { dueRule: 'next_recurring' as const } : {}),
+              // free credit is still applied as for any posted invoice (BR-BIL-05). Others: the posting day plus the offset.
+              ...(dueDate ? { dueDate } : {}),
             },
           ],
           { entityId: charge.collectingEntityId },

@@ -1,4 +1,10 @@
-import { systemRequest, type AuditEntry, type NotificationPort } from '@propsquare/application-kernel';
+import {
+  auditBy,
+  systemRequest,
+  type AuditEntry,
+  type NotificationPort,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
 import {
   decidePaymentArrival,
   decidePaymentReversal,
@@ -11,7 +17,7 @@ import {
   type Booking,
   type UnplacedOutcome,
 } from '@propsquare/domain-bookings';
-import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import type { Actor, Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { bookingAudit } from './booking-audit';
 import { BookingEvents, bookingPayload, chargeFacts, lifecyclePayload } from './events';
 import type { BookingPaymentRow, BookingsMonitor, BookingsTx, BookingsUnitOfWork } from './ports';
@@ -66,6 +72,8 @@ export interface PaymentReversedInput {
     readonly accountId: string;
     readonly purpose?: 'invoices' | 'booking' | undefined;
     readonly bookingId?: string | undefined;
+    /** Fix F8 (architect m4): the reversed payment's channel (always on the payload), so a placeholder keeps its source. */
+    readonly channel?: 'online' | 'offline' | undefined;
   };
 }
 
@@ -135,6 +143,11 @@ export async function applyArrival(
     readonly reservationId: string | null;
     readonly source: ArrivalSource;
     readonly now: Date;
+    /**
+     * Fix F7 (contract-tester H3): the staff member and request that decided it in their own request (a staff offline or
+     * add-to-invoice booking); absent for a consumer of a Receivables event (the system decided).
+     */
+    readonly by?: { readonly actor: Actor; readonly meta: RequestMeta };
   },
 ): Promise<BookingPaymentRow> {
   const row = (outcome: BookingPaymentRow['outcome'], reason: string | null): BookingPaymentRow => ({
@@ -161,8 +174,14 @@ export async function applyArrival(
       if (reminders.length > 0) await tx.bookings.addReminders(next.id, reminders);
     }
     const confirmed = next.status === 'confirmed';
+    const action = confirmed ? 'bookings.booking.confirmed' : 'bookings.booking.pending-approval';
     await tx.audit.record(
-      systemAudit(d.ids, next, confirmed ? 'bookings.booking.confirmed' : 'bookings.booking.pending-approval', before),
+      input.by
+        ? {
+            ...systemAudit(d.ids, next, action, before),
+            ...auditBy(input.by.actor, input.by.meta),
+          }
+        : systemAudit(d.ids, next, action, before),
     );
     await tx.outbox.append({
       type: confirmed ? BookingEvents.confirmed : BookingEvents.pendingApproval,
@@ -383,7 +402,8 @@ export class BookingPaymentDecider {
           reservationId: null,
           accountId: p.accountId,
           amountMinor: 0n,
-          source: 'online',
+          // Fix F8 (architect m4): the reversed payment's own source (a staff offline payment stays offline).
+          source: p.channel === 'offline' ? 'offline' : 'online',
           outcome: 'unplaced',
           reason: 'payment_reversed',
         });

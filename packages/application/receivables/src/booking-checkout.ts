@@ -1,4 +1,5 @@
 import type { ConvenienceFeeMethod } from '@propsquare/domain-receivables';
+import type { RequestMeta } from '@propsquare/application-kernel';
 import { ok, type Actor, type DomainError, type Result } from '@propsquare/shared-kernel';
 import type {
   BookingChargeSnapshotInput,
@@ -64,10 +65,10 @@ export class BookingCheckout {
   offlinePlan(input: {
     readonly tenantId: string;
     readonly propertyId: string;
-    readonly timezone: string;
     readonly amountMinor: bigint;
     readonly offline: BookingOfflineDetails;
     readonly actor: Actor;
+    readonly meta?: RequestMeta;
   }): Promise<Result<true, DomainError>> {
     return this.staffCommands().offlinePlan(input);
   }

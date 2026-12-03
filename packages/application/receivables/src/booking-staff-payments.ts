@@ -1,10 +1,12 @@
 import { abortable, AppErrorCodes, auditBy, type RequestMeta } from '@propsquare/application-kernel';
 import {
   BOOKING_OFFLINE_MODES,
+  bookingInvoiceLines,
   DEFAULT_PAYMENT_SETTINGS,
   planBookingOfflinePayment,
   type BookingOfflineMode,
 } from '@propsquare/domain-receivables';
+import { enter } from './access';
 import {
   domainError,
   err,
@@ -18,8 +20,8 @@ import {
   type Result,
 } from '@propsquare/shared-kernel';
 import { chargeRowOf, MAX_BOOKING_ORDER_MINOR, type BookingChargeSnapshotInput } from './online-payments';
-import { postPayment, rolesOnProperty, type ReceiptTokenIssuer } from './payments';
-import { enterPostingGate, type PostingContext } from './posting';
+import { postPayment, referenceKeyOf, rolesOnProperty, type ReceiptTokenIssuer } from './payments';
+import { enterPostingGate, type PostingContext, type PostingGate } from './posting';
 import type { AccountParty, PaymentRow, R, ReceivablesDeps, ReceivablesTx } from './ports';
 
 /**
@@ -38,7 +40,6 @@ export interface BookingOfflineDetails {
 export interface BookingOfflineRequest {
   readonly tenantId: string;
   readonly propertyId: string;
-  readonly timezone: string;
   readonly bookingId: string;
   readonly party: AccountParty;
   readonly amountMinor: bigint;
@@ -55,13 +56,14 @@ export interface BookingOfflineRecorded {
   readonly receiptId: string;
   readonly accountId: string;
   readonly amountMinor: bigint;
+  /** OQ-125 (fix F11): other payments of the property with this non-cash mode and reference (a warning; ids only). */
+  readonly duplicateReference?: readonly string[];
 }
 
 /** I6 slice 6 (BKG-06, OQ-215): Bookings' request to bill a staff booking to the member's next invoice. */
 export interface BookingInvoiceChargeRequest {
   readonly tenantId: string;
   readonly propertyId: string;
-  readonly timezone: string;
   readonly bookingId: string;
   readonly party: AccountParty;
   readonly charge: BookingChargeSnapshotInput;
@@ -91,6 +93,22 @@ const bookingClosed = () =>
   ]);
 const alreadyInvoiced = () =>
   domainError(AppErrorCodes.INVALID_STATE, 'This booking is already invoiced', [{ reason: 'already_paid' }]);
+const notPostable = (reason: string) =>
+  domainError('BOOKING_CHARGE_NOT_POSTABLE', 'This booking charge cannot be posted now; quote again', [{ reason }]);
+const notFound = () => domainError('NOT_FOUND', 'Not found');
+
+/**
+ * Fix F4 (architect M2, OQ-264): the checks the booking settlement will run, run before any money is taken or any confirmation:
+ * the snapshot's lines must give its tax, round-off and total (the BR-MNY-02 definition), and a taxed fee needs the snapshot
+ * entity's tax registration (OQ-70). `not_postable` then arises only from drift after the confirmation.
+ */
+function settlementPrecheck(charge: BookingChargeSnapshotInput, gate: PostingGate): DomainError | null {
+  const lines = bookingInvoiceLines(chargeRowOf('', '', charge));
+  if (!lines.ok) return notPostable('charge_invariant');
+  const taxed = lines.value.lines.some((l) => l.taxRateBp > 0n);
+  if (taxed && gate.entity.taxRegistration === null) return notPostable('tax_registration_required');
+  return null;
+}
 
 const text = (v: string | null): boolean => v === null || (v.trim().length > 0 && v.length <= MAX_TEXT);
 
@@ -155,16 +173,18 @@ export class BookingStaffPayments {
   async offlinePlan(input: {
     readonly tenantId: string;
     readonly propertyId: string;
-    readonly timezone: string;
     readonly amountMinor: bigint;
     readonly offline: BookingOfflineDetails;
     readonly actor: Actor;
+    readonly meta?: RequestMeta;
   }): Promise<Result<true, DomainError>> {
     if (typeof input.amountMinor !== 'bigint' || input.amountMinor < 1n || input.amountMinor > MAX_BOOKING_ORDER_MINOR)
       return err(invalid('amountMinor', `must be 1 to ${MAX_BOOKING_ORDER_MINOR} paise`));
     const bad = offlineShape(input.offline);
     if (bad) return err(bad);
-    if (!(await this.d.modules.isEnabled(input.tenantId, input.propertyId, 'billing'))) return err(billingOff());
+    // Fix F9 (architect m5, m6): the recorder's payment-create grant and the property's own timezone (never the caller's).
+    const e = await this.enterPayment(input);
+    if (!e.ok) return e;
     const settings = await this.d.uow.run(
       { tenantId: input.tenantId, propertyId: input.propertyId, userId: input.actor.userId },
       async (tx) => (await tx.paymentSettings.get())?.settings ?? DEFAULT_PAYMENT_SETTINGS,
@@ -174,7 +194,7 @@ export class BookingStaffPayments {
       recorderRole: rolesOnProperty(input.actor, input.tenantId, input.propertyId),
       amountMinor: input.amountMinor,
       paymentDate: input.offline.receivedOn as LocalDate,
-      today: localDateInZone(this.d.clock.now(), input.timezone),
+      today: localDateInZone(this.d.clock.now(), e.value.timezone),
       frontDeskCashLimitMinor: settings.frontDeskCashLimitMinor,
       backdateLimitDays: settings.backdateLimitDays,
     });
@@ -185,9 +205,12 @@ export class BookingStaffPayments {
     const bad = shape(input);
     if (bad) return err(bad);
     const { tenantId, propertyId, actor, meta, bookingId } = input;
-    if (!(await this.d.modules.isEnabled(tenantId, propertyId, 'billing'))) return err(billingOff());
+    // Fix F9 (architect m5, m6): payment-create asserted for the recorder (front desk: cash within the limit, OQ-105), billing
+    // enabled, and the property's own timezone.
+    const e = await this.enterPayment(input);
+    if (!e.ok) return e;
     const roles = rolesOnProperty(actor, tenantId, propertyId);
-    const ctx = this.ctxOf(input);
+    const ctx = this.ctxOf(input, e.value.timezone);
     return abortable(() =>
       this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
         const charges = need(tx.bookingCharges, 'booking charges');
@@ -201,6 +224,8 @@ export class BookingStaffPayments {
         // ADR-0015: the posting gate (FOR SHARE) and the entity in force: the snapshot's or nothing (R10).
         const gate = await enterPostingGate(tx, ctx);
         if (gate.entity.id !== input.charge.collectingEntityId) return err(entityChanged());
+        const unpostable = settlementPrecheck(input.charge, gate);
+        if (unpostable) return err(unpostable);
         const settings = (await tx.paymentSettings.get())?.settings ?? DEFAULT_PAYMENT_SETTINGS;
         // BR-PAY-06 / BR-PAY-07 under the gate: a payment that would wait for an approval is refused, nothing written.
         const planned = planBookingOfflinePayment({
@@ -244,6 +269,9 @@ export class BookingStaffPayments {
           createdAt: now,
           version: 1,
         };
+        // OQ-125 (fix F11): a repeated non-cash reference is a warning, compared inside this transaction (as the I5 record).
+        const referenceKey = referenceKeyOf(row.mode, row.reference);
+        const duplicates = referenceKey ? await tx.payments.duplicateReferences(row.mode, referenceKey) : [];
         await tx.payments.insert(row);
         // OQ-259: the snapshot the booking invoice posts from, kept once per booking.
         await charges.insertIfAbsent(chargeRowOf(bookingId, account.id, input.charge));
@@ -262,6 +290,7 @@ export class BookingStaffPayments {
             paymentDate: row.paymentDate,
             approvals: [],
             manualAllocation: false,
+            duplicateReference: duplicates.length,
             purpose: 'booking',
             bookingId,
           },
@@ -274,6 +303,7 @@ export class BookingStaffPayments {
           receiptId: posted.receipt.id,
           accountId: account.id,
           amountMinor: row.amountMinor,
+          ...(duplicates.length > 0 ? { duplicateReference: duplicates } : {}),
         });
       }),
     );
@@ -284,7 +314,10 @@ export class BookingStaffPayments {
     if (bad) return err(bad);
     const { tenantId, propertyId, actor, meta, bookingId } = input;
     if (!(await this.d.modules.isEnabled(tenantId, propertyId, 'billing'))) return err(billingOff());
-    const ctx = this.ctxOf(input);
+    // Fix F9 (architect m5): the property's own timezone, never the caller's.
+    const property = await this.d.properties.find(tenantId, propertyId);
+    if (!property) return err(notFound());
+    const ctx = this.ctxOf(input, property.timezone);
     return abortable(() =>
       this.d.uow.run({ tenantId, propertyId, userId: actor.userId }, async (tx) => {
         const charges = need(tx.bookingCharges, 'booking charges');
@@ -294,6 +327,8 @@ export class BookingStaffPayments {
         if (existing) return ok({ accountId: existing.accountId });
         const gate = await enterPostingGate(tx, ctx);
         if (gate.entity.id !== input.charge.collectingEntityId) return err(entityChanged());
+        const unpostable = settlementPrecheck(input.charge, gate);
+        if (unpostable) return err(unpostable);
         const [account] = await tx.accounts.lockParties([input.party]);
         if (!account) return err(domainError('NOT_FOUND', 'Not found'));
         await charges.insertIfAbsent(chargeRowOf(bookingId, account.id, input.charge));
@@ -331,17 +366,45 @@ export class BookingStaffPayments {
     return { paymentId: found.id, receiptId: receipt.id, accountId: found.accountId, amountMinor: found.amountMinor };
   }
 
-  private ctxOf(input: {
+  /**
+   * Fix F9 (architect m6, BR-ACC-01): the recorder's payment-create grant (front desk: cash within the limit, OQ-105; the plan
+   * and the record refuse front desk's other modes), billing enabled and the property found in the actor's tenant; answers the
+   * property's timezone. A request naming another tenant than the actor's is not found.
+   */
+  private async enterPayment(input: {
     readonly tenantId: string;
     readonly propertyId: string;
-    readonly timezone: string;
     readonly actor: Actor;
-    readonly meta: RequestMeta;
-  }): PostingContext {
+    readonly meta?: RequestMeta;
+  }): Promise<Result<{ readonly timezone: string }, DomainError>> {
+    const meta = input.meta ?? { requestId: this.d.ids.next(), ip: null, userAgent: null };
+    const e = await enter(
+      this.d,
+      input.actor,
+      input.propertyId,
+      'payment:create',
+      meta,
+      { type: 'payment' },
+      'cash_within_limit',
+    );
+    if (!e.ok) return e;
+    if (e.value.tenantId !== input.tenantId) return err(notFound());
+    return ok({ timezone: e.value.timezone });
+  }
+
+  private ctxOf(
+    input: {
+      readonly tenantId: string;
+      readonly propertyId: string;
+      readonly actor: Actor;
+      readonly meta: RequestMeta;
+    },
+    timezone: string,
+  ): PostingContext {
     return {
       tenantId: input.tenantId,
       propertyId: input.propertyId,
-      timezone: input.timezone,
+      timezone,
       actor: input.actor,
       meta: input.meta,
       ids: this.d.ids,
