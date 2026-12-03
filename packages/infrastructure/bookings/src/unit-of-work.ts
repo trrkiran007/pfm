@@ -22,7 +22,9 @@ import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-ke
 import {
   DrizzleAmenityRepository,
   DrizzleBlackoutRepository,
+  DrizzleBookingDepositRepository,
   DrizzleBookingPaymentRepository,
+  DrizzleDepositSweepJobRepository,
   DrizzleBookingRepository,
   DrizzleHoldJobRepository,
   DrizzleInboxRepository,
@@ -148,6 +150,8 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
           settings: new DrizzleSettingsRepository(db, tenantId, propertyId, actor, this.d.ids),
           inbox: new DrizzleInboxRepository(db, tenantId),
           payments: new DrizzleBookingPaymentRepository(db, tenantId, propertyId, actor),
+          // I6 slice 8 (BKG-12): the deposit decisions of this property.
+          deposits: new DrizzleBookingDepositRepository(db, tenantId, propertyId, actor),
           audit: new PgAuditRecorder(client, this.d),
           outbox: new SchemaOutbox(client, BOOKINGS_SCHEMA, this.d),
         });
@@ -169,6 +173,9 @@ export function bookingJobTxOn(tx: Tx, tenantId: string, d: BookingJobsInfraDeps
     // I6 slice 5 (OQ-222, OQ-210): the pending-at-start sweep and the payment decisions its refund-due names an account from.
     pendingStarts: new DrizzlePendingStartJobRepository(tx.db, tenantId, null),
     payments: new DrizzleTenantBookingPaymentReader(tx.db, tenantId),
+    // I6 slice 8 (OQ-220): the flag-off deposit sweep and the decisions it writes (system, no user).
+    deposits: new DrizzleBookingDepositRepository(tx.db, tenantId, null, null),
+    depositSweep: new DrizzleDepositSweepJobRepository(tx.db, tenantId),
     audit: new PgAuditRecorder(tx.client, d),
     outbox: new SchemaOutbox(tx.client, BOOKINGS_SCHEMA, d),
   };

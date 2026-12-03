@@ -2,8 +2,11 @@ import { checkedCursor, type CursorKind } from '@propsquare/platform';
 import type {
   AmenityRepository,
   BlackoutRepository,
+  BookingDepositRepository,
+  BookingDepositRow,
   BookingInbox,
   BookingListFilter,
+  DepositSweepJobRepository,
   BookingPaymentRepository,
   BookingPaymentRow,
   BookingRepository,
@@ -1115,6 +1118,109 @@ const toBookingPayment = (r: typeof s.bookingPayment.$inferSelect): BookingPayme
   outcome: r.outcome as BookingPaymentRow['outcome'],
   reason: r.reason,
 });
+
+const toBookingDeposit = (r: typeof s.bookingDeposit.$inferSelect): BookingDepositRow => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  propertyId: r.propertyId,
+  bookingId: r.bookingId,
+  accountId: r.accountId,
+  state: r.state as BookingDepositRow['state'],
+  heldMinor: BigInt(r.heldMinor),
+  releasedMinor: BigInt(r.releasedMinor),
+  deductedMinor: BigInt(r.deductedMinor),
+  reason: r.reason,
+  decidedBy: r.decidedBy as BookingDepositRow['decidedBy'],
+  decidedAt: r.decidedAt,
+  decidedByUserId: r.decidedByUser,
+});
+
+/**
+ * I6 slice 8 (BKG-12, OQ-220, migration 0108): the deposit decisions, append-only (insert and read only). `propertyId` null for the
+ * tenant-wide sweep (RLS on the tenant); a request reads its own property only.
+ */
+export class DrizzleBookingDepositRepository implements BookingDepositRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string | null,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async ofBookings(bookingIds: readonly string[]): Promise<BookingDepositRow[]> {
+    if (bookingIds.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(s.bookingDeposit)
+      .where(
+        and(
+          eq(s.bookingDeposit.tenantId, this.tenantId),
+          inArray(s.bookingDeposit.bookingId, [...bookingIds]),
+          ...(this.propertyId ? [eq(s.bookingDeposit.propertyId, this.propertyId)] : []),
+        ),
+      );
+    return rows.map(toBookingDeposit);
+  }
+
+  async insert(row: BookingDepositRow): Promise<void> {
+    await this.db.insert(s.bookingDeposit).values({
+      id: row.id,
+      tenantId: this.tenantId,
+      propertyId: row.propertyId,
+      bookingId: row.bookingId,
+      accountId: row.accountId,
+      state: row.state,
+      heldMinor: row.heldMinor,
+      releasedMinor: row.releasedMinor,
+      deductedMinor: row.deductedMinor,
+      reason: row.reason,
+      decidedBy: row.decidedBy,
+      decidedByUser: row.decidedByUserId,
+      decidedAt: row.decidedAt,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+      version: 1,
+    });
+  }
+}
+
+/**
+ * I6 slice 8 (OQ-220): the flag-off deposit sweep's claim, tenant-wide (RLS): paid bookings in a releasable status whose end has
+ * passed on the injected clock, with a deposit, a payment decision that placed them and no deposit decision, oldest end first,
+ * locked FOR UPDATE SKIP LOCKED (a staff release holds the same row lock, so the two run one after the other).
+ */
+export class DrizzleDepositSweepJobRepository implements DepositSweepJobRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+  ) {}
+
+  async claimEnded(now: Date, limit: number): Promise<Booking[]> {
+    const rows = await this.db
+      .select({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` })
+      .from(s.booking)
+      .where(
+        and(
+          eq(s.booking.tenantId, this.tenantId),
+          inArray(s.booking.status, ['confirmed', 'checked_in', 'completed', 'no_show']),
+          gt(s.booking.depositMinor, 0n),
+          isNotNull(s.booking.paymentOption),
+          isNotNull(s.booking.totalMinor),
+          isNotNull(s.booking.collectingEntityId),
+          lte(s.booking.endsAt, now),
+          sql`NOT EXISTS (SELECT 1 FROM ${s.bookingDeposit} d
+                           WHERE d.tenant_id = ${s.booking.tenantId} AND d.booking_id = ${s.booking.id})`,
+          sql`EXISTS (SELECT 1 FROM ${s.bookingPayment} p
+                       WHERE p.tenant_id = ${s.booking.tenantId} AND p.booking_id = ${s.booking.id}
+                         AND p.outcome IN ('confirmed', 'pending_approval'))`,
+        ),
+      )
+      .orderBy(asc(s.booking.endsAt), asc(s.booking.id))
+      .limit(limit)
+      .for('update', { skipLocked: true });
+    return rows.map(toBooking);
+  }
+}
 
 /** ADR-0006 inbox of the bookings context (tenant-scoped by RLS). */
 export class DrizzleInboxRepository implements BookingInbox {

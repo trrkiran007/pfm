@@ -1083,6 +1083,16 @@ export class PgCreditRepository implements CreditRepository {
     return rows[0]?.id ?? null;
   }
 
+  /** I6 slice 8 (BKG-12, migration 0109): the deposit_release lot of a booking invoice in this property, or null. */
+  async depositReleaseLotOf(invoiceId: string): Promise<string | null> {
+    const { rows } = await this.client.query<{ id: string }>(
+      `SELECT id FROM receivables.advance_credit
+        WHERE tenant_id = $1 AND property_id = $2 AND origin = 'deposit_release' AND ref_id = $3`,
+      [this.tenantId, this.propertyId, invoiceId],
+    );
+    return rows[0]?.id ?? null;
+  }
+
   async getLot(id: string): Promise<(CreditLotRow & { readonly reversed: boolean }) | null> {
     const { rows } = await this.client.query<{
       id: string;

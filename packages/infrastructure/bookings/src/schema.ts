@@ -241,3 +241,26 @@ export const bookingPayment = bookingsSchema.table('booking_payment', {
   updatedBy: uuid('updated_by'),
   version: integer('version').notNull(),
 });
+
+/** I6 slice 8 (BKG-12, OQ-220, migration 0108): one deposit decision per paid booking; append-only. */
+export const bookingDeposit = bookingsSchema.table('booking_deposit', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  bookingId: uuid('booking_id').notNull(),
+  accountId: uuid('account_id').notNull(),
+  state: text('state').notNull(),
+  heldMinor: bigint('held_minor', { mode: 'bigint' }).notNull(),
+  releasedMinor: bigint('released_minor', { mode: 'bigint' }).notNull(),
+  deductedMinor: bigint('deducted_minor', { mode: 'bigint' }).notNull(),
+  reason: text('reason'),
+  decidedBy: text('decided_by').notNull(),
+  decidedByUser: uuid('decided_by_user'),
+  decidedAt: ts('decided_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull(),
+});
