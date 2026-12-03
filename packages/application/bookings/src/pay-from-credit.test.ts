@@ -208,6 +208,16 @@ function fakeDeps(probe: Probe): BookingsDeps {
     if (probe.open) throw new Error(`${what} called while a bookings transaction is open`);
   };
   const checkout: BookingCheckout = {
+    // I6 slice 6 fix F9: the staff commands are required on the port; not reached here.
+    offlinePlan: async () => {
+      throw new Error('offlinePlan is not used by this test');
+    },
+    recordOffline: async () => {
+      throw new Error('recordOffline is not used by this test');
+    },
+    chargeToInvoice: async () => {
+      throw new Error('chargeToInvoice is not used by this test');
+    },
     openOrder: async (_input, extra) => {
       probe.orderExtras.push(extra);
       return ok({

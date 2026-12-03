@@ -119,7 +119,6 @@ describe('BKG-06 / OQ-214 the offline booking payment refuses before any transac
     const r = await cmd.offlinePlan!({
       tenantId: TENANT,
       propertyId: PROPERTY,
-      timezone: 'Asia/Kolkata',
       amountMinor: 677_000n,
       offline: { ...OFFLINE, mode: 'cheque' as never },
       actor: staff,
@@ -134,7 +133,6 @@ describe('BKG-06 / OQ-214 the offline booking payment refuses before any transac
     const plan = await cmd.offlinePlan!({
       tenantId: TENANT,
       propertyId: PROPERTY,
-      timezone: 'Asia/Kolkata',
       amountMinor: 677_000n,
       offline: OFFLINE,
       actor: staff,

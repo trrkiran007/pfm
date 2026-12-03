@@ -470,7 +470,7 @@ describe("architect m4 a reversal before the decision keeps the payment's true s
       } as unknown as BookingsTx;
       const decider = new BookingPaymentDecider({
         uow: { run: async <T>(_s: unknown, fn: (t: BookingsTx) => Promise<T>) => fn(tx) } as never,
-        ids: { next: () => BOOKING },
+        ids: { next: () => BOOKING as never },
         clock: { now: () => NOW },
         notifications: { send: async () => ({ status: 'sent' as const, deliveryId: BOOKING }) },
       });

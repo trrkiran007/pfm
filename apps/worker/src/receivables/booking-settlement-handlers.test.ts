@@ -45,7 +45,7 @@ describe('R26 / OQ-281 the settlement handler carries the decision time', () => 
         propertyId: P,
         aggregateId: ID,
         payload,
-      } as EventEnvelope);
+      } as unknown as EventEnvelope);
       expect(seen).toHaveLength(1);
       expect(seen[0]?.occurredAt).toBe(OCCURRED);
     },
