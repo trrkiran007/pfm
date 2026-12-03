@@ -62,7 +62,8 @@ describe('BR-BKG-06 / AMN-05 the quote shows the defaulter status while the bloc
     expect(Object.keys(quote.properties ?? {})).toContain('defaulter');
     expect(quote.required ?? []).not.toContain('defaulter');
     const d = (doc.components?.schemas?.BookingQuoteDefaulter ?? {}) as Schema;
-    expect(Object.keys(d.properties ?? {}).sort()).toEqual(['blocked', 'daysOverdue']);
+    // F7: plus `reason` (overdue or unavailable), never an amount or a number.
+    expect(Object.keys(d.properties ?? {}).sort()).toEqual(['blocked', 'daysOverdue', 'reason']);
   });
 
   it('OQ-20: a staff quote may name the member; a malformed id is refused', () => {

@@ -50,6 +50,8 @@ let freeHall: string;
 let paidHall: string;
 /** Free, block off. */
 let openHall: string;
+/** Fix F5: free, block on (N = 10), in the sibling property a.p2. */
+let clubHall: string;
 const units: Record<string, string> = {};
 const mobiles: Record<string, string> = {};
 /** The due date of the one overdue invoice of unit D-1 (from the invoice response). */
@@ -114,8 +116,9 @@ const denials = async (tenantId: string) =>
 async function newAmenity(
   price: Record<string, unknown> | null,
   eligibility: { blockDefaulters: boolean; defaulterDays: number },
+  propertyId = P,
 ) {
-  const res = await h.post(`/properties/${P}/amenities`, admin, {
+  const res = await h.post(`/properties/${propertyId}/amenities`, admin, {
     name: `Hall ${h.ids.next().slice(-6)}`,
     category: 'Hall',
     mode: 'exclusive',
@@ -123,7 +126,7 @@ async function newAmenity(
   });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   const id = res.body.id as string;
-  const base = `/properties/${P}/amenities/${id}`;
+  const base = `/properties/${propertyId}/amenities/${id}`;
   const ALL_DAY = Array.from({ length: 7 }, (_, i) => ({ weekday: i + 1, opens: '00:00', closes: '24:00' }));
   expect((await putAmenityWrite(h, `${base}/schedule`, admin, { windows: ALL_DAY })).status).toBe(200);
   if (price) {
@@ -253,6 +256,7 @@ beforeAll(async () => {
   freeHall = await newAmenity(null, block);
   paidHall = await newAmenity({ basis: 'per_slot', standard: '150000', chargeHeadId: head.id }, block);
   openHall = await newAmenity(null, { blockDefaulters: false, defaulterDays: N });
+  clubHall = await newAmenity(null, block, a.p2);
   for (const code of codes) await consumerFor(code);
   // The one overdue invoice of D-1 (BR-BIL-06), posted the next day once the entity is in force.
   await moveTo(new Date(h.clock.now().getTime() + DAY));
@@ -336,16 +340,23 @@ describe('BR-BKG-06 / AMN-05 the quote shows the defaulter status while the bloc
     const body = { amenityId: freeHall, startsAt: [farSlot()], headCount: 1, unitId: units['D-1'] };
     const q = await quote(late, body);
     expect(q.status, JSON.stringify(q.body)).toBe(200);
-    expect(q.body.defaulter).toEqual({ blocked: true, daysOverdue: N + 1 });
+    expect(q.body.defaulter).toEqual({ blocked: true, daysOverdue: N + 1, reason: 'overdue' });
     const open = await quote(late, { ...body, amenityId: openHall });
     expect('defaulter' in open.body).toBe(false);
     const clear = await quote(await consumer('D-2'), { ...body, unitId: units['D-2'] });
     expect(clear.body.defaulter).toEqual({ blocked: false, daysOverdue: 0 });
   });
 
-  it('BR-BKG-06: a staff quote naming the unit shows the same status; at N it is not blocked', async () => {
+  it('BR-BKG-06: a staff quote naming the unit and its member shows the same status; at N it is not blocked', async () => {
     await moveTo(ist(plusDays(due, N), '12:00:00'));
-    const body = { amenityId: paidHall, startsAt: [farSlot()], headCount: 1, unitId: units['D-1'] };
+    // Fix F5: staff name the member too, whom residency checks with the unit (a unit alone names no account).
+    const body = {
+      amenityId: paidHall,
+      startsAt: [farSlot()],
+      headCount: 1,
+      unitId: units['D-1'],
+      memberId: await memberOf('D-1'),
+    };
     const q = await quote(admin, body);
     expect(q.status, JSON.stringify(q.body)).toBe(200);
     expect(q.body.defaulter).toEqual({ blocked: false, daysOverdue: N });
@@ -353,6 +364,7 @@ describe('BR-BKG-06 / AMN-05 the quote shows the defaulter status while the bloc
     expect((await quote(admin, { ...body, startsAt: [farSlot()] })).body.defaulter).toEqual({
       blocked: true,
       daysOverdue: N + 1,
+      reason: 'overdue',
     });
   });
 });
@@ -388,6 +400,10 @@ describe('BR-BKG-06 / OQ-219 staff override with a reason', () => {
       expect(rows[0]).toMatchObject({ actor_user_id: a.admin.userId, entity_type: 'booking', tenant_id: a.tenantId });
       expect(rows[0]!.after).toMatchObject({ daysOverdue: N + 2, defaulterDays: N, standingUnavailable: false });
       expect((rows[0]!.after as { accountId: string }).accountId).toEqual(expect.any(String));
+      // Fix F1: the audit row keeps the length of the trimmed reason only, never its words.
+      expect((rows[0]!.after as { reasonLength: number }).reasonLength).toBe(30);
+      expect('reason' in (rows[0]!.after as object)).toBe(false);
+      expect(JSON.stringify(rows[0])).not.toContain('Dues settled');
       // Staff reads show the reason; the member's own read never does.
       const staffRead = await h.get(`/properties/${P}/bookings/${id}`, admin);
       expect(staffRead.body.defaulterOverrideReason).toBe('Dues settled at the desk today');
@@ -472,14 +488,22 @@ describe('NFR-08 @isolation the block and its override across tenants and proper
     expect(await writes()).toEqual(before);
   });
 
-  it('NFR-08: the unit of P is unknown in the sibling property: a staff quote there naming it is refused', async () => {
+  it('NFR-08 / F5: the unit and member of P are unknown in the sibling property: a staff quote on its own amenity naming them is 400, no status', async () => {
     await moveTo(ist(plusDays(due, N + 2), '15:00:00'));
+    // Fix F5: an amenity that exists in p2 (block on), so that the refusal comes from residency's check of the member and unit.
     const res = await quote(
       admin,
-      { amenityId: freeHall, startsAt: [farSlot()], headCount: 1, unitId: units['D-1'] },
+      {
+        amenityId: clubHall,
+        startsAt: [farSlot()],
+        headCount: 1,
+        unitId: units['D-1'],
+        memberId: await memberOf('D-1'),
+      },
       a.p2,
     );
-    expect(res.status).toBe(404);
+    expect([res.status, res.body.error?.code], JSON.stringify(res.body)).toEqual([400, 'VALIDATION_FAILED']);
+    expect(res.body.error.details).toEqual([{ field: 'memberId', message: 'must name a member of this property' }]);
     expect('defaulter' in res.body).toBe(false);
   });
 });
