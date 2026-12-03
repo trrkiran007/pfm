@@ -218,3 +218,26 @@ export function creditPayableHold(b: Booking, now: Date): Result<CreditPayableHo
     holdExpiresAt: b.holdExpiresAt,
   });
 }
+
+/** OQ-283 / R28: the stable system reason of a hold released because Receivables refused its settlement. */
+export const REFUSED_HOLD_REASON = 'settlement_refused';
+
+/**
+ * OQ-283 / R28 (I6 slice 6 fix F1): a staff booking whose offline payment or add-to-invoice charge Receivables refused after the
+ * hold was placed (the entity changed, billing disabled, a payment that now needs approval, the booking closed, any refusal)
+ * releases the hold at once, so the slot and the booking limits are never stranded: `held` moves to `cancelled` by the system
+ * (no initiator, refund 0: nothing was taken). Null when the booking already left `held` (nothing to release).
+ */
+export function releaseRefusedHold(b: Booking): Booking | null {
+  if (b.status !== 'held') return null;
+  const t = transitionBooking(b.status, 'cancelled', 'system');
+  if (!t.ok) return null;
+  return {
+    ...b,
+    status: 'cancelled',
+    refundMinor: 0n,
+    cancelInitiator: null,
+    cancelReason: null,
+    version: b.version + 1,
+  };
+}

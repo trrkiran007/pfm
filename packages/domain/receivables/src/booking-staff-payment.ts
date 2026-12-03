@@ -56,13 +56,21 @@ export function planBookingOfflinePayment(
 }
 
 /**
- * OQ-215 / OQ-81 / BIL-04: the due date of an add-to-invoice booking invoice: the property's next recurring due date. That is the
- * issue day of the first billing period (of the property's cycle, anchored on its financial year) whose invoice day falls after
- * `today`, plus the due offset. `today` is the property-local posting day (BR-MNY-06). A booking posted on the invoice day itself
- * goes with the following period: that day's recurring run may already be posted. A setting outside its range is a RangeError.
+ * OQ-215 / OQ-81 / BIL-04 / R26 (OQ-281): the due date of an add-to-invoice booking invoice: the property's next recurring due
+ * date after the current or already-triggered cycle. `referenceDay` is the property-local day the booking was confirmed or
+ * approved (BR-MNY-06), never the day a consumer happens to post it. Before the invoice day of the period containing it, that
+ * period's due date; on the invoice day itself, that period's due date while no recurring invoice run for the period has started
+ * (`currentRunStarted` false), else the following period's; after the invoice day (the day has passed), the following period's.
+ * An in-flight run is never altered: the booking invoice is a separate invoice either way. A setting outside its range is a
+ * RangeError.
  */
-export function nextRecurringDueDate(today: LocalDate, s: PeriodSettings): LocalDate {
-  const current = billingPeriodContaining(today, s);
-  if (current.issueDate > today) return current.dueDate;
+export function nextRecurringDueDate(
+  referenceDay: LocalDate,
+  s: PeriodSettings,
+  currentRunStarted: boolean,
+): LocalDate {
+  const current = billingPeriodContaining(referenceDay, s);
+  if (current.issueDate > referenceDay) return current.dueDate;
+  if (current.issueDate === referenceDay && !currentRunStarted) return current.dueDate;
   return billingPeriodContaining(addDays(current.end, 1), s).dueDate;
 }
