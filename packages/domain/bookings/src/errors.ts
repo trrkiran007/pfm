@@ -47,6 +47,8 @@ export const BookingErrorCodes = {
    * off for its property (422).
    */
   DEFAULTER_BLOCK_NEEDS_BILLING: 'DEFAULTER_BLOCK_NEEDS_BILLING',
+  /** I6 slice 8 (BKG-12, OQ-220): a deposit release of more than the deposit the booking holds (422). */
+  DEPOSIT_RELEASE_EXCEEDS_HELD: 'DEPOSIT_RELEASE_EXCEEDS_HELD',
 } as const;
 
 /**
