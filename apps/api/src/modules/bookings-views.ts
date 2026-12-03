@@ -155,7 +155,16 @@ export const quoteView = (v: QuoteView) => ({
       }),
   // BR-BKG-06 / AMN-05 (I6 slice 7): present only while the amenity blocks defaulters (days only, ADR-0008).
   ...(v.defaulter !== undefined
-    ? { defaulter: v.defaulter ? { blocked: v.defaulter.blocked, daysOverdue: v.defaulter.daysOverdue } : null }
+    ? {
+        defaulter: v.defaulter
+          ? {
+              blocked: v.defaulter.blocked,
+              daysOverdue: v.defaulter.daysOverdue,
+              // Fix F7: why it is blocked (overdue or unavailable); absent when not blocked.
+              ...(v.defaulter.reason ? { reason: v.defaulter.reason } : {}),
+            }
+          : null,
+      }
     : {}),
   // PAY-09 / OQ-246 (I6 slice 3 fix, R17): consumers only, present only while a convenience fee applies.
   ...(v.convenienceFees

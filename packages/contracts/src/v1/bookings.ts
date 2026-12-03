@@ -336,6 +336,16 @@ const QuoteConvenienceFees = z
   })
   .openapi('BookingQuoteConvenienceFees');
 
+/**
+ * Fix F6 (OQ-219): the staff override reason, counted as the domain and the 0092 column count it: 1 to 300 code points after
+ * trimming. The raw value is kept (the domain trims it), so that one rule decides and the transport never disagrees with it.
+ */
+const OVERRIDE_REASON_MAX = 300;
+const OverrideReasonSchema = z.string().refine((s) => {
+  const n = [...s.trim()].length;
+  return n >= 1 && n <= OVERRIDE_REASON_MAX;
+}, `must be 1 to ${OVERRIDE_REASON_MAX} characters after trimming`);
+
 /** BR-BKG-06 / AMN-05 (I6 slice 7): the defaulter status of the booking account on the property day (days only, ADR-0008). */
 const QuoteDefaulter = z
   .object({
@@ -347,8 +357,12 @@ const QuoteDefaulter = z
       description:
         'Days since the due date of the oldest overdue invoice (BR-BIL-06, property-local); 0 when nothing is overdue; null when the standing could not be read.',
     }),
+    reason: z.enum(['overdue', 'unavailable']).optional().openapi({
+      description:
+        'Fix F7 (I6 slice 7): present only while blocked: `overdue` when the account is more than defaulterDays overdue, `unavailable` when its standing could not be read in time (an outage, never debt).',
+    }),
   })
-  .openapi('BookingQuoteDefaulter');
+  .openapi('BookingQuoteDefaulter', { example: { blocked: true, daysOverdue: 12, reason: 'overdue' } });
 
 export const QuoteResponse = z
   .object({
@@ -477,9 +491,9 @@ export const CreateBookingBody = z
       description:
         'I6 slice 6 (BKG-06, OQ-214): required when staff name `offline`, refused with any other option (400 on offline).',
     }),
-    defaulterOverrideReason: z.string().min(1).max(300).nullish().openapi({
+    defaulterOverrideReason: OverrideReasonSchema.nullish().openapi({
       description:
-        "BR-BKG-06 / OQ-219 (I6 slice 7): staff only: why the booking is made over the amenity's defaulter block (1 to 300 characters after trimming). Stored on the booking and audited only when the block applied; ignored otherwise. A consumer naming it is 403 FORBIDDEN.",
+        "BR-BKG-06 / OQ-219 (I6 slice 7): staff only: why the booking is made over the amenity's defaulter block (1 to 300 characters after trimming, counted in code points as the domain and the database count them, fix F6). Stored on the booking and audited only when the block applied; ignored otherwise. A consumer naming it is 403 FORBIDDEN.",
       example: 'Dues settled at the desk today',
     }),
   })

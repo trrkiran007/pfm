@@ -474,11 +474,22 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   // I6 slice 7 (BR-BKG-06, OQ-219, ADR-0005): Receivables' published, read-only AccountStanding query, bound as the bookings
   // BookingStanding port; Bookings reads it once per creation outside every transaction, bounded in time by the deadline below.
   const accountStandingQuery = new AccountStandingQuery(receivablesDeps);
-  const bookingStanding: BookingStanding = { forParties: (input) => accountStandingQuery.forParties(input) };
+  // Fix F3 (OQ-219, OQ-290): the deadline is validated platform configuration; the database cancels the read (statement and lock
+  // timeout, set transaction-locally) 200 ms before it, so that a late read stops working instead of running on unseen.
+  const standingTimeoutMs = env.BOOKINGS_DEFAULTER_STANDING_TIMEOUT_MS;
+  const bookingStanding: BookingStanding = {
+    forParties: (input) =>
+      accountStandingQuery.forParties({ ...input, statementTimeoutMs: Math.max(1, standingTimeoutMs - 200) }),
+  };
   const bookingDeadline: Deadline = {
     within: <T>(work: Promise<T>, ms: number) =>
       new Promise<T>((resolve, reject) => {
-        const timer = setTimeout(() => reject(new Error('the account standing did not answer in time')), ms);
+        const timer = setTimeout(() => {
+          // Fix F2: named TimeoutError, so that the read is reported with reason timeout.
+          const late = new Error('the account standing did not answer in time');
+          late.name = 'TimeoutError';
+          reject(late);
+        }, ms);
         work.then(
           (v) => {
             clearTimeout(timer);
@@ -561,6 +572,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     credit: bookingCredit,
     standing: bookingStanding,
     deadline: bookingDeadline,
+    standingTimeoutMs,
     checkout: bookingCheckout,
     monitor: bookingsMonitor,
     photos: uploads,

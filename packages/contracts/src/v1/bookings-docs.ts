@@ -160,6 +160,7 @@ export const codes = {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND', 'FEATURE_DISABLED'],
+    422: ['DEFAULTER_BLOCK_NEEDS_BILLING'],
   },
   getAmenity: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   updateAmenity: {
@@ -167,6 +168,8 @@ export const codes = {
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND', 'FEATURE_DISABLED'],
     409: ['VERSION_CONFLICT', 'INVALID_STATE'],
+
+    422: ['DEFAULTER_BLOCK_NEEDS_BILLING'],
   },
   setAmenitySchedule: {
     400: ['VALIDATION_FAILED'],

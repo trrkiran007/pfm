@@ -416,11 +416,13 @@ describe('F12 / OQ-289 / R31 the defaulter block needs billing', () => {
     const off = await newAmenity(P, { eligibility: { blockDefaulters: false, defaulterDays: N } });
     const current = await h.get(`/properties/${P}/amenities/${off}`, admin);
     const turnOn = await h.patch(`/properties/${P}/amenities/${off}`, admin, {
-      eligibility: { ...current.body.eligibility, blockDefaulters: true },
-      version: current.body.version,
+      eligibility: { ...current.body.amenity.eligibility, blockDefaulters: true },
+      version: current.body.amenity.version,
     });
     expect([turnOn.status, turnOn.body.error?.code]).toEqual([422, 'DEFAULTER_BLOCK_NEEDS_BILLING']);
-    expect((await h.get(`/properties/${P}/amenities/${off}`, admin)).body.eligibility.blockDefaulters).toBe(false);
+    expect((await h.get(`/properties/${P}/amenities/${off}`, admin)).body.amenity.eligibility.blockDefaulters).toBe(
+      false,
+    );
     // (b) The block left on does not apply: under the lock nothing is read (no counter line) and the overdue consumer books.
     const from = h.logs().length;
     const tok = await resident('F-1');
