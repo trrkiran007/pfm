@@ -34,11 +34,6 @@ export {
 } from './booking-staff-payments';
 // I6 slice 4 (ADR-0006 step 5, OQ-212): the consumer of the Bookings decisions (the worker binds it).
 export { BookingSettlement, BOOKING_SETTLEMENT_CONSUMER, BOOKING_SETTLEMENT_EVENTS } from './booking-settlement';
-// I6 slice 7 (BR-BKG-06, AMN-05, OQ-20, OQ-219): the standing of accounts (oldest overdue due date, days, amount), batched.
-export {
-  AccountStandingQuery,
-  type AccountStanding,
-  type AccountStandingRequest,
-  type PartyStanding,
-  type PartyStandingRequest,
-} from './account-standing-query';
+// I6 slice 7 (BR-BKG-06, AMN-05, OQ-20, OQ-219): the standing of parties' accounts (account, oldest overdue due date), batched.
+// Fix F9: only what Bookings uses (no amounts, no lookup by account id).
+export { AccountStandingQuery, type PartyStanding, type PartyStandingRequest } from './account-standing-query';

@@ -215,6 +215,7 @@ export class BookingService {
             { tenantId: scope.tenantId, propertyId },
             input.unitId !== null ? { kind: 'unit', id: input.unitId } : { kind: 'member', id: booker.value.memberId },
             localDateInZone(this.d.clock.now(), scope.timezone),
+            { amenityId: input.amenityId, operation: 'create' },
           )
         : { kind: 'skipped' };
     // I6 slice 6 (BKG-06, OQ-214): staff offline money is checked before any hold: the whole total (no part payment), and a
@@ -633,8 +634,9 @@ export class BookingService {
       propertyId,
       after: bookingAudit(booking),
     });
-    // OQ-219: the accepted override, audited with the actor, the request, the account and the days overdue. The reason is held
-    // here and on the booking only; it never reaches a log line or an event (CLAUDE.md section 10).
+    // OQ-219: the accepted override, audited with the actor, the request, the account and the days overdue. Fix F1 (CLAUDE.md
+    // section 11, ADR-0014, OQ-16): the reason is free text, so the audit row keeps its length in code points, never its words
+    // (as credit.ts and its siblings do); the words live only on the booking and never reach a log line or an event.
     if (override.value) {
       await tx.audit.record({
         ...auditBy(actor, meta),
@@ -643,7 +645,7 @@ export class BookingService {
         entityId: booking.id,
         tenantId,
         propertyId,
-        after: { ...override.value, reason: booking.defaulterOverrideReason ?? null },
+        after: { ...override.value, reasonLength: [...(booking.defaulterOverrideReason ?? '')].length },
       });
     }
     await tx.outbox.append({

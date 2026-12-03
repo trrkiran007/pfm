@@ -230,7 +230,10 @@ export class SlotService {
 
     // ADR-0012 addendum B: the unit the body names is checked after the path checks; residency answers in its own
     // transaction, after the bookings read closed. F5: on the first slot's day, as creation checks it.
-    const party = e.value.staff ? ok(null) : await this.consumerParty(e.value, propertyId, actor, unitId, days[0]!);
+    // Fix F5 (BR-BKG-06): staff name the member, whom residency checks the same way (with the unit, if named).
+    const party = e.value.staff
+      ? await this.staffParty(e.value, propertyId, unitId, staffMemberId, days[0]!)
+      : await this.consumerParty(e.value, propertyId, actor, unitId, days[0]!);
     if (!party.ok) return party;
     // F2 (owner R12): a paid amenity of a property with billing disabled is 403 MODULE_DISABLED, before any pricing.
     if (read.value.quote.requiresPayment && !(await billingEnabled(this.d, e.value.tenantId, propertyId)))
@@ -245,16 +248,8 @@ export class SlotService {
       slots: read.value.slots,
     };
     // I6 slice 7 (BR-BKG-06, OQ-20): while the block is on, the defaulter status of the account the booking would be made against:
-    // the consumer's (as for credit), or for staff the unit they name, else the member they name in a property without units.
-    const account =
-      party.value ??
-      (e.value.staff
-        ? unitId !== null
-          ? ({ kind: 'unit', id: unitId } as const)
-          : staffMemberId !== null && !e.value.hasUnits
-            ? ({ kind: 'member', id: staffMemberId } as const)
-            : null
-        : null);
+    // the consumer's (as for credit), or for staff the unit or member they name as residency checked it (fix F5).
+    const account = party.value;
     const defaulter = read.value.amenity.eligibility.blockDefaulters
       ? {
           defaulter:
@@ -262,7 +257,10 @@ export class SlotService {
               ? null
               : quoteDefaulter(
                   read.value.amenity,
-                  await readStanding(this.d, scope, account, localDateInZone(this.d.clock.now(), e.value.timezone)),
+                  await readStanding(this.d, scope, account, localDateInZone(this.d.clock.now(), e.value.timezone), {
+                    amenityId: req.amenityId,
+                    operation: 'quote',
+                  }),
                 ),
         }
       : {};
@@ -312,6 +310,40 @@ export class SlotService {
     }
     if (e.hasUnits || memberId === null) return ok(null);
     return ok({ kind: 'member', id: memberId });
+  }
+
+  /**
+   * Fix F5 (BR-BKG-06, OQ-20, ADR-0005): the account a staff booking would be made against, checked through residency's published
+   * query as creation checks it: the member staff name must be a member of this property (else 400 on memberId) and, when they
+   * name a unit, occupy it on the first slot's day (else 400 on unitId); then the unit's account, or the member's in a property
+   * without units. A unit named without its member cannot be checked there, so the quote names no account (defaulter null).
+   */
+  private async staffParty(
+    e: Entered,
+    propertyId: string,
+    unitId: string | null,
+    memberId: string | null,
+    firstDay: LocalDate,
+  ): R<BookingCreditParty | null> {
+    if (memberId === null) return ok(null);
+    const eligibility = await this.d.members.bookingEligibility({
+      tenantId: e.tenantId,
+      propertyId,
+      memberId,
+      unitId,
+      onDate: firstDay,
+    });
+    if (!eligibility)
+      return err(
+        domainError(AppErrorCodes.VALIDATION_FAILED, 'Validation failed', [
+          { field: 'memberId', message: 'must name a member of this property' },
+        ]),
+      );
+    if (unitId !== null) {
+      if (!eligibility.occupancy) return err(unitError('must name a unit the member occupies in this property'));
+      return ok({ kind: 'unit', id: unitId });
+    }
+    return ok(e.hasUnits ? null : { kind: 'member', id: memberId });
   }
 
   /**

@@ -588,7 +588,7 @@ describe('BR-BKG-06 the quote explains the block before a hold', () => {
   it('F5 / BR-BKG-06: a staff quote naming a unit without its member cannot be checked: defaulter null, nothing read', async () => {
     const probe = newProbe({ due: '2026-10-02' });
     const r = await quote(probe, staff);
-    expect(r.ok, JSON.stringify(r)).toBe(true);
+    expect(r.ok).toBe(true);
     expect(r.ok && r.value.defaulter).toBeNull();
     expect(probe.standingCalls).toEqual([]);
   });

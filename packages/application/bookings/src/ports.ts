@@ -124,18 +124,20 @@ export interface BookingCredit {
  * I6 slice 7 (BR-BKG-06, AMN-05, OQ-20, OQ-219; ADR-0005): Receivables' published AccountStanding query, declared structurally so
  * this context never imports receivables. Composition binds it to `AccountStandingQuery.forParties` of receivables' public.ts.
  * Read-only, batched and possibly stale; called outside every bookings transaction, once per creation or quote. Answers follow
- * the order of `parties`; a party without an account owes nothing (`accountId` null).
+ * the order of `parties`; a party without an account owes nothing (`accountId` null). Fix F9: only what Bookings uses (the days
+ * are counted by the domain of Bookings; no amount).
  */
 export interface BookingStandingAnswer {
   readonly party: BookingCreditParty;
   readonly accountId: string | null;
   /** The due date of the account's oldest invoice `is_overdue` marks on `today`; null when nothing is overdue. */
   readonly oldestOverdueDueDate: LocalDate | null;
-  readonly daysOverdue: number;
-  readonly overdueMinor: bigint;
 }
 
-/** I6 slice 7 (OQ-219): a time bound for a published query (implemented with timers by the composition root). */
+/**
+ * I6 slice 7 (OQ-219): a time bound for a published query (implemented with timers by the composition root). `within` settles as
+ * `work` does, or rejects with an error named `TimeoutError` once `ms` have passed (fix F2: the timeout is reported as such).
+ */
 export interface Deadline {
   within<T>(work: Promise<T>, ms: number): Promise<T>;
 }
@@ -675,15 +677,16 @@ export interface BookingsDeps {
   /** I6 slice 7 (BR-BKG-06, OQ-219): Receivables' published AccountStanding query (the defaulter block). */
   readonly standing: BookingStanding;
   /**
-   * I6 slice 7 (OQ-219): how long creation and the quote wait for the standing before treating it as unavailable (fail closed for
-   * consumers). Default 2000 ms; tests shorten it.
+   * I6 slice 7 (OQ-219), fix F2/F3: how long creation and the quote wait for the standing before treating it as unavailable (fail
+   * closed for consumers). Required: the composition root reads it from the validated platform configuration
+   * (BOOKINGS_DEFAULTER_STANDING_TIMEOUT_MS, default 2000).
    */
-  readonly standingTimeoutMs?: number | undefined;
+  readonly standingTimeoutMs: number;
   /**
-   * I6 slice 7 (OQ-219): bounds a cross-context read in time: `within` settles as `work` does, or rejects once `ms` have passed.
-   * Bound by the composition root (the application has no timers); without it the standing read is not time-bounded.
+   * I6 slice 7 (OQ-219), fix F2: bounds a cross-context read in time: `within` settles as `work` does, or rejects with a
+   * TimeoutError once `ms` have passed. Required and bound by the composition root (the application has no timers).
    */
-  readonly deadline?: Deadline | undefined;
+  readonly deadline: Deadline;
   /** I6 slice 3 (OQ-147): Receivables' published booking checkout command (absent where no order is opened). */
   readonly checkout?: BookingCheckout | undefined;
   /** I6 slice 2 fix F6: invariant metrics and alerts (absent in tests that do not observe them). */

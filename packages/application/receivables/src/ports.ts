@@ -640,13 +640,16 @@ export interface AccountRepository {
   /** Writes the caches and the sequence after one ledger row, and bumps the version. */
   advance(id: string, next: { balance: bigint; advance: bigint; ledgerSeq: number }): Promise<void>;
   /**
-   * I6 slice 7 (BR-BKG-06, OQ-219): the accounts of the property named by id or by party, each with its invoices that may be
-   * overdue on `today` (posted or partially paid, due before today, not deleted), in one statement for the whole batch, read
-   * without a lock. An id or party the property does not hold is answered nothing. The caller re-checks with `isOverdue`.
+   * I6 slice 7 (BR-BKG-06, OQ-219): the accounts of the property named by party (unit or member), each with its invoices that may
+   * be overdue on `today` (posted or partially paid, due before today, not deleted), in one statement for the whole batch, read
+   * without a lock. A party the property does not hold is answered nothing. The caller re-checks with `isOverdue`. Fix F2/F3: required;
+   * the read is cancelled by the database after `timeoutMs` (statement and lock timeout, transaction-local) and then rejects with
+   * an error named `TimeoutError`.
    */
-  standingOf?(
-    keys: { readonly accountIds: readonly string[]; readonly parties: readonly AccountParty[] },
+  standingOf(
+    parties: readonly AccountParty[],
     today: LocalDate,
+    opts: { readonly timeoutMs: number },
   ): Promise<StandingRow[]>;
 }
 

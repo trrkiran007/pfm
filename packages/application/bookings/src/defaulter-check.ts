@@ -7,8 +7,10 @@ import {
 import { err, ok, type DomainError, type LocalDate, type Result } from '@propsquare/shared-kernel';
 import type { BookingCreditParty, BookingsDeps } from './ports';
 
-/** OQ-219: how long the standing is waited for when no other value is configured. */
-const DEFAULT_STANDING_TIMEOUT_MS = 2_000;
+/** Fix F2 (NFR-13): the counter of standing reads that did not answer (labels: ids, operation and reason only). */
+export const STANDING_UNAVAILABLE_METRIC = 'bookings_defaulter_standing_unavailable_total';
+/** Fix F2 (NFR-13): the alert raised with every unavailable standing read (the rule on its rate is I8 operations work). */
+export const STANDING_UNAVAILABLE_ALERT = 'bookings_defaulter_standing_unavailable';
 
 /**
  * I6 slice 7 (BR-BKG-06, OQ-219): what the read of the booking account's standing gave, before the booking transaction opens.
@@ -25,17 +27,37 @@ export type StandingRead =
     }
   | { readonly kind: 'unavailable' };
 
+/** Fix F2: where an unavailable read happened, for the monitor (ids only). */
+export interface StandingReadSite {
+  readonly amenityId: string;
+  readonly operation: 'create' | 'quote';
+}
+
 /**
  * BR-BKG-06 / ADR-0005: asks Receivables' published AccountStanding query for one party's account, once, outside every bookings
- * transaction. A thrown error, an answer without the party, or no answer within the timeout is `unavailable`: never an exception.
+ * transaction, bounded by the deadline for the configured time. A thrown error, an answer without the party, or no answer in time
+ * is `unavailable`: never an exception, and never silent (fix F2): it is counted and alerted with the ids and the reason
+ * (`timeout` when the deadline or the database's statement or lock timeout ended it, `error` otherwise), never a message.
  */
 export async function readStanding(
   d: BookingsDeps,
   scope: { readonly tenantId: string; readonly propertyId: string },
   party: BookingCreditParty,
   today: LocalDate,
+  site: StandingReadSite,
 ): Promise<StandingRead> {
-  const unavailable: StandingRead = { kind: 'unavailable' };
+  const unavailable = (reason: 'timeout' | 'error'): StandingRead => {
+    const attrs = {
+      tenantId: scope.tenantId,
+      propertyId: scope.propertyId,
+      amenityId: site.amenityId,
+      operation: site.operation,
+      reason,
+    };
+    d.monitor?.count(STANDING_UNAVAILABLE_METRIC, attrs);
+    d.monitor?.alert(STANDING_UNAVAILABLE_ALERT, attrs);
+    return { kind: 'unavailable' };
+  };
   try {
     const work = d.standing.forParties({
       tenantId: scope.tenantId,
@@ -43,15 +65,13 @@ export async function readStanding(
       parties: [party],
       today,
     });
-    const answers = await (d.deadline
-      ? d.deadline.within(work, d.standingTimeoutMs ?? DEFAULT_STANDING_TIMEOUT_MS)
-      : work);
+    const answers = await d.deadline.within(work, d.standingTimeoutMs);
     const found = answers.find((a) => a.party.kind === party.kind && a.party.id === party.id);
-    if (!found) return unavailable;
+    if (!found) return unavailable('error');
     return { kind: 'read', accountId: found.accountId, oldestOverdueDueDate: found.oldestOverdueDueDate, today };
-  } catch {
+  } catch (e) {
     // A failing or late query is a refusal for consumers (fail closed), never a 500 (OQ-219).
-    return unavailable;
+    return unavailable(e instanceof Error && e.name === 'TimeoutError' ? 'timeout' : 'error');
   }
 }
 
@@ -91,13 +111,19 @@ export function decideDefaulter(
   });
 }
 
-/** BR-BKG-06: what the quote shows while the amenity's block is on (null days when the standing could not be read). */
+/**
+ * BR-BKG-06: what the quote shows while the amenity's block is on (null days when the standing could not be read). Fix F7: while
+ * blocked, `reason` says why: `overdue` (the account is more than N days overdue) or `unavailable` (the standing could not be read),
+ * so an outage is never shown as debt; absent when not blocked.
+ */
 export interface QuoteDefaulter {
   readonly blocked: boolean;
   readonly daysOverdue: number | null;
+  readonly reason?: 'overdue' | 'unavailable';
 }
 
 export function quoteDefaulter(amenity: Amenity, standing: StandingRead): QuoteDefaulter {
-  if (standing.kind !== 'read') return { blocked: true, daysOverdue: null };
-  return defaulterStatus(standing, amenity.eligibility.defaulterDays, standing.today);
+  if (standing.kind !== 'read') return { blocked: true, daysOverdue: null, reason: 'unavailable' };
+  const status = defaulterStatus(standing, amenity.eligibility.defaulterDays, standing.today);
+  return status.blocked ? { ...status, reason: 'overdue' } : status;
 }
