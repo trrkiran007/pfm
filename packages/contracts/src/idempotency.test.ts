@@ -102,6 +102,9 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/bookings/{bookingId}/pay-from-credit',
       // I6 slice 4 fix F13 (ADR-0007, R14, OQ-113 ruling: appended): switching a held booking's payment option. Appended last.
       'POST /properties/{propertyId}/bookings/{bookingId}/payment-option',
+      // I6 slice 8 (ADR-0007, BKG-12, OQ-220, OQ-113 ruling: appended): a deposit decision gives money back as credit, so a repeated
+      // request must answer the first decision. Appended last; the existing entries are unchanged.
+      'POST /properties/{propertyId}/bookings/{bookingId}/deposit-release',
     ]);
   });
 });
