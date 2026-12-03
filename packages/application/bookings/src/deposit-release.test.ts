@@ -474,7 +474,7 @@ describe('BKG-12 / OQ-220 the system sweep with bkg.deposit_release off', () => 
     const deps: BookingJobsDeps = {
       uow: { run: async <T>(_t: string, fn: (t: BookingJobTx) => Promise<T>) => fn(tx) },
       clock: { now: () => now },
-      ids: { next: () => `0195f3a0-0000-7000-8000-0000000007${String(n++).padStart(2, '0')}` },
+      ids: { next: () => `0195f3a0-0000-7000-8000-0000000007${String(n++).padStart(2, '0')}` as never },
       batchSize: 10,
       monitor: {
         count: () => undefined,

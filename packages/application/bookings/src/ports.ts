@@ -17,6 +17,8 @@ import type {
   BookingSettings,
   BookingState,
   CancellationTier,
+  DepositDecidedBy,
+  DepositDecisionState,
   LimitUsage,
   OccupancyType,
   PriceTable,
@@ -370,7 +372,7 @@ export interface ModuleReader {
 
 /** P1 feature flags from tenancy (Q-12). */
 export interface FeatureFlagReader {
-  isEnabled(tenantId: string, key: 'amn.structure_link' | 'bkg.attendance'): Promise<boolean>;
+  isEnabled(tenantId: string, key: 'amn.structure_link' | 'bkg.attendance' | 'bkg.deposit_release'): Promise<boolean>;
 }
 
 /**
@@ -542,8 +544,48 @@ export interface BookingsTx {
   readonly inbox: BookingInbox;
   /** I6 slice 4 (OQ-216): the money decisions of bookings (one per payment). */
   readonly payments: BookingPaymentRepository;
+  /** I6 slice 8 (BKG-12, migration 0108): the deposit decisions (absent where not wired; reads then show none). */
+  readonly deposits?: BookingDepositRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
+}
+
+/**
+ * I6 slice 8 (BKG-12, OQ-220, migration 0108): the one decision about a paid booking's deposit, made by staff or by the system's
+ * sweep. Append-only: a decision is never changed. `reason` is the deduction's reason (staff only, never in events or audit).
+ */
+export interface BookingDepositRow {
+  readonly id: string;
+  readonly tenantId: string;
+  readonly propertyId: string;
+  readonly bookingId: string;
+  /** The account the booking's money came from (the credit goes back to it). */
+  readonly accountId: string;
+  readonly state: DepositDecisionState;
+  readonly heldMinor: bigint;
+  readonly releasedMinor: bigint;
+  readonly deductedMinor: bigint;
+  readonly reason: string | null;
+  readonly decidedBy: DepositDecidedBy;
+  readonly decidedAt: Date;
+  /** The staff user who decided; null for the system. */
+  readonly decidedByUserId: string | null;
+}
+
+export interface BookingDepositRepository {
+  /** The decisions of these bookings (batched, API-08). */
+  ofBookings(bookingIds: readonly string[]): Promise<BookingDepositRow[]>;
+  /** Inserts the decision; a second decision for the booking is refused by the database (unique, 23505 -> CONFLICT). */
+  insert(row: BookingDepositRow): Promise<void>;
+}
+
+/** I6 slice 8 (OQ-220): tenant-wide access for the flag-off deposit sweep. */
+export interface DepositSweepJobRepository {
+  /**
+   * Paid bookings (a deposit above 0 and a payment decision that placed them) in a releasable status whose end is at or before
+   * `now` and whose deposit is undecided, locked FOR UPDATE SKIP LOCKED, at most `limit`, oldest end first.
+   */
+  claimEnded(now: Date, limit: number): Promise<Booking[]>;
 }
 
 /** ADR-0006 inbox of the bookings context: `(consumer, event id)` is recorded once. */
@@ -608,6 +650,9 @@ export interface BookingJobTx {
   readonly pendingStarts?: PendingStartJobRepository;
   /** I6 slice 5 (OQ-210): the payment decisions a refund-due event names its account from. */
   readonly payments?: Pick<BookingPaymentRepository, 'ofBooking'>;
+  /** I6 slice 8 (OQ-220): the deposit decisions and the flag-off sweep (absent where the sweep is not wired). */
+  readonly deposits?: BookingDepositRepository;
+  readonly depositSweep?: DepositSweepJobRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
 }

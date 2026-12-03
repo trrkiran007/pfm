@@ -56,11 +56,29 @@ export interface BookingDto {
    * with an override only (never on a consumer's read or `/me`).
    */
   readonly defaulterOverrideReason?: string;
+  /**
+   * I6 slice 8 (BKG-12): the deposit of a booking that took one: held, or the decision (released, partially released, forfeited),
+   * refunded with a cancellation or rejection, or not taken (a hold that never confirmed). The deduction reason is on staff answers
+   * only (never on a consumer's read or `/me`). Absent for a booking without a deposit and on responses stored before.
+   */
+  readonly deposit?: BookingDepositDto | null;
   readonly paymentRefs?: {
     readonly offlinePaymentId: string | null;
     readonly receiptId: string | null;
     readonly invoiceId: string | null;
   };
+}
+
+/** BKG-12: a booking's deposit as the API shows it (integer paise as decimal strings). */
+export interface BookingDepositDto {
+  readonly state: 'held' | 'released' | 'partially_released' | 'forfeited' | 'refunded' | 'not_taken';
+  readonly heldMinor: string;
+  readonly releasedMinor: string | null;
+  readonly deductedMinor: string | null;
+  readonly decidedBy: 'staff' | 'system' | null;
+  readonly decidedAt: string | null;
+  /** Staff answers only: the deduction reason (null when none). */
+  readonly reason?: string | null;
 }
 
 /** BR-BKG-05: the parts of a refund, integer paise as decimal strings. */

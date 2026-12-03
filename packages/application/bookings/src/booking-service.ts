@@ -52,6 +52,7 @@ import { BookingEvents, bookingPayload } from './events';
 import { bookingAudit } from './booking-audit';
 import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
+import { depositsOf, withDeposit } from './deposit-release';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R, StaffOfflineDetails } from './ports';
 import { StaffBookingSettlement, isStaffSettled, isStoredStaffRefusal, storedRefusalError } from './staff-booking';
 import { billingDisabled, billingEnabled, priceSelection, reportInvariant } from './quote-charge';
@@ -780,11 +781,13 @@ export class BookingService {
       ? await this.d.members.memberIdForUser({ tenantId: e.value.tenantId, propertyId, userId: actor.userId })
       : null;
     const scope = { ...e.value, own };
-    const found = await this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+    const read = await this.d.uow.run({ tenantId: e.value.tenantId, propertyId, userId: actor.userId }, async (tx) => {
       const b = await tx.bookings.get(bookingId);
       if (!b || (own && (memberId === null || b.memberId !== memberId))) return null;
-      return b;
+      // I6 slice 8 (BKG-12): its deposit decision, in the same read.
+      return { b, deposit: (await depositsOf(tx.deposits, [b])).get(b.id) ?? null };
     });
+    const found = read?.b ?? null;
     if (!found)
       return notFoundAudited(
         this.d,
@@ -796,7 +799,9 @@ export class BookingService {
         meta,
       );
     // OQ-219: the override reason is shown to staff only, never on a consumer's read or on `/me`.
-    return ok((await this.withRefs(e.value.tenantId, propertyId, [toBookingDto(found, { staff: !own })]))[0]!);
+    // BKG-12: the deposit reason likewise (staff only).
+    const dto = withDeposit(toBookingDto(found, { staff: !own }), found, read?.deposit ?? null, !own);
+    return ok((await this.withRefs(e.value.tenantId, propertyId, [dto]))[0]!);
   }
 
   private async readPage(
@@ -808,14 +813,21 @@ export class BookingService {
     cursor: string | undefined,
     staffView: boolean,
   ): R<Page<BookingDto>> {
-    const page = await this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: actor.userId }, (tx) =>
-      tx.bookings.list(filter, { limit, ...(cursor ? { cursor } : {}) }),
+    const { page, deposits } = await this.d.uow.run(
+      { tenantId: e.tenantId, propertyId, userId: actor.userId },
+      async (tx) => {
+        const page = await tx.bookings.list(filter, { limit, ...(cursor ? { cursor } : {}) });
+        // I6 slice 8 (BKG-12): the deposit decisions of the page, one batched read (API-08).
+        return { page, deposits: await depositsOf(tx.deposits, page.items) };
+      },
     );
     return ok({
       items: await this.withRefs(
         e.tenantId,
         propertyId,
-        page.items.map((b) => toBookingDto(b, { staff: staffView })),
+        page.items.map((b) =>
+          withDeposit(toBookingDto(b, { staff: staffView }), b, deposits.get(b.id) ?? null, staffView),
+        ),
       ),
       nextCursor: page.nextCursor,
     });

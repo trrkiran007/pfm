@@ -4,6 +4,7 @@ import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingEvents, lifecyclePayload } from './events';
 import { appendRefundDue } from './refunds';
 import { recordHoldExpiry } from './hold-expiry';
+import { releaseEndedDepositsIn } from './deposit-release';
 import type { BookingJobTx, BookingJobsUnitOfWork, BookingsMonitor } from './ports';
 
 export interface BookingJobsDeps {
@@ -14,6 +15,11 @@ export interface BookingJobsDeps {
   readonly batchSize: number;
   /** I6 slice 5 fix F7 (NFR-13): alerts of the sweep (a refund no decision names an account for), ids only. */
   readonly monitor?: BookingsMonitor | undefined;
+  /**
+   * I6 slice 8 (OQ-220): the tenant's `bkg.deposit_release` flag. The deposit sweep runs only where it is wired and the flag is
+   * off (with the flag on, staff decide).
+   */
+  readonly flags?: { isEnabled(tenantId: string, key: 'bkg.deposit_release'): Promise<boolean> } | undefined;
 }
 
 export interface ReminderDispatchOutcome {
@@ -108,6 +114,21 @@ export class BookingScheduledJobs {
     const now = this.d.clock.now();
     return this.d.uow.run(tenantId, (tx) =>
       rejectUndecidedAtStartIn(tx, this.d.ids, now, this.d.batchSize, this.d.monitor),
+    );
+  }
+
+  /**
+   * OQ-220 (I6 slice 8): one batch of the flag-off deposit sweep in its own tenant transaction (see releaseEndedDepositsIn). With
+   * `bkg.deposit_release` on (staff decide), or no flag reader wired, nothing is released. The flag is read before the
+   * transaction opens.
+   */
+  async releaseEndedDepositBatch(tenantId: string): Promise<BatchResult<{ readonly released: number }>> {
+    const flags = this.d.flags;
+    if (!flags || (await flags.isEnabled(tenantId, 'bkg.deposit_release')))
+      return { outcome: { released: 0 }, more: false };
+    const now = this.d.clock.now();
+    return this.d.uow.run(tenantId, (tx) =>
+      releaseEndedDepositsIn(tx, this.d.ids, now, this.d.batchSize, this.d.monitor),
     );
   }
 }

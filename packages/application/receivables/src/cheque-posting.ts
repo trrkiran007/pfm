@@ -420,86 +420,91 @@ async function settleFromRefundLots(
   start: { seq: number; balance: bigint; advance: bigint },
   touched: readonly InvoiceRow[],
 ): Promise<RefundDebt[]> {
-  const lotOf = tx.credit.bookingRefundLotOf;
-  if (!lotOf) return [];
+  const refundLotOf = tx.credit.bookingRefundLotOf;
+  const depositLotOf = tx.credit.depositReleaseLotOf;
+  if (!refundLotOf && !depositLotOf) return [];
   const debts: RefundDebt[] = [];
   let state = start;
-  for (const invoice of [...touched].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))) {
+  for (const touchedInvoice of [...touched].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))) {
+    let invoice = touchedInvoice;
     if (invoice.status !== 'posted' && invoice.status !== 'partially_paid') continue;
-    const lotId = await lotOf.call(tx.credit, invoice.id);
-    if (lotId === null) continue;
-    const lots = (await tx.credit.lotsOfMany([account.id])).get(account.id) ?? [];
-    const lot = lots.find((l) => l.id === lotId);
-    const plan = must(
-      refundLotReapplication({
-        lotRemainingMinor: lot ? lot.remainingMinor : 0n,
-        invoiceTotalMinor: invoice.totalMinor,
-        invoicePaidMinor: invoice.amountPaidMinor,
-      }),
-    );
-    if (plan.appliedMinor > 0n) {
-      const applicationId = ctx.ids.next();
-      await tx.credit.insertApplication(
-        {
-          id: applicationId,
-          accountId: account.id,
-          lotId,
-          invoiceId: invoice.id,
-          reversesId: null,
-          amountMinor: plan.appliedMinor,
-        },
-        null,
+    // I6 slice 8 (BKG-12, R13, BR-MNY-04): the unspent deposit-release credit is taken back first, then the refund lot (slice 5).
+    const deposit = depositLotOf ? await depositLotOf.call(tx.credit, invoice.id) : null;
+    const refund = refundLotOf ? await refundLotOf.call(tx.credit, invoice.id) : null;
+    const lotIds = [deposit, refund].filter((x): x is string => x !== null);
+    for (const [index, lotId] of lotIds.entries()) {
+      const last = index === lotIds.length - 1;
+      const lots = (await tx.credit.lotsOfMany([account.id])).get(account.id) ?? [];
+      const lot = lots.find((l) => l.id === lotId);
+      const plan = must(
+        refundLotReapplication({
+          lotRemainingMinor: lot ? lot.remainingMinor : 0n,
+          invoiceTotalMinor: invoice.totalMinor,
+          invoicePaidMinor: invoice.amountPaidMinor,
+        }),
       );
-      const step = must(nextLedgerEntry(state, { balanceDelta: -plan.appliedMinor, advanceDelta: -plan.appliedMinor }));
-      await tx.ledger.append({
-        accountId: account.id,
-        seq: step.seq,
-        businessDate: gate.today,
-        entryType: 'credit_applied',
-        refType: 'credit_application',
-        balanceDelta: -plan.appliedMinor,
-        advanceDelta: -plan.appliedMinor,
-        balanceAfter: step.balanceAfter,
-        advanceAfter: step.advanceAfter,
-        refId: applicationId,
-      });
-      await tx.accounts.advance(account.id, {
-        balance: step.balanceAfter,
-        advance: step.advanceAfter,
-        ledgerSeq: step.seq,
-      });
-      state = { seq: step.seq, balance: step.balanceAfter, advance: step.advanceAfter };
-      const paid = invoice.amountPaidMinor + plan.appliedMinor;
-      // CLAUDE.md section 12: the settlement moves through the invoice machine, never by assignment.
-      const settled = must(settlementOf(invoice.totalMinor, paid));
-      const status =
-        settled === invoice.status
-          ? invoice.status
-          : must(invoiceMachine.transition(invoice.status as InvoiceState, settled));
-      if (
-        !(await tx.invoices.update(
-          { ...invoice, status, amountPaidMinor: paid, version: invoice.version + 1 },
-          invoice.version,
-        ))
-      )
-        abort(versionConflict());
-    }
-    if (plan.debtMinor > 0n) {
-      await tx.audit.record({
-        action: 'receivables.booking.refund_debt',
-        entityType: 'invoice',
-        entityId: invoice.id,
-        tenantId: ctx.tenantId,
-        propertyId: ctx.propertyId,
-        ...auditBy(ctx.actor, ctx.meta),
-        after: {
-          invoiceId: invoice.id,
-          lotId,
-          appliedMinor: plan.appliedMinor.toString(),
-          debtMinor: plan.debtMinor.toString(),
-        },
-      });
-      debts.push({ invoiceId: invoice.id, lotId, appliedMinor: plan.appliedMinor, debtMinor: plan.debtMinor });
+      if (plan.appliedMinor > 0n) {
+        const applicationId = ctx.ids.next();
+        await tx.credit.insertApplication(
+          {
+            id: applicationId,
+            accountId: account.id,
+            lotId,
+            invoiceId: invoice.id,
+            reversesId: null,
+            amountMinor: plan.appliedMinor,
+          },
+          null,
+        );
+        const step = must(
+          nextLedgerEntry(state, { balanceDelta: -plan.appliedMinor, advanceDelta: -plan.appliedMinor }),
+        );
+        await tx.ledger.append({
+          accountId: account.id,
+          seq: step.seq,
+          businessDate: gate.today,
+          entryType: 'credit_applied',
+          refType: 'credit_application',
+          balanceDelta: -plan.appliedMinor,
+          advanceDelta: -plan.appliedMinor,
+          balanceAfter: step.balanceAfter,
+          advanceAfter: step.advanceAfter,
+          refId: applicationId,
+        });
+        await tx.accounts.advance(account.id, {
+          balance: step.balanceAfter,
+          advance: step.advanceAfter,
+          ledgerSeq: step.seq,
+        });
+        state = { seq: step.seq, balance: step.balanceAfter, advance: step.advanceAfter };
+        const paid = invoice.amountPaidMinor + plan.appliedMinor;
+        // CLAUDE.md section 12: the settlement moves through the invoice machine, never by assignment.
+        const settled = must(settlementOf(invoice.totalMinor, paid));
+        const status =
+          settled === invoice.status
+            ? invoice.status
+            : must(invoiceMachine.transition(invoice.status as InvoiceState, settled));
+        const next = { ...invoice, status, amountPaidMinor: paid, version: invoice.version + 1 };
+        if (!(await tx.invoices.update(next, invoice.version))) abort(versionConflict());
+        invoice = next;
+      }
+      if (last && plan.debtMinor > 0n) {
+        await tx.audit.record({
+          action: 'receivables.booking.refund_debt',
+          entityType: 'invoice',
+          entityId: invoice.id,
+          tenantId: ctx.tenantId,
+          propertyId: ctx.propertyId,
+          ...auditBy(ctx.actor, ctx.meta),
+          after: {
+            invoiceId: invoice.id,
+            lotId,
+            appliedMinor: plan.appliedMinor.toString(),
+            debtMinor: plan.debtMinor.toString(),
+          },
+        });
+        debts.push({ invoiceId: invoice.id, lotId, appliedMinor: plan.appliedMinor, debtMinor: plan.debtMinor });
+      }
     }
   }
   return debts;
