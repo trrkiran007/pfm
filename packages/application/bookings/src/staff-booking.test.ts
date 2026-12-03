@@ -140,6 +140,7 @@ function fakeDeps(probe: Probe): BookingsDeps {
         probe.bookings.push(b);
       },
       addReminders: async () => undefined,
+      voidReminders: async () => undefined,
       get: async (id: string) => probe.bookings.find((b) => b.id === id) ?? null,
       update: async (b: Booking, version: number) => {
         const i = probe.bookings.findIndex((x) => x.id === b.id && x.version === version);
@@ -326,15 +327,15 @@ describe('BKG-06 / OQ-214 a staff booking paid offline', () => {
     }
   });
 
-  it('ADR-0006: a refusal of Receivables after the hold passes on; no decision is written and the hold stays to expire', async () => {
+  it('ADR-0006 / OQ-283: a refusal of Receivables after the hold passes on; no decision is written and the hold is released at once (R28)', async () => {
     const probe = newProbe({
       recorded: err(domainError('COLLECTING_ENTITY_CHANGED', 'changed', [{ reason: 'entity_changed' }])) as never,
     });
     const r = await create(probe, staff);
     expect(!r.ok && r.error.code).toBe('COLLECTING_ENTITY_CHANGED');
-    expect(probe.bookings[0]).toMatchObject({ status: 'held', paymentOption: 'offline' });
+    expect(probe.bookings[0]).toMatchObject({ status: 'cancelled', paymentOption: 'offline' });
     expect(probe.rows).toHaveLength(0);
-    expect(probe.outbox.map((e) => e.type)).toEqual(['bookings.booking.created.v1']);
+    expect(probe.outbox.map((e) => e.type)).toEqual(['bookings.booking.created.v1', 'bookings.booking.cancelled.v1']);
   });
 
   it('ADR-0007: a replay of the key resumes the same booking (Receivables idempotent per booking); no second hold', async () => {
