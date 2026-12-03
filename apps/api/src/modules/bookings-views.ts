@@ -211,6 +211,8 @@ export const bookingView = (b: BookingDto) => ({
     : null,
   // I6 slice 6 (BKG-06, API-08): the Receivables ids of a paid booking where known; absent when not read with them.
   ...(b.paymentRefs ? { paymentRefs: { ...b.paymentRefs } } : {}),
+  // I6 slice 6 fix F11 (OQ-125): the duplicate-reference warning of a staff offline creation (payment ids only).
+  ...(b.duplicateReference ? { duplicateReference: { paymentIds: [...b.duplicateReference.paymentIds] } } : {}),
 });
 
 /** OQ-56 (I6 slice 5): the cancellation preview (paise as decimal strings, the instant it was computed for). */
