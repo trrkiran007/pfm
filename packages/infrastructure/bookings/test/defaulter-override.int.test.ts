@@ -133,3 +133,54 @@ describe('BR-BKG-06 / OQ-219 the override reason is stored on the booking (0092 
     expect(await inTx(ids.next(), property, (r) => r.get(b.id))).toBeNull();
   });
 });
+
+describe('F8 / OQ-219 / migration 0107 the override reason is fixed once the booking is written', () => {
+  const update = (tenant: string, property: string, sql: string, params: unknown[]) =>
+    codeOf(
+      withTenantTransaction(db.appPool, { tenantId: tenant, propertyId: property }, (tx) =>
+        tx.client.query(sql, params),
+      ),
+    );
+
+  it('0107: changing, clearing or adding an override reason after insert is refused (check violation 23514) for the runtime role', async () => {
+    const tenant = ids.next();
+    const property = ids.next();
+    const amenity = await seedAmenity(tenant, property);
+    const withReason = freeBooking(tenant, property, amenity, 'Dues cleared at the desk');
+    const without = freeBooking(tenant, property, amenity);
+    const later = {
+      ...without,
+      startsAt: new Date(END.getTime() + 3_600_000),
+      endsAt: new Date(END.getTime() + 7_200_000),
+    };
+    const laterBlocked = { ...later, blockedUntil: later.endsAt };
+    await inTx(tenant, property, (r) => r.insert(withReason));
+    await inTx(tenant, property, (r) => r.insert(laterBlocked));
+    const set = `UPDATE bookings.booking SET defaulter_override_reason = $2 WHERE id = $1`;
+    expect(await update(tenant, property, set, [withReason.id, 'Changed later'])).toBe('23514');
+    expect(await update(tenant, property, set, [withReason.id, null])).toBe('23514');
+    expect(await update(tenant, property, set, [laterBlocked.id, 'Added later'])).toBe('23514');
+    expect(await stored(withReason.id)).toBe('Dues cleared at the desk');
+    expect(await stored(laterBlocked.id)).toBeNull();
+  });
+
+  it('0107: the other writable columns still change (updated_at, version), and the earlier guard still holds (member fixed)', async () => {
+    const tenant = ids.next();
+    const property = ids.next();
+    const amenity = await seedAmenity(tenant, property);
+    const b = freeBooking(tenant, property, amenity, 'Synthetic override');
+    await inTx(tenant, property, (r) => r.insert(b));
+    expect(
+      await update(
+        tenant,
+        property,
+        `UPDATE bookings.booking SET updated_at = now(), version = version + 1 WHERE id = $1`,
+        [b.id],
+      ),
+    ).toBeNull();
+    expect(
+      await update(tenant, property, `UPDATE bookings.booking SET member_id = $2 WHERE id = $1`, [b.id, ids.next()]),
+    ).toBe('23514');
+    expect(await stored(b.id)).toBe('Synthetic override');
+  });
+});

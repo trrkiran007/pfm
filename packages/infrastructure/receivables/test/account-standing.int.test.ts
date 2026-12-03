@@ -1,8 +1,9 @@
 import { PaymentService, type InstrumentUploadSigner } from '@propsquare/application-receivables';
 import { AccountStandingQuery } from '@propsquare/application-receivables/public';
-import { UuidV7Generator } from '@propsquare/platform';
+import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
 import { addDays, parseLocalDate, type LocalDate } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { PgAccountRepository } from '../src/invoice-repositories';
 import { ReceiptTokenVault } from '../src/receipt-tokens';
 import { startDb, type TestDb } from './support/db';
 import { makeWorld, RECEIVABLES_KEY, value, type TestWorld } from './support/world';
@@ -93,32 +94,30 @@ const status = async (invoiceId: string) =>
     .rows[0]!.status;
 
 const query = (f: Fixture) => new AccountStandingQuery(f.w.deps);
+/** Fix F9: the one published read, by party; fix F3: always bounded by a statement timeout. */
+const unitParty = (f: Fixture, code: string) => ({ kind: 'unit' as const, id: f.units[code]! });
+const standing = (
+  f: Fixture,
+  parties: { kind: 'unit' | 'member'; id: string }[],
+  today: LocalDate,
+  timeoutMs = 5_000,
+) =>
+  query(f).forParties({ tenantId: f.w.tenant, propertyId: f.property, parties, today, statementTimeoutMs: timeoutMs });
 
 describe('BR-BKG-06 / ADR-0011 ruling 2 the standing from is_overdue against real PostgreSQL', () => {
-  it('BR-BIL-06: a posted invoice is not overdue on its due date and overdue by 1 day the day after (the property day)', async () => {
+  it('BR-BIL-06: a posted invoice is not overdue on its due date and overdue the day after (the property day)', async () => {
     const f = await fixture(['U-1']);
     const inv = await invoice(f, 'U-1');
     const due = parseLocalDate(inv.dueDate);
-    const q = query(f);
-    const on = await q.forAccounts({
-      tenantId: f.w.tenant,
-      propertyId: f.property,
-      accountIds: [inv.accountId],
-      today: due,
-    });
-    expect(on).toEqual([{ accountId: inv.accountId, oldestOverdueDueDate: null, daysOverdue: 0, overdueMinor: 0n }]);
-    const after = await q.forAccounts({
-      tenantId: f.w.tenant,
-      propertyId: f.property,
-      accountIds: [inv.accountId],
-      today: addDays(due, 1),
-    });
+    const on = await standing(f, [unitParty(f, 'U-1')], due);
+    expect(on).toEqual([{ party: unitParty(f, 'U-1'), accountId: inv.accountId, oldestOverdueDueDate: null }]);
+    const after = await standing(f, [unitParty(f, 'U-1')], addDays(due, 1));
     expect(after).toEqual([
-      { accountId: inv.accountId, oldestOverdueDueDate: inv.dueDate, daysOverdue: 1, overdueMinor: 118_000n },
+      { party: unitParty(f, 'U-1'), accountId: inv.accountId, oldestOverdueDueDate: inv.dueDate },
     ]);
   });
 
-  it('BR-BKG-06: a partially paid past-due invoice counts with its open amount; a paid and a cancelled one do not', async () => {
+  it('BR-BKG-06: a partially paid past-due invoice counts; a paid and a cancelled one do not', async () => {
     const f = await fixture(['P-1', 'F-1', 'C-1']);
     const partial = await invoice(f, 'P-1');
     await pay(f, partial.accountId, 50_000n);
@@ -146,69 +145,136 @@ describe('BR-BKG-06 / ADR-0011 ruling 2 the standing from is_overdue against rea
     );
     expect(await status(cancelled.id)).toBe('cancelled');
     const today = addDays(parseLocalDate(partial.dueDate), 61);
-    const out = await query(f).forAccounts({
-      tenantId: f.w.tenant,
-      propertyId: f.property,
-      accountIds: [partial.accountId, paid.accountId, cancelled.accountId],
-      today,
-    });
+    const out = await standing(f, [unitParty(f, 'P-1'), unitParty(f, 'F-1'), unitParty(f, 'C-1')], today);
     expect(out).toEqual([
-      { accountId: partial.accountId, oldestOverdueDueDate: partial.dueDate, daysOverdue: 61, overdueMinor: 68_000n },
-      { accountId: paid.accountId, oldestOverdueDueDate: null, daysOverdue: 0, overdueMinor: 0n },
-      { accountId: cancelled.accountId, oldestOverdueDueDate: null, daysOverdue: 0, overdueMinor: 0n },
+      { party: unitParty(f, 'P-1'), accountId: partial.accountId, oldestOverdueDueDate: partial.dueDate },
+      { party: unitParty(f, 'F-1'), accountId: paid.accountId, oldestOverdueDueDate: null },
+      { party: unitParty(f, 'C-1'), accountId: cancelled.accountId, oldestOverdueDueDate: null },
     ]);
   });
 
-  it('BR-BKG-06: the oldest overdue invoice decides the days and every overdue invoice adds its amount', async () => {
+  it('BR-BKG-06: the oldest overdue invoice decides', async () => {
     const f = await fixture(['M-1']);
     const first = await invoice(f, 'M-1');
     f.w.setTime('2026-10-01T10:00:00');
     const second = await invoice(f, 'M-1');
     expect(second.accountId).toBe(first.accountId);
     const today = addDays(parseLocalDate(second.dueDate), 1);
-    const [s] = await query(f).forAccounts({
-      tenantId: f.w.tenant,
-      propertyId: f.property,
-      accountIds: [first.accountId],
-      today,
-    });
-    expect(s).toEqual({
-      accountId: first.accountId,
-      oldestOverdueDueDate: first.dueDate,
-      daysOverdue: 31,
-      overdueMinor: 236_000n,
-    });
+    const [s] = await standing(f, [unitParty(f, 'M-1')], today);
+    expect(s).toEqual({ party: unitParty(f, 'M-1'), accountId: first.accountId, oldestOverdueDueDate: first.dueDate });
   });
 
   it('OQ-20: by party: the unit names its account; a unit without an account owes nothing', async () => {
     const f = await fixture(['Q-1', 'Q-2']);
     const inv = await invoice(f, 'Q-1');
     const today = addDays(parseLocalDate(inv.dueDate), 10);
-    const out = await query(f).forParties({
+    const out = await standing(f, [unitParty(f, 'Q-2'), unitParty(f, 'Q-1')], today);
+    expect(out).toEqual([
+      { party: unitParty(f, 'Q-2'), accountId: null, oldestOverdueDueDate: null },
+      { party: unitParty(f, 'Q-1'), accountId: inv.accountId, oldestOverdueDueDate: inv.dueDate },
+    ]);
+  });
+
+  it('F4 / OQ-20: by member: a member account with an overdue member-target invoice answers it; the unit read does not see it', async () => {
+    const f = await fixture(['R-1']);
+    const memberId = ids.next();
+    f.w.parties.memberRows.push({
       tenantId: f.w.tenant,
       propertyId: f.property,
-      parties: [
-        { kind: 'unit', id: f.units['Q-2']! },
-        { kind: 'unit', id: f.units['Q-1']! },
-      ],
-      today,
+      id: memberId,
+      name: 'Synthetic Member',
+      status: 'active',
     });
-    expect(out).toEqual([
-      {
-        party: { kind: 'unit', id: f.units['Q-2'] },
-        accountId: null,
-        oldestOverdueDueDate: null,
-        daysOverdue: 0,
-        overdueMinor: 0n,
-      },
-      {
-        party: { kind: 'unit', id: f.units['Q-1'] },
-        accountId: inv.accountId,
-        oldestOverdueDueDate: inv.dueDate,
-        daysOverdue: 10,
-        overdueMinor: 118_000n,
-      },
+    const inv = value(
+      await f.w.svc.invoices.create(
+        f.w.admin,
+        f.property,
+        { target: { memberId }, lines: [{ ...LINE }] },
+        idem(),
+        f.w.meta,
+      ),
+    ).body;
+    const due = parseLocalDate(inv.dueDate);
+    const member = { kind: 'member' as const, id: memberId };
+    expect(await standing(f, [member], due)).toEqual([
+      { party: member, accountId: inv.accountId, oldestOverdueDueDate: null },
     ]);
+    expect(await standing(f, [member, unitParty(f, 'R-1')], addDays(due, 4))).toEqual([
+      { party: member, accountId: inv.accountId, oldestOverdueDueDate: inv.dueDate },
+      { party: unitParty(f, 'R-1'), accountId: null, oldestOverdueDueDate: null },
+    ]);
+  });
+
+  it('BR-BKG-06: a deleted invoice never counts, even posted and past due', async () => {
+    const f = await fixture(['X-1']);
+    const inv = await invoice(f, 'X-1');
+    const c = await db.superPool.connect();
+    try {
+      // Test data shaping only: the guards would refuse it, as the application never deletes a financial record.
+      await c.query(`SET session_replication_role = replica`);
+      await c.query(`UPDATE receivables.invoice SET deleted_at = now() WHERE id = $1`, [inv.id]);
+    } finally {
+      await c.query(`SET session_replication_role = origin`).catch(() => undefined);
+      c.release();
+    }
+    const today = addDays(parseLocalDate(inv.dueDate), 30);
+    expect(await standing(f, [unitParty(f, 'X-1')], today)).toEqual([
+      { party: unitParty(f, 'X-1'), accountId: inv.accountId, oldestOverdueDueDate: null },
+    ]);
+  });
+});
+
+describe('F3 / OQ-219 the standing read is cancelled by the database after the caller statement timeout, read only', () => {
+  it('F3: with the accounts locked the read gives up after the statement timeout with a TimeoutError, never waiting on', async () => {
+    const f = await fixture(['T-1']);
+    const inv = await invoice(f, 'T-1');
+    const lock = await db.superPool.connect();
+    try {
+      await lock.query('BEGIN');
+      await lock.query('LOCK TABLE receivables.billable_account IN ACCESS EXCLUSIVE MODE');
+      const t0 = Date.now();
+      const failed = await standing(f, [unitParty(f, 'T-1')], addDays(parseLocalDate(inv.dueDate), 3), 300).then(
+        () => null,
+        (e: unknown) => e as Error,
+      );
+      const ms = Date.now() - t0;
+      expect(failed?.name).toBe('TimeoutError');
+      expect(ms).toBeLessThan(1_500);
+      // The message names no value read or written (CLAUDE.md section 10).
+      expect(failed?.message).not.toContain(f.units['T-1']!);
+    } finally {
+      await lock.query('ROLLBACK').catch(() => undefined);
+      lock.release();
+    }
+    // Once the lock is gone the same read answers.
+    expect(
+      (await standing(f, [unitParty(f, 'T-1')], addDays(parseLocalDate(inv.dueDate), 3)))[0]!.oldestOverdueDueDate,
+    ).toBe(inv.dueDate);
+  });
+
+  it('F3: the repository read leaves its transaction read only and its timeouts set locally', async () => {
+    const f = await fixture(['T-2']);
+    await invoice(f, 'T-2');
+    const settings = await withTenantTransaction(
+      db.appPool,
+      { tenantId: f.w.tenant, propertyId: f.property },
+      async (tx) => {
+        const repo = new PgAccountRepository(tx.client, ids, f.w.tenant, f.property, null);
+        await repo.standingOf([unitParty(f, 'T-2')], parseLocalDate('2026-12-01'), { timeoutMs: 1_234 });
+        const { rows } = await tx.client.query<{ ro: string; st: string; lt: string }>(
+          `SELECT current_setting('transaction_read_only') AS ro, current_setting('statement_timeout') AS st,
+                current_setting('lock_timeout') AS lt`,
+        );
+        const write = await tx.client
+          .query(`UPDATE receivables.billable_account SET updated_at = updated_at WHERE false`)
+          .then(
+            () => null,
+            (e: { code?: string }) => e.code ?? 'unknown',
+          );
+        return { ...rows[0]!, write };
+      },
+    );
+    expect(settings).toEqual({ ro: 'on', st: '1234ms', lt: '1234ms', write: '25006' });
   });
 });
 
@@ -218,36 +284,45 @@ describe('NFR-08 @isolation the standing of another tenant or property is answer
     const inv = await invoice(f, 'I-1');
     const today: LocalDate = addDays(parseLocalDate(inv.dueDate), 90);
     const other = makeWorld(db, ISSUE_IST);
-    const otherProperty = other.property();
-    expect(
-      await new AccountStandingQuery(other.deps).forAccounts({
-        tenantId: other.tenant,
-        propertyId: f.property,
-        accountIds: [inv.accountId],
-        today,
-      }),
-    ).toEqual([]);
     expect(
       await new AccountStandingQuery(other.deps).forParties({
         tenantId: other.tenant,
         propertyId: f.property,
-        parties: [{ kind: 'unit', id: f.units['I-1']! }],
+        parties: [unitParty(f, 'I-1')],
         today,
+        statementTimeoutMs: 5_000,
       }),
-    ).toEqual([
-      {
-        party: { kind: 'unit', id: f.units['I-1'] },
-        accountId: null,
-        oldestOverdueDueDate: null,
-        daysOverdue: 0,
-        overdueMinor: 0n,
-      },
-    ]);
+    ).toEqual([{ party: unitParty(f, 'I-1'), accountId: null, oldestOverdueDueDate: null }]);
     const sibling = f.w.property();
     expect(
-      await query(f).forAccounts({ tenantId: f.w.tenant, propertyId: sibling, accountIds: [inv.accountId], today }),
-    ).toEqual([]);
-    expect(otherProperty).not.toBe(f.property);
+      await query(f).forParties({
+        tenantId: f.w.tenant,
+        propertyId: sibling,
+        parties: [unitParty(f, 'I-1')],
+        today,
+        statementTimeoutMs: 5_000,
+      }),
+    ).toEqual([{ party: unitParty(f, 'I-1'), accountId: null, oldestOverdueDueDate: null }]);
+  });
+
+  it('NFR-08 (defence in depth): without RLS (a superuser connection) the explicit tenant and property predicates still answer nothing', async () => {
+    const f = await fixture(['I-2']);
+    const inv = await invoice(f, 'I-2');
+    const today = addDays(parseLocalDate(inv.dueDate), 30);
+    const c = await db.superPool.connect();
+    try {
+      await c.query('BEGIN');
+      const read = (tenantId: string, propertyId: string) =>
+        new PgAccountRepository(c, ids, tenantId, propertyId, null).standingOf([unitParty(f, 'I-2')], today, {
+          timeoutMs: 5_000,
+        });
+      expect((await read(f.w.tenant, f.property)).map((r) => r.accountId)).toEqual([inv.accountId]);
+      expect(await read(ids.next(), f.property)).toEqual([]);
+      expect(await read(f.w.tenant, ids.next())).toEqual([]);
+    } finally {
+      await c.query('ROLLBACK').catch(() => undefined);
+      c.release();
+    }
   });
 });
 
