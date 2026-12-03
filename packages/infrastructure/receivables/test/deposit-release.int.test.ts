@@ -7,9 +7,10 @@ import { startDb, type TestDb } from './support/db';
 /**
  * I6 slice 8 over PostgreSQL (migration 0109; BKG-12, OQ-220, OQ-225, BR-MNY-03, BR-MNY-04, NFR-08). A released deposit is an
  * advance lot of origin `deposit_release` that names its booking invoice (`ref_type` invoice), at most one per invoice (unique),
- * found by its invoice in its property only (RLS). Its ledger type `deposit_released` is held back (migration 0110) until the owner
- * rules on documenting it in StatementLine.entryType (OQ-294; the OQ-271 contract test and the unchanged oasdiff ignore file),
- * so the ledger still refuses it. Synthetic values only.
+ * found by its invoice in its property only (RLS). Its ledger type `deposit_released` (held back by 0110) is admitted again by
+ * migration 0111 once the owner documented it in StatementLine.entryType (R32 / OQ-294): a row naming its own lot with the lot's
+ * amount is accepted; one naming no lot, another account's lot or a different amount is refused by the 0109 trigger (23514).
+ * Synthetic values only.
  */
 let db: TestDb;
 const ids = new UuidV7Generator();
@@ -111,23 +112,30 @@ describe('BKG-12 / OQ-225 the deposit_release lot and its ledger row (migration 
     ).toBe('23514');
   });
 
-  it('OQ-294 (OQ-271 / R23): the deposit_released ledger type is not accepted until the owner rules on documenting it: even a row naming its lot is refused (23514), as before slice 8', async () => {
+  it('R32 / OQ-294 / BR-MNY-04: the deposit_released ledger type is admitted (0111) only for a row naming its own deposit_release lot with its amount; no lot, another account or a different amount is refused (23514)', async () => {
     const s = await seed();
     const l = lot(s, ids.next());
     await inTx(s, (tx) => tx.credit.insertLot(l));
-    expect(
-      await codeOf(
-        db.superPool.query(
-          `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, business_date, entry_type, ref_type,
-             ref_id, balance_delta, advance_delta, balance_after, advance_after)
-           VALUES ($1,$2,$3,$4,1,'2026-12-01','deposit_released','advance_credit',$5,0,500000,0,500000)`,
-          [ids.next(), s.tenant, s.property, s.account, l.id],
-        ),
-      ),
-    ).toBe('23514');
+    const row = (seq: number, account: string, refId: string, advance: number) =>
+      db.superPool.query(
+        `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, business_date, entry_type, ref_type,
+           ref_id, balance_delta, advance_delta, balance_after, advance_after)
+         VALUES ($1,$2,$3,$4,$5,'2026-12-01','deposit_released','advance_credit',$6,0,$7,0,$7)`,
+        [ids.next(), s.tenant, s.property, account, seq, refId, advance],
+      );
+    const other = { account: ids.next() };
+    await db.superPool.query(
+      `INSERT INTO receivables.billable_account (id, tenant_id, property_id, unit_id) VALUES ($1,$2,$3,$4)`,
+      [other.account, s.tenant, s.property, ids.next()],
+    );
+    expect(await codeOf(row(1, s.account, ids.next(), 500_000))).toBe('23514');
+    expect(await codeOf(row(1, s.account, l.id, 499_999))).toBe('23514');
+    expect(await codeOf(row(1, other.account, l.id, 500_000))).toBe('23514');
+    expect(await codeOf(row(1, s.account, l.id, 500_000))).toBeNull();
     const { rows } = await db.superPool.query<{ def: string }>(
       `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'ledger_entry_entry_type_check'`,
     );
-    expect(rows[0]!.def).not.toContain('deposit_released');
+    expect(rows[0]!.def).toContain('deposit_released');
+    expect(rows[0]!.def).toContain('booking_refund');
   });
 });
