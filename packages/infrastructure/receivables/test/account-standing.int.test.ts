@@ -205,21 +205,26 @@ describe('BR-BKG-06 / ADR-0011 ruling 2 the standing from is_overdue against rea
     ]);
   });
 
-  it('BR-BKG-06: a deleted invoice never counts, even posted and past due', async () => {
+  it('BR-MNY-03: an invoice is never deleted (the 0031 column check refuses deleted_at even without triggers), so none is read as deleted', async () => {
     const f = await fixture(['X-1']);
     const inv = await invoice(f, 'X-1');
     const c = await db.superPool.connect();
+    let code: string | null = null;
     try {
-      // Test data shaping only: the guards would refuse it, as the application never deletes a financial record.
       await c.query(`SET session_replication_role = replica`);
-      await c.query(`UPDATE receivables.invoice SET deleted_at = now() WHERE id = $1`, [inv.id]);
+      await c
+        .query(`UPDATE receivables.invoice SET deleted_at = now() WHERE id = $1`, [inv.id])
+        .catch((e: { code?: string }) => {
+          code = e.code ?? 'unknown';
+        });
     } finally {
       await c.query(`SET session_replication_role = origin`).catch(() => undefined);
       c.release();
     }
+    expect(code).toBe('23514');
     const today = addDays(parseLocalDate(inv.dueDate), 30);
     expect(await standing(f, [unitParty(f, 'X-1')], today)).toEqual([
-      { party: unitParty(f, 'X-1'), accountId: inv.accountId, oldestOverdueDueDate: null },
+      { party: unitParty(f, 'X-1'), accountId: inv.accountId, oldestOverdueDueDate: inv.dueDate },
     ]);
   });
 });

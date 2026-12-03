@@ -143,52 +143,77 @@ export class PgAccountRepository implements AccountRepository {
   }
 
   async standingOf(
-    keys: { readonly accountIds: readonly string[]; readonly parties: readonly AccountParty[] },
+    parties: readonly AccountParty[],
     today: LocalDate,
+    opts: { readonly timeoutMs: number },
   ): Promise<StandingRow[]> {
-    const unitIds = keys.parties.filter((p) => p.kind === 'unit').map((p) => p.id);
-    const memberIds = keys.parties.filter((p) => p.kind === 'member').map((p) => p.id);
-    if (keys.accountIds.length + unitIds.length + memberIds.length === 0) return [];
-    // I6 slice 7 (BR-BKG-06, OQ-219): one statement for the batch; the open invoices come from the 0106 partial index.
-    const { rows } = await this.client.query<{
-      account_id: string;
-      unit_id: string | null;
-      member_id: string | null;
-      due_date: string | null;
-      status: InvoiceState | null;
-      total_minor: string | null;
-      amount_paid_minor: string | null;
-    }>(
-      `SELECT a.id AS account_id, a.unit_id, a.member_id, i.due_date::text AS due_date, i.status,
-              i.total_minor::text AS total_minor, i.amount_paid_minor::text AS amount_paid_minor
-         FROM receivables.billable_account a
-         LEFT JOIN receivables.invoice i
-           ON i.tenant_id = a.tenant_id AND i.property_id = a.property_id AND i.account_id = a.id
-          AND i.status IN ('posted', 'partially_paid') AND i.deleted_at IS NULL AND i.due_date < $6::date
-        WHERE a.tenant_id = $1 AND a.property_id = $2 AND a.deleted_at IS NULL
-          AND (a.id = ANY($3::uuid[]) OR a.unit_id = ANY($4::uuid[]) OR a.member_id = ANY($5::uuid[]))
-        ORDER BY a.id, i.due_date`,
-      [this.tenantId, this.propertyId, [...keys.accountIds], unitIds, memberIds, today],
-    );
-    const out = new Map<
-      string,
-      { accountId: string; unitId: string | null; memberId: string | null; invoices: StandingRow['invoices'][number][] }
-    >();
-    for (const r of rows) {
-      let acc = out.get(r.account_id);
-      if (!acc) {
-        acc = { accountId: r.account_id, unitId: r.unit_id, memberId: r.member_id, invoices: [] };
-        out.set(r.account_id, acc);
+    const unitIds = parties.filter((p) => p.kind === 'unit').map((p) => p.id);
+    const memberIds = parties.filter((p) => p.kind === 'member').map((p) => p.id);
+    if (unitIds.length + memberIds.length === 0) return [];
+    // Fix F3 (OQ-219): the read is read only and the database cancels it just under the caller's deadline (statement and lock
+    // timeout, transaction-local, bound values), so a late read stops working instead of running on unseen.
+    const timeout = `${Math.max(1, Math.trunc(opts.timeoutMs))}ms`;
+    try {
+      await this.client.query('SET TRANSACTION READ ONLY');
+      await this.client.query(
+        `SELECT set_config('statement_timeout', $1, true), set_config('lock_timeout', $1, true)`,
+        [timeout],
+      );
+      // I6 slice 7 (BR-BKG-06, OQ-219): one statement for the batch; the open invoices come from the 0106 partial index.
+      const { rows } = await this.client.query<{
+        account_id: string;
+        unit_id: string | null;
+        member_id: string | null;
+        due_date: string | null;
+        status: InvoiceState | null;
+        total_minor: string | null;
+        amount_paid_minor: string | null;
+      }>(
+        `SELECT a.id AS account_id, a.unit_id, a.member_id, i.due_date::text AS due_date, i.status,
+                i.total_minor::text AS total_minor, i.amount_paid_minor::text AS amount_paid_minor
+           FROM receivables.billable_account a
+           LEFT JOIN receivables.invoice i
+             ON i.tenant_id = a.tenant_id AND i.property_id = a.property_id AND i.account_id = a.id
+            AND i.status IN ('posted', 'partially_paid') AND i.deleted_at IS NULL AND i.due_date < $5::date
+          WHERE a.tenant_id = $1 AND a.property_id = $2 AND a.deleted_at IS NULL
+            AND (a.unit_id = ANY($3::uuid[]) OR a.member_id = ANY($4::uuid[]))
+          ORDER BY a.id, i.due_date`,
+        [this.tenantId, this.propertyId, unitIds, memberIds, today],
+      );
+      const out = new Map<
+        string,
+        {
+          accountId: string;
+          unitId: string | null;
+          memberId: string | null;
+          invoices: StandingRow['invoices'][number][];
+        }
+      >();
+      for (const r of rows) {
+        let acc = out.get(r.account_id);
+        if (!acc) {
+          acc = { accountId: r.account_id, unitId: r.unit_id, memberId: r.member_id, invoices: [] };
+          out.set(r.account_id, acc);
+        }
+        if (r.due_date !== null && r.status !== null)
+          acc.invoices.push({
+            dueDate: r.due_date as LocalDate,
+            status: r.status,
+            totalMinor: BigInt(r.total_minor ?? '0'),
+            amountPaidMinor: BigInt(r.amount_paid_minor ?? '0'),
+          });
       }
-      if (r.due_date !== null && r.status !== null)
-        acc.invoices.push({
-          dueDate: r.due_date as LocalDate,
-          status: r.status,
-          totalMinor: BigInt(r.total_minor ?? '0'),
-          amountPaidMinor: BigInt(r.amount_paid_minor ?? '0'),
-        });
+      return [...out.values()];
+    } catch (e) {
+      // 57014 statement timeout (query_canceled), 55P03 lock timeout: a TimeoutError, never the driver's error (it holds values).
+      const code = (e as { code?: string }).code;
+      if (code === '57014' || code === '55P03') {
+        const timedOut = new Error('the account standing read timed out');
+        timedOut.name = 'TimeoutError';
+        throw timedOut;
+      }
+      throw e;
     }
-    return [...out.values()];
   }
 
   async get(id: string, opts: { forUpdate?: boolean } = {}): Promise<AccountRow | null> {
