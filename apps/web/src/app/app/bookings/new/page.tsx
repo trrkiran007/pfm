@@ -7,7 +7,13 @@ import { Placeholder } from '../../../../components/booking-ui';
 import { QuoteSummary, type Quote } from '../../../../components/quote-summary';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
-import { staffBookingExtras, type StaffBookingDraft } from '../../../../lib/bookings/paid';
+import {
+  defaulterRefusal,
+  rolesAt,
+  staffBookingExtras,
+  submissionKey,
+  type StaffBookingDraft,
+} from '../../../../lib/bookings/paid';
 import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
 import { dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
@@ -40,7 +46,10 @@ export default function NewBookingPage() {
   const prop = useActiveProperty();
   const propertyId = prop.propertyId;
   const tz = prop.timezone;
-  const canBook = me?.grants.some((g) => ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'FRONT_DESK'].includes(g.role)) ?? false;
+  // OQ-299 (fix F10): the roles of the active property's grants (and tenant-wide grants) only.
+  const canBook = rolesAt(me?.grants ?? [], propertyId ?? null).some((r) =>
+    ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'FRONT_DESK'].includes(r),
+  );
   const [amenities, setAmenities] = useState<Amenity[] | null>(null);
   const [amenityId, setAmenityId] = useState('');
   const [units, setUnits] = useState<Unit[] | null>(null);
@@ -179,17 +188,19 @@ export default function NewBookingPage() {
     if (!extras.ok) return setError(extras.errors.map((k) => t(k)).join(' '));
     setBusy(true);
     try {
+      const body = {
+        amenityId,
+        startsAt: [...selected].sort(),
+        headCount,
+        memberId,
+        ...(unitId ? { unitId } : {}),
+        acceptedTermsHash: quote.termsHash,
+        ...extras.body,
+      };
+      // OQ-56 (fix F9): a changed pay option or payment detail is a new attempt with a new key.
       const res = await api.POST('/api/v1/properties/{propertyId}/bookings', {
-        params: { path: { propertyId }, header: { 'idempotency-key': attempt.key() } },
-        body: {
-          amenityId,
-          startsAt: [...selected].sort(),
-          headCount,
-          memberId,
-          ...(unitId ? { unitId } : {}),
-          acceptedTermsHash: quote.termsHash,
-          ...extras.body,
-        },
+        params: { path: { propertyId }, header: { 'idempotency-key': submissionKey(attempt, body) } },
+        body,
       });
       settleAnswer(attempt, res);
       if (res.data) {
@@ -205,7 +216,15 @@ export default function NewBookingPage() {
           setQuote(null);
           setAccepted(false);
         }
-        setError(apiMessage(res.error));
+        // BR-BKG-06 (fix F8): a standing that could not be read is "could not check", never "overdue".
+        const refusal = defaulterRefusal(res.error);
+        setError(
+          refusal?.kind === 'overdue'
+            ? t('quote.defaulterBlocked', { days: refusal.days })
+            : refusal?.kind === 'unavailable'
+              ? t('quote.defaulterUnavailable')
+              : apiMessage(res.error),
+        );
       }
     } catch {
       attempt.settle('retryable');

@@ -1,7 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { formatCountdown, formatSignedMinor, holdSecondsLeft, memberDepositView } from '../lib/bookings/paid';
+import { useEffect, useRef, useState } from 'react';
+import {
+  createLapseGate,
+  formatCountdown,
+  formatSignedMinor,
+  holdAnnouncement,
+  holdSecondsLeft,
+  memberDepositView,
+} from '../lib/bookings/paid';
 import { t } from '../lib/i18n';
 import { formatMinor } from '../lib/money';
 
@@ -71,26 +78,44 @@ export function BookingCharge({ booking }: { booking: BookingMoney }) {
 }
 
 /**
- * BKG-04 (I6 slice 10): the time left on a hold, counted down from the server's `holdExpiresAt`. Announced politely when it
- * starts and when it runs out (not every second); `onLapse` lets the page re-read the booking from the server.
+ * BKG-04 (I6 slice 10): the time left on a hold, counted down from the server's `holdExpiresAt` on the server's clock (`now`,
+ * fix F4). The timer itself is silent; a polite region announces the hold when it starts and when it runs out, never every second
+ * (fix F13). `onLapse` lets the page re-read the booking: it fires once per hold expiry, however often this re-renders (fix F1).
  */
-export function HoldCountdown({ holdExpiresAt, onLapse }: { holdExpiresAt: string; onLapse?: () => void }) {
-  const [now, setNow] = useState(() => Date.now());
-  const left = holdSecondsLeft(holdExpiresAt, now);
+export function HoldCountdown({
+  holdExpiresAt,
+  now,
+  onLapse,
+}: {
+  holdExpiresAt: string;
+  now: () => number;
+  onLapse?: () => void;
+}) {
+  const [tick, setTick] = useState(() => now());
+  const left = holdSecondsLeft(holdExpiresAt, Math.max(tick, now()));
+  const gate = useRef(createLapseGate());
+  const start = useRef<{ expiresAt: string; seconds: number } | null>(null);
+  if (start.current?.expiresAt !== holdExpiresAt) start.current = { expiresAt: holdExpiresAt, seconds: left };
   useEffect(() => {
     if (left <= 0) {
-      onLapse?.();
+      if (gate.current.fire(holdExpiresAt, left)) onLapse?.();
       return;
     }
-    const timer = setTimeout(() => setNow(Date.now()), 1000);
+    const timer = setTimeout(() => setTick(now()), 1000);
     return () => clearTimeout(timer);
-  }, [left, onLapse]);
+  }, [left, holdExpiresAt, now, onLapse]);
+  const said = holdAnnouncement(start.current.seconds, left);
   return (
-    <p className="text-sm">
-      <span role="timer" aria-live="off" className="font-semibold tabular-nums">
-        {left > 0 ? t('paid.holdLeft', { time: formatCountdown(left) }) : t('paid.holdLapsed')}
-      </span>
-    </p>
+    <>
+      <p className="text-sm">
+        <span role="timer" aria-live="off" className="font-semibold tabular-nums">
+          {left > 0 ? t('paid.holdLeft', { time: formatCountdown(left) }) : t('paid.holdLapsed')}
+        </span>
+      </p>
+      <p role="status" aria-live="polite" className="sr-only">
+        {'vars' in said ? t(said.key, said.vars) : t(said.key)}
+      </p>
+    </>
   );
 }
 

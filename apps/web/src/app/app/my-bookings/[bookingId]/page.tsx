@@ -8,7 +8,13 @@ import { Placeholder, StatusBadge } from '../../../../components/booking-ui';
 import { BookingCharge, HoldCountdown, MemberDeposit } from '../../../../components/paid-booking-ui';
 import { Button, Card, Notice } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
-import { bookingCheckoutTarget } from '../../../../lib/bookings/paid';
+import {
+  bookingCheckoutTarget,
+  expiredNoticeKey,
+  heldView,
+  parseHeldChoice,
+  type BookingOrderBody,
+} from '../../../../lib/bookings/paid';
 import { FAKE_CHECKOUT_URL, RAZORPAY_CHECKOUT_ENABLED } from '../../../../lib/client-info';
 import { errorCodeOf } from '../../../../lib/errors';
 import { formatInstant, timeOfDay } from '../../../../lib/format';
@@ -18,11 +24,14 @@ import { apiMessage } from '../../../../lib/messages';
 import { formatMinor } from '../../../../lib/money';
 import { checkoutMode } from '../../../../lib/payments/checkout';
 import { useActiveProperty } from '../../../../lib/use-property';
+import { useServerNow } from '../../../../lib/use-server-clock';
 
 type Booking = ResponseOf<'/api/v1/me/bookings/{bookingId}', 'get'>;
 type Preview = ResponseOf<'/api/v1/properties/{propertyId}/bookings/{bookingId}/cancellation-preview', 'get'>;
 
 const CANCELLABLE = ['held', 'pending_approval', 'confirmed'];
+/** BKG-04 (fix F1): after the hold lapses the page re-reads now and, if the sweep has not run yet, once more after this. */
+const LAPSE_REREAD_MS = 5_000;
 const CHECKOUT_MODE = checkoutMode({ fakeCheckoutBase: FAKE_CHECKOUT_URL, razorpayEnabled: RAZORPAY_CHECKOUT_ENABLED });
 
 /**
@@ -45,6 +54,11 @@ export default function MyBookingPage() {
   const payAttempt = useRef(createAttempt());
   const creditAttempt = useRef(createAttempt());
   const cancelAttempt = useRef(createAttempt());
+  const serverNow = useServerNow();
+  /** OQ-306 (fix F3): the method and quoted fee chosen on the booking screen (in this page's query), sent with the order. */
+  const [orderBody, setOrderBody] = useState<BookingOrderBody>({});
+  const [lapsedFor, setLapsedFor] = useState<string | null>(null);
+  useEffect(() => setOrderBody(parseHeldChoice(window.location.search)), []);
 
   const load = useCallback(async () => {
     if (!propertyId) return;
@@ -57,6 +71,18 @@ export default function MyBookingPage() {
     } else setError(apiMessage(err));
   }, [propertyId, bookingId]);
   useEffect(() => void load(), [load]);
+
+  /** BKG-04 (fix F1, arch M1): one re-read when the hold runs out, and at most one delayed re-read while it is not yet swept. */
+  const holdExpiresAt = booking?.holdExpiresAt ?? null;
+  const onLapse = useCallback(() => {
+    setLapsedFor(holdExpiresAt);
+    void load();
+  }, [load, holdExpiresAt]);
+  useEffect(() => {
+    if (!lapsedFor) return;
+    const timer = setTimeout(() => void load(), LAPSE_REREAD_MS);
+    return () => clearTimeout(timer);
+  }, [lapsedFor, load]);
 
   const amenityId = booking?.amenityId;
   useEffect(() => {
@@ -75,9 +101,14 @@ export default function MyBookingPage() {
     setBusy(true);
     try {
       const res = await api.POST('/api/v1/properties/{propertyId}/bookings/{bookingId}/payment-order', {
-        params: { path: { propertyId, bookingId }, header: { 'idempotency-key': payAttempt.current.key() } },
-        body: {},
+        params: {
+          path: { propertyId, bookingId },
+          header: { 'idempotency-key': payAttempt.current.key(JSON.stringify(orderBody)) },
+        },
+        body: orderBody,
       });
+      // OQ-218 (fix F4): the time since the server answered, on a monotonic clock (never the device's wall clock).
+      const answeredAt = performance.now();
       settleAnswer(payAttempt.current, res);
       if (!res.data) {
         setBusy(false);
@@ -88,7 +119,7 @@ export default function MyBookingPage() {
         fakeCheckoutBase: FAKE_CHECKOUT_URL,
         webOrigin: window.location.origin,
         order: res.data,
-        nowMs: Date.now(),
+        elapsedMs: performance.now() - answeredAt,
       });
       if (target.kind === 'go') return window.location.assign(target.url);
       setBusy(false);
@@ -190,7 +221,9 @@ export default function MyBookingPage() {
       <Placeholder kind="loading" />
     );
 
-  const held = booking.status === 'held' && booking.holdExpiresAt !== null;
+  // BKG-04 (fix F5, ct m7): a hold past its expiry on the server's clock is lapsed even before the sweep marks it expired.
+  const held = heldView(booking, serverNow()) === 'pay' && lapsedFor !== booking.holdExpiresAt;
+  const expiredKey = expiredNoticeKey(booking);
   const invoiceId = booking.paymentRefs?.invoiceId ?? null;
   return (
     <div className="flex flex-col gap-6">
@@ -211,8 +244,16 @@ export default function MyBookingPage() {
       {held && (
         <Card title={t('paid.payTitle')}>
           <div className="flex flex-col gap-3">
-            <HoldCountdown holdExpiresAt={booking.holdExpiresAt!} onLapse={() => void load()} />
+            <HoldCountdown holdExpiresAt={booking.holdExpiresAt!} now={serverNow} onLapse={onLapse} />
             <p className="text-sm">{t('paid.payHelp', { amount: formatMinor(booking.total, booking.currency) })}</p>
+            {orderBody.method && orderBody.convenienceFee !== undefined && booking.paymentOption === 'online' && (
+              <p className="text-sm">
+                {t('paid.payMethodLine', {
+                  method: t(`quote.method.${orderBody.method}`),
+                  fee: formatMinor(orderBody.convenienceFee, booking.currency),
+                })}
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
               {booking.paymentOption === 'account_credit' ? (
                 <Button type="button" disabled={busy} onClick={() => void payFromCredit()}>
@@ -230,7 +271,12 @@ export default function MyBookingPage() {
       {booking.status === 'pending_approval' && booking.paymentOption && (
         <Notice kind="info">{t('paid.awaitingApproval')}</Notice>
       )}
-      {booking.status === 'expired' && booking.paymentOption && <Notice kind="info">{t('paid.expiredHelp')}</Notice>}
+      {booking.status === 'held' && !held && booking.paymentOption && (
+        <div role="status">
+          <Notice kind="info">{t('paid.holdLapsed')}</Notice>
+        </div>
+      )}
+      {expiredKey && <Notice kind="info">{t(expiredKey)}</Notice>}
 
       <Card title={t('booking.details')}>
         <dl className="mb-3 grid gap-2 text-sm sm:grid-cols-2">

@@ -14,7 +14,7 @@ import {
 import { PageStates } from '../../../../../../../components/payments-ui';
 import { Button, Card, Notice } from '../../../../../../../components/ui';
 import { api } from '../../../../../../../lib/api';
-import { paymentReturnState } from '../../../../../../../lib/bookings/paid';
+import { bookingReturnView } from '../../../../../../../lib/bookings/paid';
 import { t } from '../../../../../../../lib/i18n';
 import { parseReturn, type CheckoutReturn } from '../../../../../../../lib/payments/checkout';
 import { dismissalHelpKey, dismissalNoticeKey } from '../../../../../../../lib/payments/dismissal';
@@ -36,6 +36,7 @@ export default function BookingPaymentReturnPage() {
   const propertyId = prop.propertyId ?? '';
   const [checkout, setCheckout] = useState<CheckoutReturn | null>(null);
   const [booking, setBooking] = useState<Booking | null>(null);
+  const [bookingError, setBookingError] = useState<unknown>(null);
   const { payment, error, busy, verify } = usePaymentVerify(paymentId, propertyId);
   const mine = useMyPayment(paymentId, propertyId);
 
@@ -47,10 +48,18 @@ export default function BookingPaymentReturnPage() {
 
   const readBooking = useCallback(async () => {
     if (!propertyId) return;
-    const { data } = await api.GET('/api/v1/me/bookings/{bookingId}', {
-      params: { path: { bookingId }, query: { propertyId } },
-    });
-    if (data) setBooking(data);
+    // Fix F12: a failed booking read is an error state with reload, never an endless "checking".
+    try {
+      const { data, error: readError } = await api.GET('/api/v1/me/bookings/{bookingId}', {
+        params: { path: { bookingId }, query: { propertyId } },
+      });
+      if (data) {
+        setBooking(data);
+        setBookingError(null);
+      } else setBookingError(readError ?? { error: { code: 'UNKNOWN' } });
+    } catch (e) {
+      setBookingError(e);
+    }
   }, [propertyId, bookingId]);
 
   const check = useCallback(async () => {
@@ -63,7 +72,9 @@ export default function BookingPaymentReturnPage() {
   useEffect(() => void check(), [check]);
 
   const shown: OutcomePayment | null = payment ?? (mine.view?.kind === 'payment' ? mine.view.payment : null);
-  const state = shown && booking ? paymentReturnState(shown.state, booking.status) : null;
+  // R37 / OQ-308 (fix F5): the booking's payment decision makes "unplaced" definite credit.
+  const view = bookingReturnView(shown, booking, bookingError);
+  const state = view.kind === 'state' ? view.state : null;
   const notice = mine.view ? dismissalNoticeKey('return', mine.view) : null;
 
   if (prop.status === 'loading' || prop.status === 'idle') return <Placeholder kind="loading" />;
@@ -90,7 +101,14 @@ export default function BookingPaymentReturnPage() {
           onCheckAgain={() => void check()}
         />
       )}
-      {booking && state && state !== 'payment' && (
+      {view.kind === 'error' && (
+        <div className="flex flex-col gap-2">
+          <Notice kind="error">{t('paid.bookingReadFailed')}</Notice>
+          <PageStates state="error" error={bookingError} onReload={() => void readBooking()} />
+        </div>
+      )}
+      {view.kind === 'loading' && <p aria-busy="true">{t('payments.checkout.checking')}</p>}
+      {booking && state && (
         <Card title={t(`paid.return.${state}`)}>
           <div className="flex flex-col gap-3 text-sm">
             <p className="flex flex-wrap items-center gap-2">

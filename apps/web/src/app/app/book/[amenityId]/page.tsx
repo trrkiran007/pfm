@@ -8,9 +8,19 @@ import { Placeholder } from '../../../../components/booking-ui';
 import { QuoteSummary } from '../../../../components/quote-summary';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
-import { consumerPayChoices, defaulterDaysOf, defaulterNotice, type PayChoice } from '../../../../lib/bookings/paid';
+import {
+  bookingOrderBody,
+  consumerPayChoices,
+  defaulterNotice,
+  defaulterRefusal,
+  heldBookingPath,
+  payMethodChoices,
+  submissionKey,
+  type PayChoice,
+} from '../../../../lib/bookings/paid';
 import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
 import { addDays, dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
+import { formatMinor } from '../../../../lib/money';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
 import { toggleConsecutive, type SelectableSlot } from '../../../../lib/slot-selection';
@@ -53,6 +63,8 @@ export default function BookAmenityPage() {
   const [attempt] = useState(() => createAttempt());
   const [busy, setBusy] = useState(false);
   const [payWith, setPayWith] = useState<PayChoice>('online');
+  /** PAY-09 / OQ-306 (fix F3): the online method chosen while the quote requires one. */
+  const [method, setMethod] = useState<string | null>(null);
   const router = useRouter();
   const currentDay = day || todayIn(tz);
 
@@ -123,6 +135,7 @@ export default function BookAmenityPage() {
     if (data) {
       setQuote(data);
       setPayWith('online');
+      setMethod(null);
     } else setError(apiMessage(err));
   }
 
@@ -130,23 +143,31 @@ export default function BookAmenityPage() {
     e.preventDefault();
     if (!propertyId || !quote) return;
     setError(null);
+    // PAY-09 / OQ-306 (fix F3): online payment names the method and exactly the quoted fee while the quote requires one.
+    const order = payWith === 'online' ? bookingOrderBody(quote, method) : ({ ok: true, body: {} } as const);
+    if (!order.ok) {
+      setError(t(order.errors[0]!));
+      return;
+    }
     setBusy(true);
     try {
+      const body = {
+        amenityId,
+        startsAt: [...selected].sort(),
+        headCount,
+        ...(unitId ? { unitId } : {}),
+        acceptedTermsHash: quote.termsHash,
+        ...(quote.requiresPayment ? { paymentOption: payWith } : {}),
+      };
+      // OQ-56 (fix F9): a changed pay option (or any other change to the body) is a new attempt with a new key.
       const res = await api.POST('/api/v1/properties/{propertyId}/bookings', {
-        params: { path: { propertyId }, header: { 'idempotency-key': attempt.key() } },
-        body: {
-          amenityId,
-          startsAt: [...selected].sort(),
-          headCount,
-          ...(unitId ? { unitId } : {}),
-          acceptedTermsHash: quote.termsHash,
-          ...(quote.requiresPayment ? { paymentOption: payWith } : {}),
-        },
+        params: { path: { propertyId }, header: { 'idempotency-key': submissionKey(attempt, body) } },
+        body,
       });
       settleAnswer(attempt, res);
       if (res.data && res.data.status === 'held') {
-        // BKG-04: a paid hold is paid on the booking's own page, within the hold.
-        router.push(`/app/my-bookings/${res.data.id}`);
+        // BKG-04: a paid hold is paid on the booking's own page, within the hold (carrying the chosen method and fee).
+        router.push(heldBookingPath(res.data.id, order.body));
         return;
       }
       if (res.data) {
@@ -161,8 +182,15 @@ export default function BookAmenityPage() {
           setQuote(null);
           setAccepted(false);
         }
-        const days = defaulterDaysOf(res.error);
-        setError(days !== null ? t('quote.defaulterBlocked', { days }) : apiMessage(res.error));
+        // BR-BKG-06 (fix F8): a standing that could not be read is "could not check", never "overdue".
+        const refusal = defaulterRefusal(res.error);
+        setError(
+          refusal?.kind === 'overdue'
+            ? t('quote.defaulterBlocked', { days: refusal.days })
+            : refusal?.kind === 'unavailable'
+              ? t('quote.defaulterUnavailable')
+              : apiMessage(res.error),
+        );
       }
     } catch {
       attempt.settle('retryable');
@@ -178,6 +206,7 @@ export default function BookAmenityPage() {
 
   const { amenity } = detail;
   const choices = quote ? consumerPayChoices(quote) : [];
+  const methods = quote && payWith === 'online' ? payMethodChoices(quote) : [];
   const blocked = quote ? defaulterNotice(quote) !== null : false;
   const bookable = amenity.status === 'active' && prop.enabled('booking');
 
@@ -332,6 +361,27 @@ export default function BookAmenityPage() {
                       onChange={() => setPayWith(c)}
                     />
                     {t(`paid.option.${c}`)}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {methods.length > 0 && (
+              <fieldset className="flex flex-col gap-2 text-sm">
+                <legend className="font-medium">{t('paid.payMethod')}</legend>
+                {methods.map((m) => (
+                  <label key={m.method} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="pay-method"
+                      value={m.method}
+                      checked={method === m.method}
+                      onChange={() => setMethod(m.method)}
+                    />
+                    {t('paid.payMethodOption', {
+                      method: t(`quote.method.${m.method}`),
+                      payable: formatMinor(m.amountPayable, quote.currency),
+                      fee: formatMinor(m.convenienceFee, quote.currency),
+                    })}
                   </label>
                 ))}
               </fieldset>

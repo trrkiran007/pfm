@@ -1,6 +1,7 @@
 'use client';
 
-import { useParams } from 'next/navigation';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { BillingGate, type BillingCtx } from '../../../../../../components/billing-ui';
 import {
@@ -12,6 +13,7 @@ import {
 import { PageStates } from '../../../../../../components/payments-ui';
 import { Button, Notice } from '../../../../../../components/ui';
 import { canUseConsumerBilling } from '../../../../../../lib/billing/access';
+import { razorpayBookingReturn } from '../../../../../../lib/bookings/paid';
 import { parseRazorpayFragment } from '../../../../../../lib/payments/checkout';
 import { dismissalHelpKey, dismissalNoticeKey } from '../../../../../../lib/payments/dismissal';
 import { loadRazorpay, openRazorpay, settleRazorpay, type BrowserLike } from '../../../../../../lib/payments/razorpay';
@@ -36,7 +38,10 @@ export default function RazorpayCheckoutPage() {
 
 function Checkout({ ctx }: { ctx: BillingCtx }) {
   const { paymentId } = useParams<{ paymentId: string }>();
-  const [order, setOrder] = useState<{ keyId: string; orderId: string; method?: string } | null>(null);
+  const router = useRouter();
+  const [order, setOrder] = useState<{ keyId: string; orderId: string; method?: string; bookingId?: string } | null>(
+    null,
+  );
   const [stage, setStage] = useState<Stage>('reading');
   const [failedAttempt, setFailedAttempt] = useState(false);
   const [lastIds, setLastIds] = useState<{ gatewayPaymentId: string; signature?: string } | null>(null);
@@ -73,8 +78,13 @@ function Checkout({ ctx }: { ctx: BillingCtx }) {
     if (settled.kind === 'dismissed') {
       setStage('dismissed');
       void mine.read();
+      return;
     }
-  }, [order, verify, mine.read]);
+    // PAY-03 / BKG-04 (I6 slice 10 fix F2, arch M2): a booking order goes on to its booking's return page once the server
+    // has verified, where the booking's outcome is read (by id, ADR-0008).
+    const next = razorpayBookingReturn(order, paymentId);
+    if (next) router.push(next);
+  }, [order, verify, mine.read, paymentId, router]);
 
   // Opened once on arrival (React's development double effect must not open two windows); "open again" reopens it.
   const started = useRef(false);
@@ -112,6 +122,13 @@ function Checkout({ ctx }: { ctx: BillingCtx }) {
           failedAttempt={failedAttempt}
           onCheckAgain={() => void (lastIds ? verify(lastIds) : open())}
         />
+      )}
+      {order?.bookingId && (
+        <p className="text-sm">
+          <Link className="underline" href={razorpayBookingReturn(order, paymentId)!}>
+            {t('paid.backToBooking')}
+          </Link>
+        </p>
       )}
       <PaymentLinks />
     </div>

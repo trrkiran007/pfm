@@ -1,5 +1,5 @@
 /** Error codes the screens translate. Anything else falls back to the generic message (CLAUDE.md section 8). */
-const TRANSLATED = new Set([
+export const TRANSLATED_CODES = [
   'BOOKING_SLOT_TAKEN',
   'CAPACITY_EXCEEDED',
   'BOOKING_LIMIT_REACHED',
@@ -62,8 +62,11 @@ const TRANSLATED = new Set([
   'DEPOSIT_RELEASE_EXCEEDS_HELD',
   'BOOKING_ACCOUNT_NOT_VISIBLE',
   'BOOKING_AMOUNT_TOO_LARGE',
+  // I6 slice 7 fix (OQ-289, R31): the amenity create and update routes (POST and PATCH) only: turning on the defaulter block while
+  // billing is off for the property (422). No booking operation answers it.
   'DEFAULTER_BLOCK_NEEDS_BILLING',
-]);
+] as const;
+const TRANSLATED: ReadonlySet<string> = new Set(TRANSLATED_CODES);
 
 /** The stable `error.code` of an API error envelope, if there is one. */
 export function errorCodeOf(error: unknown): string | undefined {

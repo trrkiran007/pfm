@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
-import { Fragment, useCallback, useEffect, useState, type FormEvent } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder, StatusBadge } from '../../../../components/booking-ui';
 import { BookingCharge } from '../../../../components/paid-booking-ui';
@@ -10,8 +10,11 @@ import { Button, Card, Field, Notice } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
 import {
   canDecideDeposit,
+  createLatest,
+  depositDecidedBySystem,
   depositReleaseBody,
   depositReleaseControls,
+  rolesAt,
   type DepositReleaseDraft,
 } from '../../../../lib/bookings/paid';
 import { errorCodeOf } from '../../../../lib/errors';
@@ -22,6 +25,7 @@ import { apiMessage } from '../../../../lib/messages';
 import { formatMinor } from '../../../../lib/money';
 import { useSession } from '../../../../lib/session';
 import { useActiveProperty } from '../../../../lib/use-property';
+import { useServerNow } from '../../../../lib/use-server-clock';
 
 type Booking = ResponseOf<'/api/v1/properties/{propertyId}/bookings/{bookingId}', 'get'>;
 type Preview = ResponseOf<'/api/v1/properties/{propertyId}/bookings/{bookingId}/cancellation-preview', 'get'>;
@@ -53,9 +57,13 @@ export default function BookingDetailPage() {
   const [deposit, setDeposit] = useState<DepositReleaseDraft>({ kind: 'full', amount: '', reason: '' });
   const [depositAttempt] = useState(() => createAttempt());
   const [depositOff, setDepositOff] = useState(false);
-  const roles = me?.grants.map((g) => g.role) ?? [];
+  // OQ-299 (fix F10, arch m3): the roles of the active property's grants (and tenant-wide grants) only.
+  const roles = rolesAt(me?.grants ?? [], propertyId ?? null);
   const depositControls = depositReleaseControls(roles);
-  const canAct = me?.grants.some((g) => ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'FRONT_DESK'].includes(g.role)) ?? false;
+  const canAct = roles.some((r) => ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'FRONT_DESK'].includes(r));
+  const serverNow = useServerNow();
+  /** OQ-56 (fix F11): only the latest refund preview counts; a toggle clears the shown one. */
+  const previews = useRef(createLatest());
 
   const load = useCallback(async () => {
     if (!propertyId) return;
@@ -162,10 +170,12 @@ export default function BookingDetailPage() {
 
   async function loadPreview(initiated = propertyInitiated) {
     if (!propertyId) return;
+    const n = previews.current.next();
     const { data, error: err } = await api.GET(
       '/api/v1/properties/{propertyId}/bookings/{bookingId}/cancellation-preview',
       { params: { path: { propertyId, bookingId }, query: { propertyInitiated: initiated ? 'true' : 'false' } } },
     );
+    if (!previews.current.isLatest(n)) return;
     if (data) setPreview(data);
     else setError(apiMessage(err));
   }
@@ -314,7 +324,11 @@ export default function BookingDetailPage() {
                   checked={propertyInitiated}
                   onChange={(e) => {
                     setPropertyInitiated(e.target.checked);
-                    if (preview) void loadPreview(e.target.checked);
+                    // Fix F11: the shown preview no longer applies; confirm waits for the fresh one.
+                    const shown = preview !== null;
+                    previews.current.clear();
+                    setPreview(null);
+                    if (shown) void loadPreview(e.target.checked);
                   }}
                 />
                 {t('paid.propertyInitiated')}
@@ -356,11 +370,11 @@ export default function BookingDetailPage() {
         DEPOSIT_STATUSES.includes(booking.status) &&
         depositControls.release && (
           <Card title={t('depositRelease.title')}>
-            {depositOff ? (
+            {depositDecidedBySystem(booking.depositRelease, depositOff) ? (
               <Notice kind="info">{t('depositRelease.automatic')}</Notice>
             ) : (
               <form onSubmit={releaseDeposit} className="flex flex-col gap-3 text-sm">
-                {!canDecideDeposit(booking, Date.now()) && <p>{t('depositRelease.afterEnd')}</p>}
+                {!canDecideDeposit(booking, serverNow()) && <p>{t('depositRelease.afterEnd')}</p>}
                 <p>
                   {t('depositRelease.held', { amount: formatMinor(booking.depositRelease.held, booking.currency) })}
                 </p>
