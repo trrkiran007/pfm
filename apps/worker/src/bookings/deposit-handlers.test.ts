@@ -124,6 +124,35 @@ describe('BKG-10 the deposit notices', () => {
     const off = buildDispatcher(deps as unknown as WorkerDeps);
     expect(off.eventTypes).not.toContain(RELEASED);
   });
+
+  it('ADR-0006 (ct M1 / WK5, WK7): the paid booking saga registers the three deposit consumers by name, on their events', () => {
+    const deps = {
+      pool: {} as never,
+      kek: Buffer.alloc(32, 1),
+      ids: { next: () => ID },
+      clock: { now: () => new Date('2026-12-08T10:00:00Z') },
+      pepper: 'worker-test-pepper-0123456789',
+      invitationSender: { send: async () => undefined } as never,
+      notifications: { send: async () => ({ status: 'sent' as const, deliveryId: ID }) },
+    };
+    const on = buildDispatcher({ ...deps, paidBookingSaga: true } as unknown as WorkerDeps);
+    expect(on.consumersOf(RELEASED)).toEqual(
+      expect.arrayContaining([DEPOSIT_RELEASE_CONSUMER, BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER]),
+    );
+    expect(on.consumersOf(CREDITED)).toContain(BOOKING_DEPOSIT_NOTICE_CONSUMER);
+    expect([
+      DEPOSIT_RELEASE_CONSUMER,
+      BOOKING_DEPOSIT_NOTICE_CONSUMER,
+      BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER,
+    ]).toEqual([
+      'receivables.deposit-release',
+      'bookings.deposit-released-notice',
+      'bookings.deposit-forfeited-notice',
+    ]);
+    const off = buildDispatcher(deps as unknown as WorkerDeps);
+    expect(off.consumersOf(RELEASED)).toEqual([]);
+    expect(off.consumersOf(CREDITED)).not.toContain(BOOKING_DEPOSIT_NOTICE_CONSUMER);
+  });
 });
 
 describe('OQ-220 the flag-off deposit sweep job', () => {
