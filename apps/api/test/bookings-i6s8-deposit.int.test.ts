@@ -162,7 +162,7 @@ const memberOf = async (unitCode: string) =>
     )
   )[0]!.member_id;
 
-/** The residents of the units D-1 to D-17 (synthetic mobiles), invited and accepted once in `beforeAll` at the start clock. */
+/** The residents of the units D-1 to D-36 (synthetic mobiles), invited and accepted once in `beforeAll` at the start clock. */
 async function inviteResidents(codes: readonly string[]) {
   const since = new Date(h.clock.now().getTime() - 30 * DAY).toISOString().slice(0, 10);
   const header = 'name,mobile,email,preferred_language,member_no,unit_code,occupancy_type,start_date,end_date,primary';
@@ -233,14 +233,17 @@ async function paidBooking(token: string, unitCode: string, startsAt: string, am
   return { id, paymentId: o.body.paymentId as string };
 }
 
-/** A resident's paid booking that has ended (the clock moved past its end); answers it and a fresh front-desk token. */
+/**
+ * A resident's paid booking that has ended (the clock moved past its end); answers it, a fresh front-desk token and a fresh
+ * property-manager token (OQ-299: only the manager and the tenant admin deduct or forfeit).
+ */
 async function endedPaidBooking(unitCode: string) {
   const tok = await consumerFor(unitCode);
   const startsAt = slotAhead(3);
   const booking = await paidBooking(tok, unitCode, startsAt);
   expect(await invoiceOf(booking.id)).toMatchObject({ status: 'paid', paid: '677000' });
   await pastEnd(startsAt);
-  return { ...booking, startsAt, desk: await freshToken(h, a.frontDesk) };
+  return { ...booking, startsAt, desk: await freshToken(h, a.frontDesk), pm: await freshToken(h, a.pm) };
 }
 
 /** Drains the deposit consumers (twice: a release not yet settled is retried) and the notices. */
@@ -262,7 +265,7 @@ beforeAll(async () => {
   await setLevels(h, P, admin);
   await node(h, P, admin, { name: 'Tower D' });
   await unitType(h, P, admin, 'Flat', 'flat');
-  const codes = Array.from({ length: 24 }, (_, i) => `D-${i + 1}`);
+  const codes = Array.from({ length: 40 }, (_, i) => `D-${i + 1}`);
   const csv =
     [
       'code,unitType,structurePath,area,areaUom,bedrooms,status',
@@ -270,7 +273,7 @@ beforeAll(async () => {
     ].join('\r\n') + '\r\n';
   expect((await csvPost(h, `/properties/${P}/units/import`, admin, csv)).status).toBe(200);
   for (const u of await allItems(h, `/properties/${P}/units`, admin)) units[u.code as string] = u.id as string;
-  await inviteResidents(Array.from({ length: 17 }, (_, i) => `D-${i + 1}`));
+  await inviteResidents(Array.from({ length: 36 }, (_, i) => `D-${i + 1}`));
   const entityId = (
     await expectStatus(
       await h.req('post', `/properties/${P}/collecting-entities`, {
@@ -364,8 +367,8 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
   });
 
   it('BKG-12 / ADR-0014: a part release keeps the rest with its reason (staff see it; the member and /me never do; the audit holds its length only)', async () => {
-    const { id, desk } = await endedPaidBooking('D-2');
-    const res = await release(desk, id, {
+    const { id, pm } = await endedPaidBooking('D-2');
+    const res = await release(pm, id, {
       version: await versionOf(id),
       released: '350000',
       reason: '  Broken chair  ',
@@ -412,8 +415,8 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
   });
 
   it('BKG-12 / BKG-10: a forfeiture (released 0 with a reason) credits nothing; the member is told it was forfeited', async () => {
-    const { id, desk } = await endedPaidBooking('D-3');
-    const res = await release(desk, id, { version: await versionOf(id), released: '0', reason: 'Hall damaged' });
+    const { id, pm } = await endedPaidBooking('D-3');
+    const res = await release(pm, id, { version: await versionOf(id), released: '0', reason: 'Hall damaged' });
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.depositRelease).toMatchObject({ state: 'forfeited', released: '0', deducted: '500000' });
     const { d, first } = await drainDeposits();
@@ -496,17 +499,17 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
   });
 
   it('ADR-0007 / OQ-220: the same key answers the first decision (one row, one event); another body with it is 422 IDEMPOTENCY_KEY_REUSED; another key is 409 INVALID_STATE (decided once)', async () => {
-    const { id, desk } = await endedPaidBooking('D-6');
+    const { id, pm } = await endedPaidBooking('D-6');
     const version = await versionOf(id);
     const key = newKey(h);
-    const first = await release(desk, id, { version, released: '400000', reason: 'Stains' }, key);
+    const first = await release(pm, id, { version, released: '400000', reason: 'Stains' }, key);
     expect(first.status, JSON.stringify(first.body)).toBe(200);
-    const again = await release(desk, id, { version, released: '400000', reason: 'Stains' }, key);
+    const again = await release(pm, id, { version, released: '400000', reason: 'Stains' }, key);
     expect(again.status).toBe(200);
     expect(again.body).toEqual(first.body);
-    const reused = await release(desk, id, { version, released: '500000' }, key);
+    const reused = await release(pm, id, { version, released: '500000' }, key);
     expect([reused.status, reused.body.error?.code]).toEqual([422, 'IDEMPOTENCY_KEY_REUSED']);
-    const second = await release(desk, id, { version, released: '500000' });
+    const second = await release(pm, id, { version, released: '500000' });
     expect([second.status, second.body.error?.code]).toEqual([409, 'INVALID_STATE']);
     expect(await decisionsOf(id)).toHaveLength(1);
     expect(await releasedEventsOf(id)).toHaveLength(1);
@@ -528,6 +531,35 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
     expect(pm.status, JSON.stringify(pm.body)).toBe(200);
     await drainDeposits();
     await expectMoneyIdentities(h, a.tenantId, 'manager release');
+  });
+
+  it('OQ-299 (R34): front desk may release in full only; its deduction or forfeiture is 403 FORBIDDEN and writes nothing; the manager and the tenant admin may deduct', async () => {
+    const { id, desk, pm } = await endedPaidBooking('D-18');
+    const version = await versionOf(id);
+    for (const body of [
+      { version, released: '350000', reason: 'Broken chair' },
+      { version, released: '0', reason: 'Hall damaged' },
+    ]) {
+      const r = await release(desk, id, body);
+      expect([r.status, r.body.error?.code], JSON.stringify(body)).toEqual([403, 'FORBIDDEN']);
+      expect(r.body.error?.details).toEqual([{ permission: 'booking.deposit_deduction:update' }]);
+    }
+    expect(await decisionsOf(id)).toEqual([]);
+    expect(await releasedEventsOf(id)).toEqual([]);
+    const byPm = await release(pm, id, { version, released: '350000', reason: 'Broken chair' });
+    expect(byPm.status, JSON.stringify(byPm.body)).toBe(200);
+    const other = await endedPaidBooking('D-19');
+    const byAdmin = await release(admin, other.id, {
+      version: await versionOf(other.id),
+      released: '0',
+      reason: 'Hall damaged',
+    });
+    expect(byAdmin.status, JSON.stringify(byAdmin.body)).toBe(200);
+    const full = await endedPaidBooking('D-20');
+    const byDesk = await release(full.desk, full.id, { version: await versionOf(full.id), released: '500000' });
+    expect(byDesk.status, JSON.stringify(byDesk.body)).toBe(200);
+    await drainDeposits();
+    await expectMoneyIdentities(h, a.tenantId, 'OQ-299 roles');
   });
 });
 
@@ -595,7 +627,7 @@ describe('BR-BKG-09 / OQ-221 a paid no-show keeps its fee; its deposit follows t
     expect(ns.body).toMatchObject({ status: 'no_show', refund: '0' });
     const read = await h.get(`/properties/${P}/bookings/${id}`, desk);
     expect(read.body.depositRelease).toMatchObject({ state: 'held', released: null });
-    const res = await release(desk, id, {
+    const res = await release(await freshToken(h, a.pm), id, {
       version: await versionOf(id),
       released: '300000',
       reason: 'No-show cleaning',
@@ -752,11 +784,11 @@ describe('@concurrency BKG-12 races decide once', () => {
   });
 
   it('@concurrency OQ-220: a staff release racing the system sweep (the flag flipped off meanwhile): exactly one decision and one event', async () => {
-    const { id, desk } = await endedPaidBooking('D-16');
+    const { id, pm } = await endedPaidBooking('D-16');
     const version = await versionOf(id);
     const d = depositConsumers(h);
     const [r] = await Promise.all([
-      release(desk, id, { version, released: '450000', reason: 'Dents' }),
+      release(pm, id, { version, released: '450000', reason: 'Dents' }),
       d.sweep(a.tenantId, h.clock.now(), async () => false),
     ]);
     expect([200, 409]).toContain(r.status);

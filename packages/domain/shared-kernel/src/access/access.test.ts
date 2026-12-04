@@ -77,6 +77,9 @@ const BRD_MATRIX: Record<string, [string, string, string, string, string, string
   // I5 slice 9 fix (RCT-07, owner ruling R3 2026-11-29): a duplicate copy of a receipt (re-print or re-send) is made by the staff
   // roles that act on receipts; the auditor keeps reading receipts and their copies (receipt:read) but makes none.
   'receipt.copy': ['C', 'C', 'C', 'C', '', ''],
+  // I6 slice 8 fix (BKG-12, OQ-299, owner ruling R34 2026-12-04): only the tenant admin and the property manager deduct from or
+  // forfeit a booking deposit; front desk (booking:update) releases in full only.
+  'booking.deposit_deduction': ['U', 'U', '', '', '', ''],
 };
 const COLUMNS: TenantRole[] = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'ACCOUNTANT', 'FRONT_DESK', 'AUDITOR', 'CONSUMER'];
 const ACTIONS: Action[] = ['create', 'read', 'update', 'delete', 'approve', 'request'];

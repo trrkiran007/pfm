@@ -760,3 +760,31 @@ describe('BKG-10 / BKG-12 the "deposit released" notice from credited.v1 (origin
     expect(inbox.size).toBe(2);
   });
 });
+
+describe('OQ-299 (owner ruling R34) only the property manager and the tenant admin deduct or forfeit', () => {
+  const cases = [
+    ['full', input({ releasedMinor: 500_000n }), 'released'],
+    ['partial', input({ releasedMinor: 350_000n, reason: REASON }), 'partially_released'],
+    ['forfeit', input({ releasedMinor: 0n, reason: REASON }), 'forfeited'],
+  ] as const;
+  const roles = ['TENANT_ADMIN', 'PROPERTY_MANAGER', 'FRONT_DESK'] as const;
+  const table = roles.flatMap((role) => cases.map(([kind, body, state]) => ({ role, kind, body, state })));
+
+  it.each(table)('OQ-299 / BKG-12: $role, $kind release', async ({ role, kind, body, state }) => {
+    const probe = newProbe();
+    const r = await svc(probe).release(actorWith(role), P, BOOKING, body, META);
+    if (role === 'FRONT_DESK' && kind !== 'full') {
+      expect(!r.ok && r.error.code).toBe('FORBIDDEN');
+      expect(!r.ok && r.error.details).toEqual([{ permission: 'booking.deposit_deduction:update' }]);
+      expect(probe.deposits).toEqual([]);
+      expect(probe.outbox).toEqual([]);
+      expect(probe.audits).toEqual([]);
+      expect(probe.completed).toEqual([]);
+      expect(probe.denials).toBe(0);
+      return;
+    }
+    expect(r.ok, JSON.stringify(!r.ok && r.error)).toBe(true);
+    expect(probe.deposits).toEqual([expect.objectContaining({ state })]);
+    expect(released(probe)).toHaveLength(1);
+  });
+});
