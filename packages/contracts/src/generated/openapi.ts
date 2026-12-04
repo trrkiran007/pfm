@@ -9165,7 +9165,7 @@ export interface components {
        * @example 50000
        */
       released: string;
-      /** @description Required (1 to 300 characters after trimming) when less than the deposit is released; never shown to the member. */
+      /** @description Required (1 to 300 characters after trimming, counted as code points) when less than the deposit is released; when sent it must hold 1 to 300; never shown to the member. */
       reason?: string | null;
     };
   };

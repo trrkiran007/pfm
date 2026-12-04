@@ -785,13 +785,25 @@ export const RejectBody = z
  * BKG-12 / OQ-220 (I6 slice 8): staff's deposit decision after the booking ended: the version read, the amount released (integer
  * paise, at most the deposit held; 0 forfeits it) and, for any deduction, the reason (1 to 300 characters after trimming).
  */
+/**
+ * I6 slice 8 fix F14 (ct m1, as slice 7 F6): the deduction reason, counted as the domain and the 0108 column count it: 1 to 300
+ * code points after trimming. Trimmed here (the domain trims too), so the transport never disagrees with the one rule.
+ */
+const DEPOSIT_REASON_MAX = 300;
+const DepositReasonSchema = z
+  .string()
+  .trim()
+  .refine((s) => {
+    const n = [...s].length;
+    return n >= 1 && n <= DEPOSIT_REASON_MAX;
+  }, `must be 1 to ${DEPOSIT_REASON_MAX} characters after trimming`);
 export const DepositReleaseBody = z
   .object({
     version: VersionSchema,
     released: Paise.openapi({ description: 'Integer paise given back as account credit; 0 forfeits the deposit.' }),
-    reason: z.string().trim().max(300).nullable().optional().openapi({
+    reason: DepositReasonSchema.nullable().optional().openapi({
       description:
-        'Required (1 to 300 characters after trimming) when less than the deposit is released; never shown to the member.',
+        'Required (1 to 300 characters after trimming, counted as code points) when less than the deposit is released; when sent it must hold 1 to 300; never shown to the member.',
     }),
   })
   .strict()
