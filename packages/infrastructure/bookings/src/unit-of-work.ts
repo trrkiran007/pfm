@@ -175,7 +175,7 @@ export function bookingJobTxOn(tx: Tx, tenantId: string, d: BookingJobsInfraDeps
     payments: new DrizzleTenantBookingPaymentReader(tx.db, tenantId),
     // I6 slice 8 (OQ-220): the flag-off deposit sweep and the decisions it writes (system, no user).
     deposits: new DrizzleBookingDepositRepository(tx.db, tenantId, null, null),
-    depositSweep: new DrizzleDepositSweepJobRepository(tx.db, tenantId),
+    depositSweep: new DrizzleDepositSweepJobRepository(tx.db, tenantId, d.ids),
     audit: new PgAuditRecorder(tx.client, d),
     outbox: new SchemaOutbox(tx.client, BOOKINGS_SCHEMA, d),
   };

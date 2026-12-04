@@ -203,6 +203,8 @@ export const propertySetting = bookingsSchema.table('property_setting', {
   reminderOffsetsHours: smallint('reminder_offsets_hours').array().notNull(),
   graceMinutes: integer('grace_minutes').notNull(),
   holdMinutes: integer('hold_minutes').notNull(),
+  /** OQ-300 (R35, migration 0112): days after a booking's end after which an undecided deposit is alerted; 1 to 365, default 30. */
+  depositDecisionAlertDays: integer('deposit_decision_alert_days').notNull().default(30),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),
@@ -263,4 +265,19 @@ export const bookingDeposit = bookingsSchema.table('booking_deposit', {
   updatedBy: uuid('updated_by'),
   deletedAt: ts('deleted_at'),
   version: integer('version').notNull(),
+});
+
+/** OQ-300 (R35, fix F2, migration 0112): a deposit undecided too long after its end was alerted, once (append-only). */
+export const depositUndecidedAlert = bookingsSchema.table('deposit_undecided_alert', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  bookingId: uuid('booking_id').notNull(),
+  alertedAt: ts('alerted_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull().default(1),
 });

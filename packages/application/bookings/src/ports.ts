@@ -585,6 +585,14 @@ export interface DepositSweepCursor {
   readonly id: string;
 }
 
+/** OQ-300 (fix F2): an ended paid booking whose deposit is still undecided, with its property's stored N (days). */
+export interface UndecidedDeposit {
+  readonly bookingId: string;
+  readonly propertyId: string;
+  readonly endsAt: Date;
+  readonly alertDays: number;
+}
+
 /** I6 slice 8 (OQ-220): tenant-wide access for the flag-off deposit sweep. */
 export interface DepositSweepJobRepository {
   /**
@@ -593,6 +601,13 @@ export interface DepositSweepJobRepository {
    * `after`, only bookings past that (end, id) are claimed (F8: rows the sweep skipped never starve the ones behind them).
    */
   claimEnded(now: Date, limit: number, after?: DepositSweepCursor): Promise<Booking[]>;
+  /**
+   * OQ-300 (fix F2, flag on): ended paid bookings (as claimEnded) whose deposit is undecided and not yet alerted, past their
+   * property's stored N days (`defaultDays` where the property stores none), oldest due first, at most `limit`.
+   */
+  undecidedPastDue(now: Date, defaultDays: number, limit: number): Promise<UndecidedDeposit[]>;
+  /** OQ-300: records each deposit as alerted, once (unique); answers the booking ids marked by this call. */
+  markUndecidedAlerted(rows: readonly UndecidedDeposit[], now: Date): Promise<string[]>;
 }
 
 /** ADR-0006 inbox of the bookings context: `(consumer, event id)` is recorded once. */

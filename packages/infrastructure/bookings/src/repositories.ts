@@ -8,6 +8,7 @@ import type {
   BookingListFilter,
   DepositSweepCursor,
   DepositSweepJobRepository,
+  UndecidedDeposit,
   BookingPaymentRepository,
   BookingPaymentRow,
   BookingRepository,
@@ -1194,7 +1195,26 @@ export class DrizzleDepositSweepJobRepository implements DepositSweepJobReposito
   constructor(
     private readonly db: Db,
     private readonly tenantId: string,
+    private readonly ids?: IdGenerator,
   ) {}
+
+  /** Ended (on the injected clock) paid bookings of the tenant in a releasable status with an undecided deposit. */
+  private endedPaidUndecided(now: Date) {
+    return [
+      eq(s.booking.tenantId, this.tenantId),
+      inArray(s.booking.status, ['confirmed', 'checked_in', 'completed', 'no_show']),
+      gt(s.booking.depositMinor, 0n),
+      isNotNull(s.booking.paymentOption),
+      isNotNull(s.booking.totalMinor),
+      isNotNull(s.booking.collectingEntityId),
+      lte(s.booking.endsAt, now),
+      sql`NOT EXISTS (SELECT 1 FROM ${s.bookingDeposit} d
+                       WHERE d.tenant_id = ${s.booking.tenantId} AND d.booking_id = ${s.booking.id})`,
+      sql`EXISTS (SELECT 1 FROM ${s.bookingPayment} p
+                   WHERE p.tenant_id = ${s.booking.tenantId} AND p.booking_id = ${s.booking.id}
+                     AND p.outcome IN ('confirmed', 'pending_approval'))`,
+    ];
+  }
 
   async claimEnded(now: Date, limit: number, after?: DepositSweepCursor): Promise<Booking[]> {
     const rows = await this.db
@@ -1202,28 +1222,70 @@ export class DrizzleDepositSweepJobRepository implements DepositSweepJobReposito
       .from(s.booking)
       .where(
         and(
-          eq(s.booking.tenantId, this.tenantId),
-          inArray(s.booking.status, ['confirmed', 'checked_in', 'completed', 'no_show']),
-          gt(s.booking.depositMinor, 0n),
-          isNotNull(s.booking.paymentOption),
-          isNotNull(s.booking.totalMinor),
-          isNotNull(s.booking.collectingEntityId),
-          lte(s.booking.endsAt, now),
+          ...this.endedPaidUndecided(now),
           // F8 (arch m3): past the cursor, in the order of the claim (end, then id).
           after
             ? sql`(${s.booking.endsAt}, ${s.booking.id}) > (${after.endsAt.toISOString()}::timestamptz, ${after.id}::uuid)`
             : undefined,
-          sql`NOT EXISTS (SELECT 1 FROM ${s.bookingDeposit} d
-                           WHERE d.tenant_id = ${s.booking.tenantId} AND d.booking_id = ${s.booking.id})`,
-          sql`EXISTS (SELECT 1 FROM ${s.bookingPayment} p
-                       WHERE p.tenant_id = ${s.booking.tenantId} AND p.booking_id = ${s.booking.id}
-                         AND p.outcome IN ('confirmed', 'pending_approval'))`,
         ),
       )
       .orderBy(asc(s.booking.endsAt), asc(s.booking.id))
       .limit(limit)
       .for('update', { skipLocked: true });
     return rows.map(toBooking);
+  }
+
+  /**
+   * OQ-300 (R35, fix F2): ended paid undecided deposits not yet alerted, past their property's stored N days (the default where the
+   * property stores none): end + N days < now (exactly N days is not yet due, as depositDecisionOverdue), oldest due first.
+   */
+  async undecidedPastDue(now: Date, defaultDays: number, limit: number): Promise<UndecidedDeposit[]> {
+    const days = sql<number>`COALESCE(${s.propertySetting.depositDecisionAlertDays}, ${defaultDays}::integer)`;
+    const dueAt = sql`${s.booking.endsAt} + make_interval(days => ${days})`;
+    const rows = await this.db
+      .select({
+        bookingId: s.booking.id,
+        propertyId: s.booking.propertyId,
+        endsAt: s.booking.endsAt,
+        alertDays: days.mapWith(Number),
+      })
+      .from(s.booking)
+      .leftJoin(
+        s.propertySetting,
+        and(eq(s.propertySetting.tenantId, s.booking.tenantId), eq(s.propertySetting.propertyId, s.booking.propertyId)),
+      )
+      .where(
+        and(
+          ...this.endedPaidUndecided(now),
+          sql`${dueAt} < ${now.toISOString()}::timestamptz`,
+          sql`NOT EXISTS (SELECT 1 FROM ${s.depositUndecidedAlert} m
+                           WHERE m.tenant_id = ${s.booking.tenantId} AND m.booking_id = ${s.booking.id})`,
+        ),
+      )
+      .orderBy(dueAt, asc(s.booking.id))
+      .limit(limit);
+    return rows;
+  }
+
+  /** OQ-300: one marker per deposit (unique tenant and booking); a deposit marked before is not answered again. */
+  async markUndecidedAlerted(rows: readonly UndecidedDeposit[], now: Date): Promise<string[]> {
+    if (rows.length === 0) return [];
+    const ids = this.ids;
+    if (!ids) throw new Error('the deposit sweep repository has no id generator');
+    const inserted = await this.db
+      .insert(s.depositUndecidedAlert)
+      .values(
+        rows.map((r) => ({
+          id: ids.next(),
+          tenantId: this.tenantId,
+          propertyId: r.propertyId,
+          bookingId: r.bookingId,
+          alertedAt: now,
+        })),
+      )
+      .onConflictDoNothing()
+      .returning({ bookingId: s.depositUndecidedAlert.bookingId });
+    return inserted.map((r) => r.bookingId);
   }
 }
 

@@ -1,10 +1,16 @@
 import { systemRequest } from '@propsquare/application-kernel';
-import { expireStaleHold, rejectUndecidedAtStart, reminderDisposition } from '@propsquare/domain-bookings';
+import {
+  DEFAULT_DEPOSIT_DECISION_ALERT_DAYS,
+  depositDecisionOverdue,
+  expireStaleHold,
+  rejectUndecidedAtStart,
+  reminderDisposition,
+} from '@propsquare/domain-bookings';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
 import { BookingEvents, lifecyclePayload } from './events';
 import { appendRefundDue } from './refunds';
 import { recordHoldExpiry } from './hold-expiry';
-import { releaseEndedDepositsIn } from './deposit-release';
+import { BOOKING_DEPOSIT_UNDECIDED_ALERT, releaseEndedDepositsIn } from './deposit-release';
 import type { BookingJobTx, BookingJobsUnitOfWork, BookingsMonitor, DepositSweepCursor } from './ports';
 
 /** F8: transactions of one deposit sweep tick per tenant (the scheduler's m17 cap, DEFAULT_MAX_BATCHES). */
@@ -147,11 +153,13 @@ export class BookingScheduledJobs {
   async sweepDeposits(
     tenantId: string,
     opts: { readonly maxBatches?: number } = {},
-  ): Promise<{ readonly released: number; readonly batches: number }> {
+  ): Promise<{ readonly released: number; readonly batches: number; readonly undecidedAlerted: number }> {
     const flags = this.d.flags;
-    if (!flags || (await flags.isEnabled(tenantId, 'bkg.deposit_release'))) return { released: 0, batches: 0 };
+    if (!flags) return { released: 0, batches: 0, undecidedAlerted: 0 };
     const now = this.d.clock.now();
     const cap = opts.maxBatches ?? DEFAULT_SWEEP_MAX_BATCHES;
+    // OQ-300 (F2): with the flag on staff decide; the tick only alerts deposits undecided too long, never releases.
+    if (await flags.isEnabled(tenantId, 'bkg.deposit_release')) return this.alertUndecidedDeposits(tenantId, now, cap);
     let released = 0;
     let batches = 0;
     let after: DepositSweepCursor | undefined;
@@ -165,7 +173,42 @@ export class BookingScheduledJobs {
       if (!r.more || r.next === null) break;
       after = r.next;
     }
-    return { released, batches };
+    return { released, batches, undecidedAlerted: 0 };
+  }
+
+  /**
+   * OQ-300 (owner ruling R35, fix F2): with `bkg.deposit_release` on, deposits undecided longer than their property's N days after
+   * the end (depositDecisionOverdue) are marked once and alerted: one `bookings_deposit_undecided` per property per batch with the
+   * count of newly marked deposits, and the metric counted once per deposit (ids and counts only). Nothing is released.
+   */
+  private async alertUndecidedDeposits(
+    tenantId: string,
+    now: Date,
+    cap: number,
+  ): Promise<{ readonly released: 0; readonly batches: number; readonly undecidedAlerted: number }> {
+    let batches = 0;
+    let undecidedAlerted = 0;
+    while (batches < cap) {
+      const r = await this.d.uow.run(tenantId, async (tx) => {
+        const sweep = tx.depositSweep;
+        if (!sweep) throw new Error('the bookings job transaction has no deposit sweep');
+        const rows = await sweep.undecidedPastDue(now, DEFAULT_DEPOSIT_DECISION_ALERT_DAYS, this.d.batchSize);
+        const overdue = rows.filter((x) => depositDecisionOverdue(x.endsAt, now, x.alertDays));
+        const marked = new Set(overdue.length > 0 ? await sweep.markUndecidedAlerted(overdue, now) : []);
+        return { full: rows.length === this.d.batchSize, fresh: overdue.filter((x) => marked.has(x.bookingId)) };
+      });
+      batches += 1;
+      const byProperty = new Map<string, number>();
+      for (const x of r.fresh) {
+        byProperty.set(x.propertyId, (byProperty.get(x.propertyId) ?? 0) + 1);
+        this.d.monitor?.count(BOOKING_DEPOSIT_UNDECIDED_ALERT, { tenantId, propertyId: x.propertyId });
+      }
+      for (const [propertyId, count] of byProperty)
+        this.d.monitor?.alert(BOOKING_DEPOSIT_UNDECIDED_ALERT, { tenantId, propertyId, count: String(count) });
+      undecidedAlerted += r.fresh.length;
+      if (!r.full || r.fresh.length === 0) break;
+    }
+    return { released: 0, batches, undecidedAlerted };
   }
 }
 

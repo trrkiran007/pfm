@@ -115,3 +115,27 @@ export function decideDepositRelease(b: Booking, input: DepositReleaseInput): Re
 export function releaseDepositInFull(b: Booking, now: Date, decided: boolean): Result<DepositDecision, DomainError> {
   return decideDepositRelease(b, { releasedMinor: heldDepositOf(b), reason: null, now, decidedBy: 'system', decided });
 }
+
+/**
+ * OQ-300 (owner ruling R35, I6 slice 8 fix F2): with `bkg.deposit_release` on, staff decide every deposit; a deposit still undecided
+ * longer than N days after its booking's end is alerted (never released by the system while the flag is on). N is a stored
+ * per-property booking setting (CLAUDE.md 1.12) with this default.
+ */
+export const DEFAULT_DEPOSIT_DECISION_ALERT_DAYS = 30;
+/** OQ-300: the stored N is a whole number of days from 1 to 365 (the database checks the same range). */
+export const DEPOSIT_DECISION_ALERT_DAYS_MIN = 1;
+export const DEPOSIT_DECISION_ALERT_DAYS_MAX = 365;
+
+export function validateDepositDecisionAlertDays(days: number): Result<number, DomainError> {
+  if (!Number.isInteger(days) || days < DEPOSIT_DECISION_ALERT_DAYS_MIN || days > DEPOSIT_DECISION_ALERT_DAYS_MAX)
+    return invalidField('depositDecisionAlertDays', 'must be a whole number of days from 1 to 365');
+  return ok(days);
+}
+
+/**
+ * OQ-300: a deposit is overdue for a decision once more than `days` whole days (of 24 hours, on the injected clock) have passed
+ * since its booking's end: exactly N days after the end is not yet overdue.
+ */
+export function depositDecisionOverdue(endsAt: Date, now: Date, days: number): boolean {
+  return now.getTime() - endsAt.getTime() > days * 86_400_000;
+}

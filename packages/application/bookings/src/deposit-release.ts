@@ -46,6 +46,12 @@ import type {
 
 /** NFR-13 (ids only): a deposit decision with no payment decision naming the account its credit goes back to. */
 export const BOOKING_DEPOSIT_RELEASE_WITHOUT_ACCOUNT_ALERT = 'booking_deposit_release_without_account';
+/**
+ * OQ-300 (owner ruling R35, fix F2, NFR-13): with `bkg.deposit_release` on, deposits undecided longer than the property's N days
+ * after their end. One alert per property per sweep tick with the count of newly overdue deposits (each deposit alerted once), and
+ * a metric of the same name counted once per deposit; ids and counts only.
+ */
+export const BOOKING_DEPOSIT_UNDECIDED_ALERT = 'bookings_deposit_undecided';
 
 /** OQ-299 (owner ruling R34): deducting from or forfeiting a deposit (tenant admin and property manager only). */
 export const DEPOSIT_DEDUCTION_PERMISSION = 'booking.deposit_deduction:update' as const;
