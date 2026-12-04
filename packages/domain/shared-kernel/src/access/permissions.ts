@@ -31,6 +31,8 @@ export const Resources = [
   'collections',
   // I5 slice 9 fix (RCT-07, owner ruling R3 2026-11-29): a duplicate copy of a receipt (re-print or re-send). Appended.
   'receipt.copy',
+  // I6 slice 8 fix (BKG-12, OQ-299, owner ruling R34 2026-12-04): deducting from or forfeiting a booking deposit. Appended.
+  'booking.deposit_deduction',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
@@ -220,6 +222,16 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     PROPERTY_MANAGER: 'C',
     ACCOUNTANT: 'C',
     FRONT_DESK: 'C',
+    AUDITOR: '',
+    CONSUMER: '',
+  }, // I6 slice 8 fix (BKG-12, OQ-299, owner ruling R34 2026-12-04): only the tenant admin and the property manager deduct from or
+  // forfeit a booking deposit (released below held); front desk, with booking:update, releases in full only. Checked by the
+  // bookings use case after the decision, so a release in full needs booking:update alone.
+  'booking.deposit_deduction': {
+    TENANT_ADMIN: 'U',
+    PROPERTY_MANAGER: 'U',
+    ACCOUNTANT: '',
+    FRONT_DESK: '',
     AUDITOR: '',
     CONSUMER: '',
   },

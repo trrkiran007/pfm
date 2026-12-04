@@ -19,7 +19,15 @@ import {
   type Booking,
   type DepositDecision,
 } from '@propsquare/domain-bookings';
-import { domainError, err, ok, type Actor, type DomainError, type IdGenerator } from '@propsquare/shared-kernel';
+import {
+  authorize,
+  domainError,
+  err,
+  ok,
+  type Actor,
+  type DomainError,
+  type IdGenerator,
+} from '@propsquare/shared-kernel';
 import { auditDenialAfter, enterBooking, versionConflict, type BookingEntered, type Deny } from './access';
 import { toBookingDto, type BookingDepositDto, type BookingDto } from './dto';
 import { BookingEvents } from './events';
@@ -37,6 +45,9 @@ import type {
 
 /** NFR-13 (ids only): a deposit decision with no payment decision naming the account its credit goes back to. */
 export const BOOKING_DEPOSIT_RELEASE_WITHOUT_ACCOUNT_ALERT = 'booking_deposit_release_without_account';
+
+/** OQ-299 (owner ruling R34): deducting from or forfeiting a deposit (tenant admin and property manager only). */
+export const DEPOSIT_DEDUCTION_PERMISSION = 'booking.deposit_deduction:update' as const;
 
 /** BKG-12: staff's deposit decision as the route parses it. */
 export interface DepositReleaseInput {
@@ -197,7 +208,8 @@ const need = <T>(v: T | undefined, what: string): T => {
 /**
  * I6 slice 8 (BKG-12, OQ-220, OQ-221, BR-BKG-09; Q-12 P1 behind `bkg.deposit_release`): staff (booking:update: tenant admin,
  * property manager, front desk) decide the deposit of an ended paid booking once: in full, in part with a reason, or forfeited
- * (0 with a reason). One transaction: the booking row FOR UPDATE (so a staff decision and the sweep run one after the other), its
+ * (0 with a reason). A deduction or forfeiture also needs `booking.deposit_deduction:update` (OQ-299: tenant admin and property
+ * manager; front desk releases in full only). One transaction: the booking row FOR UPDATE (so a staff decision and the sweep run one after the other), its
  * version, the decision read after the lock, the pure decision, then the row, audit and event. Idempotent (ADR-0007). With the flag
  * off the route is the P1 404 FEATURE_DISABLED (the system sweep releases in full instead).
  */
@@ -286,6 +298,17 @@ export class BookingDepositService {
       decided,
     });
     if (!decision.ok) return err(decision.error);
+    // OQ-299 (owner ruling R34): a deduction or a forfeiture (released below held) is the tenant admin's or the property manager's
+    // only; front desk releases in full. Checked here, before anything is written (403, no denial row: the booking is in scope).
+    if (
+      decision.value.deductedMinor > 0n &&
+      !authorize(actor, DEPOSIT_DEDUCTION_PERMISSION, { tenantId: b.tenantId, propertyId: b.propertyId }).ok
+    )
+      return err(
+        domainError('FORBIDDEN', 'You do not have permission for this action', [
+          { permission: DEPOSIT_DEDUCTION_PERMISSION },
+        ]),
+      );
     const accountId = placedAccountOf(await tx.payments.ofBooking(b.id));
     if (accountId === null) {
       this.d.monitor?.alert(BOOKING_DEPOSIT_RELEASE_WITHOUT_ACCOUNT_ALERT, {
