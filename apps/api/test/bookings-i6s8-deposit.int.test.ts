@@ -776,6 +776,28 @@ describe('OQ-297 (arch recommendation, ct m2) every write answer carries the dep
     expect(rejected).toMatchObject({ status: 'rejected' });
   });
 
+  it('OQ-297: a checked-in booking completed after its deposit was decided answers the decision as GET does', async () => {
+    const tok = await consumerFor('D-33');
+    const startsAt = slotAhead(3);
+    const { id } = await paidBooking(tok, 'D-33', startsAt);
+    await moveTo(new Date(new Date(startsAt).getTime() + MINUTE));
+    const desk = await freshToken(h, a.frontDesk);
+    await sameAsGet(desk, id, await write(desk, id, 'check-in', { version: await versionOf(id) }));
+    await pastEnd(startsAt);
+    const pm = await freshToken(h, a.pm);
+    const decided = await release(pm, id, {
+      version: await versionOf(id),
+      released: '450000',
+      reason: 'Synthetic wear',
+    });
+    expect(decided.status, JSON.stringify(decided.body)).toBe(200);
+    const completed = await sameAsGet(pm, id, await write(pm, id, 'complete', { version: await versionOf(id) }));
+    expect(completed).toMatchObject({
+      status: 'completed',
+      depositRelease: { state: 'partially_released', released: '450000', reason: 'Synthetic wear' },
+    });
+  });
+
   it('OQ-297: the deposit release answer carries the payment ids as GET does (and its decision)', async () => {
     const { id, pm } = await endedPaidBooking('D-30');
     const res = await release(pm, id, { version: await versionOf(id), released: '400000', reason: 'Synthetic damage' });
