@@ -106,7 +106,10 @@ export class DepositReleases {
           );
         return done({ outcome: 'unplaced', alert: DEPOSIT_RELEASE_UNPLACED_ALERT });
       }
-      const depositLine = charge ? charge.depositMinor : held;
+      // Arch m2 (R13): the cap is Receivables' own deposit line; without the charge snapshot the release is unplaced and alerted,
+      // never capped by the event's held amount.
+      if (!charge) return done({ outcome: 'unplaced', alert: DEPOSIT_RELEASE_UNPLACED_ALERT });
+      const depositLine = charge.depositMinor;
       const outcome = await this.credit(tx, e, property.timezone, {
         bookingId,
         depositId,
