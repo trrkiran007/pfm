@@ -138,4 +138,28 @@ describe('BKG-12 / OQ-225 the deposit_release lot and its ledger row (migration 
     expect(rows[0]!.def).toContain('deposit_released');
     expect(rows[0]!.def).toContain('booking_refund');
   });
+
+  it('arch m1 / BR-MNY-04: one deposit_released ledger row per lot: a second row naming the same lot is refused (23505) by ledger_entry_ref_once (migration 0030: account, entry type, ref), which the 0109 trigger makes per lot', async () => {
+    const s = await seed();
+    const l = lot(s, ids.next());
+    await inTx(s, (tx) => tx.credit.insertLot(l));
+    const row = (seq: number) =>
+      db.superPool.query(
+        `INSERT INTO receivables.ledger_entry (id, tenant_id, property_id, account_id, seq, business_date, entry_type, ref_type,
+           ref_id, balance_delta, advance_delta, balance_after, advance_after)
+         VALUES ($1,$2,$3,$4,$5,'2026-12-01','deposit_released','advance_credit',$6,0,500000,0,$7)`,
+        [ids.next(), s.tenant, s.property, s.account, seq, l.id, seq * 500_000],
+      );
+    expect(await codeOf(row(1))).toBeNull();
+    const second = await row(2).then(
+      () => null,
+      (e: { code?: string; constraint?: string }) => [e.code, e.constraint],
+    );
+    expect(second).toEqual(['23505', 'ledger_entry_ref_once']);
+    const { rows } = await db.superPool.query<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.ledger_entry WHERE entry_type = 'deposit_released' AND ref_id = $1`,
+      [l.id],
+    );
+    expect(rows[0]!.n).toBe('1');
+  });
 });
