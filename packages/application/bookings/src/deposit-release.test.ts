@@ -865,6 +865,38 @@ describe('BKG-10 / BKG-12 the "deposit released" notice from credited.v1 (origin
     expect(BOOKING_DEPOSIT_NOTICE_CONSUMER).not.toBe(BOOKING_REFUND_NOTICE_CONSUMER);
   });
 
+  it("OQ-296: the notice data adds the decision's held and deducted amounts (from the booking read, the event unchanged), so a partial release can say what was kept; paise only, never the reason", async () => {
+    const probe = newProbe();
+    probe.deposits.push({
+      id: '0195f3a0-0000-7000-8000-0000000006fe',
+      tenantId: TENANT,
+      propertyId: P,
+      bookingId: BOOKING,
+      accountId: ACCOUNT,
+      state: 'partially_released',
+      heldMinor: 500_000n,
+      releasedMinor: 350_000n,
+      deductedMinor: 150_000n,
+      reason: REASON,
+      decidedBy: 'staff',
+      decidedAt: NOW,
+      decidedByUserId: manager.userId,
+    });
+    const { d, sent } = decider(probe);
+    expect(await d.notifyDepositReleased(credited('deposit_release'))).toBe('sent');
+    expect(sent.map((m) => m.data)).toEqual([
+      {
+        bookingId: BOOKING,
+        requestedMinor: '350000',
+        creditedMinor: '350000',
+        appliedMinor: '0',
+        heldMinor: '500000',
+        deductedMinor: '150000',
+      },
+    ]);
+    expect(JSON.stringify(sent)).not.toContain(REASON);
+  });
+
   it('BKG-10: a booking refund credit is not a deposit notice (skipped, recorded once)', async () => {
     const { d, sent } = decider(newProbe());
     expect(await d.notifyDepositReleased(credited('booking_refund'))).toBe('skipped');
