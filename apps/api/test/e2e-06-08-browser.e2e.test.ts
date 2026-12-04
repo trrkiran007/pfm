@@ -166,6 +166,13 @@ async function quoteAndBook(token: string, propertyId: string, body: Record<stri
 const staffBooking = async (bookingId: string, propertyId = G) =>
   (await h.get(`/properties/${propertyId}/bookings/${bookingId}`, await tokenOf(tenantAdmin, propertyId))).body;
 
+/** R37 / OQ-308: the payment decision on the member's own read (`/me`) and on the staff read of one booking. */
+async function decisionOf(bookingId: string, memberToken: string, propertyId = G) {
+  const mine = await h.get(`/me/bookings/${bookingId}`, memberToken, { propertyId });
+  expect(mine.status, JSON.stringify(mine.body)).toBe(200);
+  return { mine: mine.body.paymentDecision, staff: (await staffBooking(bookingId, propertyId)).paymentDecision };
+}
+
 /** PAY-03: the capture at the fake gateway and its signed webhook (as the hosted checkout step delivers it). */
 async function captureOrder(orderId: string) {
   const c = await h.fakeCheckout!.complete(orderId, 'captured');
@@ -573,6 +580,8 @@ describe('E2E-06 paid amenity booking', () => {
     expect([res.status, res.body.status], JSON.stringify(res.body)).toEqual([201, 'held']);
     expect(q.body.total).toBe('677000');
     const id = res.body.id as string;
+    // R37 / OQ-308: no money has arrived yet: the member's and the staff read say pending.
+    expect(await decisionOf(id, rtok)).toEqual({ mine: 'pending', staff: 'pending' });
     const order = await h.req('post', `/properties/${G}/bookings/${id}/payment-order`, {
       token: rtok,
       body: {},
@@ -583,6 +592,8 @@ describe('E2E-06 paid amenity booking', () => {
     await captureOrder(order.body.checkout.orderId);
     await saga.drain();
     expect(await statusOf(id)).toBe('pending_approval');
+    // R37: the arrival went to approval: placed (the read says no amount).
+    expect(await decisionOf(id, rtok)).toEqual({ mine: 'placed', staff: 'placed' });
     const atok = await tokenOf(tenantAdmin, G);
     const approved = await h.post(`/properties/${G}/bookings/${id}/approve`, atok, {
       version: (await staffBooking(id)).version,
@@ -795,6 +806,11 @@ describe('BR-BKG-03 late payment after the hold lapsed', () => {
         [bookingId],
       );
       expect(decision!.outcome).toBe('unplaced');
+      // R37 / OQ-308: both reads say the money was not placed (no amount on the read).
+      expect(await decisionOf(bookingId, await tokenOf(j.resident, G))).toEqual({
+        mine: 'unplaced',
+        staff: 'unplaced',
+      });
       const after = (await accountOf(h, G, j.resident.unitId))!;
       expect(BigInt(after.advance) - BigInt(before.advance)).toBe(677000n);
 
@@ -902,9 +918,14 @@ describe('BKG-12 deposit release', () => {
       await axe(member.page, `BKG-12 ${width.label} member deposit`);
       const own = await h.get(`/me/bookings/${decided.id}`, await tokenOf(j.resident, G), { propertyId: G });
       expect(JSON.stringify(own.body)).not.toContain(reason);
+      // R38 / OQ-309: the mode is on the staff read only.
+      expect('mode' in own.body.depositRelease).toBe(false);
+      expect((await staffBooking(decided.id)).depositRelease.mode).toBe('manual');
 
       // Flag off: the sweep releases the other deposit in full once its booking ended.
       await setFlag('bkg.deposit_release', false);
+      // R38: with the flag off the staff read says the system releases the deposit.
+      expect((await staffBooking(swept.id)).depositRelease).toMatchObject({ state: 'held', mode: 'automatic' });
       const sweepAt = new Date(Date.parse(swept.slot.endsAt) + DAY);
       h.clock.setAt(sweepAt);
       await deposits.sweep(seed.tenantId, sweepAt, async () => false);
