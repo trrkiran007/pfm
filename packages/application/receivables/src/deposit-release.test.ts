@@ -373,6 +373,18 @@ describe('BKG-12 / OQ-225 a released deposit on a paid booking invoice', () => {
     ]);
   });
 
+  it("arch m2 / R13: a booking invoice found without Receivables' charge snapshot is unplaced and alerted; the event's held amount never caps the credit", async () => {
+    const { w, releases } = world({ charge: null });
+    expect(await releases.handle(releasedEvent())).toBe('unplaced');
+    expect(w.lots).toEqual([]);
+    expect(w.ledger).toEqual([]);
+    expect(w.outbox).toEqual([]);
+    expect(w.inbox).toHaveLength(1);
+    expect(w.alerts).toEqual([
+      { name: DEPOSIT_RELEASE_UNPLACED_ALERT, attrs: { tenantId: TENANT, propertyId: PROPERTY, bookingId: BOOKING } },
+    ]);
+  });
+
   it('OQ-128: a payload without a booking or with a malformed amount is ignored and recorded', async () => {
     const { w, releases } = world();
     expect(await releases.handle(releasedEvent({ releasedMinor: '-1' }))).toBe('ignored');
