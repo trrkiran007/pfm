@@ -736,6 +736,112 @@ describe('OQ-210 / R13 the credit never exceeds what was received', () => {
   });
 });
 
+describe('OQ-298 (owner ruling R33) a credit-on-receipt cheque counts as received; a later bounce leaves the existing debt', () => {
+  it('OQ-298 / R13 / PAY-05: an add-to-invoice booking paid by a cheque credited on receipt releases its whole deposit as free credit; the cheque bouncing after part was spent leaves the deposit debt audited; BR-MNY-04 holds', async () => {
+    await consumerFor('D-22');
+    const accountant = await freshToken(h, a.accountant);
+    const readSettings = await h.get(`/properties/${P}/payment-settings`, admin);
+    expect(readSettings.status, JSON.stringify(readSettings.body)).toBe(200);
+    const on = await h.patch(`/properties/${P}/payment-settings`, admin, {
+      version: readSettings.body.version,
+      creditOnReceipt: true,
+    });
+    expect(on.status, JSON.stringify(on.body)).toBe(200);
+    try {
+      const startsAt = slotAhead(3);
+      const pm = await freshToken(h, a.pm);
+      const body = { amenityId: hall, startsAt: [startsAt], headCount: 1, unitId: units['D-22'] };
+      const q = await h.req('post', `/properties/${P}/bookings/quote`, { token: pm, body });
+      expect(q.status, JSON.stringify(q.body)).toBe(200);
+      const res = await h.req('post', `/properties/${P}/bookings`, {
+        token: pm,
+        body: {
+          ...body,
+          memberId: await memberOf('D-22'),
+          acceptedTermsHash: q.body.termsHash,
+          paymentOption: 'add_to_invoice',
+        },
+        headers: { 'Idempotency-Key': newKey(h) },
+      });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      const id = res.body.id as string;
+      await sagaConsumers(h).drain();
+      expect(await invoiceOf(id)).toMatchObject({ status: 'posted', paid: '0', total: '677000' });
+      const accountId = (
+        await sql<{ id: string }>(h, `SELECT id::text AS id FROM receivables.billable_account WHERE unit_id = $1`, [
+          units['D-22'],
+        ])
+      )[0]!.id;
+      const today = () => new Date(h.clock.now().getTime() + 330 * MINUTE).toISOString().slice(0, 10);
+      const cheque = await h.req('post', `/properties/${P}/payments/offline`, {
+        token: accountant,
+        body: {
+          accountId,
+          mode: 'cheque',
+          amountMinor: 677_000,
+          paymentDate: today(),
+          bankName: 'Synthetic Test Bank',
+          chequeNumber: '000822',
+          chequeDate: today(),
+        },
+        headers: { 'Idempotency-Key': newKey(h) },
+      });
+      expect(cheque.status, JSON.stringify(cheque.body)).toBe(201);
+      expect(cheque.body).toMatchObject({ state: 'received', cheque: { creditOnReceipt: true } });
+      // R33: the provisional allocation is what the invoice received.
+      expect(await invoiceOf(id)).toMatchObject({ status: 'paid', paid: '677000' });
+      await pastEnd(startsAt);
+      const r = await release(await freshToken(h, a.pm), id, { version: await versionOf(id), released: '500000' });
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      await drainDeposits();
+      expect(await creditedOf(id)).toEqual([
+        expect.objectContaining({ requestedMinor: '500000', creditedMinor: '500000', appliedMinor: '0' }),
+      ]);
+      expect(await usableOf('D-22')).toBe(500_000n);
+      const spent = await postInvoice(h, admin, P, unitBody(units['D-22']!, [LINE]));
+      expect(spent.status, JSON.stringify(spent.body)).toBe(201);
+      expect(await usableOf('D-22')).toBe(382_000n);
+      const acc = await freshToken(h, a.accountant);
+      const dep = await h.req('post', `/properties/${P}/payments/${cheque.body.id}/cheque-status`, {
+        token: acc,
+        body: { version: cheque.body.version, status: 'deposited', date: today() },
+        headers: { 'Idempotency-Key': newKey(h) },
+      });
+      expect(dep.status, JSON.stringify(dep.body)).toBe(200);
+      const bounce = await h.req('post', `/properties/${P}/payments/${cheque.body.id}/cheque-status`, {
+        token: acc,
+        body: { version: dep.body.version, status: 'bounced', date: today(), reason: 'Funds insufficient' },
+        headers: { 'Idempotency-Key': newKey(h) },
+      });
+      expect(bounce.status, JSON.stringify(bounce.body)).toBe(200);
+      const invoice = (await invoiceOf(id))!;
+      expect(invoice).toMatchObject({ status: 'partially_paid', paid: '382000' });
+      expect(await usableOf('D-22')).toBe(0n);
+      const [lot] = await depositLotsOf(id);
+      const audit = await sql<{ action: string; after: Record<string, unknown> }>(
+        h,
+        `SELECT action, after FROM audit.audit_log
+          WHERE action IN ('receivables.booking.refund_debt', 'receivables.booking.deposit_release_debt') AND entity_id = $1`,
+        [invoice.id],
+      );
+      expect(audit).toEqual([
+        {
+          action: 'receivables.booking.deposit_release_debt',
+          after: expect.objectContaining({ lotId: lot!.id, appliedMinor: '382000', debtMinor: '295000' }),
+        },
+      ]);
+      await expectMoneyIdentities(h, a.tenantId, 'OQ-298 cheque bounce');
+    } finally {
+      const now = await h.get(`/properties/${P}/payment-settings`, admin);
+      const off = await h.patch(`/properties/${P}/payment-settings`, admin, {
+        version: now.body.version,
+        creditOnReceipt: false,
+      });
+      expect(off.status, JSON.stringify(off.body)).toBe(200);
+    }
+  });
+});
+
 /** PAY-07: the accountant asks, the admin approves; the saga then sees the reversal. */
 async function reverse(paymentId: string) {
   const acc = await freshToken(h, a.accountant);
