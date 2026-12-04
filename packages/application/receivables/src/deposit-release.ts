@@ -18,8 +18,12 @@ export const DEPOSIT_RELEASED_EVENT = 'bookings.deposit.released.v1';
 /** NFR-13 (ids only): a deposit release Receivables cannot place (no booking invoice and no settlement to wait for). */
 export const DEPOSIT_RELEASE_UNPLACED_ALERT = 'receivables_deposit_release_unplaced';
 
-/** `forfeited`: released 0, nothing to credit (recorded). `unplaced`: no invoice to credit, recorded and alerted. */
-export type DepositReleaseOutcome = 'credited' | 'forfeited' | 'ignored' | 'duplicate' | 'unplaced';
+/**
+ * `forfeited`: released 0, nothing to credit (recorded). `unplaced`: no invoice to credit, recorded and alerted. `not_creditable`
+ * (arch M1): the invoice was found but nothing can be credited to it (cancelled, or a credit of 0), recorded and alerted.
+ * `ignored`: a malformed payload (recorded).
+ */
+export type DepositReleaseOutcome = 'credited' | 'forfeited' | 'ignored' | 'duplicate' | 'unplaced' | 'not_creditable';
 
 /** One relayed `bookings.deposit.released.v1`, its payload parsed leniently by the worker. */
 export interface DepositReleasedEvent {
@@ -63,7 +67,8 @@ interface Handled {
  * - `receivables.booking-refund.credited.v1` (origin `deposit_release`) and an audit row (ids and paise only).
  *
  * One lot per booking invoice (migration 0109): a second release event is a no-op. A forfeiture (released 0) writes no money. No
- * invoice: a charge still `awaiting` is retried (DepositReleaseNotReady); otherwise the release is `unplaced` and alerted.
+ * invoice: a charge still `awaiting` is retried (DepositReleaseNotReady); otherwise the release is `unplaced` and alerted. An
+ * invoice that cannot be credited (cancelled, or a credit of 0) is `not_creditable` and alerted (arch M1).
  */
 export class DepositReleases {
   constructor(
@@ -102,16 +107,16 @@ export class DepositReleases {
         return done({ outcome: 'unplaced', alert: DEPOSIT_RELEASE_UNPLACED_ALERT });
       }
       const depositLine = charge ? charge.depositMinor : held;
-      return done({
-        outcome: await this.credit(tx, e, property.timezone, {
-          bookingId,
-          depositId,
-          invoiceId: found.id,
-          accountId: found.accountId,
-          release,
-          depositLine,
-        }),
+      const outcome = await this.credit(tx, e, property.timezone, {
+        bookingId,
+        depositId,
+        invoiceId: found.id,
+        accountId: found.accountId,
+        release,
+        depositLine,
       });
+      // Arch M1 (NFR-13): a release that cannot be credited is alerted, never dropped silently.
+      return done(outcome === 'not_creditable' ? { outcome, alert: DEPOSIT_RELEASE_UNPLACED_ALERT } : { outcome });
     });
     if (result.alert && bookingId) this.monitor?.alert(result.alert, { tenantId: e.tenantId, propertyId, bookingId });
     return result.outcome;
@@ -138,7 +143,7 @@ export class DepositReleases {
     if (!invoice) throw new Error(`booking ${f.bookingId}: its invoice ${f.invoiceId} is missing`);
     const lotOf = need(tx.credit.depositReleaseLotOf, 'deposit release lot lookup');
     if ((await lotOf.call(tx.credit, invoice.id)) !== null) return 'duplicate';
-    if (invoice.status === 'cancelled') return 'ignored';
+    if (invoice.status === 'cancelled') return 'not_creditable';
     const line = f.depositLine < invoice.totalMinor ? f.depositLine : invoice.totalMinor;
     const c = must(
       depositReleaseCredit({
@@ -148,7 +153,7 @@ export class DepositReleases {
         invoicePaidMinor: invoice.amountPaidMinor,
       }),
     );
-    if (c.creditedMinor === 0n) return 'ignored';
+    if (c.creditedMinor === 0n) return 'not_creditable';
     const today = localDateInZone(this.d.clock.now(), timezone);
     const meta = systemRequest(e.eventId);
     const lotId = this.d.ids.next();
