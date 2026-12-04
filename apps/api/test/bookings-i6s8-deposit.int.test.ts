@@ -1,10 +1,11 @@
 import type { FakePaymentGateway } from '@propsquare/infrastructure-receivables';
+import { createLogger } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { putAmenityWrite } from './support/amenity';
 import { drainMemberInvitations } from './support/consumers';
 import { depositConsumers } from './support/deposits';
 import { DEVICE, startHarness, type Harness } from './support/harness';
-import { BANK, newGstin, newKey, sql } from './support/receivables-s2';
+import { BANK, LINE, newGstin, newKey, postInvoice, sql, unitBody } from './support/receivables-s2';
 import { denialRows } from './support/receivables-s3';
 import { refundConsumers } from './support/refunds';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
@@ -29,6 +30,17 @@ import {
  * no-show; an add-to-invoice booking whose invoice is unpaid; a payment reversed after the release; `/me` never shows the reason;
  * isolation with denial rows; idempotent replay; races (`@concurrency`). BR-MNY-04 after every money case. Synthetic data only.
  */
+/** NFR-13: the alert lines the API's LoggingAlertSink writes (ids only), captured to assert alert names. */
+const logLines: string[] = [];
+const logger = createLogger({
+  service: 'propsquare-api',
+  version: '0.0.0-test',
+  level: 'info',
+  destination: { write: (line: string) => void logLines.push(line) },
+});
+const alertsNamed = (name: string) =>
+  logLines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.alert === true && l.alertName === name);
+
 let h: Harness;
 let w: World;
 let a: TenantWorld;
@@ -256,7 +268,7 @@ async function drainDeposits(d = depositConsumers(h)) {
 }
 
 beforeAll(async () => {
-  h = await startHarness();
+  h = await startHarness({ logger });
   w = await buildWorld(h);
   a = w.alpha;
   b = w.beta;
@@ -688,6 +700,43 @@ describe('OQ-210 / R13 the credit never exceeds what was received', () => {
     expect(await usableOf('D-12')).toBe(0n);
     expect(await depositLotsOf(id)).toHaveLength(1);
     await expectMoneyIdentities(h, a.tenantId, 'reversed after release');
+  });
+
+  it('R13 / NFR-13 (arch m5): a deposit credit partly spent before the payment is reversed: the rest stays a debt audited and alerted under its own names (deposit_release_debt), never as a refund debt', async () => {
+    const { id, paymentId, desk } = await endedPaidBooking('D-21');
+    expect((await release(desk, id, { version: await versionOf(id), released: '500000' })).status).toBe(200);
+    await drainDeposits();
+    const spent = await postInvoice(h, admin, P, unitBody(units['D-21']!, [LINE]));
+    expect(spent.status, JSON.stringify(spent.body)).toBe(201);
+    expect(await usableOf('D-21')).toBe(382_000n);
+    await reverse(paymentId);
+    const invoice = (await invoiceOf(id))!;
+    expect(invoice).toMatchObject({ status: 'partially_paid', paid: '382000' });
+    expect(await usableOf('D-21')).toBe(0n);
+    const [lot] = await depositLotsOf(id);
+    const audit = await sql<{ action: string; after: Record<string, unknown> }>(
+      h,
+      `SELECT action, after FROM audit.audit_log
+        WHERE action IN ('receivables.booking.refund_debt', 'receivables.booking.deposit_release_debt') AND entity_id = $1`,
+      [invoice.id],
+    );
+    expect(audit).toEqual([
+      {
+        action: 'receivables.booking.deposit_release_debt',
+        after: expect.objectContaining({
+          invoiceId: invoice.id,
+          lotId: lot!.id,
+          appliedMinor: '382000',
+          debtMinor: '295000',
+        }),
+      },
+    ]);
+    const ofInvoice = (name: string) => alertsNamed(name).filter((x) => x.invoiceId === invoice.id);
+    expect(ofInvoice('receivables_deposit_release_debt')).toEqual([
+      expect.objectContaining({ invoiceId: invoice.id, lotId: lot!.id }),
+    ]);
+    expect(ofInvoice('receivables_booking_refund_debt')).toEqual([]);
+    await expectMoneyIdentities(h, a.tenantId, 'deposit debt');
   });
 });
 
