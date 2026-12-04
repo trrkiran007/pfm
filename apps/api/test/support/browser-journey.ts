@@ -130,7 +130,8 @@ export interface Journey {
   fmt(template: string, values: Record<string, string | number>): string;
   /** m10: the amount as the page shows it, in the currency the API returned with it (never a constant). */
   money(minor: string | bigint, currency: string): string;
-  signIn(who: Credentials): Promise<{ context: BrowserContext; page: BrowserPage }>;
+  /** I6 slice 10 (additive): `propertyId` picks the property entered after sign-in (default Green Meadows). */
+  signIn(who: Credentials, propertyId?: string): Promise<{ context: BrowserContext; page: BrowserPage }>;
   waitIdle(page: BrowserPage): Promise<void>;
   waitForText(page: BrowserPage, text: string): Promise<void>;
   /** The signed links the browser requested (recorded by the route stub). */
@@ -465,7 +466,7 @@ export async function startJourney(opts: {
       if (stable < 3) throw new Error(`text did not stay on the screen: ${text}`);
     },
 
-    async signIn(who) {
+    async signIn(who, propertyId = seed.greenId) {
       const context = await browser.newContext({
         viewport: { width: 1280, height: 800 },
         baseURL: opts.webOrigin,
@@ -483,7 +484,7 @@ export async function startJourney(opts: {
       await page.getByLabel(m('signIn.password')).fill(who.password);
       await page.getByRole('button', { name: m('signIn.submit'), exact: true }).click();
       await page.waitForURL(/\/app\/properties/);
-      const option = `tenant|${seed.tenantId}|${seed.greenId}`;
+      const option = `tenant|${seed.tenantId}|${propertyId}`;
       await page.waitForSelector(`option[value="${option}"]`, { state: 'attached', timeout: 30_000 });
       await page.getByLabel(m('nav.switch')).selectOption({ value: option });
       await waitIdle(page);
