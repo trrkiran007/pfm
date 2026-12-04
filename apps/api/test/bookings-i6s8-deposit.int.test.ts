@@ -422,6 +422,32 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking', (
     await expectMoneyIdentities(h, a.tenantId, 'part release');
   });
 
+  it("BKG-12 / API-08 (ct m4): the staff list and the resident's /me list show the decided state after a decision (one batched read), the reason on the staff list only", async () => {
+    const { id, pm } = await endedPaidBooking('D-24');
+    const res = await release(pm, id, { version: await versionOf(id), released: '350000', reason: 'Scuffs' });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const decided = {
+      state: 'partially_released',
+      held: '500000',
+      released: '350000',
+      deducted: '150000',
+      decidedBy: 'staff',
+      decidedAt: res.body.depositRelease.decidedAt,
+    };
+    const staff = await h.req('get', `/properties/${P}/bookings`, {
+      token: admin,
+      query: { memberId: await memberOf('D-24'), limit: 200 },
+    });
+    expect(staff.status, JSON.stringify(staff.body)).toBe(200);
+    const row = (staff.body.items as Record<string, unknown>[]).find((x) => x.id === id)!;
+    expect(row.depositRelease).toEqual({ ...decided, reason: 'Scuffs' });
+    const tok = await consumer('D-24');
+    const me = await h.get(`/me/bookings?when=past&propertyId=${P}`, tok);
+    expect(me.status, JSON.stringify(me.body)).toBe(200);
+    const mine = (me.body.items as Record<string, unknown>[]).find((x) => x.id === id)!;
+    expect(mine.depositRelease).toEqual(decided);
+  });
+
   it('BKG-12 / BKG-10: a forfeiture (released 0 with a reason) credits nothing; the member is told it was forfeited', async () => {
     const { id, pm } = await endedPaidBooking('D-3');
     const res = await release(pm, id, { version: await versionOf(id), released: '0', reason: 'Hall damaged' });
