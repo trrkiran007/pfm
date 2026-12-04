@@ -2,90 +2,83 @@ import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import messages from '../../messages/en.json';
+import { TRANSLATED_CODES } from '../errors';
+import { CHECKOUT_METHODS } from '../payments/checkout';
+import {
+  DEPOSIT_KINDS,
+  DEPOSIT_VIEW_STATES,
+  OFFLINE_MODES,
+  PAID_MESSAGE_KEYS,
+  PAY_OPTION_LABELS,
+  QUOTE_LINE_CODES,
+  RETURN_STATES,
+} from './paid';
 
 const SRC = join(__dirname, '..', '..');
 const keys = messages as Record<string, string>;
 
+/** Every source file of the web app (pages, components and helpers), tests excluded. */
 function filesUnder(dir: string): string[] {
   return readdirSync(dir).flatMap((name) => {
     const path = join(dir, name);
-    return statSync(path).isDirectory() ? filesUnder(path) : path.endsWith('.tsx') ? [path] : [];
+    if (statSync(path).isDirectory()) return filesUnder(path);
+    return /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path) ? [path] : [];
   });
 }
 
-/** Keys built at run time from a closed set of API values (I6 slice 10): the set is checked here, not inferred. */
-const ENUM_KEYS: Record<string, string[]> = {
-  'paid.option': ['online', 'account_credit', 'offline', 'add_to_invoice'],
-  'paid.deposit': ['held', 'released', 'partially_released', 'forfeited', 'refunded', 'not_taken'],
-  'paid.return': ['deciding', 'confirmed', 'pending_approval', 'lapsed', 'credit'],
-  'staffBook.mode': ['cash', 'bank_transfer', 'upi', 'demand_draft'],
-  'depositRelease.kind': ['full', 'part', 'forfeit'],
-  'quote.method': ['upi', 'card', 'netbanking', 'wallet'],
-  quote: ['fee', 'tax', 'deposit'],
+/** A literal key passed to t(): single or double quotes, any whitespace (a line break too) after the parenthesis. */
+const LITERAL_KEY = /\bt\(\s*['"]([A-Za-z0-9_.-]+)['"]/g;
+
+/** Keys built at run time from a closed set of API values (I6 slice 10): the sets are the helpers' own constants. */
+const ENUM_KEYS: Record<string, readonly string[]> = {
+  'paid.option': PAY_OPTION_LABELS,
+  'paid.deposit': DEPOSIT_VIEW_STATES,
+  'paid.return': RETURN_STATES,
+  'staffBook.mode': OFFLINE_MODES,
+  'depositRelease.kind': DEPOSIT_KINDS,
+  'quote.method': CHECKOUT_METHODS,
+  quote: QUOTE_LINE_CODES,
 };
 
-/** The keys the slice 10 helpers return for the screens to translate. */
-const HELPER_KEYS = [
-  'depositRelease.invalidAmount',
-  'depositRelease.reasonRequired',
-  'depositRelease.reasonTooLong',
-  'staffBook.optionRequired',
-  'staffBook.receivedOnRequired',
-  'staffBook.overrideRequired',
-  'staffBook.overrideTooLong',
-];
+/** Copy that was true before paid bookings launched (I3) and must not come back anywhere. */
+const STALE = /not (available|charged) yet|applies once payments launch|stored now/i;
 
-/** The I6 codes of the booking operations the screens translate (stable codes, CLAUDE.md section 8). */
-const I6_CODES = [
-  'BOOKING_DEFAULTER_BLOCKED',
-  'BOOKING_CHARGE_NOT_POSTABLE',
-  'BOOKING_PAYMENT_NEEDS_APPROVAL',
-  'INSUFFICIENT_CREDIT',
-  'HOLD_EXPIRED',
-  'COLLECTING_ENTITY_CHANGED',
-  'CONVENIENCE_FEE_CHANGED',
-  'DEPOSIT_RELEASE_EXCEEDS_HELD',
-  'BOOKING_ACCOUNT_NOT_VISIBLE',
-  'BOOKING_AMOUNT_TOO_LARGE',
-  'DEFAULTER_BLOCK_NEEDS_BILLING',
-];
-
-describe('NFR-15 paid booking strings (I6 slice 10)', () => {
-  it('NFR-15: every string literal of the booking screens and every enumerated key is in messages/en.json', () => {
-    const files = [
-      ...filesUnder(join(SRC, 'app', 'app', 'book')),
-      ...filesUnder(join(SRC, 'app', 'app', 'bookings')),
-      ...filesUnder(join(SRC, 'app', 'app', 'my-bookings')),
-      join(SRC, 'components', 'quote-summary.tsx'),
-      join(SRC, 'components', 'paid-booking-ui.tsx'),
-    ];
+describe('NFR-15 paid booking strings (I6 slice 10, fix F16)', () => {
+  it('NFR-15: every literal key in the web sources (either quote, any whitespace) is in messages/en.json', () => {
     const missing: string[] = [];
-    for (const f of files) {
-      for (const m of readFileSync(f, 'utf8').matchAll(/\bt\('([A-Za-z0-9_.-]+)'/g)) {
+    for (const f of filesUnder(SRC))
+      for (const m of readFileSync(f, 'utf8').matchAll(LITERAL_KEY))
         if (!(m[1]! in keys)) missing.push(`${f.slice(SRC.length)}: ${m[1]}`);
-      }
-    }
-    for (const [prefix, values] of Object.entries(ENUM_KEYS))
-      for (const v of values) if (!(`${prefix}.${v}` in keys)) missing.push(`${prefix}.${v}`);
-    for (const v of ENUM_KEYS['paid.return']!)
-      if (!(`paid.return.${v}.help` in keys)) missing.push(`paid.return.${v}.help`);
-    for (const k of HELPER_KEYS) if (!(k in keys)) missing.push(k);
-    for (const c of I6_CODES) if (!(`errors.${c}` in keys)) missing.push(`errors.${c}`);
     expect(missing).toEqual([]);
   });
 
-  it('BKG-04 / AMN-04: no booking or amenity string still says paid bookings are not available or prices are not charged', () => {
-    const stale = Object.entries(keys).filter(
-      ([k, v]) =>
-        /^(book|booking|bookings|amenities|quote|staffBook|myBookings|errors\.PAID)/.test(k) &&
-        /not (available|charged) yet|applies once payments launch|stored now/i.test(v),
-    );
-    expect(stale).toEqual([]);
+  it('NFR-15: the literal-key scan sees double quotes and a line break after t(', () => {
+    const sample = `t(\n  'paid.payNow'); t("paid.payTitle"); t( 'zz.one' )`;
+    expect([...sample.matchAll(LITERAL_KEY)].map((m) => m[1])).toEqual(['paid.payNow', 'paid.payTitle', 'zz.one']);
+  });
+
+  it('NFR-15: every enumerated key and every key the helpers return is in messages/en.json', () => {
+    const missing: string[] = [];
+    for (const [prefix, values] of Object.entries(ENUM_KEYS))
+      for (const v of values) if (!(`${prefix}.${v}` in keys)) missing.push(`${prefix}.${v}`);
+    for (const v of RETURN_STATES) if (!(`paid.return.${v}.help` in keys)) missing.push(`paid.return.${v}.help`);
+    for (const k of PAID_MESSAGE_KEYS) if (!(k in keys)) missing.push(k);
+    expect(PAID_MESSAGE_KEYS.length).toBeGreaterThan(10);
+    expect(missing).toEqual([]);
+  });
+
+  it('NFR-15 / CLAUDE.md section 8: every error code the screens translate has its en.json message', () => {
+    expect(TRANSLATED_CODES.length).toBeGreaterThan(50);
+    expect(TRANSLATED_CODES.filter((c) => !(`errors.${c}` in keys))).toEqual([]);
+  });
+
+  it('BKG-04 / AMN-04: no string anywhere still says paid bookings are not available or prices are not charged', () => {
+    expect(Object.entries(keys).filter(([, v]) => STALE.test(v))).toEqual([]);
   });
 
   it('OQ-297: no member-facing deposit string has a place for a reason', () => {
     const member = Object.entries(keys).filter(([k]) => k.startsWith('paid.deposit.'));
-    expect(member.length).toBe(6);
+    expect(member.length).toBe(DEPOSIT_VIEW_STATES.length);
     for (const [, v] of member) expect(v).not.toMatch(/\{reason\}/);
   });
 });

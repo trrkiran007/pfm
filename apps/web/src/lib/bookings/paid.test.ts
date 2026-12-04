@@ -83,12 +83,12 @@ describe('BKG-04 / OQ-218 the hold countdown and the checkout timeout come from 
     expect(formatCountdown(0)).toBe('0:00');
   });
 
-  it("OQ-218: the checkout timeout is the server's remaining hold, never more than the hold left now", () => {
+  it("OQ-218: the checkout timeout is the server's remaining hold less the time elapsed since its answer", () => {
     const order = { checkoutTimeoutSeconds: 540, holdExpiresAt: '2026-12-04T10:10:00.000Z' };
-    expect(checkoutTimeoutSeconds(order, T0)).toBe(540);
-    expect(checkoutTimeoutSeconds(order, T0 + 300_000)).toBe(300);
-    expect(checkoutTimeoutSeconds({ ...order, checkoutTimeoutSeconds: 0 }, T0)).toBe(0);
-    expect(checkoutTimeoutSeconds(order, T0 + 700_000)).toBe(0);
+    expect(checkoutTimeoutSeconds(order, 0)).toBe(540);
+    expect(checkoutTimeoutSeconds(order, 240_000)).toBe(300);
+    expect(checkoutTimeoutSeconds({ ...order, checkoutTimeoutSeconds: 0 }, 0)).toBe(0);
+    expect(checkoutTimeoutSeconds(order, 700_000)).toBe(0);
   });
 
   it('ADR-0008: the checkout returns to the booking page addressed by ids only', () => {
@@ -110,7 +110,7 @@ describe('BKG-04 / OQ-218 the hold countdown and the checkout timeout come from 
       fakeCheckoutBase: 'http://127.0.0.1:4000/dev/fake-checkout',
       webOrigin: 'http://127.0.0.1:3001',
       order,
-      nowMs: T0,
+      elapsedMs: 0,
     });
     expect(fake.kind).toBe('go');
     const url = new URL((fake as { url: string }).url);
@@ -118,15 +118,15 @@ describe('BKG-04 / OQ-218 the hold countdown and the checkout timeout come from 
     expect(url.searchParams.get('return')).toBe(
       `http://127.0.0.1:3001/app/my-bookings/${BOOKING}/payments/${PAYMENT}/return`,
     );
-    const razorpay = bookingCheckoutTarget({ mode: 'razorpay', webOrigin: 'x', order, nowMs: T0 + 60_000 });
+    const razorpay = bookingCheckoutTarget({ mode: 'razorpay', webOrigin: 'x', order, elapsedMs: 60_000 });
     expect(razorpay).toEqual({
       kind: 'go',
-      url: `/app/my-billing/payments/${PAYMENT}/checkout#key_id=rzp_test_SYNTH01&order_id=order_SYNTH0000001&timeout=540`,
+      url: `/app/my-billing/payments/${PAYMENT}/checkout#key_id=rzp_test_SYNTH01&order_id=order_SYNTH0000001&timeout=540&booking_id=${BOOKING}`,
     });
-    expect(bookingCheckoutTarget({ mode: 'fake', webOrigin: 'x', order, nowMs: T0 + 600_000 })).toEqual({
+    expect(bookingCheckoutTarget({ mode: 'fake', webOrigin: 'x', order, elapsedMs: 600_000 })).toEqual({
       kind: 'expired',
     });
-    expect(bookingCheckoutTarget({ mode: null, webOrigin: 'x', order, nowMs: T0 })).toEqual({ kind: 'unavailable' });
+    expect(bookingCheckoutTarget({ mode: null, webOrigin: 'x', order, elapsedMs: 0 })).toEqual({ kind: 'unavailable' });
   });
 });
 
