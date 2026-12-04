@@ -326,10 +326,30 @@ describe('BKG-12 / OQ-225 a released deposit on a paid booking invoice', () => {
     expect(w.outbox).toHaveLength(1);
   });
 
-  it('BR-BIL-08: a cancelled booking invoice is never credited (ignored)', async () => {
+  it.each([
+    ['BR-BIL-08: a cancelled booking invoice', { invoice: invoice({ status: 'cancelled' }) }],
+    ['a booking whose deposit line is 0 (nothing to credit)', { charge: charge({ depositMinor: 0n }) }],
+  ] as const)(
+    'arch M1 / NFR-13: %s is never credited: not_creditable, recorded and alerted with ids only, no money',
+    async (_label, over) => {
+      const { w, releases } = world(over);
+      expect(await releases.handle(releasedEvent())).toBe('not_creditable');
+      expect(w.lots).toEqual([]);
+      expect(w.ledger).toEqual([]);
+      expect(w.outbox).toEqual([]);
+      expect(w.inbox).toHaveLength(1);
+      expect(w.alerts).toEqual([
+        { name: DEPOSIT_RELEASE_UNPLACED_ALERT, attrs: { tenantId: TENANT, propertyId: PROPERTY, bookingId: BOOKING } },
+      ]);
+    },
+  );
+
+  it('arch M1: a forfeiture (released 0) is not an alert', async () => {
     const { w, releases } = world({ invoice: invoice({ status: 'cancelled' }) });
-    expect(await releases.handle(releasedEvent())).toBe('ignored');
-    expect(w.lots).toEqual([]);
+    expect(
+      await releases.handle(releasedEvent({ state: 'forfeited', releasedMinor: '0', deductedMinor: '500000' })),
+    ).toBe('forfeited');
+    expect(w.alerts).toEqual([]);
   });
 
   it('ADR-0006: a release that arrives before the confirmation was settled (charge awaiting) is retried: thrown, no inbox row', async () => {
