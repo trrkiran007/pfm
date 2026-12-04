@@ -788,3 +788,16 @@ describe('OQ-299 (owner ruling R34) only the property manager and the tenant adm
     expect(released(probe)).toHaveLength(1);
   });
 });
+
+describe('ADR-0007 (ct m3) a replay answers the first decision even after the flag turned off', () => {
+  it('ADR-0007 / OQ-220: with bkg.deposit_release now off, the same key and body answer the stored first result; without a stored answer it is 404 FEATURE_DISABLED', async () => {
+    const stored = { statusCode: 200, requestHash: 'h-dep', response: { id: BOOKING, replay: true } };
+    const probe = newProbe({ flag: false });
+    const r = await svc(probe, stored).release(manager, P, BOOKING, input(), META);
+    expect(r.ok, JSON.stringify(!r.ok && r.error)).toBe(true);
+    if (r.ok) expect(r.value).toEqual({ status: 200, body: { id: BOOKING, replay: true }, replayed: true });
+    const fresh = await svc(newProbe({ flag: false })).release(manager, P, BOOKING, input(), META);
+    expect(!fresh.ok && fresh.error.code).toBe('FEATURE_DISABLED');
+    expect(probe.deposits).toEqual([]);
+  });
+});

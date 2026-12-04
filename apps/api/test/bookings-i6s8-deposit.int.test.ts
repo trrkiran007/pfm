@@ -609,6 +609,27 @@ describe('OQ-220 / Q-12 the flag bkg.deposit_release off', () => {
     await expectMoneyIdentities(h, a.tenantId, 'swept');
   });
 
+  it('ADR-0007 (ct m3): a decision replayed with its key after the flag was turned off answers the stored first result; a new key is 404 FEATURE_DISABLED', async () => {
+    const { id, pm } = await endedPaidBooking('D-23');
+    const body = { version: await versionOf(id), released: '400000', reason: 'Stains' };
+    const key = newKey(h);
+    const first = await release(pm, id, body, key);
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    await setFlag('bkg.deposit_release', false);
+    try {
+      const again = await release(pm, id, body, key);
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+      expect(again.body).toEqual(first.body);
+      const fresh = await release(pm, id, body);
+      expect([fresh.status, fresh.body.error?.code]).toEqual([404, 'FEATURE_DISABLED']);
+    } finally {
+      await setFlag('bkg.deposit_release', true);
+    }
+    expect(await decisionsOf(id)).toHaveLength(1);
+    await drainDeposits();
+    await expectMoneyIdentities(h, a.tenantId, 'replay after flag off');
+  });
+
   it('OQ-220: on, the sweep releases nothing (staff decide)', async () => {
     const tok = await consumerFor('D-9');
     const startsAt = slotAhead(3);
