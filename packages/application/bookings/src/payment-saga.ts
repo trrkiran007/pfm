@@ -412,6 +412,9 @@ export class BookingPaymentDecider {
     return this.d.uow.run({ tenantId: e.tenantId, propertyId, userId: null }, async (tx) => {
       if (await tx.inbox.seen(BOOKING_DEPOSIT_NOTICE_CONSUMER, e.eventId)) return 'duplicate' as const;
       const b = p.origin === 'deposit_release' ? await tx.bookings.get(p.bookingId) : null;
+      // OQ-296: the decision's held and deducted amounts, read with the booking (the event is unchanged), so the template can say
+      // what a partial release kept. Paise only, never the reason.
+      const decision = b && tx.deposits ? ((await tx.deposits.ofBookings([b.id]))[0] ?? null) : null;
       if (b)
         await this.d.notifications.send({
           tenantId: e.tenantId,
@@ -423,6 +426,9 @@ export class BookingPaymentDecider {
             requestedMinor: p.requestedMinor,
             creditedMinor: p.creditedMinor,
             appliedMinor: p.appliedMinor,
+            ...(decision
+              ? { heldMinor: decision.heldMinor.toString(), deductedMinor: decision.deductedMinor.toString() }
+              : {}),
           },
           idempotencyKey: e.eventId,
         });
