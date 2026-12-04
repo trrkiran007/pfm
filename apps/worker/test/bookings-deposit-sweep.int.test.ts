@@ -3,7 +3,7 @@ import { FixedClock } from '@propsquare/shared-kernel';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import { randomBytes } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { bookingsScheduledJobs } from '../src/composition/bookings-jobs';
+import { bookingsScheduledJobs, tenantFlagReader } from '../src/composition/bookings-jobs';
 import { startWorkerScheduler } from '../src/scheduler/composition';
 import { startWorkerDb, type WorkerDb } from './support/db';
 import { outboxEnvelopes, seedScope, seedTenant } from './support/bookings';
@@ -172,6 +172,80 @@ describe('@isolation OQ-220 the flag-off deposit sweep (worker scheduler, simula
       await settle();
       expect(await outboxEnvelopes(db, tenantA, 'bookings.deposit.released.v1')).toHaveLength(2);
       expect(await decisionsOf(a.id)).toHaveLength(1);
+    } finally {
+      await s.stop();
+    }
+  }, 120_000);
+});
+
+describe("OQ-220 (ct M2 / WK3, WK4) the production flag reader and main's wiring", () => {
+  /** A tenant override of the P1 flag (tenancy rows, written as the migration owner would). */
+  const overrideFlag = (tenant: string, enabled: boolean) =>
+    db.superPool.query(
+      `INSERT INTO tenancy.feature_flag (id, tenant_id, key, enabled) VALUES ($1, $2, 'bkg.deposit_release', $3)`,
+      [ids.next(), tenant, enabled],
+    );
+
+  it('Q-12 / OQ-220: tenantFlagReader reads real tenancy rows as ps_app: the platform default is on (true); a tenant override off is false', async () => {
+    const byDefault = await seedTenant(db);
+    const off = await seedTenant(db);
+    await overrideFlag(off, false);
+    const reader = tenantFlagReader({
+      pool: db.appPool,
+      kek,
+      ids,
+      clock: new FixedClock(new Date('2027-04-07T00:00:00Z')),
+    });
+    expect(await reader.isEnabled(byDefault, 'bkg.deposit_release')).toBe(true);
+    expect(await reader.isEnabled(off, 'bkg.deposit_release')).toBe(false);
+  });
+
+  it("@isolation OQ-220 / NFR-08: through main's wiring (tenantFlagReader and the runtime pool), one tick releases every ended deposit of the tenant whose flag is off, batch after batch (batch size 1), and leaves the default-on tenant to its staff", async () => {
+    const start = new Date('2027-04-08T04:30:00Z');
+    const clock = new FixedClock(new Date(start.getTime() + 2 * HOUR));
+    const byDefault = await seedTenant(db);
+    const off = await seedTenant(db);
+    await overrideFlag(off, false);
+    const offBookings = [
+      await seedPaidConfirmed(off, start),
+      await seedPaidConfirmed(off, new Date(start.getTime() - 10 * MIN)),
+      await seedPaidConfirmed(off, new Date(start.getTime() - 20 * MIN), 'completed'),
+    ];
+    const staffs = await seedPaidConfirmed(byDefault, start);
+    const s = startWorkerScheduler({
+      connection,
+      appPool: db.appPool,
+      systemPool: db.systemPool,
+      clock,
+      ids,
+      alerts: { alert: () => undefined },
+      definitions: bookingsScheduledJobs({
+        kek,
+        reminderEveryMs: MIN,
+        holdSweepEveryMs: MIN,
+        batchSize: 1,
+        idempotencyRetentionMs: 24 * HOUR,
+        idempotencyPurgeEveryMs: HOUR,
+        flags: tenantFlagReader({ pool: db.appPool, kek, ids, clock }),
+        pool: db.appPool,
+      }),
+      tickMs: 3_600_000_000,
+      onTickError: () => undefined,
+    });
+    try {
+      await s.tick();
+      await until(async () => {
+        for (const b of offBookings) if ((await decisionsOf(b.id)).length !== 1) return false;
+        return true;
+      });
+      await settle();
+      for (const b of offBookings)
+        expect(await decisionsOf(b.id)).toEqual([{ tenant: off, state: 'released', released: '500000', by: 'system' }]);
+      expect(await decisionsOf(staffs.id)).toEqual([]);
+      expect(await outboxEnvelopes(db, byDefault, 'bookings.deposit.released.v1')).toEqual([]);
+      expect((await outboxEnvelopes(db, off, 'bookings.deposit.released.v1')).map((e) => e.aggregateId).sort()).toEqual(
+        offBookings.map((b) => b.id).sort(),
+      );
     } finally {
       await s.stop();
     }
