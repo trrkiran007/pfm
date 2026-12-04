@@ -7,6 +7,7 @@ import { Placeholder } from '../../../../components/booking-ui';
 import { QuoteSummary, type Quote } from '../../../../components/quote-summary';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
+import { staffBookingExtras, type StaffBookingDraft } from '../../../../lib/bookings/paid';
 import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
 import { dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
@@ -14,6 +15,7 @@ import { apiMessage } from '../../../../lib/messages';
 import { toggleConsecutive, type SelectableSlot } from '../../../../lib/slot-selection';
 import { useActiveProperty } from '../../../../lib/use-property';
 import { useSession } from '../../../../lib/session';
+import { formatMinor } from '../../../../lib/money';
 
 type Amenity = ResponseOf<'/api/v1/properties/{propertyId}/amenities', 'get'>['items'][number];
 type Unit = ResponseOf<'/api/v1/properties/{propertyId}/units', 'get'>['items'][number];
@@ -28,6 +30,10 @@ type Booking = ResponseOf<'/api/v1/properties/{propertyId}/bookings', 'post'>;
  * BKG-06 staff booking on behalf of a member (free bookings in I3; offline payment and the next invoice are I6).
  * The member is chosen from the occupants of a unit (unit detail), or from the members when the property has no
  * units. Availability, the quote and the terms come from the server; the booking carries an Idempotency-Key.
+ * I6 slice 10 (BKG-06, OQ-214, OQ-215, BR-BKG-06, OQ-219): a paid quote is booked with the money taken offline (cash, bank
+ * transfer, UPI or demand draft for the quoted total; no cheque) or added to the member's next invoice; a payment that would
+ * need an approval is refused by the server (add it to the invoice instead). While the member's account is blocked as a
+ * defaulter the quote says so (days only) and staff book over the block only with a reason.
  */
 export default function NewBookingPage() {
   const { me } = useSession();
@@ -55,6 +61,14 @@ export default function NewBookingPage() {
   const [bookedCount, setBookedCount] = useState(0);
   const [attempt] = useState(() => createAttempt());
   const [busy, setBusy] = useState(false);
+  const [pay, setPay] = useState<StaffBookingDraft>({
+    option: '',
+    mode: 'cash',
+    receivedOn: '',
+    reference: '',
+    bankName: '',
+    overrideReason: '',
+  });
   const currentDay = day || todayIn(tz);
   const amenity = amenities?.find((a) => a.id === amenityId) ?? null;
   const maxHeads = amenity?.mode === 'shared' ? amenity.capacity : 1;
@@ -133,17 +147,36 @@ export default function NewBookingPage() {
     setBusy(true);
     const { data, error: err } = await api.POST('/api/v1/properties/{propertyId}/bookings/quote', {
       params: { path: { propertyId } },
-      body: { amenityId, startsAt: [...selected].sort(), headCount },
+      body: {
+        amenityId,
+        startsAt: [...selected].sort(),
+        headCount,
+        // BR-BKG-06 (I6 slice 7): the defaulter status is read for the member's unit (the server checks the member occupies it),
+        // or for the member in a property without units: the member is always named once chosen.
+        ...(unitId ? { unitId } : {}),
+        ...(memberId ? { memberId } : {}),
+      },
     });
     setBusy(false);
-    if (data) setQuote(data);
-    else setError(apiMessage(err));
+    if (data) {
+      setQuote(data);
+      setPay({
+        option: '',
+        mode: 'cash',
+        receivedOn: todayIn(tz),
+        reference: '',
+        bankName: '',
+        overrideReason: '',
+      });
+    } else setError(apiMessage(err));
   }
 
   async function book(e: FormEvent) {
     e.preventDefault();
     if (!propertyId || !quote || !memberReady || !unitReady) return;
     setError(null);
+    const extras = staffBookingExtras(quote, pay);
+    if (!extras.ok) return setError(extras.errors.map((k) => t(k)).join(' '));
     setBusy(true);
     try {
       const res = await api.POST('/api/v1/properties/{propertyId}/bookings', {
@@ -155,6 +188,7 @@ export default function NewBookingPage() {
           memberId,
           ...(unitId ? { unitId } : {}),
           acceptedTermsHash: quote.termsHash,
+          ...extras.body,
         },
       });
       settleAnswer(attempt, res);
@@ -352,6 +386,69 @@ export default function NewBookingPage() {
         <Card title={t('staffBook.terms')}>
           <QuoteSummary quote={quote} />
           <form onSubmit={book} className="mt-4 flex flex-col gap-3">
+            {quote.requiresPayment && (
+              <fieldset className="flex flex-col gap-3">
+                <legend className="text-sm font-medium">{t('staffBook.payment')}</legend>
+                <Select
+                  label={t('staffBook.option')}
+                  value={pay.option}
+                  onChange={(e) => setPay({ ...pay, option: e.target.value as StaffBookingDraft['option'] })}
+                >
+                  <option value="">{t('staffBook.chooseOption')}</option>
+                  <option value="offline">{t('paid.option.offline')}</option>
+                  <option value="add_to_invoice">{t('paid.option.add_to_invoice')}</option>
+                </Select>
+                {pay.option === 'add_to_invoice' && <p className="text-sm">{t('staffBook.addToInvoiceHelp')}</p>}
+                {pay.option === 'offline' && (
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Select
+                      label={t('staffBook.mode')}
+                      value={pay.mode}
+                      onChange={(e) => setPay({ ...pay, mode: e.target.value as StaffBookingDraft['mode'] })}
+                    >
+                      {(['cash', 'bank_transfer', 'upi', 'demand_draft'] as const).map((m) => (
+                        <option key={m} value={m}>
+                          {t(`staffBook.mode.${m}`)}
+                        </option>
+                      ))}
+                    </Select>
+                    <Field
+                      label={t('staffBook.receivedOn')}
+                      type="date"
+                      value={pay.receivedOn}
+                      onChange={(e) => setPay({ ...pay, receivedOn: e.target.value })}
+                    />
+                    {pay.mode !== 'cash' && (
+                      <Field
+                        label={t('staffBook.reference')}
+                        value={pay.reference}
+                        maxLength={100}
+                        onChange={(e) => setPay({ ...pay, reference: e.target.value })}
+                      />
+                    )}
+                    {pay.mode === 'demand_draft' && (
+                      <Field
+                        label={t('staffBook.bankName')}
+                        value={pay.bankName}
+                        maxLength={100}
+                        onChange={(e) => setPay({ ...pay, bankName: e.target.value })}
+                      />
+                    )}
+                    <p className="text-sm sm:col-span-2">
+                      {t('staffBook.offlineHelp', { amount: formatMinor(quote.total, quote.currency) })}
+                    </p>
+                  </div>
+                )}
+              </fieldset>
+            )}
+            {quote.defaulter?.blocked && (
+              <Field
+                label={t('staffBook.overrideReason')}
+                value={pay.overrideReason}
+                maxLength={300}
+                onChange={(e) => setPay({ ...pay, overrideReason: e.target.value })}
+              />
+            )}
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
@@ -362,7 +459,7 @@ export default function NewBookingPage() {
               <span>{t('staffBook.acceptTerms')}</span>
             </label>
             <div>
-              <Button type="submit" disabled={busy || !accepted || quote.requiresPayment || !memberReady || !unitReady}>
+              <Button type="submit" disabled={busy || !accepted || !memberReady || !unitReady}>
                 {t('staffBook.submit')}
               </Button>
             </div>

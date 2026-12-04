@@ -51,6 +51,18 @@ const TRANSLATED = new Set([
   'IDEMPOTENCY_KEY_INVALID',
   // I5 slice 9 (Q-12): a P1 route while its flag is off (the screens hide themselves; a stray answer reads well).
   'FEATURE_DISABLED',
+  // I6 paid bookings (BKG-04, BKG-06, BKG-12, BR-BKG-06, OQ-213, OQ-235, OQ-246): stable codes of the booking operations.
+  'BOOKING_DEFAULTER_BLOCKED',
+  'BOOKING_CHARGE_NOT_POSTABLE',
+  'BOOKING_PAYMENT_NEEDS_APPROVAL',
+  'INSUFFICIENT_CREDIT',
+  'HOLD_EXPIRED',
+  'COLLECTING_ENTITY_CHANGED',
+  'CONVENIENCE_FEE_CHANGED',
+  'DEPOSIT_RELEASE_EXCEEDS_HELD',
+  'BOOKING_ACCOUNT_NOT_VISIBLE',
+  'BOOKING_AMOUNT_TOO_LARGE',
+  'DEFAULTER_BLOCK_NEEDS_BILLING',
 ]);
 
 /** The stable `error.code` of an API error envelope, if there is one. */

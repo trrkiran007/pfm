@@ -1,13 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder } from '../../../../components/booking-ui';
 import { QuoteSummary } from '../../../../components/quote-summary';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
+import { consumerPayChoices, defaulterDaysOf, defaulterNotice, type PayChoice } from '../../../../lib/bookings/paid';
 import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
 import { addDays, dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
@@ -25,7 +26,10 @@ type Unit = ResponseOf<'/api/v1/me/units', 'get'>['items'][number];
 /**
  * BKG-01..03 consumer booking: availability for a day or a week, consecutive slots of one day, a server quote for the
  * chosen slots, terms acceptance, then the booking. The quote's terms hash is sent back so the server refuses changed
- * terms (BKG-02, TERMS_CHANGED).
+ * terms (BKG-02, TERMS_CHANGED). I6 slice 10 (BKG-04, OQ-213, BR-BKG-06): a paid quote (fee, tax, deposit and total from the
+ * server) is booked with a payment option, online or from account credit when the server says the credit covers it; the hold is
+ * then paid on the booking's own page within the hold. While the account is blocked as a defaulter the quote says so (days
+ * only) and booking is refused by the server.
  */
 export default function BookAmenityPage() {
   const { amenityId } = useParams<{ amenityId: string }>();
@@ -48,6 +52,8 @@ export default function BookAmenityPage() {
   const [bookedCount, setBookedCount] = useState(0);
   const [attempt] = useState(() => createAttempt());
   const [busy, setBusy] = useState(false);
+  const [payWith, setPayWith] = useState<PayChoice>('online');
+  const router = useRouter();
   const currentDay = day || todayIn(tz);
 
   useEffect(() => {
@@ -111,11 +117,13 @@ export default function BookAmenityPage() {
     setBusy(true);
     const { data, error: err } = await api.POST('/api/v1/properties/{propertyId}/bookings/quote', {
       params: { path: { propertyId } },
-      body: { amenityId, startsAt: [...selected].sort(), headCount },
+      body: { amenityId, startsAt: [...selected].sort(), headCount, ...(unitId ? { unitId } : {}) },
     });
     setBusy(false);
-    if (data) setQuote(data);
-    else setError(apiMessage(err));
+    if (data) {
+      setQuote(data);
+      setPayWith('online');
+    } else setError(apiMessage(err));
   }
 
   async function book(e: FormEvent) {
@@ -132,9 +140,15 @@ export default function BookAmenityPage() {
           headCount,
           ...(unitId ? { unitId } : {}),
           acceptedTermsHash: quote.termsHash,
+          ...(quote.requiresPayment ? { paymentOption: payWith } : {}),
         },
       });
       settleAnswer(attempt, res);
+      if (res.data && res.data.status === 'held') {
+        // BKG-04: a paid hold is paid on the booking's own page, within the hold.
+        router.push(`/app/my-bookings/${res.data.id}`);
+        return;
+      }
       if (res.data) {
         setBooked(res.data);
         setBookedCount((n) => n + 1);
@@ -147,7 +161,8 @@ export default function BookAmenityPage() {
           setQuote(null);
           setAccepted(false);
         }
-        setError(apiMessage(res.error));
+        const days = defaulterDaysOf(res.error);
+        setError(days !== null ? t('quote.defaulterBlocked', { days }) : apiMessage(res.error));
       }
     } catch {
       attempt.settle('retryable');
@@ -162,6 +177,8 @@ export default function BookAmenityPage() {
   if (!detail) return error ? <Notice kind="error">{error}</Notice> : <Placeholder kind="loading" />;
 
   const { amenity } = detail;
+  const choices = quote ? consumerPayChoices(quote) : [];
+  const blocked = quote ? defaulterNotice(quote) !== null : false;
   const bookable = amenity.status === 'active' && prop.enabled('booking');
 
   return (
@@ -302,6 +319,23 @@ export default function BookAmenityPage() {
         <Card title={t('book.quote')}>
           <QuoteSummary quote={quote} />
           <form onSubmit={book} className="mt-4 flex flex-col gap-3">
+            {choices.length > 1 && (
+              <fieldset className="flex flex-col gap-2 text-sm">
+                <legend className="font-medium">{t('paid.payWith')}</legend>
+                {choices.map((c) => (
+                  <label key={c} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="pay-with"
+                      value={c}
+                      checked={payWith === c}
+                      onChange={() => setPayWith(c)}
+                    />
+                    {t(`paid.option.${c}`)}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
@@ -312,8 +346,8 @@ export default function BookAmenityPage() {
               <span>{t('book.acceptTerms')}</span>
             </label>
             <div>
-              <Button type="submit" disabled={busy || !accepted || quote.requiresPayment}>
-                {t('book.submit')}
+              <Button type="submit" disabled={busy || !accepted || blocked}>
+                {quote.requiresPayment ? t('paid.bookAndPay') : t('book.submit')}
               </Button>
             </div>
           </form>

@@ -44,7 +44,10 @@ export function BillingGate({
  * (`currency` on the invoice, account, statement, run or fee plan line), never a constant in the client.
  */
 export function Money({ minor, currency }: { minor: number | string; currency: string }) {
-  return <span className="tabular-nums">{formatMinor(String(minor), currency)}</span>;
+  // A statement line's balance change is signed (a payment or a booking settlement lowers what is due): shown with a minus sign.
+  const value = String(minor);
+  const shown = value.startsWith('-') ? `−${formatMinor(value.slice(1), currency)}` : formatMinor(value, currency);
+  return <span className="tabular-nums">{shown}</span>;
 }
 
 /** Status as text (never colour alone). */
