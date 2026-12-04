@@ -456,39 +456,68 @@ describe('BKG-12 / Q-12 the flag and who may release', () => {
   });
 });
 
+function sweepJobs(probe: Probe, opts: { flags?: boolean; now?: Date; batchSize?: number; trace?: string[] } = {}) {
+  const now = opts.now ?? NOW;
+  const base = txOf(probe);
+  // F8: oldest end first, then id; a cursor `after` (end, id) claims only rows past it (like the repository).
+  const past = (b: Booking, after?: { endsAt: Date; id: string }) =>
+    !after ||
+    b.endsAt.getTime() > after.endsAt.getTime() ||
+    (b.endsAt.getTime() === after.endsAt.getTime() && b.id > after.id);
+  const tx = {
+    ...base,
+    depositSweep: {
+      claimEnded: async (at: Date, limit: number, after?: { endsAt: Date; id: string }) =>
+        probe.bookings
+          .filter(
+            (b) =>
+              ['confirmed', 'checked_in', 'completed', 'no_show'].includes(b.status) &&
+              (b.charge?.depositMinor ?? 0n) > 0n &&
+              b.endsAt.getTime() <= at.getTime() &&
+              past(b, after),
+          )
+          .sort((x, y) => x.endsAt.getTime() - y.endsAt.getTime() || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
+          .slice(0, limit)
+          .map((b) => (probe.locks.push(`booking:${b.id}`), b)),
+    },
+  } as unknown as BookingJobTx;
+  let n = 0;
+  let open = 0;
+  const deps: BookingJobsDeps = {
+    uow: {
+      run: async <T>(_t: string, fn: (t: BookingJobTx) => Promise<T>) => {
+        opts.trace?.push('tx');
+        open += 1;
+        try {
+          return await fn(tx);
+        } finally {
+          open -= 1;
+        }
+      },
+    },
+    clock: { now: () => now },
+    ids: { next: () => `0195f3a0-0000-7000-8000-0000000007${String(n++).padStart(2, '0')}` as never },
+    batchSize: opts.batchSize ?? 10,
+    monitor: {
+      count: () => undefined,
+      alert: (name: string, attrs: Record<string, string>) => void probe.alerts.push({ name, attrs }),
+    },
+    ...(opts.flags === false
+      ? {}
+      : {
+          flags: {
+            isEnabled: async () => {
+              opts.trace?.push(open > 0 ? 'flag-inside-tx' : 'flag');
+              return probe.flag;
+            },
+          },
+        }),
+  };
+  return new BookingScheduledJobs(deps);
+}
+
 describe('BKG-12 / OQ-220 the system sweep with bkg.deposit_release off', () => {
-  function jobs(probe: Probe, opts: { flags?: boolean; now?: Date } = {}) {
-    const now = opts.now ?? NOW;
-    const base = txOf(probe);
-    const tx = {
-      ...base,
-      depositSweep: {
-        claimEnded: async (at: Date, limit: number) =>
-          probe.bookings
-            .filter(
-              (b) =>
-                ['confirmed', 'checked_in', 'completed', 'no_show'].includes(b.status) &&
-                (b.charge?.depositMinor ?? 0n) > 0n &&
-                b.endsAt.getTime() <= at.getTime(),
-            )
-            .slice(0, limit)
-            .map((b) => (probe.locks.push(`booking:${b.id}`), b)),
-      },
-    } as unknown as BookingJobTx;
-    let n = 0;
-    const deps: BookingJobsDeps = {
-      uow: { run: async <T>(_t: string, fn: (t: BookingJobTx) => Promise<T>) => fn(tx) },
-      clock: { now: () => now },
-      ids: { next: () => `0195f3a0-0000-7000-8000-0000000007${String(n++).padStart(2, '0')}` as never },
-      batchSize: 10,
-      monitor: {
-        count: () => undefined,
-        alert: (name: string, attrs: Record<string, string>) => void probe.alerts.push({ name, attrs }),
-      },
-      ...(opts.flags === false ? {} : { flags: { isEnabled: async () => probe.flag } }),
-    };
-    return new BookingScheduledJobs(deps);
-  }
+  const jobs = sweepJobs;
 
   it('OQ-220: flag off, an ended paid booking (simulated clock) has its whole deposit released by the system: row, audit (system) and the event', async () => {
     const probe = newProbe({ flag: false });
@@ -569,6 +598,50 @@ describe('BKG-12 / OQ-220 the system sweep with bkg.deposit_release off', () => 
     const probe = newProbe({ flag: false, bookings: [booking('no_show')] });
     expect((await jobs(probe).releaseEndedDepositBatch(TENANT)).outcome).toEqual({ released: 1 });
     expect(probe.deposits[0]).toMatchObject({ releasedMinor: 500_000n, state: 'released' });
+  });
+});
+
+describe('OQ-220 (arch m3 / m4, ct m7 / AB12) the sweep is not starved by stuck rows and reads the flag outside its transactions', () => {
+  // Two ended paid bookings with no payment decision naming an account (stuck: alerted, never released) end before a releasable one.
+  const stuck = (n: number): Booking =>
+    booking('completed', {
+      id: `0195f3a0-0000-7000-8000-0000000005a${n}`,
+      endsAt: new Date(END.getTime() - (3 - n) * HOUR),
+    });
+  const stuckProbe = () => newProbe({ flag: false, bookings: [stuck(1), stuck(2), booking('confirmed')] });
+
+  it('OQ-220 (AB12): a batch of `batchSize` stuck rows reports more (more is due.length === limit, not progress)', async () => {
+    const probe = stuckProbe();
+    const r = await sweepJobs(probe, { batchSize: 2 }).releaseEndedDepositBatch(TENANT);
+    expect(r).toEqual({ outcome: { released: 0 }, more: true });
+  });
+
+  it('OQ-220 (arch m3): the sweep cursors past stuck rows, so the releasable deposit behind them is released in the same tick; each stuck row is alerted once', async () => {
+    const probe = stuckProbe();
+    const r = await sweepJobs(probe, { batchSize: 2 }).sweepDeposits(TENANT);
+    expect(r).toMatchObject({ released: 1 });
+    expect(probe.deposits.map((d) => d.bookingId)).toEqual([BOOKING]);
+    expect(
+      probe.alerts
+        .filter((a) => a.name === BOOKING_DEPOSIT_RELEASE_WITHOUT_ACCOUNT_ALERT)
+        .map((a) => a.attrs.bookingId),
+    ).toEqual([stuck(1).id, stuck(2).id]);
+  });
+
+  it('OQ-220 (arch m4): the flag is read once, before any job transaction opens, and never inside one', async () => {
+    const trace: string[] = [];
+    await sweepJobs(stuckProbe(), { batchSize: 2, trace }).sweepDeposits(TENANT);
+    expect(trace[0]).toBe('flag');
+    expect(trace.filter((t) => t.startsWith('flag'))).toEqual(['flag']);
+    expect(trace.filter((t) => t === 'tx').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('OQ-220: flag on, or not wired, the sweep releases nothing', async () => {
+    const on = newProbe({ flag: true });
+    expect(await sweepJobs(on).sweepDeposits(TENANT)).toMatchObject({ released: 0 });
+    const unwired = newProbe({ flag: false });
+    expect(await sweepJobs(unwired, { flags: false }).sweepDeposits(TENANT)).toMatchObject({ released: 0 });
+    expect([...on.deposits, ...unwired.deposits]).toEqual([]);
   });
 });
 

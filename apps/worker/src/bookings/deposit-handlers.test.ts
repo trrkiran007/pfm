@@ -156,8 +156,14 @@ describe('BKG-10 the deposit notices', () => {
 });
 
 describe('OQ-220 the flag-off deposit sweep job', () => {
-  it('OQ-220: a tenant job beside the stale-hold sweep, on the same interval, reading the flag through the configured reader', async () => {
-    const asked: [string, string][] = [];
+  it('OQ-220 (arch m4): a tenant job with no scheduler transaction, beside the stale-hold sweep, on the same interval; it reads the flag through the configured reader before it opens any transaction of its own', async () => {
+    const trace: string[] = [];
+    const pool = {
+      connect: async () => {
+        trace.push('connect');
+        throw new Error('no database in a unit test');
+      },
+    };
     const jobs = bookingsScheduledJobs({
       kek: Buffer.alloc(32, 1),
       reminderEveryMs: 60_000,
@@ -165,24 +171,25 @@ describe('OQ-220 the flag-off deposit sweep job', () => {
       batchSize: 10,
       idempotencyRetentionMs: 3_600_000,
       idempotencyPurgeEveryMs: 3_600_000,
+      pool: pool as never,
       flags: {
         isEnabled: async (t, key) => {
-          asked.push([t, key]);
-          return true;
+          trace.push(`flag ${t} ${key}`);
+          return false;
         },
       },
     });
     const sweep = jobs.find((j) => j.name === DEPOSIT_RELEASE_SWEEP_JOB);
     expect(DEPOSIT_RELEASE_SWEEP_JOB).toBe('bookings.deposit-release-sweep');
-    expect(sweep).toMatchObject({ kind: 'tenant', everyMs: 30_000 });
+    expect(sweep).toMatchObject({ kind: 'tenant', transaction: 'none', everyMs: 30_000 });
     expect(jobs.map((j) => j.name)).toContain(STALE_HOLD_SWEEP_JOB);
-    // Flag on: the job asks the flag and claims nothing (no query on the transaction).
-    const more = await (sweep as { run: (a: unknown) => Promise<boolean> }).run({
+    // The job is handed the tenant id only (no transaction); the flag is read, then its first batch opens a transaction.
+    const run = (sweep as unknown as { run: (a: unknown) => Promise<void> }).run({
       tenantId: T,
-      tx: { client: { query: async () => ({ rows: [] }) } },
       now: new Date('2026-12-08T10:00:00Z'),
+      slot: new Date('2026-12-08T10:00:00Z'),
     });
-    expect(more).toBe(false);
-    expect(asked).toEqual([[T, 'bkg.deposit_release']]);
+    await expect(run).rejects.toThrow('no database in a unit test');
+    expect(trace).toEqual([`flag ${T} bkg.deposit_release`, 'connect']);
   });
 });
