@@ -41,6 +41,17 @@ describe('BKG-12 the deposit release body', () => {
       expect(B.DepositReleaseBody.safeParse(body).success, JSON.stringify(body)).toBe(false);
   });
 
+  it('BKG-12 / OQ-219 (ct m1): the reason counts trimmed code points like the domain and migration 0108: 1 to 300 when present', () => {
+    const astral = '\u{1F600}';
+    const ok = (reason: string) => B.DepositReleaseBody.safeParse({ version: 3, released: '0', reason });
+    expect(ok(astral.repeat(300)).success).toBe(true);
+    expect(ok(`  ${'r'.repeat(300)}  `).success).toBe(true);
+    expect(ok('r').success).toBe(true);
+    expect(ok(astral.repeat(301)).success).toBe(false);
+    expect(ok('r'.repeat(301)).success).toBe(false);
+    for (const blank of ['', '   ', '\u00a0\u2003']) expect(ok(blank).success, JSON.stringify(blank)).toBe(false);
+  });
+
   it('BKG-12: the OpenAPI ReleaseBookingDeposit requires version and released; reason is optional', () => {
     const s = schemas.ReleaseBookingDeposit ?? {};
     expect(Object.keys(s.properties ?? {}).sort()).toEqual(['reason', 'released', 'version']);
