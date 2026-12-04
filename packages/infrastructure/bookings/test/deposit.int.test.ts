@@ -254,11 +254,26 @@ describe('BKG-12 / OQ-220 the deposit decision row (migration 0108)', () => {
     expect(rows[0]).toEqual({ sys: false, ro: false, upd: false });
   });
 
-  it('NFR-08: another tenant or another property reads no decision; RLS is enabled and forced', async () => {
+  it('@isolation NFR-08: another tenant or another property reads no decision; RLS is enabled and forced', async () => {
     const s = await stored();
     await inTx(s.tenantId, s.propertyId, ({ deposits }) => deposits.insert(decision(s)));
     expect(await inTx(ids.next(), s.propertyId, ({ deposits }) => deposits.ofBookings([s.booking.id]))).toEqual([]);
     expect(await inTx(s.tenantId, ids.next(), ({ deposits }) => deposits.ofBookings([s.booking.id]))).toEqual([]);
+    // ct m6 / MG7: RLS alone (raw SQL as ps_app, no repository filter): the property policy hides the row from another property
+    // of the same tenant; the right property sees it.
+    const raw = (propertyId: string) =>
+      withTenantTransaction(db.appPool, { tenantId: s.tenantId, propertyId }, async (tx) =>
+        Number(
+          (
+            await tx.client.query<{ n: string }>(
+              `SELECT count(*)::text AS n FROM bookings.booking_deposit WHERE booking_id = $1`,
+              [s.booking.id],
+            )
+          ).rows[0]!.n,
+        ),
+      );
+    expect(await raw(ids.next())).toBe(0);
+    expect(await raw(s.propertyId)).toBe(1);
     const [rls] = (
       await db.superPool.query(
         `SELECT relrowsecurity, relforcerowsecurity FROM pg_class WHERE oid = 'bookings.booking_deposit'::regclass`,
