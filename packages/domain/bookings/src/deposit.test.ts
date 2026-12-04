@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_DEPOSIT_DECISION_ALERT_DAYS,
+  depositDecisionOverdue,
+  validateDepositDecisionAlertDays,
   BOOKING_STATES,
   BookingErrorCodes,
   DEPOSIT_RELEASABLE_STATUSES,
@@ -297,5 +300,35 @@ describe('BR-BKG-09 / OQ-221 a no-show keeps the fee; the deposit follows BKG-12
     expect(reasonOf(release(noShow, 500_000n, null, new Date(END.getTime() - 1)))).toMatchObject({
       reason: 'booking_not_ended',
     });
+  });
+});
+
+describe('OQ-300 (owner ruling R35) a deposit undecided too long after the end, with bkg.deposit_release on', () => {
+  const ENDED = new Date('2026-12-01T09:30:00Z');
+  const DAY = 86_400_000;
+  const at = (days: number, extraMs = 0) => new Date(ENDED.getTime() + days * DAY + extraMs);
+
+  it('OQ-300: the stored default is 30 days after the end; a value is a whole number of days from 1 to 365', () => {
+    expect(DEFAULT_DEPOSIT_DECISION_ALERT_DAYS).toBe(30);
+    for (const ok of [1, 30, 365]) expect(validateDepositDecisionAlertDays(ok)).toEqual({ ok: true, value: ok });
+    for (const bad of [0, 366, 1.5, -1, Number.NaN])
+      expect(validateDepositDecisionAlertDays(bad)).toMatchObject({ ok: false, error: { code: 'VALIDATION_FAILED' } });
+  });
+
+  it.each([
+    [29, false],
+    [30, false],
+    [31, true],
+  ])(
+    'OQ-300: with N = 30, %i days after the end the deposit is overdue for a decision: %s (longer than N days)',
+    (days, overdue) => {
+      expect(depositDecisionOverdue(ENDED, at(days), 30)).toBe(overdue);
+    },
+  );
+
+  it('OQ-300: just past N days counts; exactly N days does not; N comes from the property (5 days here)', () => {
+    expect(depositDecisionOverdue(ENDED, at(5), 5)).toBe(false);
+    expect(depositDecisionOverdue(ENDED, at(5, 1), 5)).toBe(true);
+    expect(depositDecisionOverdue(ENDED, at(4), 5)).toBe(false);
   });
 });

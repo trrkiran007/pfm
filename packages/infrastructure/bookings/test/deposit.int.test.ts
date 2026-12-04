@@ -324,3 +324,122 @@ describe('OQ-220 the flag-off sweep claim', () => {
     expect((await claim(s.tenantId, AFTER)).map((b) => b.id)).toEqual([s.booking.id]);
   });
 });
+
+describe('OQ-220 fix F8 (arch m3) the sweep claim with a cursor', () => {
+  it('OQ-220: with a cursor (end, id) only bookings past it are claimed, in the same order (rows the sweep skipped never block the rest)', async () => {
+    const tenantId = ids.next();
+    const early = await stored({ tenantId, startsAt: new Date(START.getTime() - 3_600_000) });
+    const a = await stored({ tenantId });
+    const b = await stored({ tenantId, status: 'completed' });
+    const c = await stored({ tenantId, status: 'no_show' });
+    const now = AFTER;
+    const claim = (after?: { endsAt: Date; id: string }) =>
+      withTenantTransaction(db.appPool, { tenantId }, (tx) =>
+        bookingJobTxOn(tx, tenantId, { kek: KEK, ids, clock: { now: () => now } }).depositSweep!.claimEnded(
+          now,
+          50,
+          after,
+        ),
+      );
+    expect((await claim()).map((x) => x.id)).toEqual([early, a, b, c].map((s) => s.booking.id));
+    expect((await claim({ endsAt: early.booking.endsAt, id: early.booking.id })).map((x) => x.id)).toEqual(
+      [a, b, c].map((s) => s.booking.id),
+    );
+    expect((await claim({ endsAt: a.booking.endsAt, id: a.booking.id })).map((x) => x.id)).toEqual(
+      [b, c].map((s) => s.booking.id),
+    );
+  });
+});
+
+describe('OQ-300 (owner ruling R35) deposits undecided longer than N days after the end (migration 0112)', () => {
+  const DAY = 86_400_000;
+  /** The end of a booking stored at START (one hour). */
+  const END = new Date(START.getTime() + 3_600_000);
+  const day = (n: number) => new Date(END.getTime() + n * DAY);
+  const jobTx = <T>(
+    tenantId: string,
+    fn: (sweep: NonNullable<ReturnType<typeof bookingJobTxOn>['depositSweep']>) => Promise<T>,
+  ) =>
+    withTenantTransaction(db.appPool, { tenantId }, (tx) =>
+      fn(bookingJobTxOn(tx, tenantId, { kek: KEK, ids, clock: { now: () => AFTER } }).depositSweep!),
+    );
+  const pastDue = (tenantId: string, now: Date) =>
+    jobTx(tenantId, (s) => s.undecidedPastDue(now, 30, 50)).then((rows) =>
+      rows.map((r) => [r.bookingId, r.propertyId, r.alertDays]),
+    );
+  const setDays = (s: Stored, days: number | null) =>
+    db.superPool.query(
+      days === null
+        ? `INSERT INTO bookings.property_setting (id, tenant_id, property_id, version) VALUES ($1, $2, $3, 1)`
+        : `INSERT INTO bookings.property_setting (id, tenant_id, property_id, version, deposit_decision_alert_days)
+           VALUES ($1, $2, $3, 1, $4)`,
+      days === null ? [ids.next(), s.tenantId, s.propertyId] : [ids.next(), s.tenantId, s.propertyId, days],
+    );
+
+  it.each([
+    [29, false],
+    [30, false],
+    [31, true],
+  ])('OQ-300: N = 30 by default (no settings row), %i days after the end: listed %s', async (n, listed) => {
+    const s = await stored();
+    expect(await pastDue(s.tenantId, day(n))).toEqual(listed ? [[s.booking.id, s.propertyId, 30]] : []);
+  });
+
+  it.each([
+    [4, false],
+    [5, false],
+    [6, true],
+  ])("OQ-300: N is the property's stored value (5 days), %i days after the end: listed %s", async (n, listed) => {
+    const s = await stored();
+    await setDays(s, 5);
+    expect(await pastDue(s.tenantId, day(n))).toEqual(listed ? [[s.booking.id, s.propertyId, 5]] : []);
+  });
+
+  it('OQ-300: a settings row stores 30 when the value is not given; the value is 1 to 365 days (23514 otherwise)', async () => {
+    const s = await stored();
+    await setDays(s, null);
+    const r = await db.superPool.query<{ days: number }>(
+      `SELECT deposit_decision_alert_days AS days FROM bookings.property_setting WHERE property_id = $1`,
+      [s.propertyId],
+    );
+    expect(r.rows).toEqual([{ days: 30 }]);
+    for (const bad of [0, 366]) expect(await codeOf(setDays(await stored(), bad))).toBe('23514');
+    for (const ok of [1, 365]) expect(await codeOf(setDays(await stored(), ok))).toBeNull();
+  });
+
+  it('OQ-300: decided, unpaid, not-ended and other tenants’ deposits are never listed; a deposit is marked once (the second mark answers nothing) and is not listed again', async () => {
+    const tenantId = ids.next();
+    const due = await stored({ tenantId });
+    const decided = await stored({ tenantId });
+    await inTx(tenantId, decided.propertyId, ({ deposits }) => deposits.insert(decision(decided)));
+    await stored({ tenantId, payment: null });
+    await stored({ tenantId, startsAt: day(31) });
+    await stored();
+    const rows = await jobTx(tenantId, (s) => s.undecidedPastDue(day(31), 30, 50));
+    expect(rows.map((r) => r.bookingId)).toEqual([due.booking.id]);
+    expect(await jobTx(tenantId, (s) => s.markUndecidedAlerted(rows, day(31)))).toEqual([due.booking.id]);
+    expect(await jobTx(tenantId, (s) => s.markUndecidedAlerted(rows, day(32)))).toEqual([]);
+    expect(await pastDue(tenantId, day(32))).toEqual([]);
+  });
+
+  it('@isolation NFR-08 / BR-MNY-03: the alert marker is RLS enabled and forced (another tenant reads none) and ps_app cannot change or delete it', async () => {
+    const s = await stored();
+    const rows = await jobTx(s.tenantId, (x) => x.undecidedPastDue(day(31), 30, 50));
+    await jobTx(s.tenantId, (x) => x.markUndecidedAlerted(rows, day(31)));
+    const rls = await db.superPool.query<{ on: boolean; forced: boolean }>(
+      `SELECT relrowsecurity AS on, relforcerowsecurity AS forced FROM pg_class
+        WHERE oid = 'bookings.deposit_undecided_alert'::regclass`,
+    );
+    expect(rls.rows).toEqual([{ on: true, forced: true }]);
+    const read = (tenantId: string) =>
+      withTenantTransaction(db.appPool, { tenantId }, (tx) =>
+        tx.client.query(`SELECT booking_id FROM bookings.deposit_undecided_alert`),
+      ).then((r) => r.rows.length);
+    expect(await read(s.tenantId)).toBe(1);
+    expect(await read(ids.next())).toBe(0);
+    const change = (sql: string) =>
+      codeOf(withTenantTransaction(db.appPool, { tenantId: s.tenantId }, (tx) => tx.client.query(sql)));
+    expect(await change(`UPDATE bookings.deposit_undecided_alert SET alerted_at = now()`)).toBe('42501');
+    expect(await change(`DELETE FROM bookings.deposit_undecided_alert`)).toBe('42501');
+  });
+});

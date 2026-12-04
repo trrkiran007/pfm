@@ -4,6 +4,7 @@ import { type Actor, type Grant } from '@propsquare/shared-kernel';
 import { describe, expect, it } from 'vitest';
 import {
   BOOKING_DEPOSIT_RELEASE_WITHOUT_ACCOUNT_ALERT,
+  BOOKING_DEPOSIT_UNDECIDED_ALERT,
   BookingDepositService,
   depositView,
   type DepositReleaseInput,
@@ -126,6 +127,10 @@ interface Probe {
   flag: boolean;
   alerts: { name: string; attrs: Record<string, string> }[];
   completed: { status: number; body: unknown }[];
+  /** F2: deposits alerted as undecided too long (booking ids), the metrics counted, the stored N per property. */
+  marks: string[];
+  metrics: { name: string; attrs: Record<string, string> }[];
+  alertDays: Record<string, number>;
 }
 
 const newProbe = (over: Partial<Probe> = {}): Probe => ({
@@ -139,6 +144,9 @@ const newProbe = (over: Partial<Probe> = {}): Probe => ({
   flag: true,
   alerts: [],
   completed: [],
+  marks: [],
+  metrics: [],
+  alertDays: {},
   ...over,
 });
 
@@ -479,6 +487,27 @@ function sweepJobs(probe: Probe, opts: { flags?: boolean; now?: Date; batchSize?
           .sort((x, y) => x.endsAt.getTime() - y.endsAt.getTime() || (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))
           .slice(0, limit)
           .map((b) => (probe.locks.push(`booking:${b.id}`), b)),
+      // F2: every ended, undecided, not yet alerted deposit (the fake leaves the N-day rule to the application).
+      undecidedPastDue: async (at: Date, defaultDays: number, limit: number) =>
+        probe.bookings
+          .filter(
+            (b) =>
+              b.endsAt.getTime() <= at.getTime() &&
+              !probe.deposits.some((d) => d.bookingId === b.id) &&
+              !probe.marks.includes(b.id),
+          )
+          .slice(0, limit)
+          .map((b) => ({
+            bookingId: b.id,
+            propertyId: b.propertyId,
+            endsAt: b.endsAt,
+            alertDays: probe.alertDays[b.propertyId] ?? defaultDays,
+          })),
+      markUndecidedAlerted: async (rows: readonly { bookingId: string }[]) => {
+        const fresh = rows.map((r) => r.bookingId).filter((id) => !probe.marks.includes(id));
+        probe.marks.push(...fresh);
+        return fresh;
+      },
     },
   } as unknown as BookingJobTx;
   let n = 0;
@@ -499,7 +528,7 @@ function sweepJobs(probe: Probe, opts: { flags?: boolean; now?: Date; batchSize?
     ids: { next: () => `0195f3a0-0000-7000-8000-0000000007${String(n++).padStart(2, '0')}` as never },
     batchSize: opts.batchSize ?? 10,
     monitor: {
-      count: () => undefined,
+      count: (name: string, attrs: Record<string, string>) => void probe.metrics.push({ name, attrs }),
       alert: (name: string, attrs: Record<string, string>) => void probe.alerts.push({ name, attrs }),
     },
     ...(opts.flags === false
@@ -642,6 +671,70 @@ describe('OQ-220 (arch m3 / m4, ct m7 / AB12) the sweep is not starved by stuck 
     const unwired = newProbe({ flag: false });
     expect(await sweepJobs(unwired, { flags: false }).sweepDeposits(TENANT)).toMatchObject({ released: 0 });
     expect([...on.deposits, ...unwired.deposits]).toEqual([]);
+  });
+});
+
+describe('OQ-300 (owner ruling R35) with bkg.deposit_release on, deposits undecided longer than N days after the end are alerted, never released', () => {
+  const DAY = 86_400_000;
+  const P2 = '0195f3a0-0000-7000-8000-000000000812';
+  const B2 = '0195f3a0-0000-7000-8000-0000000008ab';
+  const B3 = '0195f3a0-0000-7000-8000-0000000008ad';
+  const after = (days: number) => new Date(END.getTime() + days * DAY);
+  const undecided = (probe: Probe) => probe.alerts.filter((a) => a.name === BOOKING_DEPOSIT_UNDECIDED_ALERT);
+
+  it.each([
+    [29, 0],
+    [30, 0],
+    [31, 1],
+  ])(
+    'OQ-300: N = 30 (the default), %i days after the end (simulated clock): %i alert(s); nothing released',
+    async (days, n) => {
+      const probe = newProbe({ flag: true });
+      const r = await sweepJobs(probe, { now: after(days) }).sweepDeposits(TENANT);
+      expect(r).toMatchObject({ released: 0, undecidedAlerted: n });
+      expect(undecided(probe)).toEqual(
+        n === 0 ? [] : [{ name: 'bookings_deposit_undecided', attrs: { tenantId: TENANT, propertyId: P, count: '1' } }],
+      );
+      expect(probe.metrics.filter((m) => m.name === BOOKING_DEPOSIT_UNDECIDED_ALERT)).toHaveLength(n);
+      expect([probe.deposits, probe.outbox]).toEqual([[], []]);
+    },
+  );
+
+  it('OQ-300: each deposit is alerted once (no alert storm): later ticks stay quiet while it stays undecided', async () => {
+    const probe = newProbe({ flag: true });
+    await sweepJobs(probe, { now: after(31) }).sweepDeposits(TENANT);
+    await sweepJobs(probe, { now: after(32) }).sweepDeposits(TENANT);
+    await sweepJobs(probe, { now: after(90) }).sweepDeposits(TENANT);
+    expect(undecided(probe)).toHaveLength(1);
+    expect(probe.marks).toEqual([BOOKING]);
+    expect(probe.deposits).toEqual([]);
+  });
+
+  it("OQ-300: N is the property's stored value; one alert per property per tick carries the count of newly overdue deposits (ids and counts only)", async () => {
+    const probe = newProbe({
+      flag: true,
+      alertDays: { [P2]: 5 },
+      bookings: [
+        booking('confirmed'),
+        booking('completed', { id: B2, propertyId: P2 }),
+        booking('no_show', { id: B3, propertyId: P2 }),
+      ],
+    });
+    const r = await sweepJobs(probe, { now: after(6) }).sweepDeposits(TENANT);
+    expect(r).toMatchObject({ released: 0, undecidedAlerted: 2 });
+    expect(undecided(probe)).toEqual([
+      { name: 'bookings_deposit_undecided', attrs: { tenantId: TENANT, propertyId: P2, count: '2' } },
+    ]);
+    expect([...probe.marks].sort()).toEqual([B2, B3].sort());
+  });
+
+  it('OQ-300: with the flag off the sweep releases as before and raises no undecided alert', async () => {
+    const probe = newProbe({ flag: false });
+    expect(await sweepJobs(probe, { now: after(31) }).sweepDeposits(TENANT)).toMatchObject({
+      released: 1,
+      undecidedAlerted: 0,
+    });
+    expect(undecided(probe)).toEqual([]);
   });
 });
 
