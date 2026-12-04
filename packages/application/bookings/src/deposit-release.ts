@@ -230,12 +230,8 @@ export class BookingDepositService {
       return err(
         domainError('FORBIDDEN', 'You do not have permission for this action', [{ permission: 'booking:update' }]),
       );
-    if (!(await this.d.flags.isEnabled(scope.tenantId, 'bkg.deposit_release')))
-      return err(
-        domainError(AppErrorCodes.FEATURE_DISABLED, 'Deposit release is not enabled for this tenant', [
-          { flag: 'bkg.deposit_release' },
-        ]),
-      );
+    // ADR-0007 (ct m3): the stored answer of a key is read before the flag, so a decision replayed after the flag was turned off
+    // still answers its first result.
     const stored = await this.d.uow.storedIdempotency(
       { tenantId: scope.tenantId, propertyId },
       actor.userId,
@@ -251,6 +247,12 @@ export class BookingDepositService {
         );
       return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
     }
+    if (!(await this.d.flags.isEnabled(scope.tenantId, 'bkg.deposit_release')))
+      return err(
+        domainError(AppErrorCodes.FEATURE_DISABLED, 'Deposit release is not enabled for this tenant', [
+          { flag: 'bkg.deposit_release' },
+        ]),
+      );
     return auditDenialAfter(this.d, actor, 'booking:update', scope, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
