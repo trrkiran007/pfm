@@ -238,6 +238,8 @@ async function main(): Promise<void> {
         idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
         // I6 slice 8 (OQ-220): the deposit sweep runs only for a tenant whose bkg.deposit_release is off.
         flags: tenantFlagReader({ pool: appPool, kek, ids, clock: new SystemClock() }),
+        // F9 (arch m4): the deposit sweep opens its own tenant transactions on the runtime pool, after it reads the flag.
+        pool: appPool,
       }),
       // BIL-06 / R-01: the run scheduler, the stale-posting sweep and the nightly reconciliation (tenant jobs, run per tenant).
       ...receivablesRunJobs(

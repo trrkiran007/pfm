@@ -36,6 +36,7 @@ import type {
   BookingDepositRepository,
   BookingDepositRow,
   BookingJobTx,
+  DepositSweepCursor,
   BookingPaymentRow,
   BookingsDeps,
   BookingsMonitor,
@@ -344,12 +345,18 @@ export async function releaseEndedDepositsIn(
   now: Date,
   limit: number,
   monitor?: BookingsMonitor,
-): Promise<{ readonly outcome: { readonly released: number }; readonly more: boolean }> {
+  after?: DepositSweepCursor,
+): Promise<{
+  readonly outcome: { readonly released: number };
+  readonly more: boolean;
+  /** F8: the (end, id) of the last claimed booking; the next batch claims past it. */
+  readonly next: DepositSweepCursor | null;
+}> {
   const sweep = tx.depositSweep;
   const deposits = tx.deposits;
   const payments = tx.payments;
   if (!sweep || !deposits || !payments) throw new Error('the bookings job transaction has no deposit sweep');
-  const due = await sweep.claimEnded(now, limit);
+  const due = await sweep.claimEnded(now, limit, after);
   const already = new Set((await deposits.ofBookings(due.map((b) => b.id))).map((r) => r.bookingId));
   let released = 0;
   for (const b of due) {
@@ -373,5 +380,12 @@ export async function releaseEndedDepositsIn(
     });
     released += 1;
   }
-  return { outcome: { released }, more: due.length === limit && released > 0 };
+  // F8 (arch m3, AB12): a full batch may have more behind it even when every row was skipped (no account); the cursor moves
+  // past the skipped rows, so they never starve the deposits behind them.
+  const last = due[due.length - 1];
+  return {
+    outcome: { released },
+    more: due.length === limit,
+    next: last ? { endsAt: last.endsAt, id: last.id } : null,
+  };
 }

@@ -127,6 +127,7 @@ describe('@isolation OQ-220 the flag-off deposit sweep (worker scheduler, simula
             return t === tenantOn;
           },
         },
+        pool: db.appPool,
       }),
       tickMs: 3_600_000_000,
       onTickError: () => undefined,

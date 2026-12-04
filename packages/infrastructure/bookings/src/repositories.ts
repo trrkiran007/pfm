@@ -6,6 +6,7 @@ import type {
   BookingDepositRow,
   BookingInbox,
   BookingListFilter,
+  DepositSweepCursor,
   DepositSweepJobRepository,
   BookingPaymentRepository,
   BookingPaymentRow,
@@ -1195,7 +1196,7 @@ export class DrizzleDepositSweepJobRepository implements DepositSweepJobReposito
     private readonly tenantId: string,
   ) {}
 
-  async claimEnded(now: Date, limit: number): Promise<Booking[]> {
+  async claimEnded(now: Date, limit: number, after?: DepositSweepCursor): Promise<Booking[]> {
     const rows = await this.db
       .select({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` })
       .from(s.booking)
@@ -1208,6 +1209,10 @@ export class DrizzleDepositSweepJobRepository implements DepositSweepJobReposito
           isNotNull(s.booking.totalMinor),
           isNotNull(s.booking.collectingEntityId),
           lte(s.booking.endsAt, now),
+          // F8 (arch m3): past the cursor, in the order of the claim (end, then id).
+          after
+            ? sql`(${s.booking.endsAt}, ${s.booking.id}) > (${after.endsAt.toISOString()}::timestamptz, ${after.id}::uuid)`
+            : undefined,
           sql`NOT EXISTS (SELECT 1 FROM ${s.bookingDeposit} d
                            WHERE d.tenant_id = ${s.booking.tenantId} AND d.booking_id = ${s.booking.id})`,
           sql`EXISTS (SELECT 1 FROM ${s.bookingPayment} p

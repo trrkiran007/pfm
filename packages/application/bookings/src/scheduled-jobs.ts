@@ -5,7 +5,10 @@ import { BookingEvents, lifecyclePayload } from './events';
 import { appendRefundDue } from './refunds';
 import { recordHoldExpiry } from './hold-expiry';
 import { releaseEndedDepositsIn } from './deposit-release';
-import type { BookingJobTx, BookingJobsUnitOfWork, BookingsMonitor } from './ports';
+import type { BookingJobTx, BookingJobsUnitOfWork, BookingsMonitor, DepositSweepCursor } from './ports';
+
+/** F8: transactions of one deposit sweep tick per tenant (the scheduler's m17 cap, DEFAULT_MAX_BATCHES). */
+export const DEFAULT_SWEEP_MAX_BATCHES = 20;
 
 export interface BookingJobsDeps {
   readonly uow: BookingJobsUnitOfWork;
@@ -118,18 +121,51 @@ export class BookingScheduledJobs {
   }
 
   /**
-   * OQ-220 (I6 slice 8): one batch of the flag-off deposit sweep in its own tenant transaction (see releaseEndedDepositsIn). With
-   * `bkg.deposit_release` on (staff decide), or no flag reader wired, nothing is released. The flag is read before the
-   * transaction opens.
+   * OQ-220 (I6 slice 8): one batch of the flag-off deposit sweep in a tenant transaction (see releaseEndedDepositsIn), from the
+   * start of the queue. With `bkg.deposit_release` on (staff decide), or no flag reader wired, nothing is released. The flag is
+   * read before the unit of work runs; the worker runs the sweep through sweepDeposits, which reads it once per tick.
    */
   async releaseEndedDepositBatch(tenantId: string): Promise<BatchResult<{ readonly released: number }>> {
     const flags = this.d.flags;
     if (!flags || (await flags.isEnabled(tenantId, 'bkg.deposit_release')))
       return { outcome: { released: 0 }, more: false };
     const now = this.d.clock.now();
-    return this.d.uow.run(tenantId, (tx) =>
+    const r = await this.d.uow.run(tenantId, (tx) =>
       releaseEndedDepositsIn(tx, this.d.ids, now, this.d.batchSize, this.d.monitor),
     );
+    return { outcome: r.outcome, more: r.more };
+  }
+
+  /**
+   * OQ-220 (I6 slice 8 fix F8 / F9, arch m3 / m4): one tick of the deposit sweep for a tenant. The flag is read once, before any
+   * transaction opens (the worker runs this job with no scheduler transaction, so no second pooled connection is taken while a
+   * transaction is held). Flag off: batches of `batchSize`, each in its own tenant transaction, each claiming past the (end, id)
+   * of the previous batch, so rows skipped for want of an account never starve the deposits behind them; at most `maxBatches`
+   * per tick (the rest waits for the next tick, which starts from the oldest again). Flag on, or no reader wired: nothing is
+   * released.
+   */
+  async sweepDeposits(
+    tenantId: string,
+    opts: { readonly maxBatches?: number } = {},
+  ): Promise<{ readonly released: number; readonly batches: number }> {
+    const flags = this.d.flags;
+    if (!flags || (await flags.isEnabled(tenantId, 'bkg.deposit_release'))) return { released: 0, batches: 0 };
+    const now = this.d.clock.now();
+    const cap = opts.maxBatches ?? DEFAULT_SWEEP_MAX_BATCHES;
+    let released = 0;
+    let batches = 0;
+    let after: DepositSweepCursor | undefined;
+    while (batches < cap) {
+      const cursor = after;
+      const r = await this.d.uow.run(tenantId, (tx) =>
+        releaseEndedDepositsIn(tx, this.d.ids, now, this.d.batchSize, this.d.monitor, cursor),
+      );
+      batches += 1;
+      released += r.outcome.released;
+      if (!r.more || r.next === null) break;
+      after = r.next;
+    }
+    return { released, batches };
   }
 }
 

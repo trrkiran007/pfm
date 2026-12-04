@@ -579,13 +579,20 @@ export interface BookingDepositRepository {
   insert(row: BookingDepositRow): Promise<void>;
 }
 
+/** I6 slice 8 fix F8 (arch m3): the sweep's position, the (end, id) of the last booking it claimed. */
+export interface DepositSweepCursor {
+  readonly endsAt: Date;
+  readonly id: string;
+}
+
 /** I6 slice 8 (OQ-220): tenant-wide access for the flag-off deposit sweep. */
 export interface DepositSweepJobRepository {
   /**
    * Paid bookings (a deposit above 0 and a payment decision that placed them) in a releasable status whose end is at or before
-   * `now` and whose deposit is undecided, locked FOR UPDATE SKIP LOCKED, at most `limit`, oldest end first.
+   * `now` and whose deposit is undecided, locked FOR UPDATE SKIP LOCKED, at most `limit`, oldest end first (then id). With
+   * `after`, only bookings past that (end, id) are claimed (F8: rows the sweep skipped never starve the ones behind them).
    */
-  claimEnded(now: Date, limit: number): Promise<Booking[]>;
+  claimEnded(now: Date, limit: number, after?: DepositSweepCursor): Promise<Booking[]>;
 }
 
 /** ADR-0006 inbox of the bookings context: `(consumer, event id)` is recorded once. */

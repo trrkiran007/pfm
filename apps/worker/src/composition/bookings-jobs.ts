@@ -3,13 +3,14 @@
 // inside that tenant's RLS transaction.
 import { BookingScheduledJobs, type BookingsMonitor } from '@propsquare/application-bookings';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
-import { TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
+import { PgBookingJobsUnitOfWork, TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import {
   purgeExpiredIdempotencyKeys,
   UuidV7Generator,
   type Pool,
   type ScheduledJobDefinition,
+  type TenantIdJobDefinition,
   type TenantJobDefinition,
   type Tx,
 } from '@propsquare/platform';
@@ -43,6 +44,11 @@ export interface BookingJobsWorkerConfig {
    * `bkg.deposit_release` is off; without a reader it does nothing (staff decide).
    */
   readonly flags?: { isEnabled(tenantId: string, key: 'bkg.deposit_release'): Promise<boolean> };
+  /**
+   * I6 slice 8 fix F9 (arch m4): the runtime pool (ps_app). The deposit sweep runs with no scheduler transaction: it reads the
+   * flag first, then opens one tenant transaction per batch on this pool. Required with `flags`.
+   */
+  readonly pool?: Pool;
 }
 
 /**
@@ -62,6 +68,22 @@ export function tenantFlagReader(d: {
 /** The worker's bookings scheduled jobs: reminder dispatch (BKG-10), the stale-hold sweep (BKG-04) and the idempotency purge (m2). */
 export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJobDefinition[] {
   const ids = new UuidV7Generator();
+  if (cfg.flags && !cfg.pool) throw new Error('the deposit sweep needs the runtime pool with the flag reader (F9)');
+  /** F9: the deposit sweep of one tenant child, on its own transactions (one per batch) after the flag is read. */
+  const depositSweepAt = (now: Date) => {
+    const clock: Clock = { now: () => new Date(now.getTime()) };
+    const uow = cfg.pool
+      ? new PgBookingJobsUnitOfWork({ pool: cfg.pool, kek: cfg.kek, ids, clock })
+      : { run: () => Promise.reject(new Error('the deposit sweep has no pool')) };
+    return new BookingScheduledJobs({
+      uow,
+      clock,
+      ids,
+      batchSize: cfg.batchSize,
+      monitor: cfg.monitor,
+      flags: cfg.flags,
+    });
+  };
   /** The jobs of one tenant child, on the transaction the scheduler opened for it (ADR-0006). */
   const jobsAt = (now: Date, tx: Tx) => {
     const clock: Clock = { now: () => new Date(now.getTime()) };
@@ -98,14 +120,6 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
     },
     {
       kind: 'tenant',
-      // I6 slice 8 (OQ-220): on the stale-hold sweep's interval, one batch per transaction; only while the tenant's
-      // bkg.deposit_release is off (each ended paid booking's deposit released in full by the system, once).
-      name: DEPOSIT_RELEASE_SWEEP_JOB,
-      everyMs: cfg.holdSweepEveryMs,
-      run: async ({ tenantId, tx, now }) => (await jobsAt(now, tx).releaseEndedDepositBatch(tenantId)).more,
-    },
-    {
-      kind: 'tenant',
       name: IDEMPOTENCY_PURGE_JOB,
       everyMs: cfg.idempotencyPurgeEveryMs,
       // m2: expired claims of this tenant's bookings schema, one batch per transaction (m17). The cutoff is the ledger's
@@ -120,5 +134,17 @@ export function bookingsScheduledJobs(cfg: BookingJobsWorkerConfig): ScheduledJo
       },
     },
   ];
-  return tenantJobs;
+  // I6 slice 8 (OQ-220) fix F8 / F9: on the stale-hold sweep's interval, with no scheduler transaction (the flag is read
+  // before any transaction opens); one batch per transaction behind an (end, id) cursor; only while the tenant's
+  // bkg.deposit_release is off (each ended paid booking's deposit released in full by the system, once).
+  const depositSweep: TenantIdJobDefinition = {
+    kind: 'tenant',
+    transaction: 'none',
+    name: DEPOSIT_RELEASE_SWEEP_JOB,
+    everyMs: cfg.holdSweepEveryMs,
+    run: async ({ tenantId, now }) => {
+      await depositSweepAt(now).sweepDeposits(tenantId);
+    },
+  };
+  return [...tenantJobs, depositSweep];
 }
