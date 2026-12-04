@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEPOSIT_LEDGER_ENTRY_TYPES, depositReleaseCredit } from './index';
+import { bookingRefundCredit, DEPOSIT_LEDGER_ENTRY_TYPES, depositReleaseCredit } from './index';
 
 /**
  * I6 slice 8 (BKG-12, OQ-220, OQ-225 / owner ruling R13, OQ-210, BR-MNY-04). A released deposit is credit given back for the
@@ -72,5 +72,67 @@ describe('OQ-225 / R13 / OQ-210 the deposit release credit and its cap', () => {
     expect(depositReleaseCredit({ ...base, invoicePaidMinor: 11n }).ok).toBe(false);
     expect(depositReleaseCredit({ ...base, invoicePaidMinor: -1n }).ok).toBe(false);
     expect(depositReleaseCredit({ ...base, invoiceTotalMinor: -1n }).ok).toBe(false);
+  });
+});
+
+describe('R13 / OQ-225 (arch M2) the cap is per invoice: all booking lots together', () => {
+  const paid = { invoiceTotalMinor: 677_000n, invoicePaidMinor: 677_000n };
+
+  it('R13: a deposit release after a booking refund lot is capped so both lots never exceed what the invoice received', () => {
+    expect(
+      depositReleaseCredit({
+        releasedMinor: 500_000n,
+        depositLineMinor: 500_000n,
+        ...paid,
+        otherBookingLotsMinor: 400_000n,
+      }),
+    ).toEqual({ ok: true, value: { creditedMinor: 277_000n, appliedMinor: 0n, freeMinor: 277_000n } });
+    expect(
+      depositReleaseCredit({
+        releasedMinor: 500_000n,
+        depositLineMinor: 500_000n,
+        ...paid,
+        otherBookingLotsMinor: 677_000n,
+      }),
+    ).toEqual({ ok: true, value: { creditedMinor: 0n, appliedMinor: 0n, freeMinor: 0n } });
+    // Other lots below the room left: the deposit line still caps.
+    expect(
+      depositReleaseCredit({
+        releasedMinor: 500_000n,
+        depositLineMinor: 500_000n,
+        ...paid,
+        otherBookingLotsMinor: 100_000n,
+      }),
+    ).toEqual({ ok: true, value: { creditedMinor: 500_000n, appliedMinor: 0n, freeMinor: 500_000n } });
+  });
+
+  it('R13: a booking refund after a deposit release lot is capped the same way', () => {
+    expect(bookingRefundCredit({ refundMinor: 677_000n, ...paid, otherBookingLotsMinor: 500_000n })).toEqual({
+      ok: true,
+      value: { creditedMinor: 177_000n, appliedMinor: 0n, freeMinor: 177_000n },
+    });
+    expect(bookingRefundCredit({ refundMinor: 100_000n, ...paid, otherBookingLotsMinor: 500_000n })).toEqual({
+      ok: true,
+      value: { creditedMinor: 100_000n, appliedMinor: 0n, freeMinor: 100_000n },
+    });
+  });
+
+  it('R13: an unpaid invoice: the lots together never exceed the total; what is applied settles the open balance first', () => {
+    expect(
+      depositReleaseCredit({
+        releasedMinor: 500_000n,
+        depositLineMinor: 500_000n,
+        invoiceTotalMinor: 677_000n,
+        invoicePaidMinor: 400_000n,
+        otherBookingLotsMinor: 400_000n,
+      }),
+    ).toEqual({ ok: true, value: { creditedMinor: 277_000n, appliedMinor: 277_000n, freeMinor: 0n } });
+  });
+
+  it('R13: a negative sum of other lots is refused', () => {
+    expect(
+      depositReleaseCredit({ releasedMinor: 1n, depositLineMinor: 1n, ...paid, otherBookingLotsMinor: -1n }).ok,
+    ).toBe(false);
+    expect(bookingRefundCredit({ refundMinor: 1n, ...paid, otherBookingLotsMinor: -1n }).ok).toBe(false);
   });
 });
