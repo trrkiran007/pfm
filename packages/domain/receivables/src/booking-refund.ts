@@ -11,6 +11,11 @@ export interface BookingRefundCreditInput {
   readonly invoiceTotalMinor: bigint;
   /** What the invoice has received (allocations and credit applications, net of reversals). */
   readonly invoicePaidMinor: bigint;
+  /**
+   * I6 slice 8 fix F5 (arch M2): the booking lots already on this invoice (its `deposit_release` lot), so all booking lots
+   * together never exceed what the invoice received. Default 0.
+   */
+  readonly otherBookingLotsMinor?: bigint;
 }
 
 export interface BookingRefundCredit {
@@ -32,11 +37,15 @@ const invalid = (field: string, message: string): DomainError =>
  */
 export function bookingRefundCredit(input: BookingRefundCreditInput): Result<BookingRefundCredit, DomainError> {
   const { refundMinor, invoiceTotalMinor, invoicePaidMinor } = input;
+  const other = input.otherBookingLotsMinor ?? 0n;
   if (refundMinor < 0n) return err(invalid('refundMinor', 'must not be negative'));
+  if (other < 0n) return err(invalid('otherBookingLotsMinor', 'must not be negative'));
   if (invoiceTotalMinor < 0n) return err(invalid('invoiceTotalMinor', 'must not be negative'));
   if (invoicePaidMinor < 0n || invoicePaidMinor > invoiceTotalMinor)
     return err(invalid('invoicePaidMinor', 'must be between 0 and the invoice total'));
-  const creditedMinor = refundMinor < invoiceTotalMinor ? refundMinor : invoiceTotalMinor;
+  // F5 (arch M2, R13 per invoice): at most the room the other booking lots leave on the invoice.
+  const room = invoiceTotalMinor > other ? invoiceTotalMinor - other : 0n;
+  const creditedMinor = refundMinor < room ? refundMinor : room;
   const open = invoiceTotalMinor - invoicePaidMinor;
   const appliedMinor = creditedMinor < open ? creditedMinor : open;
   return ok({ creditedMinor, appliedMinor, freeMinor: creditedMinor - appliedMinor });

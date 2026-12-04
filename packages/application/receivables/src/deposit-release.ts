@@ -54,6 +54,24 @@ interface Handled {
 }
 
 /**
+ * I6 slice 8 fix F5 (arch M2, R13 per invoice): the original amount of the other booking lot of a booking invoice (its
+ * `booking_refund` or its `deposit_release` lot, one of each at most per invoice), 0 when there is none. Read under the invoice
+ * lock the caller holds.
+ */
+export async function otherBookingLotMinor(
+  tx: ReceivablesTx,
+  invoiceId: string,
+  origin: 'booking_refund' | 'deposit_release',
+): Promise<bigint> {
+  const lookup = origin === 'booking_refund' ? tx.credit.bookingRefundLotOf : tx.credit.depositReleaseLotOf;
+  if (!lookup) return 0n;
+  const id = await lookup.call(tx.credit, invoiceId);
+  if (id === null) return 0n;
+  const lot = await tx.credit.getLot(id);
+  return lot ? lot.originalMinor : 0n;
+}
+
+/**
  * I6 slice 8 (BKG-12, OQ-220, OQ-225 / owner ruling R13, OQ-210, OQ-262, BR-MNY-03, BR-MNY-04, ADR-0006, ADR-0015): Receivables'
  * consumer of `bookings.deposit.released.v1`, each event in one receivables transaction with its inbox row. The booking lock
  * (OQ-262) first, so the settlement of the booking is committed or not started; then, with the booking's invoice, under the
@@ -154,6 +172,8 @@ export class DepositReleases {
         depositLineMinor: line,
         invoiceTotalMinor: invoice.totalMinor,
         invoicePaidMinor: invoice.amountPaidMinor,
+        // F5 (arch M2): R13 is per invoice: a booking refund lot already on it narrows the room.
+        otherBookingLotsMinor: await otherBookingLotMinor(tx, invoice.id, 'booking_refund'),
       }),
     );
     if (c.creditedMinor === 0n) return 'not_creditable';

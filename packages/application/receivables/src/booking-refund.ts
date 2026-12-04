@@ -9,6 +9,7 @@ import {
 } from '@propsquare/domain-receivables';
 import { localDateInZone } from '@propsquare/shared-kernel';
 import { releaseBooking } from './booking-reservations';
+import { otherBookingLotMinor } from './deposit-release';
 import { BOOKING_REFUND_CREDITED, type BookingRefundCreditedPayload } from './events';
 import { SYSTEM_GATEWAY_ACTOR } from './online-engine';
 import type { CreditReservationRow, GatewayMonitor, ReceivablesDeps, ReceivablesTx } from './ports';
@@ -286,6 +287,8 @@ export class BookingRefunds {
         refundMinor: refund,
         invoiceTotalMinor: invoice.totalMinor,
         invoicePaidMinor: invoice.amountPaidMinor,
+        // I6 slice 8 fix F5 (arch M2): R13 is per invoice: a deposit_release lot already on it narrows the room.
+        otherBookingLotsMinor: await otherBookingLotMinor(tx, invoice.id, 'deposit_release'),
       }),
     );
     if (c.creditedMinor === 0n) return 'ignored';
