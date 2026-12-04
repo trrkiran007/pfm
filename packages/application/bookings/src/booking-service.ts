@@ -54,6 +54,7 @@ import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
 import { depositsOf, withDeposit } from './deposit-release';
 import { withPaymentRefs } from './payment-refs';
+import { withDepositMode, withPaymentDecision } from './read-decision';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R, StaffOfflineDetails } from './ports';
 import { StaffBookingSettlement, isStaffSettled, isStoredStaffRefusal, storedRefusalError } from './staff-booking';
 import { billingDisabled, billingEnabled, priceSelection, reportInvariant } from './quote-charge';
@@ -778,7 +779,12 @@ export class BookingService {
       const b = await tx.bookings.get(bookingId);
       if (!b || (own && (memberId === null || b.memberId !== memberId))) return null;
       // I6 slice 8 (BKG-12): its deposit decision, in the same read.
-      return { b, deposit: (await depositsOf(tx.deposits, [b])).get(b.id) ?? null };
+      // I6 slice 10 fix (R37 / OQ-308): a paid booking's own saga rows (bookings schema only), for its payment decision.
+      return {
+        b,
+        deposit: (await depositsOf(tx.deposits, [b])).get(b.id) ?? null,
+        payments: b.paymentOption != null ? await tx.payments.ofBooking(b.id) : [],
+      };
     });
     const found = read?.b ?? null;
     if (!found)
@@ -793,7 +799,15 @@ export class BookingService {
       );
     // OQ-219: the override reason is shown to staff only, never on a consumer's read or on `/me`.
     // BKG-12: the deposit reason likewise (staff only).
-    const dto = withDeposit(toBookingDto(found, { staff: !own }), found, read?.deposit ?? null, !own);
+    const read1 = withPaymentDecision(
+      withDeposit(toBookingDto(found, { staff: !own }), found, read?.deposit ?? null, !own),
+      read?.payments ?? [],
+    );
+    // R38 / OQ-309: the staff read of a booking with a deposit says who decides it (bkg.deposit_release; never on /me).
+    const dto =
+      !own && read1.deposit
+        ? withDepositMode(read1, await this.d.flags.isEnabled(e.value.tenantId, 'bkg.deposit_release'))
+        : read1;
     return ok((await this.withRefs(e.value.tenantId, propertyId, [dto]))[0]!);
   }
 

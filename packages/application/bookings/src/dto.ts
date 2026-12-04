@@ -1,4 +1,4 @@
-import type { Booking } from '@propsquare/domain-bookings';
+import type { Booking, DepositReleaseMode, PaymentDecision } from '@propsquare/domain-bookings';
 
 /**
  * The booking as the API returns it, and as an idempotent replay stores it (ADR-0007). Plain JSON: instants are ISO
@@ -67,6 +67,11 @@ export interface BookingDto {
     readonly receiptId: string | null;
     readonly invoiceId: string | null;
   };
+  /**
+   * I6 slice 10 fix (R37 / OQ-308, BR-BKG-03): on the single reads of a paid booking, what became of the money that arrived for
+   * it: none yet (pending), placed, or unplaced (kept as account credit). No amounts. Absent otherwise.
+   */
+  readonly paymentDecision?: PaymentDecision;
 }
 
 /** BKG-12: a booking's deposit as the API shows it (integer paise as decimal strings). */
@@ -79,6 +84,8 @@ export interface BookingDepositDto {
   readonly decidedAt: string | null;
   /** Staff answers only: the deduction reason (null when none). */
   readonly reason?: string | null;
+  /** I6 slice 10 fix (R38 / OQ-309): the staff single read only: staff decide (manual) or the system releases (automatic). */
+  readonly mode?: DepositReleaseMode;
 }
 
 /** BR-BKG-05: the parts of a refund, integer paise as decimal strings. */
