@@ -4317,6 +4317,34 @@ export interface components {
         requestId: string;
       };
     };
+    BookingDeposit: {
+      /** @enum {string} */
+      state: 'held' | 'released' | 'partially_released' | 'forfeited' | 'refunded' | 'not_taken';
+      /**
+       * @description Integer paise: the deposit of the charge snapshot.
+       * @example 50000
+       */
+      held: string;
+      /**
+       * @description Integer paise given back as account credit; null before a decision.
+       * @example 50000
+       */
+      released: string | null;
+      /**
+       * @description Integer paise kept (held - released); null before a decision.
+       * @example 50000
+       */
+      deducted: string | null;
+      /** @enum {string|null} */
+      decidedBy: 'staff' | 'system' | null;
+      /**
+       * Format: date-time
+       * @example 2026-12-07T04:30:00Z
+       */
+      decidedAt: string | null;
+      /** @description Staff reads only: the reason for a deduction (null when none); never on the member's own reads. */
+      reason?: string | null;
+    };
     HealthResponse: {
       /** @enum {string} */
       status: 'ok';
@@ -6487,7 +6515,7 @@ export interface components {
       unitId?: string | null;
       /**
        * Format: uuid
-       * @description BR-BKG-06 / OQ-20 (I6 slice 7): staff only, optional: in a property without units, the member whose account the defaulter status of the quote is read for. Ignored for consumers and when a unit is named.
+       * @description BR-BKG-06 / OQ-20 (I6 slice 7; description corrected by OQ-307): staff only, optional: the member the booking would be for, whose account the defaulter status of a staff quote is read for: with `unitId` the unit account (the member must occupy the unit on the first slot's day, else 400 on unitId), alone in a property without units the member's own account (not a member of the property: 400 on memberId). A staff quote without memberId reads no account, so `defaulter` is null while creation still checks the block: send it to see the status staff will meet. Ignored for consumers.
        * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
        */
       memberId?: string | null;
@@ -6577,7 +6605,7 @@ export interface components {
       invoiceId: string | null;
     };
     /** @description BKG-12 (I6 slice 8): the deposit of a booking that took one (`deposit` above 0): its state (held; refunded with a cancellation or rejection; not taken; released, partially released or forfeited once decided), the amounts held, released and deducted, and who decided and when. The same on every read and on the answers of approve, reject, cancel, check-in, complete, no-show and the deposit release (OQ-297); the deduction reason is on staff answers only. Absent for a booking without a deposit. */
-    BookingDeposit: {
+    BookingDepositRead: {
       /** @enum {string} */
       state: 'held' | 'released' | 'partially_released' | 'forfeited' | 'refunded' | 'not_taken';
       /**
@@ -6604,6 +6632,11 @@ export interface components {
       decidedAt: string | null;
       /** @description Staff reads only: the reason for a deduction (null when none); never on the member's own reads. */
       reason?: string | null;
+      /**
+       * @description R38 / OQ-309 (I6 slice 10 fix): the staff single read only: `manual` while the tenant flag `bkg.deposit_release` is on (staff decide the deposit after the booking), `automatic` while it is off (the system releases it in full after the end, OQ-220). Never on the member's own reads.
+       * @enum {string}
+       */
+      mode?: 'manual' | 'automatic';
     } | null;
     Booking: {
       /**
@@ -6706,7 +6739,12 @@ export interface components {
       paymentRefs?: components['schemas']['BookingPaymentRefs'];
       /** @description BR-BKG-06 / OQ-219 (I6 slice 7): staff reads only: the reason staff gave to book over the defaulter block; absent otherwise and never on the member's own reads. */
       defaulterOverrideReason?: string;
-      depositRelease?: components['schemas']['BookingDeposit'];
+      depositRelease?: components['schemas']['BookingDepositRead'];
+      /**
+       * @description R37 / OQ-308 / BR-BKG-03 (I6 slice 10 fix): on the single reads of a paid booking (`/me/bookings/{bookingId}` and the staff read), what became of the money that arrived for it: `pending` (none has arrived and been decided yet), `placed` (it confirmed the booking or sent it to approval) or `unplaced` (the slot was gone or the booking closed: the money stays as account credit). No amounts. Absent for a free booking and on other answers.
+       * @enum {string}
+       */
+      paymentDecision?: 'pending' | 'placed' | 'unplaced';
     };
     /** @description I6 slice 6 (BKG-06, OQ-214): required when staff name `offline`, refused with any other option (400 on offline). */
     BookingOfflinePayment: {

@@ -239,9 +239,13 @@ export const bookingView = (b: BookingDto) => ({
           decidedBy: b.deposit.decidedBy,
           decidedAt: b.deposit.decidedAt,
           ...('reason' in b.deposit ? { reason: b.deposit.reason ?? null } : {}),
+          // I6 slice 10 fix (R38 / OQ-309): who decides it, on the staff single read only.
+          ...(b.deposit.mode ? { mode: b.deposit.mode } : {}),
         },
       }
     : {}),
+  // I6 slice 10 fix (R37 / OQ-308, BR-BKG-03): the payment decision, on the single reads of a paid booking only (no amounts).
+  ...(b.paymentDecision ? { paymentDecision: b.paymentDecision } : {}),
 });
 
 /** OQ-56 (I6 slice 5): the cancellation preview (paise as decimal strings, the instant it was computed for). */

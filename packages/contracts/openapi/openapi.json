@@ -61,6 +61,79 @@
           "error"
         ]
       },
+      "BookingDeposit": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "held",
+              "released",
+              "partially_released",
+              "forfeited",
+              "refunded",
+              "not_taken"
+            ]
+          },
+          "held": {
+            "type": "string",
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise: the deposit of the charge snapshot.",
+            "example": "50000"
+          },
+          "released": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise given back as account credit; null before a decision.",
+            "example": "50000"
+          },
+          "deducted": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^\\d{1,10}$",
+            "description": "Integer paise kept (held - released); null before a decision.",
+            "example": "50000"
+          },
+          "decidedBy": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "staff",
+              "system"
+            ]
+          },
+          "decidedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "example": "2026-12-07T04:30:00Z"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Staff reads only: the reason for a deduction (null when none); never on the member's own reads."
+          }
+        },
+        "required": [
+          "state",
+          "held",
+          "released",
+          "deducted",
+          "decidedBy",
+          "decidedAt"
+        ]
+      },
       "HealthResponse": {
         "type": "object",
         "properties": {
@@ -6814,7 +6887,7 @@
             ],
             "format": "uuid",
             "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
-            "description": "BR-BKG-06 / OQ-20 (I6 slice 7): staff only, optional: in a property without units, the member whose account the defaulter status of the quote is read for. Ignored for consumers and when a unit is named.",
+            "description": "BR-BKG-06 / OQ-20 (I6 slice 7; description corrected by OQ-307): staff only, optional: the member the booking would be for, whose account the defaulter status of a staff quote is read for: with `unitId` the unit account (the member must occupy the unit on the first slot's day, else 400 on unitId), alone in a property without units the member's own account (not a member of the property: 400 on memberId). A staff quote without memberId reads no account, so `defaulter` is null while creation still checks the block: send it to see the status staff will meet. Ignored for consumers.",
             "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
           }
         },
@@ -6995,7 +7068,7 @@
         ],
         "description": "I6 slice 6 (BKG-06, API-08): on the reads and the creation of a paid booking, the Receivables ids where known (offline payment, its receipt, the booking invoice); absent for a free booking."
       },
-      "BookingDeposit": {
+      "BookingDepositRead": {
         "type": [
           "object",
           "null"
@@ -7060,6 +7133,14 @@
               "null"
             ],
             "description": "Staff reads only: the reason for a deduction (null when none); never on the member's own reads."
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "automatic"
+            ],
+            "description": "R38 / OQ-309 (I6 slice 10 fix): the staff single read only: `manual` while the tenant flag `bkg.deposit_release` is on (staff decide the deposit after the booking), `automatic` while it is off (the system releases it in full after the end, OQ-220). Never on the member's own reads."
           }
         },
         "required": [
@@ -7251,7 +7332,16 @@
             "description": "BR-BKG-06 / OQ-219 (I6 slice 7): staff reads only: the reason staff gave to book over the defaulter block; absent otherwise and never on the member's own reads."
           },
           "depositRelease": {
-            "$ref": "#/components/schemas/BookingDeposit"
+            "$ref": "#/components/schemas/BookingDepositRead"
+          },
+          "paymentDecision": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "placed",
+              "unplaced"
+            ],
+            "description": "R37 / OQ-308 / BR-BKG-03 (I6 slice 10 fix): on the single reads of a paid booking (`/me/bookings/{bookingId}` and the staff read), what became of the money that arrived for it: `pending` (none has arrived and been decided yet), `placed` (it confirmed the booking or sent it to approval) or `unplaced` (the slot was gone or the booking closed: the money stays as account credit). No amounts. Absent for a free booking and on other answers."
           }
         },
         "required": [
