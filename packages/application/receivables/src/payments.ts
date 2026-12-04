@@ -95,6 +95,8 @@ import type {
 
 /** I6 slice 5 fix F1 (OQ-217, NFR-13): a refunded booking invoice a payment reversal left owing (its refund lot was spent). */
 export const REFUND_DEBT_ALERT = 'receivables_booking_refund_debt';
+/** I6 slice 8 fix F10 (arch m5, NFR-13): a released deposit's credit a payment reversal left owing (its lot was spent). */
+export const DEPOSIT_RELEASE_DEBT_ALERT = 'receivables_deposit_release_debt';
 
 export { allocationInvoiceOf } from './payment-money';
 export type { ChequeStatusInput } from './cheque-posting';
@@ -1686,7 +1688,7 @@ export class PaymentService {
     // F1 (NFR-13): after the commit, each refunded booking invoice left owing is alerted (ids only).
     if (answer.ok)
       for (const d of debts)
-        this.monitor?.alert(REFUND_DEBT_ALERT, {
+        this.monitor?.alert(d.origin === 'deposit_release' ? DEPOSIT_RELEASE_DEBT_ALERT : REFUND_DEBT_ALERT, {
           tenantId: e.value.tenantId,
           propertyId,
           invoiceId: d.invoiceId,

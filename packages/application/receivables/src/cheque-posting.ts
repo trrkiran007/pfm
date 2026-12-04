@@ -216,11 +216,19 @@ interface ReopenedLine {
   readonly state: 'posted' | 'partially_paid';
 }
 
+/** I6 slice 8 fix F10 (arch m5): the audit action of a debt left on a `deposit_release` lot (ids and paise only). */
+export const DEPOSIT_RELEASE_DEBT_ACTION = 'receivables.booking.deposit_release_debt';
+
 /** I5 slice 5 (PAY-07): the money reversal of a bounce or of an approved payment reversal, as written. */
 /** I6 slice 5 fix F1 (OQ-217, OQ-210): a reopened booking invoice its refund lot could not settle in full (ids and paise). */
 export interface RefundDebt {
   readonly invoiceId: string;
   readonly lotId: string;
+  /**
+   * I6 slice 8 fix F10 (arch m5, NFR-13): the origin of the lot the debt is left on: a booking refund (slice 5) or a released
+   * deposit (slice 8). Each has its own audit action and alert name.
+   */
+  readonly origin: 'booking_refund' | 'deposit_release';
   readonly appliedMinor: bigint;
   readonly debtMinor: bigint;
 }
@@ -433,6 +441,7 @@ async function settleFromRefundLots(
     const refund = refundLotOf ? await refundLotOf.call(tx.credit, invoice.id) : null;
     const lotIds = [deposit, refund].filter((x): x is string => x !== null);
     for (const [index, lotId] of lotIds.entries()) {
+      const origin = lotId === deposit ? 'deposit_release' : 'booking_refund';
       const last = index === lotIds.length - 1;
       const lots = (await tx.credit.lotsOfMany([account.id])).get(account.id) ?? [];
       const lot = lots.find((l) => l.id === lotId);
@@ -490,7 +499,8 @@ async function settleFromRefundLots(
       }
       if (last && plan.debtMinor > 0n) {
         await tx.audit.record({
-          action: 'receivables.booking.refund_debt',
+          // F10 (arch m5): a debt left on a released deposit's lot is named as such, never as a refund debt.
+          action: origin === 'deposit_release' ? DEPOSIT_RELEASE_DEBT_ACTION : 'receivables.booking.refund_debt',
           entityType: 'invoice',
           entityId: invoice.id,
           tenantId: ctx.tenantId,
@@ -503,7 +513,13 @@ async function settleFromRefundLots(
             debtMinor: plan.debtMinor.toString(),
           },
         });
-        debts.push({ invoiceId: invoice.id, lotId, appliedMinor: plan.appliedMinor, debtMinor: plan.debtMinor });
+        debts.push({
+          invoiceId: invoice.id,
+          lotId,
+          origin,
+          appliedMinor: plan.appliedMinor,
+          debtMinor: plan.debtMinor,
+        });
       }
     }
   }
