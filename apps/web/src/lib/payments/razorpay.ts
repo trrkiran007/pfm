@@ -25,6 +25,8 @@ export interface RazorpayOptions {
   readonly modal: { readonly ondismiss: () => void };
   /** I5 slice 9 fix (C1): only when the order is restricted to one method (Standard Checkout's display configuration). */
   readonly config?: ReturnType<typeof razorpayMethodConfig>;
+  /** I6 slice 10 (OQ-218): only for a booking order: Standard Checkout closes after this many seconds (the hold left). */
+  readonly timeout?: number;
 }
 
 /**
@@ -104,7 +106,7 @@ const failedIdOf = (response: unknown): string | null => {
  */
 export function openRazorpay(
   Ctor: RazorpayConstructor,
-  checkout: { keyId: string; orderId: string; method?: string },
+  checkout: { keyId: string; orderId: string; method?: string; timeoutSeconds?: number },
 ): Promise<RazorpayResult> {
   return new Promise<RazorpayResult>((resolve) => {
     let failedPaymentId: string | null = null;
@@ -126,6 +128,7 @@ export function openRazorpay(
       },
       modal: { ondismiss: () => done({ kind: 'dismissed', failedPaymentId }) },
       ...(checkout.method ? { config: razorpayMethodConfig(checkout.method) } : {}),
+      ...(checkout.timeoutSeconds ? { timeout: checkout.timeoutSeconds } : {}),
     });
     rzp.on('payment.failed', (response) => {
       failedPaymentId = failedIdOf(response) ?? failedPaymentId;

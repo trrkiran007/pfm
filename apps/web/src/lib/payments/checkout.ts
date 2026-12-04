@@ -22,10 +22,12 @@ export function checkoutTarget(input: {
   readonly orderId: string;
   readonly paymentId: string;
   readonly webOrigin: string;
+  /** I6 slice 10 (OQ-218): the page to return to (a booking's return page); the I5 payment return page by default. */
+  readonly returnPath?: string;
 }): string | null {
   if (!input.fakeCheckoutBase || !ORDER_ID.test(input.orderId)) return null;
   const url = new URL(`${input.fakeCheckoutBase.replace(/\/+$/, '')}/${input.orderId}`);
-  url.searchParams.set('return', `${input.webOrigin}${paymentReturnPath(input.paymentId)}`);
+  url.searchParams.set('return', `${input.webOrigin}${input.returnPath ?? paymentReturnPath(input.paymentId)}`);
   return url.toString();
 }
 
@@ -57,24 +59,36 @@ export function razorpayCheckoutPath(
   paymentId: string,
   checkout: { keyId: string; orderId: string },
   method?: CheckoutMethod | null,
+  /** I6 slice 10 (OQ-218): a booking order's checkout closes after the hold left (whole seconds above 0). */
+  timeoutSeconds?: number | null,
 ): string {
   if (!UUID.test(paymentId)) throw new Error('a payment is addressed by its id');
   const fragment = new URLSearchParams({ key_id: checkout.keyId, order_id: checkout.orderId });
   // C1: the server's checkout restriction (the method the payer's fee was computed for).
   if (method && isCheckoutMethod(method)) fragment.set('method', method);
+  if (timeoutSeconds && Number.isInteger(timeoutSeconds) && timeoutSeconds > 0)
+    fragment.set('timeout', String(timeoutSeconds));
   return `/app/my-billing/payments/${paymentId}/checkout#${fragment.toString()}`;
 }
 
 /** What the checkout page needs from its fragment; anything malformed is none (an unknown method is dropped). */
 export function parseRazorpayFragment(
   hash: string,
-): { keyId: string; orderId: string; method?: CheckoutMethod } | null {
+): { keyId: string; orderId: string; method?: CheckoutMethod; timeoutSeconds?: number } | null {
   const params = new URLSearchParams(hash.replace(/^#/, ''));
   const keyId = params.get('key_id');
   const orderId = params.get('order_id');
   if (!(keyId && orderId && KEY_ID.test(keyId) && ORDER_ID.test(orderId))) return null;
   const method = params.get('method');
-  return isCheckoutMethod(method) ? { keyId, orderId, method } : { keyId, orderId };
+  // I6 slice 10 (OQ-218): whole seconds above 0, else dropped (an invoice payment carries none).
+  const timeout = params.get('timeout');
+  const seconds = timeout && /^[1-9]\d{0,3}$/.test(timeout) ? Number(timeout) : null;
+  return {
+    keyId,
+    orderId,
+    ...(isCheckoutMethod(method) ? { method } : {}),
+    ...(seconds !== null ? { timeoutSeconds: seconds } : {}),
+  };
 }
 
 export type StartOutcome =
