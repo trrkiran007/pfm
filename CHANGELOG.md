@@ -9,6 +9,11 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Contracts for the paid-booking events (payment unplaced, refund due, deposit released, booking refund credited, booking credit reserved) and optional charge facts on confirmed and approved bookings; producers strict, consumers lenient (OQ-128, BR-BKG-03, BR-BKG-05, BKG-12, BR-MNY-01, OQ-224, OQ-226).
 - P1 flag `bkg.deposit_release`, platform default on, migration 0090 (BKG-12, OQ-220).
 
+### Added (I6 slice 8: deposit release and no-show)
+- Staff release a booking deposit after the event in full, in part with a reason, or forfeit it; only managers and admins may deduct; the released amount becomes account credit, never more than was received (BKG-12, OQ-225, OQ-299).
+- With deposit release switched off, deposits are released in full automatically after the booking ends; with it on, deposits left undecided past a per-property number of days raise an alert (OQ-300).
+- Statements show `deposit_released` lines (OQ-294); members are notified of a release or forfeiture (BKG-10); a no-show keeps the fee and leaves the deposit for release (BR-BKG-09, BKG-11).
+
 ### Added (I6 slice 7: defaulter block)
 - Amenities with "block defaulters" on refuse bookings from accounts with dues overdue by more than N days (default 60); staff may override with a reason, which is stored and audited (BR-BKG-06, AMN-05, OQ-20, OQ-219).
 - The booking quote shows whether the account is blocked, or that standing could not be checked (OQ-292).
