@@ -697,6 +697,94 @@ describe('BR-BKG-09 / OQ-221 a paid no-show keeps its fee; its deposit follows t
   });
 });
 
+describe('OQ-297 (arch recommendation, ct m2) every write answer carries the deposit and the payment ids exactly as the next GET', () => {
+  /** The staff answer of a write against the staff GET right after it (same token): the whole body, so depositRelease and paymentRefs too. */
+  const sameAsGet = async (token: string, id: string, answer: { status: number; body: Record<string, unknown> }) => {
+    expect(answer.status, JSON.stringify(answer.body)).toBe(200);
+    const read = await h.get(`/properties/${P}/bookings/${id}`, token);
+    expect(read.status).toBe(200);
+    expect(answer.body.depositRelease).toEqual(read.body.depositRelease);
+    expect(answer.body.paymentRefs).toEqual(read.body.paymentRefs);
+    expect(answer.body).toEqual(read.body);
+    return read.body;
+  };
+  const write = (token: string, id: string, action: string, body: Record<string, unknown>, idempotent = false) =>
+    h.req('post', `/properties/${P}/bookings/${id}/${action}`, {
+      token,
+      body,
+      ...(idempotent ? { headers: { 'Idempotency-Key': newKey(h) } } : {}),
+    });
+
+  it('OQ-297: check-in and complete of a paid booking answer its held deposit and its Receivables ids as GET does', async () => {
+    const tok = await consumerFor('D-25');
+    const startsAt = slotAhead(3);
+    const { id } = await paidBooking(tok, 'D-25', startsAt);
+    await moveTo(new Date(new Date(startsAt).getTime() + MINUTE));
+    const desk = await freshToken(h, a.frontDesk);
+    const checkedIn = await sameAsGet(desk, id, await write(desk, id, 'check-in', { version: await versionOf(id) }));
+    expect(checkedIn).toMatchObject({ status: 'checked_in', depositRelease: { state: 'held' } });
+    expect(checkedIn.paymentRefs).toMatchObject({ invoiceId: expect.any(String) });
+    await pastEnd(startsAt);
+    const desk2 = await freshToken(h, a.frontDesk);
+    const completed = await sameAsGet(desk2, id, await write(desk2, id, 'complete', { version: await versionOf(id) }));
+    expect(completed).toMatchObject({ status: 'completed', depositRelease: { state: 'held' } });
+  });
+
+  it('OQ-297: a no-show answers as GET does', async () => {
+    const tok = await consumerFor('D-26');
+    const startsAt = slotAhead(3);
+    const { id } = await paidBooking(tok, 'D-26', startsAt);
+    await moveTo(new Date(new Date(startsAt).getTime() + HOUR + 31 * MINUTE));
+    const desk = await freshToken(h, a.frontDesk);
+    const noShow = await sameAsGet(desk, id, await write(desk, id, 'no-show', { version: await versionOf(id) }));
+    expect(noShow).toMatchObject({ status: 'no_show', depositRelease: { state: 'held' } });
+  });
+
+  it('OQ-297: a staff cancellation answers as GET does (and so does its replay)', async () => {
+    const tok = await consumerFor('D-27');
+    const { id } = await paidBooking(tok, 'D-27', slotAhead(48));
+    const desk = await freshToken(h, a.frontDesk);
+    const key = newKey(h);
+    const cancel = () =>
+      h.req('post', `/properties/${P}/bookings/${id}/cancel`, {
+        token: desk,
+        body: { version: 2, reason: 'Synthetic staff cancellation' },
+        headers: { 'Idempotency-Key': key },
+      });
+    expect(await versionOf(id)).toBe(2);
+    const cancelled = await sameAsGet(desk, id, await cancel());
+    expect(cancelled).toMatchObject({ status: 'cancelled' });
+    expect(cancelled.paymentRefs).toMatchObject({ invoiceId: expect.any(String) });
+    await sameAsGet(desk, id, await cancel());
+  });
+
+  it('OQ-297: approving and rejecting a paid booking pending approval answer as GET does', async () => {
+    const desk = await freshToken(h, a.frontDesk);
+    const toApprove = await paidBooking(await consumerFor('D-28'), 'D-28', slotAhead(48), approvalHall);
+    const approved = await sameAsGet(
+      desk,
+      toApprove.id,
+      await write(desk, toApprove.id, 'approve', { version: await versionOf(toApprove.id) }),
+    );
+    expect(approved).toMatchObject({ status: 'confirmed', depositRelease: { state: 'held' } });
+    const toReject = await paidBooking(await consumerFor('D-29'), 'D-29', slotAhead(48), approvalHall);
+    const rejected = await sameAsGet(
+      desk,
+      toReject.id,
+      await write(desk, toReject.id, 'reject', { version: await versionOf(toReject.id), reason: 'Synthetic clash' }),
+    );
+    expect(rejected).toMatchObject({ status: 'rejected' });
+  });
+
+  it('OQ-297: the deposit release answer carries the payment ids as GET does (and its decision)', async () => {
+    const { id, pm } = await endedPaidBooking('D-30');
+    const res = await release(pm, id, { version: await versionOf(id), released: '400000', reason: 'Synthetic damage' });
+    const read = await sameAsGet(pm, id, res);
+    expect(read).toMatchObject({ depositRelease: { state: 'partially_released', released: '400000' } });
+    expect(read.paymentRefs).toMatchObject({ invoiceId: expect.any(String) });
+  });
+});
+
 describe('OQ-210 / R13 the credit never exceeds what was received', () => {
   it('BKG-12 / OQ-210: an add-to-invoice booking whose invoice is unpaid: the release is applied to its open balance first, no free credit', async () => {
     await consumerFor('D-11');
