@@ -221,6 +221,43 @@ async function setFlag(key: string, enabled: boolean) {
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 }
 
+/** Uncaught page errors per page (diagnostics only: synthetic data). */
+const pageErrors = new WeakMap<object, string[]>();
+async function signIn(who: Credentials, propertyId?: string) {
+  const r = await j.signIn(who, propertyId);
+  const list: string[] = [];
+  pageErrors.set(r.page, list);
+  (r.page as unknown as { on(e: 'pageerror', f: (err: Error) => void): void }).on('pageerror', (err) =>
+    list.push(`${err.message} ${String(err.stack ?? '').slice(0, 600)}`),
+  );
+  (r.page as unknown as { on(e: 'response', f: (res: { status(): number; url(): string }) => void): void }).on(
+    'response',
+    (res) => {
+      if (res.status() >= 400) list.push(`${res.status()} ${new URL(res.url()).pathname}`);
+    },
+  );
+  return r;
+}
+
+/** j.waitForText, naming what the screen showed when the text never came (synthetic data only). */
+async function see(page: BrowserPage, text: string) {
+  try {
+    await j.waitForText(page, text);
+  } catch {
+    const dir = process.env.S10_SHOTS;
+    if (dir)
+      await (page as unknown as { screenshot(o: { path: string; fullPage: boolean }): Promise<unknown> }).screenshot({
+        path: `${dir}/fail-${Date.now()}.png`,
+        fullPage: true,
+      });
+    const html = await page.evaluate<string>('document.body.innerHTML.length + " " + location.href');
+    throw new Error(
+      `[${html}] ` +
+        `"${text}" not on ${page.url()}: ${(await j.bodyText(page)).slice(0, 1500)} | errors: ${(pageErrors.get(page) ?? []).join(' || ')}`,
+    );
+  }
+}
+
 async function axe(page: BrowserPage, label: string) {
   blocking.push(...(await j.axeHere(page, label)));
 }
@@ -393,19 +430,20 @@ describe('E2E-06 paid amenity booking', () => {
       const rtok = await tokenOf(j.resident, G);
       const slot = await freeSlotBetween(G, hall, EARLY + 1, EARLY + 24, rtok);
       const day = istDay(new Date(slot.startsAt));
-      const account = (await accountOf(h, G, j.resident.unitId))!;
+      // The unit's account may not exist yet (it is opened by its first financial event).
+      const advanceBefore = (await accountOf(h, G, j.resident.unitId))?.advance ?? '0';
       const saga = sagaConsumers(h);
       const refunds = refundConsumers(h);
 
       // BKG-02 / API-04: the quote shows the server's fee, tax, deposit and total.
-      const { page } = await j.signIn(j.resident);
+      const { page } = await signIn(j.resident);
       await atWidth(page, width);
       await page.goto(`${j.webOrigin}/app/book/${hall}`);
       await j.waitIdle(page);
       await axe(page, `E2E-06 ${width.label} book`);
       await (await pickSlot(page, day, slot.startsAt)).check();
       await page.getByRole('button', { name: j.m('book.getQuote'), exact: true }).click();
-      await j.waitForText(page, j.m('quote.total'));
+      await see(page, j.m('quote.total'));
       const body = await j.bodyText(page);
       for (const minor of ['150000', '27000', '500000', '677000']) expect(body).toContain(j.money(minor, 'INR'));
       await axe(page, `E2E-06 ${width.label} quote`);
@@ -415,7 +453,7 @@ describe('E2E-06 paid amenity booking', () => {
       const bookingId = page.url().split('/').pop()!;
       await j.waitIdle(page);
       // BKG-04: the hold's time left, from the server's hold expiry.
-      await j.waitForText(page, j.m('paid.payTitle'));
+      await see(page, j.m('paid.payTitle'));
       expect(await page.evaluate<string>(`document.querySelector('[role=timer]')?.textContent ?? ''`)).toMatch(
         /\d+:\d{2}/,
       );
@@ -432,7 +470,7 @@ describe('E2E-06 paid amenity booking', () => {
       else await page.getByRole('button', { name: /^Pay / }).click();
       await page.waitForURL(new RegExp(`/app/my-bookings/${bookingId}/payments/[0-9a-f-]{36}/return$`));
       await j.waitIdle(page);
-      await j.waitForText(page, j.m('payments.return.outcome.paid'));
+      await see(page, j.m('payments.return.outcome.paid'));
       await axe(page, `E2E-06 ${width.label} booking return`);
       const delivery = h.fakeCheckout!.deliveries.filter((d) => d.eventId).at(-1)!;
       expect(delivery.deferred).toBe(false);
@@ -441,18 +479,18 @@ describe('E2E-06 paid amenity booking', () => {
       await saga.drain();
       expect(await statusOf(bookingId)).toBe('pending_approval');
       await page.getByRole('button', { name: j.m('payments.return.checkAgain'), exact: true }).click();
-      await j.waitForText(page, j.m('paid.return.pending_approval'));
+      await see(page, j.m('paid.return.pending_approval'));
       await axe(page, `E2E-06 ${width.label} booking return decided`);
 
       // BKG-05: staff approve on the booking screen (with the refund note of a paid booking).
-      const staff = await j.signIn(manager);
+      const staff = await signIn(manager);
       await atWidth(staff.page, width);
       await staff.page.goto(`${j.webOrigin}/app/bookings/${bookingId}`);
       await j.waitIdle(staff.page);
-      await j.waitForText(staff.page, j.m('paid.rejectRefundNote'));
+      await see(staff.page, j.m('paid.rejectRefundNote'));
       await axe(staff.page, `E2E-06 ${width.label} staff booking`);
       await act(staff.page, width, j.m('bookings.action.approve'));
-      await j.waitForText(staff.page, j.fmt(j.m('bookings.actionDone'), { action: j.m('bookings.action.approve') }));
+      await see(staff.page, j.fmt(j.m('bookings.actionDone'), { action: j.m('bookings.action.approve') }));
       expect(await statusOf(bookingId)).toBe('confirmed');
       await saga.drain();
 
@@ -470,7 +508,7 @@ describe('E2E-06 paid amenity booking', () => {
       expect(Date.parse(slot.startsAt) - h.clock.now().getTime()).toBeGreaterThanOrEqual(3 * DAY);
 
       // BR-BKG-01: a second resident sees the slot as unavailable.
-      const other = await j.signIn(second);
+      const other = await signIn(second);
       await atWidth(other.page, width);
       await other.page.goto(`${j.webOrigin}/app/book/${hall}`);
       await j.waitIdle(other.page);
@@ -481,26 +519,23 @@ describe('E2E-06 paid amenity booking', () => {
       await axe(other.page, `E2E-06 ${width.label} second resident`);
 
       // BR-BKG-05 / OQ-56: cancelling 3 days ahead: the server's preview, then the refund as account credit.
-      const again = await j.signIn(j.resident);
+      const again = await signIn(j.resident);
       await atWidth(again.page, width);
       await again.page.goto(`${j.webOrigin}/app/my-bookings/${bookingId}`);
       await j.waitIdle(again.page);
-      await j.waitForText(again.page, j.m('paid.cancelTitle'));
+      await see(again.page, j.m('paid.cancelTitle'));
       await axe(again.page, `E2E-06 ${width.label} my booking confirmed`);
       await act(again.page, width, j.m('myBookings.cancel'));
-      await j.waitForText(
-        again.page,
-        j.fmt(j.m('paid.preview.refund'), { amount: j.money('677000', 'INR'), percent: 100 }),
-      );
+      await see(again.page, j.fmt(j.m('paid.preview.refund'), { amount: j.money('677000', 'INR'), percent: 100 }));
       await axe(again.page, `E2E-06 ${width.label} cancellation preview`);
       await act(again.page, width, j.m('myBookings.cancelNow'));
-      await j.waitForText(again.page, j.fmt(j.m('myBookings.refundIs'), { amount: j.money('677000', 'INR') }));
+      await see(again.page, j.fmt(j.m('myBookings.refundIs'), { amount: j.money('677000', 'INR') }));
       expect(await statusOf(bookingId)).toBe('cancelled');
       await saga.drain();
       await refunds.deliverRefunds();
       await refunds.deliverCredited();
-      const after = (await accountOf(h, G, j.resident.unitId))!;
-      expect(BigInt(after.advance) - BigInt(account.advance)).toBe(677000n);
+      const account = (await accountOf(h, G, j.resident.unitId))!;
+      expect(BigInt(account.advance) - BigInt(advanceBefore)).toBe(677000n);
       const [credited] = await sql<{ n: string }>(
         h,
         `SELECT count(*)::text AS n FROM receivables.ledger_entry WHERE account_id = $1 AND entry_type = 'booking_refund'`,
@@ -513,7 +548,7 @@ describe('E2E-06 paid amenity booking', () => {
       await j.waitIdle(again.page);
       await again.page.getByLabel(j.m('billing.statement.to')).fill(istDay(h.clock.now()));
       await again.page.getByRole('button', { name: j.m('billing.statement.show'), exact: true }).click();
-      await j.waitForText(again.page, j.m('billing.statement.entryType.booking_refund'));
+      await see(again.page, j.m('billing.statement.entryType.booking_refund'));
       await axe(again.page, `E2E-06 ${width.label} statement`);
       await expectMoneyIdentities(h, seed.tenantId, `E2E-06 ${width.label}`);
       expect(blocking).toEqual([]);
@@ -528,7 +563,7 @@ describe('E2E-06 paid amenity booking', () => {
     const slot = await freeSlotBetween(G, hall, EARLY + 1, EARLY + 24, rtok);
     const saga = sagaConsumers(h);
     const refunds = refundConsumers(h);
-    const before = (await accountOf(h, G, j.resident.unitId))!;
+    const before = (await accountOf(h, G, j.resident.unitId)) ?? { advance: '0' };
     const { q, res } = await quoteAndBook(
       rtok,
       G,
@@ -602,11 +637,11 @@ describe('E2E-08 club without units', () => {
       const invoiceId = inv.body.id as string;
       const totalMinor = String(inv.body.totalMinor);
 
-      const { page } = await j.signIn(clubMember, C);
+      const { page } = await signIn(clubMember, C);
       await atWidth(page, width);
       await page.goto(`${j.webOrigin}/app/my-billing/invoices/${invoiceId}`);
       await j.waitIdle(page);
-      await j.waitForText(page, j.m('payments.pay.title'));
+      await see(page, j.m('payments.pay.title'));
       await axe(page, `E2E-08 ${width.label} member invoice`);
       await act(page, width, j.m('payments.pay.submit'));
       await page.waitForURL(/\/dev\/fake-checkout\/order_[A-Za-z0-9]+\?/);
@@ -617,7 +652,7 @@ describe('E2E-08 club without units', () => {
       else await page.getByRole('button', { name: /^Pay / }).click();
       await page.waitForURL(/\/app\/my-billing\/payments\/[0-9a-f-]{36}\/return$/);
       await j.waitIdle(page);
-      await j.waitForText(page, j.m('payments.return.outcome.paid'));
+      await see(page, j.m('payments.return.outcome.paid'));
       await axe(page, `E2E-08 ${width.label} payment return`);
       expect((await h.get(`/properties/${C}/invoices/${invoiceId}`, atok)).body.status).toBe('paid');
 
@@ -642,10 +677,10 @@ describe('E2E-08 club without units', () => {
       await page.getByLabel(j.m('book.headCount')).fill('2');
       await (await pickSlot(page, day, slot.startsAt)).check();
       await page.getByRole('button', { name: j.m('book.getQuote'), exact: true }).click();
-      await j.waitForText(page, j.m('quote.total'));
+      await see(page, j.m('quote.total'));
       await page.getByLabel(j.m('book.acceptTerms')).check();
       await act(page, width, j.m('book.submit'));
-      await j.waitForText(page, j.fmt(j.m('book.booked'), { status: j.m('booking.status.confirmed') }));
+      await see(page, j.fmt(j.m('book.booked'), { status: j.m('booking.status.confirmed') }));
       await axe(page, `E2E-08 ${width.label} booked`);
 
       // No further: the slot is full on screen and a further place is refused by the server.
@@ -713,15 +748,15 @@ describe('BR-BKG-03 late payment after the hold lapsed', () => {
       const rtok = await tokenOf(j.resident, G);
       const slot = await freeSlotBetween(G, hall, 24 * 5, 24 * 9, rtok);
       const day = istDay(new Date(slot.startsAt));
-      const before = (await accountOf(h, G, j.resident.unitId))!;
+      const before = (await accountOf(h, G, j.resident.unitId)) ?? { advance: '0' };
       const saga = sagaConsumers(h);
-      const { page } = await j.signIn(j.resident);
+      const { page } = await signIn(j.resident);
       await atWidth(page, width);
       await page.goto(`${j.webOrigin}/app/book/${hall}`);
       await j.waitIdle(page);
       await (await pickSlot(page, day, slot.startsAt)).check();
       await page.getByRole('button', { name: j.m('book.getQuote'), exact: true }).click();
-      await j.waitForText(page, j.m('quote.total'));
+      await see(page, j.m('quote.total'));
       await page.getByLabel(j.m('book.acceptTerms')).check();
       await act(page, width, j.m('paid.bookAndPay'));
       await page.waitForURL(/\/app\/my-bookings\/[0-9a-f-]{36}$/);
@@ -750,8 +785,8 @@ describe('BR-BKG-03 late payment after the hold lapsed', () => {
       await j.waitIdle(page);
       await saga.drain();
       await page.getByRole('button', { name: j.m('payments.return.checkAgain'), exact: true }).click();
-      await j.waitForText(page, j.m('paid.return.lapsed'));
-      await j.waitForText(page, j.m('paid.return.lapsed.help'));
+      await see(page, j.m('paid.return.lapsed'));
+      await see(page, j.m('paid.return.lapsed.help'));
       await axe(page, `BR-BKG-03 ${width.label} return lapsed`);
       expect(await statusOf(bookingId)).toBe('expired');
       const [decision] = await sql<{ outcome: string }>(
@@ -766,11 +801,11 @@ describe('BR-BKG-03 late payment after the hold lapsed', () => {
       // The credit on the resident's accounts page (the server's figure).
       await page.goto(`${j.webOrigin}/app/my-billing`);
       await j.waitIdle(page);
-      await j.waitForText(page, j.money(after.advance, 'INR'));
+      await see(page, j.money(after.advance, 'INR'));
       await axe(page, `BR-BKG-03 ${width.label} my billing`);
       await page.goto(`${j.webOrigin}/app/my-bookings/${bookingId}`);
       await j.waitIdle(page);
-      await j.waitForText(page, j.m('paid.expiredHelp'));
+      await see(page, j.m('paid.expiredHelp'));
       await axe(page, `BR-BKG-03 ${width.label} my booking expired`);
       await expectMoneyIdentities(h, seed.tenantId, `BR-BKG-03 ${width.label}`);
       expect(blocking).toEqual([]);
@@ -831,17 +866,17 @@ describe('BKG-12 deposit release', () => {
 
       await setFlag('bkg.deposit_release', true);
       h.clock.setAt(new Date(Date.parse(decided.slot.endsAt) + HOUR));
-      const staff = await j.signIn(manager);
+      const staff = await signIn(manager);
       await atWidth(staff.page, width);
       await staff.page.goto(`${j.webOrigin}/app/bookings/${decided.id}`);
       await j.waitIdle(staff.page);
-      await j.waitForText(staff.page, j.m('depositRelease.title'));
+      await see(staff.page, j.m('depositRelease.title'));
       await axe(staff.page, `BKG-12 ${width.label} staff deposit`);
       await staff.page.getByLabel(j.m('depositRelease.kind.part')).check();
       await staff.page.getByLabel(j.m('depositRelease.amount')).fill('3000.00');
       await staff.page.getByLabel(j.m('depositRelease.reasonField')).fill(reason);
       await act(staff.page, width, j.m('depositRelease.submit'));
-      await j.waitForText(staff.page, j.m('depositRelease.done'));
+      await see(staff.page, j.m('depositRelease.done'));
       await axe(staff.page, `BKG-12 ${width.label} staff deposit decided`);
       expect((await staffBooking(decided.id)).depositRelease).toMatchObject({
         state: 'partially_released',
@@ -852,11 +887,11 @@ describe('BKG-12 deposit release', () => {
       await deposits.deliverReleases();
       await deposits.deliverNotices();
 
-      const member = await j.signIn(j.resident);
+      const member = await signIn(j.resident);
       await atWidth(member.page, width);
       await member.page.goto(`${j.webOrigin}/app/my-bookings/${decided.id}`);
       await j.waitIdle(member.page);
-      await j.waitForText(
+      await see(
         member.page,
         j.fmt(j.m('paid.deposit.partially_released'), {
           released: j.money('300000', 'INR'),
@@ -876,11 +911,11 @@ describe('BKG-12 deposit release', () => {
       await deposits.deliverReleases();
       await deposits.deliverNotices();
       expect((await staffBooking(swept.id)).depositRelease).toMatchObject({ state: 'released', released: '500000' });
-      const later = await j.signIn(j.resident);
+      const later = await signIn(j.resident);
       await atWidth(later.page, width);
       await later.page.goto(`${j.webOrigin}/app/my-bookings/${swept.id}`);
       await j.waitIdle(later.page);
-      await j.waitForText(later.page, j.fmt(j.m('paid.deposit.released'), { released: j.money('500000', 'INR') }));
+      await see(later.page, j.fmt(j.m('paid.deposit.released'), { released: j.money('500000', 'INR') }));
       await axe(later.page, `BKG-12 ${width.label} member swept deposit`);
       await expectMoneyIdentities(h, seed.tenantId, `BKG-12 ${width.label}`);
       expect(blocking).toEqual([]);
@@ -934,13 +969,13 @@ describe('BR-BKG-06 defaulter block and staff override', () => {
       expect(q.body.defaulter).toMatchObject({ blocked: true, reason: 'overdue' });
       const days = q.body.defaulter.daysOverdue as number;
 
-      const { page } = await j.signIn(debtor);
+      const { page } = await signIn(debtor);
       await atWidth(page, width);
       await page.goto(`${j.webOrigin}/app/book/${blockHall}`);
       await j.waitIdle(page);
       await (await pickSlot(page, day, slot.startsAt)).check();
       await page.getByRole('button', { name: j.m('book.getQuote'), exact: true }).click();
-      await j.waitForText(page, j.fmt(j.m('quote.defaulterBlocked'), { days }));
+      await see(page, j.fmt(j.m('quote.defaulterBlocked'), { days }));
       const text = await j.bodyText(page);
       expect(text).not.toContain(j.money('118000', 'INR'));
       await axe(page, `BR-BKG-06 ${width.label} refused`);
@@ -956,7 +991,7 @@ describe('BR-BKG-06 defaulter block and staff override', () => {
 
       // BR-BKG-06: staff book on the resident's behalf over the block, naming a reason.
       const reason = `Dues promised at the desk ${width.label}`;
-      const staff = await j.signIn(manager);
+      const staff = await signIn(manager);
       await atWidth(staff.page, width);
       await staff.page.goto(`${j.webOrigin}/app/bookings/new`);
       await j.waitIdle(staff.page);
@@ -967,12 +1002,12 @@ describe('BR-BKG-06 defaulter block and staff override', () => {
       await j.waitIdle(staff.page);
       await (await pickSlot(staff.page, day, slot.startsAt)).check();
       await staff.page.getByRole('button', { name: j.m('book.getQuote'), exact: true }).click();
-      await j.waitForText(staff.page, j.fmt(j.m('quote.defaulterBlocked'), { days }));
+      await see(staff.page, j.fmt(j.m('quote.defaulterBlocked'), { days }));
       await axe(staff.page, `BR-BKG-06 ${width.label} staff quote`);
       await staff.page.getByLabel(j.m('staffBook.overrideReason')).fill(reason);
       await staff.page.getByLabel(j.m('staffBook.acceptTerms')).check();
       await act(staff.page, width, j.m('staffBook.submit'));
-      await j.waitForText(staff.page, j.fmt(j.m('staffBook.booked'), { status: j.m('booking.status.confirmed') }));
+      await see(staff.page, j.fmt(j.m('staffBook.booked'), { status: j.m('booking.status.confirmed') }));
       await axe(staff.page, `BR-BKG-06 ${width.label} staff booked`);
       const [made] = await sql<{ id: string; r: string | null }>(
         h,
