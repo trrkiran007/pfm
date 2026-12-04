@@ -6576,7 +6576,7 @@ export interface components {
        */
       invoiceId: string | null;
     };
-    /** @description BKG-12 (I6 slice 8): the state of the deposit (`deposit`) of a booking that took one and its release decision; absent for a booking without a deposit. */
+    /** @description BKG-12 (I6 slice 8): the deposit of a booking that took one (`deposit` above 0): its state (held; refunded with a cancellation or rejection; not taken; released, partially released or forfeited once decided), the amounts held, released and deducted, and who decided and when. The same on every read and on the answers of approve, reject, cancel, check-in, complete, no-show and the deposit release (OQ-297); the deduction reason is on staff answers only. Absent for a booking without a deposit. */
     BookingDeposit: {
       /** @enum {string} */
       state: 'held' | 'released' | 'partially_released' | 'forfeited' | 'refunded' | 'not_taken';

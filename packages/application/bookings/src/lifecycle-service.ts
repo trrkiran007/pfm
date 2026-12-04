@@ -34,6 +34,8 @@ import {
 } from './access';
 import { BookingEvents, chargeFacts, lifecyclePayload } from './events';
 import { toBookingDto, type BookingDto, type CancellationPreviewDto } from './dto';
+import { depositsOf, withDeposit } from './deposit-release';
+import { answerWithPaymentRefs, withPaymentRefsOne } from './payment-refs';
 import { appendRefundDue, refundSplitPayload } from './refunds';
 import { bookingAudit } from './booking-service';
 import type { BookingsDeps, BookingsTx, R } from './ports';
@@ -151,14 +153,20 @@ export class BookingLifecycleService {
           ),
         );
       }
-      return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
+      // OQ-297 (F11): a replay answers like the first answer, with the booking's Receivables ids as GET shows them.
+      return answerWithPaymentRefs(
+        this.d,
+        scope.tenantId,
+        propertyId,
+        ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true }),
+      );
     }
     const initiator: CancelInitiator = scope.own ? 'consumer' : input.propertyInitiated ? 'property' : 'staff';
     // B2: the member is resolved before the transaction opens, never inside it.
     const own = scope.own
       ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId })
       : null;
-    return auditDenialAfter(this.d, actor, 'booking:delete', scope, propertyId, meta, (deny) =>
+    const cancelled = await auditDenialAfter(this.d, actor, 'booking:delete', scope, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
           ok(
@@ -189,6 +197,8 @@ export class BookingLifecycleService {
         ),
       ),
     );
+    // OQ-297 (F11): the answer carries the Receivables ids as GET does (their read runs after the transaction).
+    return answerWithPaymentRefs(this.d, scope.tenantId, propertyId, cancelled);
   }
 
   /**
@@ -378,11 +388,14 @@ export class BookingLifecycleService {
     const own = scope.own
       ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId })
       : null;
-    return auditDenialAfter(this.d, actor, spec.permission, scope, propertyId, meta, (deny) =>
+    const written = await auditDenialAfter(this.d, actor, spec.permission, scope, propertyId, meta, (deny) =>
       this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, (tx) =>
         this.applyWrite(tx, actor, propertyId, bookingId, scope, own, deny, meta, spec),
       ),
     );
+    if (!written.ok) return written;
+    // OQ-297 (F11): the Receivables ids as GET shows them, read after the transaction.
+    return ok(await withPaymentRefsOne(this.d, scope.tenantId, propertyId, written.value));
   }
 
   /**
@@ -454,7 +467,9 @@ export class BookingLifecycleService {
       await appendRefundDue(tx, next, { initiator: next.cancelInitiator, previousStatus: b.status }, this.d.monitor);
     if (spec.event === BookingEvents.rejected)
       await appendRefundDue(tx, next, { initiator: 'staff', previousStatus: b.status }, this.d.monitor);
-    return ok(toBookingDto(next));
+    // OQ-297 (F11): the answer shows the deposit as GET does (one batched read in this transaction; the reason to staff only).
+    const deposit = (await depositsOf(tx.deposits, [next])).get(next.id) ?? null;
+    return ok(withDeposit(toBookingDto(next, { staff: !scope.own }), next, deposit, !scope.own));
   }
 
   /**

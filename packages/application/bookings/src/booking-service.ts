@@ -53,6 +53,7 @@ import { bookingAudit } from './booking-audit';
 import { recordHoldExpiry } from './hold-expiry';
 import { toBookingDto, type BookingDto } from './dto';
 import { depositsOf, withDeposit } from './deposit-release';
+import { withPaymentRefs } from './payment-refs';
 import type { BookingListFilter, BookingsDeps, BookingsTx, R, StaffOfflineDetails } from './ports';
 import { StaffBookingSettlement, isStaffSettled, isStoredStaffRefusal, storedRefusalError } from './staff-booking';
 import { billingDisabled, billingEnabled, priceSelection, reportInvariant } from './quote-charge';
@@ -315,15 +316,7 @@ export class BookingService {
    * stale); free bookings and a read without the query are answered as they are.
    */
   private async withRefs(tenantId: string, propertyId: string, dtos: readonly BookingDto[]): Promise<BookingDto[]> {
-    const paid = dtos.filter((b) => b.paymentOption != null).map((b) => b.id);
-    const refsOf = this.d.checkout?.paymentRefs?.bind(this.d.checkout);
-    if (paid.length === 0 || !refsOf) return [...dtos];
-    const refs = await refsOf({ tenantId, propertyId, bookingIds: paid });
-    return dtos.map((b) =>
-      b.paymentOption != null
-        ? { ...b, paymentRefs: refs.get(b.id) ?? { offlinePaymentId: null, receiptId: null, invoiceId: null } }
-        : b,
-    );
+    return withPaymentRefs(this.d, tenantId, propertyId, dtos);
   }
 
   /** BKG-09 / BR-ACC-01: one booking. A consumer sees only the bookings of its own member (others: 404). */

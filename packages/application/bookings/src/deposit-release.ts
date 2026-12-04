@@ -32,6 +32,7 @@ import { auditDenialAfter, enterBooking, versionConflict, type BookingEntered, t
 import { toBookingDto, type BookingDepositDto, type BookingDto } from './dto';
 import { BookingEvents } from './events';
 import { placedAccountOf } from './refunds';
+import { answerWithPaymentRefs } from './payment-refs';
 import type {
   BookingDepositRepository,
   BookingDepositRow,
@@ -252,7 +253,13 @@ export class BookingDepositService {
             'This Idempotency-Key was already used for a different request',
           ),
         );
-      return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
+      // OQ-297 (F11): with the booking's Receivables ids, as GET shows them.
+      return answerWithPaymentRefs(
+        this.d,
+        scope.tenantId,
+        propertyId,
+        ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true }),
+      );
     }
     if (!(await this.d.flags.isEnabled(scope.tenantId, 'bkg.deposit_release')))
       return err(
@@ -260,7 +267,7 @@ export class BookingDepositService {
           { flag: 'bkg.deposit_release' },
         ]),
       );
-    return auditDenialAfter(this.d, actor, 'booking:update', scope, propertyId, meta, (deny) =>
+    const decided = await auditDenialAfter(this.d, actor, 'booking:update', scope, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
           ok(
@@ -282,6 +289,8 @@ export class BookingDepositService {
         ),
       ),
     );
+    // OQ-297 (F11): the answer carries the Receivables ids as GET does (read after the transaction).
+    return answerWithPaymentRefs(this.d, scope.tenantId, propertyId, decided);
   }
 
   private async releaseIn(
