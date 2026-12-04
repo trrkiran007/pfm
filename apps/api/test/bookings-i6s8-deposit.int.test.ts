@@ -1103,4 +1103,28 @@ describe('@concurrency BKG-12 races decide once', () => {
     expect(await usableOf('D-17')).toBe(0n);
     await expectMoneyIdentities(h, a.tenantId, 'release vs reversal');
   });
+
+  it.each([
+    ['the credit started first', 'D-31', true],
+    ['the reversal started first', 'D-32', false],
+  ] as const)(
+    '@concurrency R13 / BR-MNY-04 (ct m5): the consumer crediting the released deposit races a payment reversal re-applying the lot under the account lock (%s): one lot, the reopened invoice settled from it, no free credit, the identities hold',
+    async (_label, unit, creditFirst) => {
+      const { id, paymentId, pm } = await endedPaidBooking(unit);
+      const res = await release(pm, id, { version: await versionOf(id), released: '500000' });
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      await sagaConsumers(h).drain();
+      const d = depositConsumers(h);
+      const credit = () => d.deliverReleases();
+      const reversal = () => reverse(paymentId);
+      await Promise.all(creditFirst ? [credit(), reversal()] : [reversal(), credit()]);
+      await drainDeposits(d);
+      await sagaConsumers(h).drain();
+      expect(await depositLotsOf(id)).toHaveLength(1);
+      expect(await invoiceOf(id)).toMatchObject({ status: 'partially_paid', paid: '500000' });
+      expect(await usableOf(unit)).toBe(0n);
+      expect(await creditedOf(id)).toHaveLength(1);
+      await expectMoneyIdentities(h, a.tenantId, `credit vs reversal (${unit})`);
+    },
+  );
 });
