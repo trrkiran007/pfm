@@ -536,8 +536,8 @@ describe('OQ-271 (R23, F9, PR1) the statement answers booking_refund within its 
     const c = await paidBooking(tok, hall, 'R-7', farSlot());
     expect((await cancel(tok, c.id, { version: await versionOf(c.id) })).status).toBe(200);
     await drainAll();
-    const today = h.clock.now().toISOString().slice(0, 10);
-    const from = new Date(h.clock.now().getTime() - 20 * 86_400_000).toISOString().slice(0, 10);
+    const today = new Date(h.clock.now().getTime() + 330 * 60_000).toISOString().slice(0, 10);
+    const from = new Date(h.clock.now().getTime() + 330 * 60_000 - 20 * 86_400_000).toISOString().slice(0, 10);
     const res = await h.get(`/properties/${P}/accounts/${await accountOf('R-7')}/statement`, admin, {
       from,
       to: today,
