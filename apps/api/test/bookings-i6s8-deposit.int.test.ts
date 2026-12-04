@@ -1,5 +1,4 @@
 import type { FakePaymentGateway } from '@propsquare/infrastructure-receivables';
-import { createLogger } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { putAmenityWrite } from './support/amenity';
 import { drainMemberInvitations } from './support/consumers';
@@ -30,16 +29,13 @@ import {
  * no-show; an add-to-invoice booking whose invoice is unpaid; a payment reversed after the release; `/me` never shows the reason;
  * isolation with denial rows; idempotent replay; races (`@concurrency`). BR-MNY-04 after every money case. Synthetic data only.
  */
-/** NFR-13: the alert lines the API's LoggingAlertSink writes (ids only), captured to assert alert names. */
-const logLines: string[] = [];
-const logger = createLogger({
-  service: 'propsquare-api',
-  version: '0.0.0-test',
-  level: 'info',
-  destination: { write: (line: string) => void logLines.push(line) },
-});
-const alertsNamed = (name: string) =>
-  logLines.map((l) => JSON.parse(l) as Record<string, unknown>).filter((l) => l.alert === true && l.alertName === name);
+/** NFR-13: the alerts the receivables services raise (ids only), captured through the harness's gateway monitor. */
+const alerts: { name: string; attrs: Readonly<Record<string, string>> }[] = [];
+const gatewayMonitor = {
+  count: () => undefined,
+  alert: (name: string, attrs: Readonly<Record<string, string>>) => void alerts.push({ name, attrs }),
+};
+const alertsNamed = (name: string) => alerts.filter((x) => x.name === name).map((x) => x.attrs);
 
 let h: Harness;
 let w: World;
@@ -268,7 +264,7 @@ async function drainDeposits(d = depositConsumers(h)) {
 }
 
 beforeAll(async () => {
-  h = await startHarness({ logger });
+  h = await startHarness({ gatewayMonitor });
   w = await buildWorld(h);
   a = w.alpha;
   b = w.beta;
