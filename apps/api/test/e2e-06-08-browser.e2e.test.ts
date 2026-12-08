@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { BookingNotifier, BookingScheduledJobs } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemo, type DemoSeed } from '../scripts/seed-core';
 import { putAmenityWrite } from './support/amenity';
 import {
@@ -228,10 +228,38 @@ async function setFlag(key: string, enabled: boolean) {
   expect(res.status, JSON.stringify(res.body)).toBe(200);
 }
 
+/** Fix F17 (arch m9): the tenant's value of a flag now (its own row, else the platform default), restored after a journey. */
+async function flagValue(key: string): Promise<boolean> {
+  const rows = await sql<{ enabled: boolean }>(
+    h,
+    `SELECT enabled FROM tenancy.feature_flag WHERE key = $1 AND (tenant_id = $2 OR tenant_id IS NULL)
+      ORDER BY tenant_id NULLS LAST LIMIT 1`,
+    [key, seed.tenantId],
+  );
+  return rows[0]?.enabled ?? false;
+}
+
+/** Fix F17 (ct m2): every browser context a journey opens is closed and the injected clock reset, even when it fails. */
+const openContexts: Array<{ close(): Promise<void> }> = [];
+afterEach(async () => {
+  h?.clock.reset();
+  for (const c of openContexts.splice(0)) await c.close().catch(() => undefined);
+});
+
+/**
+ * Fix F17 (ct m5): the browser's clock pinned to the injected clock (time flows on from there) wherever the journey moves
+ * time, so the browser and the server agree on "now" (the screens also read the server's time from /health, fix F4).
+ */
+type PageClock = { clock: { install(o: { time: Date }): Promise<void>; fastForward(ms: number): Promise<void> } };
+async function pinClock(page: BrowserPage) {
+  await (page as unknown as PageClock).clock.install({ time: h.clock.now() });
+}
+
 /** Uncaught page errors per page (diagnostics only: synthetic data). */
 const pageErrors = new WeakMap<object, string[]>();
 async function signIn(who: Credentials, propertyId?: string) {
   const r = await j.signIn(who, propertyId);
+  openContexts.push(r.context);
   const list: string[] = [];
   pageErrors.set(r.page, list);
   (r.page as unknown as { on(e: 'pageerror', f: (err: Error) => void): void }).on('pageerror', (err) =>
@@ -425,11 +453,26 @@ describe('E2E-06 paid amenity booking', () => {
     h.clock.reset();
     const tok = await tokenOf(tenantAdmin, G);
     const now = (await h.get(`/properties/${G}/booking-settings`, tok)).body;
-    await h.req('patch', `/properties/${G}/booking-settings`, {
+    const restored = await h.req('patch', `/properties/${G}/booking-settings`, {
       token: tok,
       body: { version: now.version, reminderOffsetsHours: settingsBefore.reminderOffsetsHours },
     });
+    // Fix F17 (ct m3): the restore itself is checked.
+    expect(restored.status, JSON.stringify(restored.body)).toBe(200);
   });
+
+  /** BKG-10 (fix F17, arch suggestion): the booking's reminders are scheduled at the property's offsets (the defaults and EARLY). */
+  async function expectRemindersScheduled(bookingId: string) {
+    const rows = await sql<{ offset_hours: number }>(
+      h,
+      `SELECT offset_hours FROM bookings.booking_reminder WHERE booking_id = $1 ORDER BY offset_hours`,
+      [bookingId],
+    );
+    expect(settingsBefore.reminderOffsetsHours).toEqual(expect.arrayContaining([24, 2]));
+    expect(rows.map((r) => r.offset_hours)).toEqual(
+      [...new Set([EARLY, ...settingsBefore.reminderOffsetsHours])].sort((a, b) => a - b),
+    );
+  }
 
   for (const width of WIDTHS) {
     it(`E2E-06 browser ${width.label}: the resident books the Party Hall with fee and deposit, pays within the hold through the fake gateway's verified webhook, staff approve, the resident gets the confirmation and a reminder (simulated clock), a second resident sees the slot unavailable, and cancelling 3 days ahead refunds per policy as account credit shown on the statement`, async () => {
@@ -500,6 +543,7 @@ describe('E2E-06 paid amenity booking', () => {
       await see(staff.page, j.fmt(j.m('bookings.actionDone'), { action: j.m('bookings.action.approve') }));
       expect(await statusOf(bookingId)).toBe('confirmed');
       await saga.drain();
+      await expectRemindersScheduled(bookingId);
 
       // BKG-10: the confirmation (approved) notice, then a reminder at its time on the simulated clock.
       await deliverBookingNotices(bookingId);
@@ -516,6 +560,7 @@ describe('E2E-06 paid amenity booking', () => {
 
       // BR-BKG-01: a second resident sees the slot as unavailable.
       const other = await signIn(second);
+      await pinClock(other.page);
       await atWidth(other.page, width);
       await other.page.goto(`${j.webOrigin}/app/book/${hall}`);
       await j.waitIdle(other.page);
@@ -527,6 +572,7 @@ describe('E2E-06 paid amenity booking', () => {
 
       // BR-BKG-05 / OQ-56: cancelling 3 days ahead: the server's preview, then the refund as account credit.
       const again = await signIn(j.resident);
+      await pinClock(again.page);
       await atWidth(again.page, width);
       await again.page.goto(`${j.webOrigin}/app/my-bookings/${bookingId}`);
       await j.waitIdle(again.page);
@@ -556,6 +602,33 @@ describe('E2E-06 paid amenity booking', () => {
       await again.page.getByLabel(j.m('billing.statement.to')).fill(istDay(h.clock.now()));
       await again.page.getByRole('button', { name: j.m('billing.statement.show'), exact: true }).click();
       await see(again.page, j.m('billing.statement.entryType.booking_refund'));
+      // Fix F17 (ct m4): the refund's own row: the property day of the injected clock, the entry type and 6,770.00.
+      const rows = await again.page.evaluate<string[][]>(
+        `[...document.querySelectorAll('tbody tr')].map((r) => [...r.querySelectorAll('td')].map((c) => (c.textContent || '').trim()))`,
+      );
+      const refundRow = rows.find(
+        (r) => r[0] === istDay(h.clock.now()) && r[1] === j.m('billing.statement.entryType.booking_refund'),
+      );
+      expect(refundRow, JSON.stringify(rows)).toBeDefined();
+      // The screen's row has no advance column (OQ-310 proposal): the statement it was drawn from carries, on that day's
+      // booking_refund line, the 6,770.00 credit as an advance and nothing on the balance (the row's delta shows 0.00).
+      expect(refundRow![2]).toContain(j.money('0', 'INR'));
+      const statement = await h.get(`/me/accounts/${account.id}/statement`, await tokenOf(j.resident, G), {
+        propertyId: G,
+        from: istDay(h.clock.now()),
+        to: istDay(h.clock.now()),
+      });
+      expect(statement.status, JSON.stringify(statement.body)).toBe(200);
+      const refundLine = (
+        statement.body.lines as Array<{
+          businessDate: string;
+          entryType: string;
+          refId: string;
+          advanceDeltaMinor: number;
+        }>
+      ).filter((l) => l.businessDate === istDay(h.clock.now()) && l.entryType === 'booking_refund');
+      expect(refundLine.map((l) => l.advanceDeltaMinor)).toContain(677000);
+      expect(j.money('677000', 'INR')).toContain('6,770.00');
       await axe(again.page, `E2E-06 ${width.label} statement`);
       await expectMoneyIdentities(h, seed.tenantId, `E2E-06 ${width.label}`);
       expect(blocking).toEqual([]);
@@ -600,6 +673,7 @@ describe('E2E-06 paid amenity booking', () => {
     });
     expect([approved.status, approved.body.status]).toEqual([200, 'confirmed']);
     await saga.drain();
+    await expectRemindersScheduled(id);
     await deliverBookingNotices(id);
     await dispatchReminders(new Date(Date.parse(slot.startsAt) - EARLY * HOUR + 60_000));
     await deliverBookingNotices(id);
@@ -731,6 +805,8 @@ describe('E2E-08 club without units', () => {
     await captureOrder(pay.body.checkout.orderId);
     expect((await h.get(`/properties/${C}/invoices/${inv.body.id}`, atok)).body.status).toBe('paid');
     const slot = await freeSlotBetween(C, pool, 40, 24 * 8, atok);
+    // Fix F17 (ct m3): the slot starts empty, so "up to capacity" is the full 30.
+    expect(slot.remainingCapacity).toBe(30);
     const filler = clubFiller.memberId;
     const filled = await quoteAndBook(atok, C, {
       amenityId: pool,
@@ -762,6 +838,7 @@ describe('BR-BKG-03 late payment after the hold lapsed', () => {
       const before = (await accountOf(h, G, j.resident.unitId)) ?? { advance: '0' };
       const saga = sagaConsumers(h);
       const { page } = await signIn(j.resident);
+      await pinClock(page);
       await atWidth(page, width);
       await page.goto(`${j.webOrigin}/app/book/${hall}`);
       await j.waitIdle(page);
@@ -780,6 +857,7 @@ describe('BR-BKG-03 late payment after the hold lapsed', () => {
       // The hold lapses while the resident is at checkout; a second resident holds the same slot.
       const settings = (await h.get(`/properties/${G}/booking-settings`, await tokenOf(tenantAdmin, G))).body;
       h.clock.advanceMs((settings.holdMinutes + 1) * 60_000);
+      await (page as unknown as PageClock).clock.fastForward((settings.holdMinutes + 1) * 60_000);
       const stok = await tokenOf(second, G);
       const taken = await quoteAndBook(
         stok,
@@ -796,8 +874,9 @@ describe('BR-BKG-03 late payment after the hold lapsed', () => {
       await j.waitIdle(page);
       await saga.drain();
       await page.getByRole('button', { name: j.m('payments.return.checkAgain'), exact: true }).click();
-      await see(page, j.m('paid.return.lapsed'));
-      await see(page, j.m('paid.return.lapsed.help'));
+      // R37 / OQ-308 (fix F5): the money was not placed: definite credit, not "lapsed".
+      await see(page, j.m('paid.return.credit'));
+      await see(page, j.m('paid.return.credit.help'));
       await axe(page, `BR-BKG-03 ${width.label} return lapsed`);
       expect(await statusOf(bookingId)).toBe('expired');
       const [decision] = await sql<{ outcome: string }>(
@@ -821,7 +900,7 @@ describe('BR-BKG-03 late payment after the hold lapsed', () => {
       await axe(page, `BR-BKG-03 ${width.label} my billing`);
       await page.goto(`${j.webOrigin}/app/my-bookings/${bookingId}`);
       await j.waitIdle(page);
-      await see(page, j.m('paid.expiredHelp'));
+      await see(page, j.m('paid.expiredCredit'));
       await axe(page, `BR-BKG-03 ${width.label} my booking expired`);
       await expectMoneyIdentities(h, seed.tenantId, `BR-BKG-03 ${width.label}`);
       expect(blocking).toEqual([]);
@@ -879,68 +958,84 @@ describe('BKG-12 deposit release', () => {
       const swept = await confirmedPaid(base + 49);
       const deposits = depositConsumers(h);
       const reason = `Broken chair replaced ${width.label}`;
+      // Fix F17 (arch m9): the flag's own value is restored whatever happens.
+      const original = await flagValue('bkg.deposit_release');
+      try {
+        await setFlag('bkg.deposit_release', true);
+        h.clock.setAt(new Date(Date.parse(decided.slot.endsAt) + HOUR));
+        const staff = await signIn(manager);
+        await pinClock(staff.page);
+        await atWidth(staff.page, width);
+        await staff.page.goto(`${j.webOrigin}/app/bookings/${decided.id}`);
+        await j.waitIdle(staff.page);
+        await see(staff.page, j.m('depositRelease.title'));
+        // Fix F17 (ct m5): after the end on the injected clock the decision is open (no "after the end" line).
+        expect(await j.bodyText(staff.page)).not.toContain(j.m('depositRelease.afterEnd'));
+        await axe(staff.page, `BKG-12 ${width.label} staff deposit`);
+        await staff.page.getByLabel(j.m('depositRelease.kind.part')).check();
+        await staff.page.getByLabel(j.m('depositRelease.amount')).fill('3000.00');
+        await staff.page.getByLabel(j.m('depositRelease.reasonField')).fill(reason);
+        await act(staff.page, width, j.m('depositRelease.submit'));
+        await see(staff.page, j.m('depositRelease.done'));
+        await axe(staff.page, `BKG-12 ${width.label} staff deposit decided`);
+        expect((await staffBooking(decided.id)).depositRelease).toMatchObject({
+          state: 'partially_released',
+          released: '300000',
+          deducted: '200000',
+          reason,
+        });
+        await deposits.deliverReleases();
+        await deposits.deliverNotices();
 
-      await setFlag('bkg.deposit_release', true);
-      h.clock.setAt(new Date(Date.parse(decided.slot.endsAt) + HOUR));
-      const staff = await signIn(manager);
-      await atWidth(staff.page, width);
-      await staff.page.goto(`${j.webOrigin}/app/bookings/${decided.id}`);
-      await j.waitIdle(staff.page);
-      await see(staff.page, j.m('depositRelease.title'));
-      await axe(staff.page, `BKG-12 ${width.label} staff deposit`);
-      await staff.page.getByLabel(j.m('depositRelease.kind.part')).check();
-      await staff.page.getByLabel(j.m('depositRelease.amount')).fill('3000.00');
-      await staff.page.getByLabel(j.m('depositRelease.reasonField')).fill(reason);
-      await act(staff.page, width, j.m('depositRelease.submit'));
-      await see(staff.page, j.m('depositRelease.done'));
-      await axe(staff.page, `BKG-12 ${width.label} staff deposit decided`);
-      expect((await staffBooking(decided.id)).depositRelease).toMatchObject({
-        state: 'partially_released',
-        released: '300000',
-        deducted: '200000',
-        reason,
-      });
-      await deposits.deliverReleases();
-      await deposits.deliverNotices();
+        const member = await signIn(j.resident);
+        await pinClock(member.page);
+        await atWidth(member.page, width);
+        await member.page.goto(`${j.webOrigin}/app/my-bookings/${decided.id}`);
+        await j.waitIdle(member.page);
+        await see(
+          member.page,
+          j.fmt(j.m('paid.deposit.partially_released'), {
+            released: j.money('300000', 'INR'),
+            deducted: j.money('200000', 'INR'),
+          }),
+        );
+        expect(await j.bodyText(member.page)).not.toContain(reason);
+        await axe(member.page, `BKG-12 ${width.label} member deposit`);
+        const own = await h.get(`/me/bookings/${decided.id}`, await tokenOf(j.resident, G), { propertyId: G });
+        expect(JSON.stringify(own.body)).not.toContain(reason);
+        // R38 / OQ-309: the mode is on the staff read only.
+        expect('mode' in own.body.depositRelease).toBe(false);
+        expect((await staffBooking(decided.id)).depositRelease.mode).toBe('manual');
 
-      const member = await signIn(j.resident);
-      await atWidth(member.page, width);
-      await member.page.goto(`${j.webOrigin}/app/my-bookings/${decided.id}`);
-      await j.waitIdle(member.page);
-      await see(
-        member.page,
-        j.fmt(j.m('paid.deposit.partially_released'), {
-          released: j.money('300000', 'INR'),
-          deducted: j.money('200000', 'INR'),
-        }),
-      );
-      expect(await j.bodyText(member.page)).not.toContain(reason);
-      await axe(member.page, `BKG-12 ${width.label} member deposit`);
-      const own = await h.get(`/me/bookings/${decided.id}`, await tokenOf(j.resident, G), { propertyId: G });
-      expect(JSON.stringify(own.body)).not.toContain(reason);
-      // R38 / OQ-309: the mode is on the staff read only.
-      expect('mode' in own.body.depositRelease).toBe(false);
-      expect((await staffBooking(decided.id)).depositRelease.mode).toBe('manual');
-
-      // Flag off: the sweep releases the other deposit in full once its booking ended.
-      await setFlag('bkg.deposit_release', false);
-      // R38: with the flag off the staff read says the system releases the deposit.
-      expect((await staffBooking(swept.id)).depositRelease).toMatchObject({ state: 'held', mode: 'automatic' });
-      const sweepAt = new Date(Date.parse(swept.slot.endsAt) + DAY);
-      h.clock.setAt(sweepAt);
-      await deposits.sweep(seed.tenantId, sweepAt, async () => false);
-      await deposits.deliverReleases();
-      await deposits.deliverNotices();
-      expect((await staffBooking(swept.id)).depositRelease).toMatchObject({ state: 'released', released: '500000' });
-      const later = await signIn(j.resident);
-      await atWidth(later.page, width);
-      await later.page.goto(`${j.webOrigin}/app/my-bookings/${swept.id}`);
-      await j.waitIdle(later.page);
-      await see(later.page, j.fmt(j.m('paid.deposit.released'), { released: j.money('500000', 'INR') }));
-      await axe(later.page, `BKG-12 ${width.label} member swept deposit`);
-      await expectMoneyIdentities(h, seed.tenantId, `BKG-12 ${width.label}`);
-      expect(blocking).toEqual([]);
-      for (const p of [staff.page, member.page, later.page]) await p.context().close();
+        // Flag off: the sweep releases the other deposit in full once its booking ended.
+        await setFlag('bkg.deposit_release', false);
+        // R38: with the flag off the staff read says the system releases the deposit.
+        expect((await staffBooking(swept.id)).depositRelease).toMatchObject({ state: 'held', mode: 'automatic' });
+        // R38 / OQ-309 (fix F6): the staff screen says up front that the system releases it (no decision form).
+        await staff.page.goto(`${j.webOrigin}/app/bookings/${swept.id}`);
+        await j.waitIdle(staff.page);
+        await see(staff.page, j.m('depositRelease.automatic'));
+        expect(await j.bodyText(staff.page)).not.toContain(j.m('depositRelease.submit'));
+        await axe(staff.page, `BKG-12 ${width.label} staff deposit automatic`);
+        const sweepAt = new Date(Date.parse(swept.slot.endsAt) + DAY);
+        h.clock.setAt(sweepAt);
+        await deposits.sweep(seed.tenantId, sweepAt, async () => false);
+        await deposits.deliverReleases();
+        await deposits.deliverNotices();
+        expect((await staffBooking(swept.id)).depositRelease).toMatchObject({ state: 'released', released: '500000' });
+        const later = await signIn(j.resident);
+        await pinClock(later.page);
+        await atWidth(later.page, width);
+        await later.page.goto(`${j.webOrigin}/app/my-bookings/${swept.id}`);
+        await j.waitIdle(later.page);
+        await see(later.page, j.fmt(j.m('paid.deposit.released'), { released: j.money('500000', 'INR') }));
+        await axe(later.page, `BKG-12 ${width.label} member swept deposit`);
+        await expectMoneyIdentities(h, seed.tenantId, `BKG-12 ${width.label}`);
+        expect(blocking).toEqual([]);
+        for (const p of [staff.page, member.page, later.page]) await p.context().close();
+      } finally {
+        await setFlag('bkg.deposit_release', original);
+      }
       h.clock.reset();
     });
   }
@@ -949,6 +1044,8 @@ describe('BKG-12 deposit release', () => {
 describe('BR-BKG-06 defaulter block and staff override', () => {
   let blockHall: string;
   let due: string;
+  let invoiceNumber: string;
+  let invoiceTotal: string;
   const N = 1;
 
   beforeAll(async () => {
@@ -970,6 +1067,8 @@ describe('BR-BKG-06 defaulter block and staff override', () => {
     const inv = await postInvoice(h, atok, G, unitBody(debtor.unitId));
     expect(inv.status, JSON.stringify(inv.body)).toBe(201);
     due = inv.body.dueDate as string;
+    invoiceNumber = String(inv.body.number);
+    invoiceTotal = String(inv.body.totalMinor);
   });
 
   afterAll(() => h.clock.reset());
@@ -991,6 +1090,7 @@ describe('BR-BKG-06 defaulter block and staff override', () => {
       const days = q.body.defaulter.daysOverdue as number;
 
       const { page } = await signIn(debtor);
+      await pinClock(page);
       await atWidth(page, width);
       await page.goto(`${j.webOrigin}/app/book/${blockHall}`);
       await j.waitIdle(page);
@@ -998,7 +1098,18 @@ describe('BR-BKG-06 defaulter block and staff override', () => {
       await page.getByRole('button', { name: j.m('book.getQuote'), exact: true }).click();
       await see(page, j.fmt(j.m('quote.defaulterBlocked'), { days }));
       const text = await j.bodyText(page);
+      // Fix F17 (ct m2): the days only: no invoice number and no amount of the debt.
+      expect(invoiceNumber).toMatch(/\S/);
+      expect(text).not.toContain(invoiceNumber);
       expect(text).not.toContain(j.money('118000', 'INR'));
+      expect(text).not.toContain(j.money(invoiceTotal, 'INR'));
+      // The browser's Book is refused while blocked: accepting the terms leaves it disabled.
+      await page.getByLabel(j.m('book.acceptTerms')).check();
+      expect(
+        await page.evaluate<boolean>(
+          `[...document.querySelectorAll('button[type=submit]')].some((b) => (b.textContent || '').trim() === ${JSON.stringify(j.m('book.submit'))} && b.disabled)`,
+        ),
+      ).toBe(true);
       await axe(page, `BR-BKG-06 ${width.label} refused`);
       const refused = await book(dtok, G, {
         amenityId: blockHall,
@@ -1013,6 +1124,7 @@ describe('BR-BKG-06 defaulter block and staff override', () => {
       // BR-BKG-06: staff book on the resident's behalf over the block, naming a reason.
       const reason = `Dues promised at the desk ${width.label}`;
       const staff = await signIn(manager);
+      await pinClock(staff.page);
       await atWidth(staff.page, width);
       await staff.page.goto(`${j.webOrigin}/app/bookings/new`);
       await j.waitIdle(staff.page);
@@ -1040,6 +1152,168 @@ describe('BR-BKG-06 defaulter block and staff override', () => {
       expect(blocking).toEqual([]);
       for (const p of [page, staff.page]) await p.context().close();
       h.clock.reset();
+    });
+  }
+});
+
+/** A held Party Hall booking of the resident (online) and its payment order; ids only. */
+async function heldWithOrder(orderBody: object = {}) {
+  const rtok = await tokenOf(j.resident, G);
+  const slot = await freeSlotBetween(G, hall, 24 * 10, 24 * 14, rtok);
+  const { res } = await quoteAndBook(
+    rtok,
+    G,
+    { amenityId: hall, startsAt: [slot.startsAt], headCount: 1, unitId: j.resident.unitId },
+    { paymentOption: 'online' },
+  );
+  expect([res.status, res.body.status], JSON.stringify(res.body)).toEqual([201, 'held']);
+  const order = await h.req('post', `/properties/${G}/bookings/${res.body.id}/payment-order`, {
+    token: rtok,
+    body: orderBody,
+    headers: { 'Idempotency-Key': newKey(h) },
+  });
+  expect(order.status, JSON.stringify(order.body)).toBe(201);
+  return { id: res.body.id as string, slot, order: order.body };
+}
+
+/** The resident lets a held booking go (the slot is free again for later journeys). */
+async function letGo(bookingId: string) {
+  const cancel = await h.req('post', `/properties/${G}/bookings/${bookingId}/cancel`, {
+    token: await tokenOf(j.resident, G),
+    body: { version: (await staffBooking(bookingId)).version },
+    headers: { 'Idempotency-Key': newKey(h) },
+  });
+  expect(cancel.status, JSON.stringify(cancel.body)).toBe(200);
+}
+
+describe('PAY-03 / BKG-04 Razorpay Standard Checkout branch of a booking order (fix F2)', () => {
+  it("PAY-03 / BKG-04 browser 1280x800 (fix F2, arch M2): Standard Checkout (stubbed script) returns its ids, the server verifies them, and the page goes on to the booking return page, which shows the saga's answer", async () => {
+    h.clock.reset();
+    const saga = sagaConsumers(h);
+    const { id, order } = await heldWithOrder();
+    // The gateway captured the payment (no webhook): the browser's checkout ids are all the server is given.
+    const paid = await h.fakeCheckout!.complete(order.checkout.orderId, 'captured');
+    const { page, context } = await signIn(j.resident);
+    await atWidth(page, WIDTHS[1]);
+    // Razorpay's script is replaced by a stub that answers the success handler with the gateway's ids (synthetic only).
+    const stub = `window.Razorpay = function (o) { this.o = o; };
+      window.Razorpay.prototype.on = function () {};
+      window.Razorpay.prototype.open = function () {
+        var o = this.o;
+        setTimeout(function () {
+          o.handler({ razorpay_payment_id: ${JSON.stringify(paid.gatewayPaymentId)}, razorpay_order_id: o.order_id,
+            razorpay_signature: ${JSON.stringify(paid.checkoutSignature)} });
+        }, 50);
+      };`;
+    await context.route(/^https:\/\/checkout\.razorpay\.com\/v1\/checkout\.js/, (route) =>
+      route.fulfill({ status: 200, contentType: 'application/javascript', body: stub }),
+    );
+    const fragment = new URLSearchParams({
+      key_id: order.checkout.keyId,
+      order_id: order.checkout.orderId,
+      timeout: String(order.checkoutTimeoutSeconds),
+      booking_id: id,
+    }).toString();
+    await page.goto(`${j.webOrigin}/app/my-billing/payments/${order.paymentId}/checkout#${fragment}`);
+    await page.waitForURL(new RegExp(`/app/my-bookings/${id}/payments/${order.paymentId}/return$`), {
+      timeout: 60_000,
+    });
+    await j.waitIdle(page);
+    await see(page, j.m('payments.return.outcome.paid'));
+    await axe(page, 'F2 1280 booking return after Standard Checkout');
+    await saga.drain();
+    expect(await statusOf(id)).toBe('pending_approval');
+    await page.getByRole('button', { name: j.m('payments.return.checkAgain'), exact: true }).click();
+    await see(page, j.m('paid.return.pending_approval'));
+    expect(await decisionOf(id, await tokenOf(j.resident, G))).toEqual({ mine: 'placed', staff: 'placed' });
+    await expectMoneyIdentities(h, seed.tenantId, 'F2 Standard Checkout');
+    await letGo(id);
+    expect(blocking).toEqual([]);
+  });
+});
+
+describe('PAY-09 / OQ-306 the payer picks the method a booking quote requires (fix F3)', () => {
+  let flagBefore: boolean;
+  let feesBefore: { version: number; rules: Record<string, unknown> };
+  const FEES = () => `/properties/${G}/payment-settings/convenience-fees`;
+
+  beforeAll(async () => {
+    flagBefore = await flagValue('pay.convenience_fee');
+    await setFlag('pay.convenience_fee', true);
+    const tok = await tokenOf(tenantAdmin, G);
+    feesBefore = (await h.get(FEES(), tok)).body;
+    const set = await h.patch(FEES(), tok, {
+      version: feesBefore.version,
+      rules: { card: { bearer: 'payer', fixedMinor: 0, percentBp: 200 } },
+    });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+  });
+
+  afterAll(async () => {
+    // Fix F17: the fee rules and the flag go back to what they were; each restore is checked.
+    try {
+      const tok = await tokenOf(tenantAdmin, G);
+      const now = (await h.get(FEES(), tok)).body;
+      const restored = await h.patch(FEES(), tok, { version: now.version, rules: feesBefore.rules });
+      expect(restored.status, JSON.stringify(restored.body)).toBe(200);
+    } finally {
+      await setFlag('pay.convenience_fee', flagBefore);
+    }
+  });
+
+  for (const width of WIDTHS) {
+    it(`PAY-09 / OQ-306 browser ${width.label} (fix F3, arch M3): the quote requires a method, the payer must pick one, and the order carries that method and exactly its quoted fee (the checkout asks for the quoted payable)`, async () => {
+      h.clock.reset();
+      const rtok = await tokenOf(j.resident, G);
+      const slot = await freeSlotBetween(G, hall, 24 * 10, 24 * 14, rtok);
+      const day = istDay(new Date(slot.startsAt));
+      const q = await quote(rtok, G, {
+        amenityId: hall,
+        startsAt: [slot.startsAt],
+        headCount: 1,
+        unitId: j.resident.unitId,
+      });
+      expect(q.status, JSON.stringify(q.body)).toBe(200);
+      expect(q.body.convenienceFees.methodRequired).toBe(true);
+      const card = (q.body.convenienceFees.methods as Array<Record<string, string>>).find((m) => m.method === 'card')!;
+      expect(card).toMatchObject({ bearer: 'payer', convenienceFee: '13540', amountPayable: '690540' });
+
+      const { page } = await signIn(j.resident);
+      await atWidth(page, width);
+      await page.goto(`${j.webOrigin}/app/book/${hall}`);
+      await j.waitIdle(page);
+      await (await pickSlot(page, day, slot.startsAt)).check();
+      await page.getByRole('button', { name: j.m('book.getQuote'), exact: true }).click();
+      await see(page, j.m('paid.payMethod'));
+      await axe(page, `F3 ${width.label} quote with methods`);
+      await page.getByLabel(j.m('book.acceptTerms')).check();
+      // No method chosen: the screen asks for one and sends nothing.
+      await act(page, width, j.m('paid.bookAndPay'));
+      await see(page, j.m('paid.methodRequired'));
+      expect(page.url()).toContain(`/app/book/${hall}`);
+      const label = j.fmt(j.m('paid.payMethodOption'), {
+        method: j.m('quote.method.card'),
+        payable: j.money('690540', 'INR'),
+        fee: j.money('13540', 'INR'),
+      });
+      await page.getByLabel(label).check();
+      await act(page, width, j.m('paid.bookAndPay'));
+      await page.waitForURL(/\/app\/my-bookings\/[0-9a-f-]{36}\?method=card&fee=13540$/);
+      const bookingId = new URL(page.url()).pathname.split('/').pop()!;
+      await j.waitIdle(page);
+      await see(
+        page,
+        j.fmt(j.m('paid.payMethodLine'), { method: j.m('quote.method.card'), fee: j.money('13540', 'INR') }),
+      );
+      await axe(page, `F3 ${width.label} held with method`);
+      await act(page, width, j.m('paid.payNow'));
+      await page.waitForURL(/\/dev\/fake-checkout\/order_[A-Za-z0-9]+\?/);
+      await j.waitIdle(page);
+      expect(await j.bodyText(page)).toContain(j.money('690540', 'INR'));
+      const orderId = new URL(page.url()).pathname.split('/').pop()!;
+      expect(h.fakeCheckout!.order(orderId)).toMatchObject({ amountMinor: 690540n });
+      await letGo(bookingId);
+      expect(blocking).toEqual([]);
     });
   }
 });
