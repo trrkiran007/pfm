@@ -1004,3 +1004,23 @@ describe('ADR-0007 (ct m3) a replay answers the first decision even after the fl
     expect(probe.deposits).toEqual([]);
   });
 });
+
+describe('R40 / OQ-313 (I6 slice 10 fix) the deposit decision stores its release mode with its first answer', () => {
+  it('R40: the answer stored for the key carries deposit.mode (manual, the flag on), written inside the decision transaction', async () => {
+    const probe = newProbe();
+    const r = await svc(probe).release(manager, P, BOOKING, input(), META);
+    expect(r.ok, JSON.stringify(!r.ok && r.error)).toBe(true);
+    expect(probe.completed).toHaveLength(1);
+    expect((probe.completed[0]!.body as { deposit: { mode?: string } }).deposit.mode).toBe('manual');
+  });
+
+  it('R40 / ADR-0007: a replay after the flag was turned off answers the stored body unchanged (the stored mode, not the mode now)', async () => {
+    const body = { id: BOOKING, deposit: { state: 'released', mode: 'manual' } };
+    const replay = await svc(newProbe({ flag: false }), {
+      statusCode: 200,
+      requestHash: 'h-dep',
+      response: body,
+    }).release(manager, P, BOOKING, input(), META);
+    expect(replay.ok && replay.value).toEqual({ status: 200, body, replayed: true });
+  });
+});
