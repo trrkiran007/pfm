@@ -33,6 +33,7 @@ import { toBookingDto, type BookingDepositDto, type BookingDto } from './dto';
 import { BookingEvents } from './events';
 import { placedAccountOf } from './refunds';
 import { answerAsRead } from './payment-refs';
+import { withDepositMode } from './read-decision';
 import type {
   BookingDepositRepository,
   BookingDepositRow,
@@ -256,7 +257,7 @@ export class BookingDepositService {
       // OQ-297 (F11): with the booking's Receivables ids, as GET shows them.
       return answerAsRead(
         this.d,
-        { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: false },
+        { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
         ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true }),
       );
     }
@@ -280,7 +281,12 @@ export class BookingDepositService {
                 now: this.d.clock.now(),
               },
               async () => {
-                const body = must(await this.releaseIn(tx, actor, bookingId, scope, deny, input, meta));
+                // R40 / OQ-313: the release mode is stored with the first answer (the flag was checked on above), so a replay
+                // answers it unchanged (ADR-0007).
+                const body = withDepositMode(
+                  must(await this.releaseIn(tx, actor, bookingId, scope, deny, input, meta)),
+                  true,
+                );
                 return { status: 200, body };
               },
             ),
@@ -289,11 +295,13 @@ export class BookingDepositService {
       ),
     );
     // OQ-297 (F11): the answer carries the Receivables ids as GET does (read after the transaction).
-    // I6 slice 10 fix (R37): and the payment decision, as GET shows it. Not the deposit's release mode yet (R38): the slice 8
-    // unit tests pin this answer's deposit and its replay exactly (deposit-release.test.ts lines 279 and 414) while the slice 8
-    // OQ-297 int test wants the answer equal to the staff GET, which now has the mode: conflicting binding assertions, held for
-    // the owner (OQ-312 proposal). `staff: false` here only means "no mode".
-    return answerAsRead(this.d, { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: false }, decided);
+    // I6 slice 10 fix (R37, R38, owner rulings R39 and R40): and the payment decision; the release mode is the stored one
+    // (read now only for a stored answer that has none).
+    return answerAsRead(
+      this.d,
+      { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
+      decided,
+    );
   }
 
   private async releaseIn(

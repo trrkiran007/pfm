@@ -74,7 +74,8 @@ export async function oneAsRead(
     );
     body = withPaymentDecision(body, rows);
   }
-  if (who.staff && body.deposit)
+  // R40 / OQ-313: a stored answer that already carries the mode keeps it (ADR-0007); only one without it reads the flag now.
+  if (who.staff && body.deposit && body.deposit.mode === undefined)
     body = withDepositMode(body, await d.flags.isEnabled(who.tenantId, 'bkg.deposit_release'));
   return body;
 }
