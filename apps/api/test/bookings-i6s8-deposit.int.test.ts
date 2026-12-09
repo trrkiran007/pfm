@@ -1150,3 +1150,31 @@ describe('@concurrency BKG-12 races decide once', () => {
     },
   );
 });
+
+describe('R41 / OQ-314 (I6 slice 10 fix) a staff cancel replay answers the stored deposit release mode', () => {
+  it('R41 / ADR-0007: a staff cancel of a deposit booking replayed after bkg.deposit_release was turned off answers its first body (mode manual), while the staff GET says automatic', async () => {
+    const { id } = await paidBooking(await consumerFor('D-34'), 'D-34', slotAhead(48));
+    const desk = await freshToken(h, a.frontDesk);
+    const key = newKey(h);
+    const body = { version: await versionOf(id), reason: 'Synthetic staff cancellation' };
+    const cancel = () =>
+      h.req('post', `/properties/${P}/bookings/${id}/cancel`, {
+        token: desk,
+        body,
+        headers: { 'Idempotency-Key': key },
+      });
+    const first = await cancel();
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.depositRelease).toMatchObject({ mode: 'manual' });
+    await setFlag('bkg.deposit_release', false);
+    try {
+      const again = await cancel();
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+      expect(again.body).toEqual(first.body);
+      const read = await h.get(`/properties/${P}/bookings/${id}`, desk);
+      expect(read.body.depositRelease).toMatchObject({ mode: 'automatic' });
+    } finally {
+      await setFlag('bkg.deposit_release', true);
+    }
+  });
+});

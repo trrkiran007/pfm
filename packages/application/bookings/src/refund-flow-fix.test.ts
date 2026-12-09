@@ -401,3 +401,51 @@ describe('OQ-222 the sweep (F7 monitor, B9 optimistic update)', () => {
     expect(j.audit).toEqual([]);
   });
 });
+
+describe('R41 / OQ-314 (I6 slice 10 fix) a staff cancel stores the deposit release mode with its first answer', () => {
+  const withFlag = (
+    probe: Probe,
+    flagOn: boolean,
+    stored: { statusCode: number; requestHash: string; response: unknown } | null = null,
+  ) => {
+    const base = fakeDeps(probe);
+    return new BookingLifecycleService({
+      ...base,
+      flags: { isEnabled: async (_t: string, key: string) => (key === 'bkg.deposit_release' ? flagOn : true) },
+      uow: { ...base.uow, storedIdempotency: async () => stored },
+    } as unknown as BookingsDeps);
+  };
+  const cancelBy = (s: BookingLifecycleService, actor: Actor) =>
+    s.cancel(actor, P, BOOKING, { version: 2, reason: 'Synthetic', idempotency: idem('k-r41') }, META);
+  const modeOf = (body: unknown) => (body as { deposit?: { mode?: string } | null }).deposit?.mode;
+
+  it('R41: the answer stored for the key carries deposit.mode (manual, the flag on), written inside the cancel transaction', async () => {
+    const probe = newProbe();
+    const r = await cancelBy(withFlag(probe, true), staff);
+    expect(r.ok, JSON.stringify(!r.ok && r.error)).toBe(true);
+    expect(probe.completed).toHaveLength(1);
+    expect(modeOf(probe.completed[0]!.body)).toBe('manual');
+    expect(r.ok && modeOf(r.value.body)).toBe('manual');
+  });
+
+  it('R41 / ADR-0007: a staff cancel replayed after the flag was turned off answers the stored mode unchanged', async () => {
+    const first = newProbe();
+    const r = await cancelBy(withFlag(first, true), staff);
+    expect(r.ok).toBe(true);
+    const storedBody = first.completed[0]!.body;
+    const replay = await cancelBy(
+      withFlag(newProbe(), false, { statusCode: 200, requestHash: 'h-k-r41', response: storedBody }),
+      staff,
+    );
+    expect(replay.ok && replay.value.replayed).toBe(true);
+    expect(replay.ok && modeOf(replay.value.body)).toBe('manual');
+  });
+
+  it('R41: a member cancel never stores or answers the mode', async () => {
+    const probe = newProbe();
+    const r = await cancelBy(withFlag(probe, true), consumer);
+    expect(r.ok, JSON.stringify(!r.ok && r.error)).toBe(true);
+    expect(modeOf(probe.completed[0]!.body)).toBeUndefined();
+    expect(r.ok && modeOf(r.value.body)).toBeUndefined();
+  });
+});
