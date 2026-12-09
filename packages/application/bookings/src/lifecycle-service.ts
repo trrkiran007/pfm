@@ -36,6 +36,7 @@ import { BookingEvents, chargeFacts, lifecyclePayload } from './events';
 import { toBookingDto, type BookingDto, type CancellationPreviewDto } from './dto';
 import { depositsOf, withDeposit } from './deposit-release';
 import { answerAsRead, oneAsRead } from './payment-refs';
+import { withDepositMode } from './read-decision';
 import { appendRefundDue, refundSplitPayload } from './refunds';
 import { bookingAudit } from './booking-service';
 import type { BookingsDeps, BookingsTx, R } from './ports';
@@ -165,6 +166,8 @@ export class BookingLifecycleService {
     const own = scope.own
       ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId })
       : null;
+    // R41 / OQ-314: a staff answer stores the deposit's release mode with it; the flag is read before the transaction opens.
+    const releaseFlag = scope.own ? null : await this.d.flags.isEnabled(scope.tenantId, 'bkg.deposit_release');
     const cancelled = await auditDenialAfter(this.d, actor, 'booking:delete', scope, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
@@ -189,7 +192,8 @@ export class BookingLifecycleService {
                       cancelBooking(b, { initiator, reason: input.reason, now, expectedVersion: input.version }),
                   }),
                 );
-                return { status: 200, body };
+                // R41 / OQ-314: stored with the first answer, so a replay answers it unchanged (ADR-0007); never to a member.
+                return { status: 200, body: releaseFlag === null ? body : withDepositMode(body, releaseFlag) };
               },
             ),
           ),
@@ -197,7 +201,7 @@ export class BookingLifecycleService {
       ),
     );
     // OQ-297 (F11): the answer carries the Receivables ids as GET does (their read runs after the transaction).
-    // I6 slice 10 fix (R37, R38): and the payment decision and (to staff) the deposit's release mode, as GET shows them.
+    // I6 slice 10 fix (R37, R38, R41): and the payment decision; to staff the stored release mode (read now only when none).
     return answerAsRead(
       this.d,
       { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
