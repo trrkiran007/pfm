@@ -48,7 +48,7 @@ const own = { ...staff, staff: false };
 describe('OQ-297 / R37 / R38 a booking write answer is the next GET', () => {
   it('OQ-297 / R38: a staff answer of a paid booking with a deposit carries the ids, the payment decision and the mode', async () => {
     const { d } = deps(true, ['confirmed']);
-    const r = await answerAsRead(d, staff, ok({ status: 200, body: paid }));
+    const r = await answerAsRead(d, staff, ok({ status: 200, body: paid, replayed: false }));
     expect(r.ok && r.value.body).toMatchObject({
       paymentRefs: REFS,
       paymentDecision: 'placed',

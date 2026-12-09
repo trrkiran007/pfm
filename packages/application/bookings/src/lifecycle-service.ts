@@ -35,7 +35,7 @@ import {
 import { BookingEvents, chargeFacts, lifecyclePayload } from './events';
 import { toBookingDto, type BookingDto, type CancellationPreviewDto } from './dto';
 import { depositsOf, withDeposit } from './deposit-release';
-import { answerWithPaymentRefs, withPaymentRefsOne } from './payment-refs';
+import { answerAsRead, oneAsRead } from './payment-refs';
 import { appendRefundDue, refundSplitPayload } from './refunds';
 import { bookingAudit } from './booking-service';
 import type { BookingsDeps, BookingsTx, R } from './ports';
@@ -154,10 +154,9 @@ export class BookingLifecycleService {
         );
       }
       // OQ-297 (F11): a replay answers like the first answer, with the booking's Receivables ids as GET shows them.
-      return answerWithPaymentRefs(
+      return answerAsRead(
         this.d,
-        scope.tenantId,
-        propertyId,
+        { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
         ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true }),
       );
     }
@@ -198,7 +197,12 @@ export class BookingLifecycleService {
       ),
     );
     // OQ-297 (F11): the answer carries the Receivables ids as GET does (their read runs after the transaction).
-    return answerWithPaymentRefs(this.d, scope.tenantId, propertyId, cancelled);
+    // I6 slice 10 fix (R37, R38): and the payment decision and (to staff) the deposit's release mode, as GET shows them.
+    return answerAsRead(
+      this.d,
+      { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
+      cancelled,
+    );
   }
 
   /**
@@ -395,7 +399,14 @@ export class BookingLifecycleService {
     );
     if (!written.ok) return written;
     // OQ-297 (F11): the Receivables ids as GET shows them, read after the transaction.
-    return ok(await withPaymentRefsOne(this.d, scope.tenantId, propertyId, written.value));
+    // I6 slice 10 fix (R37, R38): and the payment decision and (to staff) the deposit's release mode, as GET shows them.
+    return ok(
+      await oneAsRead(
+        this.d,
+        { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
+        written.value,
+      ),
+    );
   }
 
   /**
