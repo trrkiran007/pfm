@@ -284,6 +284,7 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking (fl
         decidedBy: 'staff',
         decidedAt: NOW.toISOString(),
         reason: null,
+        mode: 'manual',
       });
     }
     expect(probe.completed).toHaveLength(1);
@@ -411,7 +412,11 @@ describe('BKG-12 / OQ-220 staff release the deposit of an ended paid booking (fl
       input(),
       META,
     );
-    expect(replay.ok && replay.value).toEqual({ status: 200, body, replayed: true });
+    expect(replay.ok && replay.value).toEqual({
+      status: 200,
+      body: { ...body, deposit: { ...body.deposit, mode: 'manual' } },
+      replayed: true,
+    });
     const reused = await svc(probe, { statusCode: 200, requestHash: 'other', response: body }).release(
       manager,
       P,
