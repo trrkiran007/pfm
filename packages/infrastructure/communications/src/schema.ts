@@ -79,6 +79,9 @@ export const whatsappTemplate = communications.table('whatsapp_template', {
   ...common,
 });
 
+/** I7 slice 1 fix (R7 / OQ-349): the tables of migration 0116. */
+export const COMMUNICATIONS_REVISION_TABLES = ['notification_template_revision'] as const;
+
 /** COM-05: platform defaults (tenant and property NULL) and per-property overrides; DLT columns are R1 shape (OQ-319). */
 export const notificationTemplate = communications.table('notification_template', {
   id: uuid('id').primaryKey(),
@@ -92,5 +95,22 @@ export const notificationTemplate = communications.table('notification_template'
   whatsappTemplateId: uuid('whatsapp_template_id'),
   dltTemplateId: text('dlt_template_id'),
   dltStatus: text('dlt_status'),
+  ...common,
+});
+
+/** OQ-349: one append-only revision per template change (0116); ps_app never updates or deletes one. */
+export const notificationTemplateRevision = communications.table('notification_template_revision', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id'),
+  propertyId: uuid('property_id'),
+  templateId: uuid('template_id').notNull(),
+  templateVersion: integer('template_version').notNull(),
+  templateKey: text('template_key').notNull(),
+  channel: text('channel').notNull(),
+  language: text('language').notNull(),
+  subject: text('subject'),
+  body: text('body'),
+  whatsappTemplateId: uuid('whatsapp_template_id'),
+  change: text('change').notNull(),
   ...common,
 });

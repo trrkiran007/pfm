@@ -2,8 +2,9 @@ import { NOTICE_CATALOGUE, type ChannelKind, type WhatsAppApprovalStatus } from 
 
 /**
  * I7 slice 1 (COM-05, COM-15, NFR-15): the platform default texts, in English, externalised as data (one place to translate,
- * COM-14 is R2). Synthetic wording; no real person or organisation. The seeder writes them as the platform rows of migration
- * 0115; a property overrides them through the API. Loading them in a deployed environment is an operations step (proposed OQ).
+ * COM-14 is R2). Synthetic wording; no real person or organisation. Migration 0117 loads them as the platform rows (generated
+ * from these constants by infra/db/scripts/generate-communications-platform-templates.mjs; a parity test pins the migrated rows
+ * to them, R6 / OQ-348); a later wording change is a new migration. A property overrides them through the API.
  */
 export interface PlatformDefaultTemplate {
   readonly templateKey: string;
@@ -19,20 +20,15 @@ export interface PlatformWhatsAppMapping {
   readonly language: 'en';
   readonly variables: readonly string[];
   readonly bodyPreview: string;
-  /** The approval status the fake provider reports (development and tests); a real provider is synchronised (COM-15). */
+  /**
+   * The approval status the fake provider reports (development and tests). Migration 0117 loads every mapping `pending`; only a
+   * provider sync approves one (COM-15, R6 / OQ-348).
+   */
   readonly approvalStatus: WhatsAppApprovalStatus;
 }
 
 /** Per key: the subject (in-app title) and the one-paragraph message; the email adds a greeting and a sign-off. */
 const TEXT: Readonly<Record<string, { readonly subject: string; readonly line: string }>> = {
-  'identity.invitation': {
-    subject: 'You are invited to {{tenant.name}} on PropSquare',
-    line: 'You have been invited to join {{tenant.name}} as {{invitation.role}}. Accept the invitation before {{invitation.expiresAt}}: {{invitation.link}}',
-  },
-  'identity.otp': {
-    subject: 'Your PropSquare verification code',
-    line: 'Your verification code is {{otp.code}}. It expires at {{otp.expiresAt}}. Never share this code with anyone.',
-  },
   'receivables.invoice.issued': {
     subject: 'Invoice {{invoice.number}} for {{term.unit}} {{unit.code}}',
     line: 'Invoice {{invoice.number}} of {{invoice.total}} for {{term.unit}} {{unit.code}} is due on {{invoice.dueDate}}. View and pay: {{invoice.link}}',
@@ -205,7 +201,10 @@ const headline = (subject: string): string =>
     .replace(/[\s:]+$/, '')
     .trim() || 'a new notice';
 
-export const PLATFORM_DEFAULT_TEMPLATES: readonly PlatformDefaultTemplate[] = NOTICE_CATALOGUE.flatMap((e) =>
+/** R8 / OQ-350: the secret notices are not here; their texts are the domain's SECRET_TEMPLATES constants. */
+export const PLATFORM_DEFAULT_TEMPLATES: readonly PlatformDefaultTemplate[] = NOTICE_CATALOGUE.filter(
+  (e) => !e.secret,
+).flatMap((e) =>
   e.channels
     .filter((c): c is 'email' | 'in_app' => c === 'email' || c === 'in_app')
     .map((channel) => {

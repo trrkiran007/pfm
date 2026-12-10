@@ -15,6 +15,12 @@ export interface PgIdempotencyLedgerOptions {
   readonly schema: string;
   /** Claims older than this are expired: the key may be used again (ADR-0007 retention). */
   readonly retentionMs: number;
+  /**
+   * I7 slice 1 fix (OQ-352): for a ledger whose claim commits before the effect (a provider call with no transaction open), a
+   * claim with no answer older than this lease is taken over as new (the request that made it crashed). Unset: an unanswered
+   * claim stays in progress until the retention, as before.
+   */
+  readonly pendingLeaseMs?: number;
 }
 
 interface ClaimRow {
@@ -63,7 +69,10 @@ export class PgIdempotencyLedger implements IdempotencyLedger {
     const row = rows[0];
     if (!row) throw new Error('idempotency claim disappeared during the claim');
 
-    if (claim.now.getTime() - new Date(row.created_at).getTime() >= this.opts.retentionMs) {
+    const age = claim.now.getTime() - new Date(row.created_at).getTime();
+    const leaseOver =
+      row.status_code === null && this.opts.pendingLeaseMs !== undefined && age >= this.opts.pendingLeaseMs;
+    if (age >= this.opts.retentionMs || leaseOver) {
       await this.client.query(
         `UPDATE ${this.table} SET request_hash = $3, status_code = NULL, response = NULL, created_at = $4
           WHERE tenant_id = $1 AND key = $2`,
@@ -82,6 +91,17 @@ export class PgIdempotencyLedger implements IdempotencyLedger {
       );
     }
     return { kind: 'replay', status: row.status_code, body: row.response };
+  }
+
+  /**
+   * OQ-352: frees a claim that has no answer yet (the effect was refused or failed after a committed claim), so the same key
+   * may be used again at once. An answered claim is never released.
+   */
+  async release(claim: IdempotencyClaim): Promise<void> {
+    await this.client.query(`DELETE FROM ${this.table} WHERE tenant_id = $1 AND key = $2 AND status_code IS NULL`, [
+      claim.tenantId,
+      `${claim.actorId}:${claim.key}`,
+    ]);
   }
 
   async complete(

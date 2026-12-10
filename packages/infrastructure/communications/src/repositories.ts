@@ -1,15 +1,17 @@
 import type {
+  NotificationTemplateRevisionRepository,
   NotificationTemplateRepository,
   StoredTemplate,
   StoredWhatsAppMapping,
   TemplateContentRow,
+  TemplateRevision,
   WhatsAppMappingRepository,
 } from '@propsquare/application-communications';
 import type { ChannelKind, NotificationTemplate, WhatsAppApprovalStatus } from '@propsquare/domain-communications';
 import type { Clock } from '@propsquare/shared-kernel';
 import { and, asc, eq, inArray, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { NodePgDatabase } from 'drizzle-orm/node-postgres';
-import { notificationTemplate as nt, whatsappTemplate as wt } from './schema';
+import { notificationTemplate as nt, notificationTemplateRevision as ntr, whatsappTemplate as wt } from './schema';
 
 type Db = NodePgDatabase;
 
@@ -208,5 +210,36 @@ export class DrizzleWhatsAppMappingRepository implements WhatsAppMappingReposito
       .where(and(eq(wt.id, id), eq(wt.version, expectedVersion), isNull(wt.deletedAt)))
       .returning({ id: wt.id });
     return rows.length === 1;
+  }
+}
+
+/** OQ-349 (owner ruling R7): appends one revision in the transaction of the change; there is no update or delete. */
+export class DrizzleTemplateRevisionRepository implements NotificationTemplateRevisionRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly actorUserId: string | null,
+    private readonly clock: Clock,
+  ) {}
+
+  async append(r: TemplateRevision): Promise<void> {
+    const now = this.clock.now();
+    await this.db.insert(ntr).values({
+      id: r.id,
+      tenantId: r.tenantId,
+      propertyId: r.propertyId,
+      templateId: r.templateId,
+      templateVersion: r.templateVersion,
+      templateKey: r.templateKey,
+      channel: r.channel,
+      language: r.language,
+      subject: r.subject,
+      body: r.body,
+      whatsappTemplateId: r.whatsappTemplateId,
+      change: r.change,
+      createdAt: now,
+      updatedAt: now,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+    });
   }
 }

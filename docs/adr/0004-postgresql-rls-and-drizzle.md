@@ -76,3 +76,32 @@ through a narrow, single-purpose lookup and then continue under normal tenant co
 
 Section 5 "Isolation"; section 8 common columns; NFR-05, NFR-08, NFR-18; BR-ACC-01, BR-ACC-04,
 BR-BKG-01, BR-PRK-01, BR-MNY-01; BRD working rule 4; risk R-07.
+
+## Addendum (I7 slice 1 fix pass, 2026-12-10): platform rows with a NULL tenant
+
+Owner ruling R6 / OQ-348 (and OQ-347 of the I7 slice 1 report, renumbered OQ-348). Some tables hold rows that belong to the
+platform and are read by every tenant: `tenancy.feature_flag` defaults (0004), the `audit.audit_log` platform entries (0003), and
+in I7 the communications platform default templates, WhatsApp template mappings and their revisions (0115, 0116, 0117). The
+common column `tenant_id` is NULL on such a row. This is not an exception to "RLS on every tenant table": the pattern below keeps
+the table fail-closed and tenant-isolated.
+
+1. **Shape.** A table that mixes platform and tenant rows has `CHECK ((tenant_id IS NULL) = (property_id IS NULL))` when it is
+   property-scoped: a platform row has neither, a tenant row has both. A table of platform rows only CHECKs `tenant_id IS NULL`
+   (the column stays for a later per-tenant variant).
+2. **Read.** The SELECT policy admits the tenant's own rows, and the platform rows only to a transaction with a tenant in
+   context or in platform scope (`platform.is_platform_scope()`, ADR-0012). A transaction with no context reads no row at all,
+   platform rows included.
+3. **Write.** Platform rows are inserted and updated only in platform scope, or by a forward-only data migration run by
+   `ps_migrator` in CI (FORCE RLS lifted for that transaction only, as 0114 and 0117 do). A tenant can never insert a platform
+   row, update one, or turn its own row into one (the WITH CHECK clauses). The restrictive property policy narrows tenant rows to
+   the property in context.
+4. **No DELETE** for `ps_app` on such tables; tenant rows are soft deleted (BR-ACC-04) or, for append-only tables, never changed.
+   `ps_readonly` and `ps_system` have no access unless a later ADR grants a published view.
+5. **No cross-schema references.** A platform row is referenced only from its own schema (for example a template names its
+   WhatsApp mapping); other contexts never hold a foreign key or join to it (CLAUDE.md section 5).
+6. **Covered by the isolation suite.** Every such table has `@isolation` tests proving: every tenant reads the platform rows, no
+   context reads none, a tenant never writes or forges a platform row, and tenant rows stay within their tenant and property. The
+   global NFR-08 suite seeds one tenant row per tenant next to the platform rows.
+
+Platform scope is used sparingly: in communications only `WhatsAppTemplateAdminService` opens a platform-scope transaction (the
+mapping list and the provider sync, R8 / OQ-350, pinned by a test); the secret notice texts are domain constants, not rows.

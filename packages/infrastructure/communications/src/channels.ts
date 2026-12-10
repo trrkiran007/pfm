@@ -3,6 +3,7 @@ import type {
   EmailChannel,
   EmailMessage,
   WhatsAppChannel,
+  WhatsAppConsentQuery,
   WhatsAppMessage,
   WhatsAppTemplateDirectory,
 } from '@propsquare/application-communications';
@@ -102,5 +103,16 @@ export class NotConfiguredWhatsAppChannel implements WhatsAppChannel {
 export class NotConfiguredWhatsAppTemplateDirectory implements WhatsAppTemplateDirectory {
   async list(): Promise<{ ok: false }> {
     return { ok: false };
+  }
+}
+
+/**
+ * OQ-330 / OQ-355 (owner ruling R13): the WhatsApp consent record arrives in slice 2. Until then this named adapter answers that
+ * nobody has consented, in every environment, so no WhatsApp message (a test send included) is ever sent. Slice 2 rebinds the
+ * port to the consent store.
+ */
+export class NoRecordedConsent implements WhatsAppConsentQuery {
+  async hasConsent(_tenantId: string, _userId: string): Promise<boolean> {
+    return false;
   }
 }
