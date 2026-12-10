@@ -17,6 +17,8 @@ export const FeatureFlagKeys = [
   'rct.duplicate_reprint',
   // I6 slice 0 (BKG-12, OQ-220): deposit release after the event; with the flag off the deposit is released in full.
   'bkg.deposit_release',
+  // I7 slice 0 (COM-09, OQ-325, owner rule R1 / OQ-340): quiet hours; with the flag off nothing is held.
+  'com.quiet_hours',
 ] as const;
 export type FeatureFlagKey = (typeof FeatureFlagKeys)[number];
 
@@ -40,6 +42,8 @@ export const DEFAULT_FLAGS: Readonly<Record<FeatureFlagKey, boolean>> = {
   'rct.duplicate_reprint': true,
   // I6 slice 0 (OQ-220, migration 0090): on at platform level.
   'bkg.deposit_release': true,
+  // I7 slice 0 (OQ-325, migration 0114): off at platform level until a property sets its window.
+  'com.quiet_hours': false,
 };
 
 export type FlagState = Readonly<Record<FeatureFlagKey, boolean>>;
