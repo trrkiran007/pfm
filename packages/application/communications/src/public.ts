@@ -3,9 +3,9 @@
  * import this file and nothing else of communications.
  *
  * Notices are never requested through here: a producing context writes `<context>.notification.requested.v1` to its own
- * outbox (ADR-0005 forbids synchronous calls into Communications for notices). The one published command is
- * `SecretMessageCommand` (OQ-331), because an OTP or an invitation link is a secret that must never be stored in an outbox,
- * a table, a job or a log.
+ * outbox through its unit of work (ADR-0018, OQ-342). The one synchronous command ADR-0005 allows into Communications is
+ * `SecretMessageCommand` (ADR-0005 addendum A, OQ-331, OQ-343), because an OTP or an invitation link is a secret that must never
+ * be stored in an outbox, a table, a job or a log.
  */
 
 /** OQ-331: what a secret message carries. */
@@ -19,14 +19,23 @@ export const isSecretMessagePurpose = (value: unknown): value is SecretMessagePu
 export type SecretMessageChannel = 'email' | 'sms' | 'whatsapp';
 
 export interface SecretMessageRequest {
-  /** Null for a sign-in OTP before a tenant is chosen (identity users are global). */
+  /**
+   * Null for a sign-in OTP before a tenant is chosen (identity users are global). A tenantless request leaves no message row:
+   * it is sent and counted in metrics only (OQ-343).
+   */
   readonly tenantId: string | null;
   readonly propertyId: string | null;
-  /** The OTP challenge or invitation id. With the destination and channel, the idempotency key of the command. */
+  /**
+   * The id of this issuance of the OTP or invitation link, unique per issuance: a resend is a new issuance with a new id (OQ-343).
+   * With the destination and channel, the idempotency key of the command.
+   */
   readonly sourceId: string;
   readonly purpose: SecretMessagePurpose;
   readonly channel: SecretMessageChannel;
-  /** The destination address or number. Never stored in clear; only a masked form reaches the delivery log. */
+  /**
+   * The destination address or number. Stored only as a keyed HMAC (for the idempotency key) and a masked form for the delivery
+   * log; never in clear (OQ-343).
+   */
   readonly to: string;
   /** Passed to the provider in memory only: never stored, logged, traced or put in an event or job (OQ-331). */
   readonly secret: string;
@@ -34,15 +43,19 @@ export interface SecretMessageRequest {
   readonly expiresAt: string;
 }
 
-export interface SecretMessageOutcome {
-  /** `duplicate`: the same (source, destination, channel) was already accepted; nothing is sent again. */
-  readonly status: 'sent' | 'duplicate';
-  readonly messageId: string;
-}
+/**
+ * `duplicate`: the same (source, destination, channel) was already accepted; nothing is sent again. A tenantless request has no
+ * message row, so no message id (OQ-343).
+ */
+export type SecretMessageOutcome =
+  | { readonly status: 'sent' | 'duplicate'; readonly messageId: string }
+  | { readonly status: 'sent'; readonly messageId: null };
 
 /**
- * OQ-331 published command. Runs in Communications' own transaction, is idempotent on (source id, destination, channel) and may
- * fail on its own; the caller (identity) keeps its challenge or invitation and may retry.
+ * OQ-331 / OQ-343 published command (ADR-0005 addendum A). The caller (identity) calls it after its own transaction commits,
+ * never inside it. It runs in Communications' own transaction, is idempotent on (source id, destination HMAC, channel), may fail
+ * on its own (the caller keeps its challenge or invitation and may retry or resend), and is one hop: Communications never calls
+ * back into identity while serving it.
  */
 export interface SecretMessageCommand {
   send(request: SecretMessageRequest): Promise<SecretMessageOutcome>;
