@@ -84,24 +84,24 @@ export const codes = {
     404: ['NOT_FOUND'],
   },
   updateNotificationTemplate: {
-    400: ['VALIDATION_FAILED'],
+    400: ['VALIDATION_FAILED', 'TEMPLATE_MERGE_FIELD_UNKNOWN'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT'],
-    422: ['TEMPLATE_MERGE_FIELD_UNKNOWN', 'TEMPLATE_NOT_APPROVED', 'PROPERTY_ARCHIVED'],
+    422: ['TEMPLATE_NOT_APPROVED', 'PROPERTY_ARCHIVED'],
   },
   resetNotificationTemplate: {
     400: ['VALIDATION_FAILED'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    409: ['INVALID_STATE', 'VERSION_CONFLICT'],
+    409: ['INVALID_STATE', 'VERSION_CONFLICT', 'TEMPLATE_DEFAULT_MISSING'],
     422: ['PROPERTY_ARCHIVED'],
   },
   previewNotificationTemplate: {
-    400: ['VALIDATION_FAILED'],
+    400: ['VALIDATION_FAILED', 'TEMPLATE_MERGE_FIELD_UNKNOWN'],
     403: ['FORBIDDEN', 'MODULE_DISABLED'],
     404: ['NOT_FOUND'],
-    422: ['TEMPLATE_MERGE_FIELD_UNKNOWN', 'TEMPLATE_NOT_APPROVED'],
+    422: ['TEMPLATE_NOT_APPROVED'],
   },
   testSendNotificationTemplate: {
     400: ['VALIDATION_FAILED'],
@@ -112,7 +112,7 @@ export const codes = {
     429: ['RATE_LIMITED'],
     503: ['CHANNEL_UNAVAILABLE'],
   },
-  listWhatsAppTemplateMappings: { 404: ['NOT_FOUND'] },
+  listWhatsAppTemplateMappings: { 400: ['VALIDATION_FAILED'], 404: ['NOT_FOUND'] },
   syncWhatsAppTemplateMappings: { 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'], 503: ['CHANNEL_UNAVAILABLE'] },
 } as const;
 
@@ -144,8 +144,8 @@ export const examples = {
       rendered: {
         channel: 'email',
         subject: 'Booking confirmed: Party Hall',
-        text: 'Dear Asha Example,\n\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/bookings/01950000-0000-7000-8000-000000000004\n\nRegards,\nSample Residency',
-        html: 'Dear Asha Example,<br>\n<br>\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/bookings/01950000-0000-7000-8000-000000000004<br>\n<br>\nRegards,<br>\nSample Residency',
+        text: 'Dear Asha Example,\n\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/me/bookings/01950000-0000-7000-8000-000000000004\n\nRegards,\nSample Residency',
+        html: 'Dear Asha Example,<br>\n<br>\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/me/bookings/01950000-0000-7000-8000-000000000004<br>\n<br>\nRegards,<br>\nSample Residency',
       },
     },
   },
@@ -171,6 +171,7 @@ export const examples = {
           approvalStatus: 'paused',
         },
       ],
+      pageInfo: { nextCursor: null, hasNextPage: false },
     },
   },
   syncWhatsAppTemplateMappings: { response: { changed: 1, items: [mapping] } },

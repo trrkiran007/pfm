@@ -9,6 +9,7 @@ import {
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
   NotConfiguredWhatsAppTemplateDirectory,
+  NoRecordedConsent,
   PgCommunicationsUnitOfWork,
   PLATFORM_WHATSAPP_MAPPINGS,
 } from '@propsquare/infrastructure-communications';
@@ -706,7 +707,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
 
   // I7 slice 1 (COM-05, COM-08, COM-15, ADR-0018): templates. The channels are the fakes in development and test, and fail
   // closed elsewhere until the provider adapters (slice 3). WhatsApp consent (OQ-330) is recorded from slice 2: until then
-  // nobody has consented, so a WhatsApp test send is refused.
+  // the named NoRecordedConsent adapter answers that nobody has consented, so a WhatsApp test send is refused (R13 / OQ-355).
   const messaging = isLocal(env)
     ? {
         email: new FakeEmailChannel(),
@@ -729,7 +730,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     properties: { facts: (t: string, p: readonly string[]) => tenancyQueries.getPropertyMessagingFacts(t, p) },
     modules: { isEnabled: (t: string, p: string) => tenancyQueries.isModuleEnabled(t, p, 'communications') },
     contacts: userContacts,
-    consent: { hasConsent: async () => false },
+    consent: new NoRecordedConsent(),
     email: messaging?.email ?? new NotConfiguredEmailChannel(),
     whatsapp: messaging?.whatsapp ?? new NotConfiguredWhatsAppChannel(),
     whatsappDirectory: messaging?.whatsappDirectory ?? new NotConfiguredWhatsAppTemplateDirectory(),

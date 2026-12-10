@@ -4279,6 +4279,28 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/properties/{propertyId}/bookings/{bookingId}/deposit-release': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Release, partly release or forfeit the deposit of an ended booking (staff, booking:update; flag bkg.deposit_release)
+     * @description BKG-12 / OQ-220 / OQ-225 / R13 (I6 slice 8). Once the booking ended (confirmed past its end, checked_in, completed or no_show), staff decide its deposit once: `released` is the integer paise given back as account credit (at most the deposit held; the whole deposit releases it, less keeps the rest, 0 forfeits it) and any deduction needs a `reason` (1 to 300 characters after trimming; never shown to the member, kept in the audit as its length only). The decision is final and does not change the booking's version; it is announced by bookings.deposit.released.v1 (ids and paise, no reason) in the same transaction, and Receivables credits the released amount to the booking's account as a deposit_release credit (applied first to anything the booking invoice still owes), never more than the deposit the invoice received. Idempotency-Key required: the same key answers the first decision; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Flag bkg.deposit_release (platform default on): off is 404 FEATURE_DISABLED and the system then releases every ended deposit in full. Refused: a booking that has not ended, was cancelled, rejected, expired or held (its deposit was refunded or never taken), took no deposit, whose deposit was already decided, or whose payment names no account is 409 INVALID_STATE; a stale version is 409 VERSION_CONFLICT; more than the deposit held is 422 DEPOSIT_RELEASE_EXCEEDS_HELD; a deduction without a reason is 400 VALIDATION_FAILED; consumers, accountants and auditors are 403 FORBIDDEN; a deduction or forfeiture (released below held) needs booking.deposit_deduction:update, held by the tenant admin and the property manager only (OQ-299), so front desk releases in full only and its deduction is 403 FORBIDDEN; another property's or tenant's booking, or none, is 404 (logged once, BR-ACC-01); the bookings module disabled is 403 MODULE_DISABLED.
+     *
+     *     Requirements: BKG-12, BKG-10, BR-BKG-09, BR-ACC-01, OQ-220, OQ-225
+     */
+    post: operations['releaseBookingDeposit'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   '/api/v1/properties/{propertyId}/notification-templates': {
     parameters: {
       query?: never;
@@ -4288,7 +4310,7 @@ export interface paths {
     };
     /**
      * The effective template of every offered notice per channel (staff)
-     * @description COM-05 / COM-08 (I7 slice 1). One item per notice key, channel and language the property offers (its notificationTypes; secret notices such as the OTP and the invitation never appear): the property override when there is one (`source` property), otherwise the platform default (`source` platform). Each names its merge-field allowlist; a WhatsApp item shows its provider mapping, approval status, whether it is usable (approved only, OQ-334) and the approved mappings of the key a property may choose. A bounded list: never more than one page. Staff with announcement read (tenant admin, property manager, accountant, front desk, auditor); a consumer is 403 FORBIDDEN (OQ-338); another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
+     * @description COM-05 / COM-08 (I7 slice 1). One item per notice key, channel and language the property offers (its notificationTypes; secret notices such as the OTP and the invitation never appear): the property override when there is one (`source` property), otherwise the platform default (`source` platform). Each names its merge-field allowlist; a WhatsApp item shows its provider mapping, approval status, whether it is usable (approved only, OQ-334) and the approved mappings of the key a property may choose. Ordered by catalogue key, channel and language; `limit` (default and at most 200) and `cursor` page it (m6), a cursor not from this list is 400 VALIDATION_FAILED. Staff with notification_template read (tenant admin, property manager, accountant, front desk, auditor; OQ-351); a consumer is 403 FORBIDDEN (OQ-338); another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
      *
      *     Requirements: COM-05, COM-08, COM-15, OQ-334, OQ-338, API-08
      */
@@ -4311,7 +4333,7 @@ export interface paths {
     get?: never;
     /**
      * Edit a template; editing a platform default creates the property override
-     * @description COM-05 / OQ-334 (I7 slice 1). Email and in-app: a new subject (the in-app title, one line, at most 200 characters) and body (at most 5,000 characters for email, 1,000 for in-app); a field left out keeps its text. Only merge fields of the notice's allowlist are accepted (422 TEMPLATE_MERGE_FIELD_UNKNOWN naming the field); a malformed placeholder is 400 VALIDATION_FAILED. WhatsApp: only `whatsappTemplateId`, an approved mapping of the same notice and language (another notice is 400, an unapproved one 422 TEMPLATE_NOT_APPROVED); free WhatsApp text is 400. Editing a platform default (its `version`) creates the property override (version 1) and leaves the default unchanged; an override is updated in place. A stale version, or a default edited while an override exists, is 409 VERSION_CONFLICT. Tenant admin and property manager only (OQ-338); an archived property is 422 PROPERTY_ARCHIVED. Audited.
+     * @description COM-05 / OQ-334 (I7 slice 1). Email and in-app: a new subject (the in-app title, one line, at most 200 characters) and body (at most 5,000 characters for email, 1,000 for in-app); a field left out keeps its text. Only merge fields of the notice's allowlist are accepted (400 TEMPLATE_MERGE_FIELD_UNKNOWN naming the field, OQ-353); a malformed placeholder is 400 VALIDATION_FAILED. WhatsApp: only `whatsappTemplateId`, an approved mapping of the same notice and language (another notice is 400, an unapproved one 422 TEMPLATE_NOT_APPROVED); free WhatsApp text is 400. Editing a platform default (its `version`) creates the property override (version 1) and leaves the default unchanged; an override is updated in place. A stale version, or a default edited while an override exists, is 409 VERSION_CONFLICT. Tenant admin and property manager only (notification_template update, OQ-338, OQ-351); an archived property is 422 PROPERTY_ARCHIVED. Audited; every create and edit also keeps an append-only revision (OQ-349).
      *
      *     Requirements: COM-05, COM-15, OQ-334, OQ-338, BR-ACC-01
      */
@@ -4334,7 +4356,7 @@ export interface paths {
     put?: never;
     /**
      * Remove the property override; the platform default applies again
-     * @description COM-05 (I7 slice 1). Removes the override (kept as a soft-deleted row) and answers the platform default now in force. A platform default cannot be reset (409 INVALID_STATE); a stale version is 409 VERSION_CONFLICT. Tenant admin and property manager only. Audited.
+     * @description COM-05 (I7 slice 1). Removes the override (kept as a soft-deleted row) and answers the platform default now in force. A platform default cannot be reset (409 INVALID_STATE); with no platform default of the same notice, channel and language to fall back to it is 409 TEMPLATE_DEFAULT_MISSING and the override stays (OQ-348); a stale version is 409 VERSION_CONFLICT. Tenant admin and property manager only. Audited; the reset keeps a revision (OQ-349).
      *
      *     Requirements: COM-05, OQ-338, BR-ACC-04
      */
@@ -4356,7 +4378,7 @@ export interface paths {
     put?: never;
     /**
      * Render a template (or a draft of it) with synthetic sample data
-     * @description COM-05 (I7 slice 1). Renders the stored template, or the draft subject and body given (WhatsApp: the given approved mapping), with synthetic sample values only: money in Indian grouping, dates DD-MM-YYYY, instants in the property timezone, every value HTML-escaped in the email HTML. Nothing is stored or audited. A draft naming an unknown merge field is 422 TEMPLATE_MERGE_FIELD_UNKNOWN; an unapproved WhatsApp mapping is 422 TEMPLATE_NOT_APPROVED. Tenant admin and property manager only.
+     * @description COM-05 (I7 slice 1). Renders the stored template, or the draft subject and body given (WhatsApp: the given approved mapping), with synthetic sample values only: money in Indian grouping, dates DD-MM-YYYY, instants in the property timezone, every value HTML-escaped in the email HTML. Nothing is stored or audited. A draft naming an unknown merge field is 400 TEMPLATE_MERGE_FIELD_UNKNOWN (OQ-353); an unapproved WhatsApp mapping, or one of another language, is 422 TEMPLATE_NOT_APPROVED. Tenant admin and property manager only (notification_template update, OQ-351).
      *
      *     Requirements: COM-05, COM-15, NFR-15, OQ-338
      */
@@ -4378,7 +4400,7 @@ export interface paths {
     put?: never;
     /**
      * Send the template with sample data to the caller's own verified contact
-     * @description COM-05 / OQ-330 (I7 slice 1). Email: to the caller's own verified email (none is 422 UNVERIFIED_IDENTIFIER). WhatsApp: the approved mapping (otherwise 422 TEMPLATE_NOT_APPROVED) to the caller's own verified mobile, only with the caller's recorded WhatsApp consent (422 WHATSAPP_CONSENT_REQUIRED). In-app has no test send (409 INVALID_STATE; preview it). The destination is answered masked and never stored or audited. At most 10 test sends per user per hour (429 RATE_LIMITED). Idempotency-Key required: the same key answers the first send without sending again; a provider that cannot send now is 503 CHANNEL_UNAVAILABLE and leaves the key unused. Tenant admin and property manager only. Audited.
+     * @description COM-05 / OQ-330 (I7 slice 1). Email: to the caller's own verified email (none is 422 UNVERIFIED_IDENTIFIER). WhatsApp: the approved mapping (otherwise 422 TEMPLATE_NOT_APPROVED) to the caller's own verified mobile, only with the caller's recorded WhatsApp consent (422 WHATSAPP_CONSENT_REQUIRED). In-app has no test send (409 INVALID_STATE; preview it). The destination is answered masked and never stored or audited. At most 10 test sends per user per hour (429 RATE_LIMITED). Idempotency-Key required: the key is claimed before the provider is called; the same key answers the first send without sending again, and while the first is still in progress it is 409 IDEMPOTENCY_IN_PROGRESS (a claim left unanswered for two minutes is taken over, OQ-352); a refusal or a provider that cannot send now (503 CHANNEL_UNAVAILABLE) releases the key. Tenant admin and property manager only. Audited.
      *
      *     Requirements: COM-05, COM-15, OQ-330, OQ-338, NFR-07
      */
@@ -4398,9 +4420,9 @@ export interface paths {
     };
     /**
      * WhatsApp template mappings and their approval status (platform admin)
-     * @description COM-15 / OQ-334 (I7 slice 1). The provider template each notice maps to, its ordered variables and the approval status last synchronised from the provider. Platform admin only; anyone else is 404.
+     * @description COM-15 / OQ-334 (I7 slice 1). The provider template each notice maps to, its ordered variables and the approval status last synchronised from the provider. Migration 0117 loads every mapping pending (OQ-348). Ordered by notice key, provider template name and language; `limit` (default and at most 200) and `cursor` page it, `fields` trims the items (m6, API-08). Platform admin only; anyone else is 404.
      *
-     *     Requirements: COM-15, ADM-05, OQ-334
+     *     Requirements: COM-15, ADM-05, OQ-334, API-08
      */
     get: operations['listWhatsAppTemplateMappings'];
     put?: never;
@@ -4427,28 +4449,6 @@ export interface paths {
      *     Requirements: COM-15, ADM-05, OQ-334
      */
     post: operations['syncWhatsAppTemplateMappings'];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  '/api/v1/properties/{propertyId}/bookings/{bookingId}/deposit-release': {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /**
-     * Release, partly release or forfeit the deposit of an ended booking (staff, booking:update; flag bkg.deposit_release)
-     * @description BKG-12 / OQ-220 / OQ-225 / R13 (I6 slice 8). Once the booking ended (confirmed past its end, checked_in, completed or no_show), staff decide its deposit once: `released` is the integer paise given back as account credit (at most the deposit held; the whole deposit releases it, less keeps the rest, 0 forfeits it) and any deduction needs a `reason` (1 to 300 characters after trimming; never shown to the member, kept in the audit as its length only). The decision is final and does not change the booking's version; it is announced by bookings.deposit.released.v1 (ids and paise, no reason) in the same transaction, and Receivables credits the released amount to the booking's account as a deposit_release credit (applied first to anything the booking invoice still owes), never more than the deposit the invoice received. Idempotency-Key required: the same key answers the first decision; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Flag bkg.deposit_release (platform default on): off is 404 FEATURE_DISABLED and the system then releases every ended deposit in full. Refused: a booking that has not ended, was cancelled, rejected, expired or held (its deposit was refunded or never taken), took no deposit, whose deposit was already decided, or whose payment names no account is 409 INVALID_STATE; a stale version is 409 VERSION_CONFLICT; more than the deposit held is 422 DEPOSIT_RELEASE_EXCEEDS_HELD; a deduction without a reason is 400 VALIDATION_FAILED; consumers, accountants and auditors are 403 FORBIDDEN; a deduction or forfeiture (released below held) needs booking.deposit_deduction:update, held by the tenant admin and the property manager only (OQ-299), so front desk releases in full only and its deduction is 403 FORBIDDEN; another property's or tenant's booking, or none, is 404 (logged once, BR-ACC-01); the bookings module disabled is 403 MODULE_DISABLED.
-     *
-     *     Requirements: BKG-12, BKG-10, BR-BKG-09, BR-ACC-01, OQ-220, OQ-225
-     */
-    post: operations['releaseBookingDeposit'];
     delete?: never;
     options?: never;
     head?: never;
@@ -9349,6 +9349,17 @@ export interface components {
        */
       asOf: string;
     };
+    ReleaseBookingDeposit: {
+      /** @description Current version of the record (optimistic locking). */
+      version: number;
+      /**
+       * @description Integer paise given back as account credit; 0 forfeits the deposit.
+       * @example 50000
+       */
+      released: string;
+      /** @description Required (1 to 300 characters after trimming, counted as code points) when less than the deposit is released; when sent it must hold 1 to 300; never shown to the member. */
+      reason?: string | null;
+    };
     /** @enum {string} */
     TemplateChannel: 'in_app' | 'email' | 'whatsapp';
     /** @enum {string|null} */
@@ -9402,7 +9413,7 @@ export interface components {
     };
     NotificationTemplates: {
       items: components['schemas']['NotificationTemplate'][];
-      /** @description A bounded list (one item per offered key, channel and language): never more than one page. */
+      /** @description A bounded list (one item per offered key, channel and language), paged by `limit` and `cursor`. */
       pageInfo: {
         nextCursor: string | null;
         hasNextPage: boolean;
@@ -9498,21 +9509,14 @@ export interface components {
     };
     WhatsAppTemplateMappings: {
       items: components['schemas']['WhatsAppTemplateMapping'][];
+      pageInfo: {
+        nextCursor: string | null;
+        hasNextPage: boolean;
+      };
     };
     WhatsAppTemplateSync: {
       changed: number;
       items: components['schemas']['WhatsAppTemplateMapping'][];
-    };
-    ReleaseBookingDeposit: {
-      /** @description Current version of the record (optimistic locking). */
-      version: number;
-      /**
-       * @description Integer paise given back as account credit; 0 forfeits the deposit.
-       * @example 50000
-       */
-      released: string;
-      /** @description Required (1 to 300 characters after trimming, counted as code points) when less than the deposit is released; when sent it must hold 1 to 300; never shown to the member. */
-      reason?: string | null;
     };
   };
   responses: never;
@@ -38594,6 +38598,213 @@ export interface operations {
       };
     };
   };
+  releaseBookingDeposit: {
+    parameters: {
+      query?: never;
+      header: {
+        'x-client-version'?: string;
+        'idempotency-key': string;
+      };
+      path: {
+        propertyId: string;
+        bookingId: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        /**
+         * @example {
+         *       "version": 3,
+         *       "released": "70000",
+         *       "reason": "Broken chair"
+         *     }
+         */
+        'application/json': components['schemas']['ReleaseBookingDeposit'];
+      };
+    };
+    responses: {
+      /** @description Release, partly release or forfeit the deposit of an ended booking (staff, booking:update; flag bkg.deposit_release) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
+           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
+           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
+           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
+           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
+           *       "startsAt": "2026-12-07T04:30:00Z",
+           *       "endsAt": "2026-12-07T06:30:00Z",
+           *       "headCount": 1,
+           *       "exclusive": true,
+           *       "status": "completed",
+           *       "fee": "100000",
+           *       "tax": "18000",
+           *       "deposit": "100000",
+           *       "refund": "0",
+           *       "currency": "INR",
+           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
+           *       "createdByKind": "consumer",
+           *       "decisionReason": null,
+           *       "cancelInitiator": null,
+           *       "cancelReason": null,
+           *       "version": 3,
+           *       "holdExpiresAt": null,
+           *       "paymentOption": "online",
+           *       "roundOff": "-40",
+           *       "total": "217960",
+           *       "charge": {
+           *         "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
+           *         "taxRateBp": 1800,
+           *         "hsnSac": "999652",
+           *         "lineDescription": "Amenity booking",
+           *         "collectingEntityId": "0196f3c0-6666-7aaa-8bbb-000000000006",
+           *         "roundOffEnabled": true,
+           *         "pricedOn": "2026-12-01"
+           *       },
+           *       "refundSplit": null,
+           *       "depositRelease": {
+           *         "state": "partially_released",
+           *         "held": "100000",
+           *         "released": "70000",
+           *         "deducted": "30000",
+           *         "decidedBy": "staff",
+           *         "decidedAt": "2026-12-07T08:00:00Z",
+           *         "reason": "Broken chair"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['Booking'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, IDEMPOTENCY_IN_PROGRESS. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VERSION_CONFLICT",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: DEPOSIT_RELEASE_EXCEEDS_HELD, IDEMPOTENCY_KEY_REUSED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "DEPOSIT_RELEASE_EXCEEDS_HELD",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
   listNotificationTemplates: {
     parameters: {
       query?: {
@@ -38601,6 +38812,8 @@ export interface operations {
         include?: string;
         templateKey?: string;
         channel?: components['schemas']['TemplateChannel'];
+        limit?: number;
+        cursor?: string;
       };
       header?: {
         'x-client-version'?: string;
@@ -38849,7 +39062,7 @@ export interface operations {
           'application/json': components['schemas']['NotificationTemplate'];
         };
       };
-      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, TEMPLATE_MERGE_FIELD_UNKNOWN. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -38943,7 +39156,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: TEMPLATE_MERGE_FIELD_UNKNOWN, TEMPLATE_NOT_APPROVED, PROPERTY_ARCHIVED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: TEMPLATE_NOT_APPROVED, PROPERTY_ARCHIVED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -38952,7 +39165,7 @@ export interface operations {
           /**
            * @example {
            *       "error": {
-           *         "code": "TEMPLATE_MERGE_FIELD_UNKNOWN",
+           *         "code": "TEMPLATE_NOT_APPROVED",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
@@ -39099,7 +39312,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT. */
+      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT, TEMPLATE_DEFAULT_MISSING. */
       409: {
         headers: {
           [name: string]: unknown;
@@ -39190,15 +39403,15 @@ export interface operations {
            *       "rendered": {
            *         "channel": "email",
            *         "subject": "Booking confirmed: Party Hall",
-           *         "text": "Dear Asha Example,\n\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/bookings/01950000-0000-7000-8000-000000000004\n\nRegards,\nSample Residency",
-           *         "html": "Dear Asha Example,<br>\n<br>\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/bookings/01950000-0000-7000-8000-000000000004<br>\n<br>\nRegards,<br>\nSample Residency"
+           *         "text": "Dear Asha Example,\n\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/me/bookings/01950000-0000-7000-8000-000000000004\n\nRegards,\nSample Residency",
+           *         "html": "Dear Asha Example,<br>\n<br>\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/me/bookings/01950000-0000-7000-8000-000000000004<br>\n<br>\nRegards,<br>\nSample Residency"
            *       }
            *     }
            */
           'application/json': components['schemas']['NotificationTemplatePreview'];
         };
       };
-      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, TEMPLATE_MERGE_FIELD_UNKNOWN. */
       400: {
         headers: {
           [name: string]: unknown;
@@ -39273,7 +39486,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: TEMPLATE_MERGE_FIELD_UNKNOWN, TEMPLATE_NOT_APPROVED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: TEMPLATE_NOT_APPROVED. */
       422: {
         headers: {
           [name: string]: unknown;
@@ -39282,7 +39495,7 @@ export interface operations {
           /**
            * @example {
            *       "error": {
-           *         "code": "TEMPLATE_MERGE_FIELD_UNKNOWN",
+           *         "code": "TEMPLATE_NOT_APPROVED",
            *         "message": "The request was refused; see the stable code.",
            *         "details": [],
            *         "requestId": "req-example-0001"
@@ -39491,7 +39704,12 @@ export interface operations {
   };
   listWhatsAppTemplateMappings: {
     parameters: {
-      query?: never;
+      query?: {
+        fields?: string;
+        include?: string;
+        limit?: number;
+        cursor?: string;
+      };
       header?: {
         'x-client-version'?: string;
       };
@@ -39545,10 +39763,33 @@ export interface operations {
            *           "version": 2,
            *           "updatedAt": "2026-12-10T04:30:00.000Z"
            *         }
-           *       ]
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
            *     }
            */
           'application/json': components['schemas']['WhatsAppTemplateMappings'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
       /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
@@ -39707,213 +39948,6 @@ export interface operations {
            *       }
            *     }
            */
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-    };
-  };
-  releaseBookingDeposit: {
-    parameters: {
-      query?: never;
-      header: {
-        'x-client-version'?: string;
-        'idempotency-key': string;
-      };
-      path: {
-        propertyId: string;
-        bookingId: string;
-      };
-      cookie?: never;
-    };
-    requestBody: {
-      content: {
-        /**
-         * @example {
-         *       "version": 3,
-         *       "released": "70000",
-         *       "reason": "Broken chair"
-         *     }
-         */
-        'application/json': components['schemas']['ReleaseBookingDeposit'];
-      };
-    };
-    responses: {
-      /** @description Release, partly release or forfeit the deposit of an ended booking (staff, booking:update; flag bkg.deposit_release) */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          /**
-           * @example {
-           *       "id": "0196f3b0-2222-7ccc-8ddd-000000000002",
-           *       "propertyId": "0196f3a0-1111-7aaa-8bbb-000000000001",
-           *       "amenityId": "0196f3a1-7c2e-7d4b-8a11-5e0c9b7d2f01",
-           *       "unitId": "0196f3d0-4444-7eee-8fff-000000000004",
-           *       "memberId": "0196f3c0-3333-7ddd-8eee-000000000003",
-           *       "startsAt": "2026-12-07T04:30:00Z",
-           *       "endsAt": "2026-12-07T06:30:00Z",
-           *       "headCount": 1,
-           *       "exclusive": true,
-           *       "status": "completed",
-           *       "fee": "100000",
-           *       "tax": "18000",
-           *       "deposit": "100000",
-           *       "refund": "0",
-           *       "currency": "INR",
-           *       "termsHash": "4f1c2e9a7b3d5e6f8a0b1c2d3e4f5a6b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f",
-           *       "createdByKind": "consumer",
-           *       "decisionReason": null,
-           *       "cancelInitiator": null,
-           *       "cancelReason": null,
-           *       "version": 3,
-           *       "holdExpiresAt": null,
-           *       "paymentOption": "online",
-           *       "roundOff": "-40",
-           *       "total": "217960",
-           *       "charge": {
-           *         "chargeHeadId": "0196f3c0-5555-7aaa-8bbb-000000000005",
-           *         "taxRateBp": 1800,
-           *         "hsnSac": "999652",
-           *         "lineDescription": "Amenity booking",
-           *         "collectingEntityId": "0196f3c0-6666-7aaa-8bbb-000000000006",
-           *         "roundOffEnabled": true,
-           *         "pricedOn": "2026-12-01"
-           *       },
-           *       "refundSplit": null,
-           *       "depositRelease": {
-           *         "state": "partially_released",
-           *         "held": "100000",
-           *         "released": "70000",
-           *         "deducted": "30000",
-           *         "decidedBy": "staff",
-           *         "decidedAt": "2026-12-07T08:00:00Z",
-           *         "reason": "Broken chair"
-           *       }
-           *     }
-           */
-          'application/json': components['schemas']['Booking'];
-        };
-      };
-      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID. */
-      400: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          /**
-           * @example {
-           *       "error": {
-           *         "code": "VALIDATION_FAILED",
-           *         "message": "The request was refused; see the stable code.",
-           *         "details": [],
-           *         "requestId": "req-example-0001"
-           *       }
-           *     }
-           */
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
-      401: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
-      403: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          /**
-           * @example {
-           *       "error": {
-           *         "code": "FORBIDDEN",
-           *         "message": "The request was refused; see the stable code.",
-           *         "details": [],
-           *         "requestId": "req-example-0001"
-           *       }
-           *     }
-           */
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND, FEATURE_DISABLED. */
-      404: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          /**
-           * @example {
-           *       "error": {
-           *         "code": "NOT_FOUND",
-           *         "message": "The request was refused; see the stable code.",
-           *         "details": [],
-           *         "requestId": "req-example-0001"
-           *       }
-           *     }
-           */
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-      /** @description Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT, INVALID_STATE, IDEMPOTENCY_IN_PROGRESS. */
-      409: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          /**
-           * @example {
-           *       "error": {
-           *         "code": "VERSION_CONFLICT",
-           *         "message": "The request was refused; see the stable code.",
-           *         "details": [],
-           *         "requestId": "req-example-0001"
-           *       }
-           *     }
-           */
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-      /** @description Request body too large (PAYLOAD_TOO_LARGE) */
-      413: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: DEPOSIT_RELEASE_EXCEEDS_HELD, IDEMPOTENCY_KEY_REUSED. */
-      422: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          /**
-           * @example {
-           *       "error": {
-           *         "code": "DEPOSIT_RELEASE_EXCEEDS_HELD",
-           *         "message": "The request was refused; see the stable code.",
-           *         "details": [],
-           *         "requestId": "req-example-0001"
-           *       }
-           *     }
-           */
-          'application/json': components['schemas']['ErrorEnvelope'];
-        };
-      };
-      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
-      426: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };

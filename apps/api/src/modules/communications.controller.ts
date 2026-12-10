@@ -3,6 +3,7 @@ import type { RequestMeta } from '@propsquare/application-kernel';
 import {
   NotificationTemplateListQuery,
   PreviewNotificationTemplateBody,
+  WhatsAppTemplateMappingListQuery,
   ResetNotificationTemplateBody,
   UpdateNotificationTemplateBody,
 } from '@propsquare/contracts';
@@ -30,11 +31,17 @@ export class NotificationTemplatesController {
     @Meta() meta: RequestMeta,
   ) {
     const q = parse(NotificationTemplateListQuery, query);
-    const items = unwrap(
-      await this.s.communications.templates.list(actor, id, { templateKey: q.templateKey, channel: q.channel }, meta),
+    const page = unwrap(
+      await this.s.communications.templates.page(
+        actor,
+        id,
+        { templateKey: q.templateKey, channel: q.channel },
+        { limit: q.limit, cursor: q.cursor },
+        meta,
+      ),
     );
     const fields = parseList(q.fields);
-    return { items: items.map((i) => shape({ ...i }, fields)), pageInfo: pageInfo(null) };
+    return { items: page.items.map((i) => shape({ ...i }, fields)), pageInfo: pageInfo(page.nextCursor) };
   }
 
   @Put(':propertyId/notification-templates/:templateId')
@@ -121,8 +128,14 @@ export class PlatformMessagingController {
   constructor(@Inject(SERVICES) private readonly s: AppServices) {}
 
   @Get('whatsapp-templates')
-  async list(@CurrentActor() actor: Actor) {
-    return { items: unwrap(await this.s.communications.whatsappTemplates.list(actor)) };
+  async list(@CurrentActor() actor: Actor, @Query() query: unknown) {
+    // m6 / API-08: the platform mapping list pages by limit and cursor and honours fields.
+    const q = parse(WhatsAppTemplateMappingListQuery, query);
+    const page = unwrap(
+      await this.s.communications.whatsappTemplates.page(actor, { limit: q.limit, cursor: q.cursor }),
+    );
+    const fields = parseList(q.fields);
+    return { items: page.items.map((i) => shape({ ...i }, fields)), pageInfo: pageInfo(page.nextCursor) };
   }
 
   @Post('whatsapp-templates/sync')

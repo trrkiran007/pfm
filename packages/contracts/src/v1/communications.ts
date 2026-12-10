@@ -5,8 +5,8 @@ import { ReadParamsSchema, VersionSchema } from './shared';
 
 /**
  * I7 slice 1 (COM-05, COM-08, COM-15, OQ-334, OQ-338): notification templates and the platform's WhatsApp template mappings.
- * Transport shape only: the merge-field allowlist of each key is a business rule (422 TEMPLATE_MERGE_FIELD_UNKNOWN); a malformed
- * placeholder is 400 VALIDATION_FAILED from the use case.
+ * Transport shape only: the merge-field allowlist of each key is a rule of the domain (400 TEMPLATE_MERGE_FIELD_UNKNOWN, owner
+ * ruling R11 / OQ-353); a malformed placeholder is 400 VALIDATION_FAILED from the use case.
  */
 export const TemplateChannelSchema = z.enum(['in_app', 'email', 'whatsapp']).openapi('TemplateChannel');
 export const WhatsAppApprovalStatusSchema = z
@@ -29,10 +29,27 @@ const BodySchema = z.string().min(1).max(5000);
 
 export const NotificationTemplateParams = z.object({ propertyId: UuidV7Schema, templateId: UuidV7Schema });
 
+/** m6 / API-08: both template lists are bounded; one page holds the whole list by default. */
+const PageLimit = z.coerce.number().int().min(1).max(200).default(200);
+const PageCursor = z
+  .string()
+  .min(1)
+  .max(1024)
+  .optional()
+  .openapi({ description: 'The `nextCursor` of the previous page.' });
+const PageInfoSchema = z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() });
+
 export const NotificationTemplateListQuery = ReadParamsSchema.extend({
   templateKey: TemplateKeySchema.optional(),
   channel: TemplateChannelSchema.optional(),
+  limit: PageLimit,
+  cursor: PageCursor,
 }).openapi('NotificationTemplateListQuery');
+
+export const WhatsAppTemplateMappingListQuery = ReadParamsSchema.extend({
+  limit: PageLimit,
+  cursor: PageCursor,
+}).openapi('WhatsAppTemplateMappingListQuery');
 
 export const WhatsAppChoiceSchema = z
   .object({
@@ -79,8 +96,8 @@ export const NotificationTemplateSchema = z
 export const NotificationTemplatesResponse = z
   .object({
     items: z.array(NotificationTemplateSchema),
-    pageInfo: z.object({ nextCursor: z.string().nullable(), hasNextPage: z.boolean() }).openapi({
-      description: 'A bounded list (one item per offered key, channel and language): never more than one page.',
+    pageInfo: PageInfoSchema.openapi({
+      description: 'A bounded list (one item per offered key, channel and language), paged by `limit` and `cursor`.',
     }),
   })
   .openapi('NotificationTemplates');
@@ -163,7 +180,7 @@ export const WhatsAppTemplateMappingSchema = z
   .openapi('WhatsAppTemplateMapping');
 
 export const WhatsAppTemplateMappingsResponse = z
-  .object({ items: z.array(WhatsAppTemplateMappingSchema) })
+  .object({ items: z.array(WhatsAppTemplateMappingSchema), pageInfo: PageInfoSchema })
   .openapi('WhatsAppTemplateMappings');
 
 export const WhatsAppTemplateSyncResponse = z
