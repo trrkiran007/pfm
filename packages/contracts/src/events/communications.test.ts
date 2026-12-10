@@ -92,7 +92,7 @@ describe('ADR-0018 / OQ-332 the request payload (producers strict)', () => {
         recipient: { kind: 'member', memberId: MEMBER },
         channel: null,
         unitId: null,
-        data: { bookingId: ID, startsAt: '2026-11-23T10:00:00Z', headCount: 4, paid: true, refundMinor: null },
+        data: { bookingId: ID, startsAt: '2026-11-23T10:00:00Z', headCount: 4, refundMinor: null },
       }),
     ).toBe(true);
   });
@@ -126,18 +126,18 @@ describe('ADR-0018 / OQ-332 the request payload (producers strict)', () => {
   });
 
   it('CLAUDE.md section 10: template data never carries a name, contact point, document number, secret or free text', () => {
-    for (const key of [
-      'memberName',
-      'mobile',
-      'phoneNo',
-      'email',
-      'address',
-      'otp',
-      'token',
-      'secret',
-      'invoiceNumber',
+    for (const [key, value] of [
+      ['memberName', 'Asha Rao'],
+      ['mobile', '+919800000000'],
+      ['phoneNo', '9800000000'],
+      ['email', 'someone@example.invalid'],
+      ['address', 'Flat 12 B'],
+      ['otp', '123456'],
+      ['token', 'Ab3xYz'],
+      ['secret', 'S3cret'],
+      ['invoiceNumber', 'INV-2026-27-0001'],
     ])
-      expect(ok({ ...INVOICE_ISSUED, data: { [key]: 'x' } }), key).toBe(false);
+      expect(ok({ ...INVOICE_ISSUED, data: { [key as string]: value } }), key).toBe(false);
     for (const value of ['someone@example.invalid', 'Flat 12 B', 'a\nb', 'x'.repeat(201)])
       expect(ok({ ...INVOICE_ISSUED, data: { code: value } }), value).toBe(false);
     expect(ok({ ...INVOICE_ISSUED, data: { amount: Number.POSITIVE_INFINITY } })).toBe(false);
@@ -186,6 +186,6 @@ describe('OQ-128 the intake consumer parses leniently', () => {
     expect(
       parseNotificationRequestedLeniently({ ...later, recipient: { kind: 'member', memberId: 'x' } }).success,
     ).toBe(false);
-    expect(parseNotificationRequestedLeniently({ ...later, data: { memberName: 'x' } }).success).toBe(false);
+    expect(parseNotificationRequestedLeniently({ ...later, data: { memberName: 'Asha Rao' } }).success).toBe(false);
   });
 });
