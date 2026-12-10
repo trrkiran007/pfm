@@ -1187,6 +1187,11 @@ describe('RCT-07 R5 C8 C9 B6 the copy render over PostgreSQL (migration 0087)', 
     ]);
     expect(out.filter((o) => o === 'rendered')).toHaveLength(1);
     expect(out.every((o) => ['rendered', 'in_progress', 'duplicate', 'current'].includes(o))).toBe(true);
+    // OQ-347: when the other event won the claim, both deliveries of this event answered in_progress and recorded nothing;
+    // its retry then finds the copy recorded (current). Otherwise one of them recorded the event (duplicate).
+    expect(await s.renderCopy(copy.id, eventId)).toBe(
+      out[0] !== 'in_progress' || out[1] !== 'in_progress' ? 'duplicate' : 'current',
+    );
     expect(await s.renderCopy(copy.id, eventId)).toBe('duplicate');
     expect(await s.renderCopy(copy.id)).toBe('current');
     expect(s.objects.objects.size - before).toBe(1);
