@@ -27,6 +27,11 @@ let tables: TenantTable[] = [];
  */
 const KNOWN_GLOBAL_LOOKUPS = ['identity.invitation_token', 'identity.session'];
 
+/** The schemas the suite covered through I6 (OQ-344: each stays covered). */
+const I6_SCHEMAS = ['tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings', 'receivables'];
+/** OQ-344 (R5): the schemas the suite enumerates. */
+let ISOLATION_SCHEMAS: string[] = I6_SCHEMAS;
+
 /**
  * NFR-08 (I2): every table of the registry and residency schemas that the API can fill holds rows of BOTH tenants, so the
  * zero-visibility checks below are not vacuous for parking, entitlements, draws, join codes, join requests, settings
@@ -311,10 +316,11 @@ beforeAll(async () => {
        FROM information_schema.columns c
        JOIN information_schema.tables t ON t.table_schema = c.table_schema AND t.table_name = c.table_name
       WHERE t.table_type = 'BASE TABLE'
-        AND c.table_schema IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings', 'receivables')
+        AND c.table_schema = ANY($1::text[])
         AND c.column_name IN ('tenant_id', 'tenant_scope')
         AND NOT EXISTS (SELECT 1 FROM pg_inherits i WHERE i.inhrelid = format('%I.%I', c.table_schema, c.table_name)::regclass)
       ORDER BY 1, 2`,
+    [ISOLATION_SCHEMAS],
   );
   tables = found.rows.map((r) => ({
     schema: r.table_schema,
@@ -393,6 +399,17 @@ const POPULATED = [
 ];
 
 describe('@isolation NFR-08 the tenant tables are discovered from the catalogue', () => {
+  it('OQ-344: the suite covers every application schema in pg_namespace (all but system schemas and platform)', async () => {
+    const { rows } = await h.db.superPool.query<{ nspname: string }>(
+      `SELECT nspname FROM pg_namespace
+        WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public', 'platform', 'ps_migrations')`,
+    );
+    const inDatabase = rows.map((r) => r.nspname).sort();
+    expect(inDatabase).toEqual(expect.arrayContaining([...I6_SCHEMAS, 'communications']));
+    expect([...ISOLATION_SCHEMAS].sort()).toEqual(inDatabase);
+    expect(ISOLATION_SCHEMAS).toEqual(expect.arrayContaining([...I6_SCHEMAS, 'communications']));
+  });
+
   it('NFR-08: the discovery finds the known tenant tables of tenancy, identity and audit (and any new one is tested automatically)', () => {
     const names = tables.map((t) => t.qualified);
     expect(names).toEqual(
@@ -447,7 +464,8 @@ describe('@isolation NFR-08 the tenant tables are discovered from the catalogue'
     const { rows } = await h.db.superPool.query<{ rel: string; relrowsecurity: boolean; relforcerowsecurity: boolean }>(
       `SELECT format('%I.%I', n.nspname, c.relname) AS rel, c.relrowsecurity, c.relforcerowsecurity
          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
-        WHERE c.relkind IN ('r', 'p') AND n.nspname IN ('tenancy', 'identity', 'audit', 'property_registry', 'residency', 'bookings', 'receivables')`,
+        WHERE c.relkind IN ('r', 'p') AND n.nspname = ANY($1::text[])`,
+      [ISOLATION_SCHEMAS],
     );
     const byName = new Map(rows.map((r) => [r.rel, r]));
     const missing: string[] = [];
@@ -766,7 +784,8 @@ describe('@isolation NFR-08 / ADR-0004 property scope on the I2 schemas (RESTRIC
   it('NFR-08: the property_scope policy exists and is RESTRICTIVE on every property-scoped registry and residency table', async () => {
     const { rows } = await h.db.superPool.query<{ rel: string; permissive: string }>(
       `SELECT format('%I.%I', schemaname, tablename) AS rel, permissive FROM pg_policies
-        WHERE policyname = 'property_scope' AND schemaname IN ('property_registry', 'residency', 'bookings', 'receivables')`,
+        WHERE policyname = 'property_scope' AND schemaname = ANY($1::text[])`,
+      [ISOLATION_SCHEMAS],
     );
     const byTable = new Map(rows.map((r) => [r.rel, r.permissive]));
     for (const t of PROPERTY_SCOPED) expect(byTable.get(t), t).toBe('RESTRICTIVE');
