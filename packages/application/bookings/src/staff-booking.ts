@@ -170,9 +170,14 @@ export class StaffBookingSettlement {
     answer: { readonly status: number; readonly replayed: boolean },
   ): Promise<Result<IdempotentResponse<BookingDto>, DomainError>> {
     const uowScope = { tenantId: scope.tenantId, propertyId, userId: actor.userId };
+    // Fix OQ-346 (ADR-0007): the decisions are read before the booking. Each statement reads what was committed when it began
+    // (READ COMMITTED) and a decision commits its row with the booking's new state, so a decision seen here is always matched by
+    // the booking it produced. Read the other way round, a racing replay deciding between the two reads left a `held` booking
+    // beside its decision, answered 201 held and stored that over the confirmed answer.
     const current = await this.d.uow.run(uowScope, async (tx) => {
+      const rows = await tx.payments.ofBooking(bookingId);
       const b = await tx.bookings.get(bookingId);
-      return b ? { booking: b, rows: await tx.payments.ofBooking(b.id) } : null;
+      return b ? { booking: b, rows } : null;
     });
     if (!current) throw new Error(`staff booking ${bookingId} was not found after its hold`);
     const b = current.booking;

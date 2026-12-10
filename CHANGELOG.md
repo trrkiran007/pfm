@@ -2,6 +2,14 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## v0.1.0-i6.1 — I6 hotfix (2026-12-10)
+
+### Fixed
+- Concurrent replays of a staff offline or add-to-invoice booking key after a crash always answer the final booking state; a replay racing another replay's decision no longer answers 201 `held` or overwrites the stored confirmed answer (OQ-346, ADR-0007, BKG-06).
+
+### Changed (CI)
+- The OQ-68 series race test accepts `VERSION_CONFLICT` when the posting wins (OQ-339); the CI job budget is 120 minutes (NFR-17).
+
 ## v0.1.0-i6 — I6 Paid Bookings, Deposits & Refunds as Credit (2026-12-10)
 
 ### Added (I6 slice 0: carry-ins)

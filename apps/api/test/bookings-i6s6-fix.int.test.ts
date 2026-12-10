@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { BookingScheduledJobs } from '@propsquare/application-bookings';
-import { TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
+import { DrizzleBookingRepository, TenantTxBookingJobsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { withTenantTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { BookingStaffPayments } from '@propsquare/application-receivables/public';
@@ -773,6 +773,82 @@ describe('F6 replays (ADR-0007)', () => {
     expect(again.status).toBe(201);
     expect(again.body.paymentRefs).toEqual(first.body.paymentRefs);
   });
+});
+
+describe('OQ-346 a replay whose read races the decision of another replay (ADR-0007, BKG-06)', () => {
+  const bookingProto = DrizzleBookingRepository.prototype as unknown as Record<
+    string,
+    (...args: unknown[]) => Promise<unknown>
+  >;
+  const realGet = bookingProto.get!;
+
+  /**
+   * Runs `fn` with the first plain (not FOR UPDATE) read of `bookingId` paused after its query: `step` runs to completion before
+   * the read returns, so whatever `step` commits lands between that read and the reader's next statement (READ COMMITTED).
+   */
+  async function afterFirstRead<T>(bookingId: string, step: () => Promise<unknown>, fn: () => Promise<T>): Promise<T> {
+    let fired = false;
+    bookingProto.get = async function (this: unknown, id: unknown, opts?: unknown) {
+      const out = await realGet.call(this, id, opts);
+      const forUpdate = (opts as { forUpdate?: boolean } | undefined)?.forUpdate === true;
+      if (!fired && id === bookingId && !forUpdate) {
+        fired = true;
+        await step();
+      }
+      return out;
+    };
+    try {
+      const r = await fn();
+      expect(fired, 'the paused read was reached').toBe(true);
+      return r;
+    } finally {
+      bookingProto.get = realGet;
+    }
+  }
+
+  it.each([
+    ['offline', 'S-17'],
+    ['add_to_invoice', 'S-18'],
+  ] as const)(
+    'OQ-346 / BKG-06: a %s replay that read the hold just before another replay decided it answers 201 confirmed (never held), stores the final answer, and nothing is taken twice',
+    async (option, unit) => {
+      admin = await freshToken(h, a.admin);
+      const key = newKey(h);
+      const first = await hooked(option === 'offline' ? 'recordOffline' : 'chargeToInvoice', { crash: true }, () =>
+        staffBook(admin, hall, unit, farSlot(), option, option === 'offline' ? offlineOf() : null, key),
+      );
+      expect(first.res.status).toBe(500);
+      const id = await latestOf(unit);
+      expect(await statusOf(id)).toBe('held');
+      let other: Awaited<ReturnType<typeof book>> | null = null;
+      const late = await afterFirstRead(
+        id,
+        async () => {
+          other = await book(admin, first.body, key);
+        },
+        () => book(admin, first.body, key),
+      );
+      const settled = other as Awaited<ReturnType<typeof book>> | null;
+      expect([settled?.status, settled?.body.status], JSON.stringify(settled?.body)).toEqual([201, 'confirmed']);
+      expect([late.status, late.body.status], JSON.stringify(late.body)).toEqual([201, 'confirmed']);
+      expect(late.body).toMatchObject({ id, paymentRefs: expect.any(Object) });
+      // ADR-0007: the key keeps the final answer, so a later replay answers it too.
+      const stored = await sql<{ status: string | null }>(
+        h,
+        `SELECT response->>'status' AS status FROM bookings.idempotency_key WHERE split_part(key, ':', 2) = $1`,
+        [key],
+      );
+      expect(stored).toEqual([{ status: 'confirmed' }]);
+      const again = await book(admin, first.body, key);
+      expect([again.status, again.body.status]).toEqual([201, 'confirmed']);
+      await drainAll();
+      expect(await statusOf(id)).toBe('confirmed');
+      expect(await paymentsOf(id)).toHaveLength(option === 'offline' ? 1 : 0);
+      expect(await decisionsOf(id)).toHaveLength(1);
+      expect(await invoicesOf(id)).toHaveLength(1);
+      await expectMoneyIdentities(h, a.tenantId, `replay racing the decision ${option}`);
+    },
+  );
 });
 
 describe('F7 / R9 / R13 the audit rows of a staff booking (ADM-01)', () => {
