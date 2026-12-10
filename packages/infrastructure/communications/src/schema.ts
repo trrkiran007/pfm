@@ -51,3 +51,46 @@ export const idempotencyKey = communications.table(
   },
   (t) => [primaryKey({ columns: [t.tenantId, t.key] })],
 );
+
+/** I7 slice 1: the tables of migration 0115, in creation order. */
+export const COMMUNICATIONS_TEMPLATE_TABLES = ['whatsapp_template', 'notification_template'] as const;
+
+const common = {
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull().default(1),
+};
+
+/** COM-15 / OQ-334: a catalogue key mapped to the provider's approved template; platform rows (tenant NULL) in MVP. */
+export const whatsappTemplate = communications.table('whatsapp_template', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id'),
+  templateKey: text('template_key').notNull(),
+  provider: text('provider').notNull().default('touchbaze'),
+  providerTemplateName: text('provider_template_name').notNull(),
+  language: text('language').notNull().default('en'),
+  variables: text('variables').array().notNull().default([]),
+  bodyPreview: text('body_preview').notNull(),
+  approvalStatus: text('approval_status').notNull().default('pending'),
+  statusSyncedAt: ts('status_synced_at'),
+  ...common,
+});
+
+/** COM-05: platform defaults (tenant and property NULL) and per-property overrides; DLT columns are R1 shape (OQ-319). */
+export const notificationTemplate = communications.table('notification_template', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id'),
+  propertyId: uuid('property_id'),
+  templateKey: text('template_key').notNull(),
+  channel: text('channel').notNull(),
+  language: text('language').notNull().default('en'),
+  subject: text('subject'),
+  body: text('body'),
+  whatsappTemplateId: uuid('whatsapp_template_id'),
+  dltTemplateId: text('dlt_template_id'),
+  dltStatus: text('dlt_status'),
+  ...common,
+});

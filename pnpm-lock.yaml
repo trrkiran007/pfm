@@ -762,6 +762,9 @@ importers:
       '@propsquare/domain-communications':
         specifier: workspace:*
         version: link:../../domain/communications
+      '@propsquare/infrastructure-audit':
+        specifier: workspace:*
+        version: link:../audit
       '@propsquare/platform':
         specifier: workspace:*
         version: link:../platform

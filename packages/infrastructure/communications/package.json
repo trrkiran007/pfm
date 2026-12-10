@@ -25,6 +25,7 @@
     "@propsquare/application-communications": "workspace:*",
     "@propsquare/application-kernel": "workspace:*",
     "@propsquare/domain-communications": "workspace:*",
+    "@propsquare/infrastructure-audit": "workspace:*",
     "@propsquare/platform": "workspace:*",
     "@propsquare/shared-kernel": "workspace:*",
     "drizzle-orm": "^0.44.0",
