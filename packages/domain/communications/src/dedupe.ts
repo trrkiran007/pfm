@@ -1,4 +1,5 @@
 import type { ChannelKind } from './channels';
+import type { RecipientKey } from './recipient';
 
 /**
  * BR-COM-02: one message per (source event, recipient, channel). The database enforces it with a unique key on `message`; this
@@ -6,7 +7,8 @@ import type { ChannelKind } from './channels';
  */
 export interface MessageKeyParts {
   readonly sourceEventId: string;
-  readonly recipientKey: string;
+  /** A person's key (`recipientKey`); an audience key is a type error (m12). */
+  readonly recipientKey: RecipientKey;
   readonly channel: ChannelKind;
 }
 
