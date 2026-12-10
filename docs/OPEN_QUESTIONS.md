@@ -401,6 +401,15 @@ Last updated: 2026-11-26 (OQ-110 to OQ-113 recorded in I5 slice 1)
 | OQ-303 | NFR-17, R13 | Mutants CP2, CP3 and IR1 (a refund lot and a deposit lot on one invoice, then a reversal) and WK4 (`main.ts` wiring) survive | Add a multi-lot reversal test and a worker start-up smoke test | I8 | Proposed |
 | OQ-304 | BKG-12, API-03 | The create-booking answer has no `depositRelease` | Proposed: add it additively for symmetry with GET | I8 | Proposed |
 | OQ-305 | OQ-300, NFR-13 | The undecided-deposit alert fires once per property per batch, so a tick with several batches alerts more than once | One alert per batch is acceptable; each deposit is alerted once | I6 | Accepted (coordinator default) |
+| OQ-306 | OQ-218, BKG-04 | A device clock ahead of the server vetoed checkout before the hold lapsed | The web takes the server's time from `/health` and the remaining hold from the server's answer; no server change | I6 | Accepted (web fix) |
+| OQ-307 | BKG-12, API-03 | The booking deposit schema description did not match its fields | Description corrected; no shape change | I6 | Accepted (docs fix) |
+| OQ-308 | BR-BKG-03, BKG-04 | The web could not tell a pending payment from one placed as credit | Additive `paymentDecision` (pending, placed, unplaced; no amounts) on member and staff booking reads and write answers | I6 | Accepted (owner ruling 2026-12-04, R37) |
+| OQ-309 | BKG-12, OQ-300 | The staff screen could not say whether the system releases deposits automatically | Additive `depositRelease.mode` (manual, automatic) on staff booking reads and write answers, never `/me` | I6 | Accepted (owner ruling 2026-12-04, R38) |
+| OQ-310 | BKG-12, BR-BKG-03 | Statement rows for `booking_refund` and `deposit_released` show 0.00 because they change advance credit, not the balance | Show the advance change on those rows | I8 | Proposed |
+| OQ-311 | OQ-218, NFR-17 | No documented range for `checkoutTimeoutSeconds` or the checkout fragment `timeout` (mutant 39 survives) | Document and test a range | I8 | Proposed |
+| OQ-312 | OQ-297, OQ-309 | The deposit release answer was pinned without `mode` while the OQ-297 test wanted it equal to the staff read | The answer and its replay carry `mode`; the two slice 8 unit expectations gain the field | I6 | Accepted (owner ruling 2026-12-09, R39) |
+| OQ-313 | ADR-0007, OQ-312 | A deposit decision replayed after `bkg.deposit_release` changed would answer a different mode from its first answer | The mode is stored with the first answer; a replay returns it unchanged | I6 | Accepted (owner ruling 2026-12-09, R40) |
+| OQ-314 | ADR-0007, OQ-313 | A staff cancel replay had the same flag-flip difference | Cancel stores the mode with its first answer, as OQ-313 | I6 | Accepted (owner ruling 2026-12-09, R41) |
 | OQ-22 | Section 13 repository layout | The BRD layout has no home for application and infrastructure layers shared by `apps/api` and `apps/worker` | `packages/application/<context>` and `packages/infrastructure/<context>` (ADR-0001, ADR-0003) | I0 | Accepted |
 
 ## 4. Staging deployment gate (formerly pre-I0 gate; Akamai Cloud, Mumbai)
