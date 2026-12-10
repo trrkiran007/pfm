@@ -1193,6 +1193,39 @@ describe('RCT-07 R5 C8 C9 B6 the copy render over PostgreSQL (migration 0087)', 
     expect(await outboxOf(s.receiptId, 'receivables.receipt.reprint-rendered.v1')).toHaveLength(1);
   });
 
+  it('OQ-347 / RCT-07 / B6: when another event takes the copy-render claim first, both deliveries of the event wait (in_progress); its retry finds the copy recorded (current) and a further delivery is a duplicate', async () => {
+    const s = await copySetup();
+    await s.renderOriginal();
+    const copy = value(await s.reprints.request(s.f.accountant, s.f.property, s.receiptId, 'print', s.f.w.meta));
+    const before = s.objects.objects.size;
+    const eventId = ids.next();
+    let release!: () => void;
+    s.gate.hold = new Promise<void>((r) => (release = r));
+    // The delivery of another event takes the claim first and is held in the renderer.
+    const other = s.renderCopy(copy.id);
+    for (let i = 0; i < 100; i++) {
+      const [c] = await rows<{ n: string }>(
+        `SELECT count(*)::text AS n FROM receivables.render_claim WHERE property_id = $1 AND consumer = 'receivables.receipt-copy-renderer'`,
+        [s.f.property],
+      );
+      if (c!.n === '1') break;
+      await new Promise((r) => setTimeout(r, 10));
+    }
+    const same = await Promise.all([s.renderCopy(copy.id, eventId), s.renderCopy(copy.id, eventId)]);
+    release();
+    expect([...same, await other]).toEqual(['in_progress', 'in_progress', 'rendered']);
+    // The event was never processed: its retry finds the copy recorded and records the event.
+    expect(await s.renderCopy(copy.id, eventId)).toBe('current');
+    expect(await s.renderCopy(copy.id, eventId)).toBe('duplicate');
+    const recorded = await rows<{ n: string }>(
+      `SELECT count(*)::text AS n FROM receivables.receipt_reprint WHERE id = $1 AND pdf_key IS NOT NULL`,
+      [copy.id],
+    );
+    expect(recorded[0]!.n).toBe('1');
+    expect(s.objects.objects.size - before).toBe(1);
+    expect(await outboxOf(s.receiptId, 'receivables.receipt.reprint-rendered.v1')).toHaveLength(1);
+  });
+
   it('R5 / C8: at most one copy of a property is in flight: a second copy waits (in_progress) while the first holds the claim; a first render is never held back', async () => {
     const s = await copySetup();
     await s.renderOriginal();
