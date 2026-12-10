@@ -1,0 +1,154 @@
+import type { AccessDenialLog, AuditRecorder, EventOutbox } from '@propsquare/application-kernel';
+import type { ChannelKind, ConsentRecord, PreferenceEntry, RecipientKind } from '@propsquare/domain-communications';
+import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import type { CommunicationsModuleGate, CommunicationsScope, PropertyMessagingFactsQuery } from './ports';
+
+/**
+ * I7 slice 2 (COM-06, COM-08, BR-COM-06, OQ-329, OQ-330, OQ-336): the ports of preferences, WhatsApp consent, property channel
+ * settings and metering. One unit of work is one PostgreSQL transaction in the `communications` schema with the RLS context of its
+ * scope (ADR-0004); it never writes another context's schema.
+ */
+
+/** Whose preferences: a member (a resident of one property) or a user (staff, tenant-wide). Ids only. */
+export interface RecipientRef {
+  readonly kind: RecipientKind;
+  readonly id: string;
+}
+
+/** COM-06: the stored matrix of one recipient. `version` is 0 while nothing is stored (the defaults apply). */
+export interface StoredPreferenceSet {
+  readonly entries: readonly PreferenceEntry[];
+  readonly version: number;
+  readonly updatedAt: Date | null;
+  /** OQ-329: the member version of the last mirrored I2 change, so a late or repeated mirror event changes nothing. */
+  readonly mirroredMemberVersion: number | null;
+}
+
+export interface NotificationPreferenceRepository {
+  /** The recipient's rows; `forUpdate` locks them for the rest of the transaction. Null when none is stored. */
+  get(recipient: RecipientRef, opts?: { readonly forUpdate?: boolean }): Promise<StoredPreferenceSet | null>;
+  /** The first write of a recipient: every entry at version 1. False when another transaction stored them first. */
+  insert(
+    recipient: RecipientRef,
+    propertyId: string | null,
+    entries: readonly PreferenceEntry[],
+    mirroredMemberVersion: number | null,
+  ): Promise<boolean>;
+  /** Every entry takes `version` + 1 (rows missing since a type was added are inserted). False on a stale version. */
+  replace(
+    recipient: RecipientRef,
+    propertyId: string | null,
+    entries: readonly PreferenceEntry[],
+    expectedVersion: number,
+    mirroredMemberVersion: number | null,
+  ): Promise<boolean>;
+}
+
+/** NFR-10 / OQ-330: one append-only consent action. */
+export interface ConsentAppend {
+  readonly id: string;
+  readonly recipient: RecipientRef;
+  readonly propertyId: string | null;
+  readonly channel: Extract<ChannelKind, 'whatsapp'>;
+  readonly action: ConsentRecord['action'];
+  readonly at: Date;
+  /** Where the consent was given: `me_preferences` (the API), `seed` (synthetic demo data). */
+  readonly source: 'me_preferences' | 'seed';
+}
+
+export interface ChannelConsentRepository {
+  append(record: ConsentAppend): Promise<void>;
+  /** The recipient's history on the channel, oldest first. */
+  history(recipient: RecipientRef, channel: 'whatsapp'): Promise<ConsentRecord[]>;
+  /** Batch (no N+1): the recipients among these whose latest action on the channel is a grant. */
+  consented(recipients: readonly RecipientRef[], channel: 'whatsapp'): Promise<ReadonlySet<string>>;
+}
+
+/** COM-08: the channels one property enables (the property in scope). Null while the default applies. */
+export interface StoredChannelSetting {
+  readonly id: string;
+  readonly enabledChannels: readonly ChannelKind[];
+  readonly version: number;
+  readonly updatedAt: Date;
+}
+
+export interface PropertyChannelSettingRepository {
+  get(opts?: { readonly forUpdate?: boolean }): Promise<StoredChannelSetting | null>;
+  /** False when the property already has its row. */
+  insert(id: string, enabledChannels: readonly ChannelKind[]): Promise<StoredChannelSetting | null>;
+  update(
+    id: string,
+    enabledChannels: readonly ChannelKind[],
+    expectedVersion: number,
+  ): Promise<StoredChannelSetting | null>;
+}
+
+/** BR-COM-06: the alert marker of a tenant and month (one at most). */
+export interface UsageAlertMarker {
+  readonly id: string;
+  readonly usageMonth: string;
+  readonly limit: number;
+  readonly totalAtAlert: number;
+  readonly alertedAt: Date;
+}
+
+export interface UsageRepository {
+  /** Serialises the tenant's sends of one month (transaction-scoped), so the crossing is decided once. */
+  lockMonth(usageMonth: string): Promise<void>;
+  increment(usageMonth: string, channel: ChannelKind, by: number): Promise<void>;
+  counts(usageMonth: string): Promise<ReadonlyMap<ChannelKind, number>>;
+  alert(usageMonth: string): Promise<UsageAlertMarker | null>;
+  /** False when the month's marker exists already. */
+  insertAlert(marker: UsageAlertMarker): Promise<boolean>;
+}
+
+/** ADR-0006 inbox of the communications consumers. */
+export interface CommunicationsInbox {
+  seen(consumer: string, eventId: string): Promise<boolean>;
+  record(consumer: string, eventId: string, tenantId: string): Promise<void>;
+}
+
+export interface CommunicationsSettingsTx {
+  readonly preferences: NotificationPreferenceRepository;
+  readonly consent: ChannelConsentRepository;
+  readonly channelSettings: PropertyChannelSettingRepository;
+  readonly usage: UsageRepository;
+  readonly inbox: CommunicationsInbox;
+  readonly outbox: EventOutbox;
+  readonly audit: AuditRecorder;
+}
+
+export interface CommunicationsSettingsUnitOfWork {
+  run<T>(scope: CommunicationsScope, fn: (tx: CommunicationsSettingsTx) => Promise<T>): Promise<T>;
+}
+
+// ---------------- Published interfaces of other contexts, declared structurally (ADR-0018 m9) ----------------
+
+/** Tenancy's plan facts: `getEnabledChannels` and the `monthlyNotifications` limit of `getPlanLimits` (null: unlimited). */
+export interface PlanFactsQuery {
+  enabledChannels(tenantId: string): Promise<readonly string[]>;
+  monthlyNotificationLimit(tenantId: string): Promise<number | null>;
+}
+
+/** Residency's `memberIdForUser`: the member a user is in a property (not archived), or null. */
+export interface MemberOfUserQuery {
+  memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+}
+
+/** NFR-13: the ops metric and alert sink (ids and codes only, never a name or contact). */
+export interface CommunicationsMonitor {
+  count(metric: string, attrs: Readonly<Record<string, string>>): void;
+  alert(name: string, attrs: Readonly<Record<string, string>>): void;
+}
+
+export interface CommunicationsSettingsDeps {
+  readonly uow: CommunicationsSettingsUnitOfWork;
+  readonly denials: AccessDenialLog;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  readonly properties: PropertyMessagingFactsQuery;
+  readonly modules: CommunicationsModuleGate;
+  readonly plans: PlanFactsQuery;
+  readonly members: MemberOfUserQuery;
+  readonly monitor: CommunicationsMonitor;
+}
