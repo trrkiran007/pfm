@@ -132,7 +132,7 @@ export interface TemplateContent {
 
 /**
  * COM-05 save rules for email and in-app text: a subject (the in-app title) of 1 to 200 characters on one line, a body of 1 to
- * 5,000 (email) or 1,000 (in-app) characters, and only merge fields of the key's allowlist (TEMPLATE_MERGE_FIELD_UNKNOWN, 422).
+ * 5,000 (email) or 1,000 (in-app) characters, and only merge fields of the key's allowlist (TEMPLATE_MERGE_FIELD_UNKNOWN, 400: R11 / OQ-353).
  * WhatsApp text is never edited per property (OQ-334).
  */
 export function validateTemplateContent(

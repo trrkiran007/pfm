@@ -7,3 +7,4 @@ export * from './notice-catalogue';
 export * from './formatting';
 export * from './masking';
 export * from './templates';
+export * from './secret-templates';

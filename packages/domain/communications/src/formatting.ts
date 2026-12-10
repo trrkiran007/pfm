@@ -37,11 +37,12 @@ export function formatInstantDmyHm(iso: string, timeZone: string): string {
   return `${get('day')}-${get('month')}-${get('year')} ${get('hour')}:${get('minute')}`;
 }
 
-const MONEY_RE = /^-?(0|[1-9][0-9]{0,18})$/;
+/** Non-negative paise as a digit string (m10: never `-0` or a negative amount; a refund is its own notice, not a sign). */
+const MONEY_RE = /^(0|[1-9][0-9]{0,18})$/;
 const ISO_INSTANT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})$/;
 
 export const isMoneyValue = (v: unknown): boolean =>
-  typeof v === 'bigint' || (typeof v === 'string' && MONEY_RE.test(v));
+  (typeof v === 'bigint' && v >= 0n) || (typeof v === 'string' && MONEY_RE.test(v));
 export const isDateValue = (v: unknown): boolean => typeof v === 'string' && isLocalDate(v);
 export const isInstantValue = (v: unknown): boolean =>
   typeof v === 'string' && ISO_INSTANT_RE.test(v) && !Number.isNaN(Date.parse(v));
