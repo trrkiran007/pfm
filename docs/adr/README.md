@@ -23,6 +23,7 @@ template are in ADR-0000. Unresolved items live in `../OPEN_QUESTIONS.md`.
 | [0015](0015-receivables-ledger-credit-and-posting-gate.md) | Receivables ledger, advance credit and posting gate | Accepted (addenda A to E) | 2026-11-22 |
 | [0016](0016-payment-webhook-ingestion-and-tenant-resolution.md) | Payment webhook ingestion and tenant resolution | Accepted (OQ-141 to OQ-148) | 2026-11-27 |
 | [0017](0017-receipt-documents-template-and-verification.md) | Receipt documents, the document template and public verification | Accepted | 2026-11-28 |
+| [0018](0018-communications-pipeline.md) | The communications pipeline, providers and messaging webhooks | Accepted | 2026-12-10 |
 
 ## Reading order for a new session
 
