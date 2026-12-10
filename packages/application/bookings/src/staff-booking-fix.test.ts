@@ -126,6 +126,8 @@ interface Probe {
   claim: { kind: 'proceed' } | { kind: 'replay'; status: number; body: unknown };
   /** Runs inside recordOffline / chargeToInvoice (after the hold, before the decision). */
   during?: () => void;
+  /** OQ-346: runs after a booking read has taken its result (another transaction committing before the reader's next read). */
+  afterRead?: () => void;
   now: Date;
 }
 
@@ -165,7 +167,11 @@ function fakeDeps(probe: Probe): BookingsDeps {
       },
       addReminders: async () => undefined,
       voidReminders: async () => undefined,
-      get: async (id: string) => probe.bookings.find((b) => b.id === id) ?? null,
+      get: async (id: string) => {
+        const b = probe.bookings.find((x) => x.id === id) ?? null;
+        probe.afterRead?.();
+        return b;
+      },
       update: async (b: Booking, version: number) => {
         const i = probe.bookings.findIndex((x) => x.id === b.id && x.version === version);
         if (i < 0) return false;
@@ -409,6 +415,39 @@ describe('ADR-0007 / F6 the key answers the first result', () => {
     expect(r.ok && r.value).toMatchObject({ replayed: true, body: { id: BOOKING, status: 'confirmed' } });
     expect(racing.calls.map((c) => c.name)).toEqual(['chargeToInvoice']);
   });
+
+  it.each(['offline', 'add_to_invoice'] as const)(
+    'OQ-346 / BKG-06: a %s replay whose booking read lands just before another replay decides answers the decision (never held) and stores it',
+    async (option) => {
+      const over = option === 'offline' ? {} : { paymentOption: option, offline: null };
+      const first = newProbe();
+      await create(first, staff, over);
+      const heldBody = first.completed[0]!.body;
+      const decided = first.bookings[0]!;
+      expect(decided.status).toBe('confirmed');
+      const replay = newProbe({
+        bookings: [{ ...decided, status: 'held', version: 1 } as Booking],
+        replay: { requestHash: 'h1', statusCode: 201, response: heldBody },
+      });
+      // The racing replay commits its decision (the confirmed booking with its row) right after this replay's first booking read.
+      let raced = false;
+      replay.afterRead = () => {
+        if (raced) return;
+        raced = true;
+        replay.bookings = [decided];
+        replay.rows = [...first.rows];
+      };
+      const r = await create(replay, staff, over);
+      expect(raced).toBe(true);
+      expect(r.ok && r.value).toMatchObject({
+        replayed: true,
+        status: 201,
+        body: { id: BOOKING, status: 'confirmed' },
+      });
+      expect(replay.completed.map((c) => (c.body as { status?: string }).status)).toEqual(['confirmed']);
+      expect(replay.rows).toHaveLength(1);
+    },
+  );
 });
 
 describe('F7 / F11 / F12 the staff decision', () => {
