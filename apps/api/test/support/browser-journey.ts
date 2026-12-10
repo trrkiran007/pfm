@@ -72,6 +72,12 @@ export interface BrowserPage {
   /** Fix pass (B3, additive): the page's context (a PDF opened from the page arrives as a new page there). */
   context(): BrowserContext;
 }
+/** OQ-356: what waitIdle reads of a request (Playwright's Request). */
+interface TrackedRequest {
+  resourceType(): string;
+  isNavigationRequest(): boolean;
+  frame(): object;
+}
 export interface BrowserContext {
   newPage(): Promise<BrowserPage>;
   close(): Promise<void>;
@@ -83,6 +89,8 @@ export interface BrowserContext {
     }) => Promise<void>,
   ): Promise<void>;
   waitForEvent(event: 'page'): Promise<BrowserPage>;
+  /** OQ-356 (additive): every request of the context's pages, to know what is still in flight. */
+  on(event: 'request' | 'requestfinished' | 'requestfailed', handler: (request: TrackedRequest) => void): void;
 }
 interface BrowserInstance {
   newContext(options: {
@@ -428,8 +436,48 @@ export async function startJourney(opts: {
   /** Every signed-link request the browser made (recorded by the route stub; the popup may become a download). */
   const signedLinks: string[] = [];
 
+  /**
+   * OQ-356: the requests each context's pages still have in flight. Playwright's "networkidle" fires once per document, so
+   * after the first navigation waitForLoadState('networkidle') no longer waits for the reads a screen starts on a selection.
+   */
+  const inFlight = new WeakMap<BrowserContext, Set<TrackedRequest>>();
+  const frameOf = (r: TrackedRequest) => {
+    try {
+      return r.frame();
+    } catch {
+      return null; // a service worker's request has no frame
+    }
+  };
+  const track = (context: BrowserContext) => {
+    const open = new Set<TrackedRequest>();
+    inFlight.set(context, open);
+    context.on('request', (r) => {
+      const frame = frameOf(r);
+      // A new document in a frame cancels the requests the old one still had open; the browser may not report them.
+      if (frame && r.isNavigationRequest()) for (const o of open) if (frameOf(o) === frame) open.delete(o);
+      if (r.resourceType() !== 'eventsource') open.add(r);
+    });
+    context.on('requestfinished', (r) => open.delete(r));
+    context.on('requestfailed', (r) => open.delete(r));
+  };
+  /** Idle: no request in flight for IDLE_QUIET_MS (as networkidle, but on every call), then no loading placeholder. */
+  const IDLE_QUIET_MS = 500;
   const waitIdle = async (page: BrowserPage) => {
     await page.waitForLoadState('networkidle');
+    const open = inFlight.get(page.context());
+    if (open) {
+      const deadline = Date.now() + 30_000;
+      let quietSince = Date.now();
+      for (;;) {
+        if (open.size > 0) quietSince = Date.now();
+        else if (Date.now() - quietSince >= IDLE_QUIET_MS) break;
+        if (Date.now() > deadline)
+          throw new Error(
+            `waitIdle: ${open.size} request(s) still in flight after 30 s on ${page.url().split('?')[0]}`,
+          );
+        await new Promise((ok) => setTimeout(ok, 25));
+      }
+    }
     await page.waitForFunction(`() => !document.querySelector('[aria-busy="true"]')`, undefined, { timeout: 30_000 });
   };
   const bodyText = (page: BrowserPage) => page.evaluate<string>('document.body.innerText');
@@ -473,6 +521,7 @@ export async function startJourney(opts: {
         locale: 'en-IN',
       });
       contexts.push(context);
+      track(context);
       // Signed download links point at the object store's reserved host (no network here): the stub answers with a PDF.
       await context.route(/https:\/\/(downloads|objects)\.invalid\//, (route) => {
         signedLinks.push(route.request().url());
@@ -643,6 +692,7 @@ export async function startJourney(opts: {
         locale: 'en-IN',
       });
       contexts.push(context);
+      track(context);
       return context.newPage();
     },
 
