@@ -60,12 +60,12 @@ async function countWithoutTenant(table: string): Promise<number> {
 }
 
 describe('ADR-0018 / ADR-0004 the communications schema (migration 0113)', () => {
-  it('ADR-0018: the schema holds exactly the outbox, inbox and idempotency tables in slice 0', async () => {
+  it('ADR-0018: the schema holds the outbox, inbox and idempotency tables (later slices add their own)', async () => {
     expect(COMMUNICATIONS_SCHEMA).toBe('communications');
     const { rows } = await db.superPool.query<{ relname: string }>(
       `SELECT relname FROM pg_class WHERE relnamespace = 'communications'::regnamespace AND relkind IN ('r','p') ORDER BY 1`,
     );
-    expect(rows.map((r) => r.relname)).toEqual([...COMMUNICATIONS_FOUNDATION_TABLES].sort());
+    expect(rows.map((r) => r.relname)).toEqual(expect.arrayContaining([...COMMUNICATIONS_FOUNDATION_TABLES]));
   });
 
   it('NFR-08: RLS is enabled and forced on every table, each with the tenant policy reading platform.current_tenant_id()', async () => {
@@ -73,7 +73,7 @@ describe('ADR-0018 / ADR-0004 the communications schema (migration 0113)', () =>
       `SELECT relname, relrowsecurity AS on, relforcerowsecurity AS forced
          FROM pg_class WHERE relnamespace = 'communications'::regnamespace AND relkind IN ('r','p')`,
     );
-    expect(rows.length).toBe(3);
+    expect(rows.length).toBeGreaterThanOrEqual(COMMUNICATIONS_FOUNDATION_TABLES.length);
     for (const r of rows) expect([r.relname, r.on, r.forced]).toEqual([r.relname, true, true]);
     const policies = await db.superPool.query<{
       tablename: string;
@@ -81,10 +81,10 @@ describe('ADR-0018 / ADR-0004 the communications schema (migration 0113)', () =>
       qual: string;
       with_check: string;
     }>(`SELECT tablename, policyname, qual, with_check FROM pg_policies WHERE schemaname = 'communications'`);
-    expect(policies.rows.map((p) => `${p.tablename}.${p.policyname}`).sort()).toEqual(
-      ['idempotency_key.tenant_isolation', 'inbox_event.tenant_isolation', 'outbox_event.tenant_isolation'].sort(),
+    expect(policies.rows.map((p) => `${p.tablename}.${p.policyname}`)).toEqual(
+      expect.arrayContaining(COMMUNICATIONS_FOUNDATION_TABLES.map((t) => `${t}.tenant_isolation`)),
     );
-    for (const p of policies.rows) {
+    for (const p of policies.rows.filter((x) => x.policyname === 'tenant_isolation')) {
       expect(p.qual).toContain('current_tenant_id()');
       expect(p.with_check).toContain('current_tenant_id()');
     }

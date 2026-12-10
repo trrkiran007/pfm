@@ -778,6 +778,9 @@ importers:
       '@propsquare/config':
         specifier: workspace:*
         version: link:../../config
+      '@propsquare/contracts':
+        specifier: workspace:*
+        version: link:../../contracts
       '@testcontainers/postgresql':
         specifier: ^11.0.0
         version: 11.14.0(bare-buffer@3.7.3)(supports-color@10.2.2)

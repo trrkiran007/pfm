@@ -309,6 +309,8 @@ describe('ADM-05 feature flags', () => {
       'rct.duplicate_reprint': true,
       // I6 slice 0 (BKG-12, OQ-220, migration 0090): on at platform level.
       'bkg.deposit_release': true,
+      // I7 slice 0 (COM-09, OQ-325, owner rule R1 / OQ-340, migration 0114): appended, off at platform level.
+      'com.quiet_hours': false,
     });
     expect(await in_(t.id, (tx) => tx.flags.tenantOverrides(t.id))).toEqual({});
     await in_(t.id, (tx) => tx.flags.set('iam.mfa', t.id, false));
