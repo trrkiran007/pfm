@@ -2,7 +2,7 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
-## Unreleased — I6 Paid Bookings, Deposits & Refunds as Credit
+## v0.1.0-i6 — I6 Paid Bookings, Deposits & Refunds as Credit (2026-12-10)
 
 ### Added (I6 slice 0: carry-ins)
 - `GET /me/payments/{paymentId}`: a resident reads one of their own payments; the checkout and return pages show the server's payment state after a dismissed checkout (OQ-183, PAY-01, BR-ACC-01, NFR-08).
