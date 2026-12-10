@@ -181,6 +181,14 @@ describe('COM-05 PUT /properties/{propertyId}/notification-templates/{templateId
   });
 
   it("@isolation BR-ACC-01: another tenant's override is 404 through its own property path; another property's path is 404", async () => {
+    // Self-contained (the filtered isolation run skips the tests above): its own override of another key.
+    const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.cancelled', 'email');
+    const own = await h.put(`${base(w.alpha.p1)}/${def.id}`, w.alpha.pm.accessToken, {
+      version: def.version,
+      body: 'Mine',
+    });
+    expect(own.status, JSON.stringify(own.body)).toBe(200);
+    const overrideId = own.body.id as string;
     const before = await denials(w.beta.pm.userId);
     const viaOwn = await h.put(`${base(w.beta.p1)}/${overrideId}`, w.beta.pm.accessToken, { version: 2, body: 'x' });
     expect([viaOwn.status, viaOwn.body.error.code]).toEqual([404, 'NOT_FOUND']);
