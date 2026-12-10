@@ -2,6 +2,14 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## Unreleased — I7 Communications
+
+### Added (I7 slice 0: communications foundations)
+- ADR-0018 communications pipeline and ADR-0005 addendum A (one synchronous secret-message command); producers will write notice requests in their own transaction (COM-01, BR-COM-02, OQ-342, OQ-343).
+- `communications` schema with outbox, inbox and idempotency tables under RLS (migration 0113); P1 flag `com.quiet_hours`, off (migration 0114) (COM-09, NFR-08, OQ-340).
+- Notification port gains WhatsApp and staff audiences; notice request event contracts check template data by key suffix, so no names, contacts, document numbers or secrets (COM-15, ADR-0008, OQ-341, OQ-345).
+- The cross-tenant isolation suite covers every application schema in the database (NFR-08, OQ-344).
+
 ## v0.1.0-i6 — I6 Paid Bookings, Deposits & Refunds as Credit (2026-12-10)
 
 ### Added (I6 slice 0: carry-ins)
