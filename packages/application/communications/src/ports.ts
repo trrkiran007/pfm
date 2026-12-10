@@ -1,4 +1,9 @@
-import type { AccessDenialLog, AuditRecorder, IdempotencyLedger } from '@propsquare/application-kernel';
+import type {
+  AccessDenialLog,
+  AuditRecorder,
+  IdempotencyClaim,
+  IdempotencyLedger,
+} from '@propsquare/application-kernel';
 import type {
   ChannelKind,
   NotificationTemplate,
@@ -67,27 +72,52 @@ export interface WhatsAppMappingRepository {
   setStatus(id: string, status: WhatsAppApprovalStatus, syncedAt: Date, expectedVersion: number): Promise<boolean>;
 }
 
-export interface CommunicationsTx {
-  readonly templates: NotificationTemplateRepository;
-  readonly whatsapp: WhatsAppMappingRepository;
-  readonly audit: AuditRecorder;
-  readonly idempotency: IdempotencyLedger;
+/**
+ * OQ-349 (owner ruling R7): one append-only revision per template change, written in the same transaction as the change. A
+ * message (slice 3) names the revision it was rendered from, so an in-app item renders on read from the text it was sent with.
+ */
+export type TemplateRevisionChange = 'loaded' | 'created' | 'edited' | 'reset';
+
+export interface TemplateRevision {
+  readonly id: string;
+  readonly templateId: string;
+  /** The template's version after the change. */
+  readonly templateVersion: number;
+  readonly tenantId: string | null;
+  readonly propertyId: string | null;
+  readonly templateKey: string;
+  readonly channel: ChannelKind;
+  readonly language: string;
+  readonly subject: string | null;
+  readonly body: string | null;
+  readonly whatsappTemplateId: string | null;
+  readonly change: TemplateRevisionChange;
 }
 
-export interface StoredIdempotency {
-  readonly requestHash: string;
-  readonly statusCode: number | null;
-  readonly response: unknown;
+export interface NotificationTemplateRevisionRepository {
+  append(revision: TemplateRevision): Promise<void>;
+}
+
+/**
+ * ADR-0007 ledger of the transaction, with `release` (OQ-352, owner ruling R10): a test send claims its key in a transaction of
+ * its own that commits before the provider call; a racer then sees the claim and is 409 IDEMPOTENCY_IN_PROGRESS. A refusal or a
+ * provider failure releases the claim (only a claim with no answer yet), so the key stays free for the retry; a claim left by a
+ * crash is taken over after the adapter's lease.
+ */
+export interface CommunicationsClaimLedger extends IdempotencyLedger {
+  release(claim: IdempotencyClaim): Promise<void>;
+}
+
+export interface CommunicationsTx {
+  readonly templates: NotificationTemplateRepository;
+  readonly revisions: NotificationTemplateRevisionRepository;
+  readonly whatsapp: WhatsAppMappingRepository;
+  readonly audit: AuditRecorder;
+  readonly idempotency: CommunicationsClaimLedger;
 }
 
 export interface CommunicationsUnitOfWork {
   run<T>(scope: CommunicationsScope, fn: (tx: CommunicationsTx) => Promise<T>): Promise<T>;
-  /** ADR-0007: a stored answer of this actor's key (same layout as the ledger), read before any provider call. */
-  storedIdempotency(
-    scope: { readonly tenantId: string; readonly propertyId: string },
-    actorId: string,
-    key: string,
-  ): Promise<StoredIdempotency | null>;
 }
 
 // ---------------- Published interfaces of other contexts, declared structurally (ADR-0018, architect m9) ----------------

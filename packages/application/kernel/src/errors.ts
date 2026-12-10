@@ -80,6 +80,8 @@ export const AppErrorCodes = {
   TEMPLATE_NOT_APPROVED: 'TEMPLATE_NOT_APPROVED',
   WHATSAPP_CONSENT_REQUIRED: 'WHATSAPP_CONSENT_REQUIRED',
   CHANNEL_UNAVAILABLE: 'CHANNEL_UNAVAILABLE',
+  // I7 slice 1 fix (COM-05, R6 / OQ-348): a reset whose platform default is missing (the data migration not applied).
+  TEMPLATE_DEFAULT_MISSING: 'TEMPLATE_DEFAULT_MISSING',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -159,5 +161,9 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   // A5 (M7): a run posted before its invoice date is a business rule violation (422, the default).
   // I7 slice 1 (COM-01): a channel that cannot send now (provider down, not configured) is retryable; the template codes are 422.
   CHANNEL_UNAVAILABLE: 503,
+  // I7 slice 1 fix: an unknown merge field is a validation error (R11 / OQ-353, as I7.md); a reset with no platform default to
+  // fall back to is a conflict with the stored state (R6 / OQ-348). TEMPLATE_NOT_APPROVED and WHATSAPP_CONSENT_REQUIRED stay 422.
+  TEMPLATE_MERGE_FIELD_UNKNOWN: 400,
+  TEMPLATE_DEFAULT_MISSING: 409,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

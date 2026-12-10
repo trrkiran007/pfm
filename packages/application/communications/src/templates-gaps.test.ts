@@ -511,7 +511,8 @@ describe('OQ-348 reset without a platform default is a stable error, never a thr
     const revisions = w.revisions.length;
     const r = await svc.reset(pm, PROPERTY, o.value.id, 1, meta);
     expect(!r.ok && r.error.code).toBe('TEMPLATE_DEFAULT_MISSING');
-    expect(w.templates.find((t) => t.id === o.value.id)).toMatchObject({ deletedAt: undefined, version: 1 });
+    const kept = w.templates.find((t) => t.id === o.value.id);
+    expect([kept?.deletedAt ?? null, kept?.version]).toEqual([null, 1]);
     expect(w.audit).toHaveLength(audits);
     expect(w.revisions).toHaveLength(revisions);
   });
