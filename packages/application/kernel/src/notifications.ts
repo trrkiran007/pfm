@@ -1,8 +1,9 @@
 /**
  * Notification port (OQ-12). Contexts send through this port; the real channels (email, SMS, push) bind in I7.
  * Until then the platform's fake adapter records deliveries so tests can assert "residents are notified".
- * I7 (ADR-0018): the port widens additively with the WhatsApp channel (COM-15) and a staff audience (OQ-332); in I7 slice 3
- * it is bound to an outbox adapter that writes `<context>.notification.requested.v1`.
+ * I7 (ADR-0018): the port widens additively with the WhatsApp channel (COM-15) and a staff audience (OQ-332). In I7 slice 3
+ * the notifiers move to their unit of work's `tx.notifications.request(...)`, which writes
+ * `<context>.notification.requested.v1` to the context's own outbox (OQ-342), and stop using this port.
  *
  * Privacy: a request carries ids and template data only, never addresses or numbers. The adapter resolves the
  * recipient's contact points itself, and nothing in this port may be logged with personal data (CLAUDE.md section 10).

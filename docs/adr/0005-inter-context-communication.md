@@ -1,6 +1,6 @@
 # ADR-0005: Inter-context and client communication
 
-- Status: Accepted
+- Status: Accepted (addendum A)
 - Date: 2026-11-21
 
 ## Context
@@ -68,3 +68,24 @@ For clients:
 
 Section 10 architecture principles; section 11 "GraphQL readiness"; API-01, API-04, API-08, API-09;
 BR-BKG-06, BR-BIL-03, NFR-02, NFR-03.
+
+## Addendum A (2026-12-10, owner ruling OQ-343)
+
+Recorded as an addendum at the owner's request; the decision above is unchanged except for this one exception to "Never call
+Communications synchronously".
+
+**A1. One synchronous command into Communications: `SecretMessageCommand`.** OTPs and invitation links carry a secret that must
+never be written to an outbox, a job, a table or a log, so they cannot travel as an outbox event. Identity may call exactly one
+synchronous command of Communications, `SecretMessageCommand` (published in `packages/application/communications/src/public.ts`,
+design in ADR-0018). No other synchronous command into Communications is allowed; every notice still goes through the
+producer's outbox.
+
+- **One hop.** Communications never calls back into identity while serving the command.
+- **After commit.** The caller calls it after its own transaction commits, never inside it; a failure leaves the caller's state
+  as committed, and the caller may retry or resend.
+- **Destination as a keyed HMAC.** The destination address or number is stored only as a keyed HMAC (for idempotency) and a
+  masked form for the delivery log, never in clear; the secret itself is never stored.
+- **Unique per issuance.** `sourceId` names one issuance of the OTP or invitation link; a resend is a new issuance with a new id.
+  The command is idempotent on (`sourceId`, destination HMAC, channel).
+- **Tenantless OTP.** A request without a tenant (a sign-in OTP before a tenant is chosen) leaves no message row; it is counted in
+  metrics only.
