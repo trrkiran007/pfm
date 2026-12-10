@@ -17,6 +17,8 @@ export interface RecordedDelivery {
   readonly propertyId: string | null;
   readonly recipientUserId: string | null;
   readonly recipientMemberId: string | null;
+  /** I7 (OQ-332): a staff audience is recorded by its permission; null for a user or member recipient. */
+  readonly recipientStaffPermission: string | null;
   readonly channel: NotificationChannel;
   readonly templateKey: string;
   readonly data: NotificationData;
@@ -52,6 +54,7 @@ export class FakeNotificationPort implements NotificationPort {
       propertyId: request.propertyId,
       recipientUserId: 'userId' in request.recipient ? request.recipient.userId : null,
       recipientMemberId: 'memberId' in request.recipient ? request.recipient.memberId : null,
+      recipientStaffPermission: 'staffPermission' in request.recipient ? request.recipient.staffPermission : null,
       channel: request.channel ?? DEFAULT_NOTIFICATION_CHANNEL,
       templateKey: request.templateKey,
       data: { ...request.data },

@@ -1,14 +1,25 @@
 /**
  * Notification port (OQ-12). Contexts send through this port; the real channels (email, SMS, push) bind in I7.
  * Until then the platform's fake adapter records deliveries so tests can assert "residents are notified".
+ * I7 (ADR-0018): the port widens additively with the WhatsApp channel (COM-15) and a staff audience (OQ-332); in I7 slice 3
+ * it is bound to an outbox adapter that writes `<context>.notification.requested.v1`.
  *
  * Privacy: a request carries ids and template data only, never addresses or numbers. The adapter resolves the
  * recipient's contact points itself, and nothing in this port may be logged with personal data (CLAUDE.md section 10).
  */
 
-export type NotificationRecipient = { readonly userId: string } | { readonly memberId: string };
+import type { Permission } from '@propsquare/shared-kernel';
 
-export type NotificationChannel = 'email' | 'sms' | 'push' | 'in_app';
+/**
+ * A user, a member, or (I7, OQ-332) every staff member holding `staffPermission` in the request's property; Communications
+ * expands the staff audience to users at intake.
+ */
+export type NotificationRecipient =
+  { readonly userId: string } | { readonly memberId: string } | { readonly staffPermission: Permission };
+
+/** Port channels. `whatsapp` is appended in I7 (COM-15); earlier channels keep their place. */
+export const NotificationChannels = ['email', 'sms', 'push', 'in_app', 'whatsapp'] as const;
+export type NotificationChannel = (typeof NotificationChannels)[number];
 
 export const DEFAULT_NOTIFICATION_CHANNEL: NotificationChannel = 'in_app';
 
@@ -41,7 +52,8 @@ export interface NotificationPort {
 
 /** BR-COM-02 shape: one delivery per (event, recipient, channel). */
 export function notificationDedupeKey(request: NotificationRequest): string {
+  const r = request.recipient;
   const recipient =
-    'userId' in request.recipient ? `user:${request.recipient.userId}` : `member:${request.recipient.memberId}`;
+    'userId' in r ? `user:${r.userId}` : 'memberId' in r ? `member:${r.memberId}` : `staff:${r.staffPermission}`;
   return [request.idempotencyKey, recipient, request.channel ?? DEFAULT_NOTIFICATION_CHANNEL].join('|');
 }
