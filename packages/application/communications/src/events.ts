@@ -1,0 +1,13 @@
+/** Events published by the communications context (ADR-0006, ADR-0018). Payloads change additively only. */
+export const CommunicationsEvents = {
+  /**
+   * BR-COM-06 / OQ-336 (I7 slice 2): the tenant's monthly notification volume reached 100% of its plan, once per tenant and
+   * Asia/Kolkata month. The intake (slice 3) turns it into the `communications.plan_limit_reached` notice to the tenant admins.
+   * Payload: the month (`YYYY-MM`), the limit and the total at the alert; the aggregate is the alert marker.
+   */
+  PlanLimitReached: 'communications.usage.plan-limit-reached.v1',
+} as const;
+
+/** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */
+export const PREFERENCE_SEEDER_CONSUMER = 'communications.preferences-seeder';
+export const PREFERENCE_MIRROR_CONSUMER = 'communications.preferences-mirror';

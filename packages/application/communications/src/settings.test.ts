@@ -5,7 +5,7 @@ import {
   type ConsentRecord,
   type PreferenceEntry,
 } from '@propsquare/domain-communications';
-import type { Actor, Grant, TenantRole } from '@propsquare/shared-kernel';
+import type { Actor, Grant, TenantRole, Uuid } from '@propsquare/shared-kernel';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   ChannelSettingsService,
@@ -242,7 +242,7 @@ function deps(): CommunicationsSettingsDeps {
         w.denials.push(d);
       },
     },
-    ids: { next: nextId },
+    ids: { next: () => nextId() as Uuid },
     clock: { now: () => NOW },
     properties: {
       async facts(tenantId, ids) {

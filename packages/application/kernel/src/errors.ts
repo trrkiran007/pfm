@@ -82,6 +82,9 @@ export const AppErrorCodes = {
   CHANNEL_UNAVAILABLE: 'CHANNEL_UNAVAILABLE',
   // I7 slice 1 fix (COM-05, R6 / OQ-348): a reset whose platform default is missing (the data migration not applied).
   TEMPLATE_DEFAULT_MISSING: 'TEMPLATE_DEFAULT_MISSING',
+  // I7 slice 2 (COM-06, COM-08): a financial notice must keep a channel (in-app); a property channel must be in the plan. 422.
+  FINANCIAL_NOTICE_CHANNEL_REQUIRED: 'FINANCIAL_NOTICE_CHANNEL_REQUIRED',
+  CHANNEL_NOT_IN_PLAN: 'CHANNEL_NOT_IN_PLAN',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 

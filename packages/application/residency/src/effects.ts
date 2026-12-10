@@ -48,7 +48,33 @@ export async function memberCreatedEffects(
     tenantId: member.tenantId,
     propertyId: member.propertyId,
     aggregateId: member.id,
-    payload: { memberNo: member.memberNo, status: member.status },
+    // I7 slice 2 (OQ-329, additive): the I2 flags, so Communications seeds the member's preferences from this event.
+    payload: { memberNo: member.memberNo, status: member.status, notificationPrefs: { ...member.notificationPrefs } },
+  });
+}
+
+/**
+ * I7 slice 2 (OQ-329 expand step): when a profile edit changes the I2 notification flags, Communications is told in the same
+ * transaction (ADR-0006). Nothing is written when the flags stay as they were.
+ */
+export async function memberNotificationPrefsChangedEffects(
+  tx: ResidencyTx,
+  before: Member,
+  after: Member,
+): Promise<void> {
+  const a = after.notificationPrefs;
+  const b = before.notificationPrefs;
+  if (a.email === b.email && a.sms === b.sms && a.push === b.push) return;
+  await tx.outbox.append({
+    type: ResidencyEvents.MemberNotificationPrefsChanged,
+    tenantId: after.tenantId,
+    propertyId: after.propertyId,
+    aggregateId: after.id,
+    payload: {
+      memberVersion: after.version,
+      notificationPrefs: { email: a.email, sms: a.sms, push: a.push },
+      previousNotificationPrefs: { email: b.email, sms: b.sms, push: b.push },
+    },
   });
 }
 

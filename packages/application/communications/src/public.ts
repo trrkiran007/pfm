@@ -60,3 +60,12 @@ export type SecretMessageOutcome =
 export interface SecretMessageCommand {
   send(request: SecretMessageRequest): Promise<SecretMessageOutcome>;
 }
+
+/**
+ * I7 slice 2 (BR-COM-06, OQ-336) published query: whether the tenant's notification volume of the Asia/Kolkata month holding
+ * `at` is at or above 100% of its plan. Announcements (slice 7) are refused then (422 PLAN_LIMIT_REACHED); transactional messages
+ * are never blocked. Read-only and may be stale.
+ */
+export interface NotificationQuotaQuery {
+  isAnnouncementQuotaExhausted(tenantId: string, at: Date): Promise<boolean>;
+}
