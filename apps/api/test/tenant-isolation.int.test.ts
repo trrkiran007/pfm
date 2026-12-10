@@ -310,6 +310,13 @@ beforeAll(async () => {
     await seedBookings(t);
     await seedReceivables(t);
   }
+  // OQ-344 (R5): the schemas come from pg_namespace: every application schema, minus the system schemas, platform and the
+  // migration bookkeeping (no tenant table), so a new context schema is covered without editing this suite.
+  const schemas = await h.db.superPool.query<{ nspname: string }>(
+    `SELECT nspname FROM pg_namespace
+      WHERE nspname NOT LIKE 'pg\\_%' AND nspname NOT IN ('information_schema', 'public', 'platform', 'ps_migrations')`,
+  );
+  ISOLATION_SCHEMAS = schemas.rows.map((r) => r.nspname).sort();
   // NFR-08: enumerate EVERY tenant table of tenancy, identity and audit from the catalogue (not a hand-kept list).
   const found = await h.db.superPool.query<{ table_schema: string; table_name: string; column_name: string }>(
     `SELECT c.table_schema, c.table_name, c.column_name
