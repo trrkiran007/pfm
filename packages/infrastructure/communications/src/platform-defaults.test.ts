@@ -15,6 +15,7 @@ import {
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
   NotConfiguredWhatsAppTemplateDirectory,
+  NoRecordedConsent,
   PLATFORM_DEFAULT_TEMPLATES,
   PLATFORM_WHATSAPP_MAPPINGS,
 } from './index';
@@ -28,10 +29,10 @@ import {
 const CTX = { timeZone: 'Asia/Kolkata' };
 
 describe('COM-05 platform default templates', () => {
-  it('COM-05: there is exactly one default per catalogue key, text channel and language en', () => {
-    const want = NOTICE_CATALOGUE.flatMap((e) =>
-      e.channels.filter((c) => c !== 'whatsapp').map((c) => `${e.templateKey}|${c}|en`),
-    ).sort();
+  it('COM-05: there is exactly one default per non-secret catalogue key, text channel and language en (R8 / OQ-350: the secret texts are domain constants)', () => {
+    const want = NOTICE_CATALOGUE.filter((e) => !e.secret)
+      .flatMap((e) => e.channels.filter((c) => c !== 'whatsapp').map((c) => `${e.templateKey}|${c}|en`))
+      .sort();
     expect(PLATFORM_DEFAULT_TEMPLATES.map((t) => `${t.templateKey}|${t.channel}|${t.language}`).sort()).toEqual(want);
   });
 
@@ -146,5 +147,14 @@ describe('COM-01 / ADR-0018 fake and not-configured channel adapters', () => {
       }),
     ).toMatchObject({ ok: false, failure: 'not_configured' });
     expect(await new NotConfiguredWhatsAppTemplateDirectory().list()).toEqual({ ok: false });
+  });
+});
+
+describe('OQ-355 WhatsApp consent until slice 2', () => {
+  it('OQ-330 / OQ-355: NoRecordedConsent answers that nobody has consented, for any tenant and user', async () => {
+    const c = new NoRecordedConsent();
+    expect(await c.hasConsent('0195f3a0-0000-7000-8000-000000000001', '0195f3a0-0000-7000-8000-000000000002')).toBe(
+      false,
+    );
   });
 });

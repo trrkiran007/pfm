@@ -27,7 +27,7 @@ const A_P2 = ids.next();
 const B_P1 = ids.next();
 const KEK = Buffer.alloc(32, 7);
 let uow: PgCommunicationsUnitOfWork;
-let firstSeed: { templates: number; mappings: number };
+let firstSeed: { mappings: number };
 
 const asApp = <T>(ctx: RequestDbContext, sql: string, params: unknown[] = []) =>
   withRequestTransaction(db.appPool, ctx, async ({ client }) => client.query(sql, params) as Promise<T>);
@@ -41,7 +41,10 @@ const countAs = async (ctx: RequestDbContext, table: string, where = 'true', par
       )
     ).rows[0]?.n,
   );
-const TEXT_DEFAULTS = NOTICE_CATALOGUE.flatMap((e) => e.channels.filter((c) => c !== 'whatsapp')).length;
+// R8 / OQ-350: the secret notices have no platform row (their texts are domain constants).
+const TEXT_DEFAULTS = NOTICE_CATALOGUE.filter((e) => !e.secret).flatMap((e) =>
+  e.channels.filter((c) => c !== 'whatsapp'),
+).length;
 const WA_DEFAULTS = NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp')).length;
 
 async function override(tenantId: string, propertyId: string, key = 'booking.confirmed'): Promise<string> {
@@ -65,12 +68,13 @@ afterAll(async () => {
 });
 
 describe('COM-05 / COM-15 migration 0115 and the platform defaults', () => {
-  it('COM-05: the seeder writes one default per key, channel and language, and one mapping per WhatsApp key, idempotently', async () => {
-    expect(firstSeed).toEqual({ templates: TEXT_DEFAULTS + WA_DEFAULTS, mappings: WA_DEFAULTS });
+  it('COM-05: migration 0117 loads one default per key, channel and language and one mapping per WhatsApp key; the dev and test seeder only sets the fake provider statuses, idempotently (R6 / OQ-348)', async () => {
+    const approved = PLATFORM_WHATSAPP_MAPPINGS.filter((m) => m.approvalStatus !== 'pending').length;
+    expect(firstSeed).toEqual({ mappings: approved });
     expect(PLATFORM_DEFAULT_TEMPLATES).toHaveLength(TEXT_DEFAULTS);
     expect(PLATFORM_WHATSAPP_MAPPINGS).toHaveLength(WA_DEFAULTS);
     const again = await seedPlatformTemplates(db.appPool, { ids, clock });
-    expect(again).toEqual({ templates: 0, mappings: 0 });
+    expect(again).toEqual({ mappings: 0 });
     const { rows } = await db.superPool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM communications.notification_template WHERE tenant_id IS NULL`,
     );
@@ -295,7 +299,7 @@ describe('COM-05 / COM-15 the communications unit of work', () => {
     expect(after).toMatchObject({ approvalStatus: 'paused', version: m.version + 1, statusSyncedAt: clock.now() });
   });
 
-  it('ADR-0007: the idempotency ledger and the stored-answer read share one key layout; audit rows are written in the transaction', async () => {
+  it('ADR-0007: the idempotency ledger keeps one key layout per actor; audit rows are written in the transaction (claims, release and the lease: platform-templates.int.test.ts, R10 / OQ-352)', async () => {
     const claim = { key: 'test-send-0001-abcd', tenantId: T, actorId: USER, requestHash: 'h1', now: clock.now() };
     await uow.run(scope, async (tx) => {
       expect(await tx.idempotency.claim(claim)).toEqual({ kind: 'proceed' });
@@ -311,12 +315,14 @@ describe('COM-05 / COM-15 the communications unit of work', () => {
         meta: { requestId: 'r1', ip: null, userAgent: null },
       });
     });
-    expect(await uow.storedIdempotency({ tenantId: T, propertyId: P }, USER, claim.key)).toEqual({
-      requestHash: 'h1',
-      statusCode: 200,
-      response: { ok: 1 },
+    expect(await uow.run(scope, (tx) => tx.idempotency.claim(claim))).toEqual({
+      kind: 'replay',
+      status: 200,
+      body: { ok: 1 },
     });
-    expect(await uow.storedIdempotency({ tenantId: T, propertyId: P }, ids.next(), claim.key)).toBeNull();
+    expect(await uow.run(scope, (tx) => tx.idempotency.claim({ ...claim, actorId: ids.next() }))).toEqual({
+      kind: 'proceed',
+    });
     const { rows } = await db.superPool.query<{ n: number }>(
       `SELECT count(*)::int AS n FROM audit.audit_log WHERE tenant_id = $1 AND action = 'communications.template.test-sent'`,
       [T],
