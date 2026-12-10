@@ -886,7 +886,9 @@ describe('BR-MNY-03 / ADR-0015 lock order: deadlocks, the gate and the series', 
       if (edited.ok) {
         expect(row?.number?.startsWith('BILL/')).toBe(true);
       } else {
-        expect(edited.error.code).toBe('NUMBER_SERIES_IN_USE');
+        // OQ-339: when the posting wins it also moves the series version, so the edit's version 1 is stale and
+        // answers VERSION_CONFLICT exactly (ADM-04 QA rule); a current version after first use is NUMBER_SERIES_IN_USE.
+        expect(['NUMBER_SERIES_IN_USE', 'VERSION_CONFLICT']).toContain(edited.error.code);
         expect(posted.ok).toBe(true);
         expect(row?.number?.startsWith('INV/')).toBe(true);
       }
