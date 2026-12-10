@@ -10,6 +10,14 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - Notification port gains WhatsApp and staff audiences; notice request event contracts check template data by key suffix, so no names, contacts, document numbers or secrets (COM-15, ADR-0008, OQ-341, OQ-345).
 - The cross-tenant isolation suite covers every application schema in the database (NFR-08, OQ-344).
 
+### Added (I7 slice 1: templates and rendering)
+- Notification templates: platform defaults loaded by migration, per-property overrides with append-only revisions, preview with sample data, and an idempotent test send to the caller's own verified contact (COM-05, COM-08, COM-15, OQ-348, OQ-349, OQ-352).
+- WhatsApp template mappings with approval status and a platform sync (COM-15, OQ-334).
+- `notification_template` permission; unknown merge fields answer 400 `TEMPLATE_MERGE_FIELD_UNKNOWN` (OQ-351, OQ-353).
+
+### Fixed (merged from main)
+- Booking pages ignore stale availability answers (OQ-356, BR-BKG-06); the RCT-07 concurrent copy-render test accepts the legitimate `current` answer (OQ-347).
+
 ## v0.1.0-i6.1 — I6 hotfix (2026-12-10)
 
 ### Fixed
