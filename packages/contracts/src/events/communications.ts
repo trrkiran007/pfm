@@ -1,6 +1,7 @@
 import { UuidSchema } from '../common';
 import { z } from '../zod';
 import { EventEnvelopeSchema } from './envelope';
+import { CalendarDate, CanonicalPaise } from './paise';
 
 /**
  * I7 slice 0 (ADR-0018, ADR-0006, OQ-128, OQ-332, BR-COM-02): the notification request a producing context writes to its own
@@ -29,10 +30,12 @@ export const isNotificationRequestedType = (type: string): type is NotificationR
 /** COM-01: the channel hint. MVP: in_app, email, whatsapp (COM-15); sms and push are R1 shape. */
 export const NotificationChannelHintSchema = z.enum(['in_app', 'email', 'whatsapp', 'sms', 'push']);
 
+/** The template-key shape; the communications domain holds the same expression (parity test in its infrastructure). */
+export const NOTIFICATION_TEMPLATE_KEY_RE = /^[a-z][a-z0-9_]*(\.[a-z0-9][a-z0-9_-]*)+$/;
 const TemplateKeySchema = z
   .string()
   .max(100)
-  .regex(/^[a-z][a-z0-9_]*(\.[a-z0-9][a-z0-9_-]*)+$/, 'must be a lower-case dotted template key');
+  .regex(NOTIFICATION_TEMPLATE_KEY_RE, 'must be a lower-case dotted template key');
 
 /** BR-COM-02: the causing event id, or that id with a suffix where a notifier keys per channel (`<eventId>:email`). */
 const SourceKeySchema = z
@@ -41,10 +44,12 @@ const SourceKeySchema = z
   .max(200)
   .regex(/^[A-Za-z0-9:._-]+$/, 'must be an id-like key');
 
-/** `resource:action` as in the shared-kernel permissions (OQ-332). */
-const PermissionSchema = z
-  .string()
-  .regex(/^[a-z][a-z_]*(\.[a-z][a-z_]*)*:(create|read|update|delete|approve|request)$/, 'must be a permission');
+/**
+ * `resource:action` as in the shared-kernel permissions (OQ-332). The contract checks the shape only; intake checks the
+ * permission against the shared-kernel list and records `unknown_permission` as a skip reason (architect m11).
+ */
+export const NOTIFICATION_PERMISSION_RE = /^[a-z][a-z_]*(\.[a-z][a-z_]*)*:(create|read|update|delete|approve|request)$/;
+const PermissionSchema = z.string().regex(NOTIFICATION_PERMISSION_RE, 'must be a permission');
 
 const recipientSchema = (strict: boolean) => {
   const shape = <T extends z.ZodRawShape>(s: T) => (strict ? z.object(s).strict() : z.object(s).strip());
@@ -55,27 +60,45 @@ const recipientSchema = (strict: boolean) => {
   ]);
 };
 
-/** A data key names a fact, never a person's detail, a document number or a secret. */
-const FORBIDDEN_DATA_KEY = /name|mobile|phone|email|address|otp|token|secret|password|number/i;
-const DataKeySchema = z
-  .string()
-  .regex(/^[a-z][A-Za-z0-9]{0,63}$/, 'must be a camelCase key')
-  .refine((k) => !FORBIDDEN_DATA_KEY.test(k), 'must not name personal data, a document number or a secret');
+/**
+ * Owner ruling OQ-341 (R2): template data is an allowlist by key suffix, with no key denylist. `null` is an absent fact under any
+ * key (the I3 to I6 notifiers send optional facts as null). Booleans, nested values and free text are refused.
+ */
+const DataKeySchema = z.string().regex(/^[a-z][A-Za-z0-9]{0,63}$/, 'must be a camelCase key');
+const NonNegativeInt = z.number().int().min(0);
+const CODE_RE = /^[a-z][a-z0-9_]{0,63}$/;
+const DATA_VALUE_BY_SUFFIX: ReadonlyArray<readonly [RegExp, z.ZodTypeAny]> = [
+  [/Id$/, UuidSchema],
+  [/Minor$/, CanonicalPaise],
+  [/At$/, z.string().datetime()],
+  [/Date$/, CalendarDate],
+  [/(Hours|Count|Version)$/, NonNegativeInt],
+];
+const CodeSchema = z.string().regex(CODE_RE, 'must be a lower-case code');
 
-/** Ids, codes, ISO dates and digit-string paise: no whitespace, no `@`, at most 200 characters. */
-const DataValueSchema = z.union([
-  z
-    .string()
-    .max(200)
-    .regex(/^[A-Za-z0-9:._+-]*$/, 'must be an id, code, date or amount'),
-  z.number().finite(),
-  z.boolean(),
-  z.null(),
-]);
+/** The schema a data value must satisfy under its key (exported for the intake consumer's own checks). */
+export function notificationDataValueSchema(key: string): z.ZodTypeAny {
+  return DATA_VALUE_BY_SUFFIX.find(([re]) => re.test(key))?.[1] ?? CodeSchema;
+}
 
 const DataSchema = z
-  .record(DataKeySchema, DataValueSchema)
-  .refine((d) => Object.keys(d).length <= 50, 'at most 50 template data fields');
+  .record(DataKeySchema, z.unknown())
+  .superRefine((d, ctx) => {
+    const keys = Object.keys(d);
+    if (keys.length > 50) ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'at most 50 template data fields' });
+    for (const key of keys) {
+      const value = d[key];
+      if (value === null) continue;
+      const parsed = notificationDataValueSchema(key).safeParse(value);
+      if (!parsed.success)
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [key],
+          message: `not allowed under the key suffix rule (OQ-341)`,
+        });
+    }
+  })
+  .transform((d) => d as Record<string, string | number | null>);
 
 const payloadSchema = (strict: boolean) => {
   const shape = {
