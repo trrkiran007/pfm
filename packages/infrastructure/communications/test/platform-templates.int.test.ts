@@ -205,6 +205,23 @@ describe('OQ-349 migration 0116: the append-only template revisions', () => {
   it('@isolation NFR-08: revisions: tenant B never reads A’s; another property of A neither; no context reads none; a tenant writes no platform revision', async () => {
     const count = async (ctx: RequestDbContext, where: string, params: unknown[] = []) =>
       Number((await asApp(ctx, `SELECT count(*)::int AS n FROM ${R} WHERE ${where}`, params)).rows[0]?.n);
+    // Setup only (self-contained under -t @isolation): one override of tenant A, property 1, with a revision.
+    await db.superPool.query(
+      `INSERT INTO communications.notification_template (id, tenant_id, property_id, template_key, channel, language, subject, body)
+       VALUES ($1, $2, $3, 'receivables.receipt.duplicate', 'in_app', 'en', 'Copy', 'Copy of {{receipt.number}}')
+       ON CONFLICT DO NOTHING`,
+      [ids.next(), TENANT_A, A_P1],
+    );
+    await db.superPool.query(
+      `INSERT INTO ${R} (id, tenant_id, property_id, template_id, template_version, template_key, channel, language, subject, body, change)
+       SELECT $1, t.tenant_id, t.property_id, t.id,
+              (SELECT coalesce(max(template_version), 0) + 1 FROM ${R} r WHERE r.template_id = t.id),
+              t.template_key, t.channel, t.language, t.subject, t.body, 'edited'
+         FROM communications.notification_template t
+        WHERE t.tenant_id = $2 AND t.property_id = $3 AND t.deleted_at IS NULL
+        LIMIT 1`,
+      [ids.next(), TENANT_A, A_P1],
+    );
     expect(await count({ tenantId: TENANT_A }, 'tenant_id = $1', [TENANT_A])).toBeGreaterThan(0);
     expect(await count({ tenantId: TENANT_B }, 'tenant_id = $1', [TENANT_A])).toBe(0);
     expect(await count({ tenantId: TENANT_A, propertyId: A_P2 }, 'tenant_id IS NOT NULL')).toBe(0);
