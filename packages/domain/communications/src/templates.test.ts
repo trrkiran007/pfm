@@ -521,13 +521,13 @@ describe('COM-05 platform defaults and per-property overrides', () => {
 
 describe('Privacy: masked destinations (I7.md "Privacy and observability")', () => {
   it('COM-07: an email keeps its first letter, the domain first letter and the top-level label', () => {
-    expect(maskEmail('asha.rao@example.in')).toBe('a•••@e•••.in');
-    expect(maskEmail('x@mail.example.co.in')).toBe('x•••@m•••.in');
+    expect(maskEmail('asha.rao@example.test')).toBe('a•••@e•••.test');
+    expect(maskEmail('x@mail.example.co.test')).toBe('x•••@m•••.test');
     expect(maskEmail('not-an-email')).toBe('•••');
   });
 
   it('COM-07: a phone number keeps its last four digits only', () => {
-    expect(maskPhone('+919876501234')).toBe('••••1234');
+    expect(maskPhone('+919000001234')).toBe('••••1234');
     expect(maskPhone('12')).toBe('••••');
   });
 });
