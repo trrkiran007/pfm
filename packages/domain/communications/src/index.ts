@@ -8,3 +8,7 @@ export * from './formatting';
 export * from './masking';
 export * from './templates';
 export * from './secret-templates';
+export * from './categories';
+export * from './preferences';
+export * from './policy';
+export * from './usage';
