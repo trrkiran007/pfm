@@ -102,13 +102,12 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       'POST /properties/{propertyId}/bookings/{bookingId}/pay-from-credit',
       // I6 slice 4 fix F13 (ADR-0007, R14, OQ-113 ruling: appended): switching a held booking's payment option. Appended last.
       'POST /properties/{propertyId}/bookings/{bookingId}/payment-option',
-      // I7 slice 1 (ADR-0007, COM-05, OQ-113 ruling: the list may gain new entries, existing ones unchanged): a template test send
-      // calls a provider, so a repeated request answers the first send. Listed in route order: the I7 routes are declared before
-      // the deposit release, which an I6 assertion pins as the table's last route (reported in the slice A15 list).
-      'POST /properties/{propertyId}/notification-templates/{templateId}/test-send',
       // I6 slice 8 (ADR-0007, BKG-12, OQ-220, OQ-113 ruling: appended): a deposit decision gives money back as credit, so a repeated
       // request must answer the first decision. Appended last; the existing entries are unchanged.
       'POST /properties/{propertyId}/bookings/{bookingId}/deposit-release',
+      // I7 slice 1 (ADR-0007, COM-05, OQ-113 ruling; OQ-354, owner ruling R12: new routes are appended): a template test send
+      // calls a provider, so a repeated request answers the first send. Appended last; the existing entries are unchanged.
+      'POST /properties/{propertyId}/notification-templates/{templateId}/test-send',
     ]);
   });
 });

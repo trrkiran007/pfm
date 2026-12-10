@@ -8,6 +8,7 @@ import {
   ResetNotificationTemplateBody,
   TemplateTestSendResultSchema,
   UpdateNotificationTemplateBody,
+  WhatsAppTemplateMappingListQuery,
   WhatsAppTemplateMappingsResponse,
   WhatsAppTemplateSyncResponse,
 } from './communications';
@@ -15,8 +16,8 @@ import { codesOf, V1_ROUTES } from './routes';
 
 /**
  * I7 slice 1 (COM-05, COM-15, OQ-334, OQ-338, ADR-0007, API-08): the template and WhatsApp mapping contracts. Transport rules
- * (shapes, lengths, one-line subjects, strict bodies) are checked here; merge-field allowlists are business rules of the domain
- * (422 TEMPLATE_MERGE_FIELD_UNKNOWN). Every new route documents its codes and synthetic examples; the change is additive.
+ * (shapes, lengths, one-line subjects, strict bodies) are checked here; merge-field allowlists are rules of the domain answered
+ * 400 TEMPLATE_MERGE_FIELD_UNKNOWN (owner ruling R11 / OQ-353). Every new route documents its codes and synthetic examples; the change is additive.
  */
 const OP = (id: string) => {
   const r = V1_ROUTES.find((x) => x.operationId === id);
@@ -24,6 +25,22 @@ const OP = (id: string) => {
   return r;
 };
 const TEMPLATE_ID = '0196f3e0-1111-7aaa-8bbb-000000000001';
+const I7S1_OPS = [
+  'listNotificationTemplates',
+  'updateNotificationTemplate',
+  'resetNotificationTemplate',
+  'previewNotificationTemplate',
+  'testSendNotificationTemplate',
+  'listWhatsAppTemplateMappings',
+  'syncWhatsAppTemplateMappings',
+];
+/** Every string leaf of a value. */
+function strings(v: unknown, out: string[] = []): string[] {
+  if (typeof v === 'string') out.push(v);
+  else if (Array.isArray(v)) v.forEach((x) => strings(x, out));
+  else if (v && typeof v === 'object') Object.values(v).forEach((x) => strings(x, out));
+  return out;
+}
 
 describe('COM-05 notification template contracts', () => {
   it('COM-05: an edit carries the version and at least one of subject, body or whatsappTemplateId; unknown fields are refused', () => {
@@ -101,10 +118,18 @@ describe('COM-05 notification template contracts', () => {
       403: expect.arrayContaining(['FORBIDDEN', 'MODULE_DISABLED']),
       404: ['NOT_FOUND'],
       409: expect.arrayContaining(['VERSION_CONFLICT']),
-      422: expect.arrayContaining(['TEMPLATE_MERGE_FIELD_UNKNOWN', 'TEMPLATE_NOT_APPROVED', 'PROPERTY_ARCHIVED']),
+      422: expect.arrayContaining(['TEMPLATE_NOT_APPROVED', 'PROPERTY_ARCHIVED']),
     });
+    // R11 / OQ-353: an unknown merge field is 400, never 422, on the edit and the preview.
+    for (const id of ['updateNotificationTemplate', 'previewNotificationTemplate']) {
+      expect(codesOf(OP(id))[400], id).toEqual(
+        expect.arrayContaining(['VALIDATION_FAILED', 'TEMPLATE_MERGE_FIELD_UNKNOWN']),
+      );
+      expect(codesOf(OP(id))[422] ?? [], id).not.toContain('TEMPLATE_MERGE_FIELD_UNKNOWN');
+    }
+    // R6 / OQ-348: a reset with no platform default to fall back to is a conflict.
     expect(codesOf(OP('resetNotificationTemplate'))[409]).toEqual(
-      expect.arrayContaining(['INVALID_STATE', 'VERSION_CONFLICT']),
+      expect.arrayContaining(['INVALID_STATE', 'VERSION_CONFLICT', 'TEMPLATE_DEFAULT_MISSING']),
     );
     expect(codesOf(OP('testSendNotificationTemplate'))).toMatchObject({
       409: expect.arrayContaining(['INVALID_STATE', 'IDEMPOTENCY_IN_PROGRESS']),
@@ -124,6 +149,16 @@ describe('COM-05 notification template contracts', () => {
   });
 
   it('COM-05 / COM-15: every new route carries synthetic examples that parse', () => {
+    // CLAUDE.md 1.14 (contract-tester scan, R13 / OQ-355): links use the reserved .test host; no real-looking mobile number;
+    // every address is masked or on a reserved domain.
+    for (const id of I7S1_OPS)
+      for (const s of strings(OP(id).examples ?? {})) {
+        for (const url of s.match(/https?:\/\/[^\s"<]+/g) ?? [])
+          expect(url, s).toMatch(/^https:\/\/[a-z0-9.-]+\.test\//);
+        expect(s, s).not.toMatch(/(\+91[\s-]?)?[6-9]\d{9}\b/);
+        for (const email of s.match(/[^\s@"]+@[^\s@"]+/g) ?? [])
+          expect(email.includes('•••') || /\.(test|example|invalid)$/.test(email), email).toBe(true);
+      }
     const list = OP('listNotificationTemplates').examples?.response;
     expect(NotificationTemplatesResponse.parse(list).items.length).toBeGreaterThan(0);
     const one = NotificationTemplatesResponse.parse(list).items.find((t) => t.channel === 'whatsapp');
@@ -142,6 +177,31 @@ describe('COM-05 notification template contracts', () => {
     );
     expect(WhatsAppTemplateMappingsResponse.parse(OP('listWhatsAppTemplateMappings').examples?.response)).toBeDefined();
     expect(WhatsAppTemplateSyncResponse.parse(OP('syncWhatsAppTemplateMappings').examples?.response).changed).toBe(1);
+  });
+
+  it('OQ-354: the I7 slice 1 routes are appended after the I6 table, in this order', () => {
+    expect(V1_ROUTES.slice(-I7S1_OPS.length).map((r) => r.operationId)).toEqual(I7S1_OPS);
+  });
+
+  it('m6 / API-08: both lists take limit (default 200, at most 200) and cursor; the mapping list answers pageInfo and takes fields', () => {
+    expect(NotificationTemplateListQuery.parse({})).toMatchObject({ limit: 200 });
+    expect(NotificationTemplateListQuery.parse({ limit: '5', cursor: 'booking.confirmed|email|en' })).toMatchObject({
+      limit: 5,
+      cursor: 'booking.confirmed|email|en',
+    });
+    expect(NotificationTemplateListQuery.safeParse({ limit: '201' }).success).toBe(false);
+    expect(NotificationTemplateListQuery.safeParse({ limit: '0' }).success).toBe(false);
+    expect(WhatsAppTemplateMappingListQuery.parse({ fields: 'id,approvalStatus' })).toMatchObject({
+      limit: 200,
+      fields: 'id,approvalStatus',
+    });
+    expect(WhatsAppTemplateMappingListQuery.safeParse({ limit: '201' }).success).toBe(false);
+    expect(OP('listWhatsAppTemplateMappings').query).toBe(WhatsAppTemplateMappingListQuery);
+    expect(
+      WhatsAppTemplateMappingsResponse.safeParse({ items: [], pageInfo: { nextCursor: null, hasNextPage: false } })
+        .success,
+    ).toBe(true);
+    expect(WhatsAppTemplateMappingsResponse.safeParse({ items: [] }).success).toBe(false);
   });
 
   it('ADR-0008: no template route takes a sequential number; ids are UUIDs', () => {

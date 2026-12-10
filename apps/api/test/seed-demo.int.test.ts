@@ -246,7 +246,7 @@ describe('E2E-03 demo seed: payments (I5 slice 8)', () => {
 });
 
 describe('COM-05 / COM-15 demo seed: platform templates (I7 slice 1)', () => {
-  it('COM-05 seed: one platform default per catalogue key and channel; WhatsApp mappings on the fake provider, some not approved; a second run adds nothing', async () => {
+  it('COM-05 seed: migration 0117 holds one platform default per non-secret catalogue key and channel (R8 / OQ-350); the seeder sets the fake provider statuses, some not approved; a second run changes nothing', async () => {
     const count = async () =>
       (
         await h.db.superPool.query<{ t: number; m: number; unapproved: number }>(
@@ -256,7 +256,7 @@ describe('COM-05 / COM-15 demo seed: platform templates (I7 slice 1)', () => {
         )
       ).rows[0];
     const before = await count();
-    expect(before?.t).toBe(NOTICE_CATALOGUE.reduce((n, e) => n + e.channels.length, 0));
+    expect(before?.t).toBe(NOTICE_CATALOGUE.filter((e) => !e.secret).reduce((n, e) => n + e.channels.length, 0));
     expect(before?.m).toBe(NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp')).length);
     expect(before?.unapproved).toBeGreaterThan(0);
     await seedPlatformTemplates(h.built.pool, { ids: h.ids, clock: h.clock });

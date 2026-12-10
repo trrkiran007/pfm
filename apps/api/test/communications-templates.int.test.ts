@@ -137,12 +137,12 @@ describe('COM-05 PUT /properties/{propertyId}/notification-templates/{templateId
     expect([stale.status, stale.body.error.code]).toEqual([409, 'VERSION_CONFLICT']);
   });
 
-  it('COM-05: an unknown merge field is 422 TEMPLATE_MERGE_FIELD_UNKNOWN; a malformed placeholder or a missing version is 400', async () => {
+  it('COM-05 / OQ-353: an unknown merge field is 400 TEMPLATE_MERGE_FIELD_UNKNOWN; a malformed placeholder or a missing version is 400 VALIDATION_FAILED', async () => {
     const unknown = await h.put(`${base(w.alpha.p1)}/${overrideId}`, w.alpha.pm.accessToken, {
       version: 2,
       body: 'Total {{invoice.total}}',
     });
-    expect([unknown.status, unknown.body.error.code]).toEqual([422, 'TEMPLATE_MERGE_FIELD_UNKNOWN']);
+    expect([unknown.status, unknown.body.error.code]).toEqual([400, 'TEMPLATE_MERGE_FIELD_UNKNOWN']);
     expect(unknown.body.error.details).toEqual([{ field: 'body', mergeField: 'invoice.total' }]);
     const malformed = await h.put(`${base(w.alpha.p1)}/${overrideId}`, w.alpha.pm.accessToken, {
       version: 2,
@@ -153,14 +153,14 @@ describe('COM-05 PUT /properties/{propertyId}/notification-templates/{templateId
     expect([noVersion.status, noVersion.body.error.code]).toEqual([400, 'VALIDATION_FAILED']);
   });
 
-  it('OQ-334: a WhatsApp template takes only an approved mapping of its key (422 TEMPLATE_NOT_APPROVED otherwise)', async () => {
+  it("OQ-334: a WhatsApp template takes only a mapping of its own key (another key's mapping or free text is 400) that is approved (422 TEMPLATE_NOT_APPROVED)", async () => {
     const wa = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.reminder', 'whatsapp');
     const confirmed = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.confirmed', 'whatsapp');
-    const paused = await h.put(`${base(w.alpha.p1)}/${confirmed.id}`, w.alpha.pm.accessToken, {
+    const otherKey = await h.put(`${base(w.alpha.p1)}/${confirmed.id}`, w.alpha.pm.accessToken, {
       version: confirmed.version,
       whatsappTemplateId: wa.whatsapp?.mappingId,
     });
-    expect([paused.status, paused.body.error.code]).toEqual([400, 'VALIDATION_FAILED']);
+    expect([otherKey.status, otherKey.body.error.code]).toEqual([400, 'VALIDATION_FAILED']);
     const text = await h.put(`${base(w.alpha.p1)}/${confirmed.id}`, w.alpha.pm.accessToken, {
       version: confirmed.version,
       body: 'free text',
@@ -232,10 +232,10 @@ describe('COM-05 POST .../preview', () => {
     expect(draft.body.rendered.html).toContain('&lt;script&gt;');
   });
 
-  it('COM-05: an unknown field in a draft is 422; a consumer is 403; another tenant is 404', async () => {
+  it('COM-05 / OQ-353: an unknown field in a draft is 400; a consumer is 403; another tenant is 404', async () => {
     const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'receivables.invoice.issued', 'email');
     const bad = await h.post(`${base(w.alpha.p1)}/${def.id}/preview`, w.alpha.pm.accessToken, { body: '{{otp.code}}' });
-    expect([bad.status, bad.body.error.code]).toEqual([422, 'TEMPLATE_MERGE_FIELD_UNKNOWN']);
+    expect([bad.status, bad.body.error.code]).toEqual([400, 'TEMPLATE_MERGE_FIELD_UNKNOWN']);
     const consumer = await h.post(`${base(w.alpha.p1)}/${def.id}/preview`, w.alpha.consumer.accessToken, {});
     expect(consumer.status).toBe(403);
     const beta = await h.post(`${base(w.alpha.p1)}/${def.id}/preview`, w.beta.pm.accessToken, {});
@@ -278,7 +278,7 @@ describe('COM-05 POST .../test-send (ADR-0007, ADR-0018)', () => {
     expect([res.status, res.body.error.code]).toEqual([400, 'IDEMPOTENCY_KEY_REQUIRED']);
   });
 
-  it('OQ-330: WhatsApp needs the caller’s consent (422 WHATSAPP_CONSENT_REQUIRED, none recorded before slice 2); in-app is 409', async () => {
+  it('OQ-330 / OQ-355: WhatsApp needs the caller’s consent (422 WHATSAPP_CONSENT_REQUIRED: NoRecordedConsent until slice 2); in-app is 409', async () => {
     const wa = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.approved', 'whatsapp');
     const res = await h.req('post', `${base(w.alpha.p1)}/${wa.id}/test-send`, {
       token: w.alpha.pm.accessToken,
@@ -391,5 +391,133 @@ describe('ORG-04 the communications module', () => {
     expect(off.status, JSON.stringify(off.body)).toBe(200);
     const res = await h.get(base(w.alpha.p2), w.alpha.pm2.accessToken);
     expect([res.status, res.body.error.code]).toEqual([403, 'MODULE_DISABLED']);
+  });
+});
+
+describe('I7 slice 1 fix pass (R6, R7, R9, R10, m6) at the API', () => {
+  const revisions = async (templateId: string) =>
+    (
+      await h.db.superPool.query<{ n: number }>(
+        `SELECT count(*)::int AS n FROM communications.notification_template_revision WHERE template_id = $1`,
+        [templateId],
+      )
+    ).rows[0]?.n;
+
+  it('OQ-349: creating and editing an override each append one revision; a preview appends none', async () => {
+    const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'receivables.receipt.cancelled', 'email');
+    const created = await h.put(`${base(w.alpha.p1)}/${def.id}`, w.alpha.pm.accessToken, {
+      version: def.version,
+      body: 'Revision one {{receipt.number}}',
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const id = created.body.id as string;
+    expect(await revisions(id)).toBe(1);
+    const first = await h.db.superPool.query(
+      `SELECT body, change, template_version FROM communications.notification_template_revision WHERE template_id = $1`,
+      [id],
+    );
+    await h.post(`${base(w.alpha.p1)}/${id}/preview`, w.alpha.pm.accessToken, {});
+    expect(await revisions(id)).toBe(1);
+    const edited = await h.put(`${base(w.alpha.p1)}/${id}`, w.alpha.pm.accessToken, {
+      version: 1,
+      body: 'Revision two',
+    });
+    expect(edited.status).toBe(200);
+    expect(await revisions(id)).toBe(2);
+    const again = await h.db.superPool.query(
+      `SELECT body, change, template_version FROM communications.notification_template_revision
+        WHERE template_id = $1 AND template_version = 1`,
+      [id],
+    );
+    expect(again.rows).toEqual(first.rows);
+    expect(first.rows[0]).toMatchObject({ change: 'created', template_version: 1 });
+  });
+
+  it('OQ-348: resetting an override whose platform default is gone is 409 TEMPLATE_DEFAULT_MISSING and keeps the override', async () => {
+    const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'receivables.receipt.duplicate', 'in_app');
+    const created = await h.put(`${base(w.alpha.p1)}/${def.id}`, w.alpha.pm.accessToken, {
+      version: def.version,
+      body: 'Copy {{receipt.number}}',
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(200);
+    const id = created.body.id as string;
+    // Test-only: the superuser hides the platform default for this key, then restores it.
+    await h.db.superPool.query(
+      `UPDATE communications.notification_template SET deleted_at = now() WHERE id = $1 AND tenant_id IS NULL`,
+      [def.id],
+    );
+    try {
+      const res = await h.post(`${base(w.alpha.p1)}/${id}/reset`, w.alpha.pm.accessToken, { version: 1 });
+      expect([res.status, res.body.error.code]).toEqual([409, 'TEMPLATE_DEFAULT_MISSING']);
+      const kept = await h.db.superPool.query(
+        `SELECT deleted_at, version FROM communications.notification_template WHERE id = $1`,
+        [id],
+      );
+      expect(kept.rows[0]).toEqual({ deleted_at: null, version: 1 });
+    } finally {
+      await h.db.superPool.query(`UPDATE communications.notification_template SET deleted_at = NULL WHERE id = $1`, [
+        def.id,
+      ]);
+    }
+  });
+
+  it('OQ-352: two concurrent test sends with the same key make exactly one provider send; the other is 409 IDEMPOTENCY_IN_PROGRESS or the replay', async () => {
+    const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.cancelled', 'email');
+    const before = h.built.messaging!.email.sent.length;
+    const send = () =>
+      h.req('post', `${base(w.alpha.p1)}/${def.id}/test-send`, {
+        token: w.alpha.pm.accessToken,
+        body: {},
+        headers: { 'Idempotency-Key': KEY(40) },
+      });
+    const answers = await Promise.all([send(), send()]);
+    expect(h.built.messaging!.email.sent.length).toBe(before + 1);
+    const statuses = answers.map((r) => r.status).sort();
+    expect(statuses[0]).toBe(200);
+    expect([200, 409]).toContain(statuses[1]);
+    for (const r of answers.filter((x) => x.status === 409)) expect(r.body.error.code).toBe('IDEMPOTENCY_IN_PROGRESS');
+  });
+
+  it('OQ-351: the template endpoints answer the notification_template permissions (a consumer is 403 on the list; staff read)', async () => {
+    expect((await h.get(base(w.alpha.p1), w.alpha.consumer.accessToken)).status).toBe(403);
+    for (const p of [w.alpha.accountant, w.alpha.frontDesk, w.alpha.auditor])
+      expect((await h.get(base(w.alpha.p1), p.accessToken, { limit: '1' })).status, p.role).toBe(200);
+  });
+
+  it('m6 / API-08: the template list pages by limit and cursor without repeats; a bad cursor is 400', async () => {
+    const all = await list(w.alpha.pm.accessToken, w.alpha.p1);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const q: Record<string, string> = { limit: '7' };
+      if (cursor) q.cursor = cursor;
+      const res = await h.get(base(w.alpha.p1), w.alpha.pm.accessToken, q);
+      expect(res.status, JSON.stringify(res.body)).toBe(200);
+      expect(res.body.items.length).toBeLessThanOrEqual(7);
+      seen.push(...(res.body.items as Item[]).map((i) => i.id));
+      cursor = res.body.pageInfo.nextCursor;
+      expect(res.body.pageInfo.hasNextPage).toBe(cursor !== null);
+    } while (cursor);
+    expect(seen).toEqual(all.map((i) => i.id));
+    const bad = await h.get(base(w.alpha.p1), w.alpha.pm.accessToken, { cursor: 'not|a|template' });
+    expect([bad.status, bad.body.error.code]).toEqual([400, 'VALIDATION_FAILED']);
+  });
+
+  it('m6 / API-08: the platform mapping list pages by limit and cursor, answers pageInfo and honours fields', async () => {
+    const first = await h.get('/platform/messaging/whatsapp-templates', w.platformToken, {
+      limit: '10',
+      fields: 'id,approvalStatus',
+    });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.items).toHaveLength(10);
+    expect(Object.keys(first.body.items[0]).sort()).toEqual(['approvalStatus', 'id']);
+    expect(first.body.pageInfo.hasNextPage).toBe(true);
+    const next = await h.get('/platform/messaging/whatsapp-templates', w.platformToken, {
+      limit: '10',
+      cursor: first.body.pageInfo.nextCursor,
+    });
+    expect(next.status).toBe(200);
+    const ids = new Set((first.body.items as Array<{ id: string }>).map((m) => m.id));
+    expect((next.body.items as Array<{ id: string }>).some((m) => ids.has(m.id))).toBe(false);
   });
 });
