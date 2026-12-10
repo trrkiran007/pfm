@@ -14174,6 +14174,546 @@
           "asOf"
         ]
       },
+      "TemplateChannel": {
+        "type": "string",
+        "enum": [
+          "in_app",
+          "email",
+          "whatsapp"
+        ]
+      },
+      "WhatsAppApprovalStatus": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "enum": [
+          "pending",
+          "approved",
+          "rejected",
+          "paused"
+        ]
+      },
+      "WhatsAppTemplateChoice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "providerTemplateName": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bodyPreview": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "providerTemplateName",
+          "language",
+          "variables",
+          "bodyPreview"
+        ]
+      },
+      "NotificationTemplateWhatsApp": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "mappingId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "providerTemplateName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bodyPreview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "approvalStatus": {
+            "$ref": "#/components/schemas/WhatsAppApprovalStatus"
+          },
+          "usable": {
+            "type": "boolean",
+            "description": "OQ-334: only an approved mapping is ever sent."
+          },
+          "choices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhatsAppTemplateChoice"
+            }
+          }
+        },
+        "required": [
+          "mappingId",
+          "providerTemplateName",
+          "language",
+          "variables",
+          "bodyPreview",
+          "approvalStatus",
+          "usable",
+          "choices"
+        ]
+      },
+      "NotificationTemplate": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "templateKey": {
+            "type": "string"
+          },
+          "notificationType": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "channel": {
+            "$ref": "#/components/schemas/TemplateChannel"
+          },
+          "language": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "platform",
+              "property"
+            ]
+          },
+          "subject": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mergeFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "whatsapp": {
+            "$ref": "#/components/schemas/NotificationTemplateWhatsApp"
+          }
+        },
+        "required": [
+          "id",
+          "templateKey",
+          "notificationType",
+          "channel",
+          "language",
+          "source",
+          "subject",
+          "body",
+          "mergeFields",
+          "version",
+          "updatedAt",
+          "whatsapp"
+        ],
+        "description": "API-08: `fields` keeps only the named top-level fields (`id` always)."
+      },
+      "NotificationTemplates": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationTemplate"
+            }
+          },
+          "pageInfo": {
+            "type": "object",
+            "properties": {
+              "nextCursor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "hasNextPage": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "nextCursor",
+              "hasNextPage"
+            ],
+            "description": "A bounded list (one item per offered key, channel and language): never more than one page."
+          }
+        },
+        "required": [
+          "items",
+          "pageInfo"
+        ]
+      },
+      "UpdateNotificationTemplate": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000
+          },
+          "whatsappTemplateId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "ResetNotificationTemplate": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Current version of the record (optimistic locking)."
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
+      },
+      "RenderedTemplate": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "channel": {
+                "type": "string",
+                "enum": [
+                  "email"
+                ]
+              },
+              "subject": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "html": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "subject",
+              "text",
+              "html"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "channel": {
+                "type": "string",
+                "enum": [
+                  "in_app"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "title",
+              "body"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "channel": {
+                "type": "string",
+                "enum": [
+                  "whatsapp"
+                ]
+              },
+              "providerTemplateName": {
+                "type": "string"
+              },
+              "language": {
+                "type": "string"
+              },
+              "variables": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "preview": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "channel",
+              "providerTemplateName",
+              "language",
+              "variables",
+              "preview"
+            ]
+          }
+        ]
+      },
+      "NotificationTemplatePreview": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "templateKey": {
+            "type": "string"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/TemplateChannel"
+          },
+          "rendered": {
+            "$ref": "#/components/schemas/RenderedTemplate"
+          }
+        },
+        "required": [
+          "templateId",
+          "templateKey",
+          "channel",
+          "rendered"
+        ]
+      },
+      "PreviewNotificationTemplate": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 5000
+          },
+          "whatsappTemplateId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          }
+        },
+        "additionalProperties": false
+      },
+      "NotificationTemplateTestSend": {
+        "type": "object",
+        "properties": {
+          "templateId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "templateKey": {
+            "type": "string"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/TemplateChannel"
+          },
+          "sentTo": {
+            "type": "string",
+            "description": "The caller's own verified contact, masked."
+          },
+          "sentAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "templateId",
+          "templateKey",
+          "channel",
+          "sentTo",
+          "sentAt"
+        ]
+      },
+      "WhatsAppTemplateMapping": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "templateKey": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "providerTemplateName": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "variables": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "bodyPreview": {
+            "type": "string"
+          },
+          "approvalStatus": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/WhatsAppApprovalStatus"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "statusSyncedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "templateKey",
+          "provider",
+          "providerTemplateName",
+          "language",
+          "variables",
+          "bodyPreview",
+          "approvalStatus",
+          "statusSyncedAt",
+          "version",
+          "updatedAt"
+        ]
+      },
+      "WhatsAppTemplateMappings": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhatsAppTemplateMapping"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "WhatsAppTemplateSync": {
+        "type": "object",
+        "properties": {
+          "changed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WhatsAppTemplateMapping"
+            }
+          }
+        },
+        "required": [
+          "changed",
+          "items"
+        ]
+      },
       "ReleaseBookingDeposit": {
         "type": "object",
         "properties": {
@@ -53264,6 +53804,1353 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/notification-templates": {
+      "get": {
+        "operationId": "listNotificationTemplates",
+        "tags": [
+          "communications"
+        ],
+        "summary": "The effective template of every offered notice per channel (staff)",
+        "description": "COM-05 / COM-08 (I7 slice 1). One item per notice key, channel and language the property offers (its notificationTypes; secret notices such as the OTP and the invitation never appear): the property override when there is one (`source` property), otherwise the platform default (`source` platform). Each names its merge-field allowlist; a WhatsApp item shows its provider mapping, approval status, whether it is usable (approved only, OQ-334) and the approved mappings of the key a property may choose. A bounded list: never more than one page. Staff with announcement read (tenant admin, property manager, accountant, front desk, auditor); a consumer is 403 FORBIDDEN (OQ-338); another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.\n\nRequirements: COM-05, COM-08, COM-15, OQ-334, OQ-338, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 100,
+              "pattern": "^[a-z][a-z0-9_]*(\\.[a-z0-9][a-z0-9_-]*)+$"
+            },
+            "required": false,
+            "name": "templateKey",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "$ref": "#/components/schemas/TemplateChannel"
+            },
+            "required": false,
+            "name": "channel",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The effective template of every offered notice per channel (staff)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationTemplates"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f3e0-1111-7aaa-8bbb-000000000001",
+                      "templateKey": "booking.confirmed",
+                      "notificationType": "booking_confirmed",
+                      "channel": "email",
+                      "language": "en",
+                      "source": "platform",
+                      "subject": "Booking confirmed: {{booking.amenity}}",
+                      "body": "Dear {{recipient.name}},\n\nYour booking of {{booking.amenity}} from {{booking.start}} to {{booking.end}} is confirmed. Details: {{booking.link}}\n\nRegards,\n{{property.name}}",
+                      "mergeFields": [
+                        "recipient.name",
+                        "property.name",
+                        "term.unit",
+                        "term.member",
+                        "term.amenity",
+                        "term.maintenance",
+                        "unit.code",
+                        "booking.amenity",
+                        "booking.start",
+                        "booking.end",
+                        "booking.link"
+                      ],
+                      "version": 1,
+                      "updatedAt": "2026-12-10T04:30:00.000Z",
+                      "whatsapp": null
+                    },
+                    {
+                      "id": "0196f3e0-1111-7aaa-8bbb-000000000003",
+                      "templateKey": "booking.confirmed",
+                      "notificationType": "booking_confirmed",
+                      "channel": "whatsapp",
+                      "language": "en",
+                      "source": "platform",
+                      "subject": null,
+                      "body": null,
+                      "mergeFields": [
+                        "recipient.name",
+                        "property.name",
+                        "term.unit",
+                        "term.member",
+                        "term.amenity",
+                        "term.maintenance",
+                        "unit.code",
+                        "booking.amenity",
+                        "booking.start",
+                        "booking.end",
+                        "booking.link"
+                      ],
+                      "version": 1,
+                      "updatedAt": "2026-12-10T04:30:00.000Z",
+                      "whatsapp": {
+                        "mappingId": "0196f3e1-2222-7aaa-8bbb-000000000004",
+                        "providerTemplateName": "ps_booking_confirmed_v1",
+                        "language": "en",
+                        "variables": [
+                          "recipient.name",
+                          "property.name",
+                          "booking.amenity",
+                          "booking.start"
+                        ],
+                        "bodyPreview": "Hello {{1}}, Booking confirmed at {{2}}: {{3}}, {{4}}.",
+                        "approvalStatus": "approved",
+                        "usable": true,
+                        "choices": [
+                          {
+                            "id": "0196f3e1-2222-7aaa-8bbb-000000000004",
+                            "providerTemplateName": "ps_booking_confirmed_v1",
+                            "language": "en",
+                            "variables": [
+                              "recipient.name",
+                              "property.name",
+                              "booking.amenity",
+                              "booking.start"
+                            ],
+                            "bodyPreview": "Hello {{1}}, Booking confirmed at {{2}}: {{3}}, {{4}}."
+                          }
+                        ]
+                      }
+                    }
+                  ],
+                  "pageInfo": {
+                    "nextCursor": null,
+                    "hasNextPage": false
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/notification-templates/{templateId}": {
+      "put": {
+        "operationId": "updateNotificationTemplate",
+        "tags": [
+          "communications"
+        ],
+        "summary": "Edit a template; editing a platform default creates the property override",
+        "description": "COM-05 / OQ-334 (I7 slice 1). Email and in-app: a new subject (the in-app title, one line, at most 200 characters) and body (at most 5,000 characters for email, 1,000 for in-app); a field left out keeps its text. Only merge fields of the notice's allowlist are accepted (422 TEMPLATE_MERGE_FIELD_UNKNOWN naming the field); a malformed placeholder is 400 VALIDATION_FAILED. WhatsApp: only `whatsappTemplateId`, an approved mapping of the same notice and language (another notice is 400, an unapproved one 422 TEMPLATE_NOT_APPROVED); free WhatsApp text is 400. Editing a platform default (its `version`) creates the property override (version 1) and leaves the default unchanged; an override is updated in place. A stale version, or a default edited while an override exists, is 409 VERSION_CONFLICT. Tenant admin and property manager only (OQ-338); an archived property is 422 PROPERTY_ARCHIVED. Audited.\n\nRequirements: COM-05, COM-15, OQ-334, OQ-338, BR-ACC-01",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "templateId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationTemplate"
+              },
+              "example": {
+                "version": 1,
+                "subject": "Your {{booking.amenity}} booking is confirmed",
+                "body": "Hello {{recipient.name}}, see you at {{booking.amenity}} on {{booking.start}}. {{booking.link}}"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Edit a template; editing a platform default creates the property override",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationTemplate"
+                },
+                "example": {
+                  "id": "0196f3e0-1111-7aaa-8bbb-000000000002",
+                  "templateKey": "booking.confirmed",
+                  "notificationType": "booking_confirmed",
+                  "channel": "email",
+                  "language": "en",
+                  "source": "property",
+                  "subject": "Your {{booking.amenity}} booking is confirmed",
+                  "body": "Hello {{recipient.name}}, see you at {{booking.amenity}} on {{booking.start}}. {{booking.link}}",
+                  "mergeFields": [
+                    "recipient.name",
+                    "property.name",
+                    "term.unit",
+                    "term.member",
+                    "term.amenity",
+                    "term.maintenance",
+                    "unit.code",
+                    "booking.amenity",
+                    "booking.start",
+                    "booking.end",
+                    "booking.link"
+                  ],
+                  "version": 1,
+                  "updatedAt": "2026-12-10T04:30:00.000Z",
+                  "whatsapp": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: TEMPLATE_MERGE_FIELD_UNKNOWN, TEMPLATE_NOT_APPROVED, PROPERTY_ARCHIVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "TEMPLATE_MERGE_FIELD_UNKNOWN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/notification-templates/{templateId}/reset": {
+      "post": {
+        "operationId": "resetNotificationTemplate",
+        "tags": [
+          "communications"
+        ],
+        "summary": "Remove the property override; the platform default applies again",
+        "description": "COM-05 (I7 slice 1). Removes the override (kept as a soft-deleted row) and answers the platform default now in force. A platform default cannot be reset (409 INVALID_STATE); a stale version is 409 VERSION_CONFLICT. Tenant admin and property manager only. Audited.\n\nRequirements: COM-05, OQ-338, BR-ACC-04",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "templateId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetNotificationTemplate"
+              },
+              "example": {
+                "version": 2
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Remove the property override; the platform default applies again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationTemplate"
+                },
+                "example": {
+                  "id": "0196f3e0-1111-7aaa-8bbb-000000000001",
+                  "templateKey": "booking.confirmed",
+                  "notificationType": "booking_confirmed",
+                  "channel": "email",
+                  "language": "en",
+                  "source": "platform",
+                  "subject": "Booking confirmed: {{booking.amenity}}",
+                  "body": "Dear {{recipient.name}},\n\nYour booking of {{booking.amenity}} from {{booking.start}} to {{booking.end}} is confirmed. Details: {{booking.link}}\n\nRegards,\n{{property.name}}",
+                  "mergeFields": [
+                    "recipient.name",
+                    "property.name",
+                    "term.unit",
+                    "term.member",
+                    "term.amenity",
+                    "term.maintenance",
+                    "unit.code",
+                    "booking.amenity",
+                    "booking.start",
+                    "booking.end",
+                    "booking.link"
+                  ],
+                  "version": 1,
+                  "updatedAt": "2026-12-10T04:30:00.000Z",
+                  "whatsapp": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, VERSION_CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: PROPERTY_ARCHIVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "PROPERTY_ARCHIVED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/notification-templates/{templateId}/preview": {
+      "post": {
+        "operationId": "previewNotificationTemplate",
+        "tags": [
+          "communications"
+        ],
+        "summary": "Render a template (or a draft of it) with synthetic sample data",
+        "description": "COM-05 (I7 slice 1). Renders the stored template, or the draft subject and body given (WhatsApp: the given approved mapping), with synthetic sample values only: money in Indian grouping, dates DD-MM-YYYY, instants in the property timezone, every value HTML-escaped in the email HTML. Nothing is stored or audited. A draft naming an unknown merge field is 422 TEMPLATE_MERGE_FIELD_UNKNOWN; an unapproved WhatsApp mapping is 422 TEMPLATE_NOT_APPROVED. Tenant admin and property manager only.\n\nRequirements: COM-05, COM-15, NFR-15, OQ-338",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "templateId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewNotificationTemplate"
+              },
+              "example": {}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Render a template (or a draft of it) with synthetic sample data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationTemplatePreview"
+                },
+                "example": {
+                  "templateId": "0196f3e0-1111-7aaa-8bbb-000000000001",
+                  "templateKey": "booking.confirmed",
+                  "channel": "email",
+                  "rendered": {
+                    "channel": "email",
+                    "subject": "Booking confirmed: Party Hall",
+                    "text": "Dear Asha Example,\n\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/bookings/01950000-0000-7000-8000-000000000004\n\nRegards,\nSample Residency",
+                    "html": "Dear Asha Example,<br>\n<br>\nYour booking of Party Hall from 20-12-2026 18:00 to 20-12-2026 21:00 is confirmed. Details: https://app.propsquare.test/bookings/01950000-0000-7000-8000-000000000004<br>\n<br>\nRegards,<br>\nSample Residency"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: TEMPLATE_MERGE_FIELD_UNKNOWN, TEMPLATE_NOT_APPROVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "TEMPLATE_MERGE_FIELD_UNKNOWN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/notification-templates/{templateId}/test-send": {
+      "post": {
+        "operationId": "testSendNotificationTemplate",
+        "tags": [
+          "communications"
+        ],
+        "summary": "Send the template with sample data to the caller's own verified contact",
+        "description": "COM-05 / OQ-330 (I7 slice 1). Email: to the caller's own verified email (none is 422 UNVERIFIED_IDENTIFIER). WhatsApp: the approved mapping (otherwise 422 TEMPLATE_NOT_APPROVED) to the caller's own verified mobile, only with the caller's recorded WhatsApp consent (422 WHATSAPP_CONSENT_REQUIRED). In-app has no test send (409 INVALID_STATE; preview it). The destination is answered masked and never stored or audited. At most 10 test sends per user per hour (429 RATE_LIMITED). Idempotency-Key required: the same key answers the first send without sending again; a provider that cannot send now is 503 CHANNEL_UNAVAILABLE and leaves the key unused. Tenant admin and property manager only. Audited.\n\nRequirements: COM-05, COM-15, OQ-330, OQ-338, NFR-07",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "templateId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9_.-]{16,128}$",
+              "description": "Required on writes that create money or bookings (ADR-0007). Repeating the key returns the first response; the same key with another payload is 422 IDEMPOTENCY_KEY_REUSED.",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Send the template with sample data to the caller's own verified contact",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationTemplateTestSend"
+                },
+                "example": {
+                  "templateId": "0196f3e0-1111-7aaa-8bbb-000000000001",
+                  "templateKey": "booking.confirmed",
+                  "channel": "email",
+                  "sentTo": "m•••@e•••.test",
+                  "sentAt": "2026-12-10T04:30:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED, IDEMPOTENCY_KEY_REQUIRED, IDEMPOTENCY_KEY_INVALID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: INVALID_STATE, IDEMPOTENCY_IN_PROGRESS.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "INVALID_STATE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: UNVERIFIED_IDENTIFIER, WHATSAPP_CONSENT_REQUIRED, TEMPLATE_NOT_APPROVED, PROPERTY_ARCHIVED, IDEMPOTENCY_KEY_REUSED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "UNVERIFIED_IDENTIFIER",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (RATE_LIMITED). Operation codes: RATE_LIMITED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "RATE_LIMITED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable, retry later (GATEWAY_UNAVAILABLE). Operation codes: CHANNEL_UNAVAILABLE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "CHANNEL_UNAVAILABLE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/messaging/whatsapp-templates": {
+      "get": {
+        "operationId": "listWhatsAppTemplateMappings",
+        "tags": [
+          "platform"
+        ],
+        "summary": "WhatsApp template mappings and their approval status (platform admin)",
+        "description": "COM-15 / OQ-334 (I7 slice 1). The provider template each notice maps to, its ordered variables and the approval status last synchronised from the provider. Platform admin only; anyone else is 404.\n\nRequirements: COM-15, ADM-05, OQ-334",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "WhatsApp template mappings and their approval status (platform admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsAppTemplateMappings"
+                },
+                "example": {
+                  "items": [
+                    {
+                      "id": "0196f3e1-2222-7aaa-8bbb-000000000004",
+                      "templateKey": "booking.confirmed",
+                      "provider": "touchbaze",
+                      "providerTemplateName": "ps_booking_confirmed_v1",
+                      "language": "en",
+                      "variables": [
+                        "recipient.name",
+                        "property.name",
+                        "booking.amenity",
+                        "booking.start"
+                      ],
+                      "bodyPreview": "Hello {{1}}, Booking confirmed at {{2}}: {{3}}, {{4}}.",
+                      "approvalStatus": "approved",
+                      "statusSyncedAt": "2026-12-10T04:30:00.000Z",
+                      "version": 2,
+                      "updatedAt": "2026-12-10T04:30:00.000Z"
+                    },
+                    {
+                      "id": "0196f3e1-2222-7aaa-8bbb-000000000005",
+                      "templateKey": "booking.reminder",
+                      "provider": "touchbaze",
+                      "providerTemplateName": "ps_booking_reminder_v1",
+                      "language": "en",
+                      "variables": [
+                        "recipient.name",
+                        "property.name",
+                        "booking.amenity",
+                        "booking.start"
+                      ],
+                      "bodyPreview": "Hello {{1}}, Reminder at {{2}}: {{3}}, {{4}}.",
+                      "approvalStatus": "paused",
+                      "statusSyncedAt": "2026-12-10T04:30:00.000Z",
+                      "version": 2,
+                      "updatedAt": "2026-12-10T04:30:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/platform/messaging/whatsapp-templates/sync": {
+      "post": {
+        "operationId": "syncWhatsAppTemplateMappings",
+        "tags": [
+          "platform"
+        ],
+        "summary": "Synchronise the approval status of the WhatsApp templates from the provider (platform admin)",
+        "description": "COM-15 / OQ-334 (I7 slice 1). Reads the provider's templates and copies each status onto the mapping of the same name and language; every change is audited. Only an approved mapping is ever sent. The provider unreachable is 503 CHANNEL_UNAVAILABLE. Platform admin only; anyone else is 404.\n\nRequirements: COM-15, ADM-05, OQ-334",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Synchronise the approval status of the WhatsApp templates from the provider (platform admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WhatsAppTemplateSync"
+                },
+                "example": {
+                  "changed": 1,
+                  "items": [
+                    {
+                      "id": "0196f3e1-2222-7aaa-8bbb-000000000004",
+                      "templateKey": "booking.confirmed",
+                      "provider": "touchbaze",
+                      "providerTemplateName": "ps_booking_confirmed_v1",
+                      "language": "en",
+                      "variables": [
+                        "recipient.name",
+                        "property.name",
+                        "booking.amenity",
+                        "booking.start"
+                      ],
+                      "bodyPreview": "Hello {{1}}, Booking confirmed at {{2}}: {{3}}, {{4}}.",
+                      "approvalStatus": "approved",
+                      "statusSyncedAt": "2026-12-10T04:30:00.000Z",
+                      "version": 2,
+                      "updatedAt": "2026-12-10T04:30:00.000Z"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable, retry later (GATEWAY_UNAVAILABLE). Operation codes: CHANNEL_UNAVAILABLE.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "CHANNEL_UNAVAILABLE",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
                 }
               }
             }

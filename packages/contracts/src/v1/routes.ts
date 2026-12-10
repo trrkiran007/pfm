@@ -37,6 +37,8 @@ import * as RRCD from './receivables-receipt-documents-docs';
 import * as P1 from './receivables-p1';
 import * as P1D from './receivables-p1-docs';
 import * as MPD from './receivables-my-payment-docs';
+import * as CM from './communications';
+import * as CMD from './communications-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -3572,6 +3574,123 @@ export const V1_ROUTES: readonly RouteDef[] = [
   }),
   // I6 slice 8 (BKG-12, OQ-220, OQ-225, R13, ADR-0007): the deposit decision of an ended booking. Appended last so the
   // idempotent-route list gains it as its last entry (OQ-113 ruling).
+  // ---- I7 slice 1: notification templates (COM-05, COM-08, COM-15) and WhatsApp mappings (ADM-05, OQ-334) ----
+  // Declared before the I6 deposit release, which an I6 assertion pins as the table's last route (slice report, A15).
+  {
+    method: 'get',
+    path: '/properties/{propertyId}/notification-templates',
+    operationId: 'listNotificationTemplates',
+    tag: 'communications',
+    summary: 'The effective template of every offered notice per channel (staff)',
+    description:
+      "COM-05 / COM-08 (I7 slice 1). One item per notice key, channel and language the property offers (its notificationTypes; secret notices such as the OTP and the invitation never appear): the property override when there is one (`source` property), otherwise the platform default (`source` platform). Each names its merge-field allowlist; a WhatsApp item shows its provider mapping, approval status, whether it is usable (approved only, OQ-334) and the approved mappings of the key a property may choose. A bounded list: never more than one page. Staff with announcement read (tenant admin, property manager, accountant, front desk, auditor); a consumer is 403 FORBIDDEN (OQ-338); another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.",
+    requirements: ['COM-05', 'COM-08', 'COM-15', 'OQ-334', 'OQ-338', 'API-08'],
+    auth: true,
+    params: z.object({ propertyId: UuidV7Schema }),
+    query: CM.NotificationTemplateListQuery,
+    response: CM.NotificationTemplatesResponse,
+    codes: CMD.codes.listNotificationTemplates,
+    examples: CMD.examples.listNotificationTemplates,
+    errors: [400, 403, 404],
+  },
+  {
+    method: 'put',
+    path: '/properties/{propertyId}/notification-templates/{templateId}',
+    operationId: 'updateNotificationTemplate',
+    tag: 'communications',
+    summary: 'Edit a template; editing a platform default creates the property override',
+    description:
+      "COM-05 / OQ-334 (I7 slice 1). Email and in-app: a new subject (the in-app title, one line, at most 200 characters) and body (at most 5,000 characters for email, 1,000 for in-app); a field left out keeps its text. Only merge fields of the notice's allowlist are accepted (422 TEMPLATE_MERGE_FIELD_UNKNOWN naming the field); a malformed placeholder is 400 VALIDATION_FAILED. WhatsApp: only `whatsappTemplateId`, an approved mapping of the same notice and language (another notice is 400, an unapproved one 422 TEMPLATE_NOT_APPROVED); free WhatsApp text is 400. Editing a platform default (its `version`) creates the property override (version 1) and leaves the default unchanged; an override is updated in place. A stale version, or a default edited while an override exists, is 409 VERSION_CONFLICT. Tenant admin and property manager only (OQ-338); an archived property is 422 PROPERTY_ARCHIVED. Audited.",
+    requirements: ['COM-05', 'COM-15', 'OQ-334', 'OQ-338', 'BR-ACC-01'],
+    auth: true,
+    params: CM.NotificationTemplateParams,
+    body: CM.UpdateNotificationTemplateBody,
+    response: CM.NotificationTemplateSchema,
+    codes: CMD.codes.updateNotificationTemplate,
+    examples: CMD.examples.updateNotificationTemplate,
+    errors: [400, 403, 404, 409, 422],
+  },
+  {
+    method: 'post',
+    path: '/properties/{propertyId}/notification-templates/{templateId}/reset',
+    operationId: 'resetNotificationTemplate',
+    tag: 'communications',
+    summary: 'Remove the property override; the platform default applies again',
+    description:
+      'COM-05 (I7 slice 1). Removes the override (kept as a soft-deleted row) and answers the platform default now in force. A platform default cannot be reset (409 INVALID_STATE); a stale version is 409 VERSION_CONFLICT. Tenant admin and property manager only. Audited.',
+    requirements: ['COM-05', 'OQ-338', 'BR-ACC-04'],
+    auth: true,
+    params: CM.NotificationTemplateParams,
+    body: CM.ResetNotificationTemplateBody,
+    response: CM.NotificationTemplateSchema,
+    codes: CMD.codes.resetNotificationTemplate,
+    examples: CMD.examples.resetNotificationTemplate,
+    errors: [400, 403, 404, 409, 422],
+  },
+  {
+    method: 'post',
+    path: '/properties/{propertyId}/notification-templates/{templateId}/preview',
+    operationId: 'previewNotificationTemplate',
+    tag: 'communications',
+    summary: 'Render a template (or a draft of it) with synthetic sample data',
+    description:
+      'COM-05 (I7 slice 1). Renders the stored template, or the draft subject and body given (WhatsApp: the given approved mapping), with synthetic sample values only: money in Indian grouping, dates DD-MM-YYYY, instants in the property timezone, every value HTML-escaped in the email HTML. Nothing is stored or audited. A draft naming an unknown merge field is 422 TEMPLATE_MERGE_FIELD_UNKNOWN; an unapproved WhatsApp mapping is 422 TEMPLATE_NOT_APPROVED. Tenant admin and property manager only.',
+    requirements: ['COM-05', 'COM-15', 'NFR-15', 'OQ-338'],
+    auth: true,
+    params: CM.NotificationTemplateParams,
+    body: CM.PreviewNotificationTemplateBody,
+    response: CM.NotificationTemplatePreviewSchema,
+    codes: CMD.codes.previewNotificationTemplate,
+    examples: CMD.examples.previewNotificationTemplate,
+    errors: [400, 403, 404, 422],
+  },
+  {
+    method: 'post',
+    path: '/properties/{propertyId}/notification-templates/{templateId}/test-send',
+    operationId: 'testSendNotificationTemplate',
+    tag: 'communications',
+    summary: "Send the template with sample data to the caller's own verified contact",
+    description:
+      "COM-05 / OQ-330 (I7 slice 1). Email: to the caller's own verified email (none is 422 UNVERIFIED_IDENTIFIER). WhatsApp: the approved mapping (otherwise 422 TEMPLATE_NOT_APPROVED) to the caller's own verified mobile, only with the caller's recorded WhatsApp consent (422 WHATSAPP_CONSENT_REQUIRED). In-app has no test send (409 INVALID_STATE; preview it). The destination is answered masked and never stored or audited. At most 10 test sends per user per hour (429 RATE_LIMITED). Idempotency-Key required: the same key answers the first send without sending again; a provider that cannot send now is 503 CHANNEL_UNAVAILABLE and leaves the key unused. Tenant admin and property manager only. Audited.",
+    requirements: ['COM-05', 'COM-15', 'OQ-330', 'OQ-338', 'NFR-07'],
+    auth: true,
+    params: CM.NotificationTemplateParams,
+    response: CM.TemplateTestSendResultSchema,
+    idempotent: true,
+    codes: CMD.codes.testSendNotificationTemplate,
+    examples: CMD.examples.testSendNotificationTemplate,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+  },
+  {
+    method: 'get',
+    path: '/platform/messaging/whatsapp-templates',
+    operationId: 'listWhatsAppTemplateMappings',
+    tag: 'platform',
+    summary: 'WhatsApp template mappings and their approval status (platform admin)',
+    description:
+      'COM-15 / OQ-334 (I7 slice 1). The provider template each notice maps to, its ordered variables and the approval status last synchronised from the provider. Platform admin only; anyone else is 404.',
+    requirements: ['COM-15', 'ADM-05', 'OQ-334'],
+    auth: true,
+    response: CM.WhatsAppTemplateMappingsResponse,
+    codes: CMD.codes.listWhatsAppTemplateMappings,
+    examples: CMD.examples.listWhatsAppTemplateMappings,
+    errors: [404],
+  },
+  {
+    method: 'post',
+    path: '/platform/messaging/whatsapp-templates/sync',
+    operationId: 'syncWhatsAppTemplateMappings',
+    tag: 'platform',
+    summary: 'Synchronise the approval status of the WhatsApp templates from the provider (platform admin)',
+    description:
+      "COM-15 / OQ-334 (I7 slice 1). Reads the provider's templates and copies each status onto the mapping of the same name and language; every change is audited. Only an approved mapping is ever sent. The provider unreachable is 503 CHANNEL_UNAVAILABLE. Platform admin only; anyone else is 404.",
+    requirements: ['COM-15', 'ADM-05', 'OQ-334'],
+    auth: true,
+    response: CM.WhatsAppTemplateSyncResponse,
+    codes: CMD.codes.syncWhatsAppTemplateMappings,
+    examples: CMD.examples.syncWhatsAppTemplateMappings,
+    errors: [404, 409, 503],
+  },
   BKG({
     method: 'post',
     path: '/properties/{propertyId}/bookings/{bookingId}/deposit-release',

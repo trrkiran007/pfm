@@ -1,11 +1,23 @@
 import { createHash } from 'node:crypto';
 // Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
 import { AuditService } from '@propsquare/application-audit';
+import { TemplateService, WhatsAppTemplateAdminService } from '@propsquare/application-communications';
+import {
+  FakeEmailChannel,
+  FakeWhatsAppChannel,
+  FakeWhatsAppTemplateDirectory,
+  NotConfiguredEmailChannel,
+  NotConfiguredWhatsAppChannel,
+  NotConfiguredWhatsAppTemplateDirectory,
+  PgCommunicationsUnitOfWork,
+  PLATFORM_WHATSAPP_MAPPINGS,
+} from '@propsquare/infrastructure-communications';
 import {
   AccessService,
   AuthService,
   createIdentityQueries,
   createStaffNameQueries,
+  createUserContactQueries,
   type IdentityDeps,
   type InvitationSender,
   type OtpSender,
@@ -178,6 +190,16 @@ export interface Built {
   readonly fakeCheckout?: FakeCheckoutPort;
   readonly otpSender: OtpSender;
   readonly invitationSender: InvitationSender;
+  /**
+   * I7 slice 1 (COM-05, COM-15, ADR-0018): the fake email and WhatsApp channels and the fake template directory, bound in
+   * development and test only (tests read what would have been sent); absent elsewhere, where the not-configured adapters fail
+   * closed until the provider adapters of slice 3.
+   */
+  readonly messaging?: {
+    readonly email: FakeEmailChannel;
+    readonly whatsapp: FakeWhatsAppChannel;
+    readonly whatsappDirectory: FakeWhatsAppTemplateDirectory;
+  };
 }
 
 const isLocal = (env: Env) => env.NODE_ENV === 'development' || env.NODE_ENV === 'test';
@@ -682,6 +704,42 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
 
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
+  // I7 slice 1 (COM-05, COM-08, COM-15, ADR-0018): templates. The channels are the fakes in development and test, and fail
+  // closed elsewhere until the provider adapters (slice 3). WhatsApp consent (OQ-330) is recorded from slice 2: until then
+  // nobody has consented, so a WhatsApp test send is refused.
+  const messaging = isLocal(env)
+    ? {
+        email: new FakeEmailChannel(),
+        whatsapp: new FakeWhatsAppChannel(),
+        whatsappDirectory: new FakeWhatsAppTemplateDirectory(
+          PLATFORM_WHATSAPP_MAPPINGS.map((m) => ({
+            name: m.providerTemplateName,
+            language: m.language,
+            status: m.approvalStatus,
+          })),
+        ),
+      }
+    : undefined;
+  const userContacts = createUserContactQueries(identityUow);
+  const communicationsDeps = {
+    uow: new PgCommunicationsUnitOfWork({ pool, ...auditDeps }),
+    denials,
+    ids,
+    clock,
+    properties: { facts: (t: string, p: readonly string[]) => tenancyQueries.getPropertyMessagingFacts(t, p) },
+    modules: { isEnabled: (t: string, p: string) => tenancyQueries.isModuleEnabled(t, p, 'communications') },
+    contacts: userContacts,
+    consent: { hasConsent: async () => false },
+    email: messaging?.email ?? new NotConfiguredEmailChannel(),
+    whatsapp: messaging?.whatsapp ?? new NotConfiguredWhatsAppChannel(),
+    whatsappDirectory: messaging?.whatsappDirectory ?? new NotConfiguredWhatsAppTemplateDirectory(),
+    limiter: opts.rateLimiter ?? new InMemoryRateLimiter(),
+  };
+  const communications = {
+    templates: new TemplateService(communicationsDeps),
+    whatsappTemplates: new WhatsAppTemplateAdminService(communicationsDeps),
+  };
+
   return {
     services: {
       tenancy,
@@ -707,6 +765,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       // I6 slice 1 (OQ-208): Receivables' published booking-charge query as Bookings sees it (integration tests read it).
       bookingCharges,
       notifications,
+      communications,
     },
     pool,
     paymentGateway,
@@ -716,6 +775,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       : {}),
     otpSender,
     invitationSender,
+    ...(messaging ? { messaging } : {}),
   };
 }
 

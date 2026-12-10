@@ -9,6 +9,7 @@ import type {
   SlotService,
 } from '@propsquare/application-bookings';
 import type { NotificationPort } from '@propsquare/application-kernel';
+import type { TemplateService, WhatsAppTemplateAdminService } from '@propsquare/application-communications';
 import type { AuditService } from '@propsquare/application-audit';
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
 import type { IdentityQueries } from '@propsquare/application-identity/public';
@@ -143,4 +144,9 @@ export interface AppServices {
   };
   /** OQ-12 notification port; bound to the fake adapter until the I7 channels exist. */
   readonly notifications: NotificationPort;
+  /** I7 slice 1 (COM-05, COM-15): notification templates and the platform's WhatsApp template mappings. */
+  readonly communications: {
+    readonly templates: TemplateService;
+    readonly whatsappTemplates: WhatsAppTemplateAdminService;
+  };
 }

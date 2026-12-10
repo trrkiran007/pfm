@@ -1,3 +1,5 @@
+import { NOTICE_CATALOGUE } from '@propsquare/domain-communications';
+import { seedPlatformTemplates } from '@propsquare/infrastructure-communications';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { DEMO_GATEWAY_KEY_IDS, DEMO_IDENTIFIERS, seedDemo, type DemoSeed } from '../scripts/seed-core';
 import { startHarness, type Harness } from './support/harness';
@@ -240,5 +242,24 @@ describe('E2E-03 demo seed: payments (I5 slice 8)', () => {
         seen.add(hex);
       }
     }
+  });
+});
+
+describe('COM-05 / COM-15 demo seed: platform templates (I7 slice 1)', () => {
+  it('COM-05 seed: one platform default per catalogue key and channel; WhatsApp mappings on the fake provider, some not approved; a second run adds nothing', async () => {
+    const count = async () =>
+      (
+        await h.db.superPool.query<{ t: number; m: number; unapproved: number }>(
+          `SELECT (SELECT count(*)::int FROM communications.notification_template WHERE tenant_id IS NULL) AS t,
+                  (SELECT count(*)::int FROM communications.whatsapp_template) AS m,
+                  (SELECT count(*)::int FROM communications.whatsapp_template WHERE approval_status <> 'approved') AS unapproved`,
+        )
+      ).rows[0];
+    const before = await count();
+    expect(before?.t).toBe(NOTICE_CATALOGUE.reduce((n, e) => n + e.channels.length, 0));
+    expect(before?.m).toBe(NOTICE_CATALOGUE.filter((e) => e.channels.includes('whatsapp')).length);
+    expect(before?.unapproved).toBeGreaterThan(0);
+    await seedPlatformTemplates(h.built.pool, { ids: h.ids, clock: h.clock });
+    expect(await count()).toEqual(before);
   });
 });

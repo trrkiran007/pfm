@@ -238,7 +238,7 @@ describe('COM-05 POST .../preview', () => {
 describe('COM-05 POST .../test-send (ADR-0007, ADR-0018)', () => {
   it("COM-05: an email test goes to the caller's own verified email on the fake channel; the key replays it; the answer is masked", async () => {
     const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.approved', 'email');
-    const sent = () => h.built.messaging.email.sent.filter((m) => m.to === w.alpha.pm.email).length;
+    const sent = () => h.built.messaging!.email.sent.filter((m) => m.to === w.alpha.pm.email).length;
     const before = sent();
     const first = await h.req('post', `${base(w.alpha.p1)}/${def.id}/test-send`, {
       token: w.alpha.pm.accessToken,
@@ -285,12 +285,12 @@ describe('COM-05 POST .../test-send (ADR-0007, ADR-0018)', () => {
       headers: { 'Idempotency-Key': KEY(3) },
     });
     expect([r2.status, r2.body.error.code]).toEqual([409, 'INVALID_STATE']);
-    expect(h.built.messaging.whatsapp.sent).toHaveLength(0);
+    expect(h.built.messaging!.whatsapp.sent).toHaveLength(0);
   });
 
   it('COM-01: a channel that cannot send is 503 CHANNEL_UNAVAILABLE and the key stays free', async () => {
     const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.approved', 'email');
-    h.built.messaging.email.failNext('transient');
+    h.built.messaging!.email.failNext('transient');
     const res = await h.req('post', `${base(w.alpha.p1)}/${def.id}/test-send`, {
       token: w.alpha.admin.accessToken,
       body: {},
@@ -307,7 +307,7 @@ describe('COM-05 POST .../test-send (ADR-0007, ADR-0018)', () => {
 
   it('OQ-338 / @isolation BR-ACC-01: an accountant is 403; another tenant is 404 and nothing is sent', async () => {
     const def = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.approved', 'email');
-    const total = h.built.messaging.email.sent.length;
+    const total = h.built.messaging!.email.sent.length;
     const acc = await h.req('post', `${base(w.alpha.p1)}/${def.id}/test-send`, {
       token: w.alpha.accountant.accessToken,
       body: {},
@@ -320,7 +320,7 @@ describe('COM-05 POST .../test-send (ADR-0007, ADR-0018)', () => {
       headers: { 'Idempotency-Key': KEY(6) },
     });
     expect(beta.status).toBe(404);
-    expect(h.built.messaging.email.sent.length).toBe(total);
+    expect(h.built.messaging!.email.sent.length).toBe(total);
   });
 });
 
@@ -343,7 +343,7 @@ describe('COM-15 / OQ-334 /platform/messaging/whatsapp-templates (ADM-05)', () =
       language: string;
       approvalStatus: string;
     }>;
-    h.built.messaging.whatsappDirectory.set(
+    h.built.messaging!.whatsappDirectory.set(
       listed.map((m) => ({
         name: m.providerTemplateName,
         language: m.language,
@@ -362,12 +362,12 @@ describe('COM-15 / OQ-334 /platform/messaging/whatsapp-templates (ADM-05)', () =
   });
 
   it('COM-15: the provider unavailable is 503 CHANNEL_UNAVAILABLE', async () => {
-    h.built.messaging.whatsappDirectory.unavailable(true);
+    h.built.messaging!.whatsappDirectory.unavailable(true);
     try {
       const res = await h.post('/platform/messaging/whatsapp-templates/sync', w.platformToken, {});
       expect([res.status, res.body.error.code]).toEqual([503, 'CHANNEL_UNAVAILABLE']);
     } finally {
-      h.built.messaging.whatsappDirectory.unavailable(false);
+      h.built.messaging!.whatsappDirectory.unavailable(false);
     }
   });
 });

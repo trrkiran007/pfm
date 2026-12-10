@@ -487,6 +487,11 @@ export class TemplateService {
     });
     if (!prepared.ok) return prepared;
     const { row, rendered } = prepared.value;
+    // OQ-330: WhatsApp goes only to someone who consented; then to the caller's own verified contact only.
+    if (rendered.channel === 'whatsapp' && !(await this.d.consent.hasConsent(tenantId, actor.userId)))
+      return err(
+        appError(AppErrorCodes.WHATSAPP_CONSENT_REQUIRED, 'WhatsApp messages need your recorded consent (OQ-330)'),
+      );
     const contact = (await this.d.contacts.contacts(tenantId, [actor.userId])).get(actor.userId) ?? null;
     const to = rendered.channel === 'whatsapp' ? (contact?.mobile ?? null) : (contact?.email ?? null);
     if (!to)
@@ -494,10 +499,6 @@ export class TemplateService {
         appError(AppErrorCodes.UNVERIFIED_IDENTIFIER, 'A test is sent only to your own verified contact', [
           { channel: row.channel },
         ]),
-      );
-    if (rendered.channel === 'whatsapp' && !(await this.d.consent.hasConsent(tenantId, actor.userId)))
-      return err(
-        appError(AppErrorCodes.WHATSAPP_CONSENT_REQUIRED, 'WhatsApp messages need your recorded consent (OQ-330)'),
       );
     const limit = await this.d.limiter.hit(
       `com:test-send:${actor.userId}`,

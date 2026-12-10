@@ -13,6 +13,7 @@ import { newUser, type User } from '@propsquare/domain-identity';
 import type { StructureLevel } from '@propsquare/domain-property-registry';
 import type { FakeInvitationSender, FakeOtpSender } from '@propsquare/infrastructure-identity';
 import { Argon2PasswordHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
+import { seedPlatformTemplates } from '@propsquare/infrastructure-communications';
 import { SystemClock, UuidV7Generator, type Pool } from '@propsquare/platform';
 import type { Actor, TenantRole } from '@propsquare/shared-kernel';
 import type { AppServices } from '../src/composition/tokens';
@@ -192,6 +193,10 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
     await identityUow.run({ tenantId: null }, (tx) => tx.users.insert(created));
   }
   await ctx.migrate('INSERT INTO identity.platform_admin (user_id) VALUES ($1) ON CONFLICT DO NOTHING', [admin.id]);
+
+  // I7 slice 1 (COM-05, COM-15): the platform default templates of every catalogue key and channel (synthetic English) and the
+  // WhatsApp mappings on the fake provider, some not approved (OQ-334). Idempotent.
+  await seedPlatformTemplates(pool, { ids, clock });
 
   const signIn = async (email: string): Promise<Actor> => {
     const t = must(await s.auth.loginWithPassword({ email, password: DEV_PASSWORD, device }, meta), `sign in ${email}`);

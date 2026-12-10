@@ -26,6 +26,7 @@ export { TenantUsersQuery, V1_ROUTES, type RouteDef } from './v1/routes';
 export * from './v1/receivables-receipt-documents';
 export * from './events/receivables-receipt-documents';
 export * from './v1/receivables-p1';
+export * from './v1/communications';
 export * from './events/receivables-p1';
 export * from './events/receivables-bookings';
 export * from './events/paid-booking';
