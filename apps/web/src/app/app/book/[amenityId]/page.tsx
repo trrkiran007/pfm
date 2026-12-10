@@ -19,6 +19,7 @@ import {
   type PayChoice,
 } from '../../../../lib/bookings/paid';
 import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
+import { applyLatest } from '../../../../lib/latest-answer';
 import { addDays, dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
 import { formatMinor } from '../../../../lib/money';
 import { t } from '../../../../lib/i18n';
@@ -84,11 +85,15 @@ export default function BookAmenityPage() {
     if (!propertyId) return;
     setAvailability(null);
     const to = view === 'week' ? addDays(currentDay, 6) : currentDay;
-    void api
-      .GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/availability', {
-        params: { path: { propertyId, amenityId }, query: { from: currentDay, to } },
-      })
-      .then(({ data, error: err }) => (data ? setAvailability(data) : setError(apiMessage(err))));
+    // OQ-356: only the answer for the day and view now on screen is applied (an earlier read may land later).
+    return applyLatest(
+      () =>
+        api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/availability', {
+          params: { path: { propertyId, amenityId }, query: { from: currentDay, to } },
+        }),
+      setAvailability,
+      (err) => setError(apiMessage(err)),
+    );
   }, [propertyId, amenityId, currentDay, view, bookedCount]);
 
   /** Any change to what is being booked is a new request: the old quote and attempt no longer apply. */

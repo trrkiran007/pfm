@@ -15,6 +15,7 @@ import {
   type StaffBookingDraft,
 } from '../../../../lib/bookings/paid';
 import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
+import { applyLatest } from '../../../../lib/latest-answer';
 import { dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
@@ -120,11 +121,15 @@ export default function NewBookingPage() {
   useEffect(() => {
     if (!propertyId || !amenityId) return;
     setAvailability(null);
-    void api
-      .GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/availability', {
-        params: { path: { propertyId, amenityId }, query: { from: currentDay, to: currentDay } },
-      })
-      .then(({ data, error: err }) => (data ? setAvailability(data) : setError(apiMessage(err))));
+    // OQ-356: only the current day's answer reaches the screen (today's, read when the amenity was chosen, may land later).
+    return applyLatest(
+      () =>
+        api.GET('/api/v1/properties/{propertyId}/amenities/{amenityId}/availability', {
+          params: { path: { propertyId, amenityId }, query: { from: currentDay, to: currentDay } },
+        }),
+      setAvailability,
+      (err) => setError(apiMessage(err)),
+    );
   }, [propertyId, amenityId, currentDay, bookedCount]);
 
   /** Any change to what is booked is a new request: the quote and the attempt no longer apply. */
