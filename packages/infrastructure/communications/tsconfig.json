@@ -1,0 +1,4 @@
+{
+  "extends": "@propsquare/config/tsconfig.library.json",
+  "compilerOptions": { "types": ["node"] }
+}
