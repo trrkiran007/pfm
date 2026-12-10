@@ -1,3 +1,4 @@
+import { seedPlatformTemplates } from '@propsquare/infrastructure-communications';
 import { withRequestTransaction, type RequestDbContext } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
@@ -341,6 +342,32 @@ beforeAll(async () => {
 afterAll(async () => {
   await h?.close();
 });
+
+/**
+ * I7 slice 1 (COM-05, OQ-344, NFR-08): the platform default templates (tenant NULL, readable by every tenant) and one property
+ * override per tenant, so communications.notification_template holds rows of both tenants before the catalogue-wide checks run.
+ * Runs after the fixture above (top-level hooks run in order).
+ */
+const TEMPLATE_OVERRIDES = new Map<string, string>();
+beforeAll(async () => {
+  await seedPlatformTemplates(h.db.appPool, { ids: h.ids, clock: h.clock });
+  for (const t of [w.alpha, w.beta]) {
+    const items = (
+      await h.get(`/properties/${t.p1}/notification-templates`, t.admin.accessToken, {
+        templateKey: 'booking.confirmed',
+        channel: 'email',
+      })
+    ).body.items as Array<{ id: string; version: number }>;
+    const def = items[0];
+    if (!def) throw new Error(`seed template ${t.name}: no default`);
+    const res = await h.put(`/properties/${t.p1}/notification-templates/${def.id}`, t.admin.accessToken, {
+      version: def.version,
+      body: `Isolation override of ${t.name} for {{recipient.name}}`,
+    });
+    if (res.status !== 200) throw new Error(`seed template ${t.name}: ${res.status} ${JSON.stringify(res.body)}`);
+    TEMPLATE_OVERRIDES.set(t.tenantId, res.body.id as string);
+  }
+}, 120_000);
 
 const asApp = <T>(
   ctx: RequestDbContext,
@@ -987,5 +1014,63 @@ describe('@isolation NFR-08 I3 amenity photo endpoints: other tenants and other 
         body: { contentType: 'image/jpeg' },
       }),
     );
+  });
+});
+
+describe('@isolation NFR-08 I7 notification templates: platform defaults are shared, overrides never cross tenants or properties', () => {
+  const table = 'communications.notification_template';
+
+  it('NFR-08: both tenants hold override rows; each sees the platform defaults and only its own overrides', async () => {
+    for (const t of [w.alpha, w.beta]) {
+      const other = t === w.alpha ? w.beta : w.alpha;
+      const own = Number(
+        (await h.db.superPool.query(`SELECT count(*)::int AS n FROM ${table} WHERE tenant_id = $1`, [t.tenantId]))
+          .rows[0]?.n,
+      );
+      expect(own, t.name).toBeGreaterThan(0);
+      const seen = await asApp({ tenantId: t.tenantId }, async (q) =>
+        (await q(`SELECT DISTINCT tenant_id FROM ${table}`)).rows.map((r) => r.tenant_id),
+      );
+      expect(seen.sort()).toEqual([t.tenantId, null].sort());
+      expect(seen).not.toContain(other.tenantId);
+    }
+  });
+
+  it('NFR-08: with another property of the tenant in context, the p1 override is invisible (the defaults remain)', async () => {
+    const id = TEMPLATE_OVERRIDES.get(w.alpha.tenantId) as string;
+    const n = await asApp({ tenantId: w.alpha.tenantId, propertyId: w.alpha.p2 }, async (q) =>
+      Number((await q(`SELECT count(*)::int AS n FROM ${table} WHERE id = $1`, [id])).rows[0]?.n),
+    );
+    expect(n).toBe(0);
+  });
+
+  it('NFR-08: a tenant cannot write a platform default (insert refused, update touches nothing)', async () => {
+    await expect(
+      asApp({ tenantId: w.alpha.tenantId }, (q) =>
+        q(
+          `INSERT INTO ${table} (id, template_key, channel, subject, body) VALUES (gen_random_uuid(), 'booking.confirmed', 'email', 's', 'b')`,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: '42501' });
+    const n = await asApp(
+      { tenantId: w.alpha.tenantId },
+      async (q) => (await q(`UPDATE ${table} SET body = 'x' WHERE tenant_id IS NULL`)).rowCount ?? 0,
+    );
+    expect(n).toBe(0);
+  });
+
+  it("NFR-08: beta staff get 404 for alpha's template list and for alpha's override through any path", async () => {
+    const id = TEMPLATE_OVERRIDES.get(w.alpha.tenantId) as string;
+    const list = await h.get(`/properties/${w.alpha.p1}/notification-templates`, w.beta.admin.accessToken);
+    expect([list.status, list.body.error.code]).toEqual([404, 'NOT_FOUND']);
+    for (const path of [`/properties/${w.beta.p1}`, `/properties/${w.alpha.p1}`]) {
+      const put = await h.put(`${path}/notification-templates/${id}`, w.beta.admin.accessToken, {
+        version: 1,
+        body: 'x',
+      });
+      expect(put.status, path).toBe(404);
+      const preview = await h.post(`${path}/notification-templates/${id}/preview`, w.beta.admin.accessToken, {});
+      expect(preview.status, path).toBe(404);
+    }
   });
 });
