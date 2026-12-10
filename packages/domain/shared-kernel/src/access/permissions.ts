@@ -33,6 +33,8 @@ export const Resources = [
   'receipt.copy',
   // I6 slice 8 fix (BKG-12, OQ-299, owner ruling R34 2026-12-04): deducting from or forfeiting a booking deposit. Appended.
   'booking.deposit_deduction',
+  // I7 slice 1 fix (COM-05, OQ-351, owner ruling R9 2026-12-10): notification templates, no longer borrowing announcement. Appended.
+  'notification_template',
 ] as const;
 export type Resource = (typeof Resources)[number];
 
@@ -236,6 +238,15 @@ const MATRIX: Readonly<Record<Resource, Row>> = {
     ACCOUNTANT: '',
     FRONT_DESK: '',
     AUDITOR: '',
+    CONSUMER: '',
+  }, // I7 slice 1 fix (COM-05, OQ-351, owner ruling R9 2026-12-10): the tenant admin and the property manager read and edit the
+  // notification templates (edit, reset, preview, test send); the other staff roles read them; the consumer has none.
+  notification_template: {
+    TENANT_ADMIN: 'RU',
+    PROPERTY_MANAGER: 'RU',
+    ACCOUNTANT: 'R',
+    FRONT_DESK: 'R',
+    AUDITOR: 'R',
     CONSUMER: '',
   },
 };
