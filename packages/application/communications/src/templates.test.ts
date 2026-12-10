@@ -5,7 +5,7 @@ import {
   type NotificationTemplate,
   type WhatsAppApprovalStatus,
 } from '@propsquare/domain-communications';
-import type { Actor, Grant, TenantRole } from '@propsquare/shared-kernel';
+import type { Actor, Grant, TenantRole, Uuid } from '@propsquare/shared-kernel';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   TemplateService,
@@ -224,7 +224,7 @@ function deps(): CommunicationsDeps {
       },
     },
     denials: { recordDenied: async (d) => void w.denials.push(d) },
-    ids: { next: nextId },
+    ids: { next: () => nextId() as Uuid },
     clock: { now: () => NOW },
     properties: { facts: async (t, ids) => w.facts.filter((f) => t === TENANT && ids.includes(f.id)) },
     modules: { isEnabled: async () => w.moduleOn },

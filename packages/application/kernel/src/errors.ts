@@ -75,6 +75,11 @@ export const AppErrorCodes = {
   WEBHOOK_SIGNATURE_INVALID: 'WEBHOOK_SIGNATURE_INVALID',
   // I5 slice 7 fix (PAY-10, architect m7): a day with more reversal or pending lines than one summary lists (422).
   COLLECTION_LINES_LIMIT: 'COLLECTION_LINES_LIMIT',
+  // I7 slice 1 (COM-05, COM-15, OQ-330, OQ-334): templates and the channels of a test send.
+  TEMPLATE_MERGE_FIELD_UNKNOWN: 'TEMPLATE_MERGE_FIELD_UNKNOWN',
+  TEMPLATE_NOT_APPROVED: 'TEMPLATE_NOT_APPROVED',
+  WHATSAPP_CONSENT_REQUIRED: 'WHATSAPP_CONSENT_REQUIRED',
+  CHANNEL_UNAVAILABLE: 'CHANNEL_UNAVAILABLE',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 
@@ -152,5 +157,7 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   WEBHOOK_SIGNATURE_INVALID: 400,
   GATEWAY_UNAVAILABLE: 503,
   // A5 (M7): a run posted before its invoice date is a business rule violation (422, the default).
+  // I7 slice 1 (COM-01): a channel that cannot send now (provider down, not configured) is retryable; the template codes are 422.
+  CHANNEL_UNAVAILABLE: 503,
 };
 export const httpStatusFor = (code: string): number => HTTP_STATUS_BY_CODE[code] ?? 422;

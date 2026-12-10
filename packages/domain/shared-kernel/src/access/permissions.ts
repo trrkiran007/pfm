@@ -57,6 +57,9 @@ export const PlatformPermissions = [
   'platform.feature_flag:read',
   'platform.feature_flag:update',
   'platform.health:read',
+  // I7 slice 1 (COM-15, OQ-334): the WhatsApp template mappings, managed centrally. Appended.
+  'platform.messaging:read',
+  'platform.messaging:update',
 ] as const;
 export type PlatformPermission = (typeof PlatformPermissions)[number];
 

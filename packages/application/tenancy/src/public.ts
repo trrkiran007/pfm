@@ -40,6 +40,20 @@ export interface TenantBrief {
   readonly brandColour: string | null;
 }
 
+/**
+ * I7 slice 1 (COM-08, ORG-05, ORG-07): what Communications needs of a property for its templates: the notification types its
+ * template copied (COM-08 offers only those), its status (an archived property sends nothing new), its timezone (merge values)
+ * and its terminology labels (merge fields).
+ */
+export interface PropertyMessagingFacts {
+  readonly id: string;
+  readonly name: string;
+  readonly status: PropertyStatus;
+  readonly timezone: string;
+  readonly notificationTypes: readonly string[];
+  readonly terminology: Readonly<Record<string, string>>;
+}
+
 export interface TenancyQueries {
   getPlanLimits(tenantId: string): Promise<PlanLimits | null>;
   getTenantSettings(tenantId: string): Promise<TenantSettings | null>;
@@ -52,6 +66,8 @@ export interface TenancyQueries {
   getBillingProfile(tenantId: string, propertyId: string): Promise<BillingProfile | null>;
   /** I5 slice 6 (RCT-05, OQ-108): the notification channels the tenant's plan enables, in plan order; none when unknown. */
   getEnabledChannels(tenantId: string): Promise<readonly string[]>;
+  /** I7 slice 1 (COM-08): the messaging facts of these properties of the tenant, in one read; unknown ids are absent. */
+  getPropertyMessagingFacts(tenantId: string, propertyIds: readonly string[]): Promise<PropertyMessagingFacts[]>;
 }
 
 export type {
