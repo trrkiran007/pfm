@@ -8,6 +8,7 @@ import {
   isTemplateKey,
   messageDedupeKey,
   recipientKey,
+  audienceKey,
   type Recipient,
 } from './index';
 
@@ -37,10 +38,10 @@ describe('COM-01 channel kinds', () => {
 });
 
 describe('OQ-332 recipients: a member, a user, or a staff audience named by a permission', () => {
-  it('OQ-332: each recipient kind has a stable key', () => {
+  it('OQ-332: each person recipient has a stable key; a staff audience has an audience key', () => {
     expect(recipientKey({ kind: 'member', memberId: MEMBER })).toBe(`member:${MEMBER}`);
     expect(recipientKey({ kind: 'user', userId: USER })).toBe(`user:${USER}`);
-    expect(recipientKey({ kind: 'staff', permission: 'booking:update' })).toBe('staff:booking:update');
+    expect(audienceKey({ kind: 'staff', permission: 'booking:update' })).toBe('staff:booking:update');
   });
 
   it('OQ-332: isRecipient accepts well-formed recipients only', () => {

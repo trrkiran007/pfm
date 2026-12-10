@@ -1,6 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import * as published from './public';
-import { SecretMessagePurposes, isSecretMessagePurpose, type SecretMessageRequest } from './public';
+import {
+  SecretMessagePurposes,
+  isSecretMessagePurpose,
+  type SecretMessageCommand,
+  type SecretMessageOutcome,
+  type SecretMessageRequest,
+} from './public';
 
 /**
  * I7 slice 0 (ADR-0005, ADR-0018, OQ-331): the published interface of Communications. It holds interfaces and plain DTOs; at
@@ -19,17 +25,16 @@ describe('ADR-0005 / OQ-331 communications public.ts', () => {
     for (const v of ['password_reset', 'OTP', '', null, 3]) expect(isSecretMessagePurpose(v)).toBe(false);
   });
 
-  it('OQ-331: a secret message request names its source, purpose, destination, channel and secret', () => {
-    const req: SecretMessageRequest = {
-      tenantId: null,
-      propertyId: null,
-      sourceId: '0195f3a0-0000-7000-8000-0000000000e1',
-      purpose: 'otp',
-      channel: 'email',
-      to: 'user@example.invalid',
-      secret: '000000',
-      expiresAt: '2026-12-10T10:05:00.000Z',
-    };
-    expect(req.channel).toBe('email');
+  it('OQ-343: a tenantless request (a sign-in OTP) leaves no message row, so its outcome carries no message id', () => {
+    // Type-level: checked by tsc on this file (tsconfig.test.json), not at run time.
+    expectTypeOf<SecretMessageRequest['tenantId']>().toEqualTypeOf<string | null>();
+    expectTypeOf<Extract<SecretMessageOutcome, { messageId: null }>>().toEqualTypeOf<{
+      readonly status: 'sent';
+      readonly messageId: null;
+    }>();
+    expectTypeOf<Extract<SecretMessageOutcome, { messageId: string }>['status']>().toEqualTypeOf<
+      'sent' | 'duplicate'
+    >();
+    expectTypeOf<SecretMessageCommand['send']>().returns.resolves.toEqualTypeOf<SecretMessageOutcome>();
   });
 });
