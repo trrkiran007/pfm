@@ -27,6 +27,7 @@ const A_P2 = ids.next();
 const B_P1 = ids.next();
 const KEK = Buffer.alloc(32, 7);
 let uow: PgCommunicationsUnitOfWork;
+let firstSeed: { templates: number; mappings: number };
 
 const asApp = <T>(ctx: RequestDbContext, sql: string, params: unknown[] = []) =>
   withRequestTransaction(db.appPool, ctx, async ({ client }) => client.query(sql, params) as Promise<T>);
@@ -56,6 +57,8 @@ async function override(tenantId: string, propertyId: string, key = 'booking.con
 beforeAll(async () => {
   db = await startDb();
   uow = new PgCommunicationsUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock });
+  // Seeded here, not in a test, so a filtered run (-t @isolation) still has the platform defaults.
+  firstSeed = await seedPlatformTemplates(db.appPool, { ids, clock });
 }, 240_000);
 afterAll(async () => {
   await db?.stop();
@@ -63,8 +66,7 @@ afterAll(async () => {
 
 describe('COM-05 / COM-15 migration 0115 and the platform defaults', () => {
   it('COM-05: the seeder writes one default per key, channel and language, and one mapping per WhatsApp key, idempotently', async () => {
-    const first = await seedPlatformTemplates(db.appPool, { ids, clock });
-    expect(first).toEqual({ templates: TEXT_DEFAULTS + WA_DEFAULTS, mappings: WA_DEFAULTS });
+    expect(firstSeed).toEqual({ templates: TEXT_DEFAULTS + WA_DEFAULTS, mappings: WA_DEFAULTS });
     expect(PLATFORM_DEFAULT_TEMPLATES).toHaveLength(TEXT_DEFAULTS);
     expect(PLATFORM_WHATSAPP_MAPPINGS).toHaveLength(WA_DEFAULTS);
     const again = await seedPlatformTemplates(db.appPool, { ids, clock });
