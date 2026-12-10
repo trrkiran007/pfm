@@ -143,8 +143,10 @@ describe('ADR-0018 / OQ-332 the request payload (producers strict)', () => {
     expect(ok({ ...INVOICE_ISSUED, data: { amount: Number.POSITIVE_INFINITY } })).toBe(false);
     expect(ok({ ...INVOICE_ISSUED, data: { nested: { a: 1 } } })).toBe(false);
     expect(ok({ ...INVOICE_ISSUED, data: { 'Bad-Key': 'x' } })).toBe(false);
-    const many = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [`k${i}`, i]));
-    expect(ok({ ...INVOICE_ISSUED, data: many })).toBe(false);
+    // At most 50 fields: each field below is valid on its own, so only the cap refuses the 51st.
+    const fields = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, 'code']));
+    expect(ok({ ...INVOICE_ISSUED, data: fields(50) })).toBe(true);
+    expect(ok({ ...INVOICE_ISSUED, data: fields(51) })).toBe(false);
   });
 
   it('OQ-128: producers are strict: an unknown key or a missing field is refused', () => {
