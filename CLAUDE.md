@@ -313,7 +313,11 @@ functions with one test per legal and illegal transition.
 - **Payment reversal:** `success` → `reversed` and cheque `cleared` → `reversed`, both under PAY-07 approval.
 - **Receipt:** `provisional` → `issued` | `cancelled`; `issued` → `cancelled` (OQ-06 accepted).
 - **Member:** `invited` → `active`; `active` ↔ `suspended`; any → `archived`.
-- **Message:** `queued` → `sent` → `delivered` | `failed`; `delivered` → `read`.
+- **Message:** `queued` → `sent` → `delivered` | `failed`; `delivered` → `read`. Accepted additions
+  (OQ-335, BR-COM-04): `queued` → `failed` (retries exhausted or rejected before acceptance); `queued` →
+  `cancelled` (BR-COM-03 settled invoice, opted out meanwhile, property archived).
+- **Announcement (OQ-335):** `draft` → `scheduled` | `sending` | `cancelled`; `scheduled` → `sending` |
+  `cancelled`; `sending` → `sent`.
 
 ## 13. Testing rules
 
