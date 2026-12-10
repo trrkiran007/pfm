@@ -75,9 +75,12 @@ describe('ADR-0018 / ADR-0004 the communications schema (migration 0113)', () =>
     );
     expect(rows.length).toBe(3);
     for (const r of rows) expect([r.relname, r.on, r.forced]).toEqual([r.relname, true, true]);
-    const policies = await db.superPool.query<{ tablename: string; policyname: string; qual: string; with_check: string }>(
-      `SELECT tablename, policyname, qual, with_check FROM pg_policies WHERE schemaname = 'communications'`,
-    );
+    const policies = await db.superPool.query<{
+      tablename: string;
+      policyname: string;
+      qual: string;
+      with_check: string;
+    }>(`SELECT tablename, policyname, qual, with_check FROM pg_policies WHERE schemaname = 'communications'`);
     expect(policies.rows.map((p) => `${p.tablename}.${p.policyname}`).sort()).toEqual(
       ['idempotency_key.tenant_isolation', 'inbox_event.tenant_isolation', 'outbox_event.tenant_isolation'].sort(),
     );
@@ -134,9 +137,12 @@ describe('@isolation NFR-08 communications tables: tenant B never sees tenant A,
     },
   );
 
-  it.each([...COMMUNICATIONS_FOUNDATION_TABLES])('NFR-08: %s: a missing app.tenant_id yields no rows', async (table) => {
-    expect(await countWithoutTenant(table)).toBe(0);
-  });
+  it.each([...COMMUNICATIONS_FOUNDATION_TABLES])(
+    'NFR-08: %s: a missing app.tenant_id yields no rows',
+    async (table) => {
+      expect(await countWithoutTenant(table)).toBe(0);
+    },
+  );
 
   it('NFR-08: ps_app under tenant B cannot write a row for tenant A (WITH CHECK)', async () => {
     await expect(
