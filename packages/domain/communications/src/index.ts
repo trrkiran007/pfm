@@ -2,3 +2,8 @@ export * from './channels';
 export * from './recipient';
 export * from './template-key';
 export * from './dedupe';
+export * from './merge-fields';
+export * from './notice-catalogue';
+export * from './formatting';
+export * from './masking';
+export * from './templates';

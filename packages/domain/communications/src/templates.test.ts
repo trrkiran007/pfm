@@ -284,7 +284,7 @@ describe('COM-05 / NFR-15 rendering', () => {
     expect(formatPaiseInr(5n)).toBe('₹0.05');
     expect(formatPaiseInr(0n)).toBe('₹0.00');
     expect(formatPaiseInr(-150n)).toBe('-₹1.50');
-    expect(formatPaiseInr(9223372036854775807n)).toBe('₹9,22,33,72,03,68,54,775.07');
+    expect(formatPaiseInr(9223372036854775807n)).toBe('₹92,23,37,20,36,85,47,758.07');
   });
 
   it('NFR-15: dates are DD-MM-YYYY; instants are DD-MM-YYYY HH:mm in the property timezone', () => {
@@ -384,27 +384,26 @@ describe('COM-05 every catalogue key renders per channel with sample data', () =
     allowedMergeFields(e)
       .map((f) => `${f}={{${f}}}`)
       .join('\n');
-  it.each(NOTICE_CATALOGUE.flatMap((e) => e.channels.filter((c) => c !== 'whatsapp').map((c) => [e.templateKey, c])))(
-    'COM-05: %s renders on %s with every allowed field filled from the sample data',
-    (key, channel) => {
-      const e = entry(key);
-      const r = renderTemplate(
-        e,
-        template({ templateKey: key, channel, subject: `Notice {{property.name}}`, body: plainBody(e) }),
-        sampleValuesFor(e),
-        CTX,
-      );
-      expect(r.ok, JSON.stringify(r)).toBe(true);
-      const text = r.ok
-        ? r.value.channel === 'email'
-          ? r.value.text
-          : r.value.channel === 'in_app'
-            ? r.value.body
-            : ''
-        : '';
-      expect(text).not.toContain('{{');
-    },
-  );
+  it.each(
+    NOTICE_CATALOGUE.flatMap((e) => e.channels.filter((c) => c !== 'whatsapp').map((c) => [e.templateKey, c] as const)),
+  )('COM-05: %s renders on %s with every allowed field filled from the sample data', (key, channel) => {
+    const e = entry(key);
+    const r = renderTemplate(
+      e,
+      template({ templateKey: key, channel, subject: `Notice {{property.name}}`, body: plainBody(e) }),
+      sampleValuesFor(e),
+      CTX,
+    );
+    expect(r.ok, JSON.stringify(r)).toBe(true);
+    const text = r.ok
+      ? r.value.channel === 'email'
+        ? r.value.text
+        : r.value.channel === 'in_app'
+          ? r.value.body
+          : ''
+      : '';
+    expect(text).not.toContain('{{');
+  });
 });
 
 describe('COM-15 / OQ-334 WhatsApp mappings', () => {
