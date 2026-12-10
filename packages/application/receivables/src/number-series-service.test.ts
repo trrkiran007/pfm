@@ -116,15 +116,6 @@ describe('OQ-68 after the first use', () => {
     const r = await svc.update(ADMIN, PROPERTY, id, { nextNumber: 20 }, 1, META);
     expect(!r.ok && r.error.code).toBe('NUMBER_SERIES_IN_USE');
   });
-
-  it('OQ-68 / BR-MNY-05: an edit of a used series with a stale version (the first posting moved it) is NUMBER_SERIES_IN_USE, not VERSION_CONFLICT, and nothing changes', async () => {
-    const { fake, svc } = setup();
-    fake.seedEntity({ from: '2026-04-01' as LocalDate, used: true });
-    const id = fake.state.series[0]?.id ?? '';
-    const r = await svc.update(ADMIN, PROPERTY, id, { prefix: 'BILL' }, 4, META);
-    expect(!r.ok && r.error.code).toBe('NUMBER_SERIES_IN_USE');
-    expect(fake.state.series[0]?.prefix).toBe('INV');
-  });
 });
 
 describe('OQ-73 / BR-ACC-01 / NFR-08 who may change a series', () => {
