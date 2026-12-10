@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { allocateSeriesNumber, ReceivablesBankVault } from '@propsquare/infrastructure-receivables';
 import { withRequestTransaction } from '@propsquare/platform';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { startHarness, type Harness } from './support/harness';
+import { startHarness, twentiethOfThisMonth, type Harness } from './support/harness';
 import { expectInvariants, fyYear, todayIst } from './support/receivables-invariants';
 import { buildWorld, createProperty, createStaff, freshToken, type TenantWorld, type World } from './support/world';
 
@@ -536,66 +536,76 @@ describe('OQ-86 the entity a change replaces is the one in force (replaces: an u
 
 describe('OQ-68 / OQ-66 start-month changes re-key the unused series, round and round', () => {
   it('OQ-68: 4 to 1 to 12 to 7 to 4 moves every unused series with its entity, bumps each version once per move, audits each move and never changes a prefix or a number', async () => {
-    const p = await prop('Rekey');
-    const first = await postEntity(admin(), p, entityBody({ invoicePrefix: 'RK1', openingPrefix: 'RK2' }));
-    const change = await postEntity(
-      admin(),
-      p,
-      entityBody({
-        effectiveFrom: undefined,
-        invoicePrefix: 'RK3',
-        openingPrefix: 'RK4',
-        replacesEntityId: first.body.id,
-        replacesVersion: 1,
-      }),
-    );
-    expect([first.status, change.status]).toEqual([201, 201]);
-    const nextYear = await openYear(admin(), p, {
-      collectingEntityId: change.body.id,
-      series: 'invoice',
-      financialYear: fyYear(todayIst(h), 4) + 1,
-    });
-    expect(nextYear.status, JSON.stringify(nextYear.body)).toBe(201);
-    const snapshot = async () =>
-      (await listSeries(p)).map((s) => ({
-        id: s.id,
-        prefix: s.prefix,
-        nextNumber: s.nextNumber,
-        financialYear: s.financialYear,
-        version: s.version,
-      }));
-    let previous = await snapshot();
-    let settingsVersion = 1;
-    let months = 4;
-    for (const month of [1, 12, 7, 4]) {
-      const res = await h.patch(`/properties/${p}/billing-settings`, admin(), {
-        version: settingsVersion,
-        financialYearStartMonth: month,
+    // OQ-223: a fixed mid-month day, so tomorrow (the replacing entity's effective date) never crosses a month and the
+    // expected shift, taken from today, is the server's (the test failed on 30 Nov, whose tomorrow starts a December year).
+    h.clock.setAt(twentiethOfThisMonth());
+    // OQ-242: before the 20th the clock moves forward past the access token's lifetime; sign in again at the new time.
+    tokenOverride = await freshToken(h, a.admin);
+    try {
+      const p = await prop('Rekey');
+      const first = await postEntity(admin(), p, entityBody({ invoicePrefix: 'RK1', openingPrefix: 'RK2' }));
+      const change = await postEntity(
+        admin(),
+        p,
+        entityBody({
+          effectiveFrom: undefined,
+          invoicePrefix: 'RK3',
+          openingPrefix: 'RK4',
+          replacesEntityId: first.body.id,
+          replacesVersion: 1,
+        }),
+      );
+      expect([first.status, change.status]).toEqual([201, 201]);
+      const nextYear = await openYear(admin(), p, {
+        collectingEntityId: change.body.id,
+        series: 'invoice',
+        financialYear: fyYear(todayIst(h), 4) + 1,
       });
-      expect(res.status, `month ${month}: ${JSON.stringify(res.body)}`).toBe(200);
-      settingsVersion = res.body.version;
-      const now = await snapshot();
-      const shift = fyYear(todayIst(h), month) - fyYear(todayIst(h), months);
-      for (const row of now) {
-        const was = previous.find((r) => r.id === row.id)!;
-        expect(row.financialYear, `month ${months} to ${month}`).toBe(was.financialYear + shift);
-        expect([row.prefix, row.nextNumber]).toEqual([was.prefix, was.nextNumber]);
-        expect(row.version).toBe(shift === 0 ? was.version : was.version + 1);
+      expect(nextYear.status, JSON.stringify(nextYear.body)).toBe(201);
+      const snapshot = async () =>
+        (await listSeries(p)).map((s) => ({
+          id: s.id,
+          prefix: s.prefix,
+          nextNumber: s.nextNumber,
+          financialYear: s.financialYear,
+          version: s.version,
+        }));
+      let previous = await snapshot();
+      let settingsVersion = 1;
+      let months = 4;
+      for (const month of [1, 12, 7, 4]) {
+        const res = await h.patch(`/properties/${p}/billing-settings`, admin(), {
+          version: settingsVersion,
+          financialYearStartMonth: month,
+        });
+        expect(res.status, `month ${month}: ${JSON.stringify(res.body)}`).toBe(200);
+        settingsVersion = res.body.version;
+        const now = await snapshot();
+        const shift = fyYear(todayIst(h), month) - fyYear(todayIst(h), months);
+        for (const row of now) {
+          const was = previous.find((r) => r.id === row.id)!;
+          expect(row.financialYear, `month ${months} to ${month}`).toBe(was.financialYear + shift);
+          expect([row.prefix, row.nextNumber]).toEqual([was.prefix, was.nextNumber]);
+          expect(row.version).toBe(shift === 0 ? was.version : was.version + 1);
+        }
+        await expectInvariants(h, a.tenantId, [p], `rekey to ${month}`);
+        previous = now;
+        months = month;
       }
-      await expectInvariants(h, a.tenantId, [p], `rekey to ${month}`);
-      previous = now;
-      months = month;
+      const moved = await sql<{ n: number }>(
+        `SELECT count(*)::int AS n FROM audit.audit_log WHERE property_id = $1 AND action = 'receivables.number_series.rekeyed'`,
+        [p],
+      );
+      // 5 series (2 + 2 + 1 opened) move on 4 -> 1 (+1 today's year), 1 -> 12 (-1), 12 -> 7 (shift by the date), 7 -> 4.
+      const stored = await sql<{ version: number }>(
+        `SELECT version FROM receivables.number_series WHERE property_id = $1`,
+        [p],
+      );
+      expect(moved[0]!.n).toBe(stored.reduce((t, r) => t + r.version - 1, 0));
+    } finally {
+      tokenOverride = null;
+      h.clock.reset();
     }
-    const moved = await sql<{ n: number }>(
-      `SELECT count(*)::int AS n FROM audit.audit_log WHERE property_id = $1 AND action = 'receivables.number_series.rekeyed'`,
-      [p],
-    );
-    // 5 series (2 + 2 + 1 opened) move on 4 -> 1 (+1 today's year), 1 -> 12 (-1), 12 -> 7 (shift by the date), 7 -> 4.
-    const stored = await sql<{ version: number }>(
-      `SELECT version FROM receivables.number_series WHERE property_id = $1`,
-      [p],
-    );
-    expect(moved[0]!.n).toBe(stored.reduce((t, r) => t + r.version - 1, 0));
   });
 
   it('OQ-68: a refused re-key (a series already issued a number) changes nothing: the settings version, the series and the audit rows stay as they were', async () => {

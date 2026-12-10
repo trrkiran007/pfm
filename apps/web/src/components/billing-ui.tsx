@@ -4,7 +4,7 @@ import type { ReactNode } from 'react';
 import { Placeholder } from './booking-ui';
 import { Notice } from './ui';
 import { errorCodeOf, errorMessageKey } from '../lib/errors';
-import { formatMinor } from '../lib/money';
+import { signedMinorParts } from '../lib/payments/format';
 import { t } from '../lib/i18n';
 import { apiMessage } from '../lib/messages';
 import { sendKeyed } from '../lib/idempotency';
@@ -44,7 +44,20 @@ export function BillingGate({
  * (`currency` on the invoice, account, statement, run or fee plan line), never a constant in the client.
  */
 export function Money({ minor, currency }: { minor: number | string; currency: string }) {
-  return <span className="tabular-nums">{formatMinor(String(minor), currency)}</span>;
+  // A statement line's balance change is signed (a payment or a booking settlement lowers what is due). I6 slice 10 fix F14: the
+  // one signed formatter decides the sign ("-0" has none); screen readers hear the externalised word, not the glyph.
+  const { negative, amount } = signedMinorParts(minor, currency);
+  return (
+    <span className="tabular-nums">
+      {negative && (
+        <>
+          <span className="sr-only">{t('money.minus')} </span>
+          <span aria-hidden="true">−</span>
+        </>
+      )}
+      {amount}
+    </span>
+  );
 }
 
 /** Status as text (never colour alone). */

@@ -2,6 +2,7 @@ import {
   bigint,
   boolean,
   customType,
+  date,
   integer,
   jsonb,
   pgSchema,
@@ -87,6 +88,8 @@ export const amenityPriceRule = bookingsSchema.table('amenity_price_rule', {
   fromMinute: smallint('from_minute'),
   toMinute: smallint('to_minute'),
   currency: text('currency').notNull(),
+  // I6 slice 1 (migration 0091, AMN-04 / OQ-208): the receivables charge head of the fee, standard row only (no FK).
+  chargeHeadId: uuid('charge_head_id'),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),
@@ -145,6 +148,25 @@ export const booking = bookingsSchema.table('booking', {
   createdBy: uuid('created_by'),
   updatedBy: uuid('updated_by'),
   version: integer('version').notNull(),
+  // I6 slice 3 (migration 0092; BKG-04, OQ-229, OQ-235): the payment option and the charge snapshot, fixed when written.
+  paymentOption: text('payment_option'),
+  chargeHeadId: uuid('charge_head_id'),
+  taxRateBp: integer('tax_rate_bp'),
+  hsnSac: text('hsn_sac'),
+  lineDescription: text('line_description'),
+  roundOffEnabled: boolean('round_off_enabled'),
+  collectingEntityId: uuid('collecting_entity_id'),
+  roundOffMinor: bigint('round_off_minor', { mode: 'bigint' }).notNull().default(0n),
+  totalMinor: bigint('total_minor', { mode: 'bigint' }),
+  pricedOn: date('priced_on', { mode: 'string' }),
+  defaulterOverrideReason: text('defaulter_override_reason'),
+  paymentReversedAt: ts('payment_reversed_at'),
+  // I6 slice 5 (migration 0101; BR-BKG-05, OQ-209): the refund split of a cancelled or rejected paid booking, written once.
+  refundFeeMinor: bigint('refund_fee_minor', { mode: 'bigint' }),
+  refundTaxMinor: bigint('refund_tax_minor', { mode: 'bigint' }),
+  refundDepositMinor: bigint('refund_deposit_minor', { mode: 'bigint' }),
+  // I6 slice 5 fix (migration 0103; OQ-268): the signed round-off a full-basis refund returned; NULL when none.
+  refundRoundOffMinor: bigint('refund_round_off_minor', { mode: 'bigint' }),
 });
 
 /** What the booking keeps as text and amenity facts at creation (BR-BKG-08). Stored in `terms_snapshot`. */
@@ -181,6 +203,8 @@ export const propertySetting = bookingsSchema.table('property_setting', {
   reminderOffsetsHours: smallint('reminder_offsets_hours').array().notNull(),
   graceMinutes: integer('grace_minutes').notNull(),
   holdMinutes: integer('hold_minutes').notNull(),
+  /** OQ-300 (R35, migration 0112): days after a booking's end after which an undecided deposit is alerted; 1 to 365, default 30. */
+  depositDecisionAlertDays: integer('deposit_decision_alert_days').notNull().default(30),
   createdAt: ts('created_at').notNull().defaultNow(),
   updatedAt: ts('updated_at').notNull().defaultNow(),
   createdBy: uuid('created_by'),
@@ -199,3 +223,61 @@ export const inboxEvent = bookingsSchema.table(
   },
   (t) => [primaryKey({ columns: [t.consumer, t.eventId] })],
 );
+
+/** I6 slice 4 (migration 0094, OQ-216): one decision per booking payment or credit reservation (append-only). */
+export const bookingPayment = bookingsSchema.table('booking_payment', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  bookingId: uuid('booking_id').notNull(),
+  paymentId: uuid('payment_id'),
+  reservationId: uuid('reservation_id'),
+  accountId: uuid('account_id').notNull(),
+  amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+  source: text('source').notNull(),
+  outcome: text('outcome').notNull(),
+  reason: text('reason'),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  version: integer('version').notNull(),
+});
+
+/** I6 slice 8 (BKG-12, OQ-220, migration 0108): one deposit decision per paid booking; append-only. */
+export const bookingDeposit = bookingsSchema.table('booking_deposit', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  bookingId: uuid('booking_id').notNull(),
+  accountId: uuid('account_id').notNull(),
+  state: text('state').notNull(),
+  heldMinor: bigint('held_minor', { mode: 'bigint' }).notNull(),
+  releasedMinor: bigint('released_minor', { mode: 'bigint' }).notNull(),
+  deductedMinor: bigint('deducted_minor', { mode: 'bigint' }).notNull(),
+  reason: text('reason'),
+  decidedBy: text('decided_by').notNull(),
+  decidedByUser: uuid('decided_by_user'),
+  decidedAt: ts('decided_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull(),
+});
+
+/** OQ-300 (R35, fix F2, migration 0112): a deposit undecided too long after its end was alerted, once (append-only). */
+export const depositUndecidedAlert = bookingsSchema.table('deposit_undecided_alert', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  bookingId: uuid('booking_id').notNull(),
+  alertedAt: ts('alerted_at').notNull(),
+  createdAt: ts('created_at').notNull().defaultNow(),
+  updatedAt: ts('updated_at').notNull().defaultNow(),
+  createdBy: uuid('created_by'),
+  updatedBy: uuid('updated_by'),
+  deletedAt: ts('deleted_at'),
+  version: integer('version').notNull().default(1),
+});

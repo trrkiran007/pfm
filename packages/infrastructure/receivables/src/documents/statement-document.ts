@@ -39,6 +39,28 @@ const STYLE = `
   .total { font-weight: bold; }
 `;
 
+/**
+ * I6 slice 5 fix F9 (OQ-271, owner ruling R23; BIL-13): each ledger entry type in words, as the web statement pages say them
+ * (messages/en.json `billing.statement.entryType.*`). A type not listed is shown by its code, never dropped.
+ */
+const ENTRY_TYPE_WORDS: Readonly<Record<string, string>> = {
+  opening_due: 'Opening due',
+  opening_advance: 'Opening advance',
+  invoice_posted: 'Invoice',
+  invoice_cancelled: 'Invoice cancelled',
+  credit_applied: 'Credit applied',
+  credit_reversed: 'Credit reversed',
+  payment_received: 'Payment received',
+  payment_reversed: 'Payment reversed',
+  cheque_bounced: 'Cheque bounced',
+  allocation_cleared: 'Cheque cleared',
+  booking_refund: 'Booking refund',
+  // I6 slice 8 (R32 / OQ-294, BKG-12): a released booking deposit.
+  deposit_released: 'Deposit released',
+};
+
+const entryTypeWords = (t: string): string => (Object.hasOwn(ENTRY_TYPE_WORDS, t) ? ENTRY_TYPE_WORDS[t]! : t);
+
 /** The HTML document of one statement: the period, the opening, each ledger line with its running balance, and the closing. */
 export function renderStatementHtml(v: StatementDocumentView): string {
   const e = escapeHtml;
@@ -46,7 +68,7 @@ export function renderStatementHtml(v: StatementDocumentView): string {
     .map(
       (l) => `<tr>
         <td>${e(l.businessDate)}</td>
-        <td>${e(l.entryType)}</td>
+        <td>${e(entryTypeWords(l.entryType))}</td>
         <td class="num">${money(l.balanceDeltaMinor)}</td>
         <td class="num">${money(l.advanceDeltaMinor)}</td>
         <td class="num">${money(l.runningBalanceMinor)}</td>

@@ -235,6 +235,8 @@ describe('ADM-05 feature flags', () => {
       'pay.convenience_fee': false,
       'pay.settlement_import': true,
       'rct.duplicate_reprint': true,
+      // I6 slice 0 (BKG-12, OQ-220, migration 0090): on at platform level.
+      'bkg.deposit_release': true,
     });
   });
 
@@ -258,6 +260,8 @@ describe('ADM-05 feature flags', () => {
       'pay.convenience_fee': false,
       'pay.settlement_import': true,
       'rct.duplicate_reprint': true,
+      // I6 slice 0 (BKG-12, OQ-220, migration 0090): on at platform level.
+      'bkg.deposit_release': true,
     });
     const terminology = await h
       .patch(`/properties/${p1}/terminology`, t.admin.accessToken, { version: 1, terminology: { unit: 'Apt' } })

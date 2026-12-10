@@ -1,15 +1,26 @@
 'use client';
 
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ResponseOf } from '@propsquare/contracts/client';
 import { Placeholder } from '../../../../components/booking-ui';
 import { QuoteSummary } from '../../../../components/quote-summary';
 import { Button, Card, Field, Notice, Select } from '../../../../components/ui';
 import { api } from '../../../../lib/api';
+import {
+  bookingOrderBody,
+  consumerPayChoices,
+  defaulterNotice,
+  defaulterRefusal,
+  heldBookingPath,
+  payMethodChoices,
+  submissionKey,
+  type PayChoice,
+} from '../../../../lib/bookings/paid';
 import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
 import { addDays, dayKey, formatDay, timeOfDay, todayIn } from '../../../../lib/format';
+import { formatMinor } from '../../../../lib/money';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
 import { toggleConsecutive, type SelectableSlot } from '../../../../lib/slot-selection';
@@ -25,7 +36,10 @@ type Unit = ResponseOf<'/api/v1/me/units', 'get'>['items'][number];
 /**
  * BKG-01..03 consumer booking: availability for a day or a week, consecutive slots of one day, a server quote for the
  * chosen slots, terms acceptance, then the booking. The quote's terms hash is sent back so the server refuses changed
- * terms (BKG-02, TERMS_CHANGED).
+ * terms (BKG-02, TERMS_CHANGED). I6 slice 10 (BKG-04, OQ-213, BR-BKG-06): a paid quote (fee, tax, deposit and total from the
+ * server) is booked with a payment option, online or from account credit when the server says the credit covers it; the hold is
+ * then paid on the booking's own page within the hold. While the account is blocked as a defaulter the quote says so (days
+ * only) and booking is refused by the server.
  */
 export default function BookAmenityPage() {
   const { amenityId } = useParams<{ amenityId: string }>();
@@ -48,6 +62,10 @@ export default function BookAmenityPage() {
   const [bookedCount, setBookedCount] = useState(0);
   const [attempt] = useState(() => createAttempt());
   const [busy, setBusy] = useState(false);
+  const [payWith, setPayWith] = useState<PayChoice>('online');
+  /** PAY-09 / OQ-306 (fix F3): the online method chosen while the quote requires one. */
+  const [method, setMethod] = useState<string | null>(null);
+  const router = useRouter();
   const currentDay = day || todayIn(tz);
 
   useEffect(() => {
@@ -111,30 +129,47 @@ export default function BookAmenityPage() {
     setBusy(true);
     const { data, error: err } = await api.POST('/api/v1/properties/{propertyId}/bookings/quote', {
       params: { path: { propertyId } },
-      body: { amenityId, startsAt: [...selected].sort(), headCount },
+      body: { amenityId, startsAt: [...selected].sort(), headCount, ...(unitId ? { unitId } : {}) },
     });
     setBusy(false);
-    if (data) setQuote(data);
-    else setError(apiMessage(err));
+    if (data) {
+      setQuote(data);
+      setPayWith('online');
+      setMethod(null);
+    } else setError(apiMessage(err));
   }
 
   async function book(e: FormEvent) {
     e.preventDefault();
     if (!propertyId || !quote) return;
     setError(null);
+    // PAY-09 / OQ-306 (fix F3): online payment names the method and exactly the quoted fee while the quote requires one.
+    const order = payWith === 'online' ? bookingOrderBody(quote, method) : ({ ok: true, body: {} } as const);
+    if (!order.ok) {
+      setError(t(order.errors[0]!));
+      return;
+    }
     setBusy(true);
     try {
+      const body = {
+        amenityId,
+        startsAt: [...selected].sort(),
+        headCount,
+        ...(unitId ? { unitId } : {}),
+        acceptedTermsHash: quote.termsHash,
+        ...(quote.requiresPayment ? { paymentOption: payWith } : {}),
+      };
+      // OQ-56 (fix F9): a changed pay option (or any other change to the body) is a new attempt with a new key.
       const res = await api.POST('/api/v1/properties/{propertyId}/bookings', {
-        params: { path: { propertyId }, header: { 'idempotency-key': attempt.key() } },
-        body: {
-          amenityId,
-          startsAt: [...selected].sort(),
-          headCount,
-          ...(unitId ? { unitId } : {}),
-          acceptedTermsHash: quote.termsHash,
-        },
+        params: { path: { propertyId }, header: { 'idempotency-key': submissionKey(attempt, body) } },
+        body,
       });
       settleAnswer(attempt, res);
+      if (res.data && res.data.status === 'held') {
+        // BKG-04: a paid hold is paid on the booking's own page, within the hold (carrying the chosen method and fee).
+        router.push(heldBookingPath(res.data.id, order.body));
+        return;
+      }
       if (res.data) {
         setBooked(res.data);
         setBookedCount((n) => n + 1);
@@ -147,7 +182,15 @@ export default function BookAmenityPage() {
           setQuote(null);
           setAccepted(false);
         }
-        setError(apiMessage(res.error));
+        // BR-BKG-06 (fix F8): a standing that could not be read is "could not check", never "overdue".
+        const refusal = defaulterRefusal(res.error);
+        setError(
+          refusal?.kind === 'overdue'
+            ? t('quote.defaulterBlocked', { days: refusal.days })
+            : refusal?.kind === 'unavailable'
+              ? t('quote.defaulterUnavailable')
+              : apiMessage(res.error),
+        );
       }
     } catch {
       attempt.settle('retryable');
@@ -162,6 +205,9 @@ export default function BookAmenityPage() {
   if (!detail) return error ? <Notice kind="error">{error}</Notice> : <Placeholder kind="loading" />;
 
   const { amenity } = detail;
+  const choices = quote ? consumerPayChoices(quote) : [];
+  const methods = quote && payWith === 'online' ? payMethodChoices(quote) : [];
+  const blocked = quote ? defaulterNotice(quote) !== null : false;
   const bookable = amenity.status === 'active' && prop.enabled('booking');
 
   return (
@@ -302,6 +348,44 @@ export default function BookAmenityPage() {
         <Card title={t('book.quote')}>
           <QuoteSummary quote={quote} />
           <form onSubmit={book} className="mt-4 flex flex-col gap-3">
+            {choices.length > 1 && (
+              <fieldset className="flex flex-col gap-2 text-sm">
+                <legend className="font-medium">{t('paid.payWith')}</legend>
+                {choices.map((c) => (
+                  <label key={c} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="pay-with"
+                      value={c}
+                      checked={payWith === c}
+                      onChange={() => setPayWith(c)}
+                    />
+                    {t(`paid.option.${c}`)}
+                  </label>
+                ))}
+              </fieldset>
+            )}
+            {methods.length > 0 && (
+              <fieldset className="flex flex-col gap-2 text-sm">
+                <legend className="font-medium">{t('paid.payMethod')}</legend>
+                {methods.map((m) => (
+                  <label key={m.method} className="flex items-center gap-2">
+                    <input
+                      type="radio"
+                      name="pay-method"
+                      value={m.method}
+                      checked={method === m.method}
+                      onChange={() => setMethod(m.method)}
+                    />
+                    {t('paid.payMethodOption', {
+                      method: t(`quote.method.${m.method}`),
+                      payable: formatMinor(m.amountPayable, quote.currency),
+                      fee: formatMinor(m.convenienceFee, quote.currency),
+                    })}
+                  </label>
+                ))}
+              </fieldset>
+            )}
             <label className="flex items-start gap-2 text-sm">
               <input
                 type="checkbox"
@@ -312,8 +396,8 @@ export default function BookAmenityPage() {
               <span>{t('book.acceptTerms')}</span>
             </label>
             <div>
-              <Button type="submit" disabled={busy || !accepted || quote.requiresPayment}>
-                {t('book.submit')}
+              <Button type="submit" disabled={busy || !accepted || blocked}>
+                {quote.requiresPayment ? t('paid.bookAndPay') : t('book.submit')}
               </Button>
             </div>
           </form>

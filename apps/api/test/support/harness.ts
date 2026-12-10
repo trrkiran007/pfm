@@ -86,6 +86,8 @@ export interface HarnessOptions {
   logger?: Logger;
   /** I5 slice 8 (OQ-101): serve the fake gateway's local checkout step, returning the browser only to these origins. */
   fakeCheckout?: { readonly returnOrigins: readonly string[] };
+  /** I6 slice 8 fix (NFR-13): the payment metrics and alerts of the receivables services (a test captures them). */
+  gatewayMonitor?: NonNullable<Parameters<typeof buildServices>[0]['gatewayMonitor']>;
 }
 
 /** The whole API against a throwaway PostgreSQL: production pipeline, fake senders and clock injected. */
@@ -96,7 +98,14 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
   const invites = new FakeInvitationSender();
   const uploads = new FakeUploadSigner();
   const env = loadEnv({ NODE_ENV: 'test', DATABASE_URL: db.url('ps_app'), REDIS_URL: 'redis://127.0.0.1:6399' });
-  const built = await buildServices({ env, clock, otpSender: otp, invitationSender: invites, uploads });
+  const built = await buildServices({
+    env,
+    clock,
+    otpSender: otp,
+    invitationSender: invites,
+    uploads,
+    ...(opts.gatewayMonitor ? { gatewayMonitor: opts.gatewayMonitor } : {}),
+  });
   const app = await createApp(
     {
       readiness: { database: async () => true, redis: async () => true },

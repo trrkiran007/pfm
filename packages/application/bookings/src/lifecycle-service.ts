@@ -17,6 +17,7 @@ import {
   DEFAULT_BOOKING_SETTINGS,
   markNoShow,
   newBlackout,
+  previewCancellation,
   rejectBooking,
   type Booking,
   type Blackout,
@@ -31,12 +32,22 @@ import {
   type Deny,
   type Entered,
 } from './access';
-import { BookingEvents, lifecyclePayload } from './events';
-import { toBookingDto, type BookingDto } from './dto';
+import { BookingEvents, chargeFacts, lifecyclePayload } from './events';
+import { toBookingDto, type BookingDto, type CancellationPreviewDto } from './dto';
+import { depositsOf, withDeposit } from './deposit-release';
+import { answerAsRead, oneAsRead } from './payment-refs';
+import { withDepositMode } from './read-decision';
+import { appendRefundDue, refundSplitPayload } from './refunds';
 import { bookingAudit } from './booking-service';
 import type { BookingsDeps, BookingsTx, R } from './ports';
 
 const HOUR_MS = 3_600_000;
+
+/** OQ-54: only staff mark a cancellation as the property's. */
+const propertyInitiatedForbidden = (): DomainError =>
+  domainError('FORBIDDEN', 'Only staff may mark a cancellation as initiated by the property', [
+    { field: 'propertyInitiated' },
+  ]);
 
 /** AMN-09 closure answer: the blackout created and the bookings it cancelled (identifiers only). */
 export interface ClosureDto {
@@ -60,6 +71,8 @@ export interface ClosureInput {
 export interface CancelBookingInput {
   readonly version: number;
   readonly reason: string | null;
+  /** OQ-54 (I6 slice 5): staff mark the cancellation as the property's (100% refund, reason required); never a consumer. */
+  readonly propertyInitiated?: boolean;
   readonly idempotency: { readonly key: string; readonly requestHash: string };
 }
 
@@ -126,6 +139,7 @@ export class BookingLifecycleService {
     const e = await enterBooking(this.d, actor, propertyId, 'booking:delete', meta, { type: 'booking', id: bookingId });
     if (!e.ok) return e;
     const scope = e.value;
+    if (scope.own && input.propertyInitiated) return err(propertyInitiatedForbidden());
     const stored = await this.d.uow.storedIdempotency(
       { tenantId: scope.tenantId, propertyId },
       actor.userId,
@@ -140,14 +154,21 @@ export class BookingLifecycleService {
           ),
         );
       }
-      return ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true });
+      // OQ-297 (F11): a replay answers like the first answer, with the booking's Receivables ids as GET shows them.
+      return answerAsRead(
+        this.d,
+        { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
+        ok({ status: stored.statusCode, body: stored.response as BookingDto, replayed: true }),
+      );
     }
-    const initiator: CancelInitiator = scope.own ? 'consumer' : 'staff';
+    const initiator: CancelInitiator = scope.own ? 'consumer' : input.propertyInitiated ? 'property' : 'staff';
     // B2: the member is resolved before the transaction opens, never inside it.
     const own = scope.own
       ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId })
       : null;
-    return auditDenialAfter(this.d, actor, 'booking:delete', scope, propertyId, meta, (deny) =>
+    // R41 / OQ-314: a staff answer stores the deposit's release mode with it; the flag is read before the transaction opens.
+    const releaseFlag = scope.own ? null : await this.d.flags.isEnabled(scope.tenantId, 'bkg.deposit_release');
+    const cancelled = await auditDenialAfter(this.d, actor, 'booking:delete', scope, propertyId, meta, (deny) =>
       abortable(() =>
         this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) =>
           ok(
@@ -171,12 +192,66 @@ export class BookingLifecycleService {
                       cancelBooking(b, { initiator, reason: input.reason, now, expectedVersion: input.version }),
                   }),
                 );
-                return { status: 200, body };
+                // R41 / OQ-314: stored with the first answer, so a replay answers it unchanged (ADR-0007); never to a member.
+                return { status: 200, body: releaseFlag === null ? body : withDepositMode(body, releaseFlag) };
               },
             ),
           ),
         ),
       ),
+    );
+    // OQ-297 (F11): the answer carries the Receivables ids as GET does (their read runs after the transaction).
+    // I6 slice 10 fix (R37, R38, R41): and the payment decision; to staff the stored release mode (read now only when none).
+    return answerAsRead(
+      this.d,
+      { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
+      cancelled,
+    );
+  }
+
+  /**
+   * OQ-56 / BR-BKG-05 (I6 slice 5): what cancelling the booking now would refund, read-only. The booker (consumer) or the staff
+   * roles that may cancel (`booking:delete`); staff may ask for a property-initiated cancellation (OQ-54), a consumer may not
+   * (FORBIDDEN). Another member's booking, another property's or another tenant's is an audited 404 (BR-ACC-01). The parts come
+   * from the pure function the cancellation records (`previewCancellation`) at the injected clock; a booking that could not be
+   * cancelled now is INVALID_STATE. Nothing is written.
+   */
+  async cancellationPreview(
+    actor: Actor,
+    propertyId: string,
+    bookingId: string,
+    input: { readonly propertyInitiated: boolean },
+    meta: RequestMeta,
+  ): R<CancellationPreviewDto> {
+    const e = await enterBooking(this.d, actor, propertyId, 'booking:delete', meta, { type: 'booking', id: bookingId });
+    if (!e.ok) return e;
+    const scope = e.value;
+    if (scope.own && input.propertyInitiated) return err(propertyInitiatedForbidden());
+    const own = scope.own
+      ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId })
+      : null;
+    const initiator: CancelInitiator = scope.own ? 'consumer' : input.propertyInitiated ? 'property' : 'staff';
+    return auditDenialAfter(this.d, actor, 'booking:delete', scope, propertyId, meta, (deny) =>
+      this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, async (tx) => {
+        const b = await tx.bookings.get(bookingId);
+        if (!b || (scope.own && (own === null || b.memberId !== own))) return deny({ type: 'booking', id: bookingId });
+        const now = this.d.clock.now();
+        const p = previewCancellation(b, { initiator, now });
+        if (!p.ok) return err(p.error);
+        return ok({
+          bookingId: b.id,
+          initiator,
+          basis: p.value.basis,
+          percent: p.value.percent,
+          feeMinor: p.value.feeMinor.toString(),
+          taxMinor: p.value.taxMinor.toString(),
+          depositMinor: p.value.depositMinor.toString(),
+          roundOffMinor: (p.value.roundOffMinor ?? 0n).toString(),
+          totalMinor: p.value.totalMinor.toString(),
+          currency: b.currency,
+          asOf: now.toISOString(),
+        });
+      }),
     );
   }
 
@@ -321,9 +396,19 @@ export class BookingLifecycleService {
     const own = scope.own
       ? await this.d.members.memberIdForUser({ tenantId: scope.tenantId, propertyId, userId: actor.userId })
       : null;
-    return auditDenialAfter(this.d, actor, spec.permission, scope, propertyId, meta, (deny) =>
+    const written = await auditDenialAfter(this.d, actor, spec.permission, scope, propertyId, meta, (deny) =>
       this.d.uow.run({ tenantId: scope.tenantId, propertyId, userId: actor.userId }, (tx) =>
         this.applyWrite(tx, actor, propertyId, bookingId, scope, own, deny, meta, spec),
+      ),
+    );
+    if (!written.ok) return written;
+    // OQ-297 (F11): the Receivables ids as GET shows them, read after the transaction.
+    // I6 slice 10 fix (R37, R38): and the payment decision and (to staff) the deposit's release mode, as GET shows them.
+    return ok(
+      await oneAsRead(
+        this.d,
+        { tenantId: scope.tenantId, propertyId, userId: actor.userId, staff: !scope.own },
+        written.value,
       ),
     );
   }
@@ -373,14 +458,33 @@ export class BookingLifecycleService {
       before: bookingAudit(b),
       after: bookingAudit(next),
     });
+    // I6 slice 4 (AMN-04, ADR-0006 step 5): a paid booking's approval carries the charge facts Receivables settles from, with the
+    // account of the payment (or credit) that put it in pending approval.
+    const paid =
+      spec.event === BookingEvents.approved && next.charge
+        ? (await tx.payments.ofBooking(next.id)).find((r) => r.outcome === 'pending_approval')
+        : undefined;
     await tx.outbox.append({
       type: spec.event,
       tenantId: scope.tenantId,
       propertyId,
       aggregateId: next.id,
-      payload: lifecyclePayload(next),
+      payload: {
+        ...lifecyclePayload(next),
+        ...(paid ? chargeFacts(next, paid.accountId) : {}),
+        // Fix F2 (OQ-212): a cancellation names the status it left (Receivables releases only before confirmation).
+        // I6 slice 5 (BR-BKG-05): and the refund split of a paid booking.
+        ...(spec.event === BookingEvents.cancelled ? { ...refundSplitPayload(next), previousStatus: b.status } : {}),
+      },
     });
-    return ok(toBookingDto(next));
+    // I6 slice 5 (BR-BKG-05, BKG-07, OQ-210): the refund of a paid booking leaves in the same transaction.
+    if (spec.event === BookingEvents.cancelled && next.cancelInitiator)
+      await appendRefundDue(tx, next, { initiator: next.cancelInitiator, previousStatus: b.status }, this.d.monitor);
+    if (spec.event === BookingEvents.rejected)
+      await appendRefundDue(tx, next, { initiator: 'staff', previousStatus: b.status }, this.d.monitor);
+    // OQ-297 (F11): the answer shows the deposit as GET does (one batched read in this transaction; the reason to staff only).
+    const deposit = (await depositsOf(tx.deposits, [next])).get(next.id) ?? null;
+    return ok(withDeposit(toBookingDto(next, { staff: !scope.own }), next, deposit, !scope.own));
   }
 
   /**
@@ -430,8 +534,11 @@ export class BookingLifecycleService {
         tenantId: scope.tenantId,
         propertyId,
         aggregateId: next.id,
-        payload: lifecyclePayload(next),
+        // Fix F2 (OQ-212): the status it left; I6 slice 5 (BR-BKG-05): the refund split of a paid booking.
+        payload: { ...lifecyclePayload(next), ...refundSplitPayload(next), previousStatus: b.status },
       });
+      // AMN-09 (I6 slice 5): a paid booking's 100% refund is due, in the closure's transaction.
+      await appendRefundDue(tx, next, { initiator: 'property', previousStatus: b.status }, this.d.monitor);
       cancelledIds.push(next.id);
     }
 

@@ -320,8 +320,8 @@ describe('BIL-06 scheduler edge cases (OQ-63, OQ-81, BR-MNY-06)', () => {
     const p = await setUp({ runMode: 'auto_post' });
     await new InvoiceRunScheduler(p.deps).runTenant(p.tenantId, 'qa');
     await db.superPool.query(
-      `UPDATE receivables.invoice_run SET updated_at = now() - interval '2 hours' WHERE property_id = $1`,
-      [p.propertyId],
+      `UPDATE receivables.invoice_run SET updated_at = $2::timestamptz - interval '2 hours' WHERE property_id = $1`,
+      [p.propertyId, p.clock.now()],
     );
     const s = new InvoiceRunScheduler(p.deps);
     const before = (await outbox('receivables.invoice-run.post-requested.v1', p.propertyId)).length;

@@ -17,6 +17,8 @@ export interface Entered {
   readonly timezone: string;
   /** Staff (amenity:update) see hidden amenities and every status; consumers see bookable amenities only. */
   readonly staff: boolean;
+  /** I6 slice 2 (OQ-20): a residential property with units (a booking, and its account, is then the unit's). */
+  readonly hasUnits: boolean;
 }
 
 /**
@@ -48,7 +50,7 @@ export async function enter(
   }
   const seen = authorize(actor, 'amenity:read', { tenantId: tid.value, propertyId });
   const staff = seen.ok && seen.value.role !== 'CONSUMER';
-  return ok({ tenantId: tid.value, timezone: property.timezone, staff });
+  return ok({ tenantId: tid.value, timezone: property.timezone, staff, hasUnits: property.hasUnits });
 }
 
 /** A missing or out-of-scope record: answered as NOT_FOUND and recorded as an access attempt (BR-ACC-01). */

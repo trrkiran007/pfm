@@ -38,6 +38,20 @@ export const AppErrorCodes = {
   TERMS_CHANGED: 'TERMS_CHANGED',
   TERMS_NOT_ACCEPTED: 'TERMS_NOT_ACCEPTED',
   NOT_ELIGIBLE: 'NOT_ELIGIBLE',
+  // I6 slice 2 fix F6 (OQ-208): Receivables' price does not match the quote; an internal invariant, never a client error.
+  BOOKING_CHARGE_INVARIANT: 'BOOKING_CHARGE_INVARIANT',
+  // I6 slice 3 (BKG-04, OQ-218): the payment order of a lapsed or expired hold; the client quotes again.
+  HOLD_EXPIRED: 'HOLD_EXPIRED',
+  // I6 slice 3 (OQ-235, owner ruling R10): the collecting entity in force is not the one of the accepted quote.
+  COLLECTING_ENTITY_CHANGED: 'COLLECTING_ENTITY_CHANGED',
+  // I6 slice 3 fix F6 (PAY-09, OQ-246, owner ruling R17): the convenience fee of the chosen method changed since the quote.
+  CONVENIENCE_FEE_CHANGED: 'CONVENIENCE_FEE_CHANGED',
+  // I6 slice 3 fix F4 (owner ruling R15, BR-ACC-02): the booking's account is not one the consumer may view now.
+  BOOKING_ACCOUNT_NOT_VISIBLE: 'BOOKING_ACCOUNT_NOT_VISIBLE',
+  // I6 slice 4 (OQ-213): the account's usable credit does not cover the booking total (no mixed payment in MVP).
+  INSUFFICIENT_CREDIT: 'INSUFFICIENT_CREDIT',
+  // I6 slice 6 (BKG-06, OQ-214): an offline booking payment that would wait for an approval cannot hold a slot (422).
+  BOOKING_PAYMENT_NEEDS_APPROVAL: 'BOOKING_PAYMENT_NEEDS_APPROVAL',
   // Receivables (I4, RWA-01, OQ-67, OQ-68, BR-MNY-05): documented in the receivables contract.
   ENTITY_CHANGE_BLOCKED: 'ENTITY_CHANGE_BLOCKED',
   ENTITY_CHANGE_PENDING: 'ENTITY_CHANGE_PENDING',
@@ -114,6 +128,16 @@ export const HTTP_STATUS_BY_CODE: Readonly<Record<string, number>> = {
   TERMS_CHANGED: 409,
   TERMS_NOT_ACCEPTED: 400,
   NOT_ELIGIBLE: 403,
+  // I6 slice 2 fix F6 (architect m1): a price that does not match the quote is an internal error (500 with its stable code,
+  // logged with ids and alerted by the use case), never a 409 the client could act on.
+  BOOKING_CHARGE_INVARIANT: 500,
+  // I6 slice 3 (BKG-04, OQ-218, OQ-235 / R10): a lapsed hold and a changed collecting entity are conflicts; the client re-quotes.
+  HOLD_EXPIRED: 409,
+  COLLECTING_ENTITY_CHANGED: 409,
+  // I6 slice 3 fix F6 (R17): a changed fee is a conflict the client resolves by quoting again; F4 (R15) a business refusal.
+  CONVENIENCE_FEE_CHANGED: 409,
+  BOOKING_ACCOUNT_NOT_VISIBLE: 422,
+  INSUFFICIENT_CREDIT: 422,
   // Receivables (I4): an entity change blocked or pending, a series locked after first use, are conflicts.
   ENTITY_CHANGE_BLOCKED: 409,
   ENTITY_CHANGE_PENDING: 409,

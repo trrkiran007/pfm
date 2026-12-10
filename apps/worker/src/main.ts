@@ -16,6 +16,7 @@ import {
 import { parseKek } from '@propsquare/infrastructure-audit';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import {
+  LoggingGatewayMonitor,
   parseReceivablesKek,
   paymentGatewayChoice,
   PgReceiptTokenRenderReader,
@@ -29,7 +30,7 @@ import { renderDeadLetterOnFailed, renderProcessor } from './render/processor';
 import { invoicePdfDeps } from './composition/invoice-pdf';
 import { assertOutboxCoverage } from './dispatcher';
 import { startWorkerScheduler } from './scheduler/composition';
-import { bookingsScheduledJobs } from './composition/bookings-jobs';
+import { bookingsScheduledJobs, tenantFlagReader } from './composition/bookings-jobs';
 import { receivablesScheduledJobs } from './receivables/jobs';
 import { receivablesRunJobs } from './receivables/run-jobs';
 import { receivablesRunServices } from './composition/receivables-runs';
@@ -154,6 +155,9 @@ async function main(): Promise<void> {
     webBaseUrl: env.WEB_BASE_URL,
     // m4 / NFR-13: a first receipt render later than 60 seconds after issue alerts (receipt_render_slow).
     alerts,
+    // I6 slice 4 (ADR-0006 steps 4 to 6): the paid booking saga's consumers, with their counters and alerts (ids only).
+    paidBookingSaga: true,
+    sagaMonitor: new LoggingGatewayMonitor(logger, alerts),
   };
   const dispatcher = buildDispatcher(composition);
   assertOutboxCoverage(dispatcher.sourceSchemas, env.OUTBOX_SCHEMAS);
@@ -228,8 +232,14 @@ async function main(): Promise<void> {
         reminderEveryMs: env.BOOKINGS_REMINDER_INTERVAL_MS,
         holdSweepEveryMs: env.BOOKINGS_HOLD_SWEEP_INTERVAL_MS,
         batchSize: env.BOOKINGS_JOB_BATCH_SIZE,
+        // I6 slice 5 fix F7 (NFR-13): the pending-at-start sweep alerts a refund no decision names an account for.
+        ...(composition.sagaMonitor ? { monitor: composition.sagaMonitor } : {}),
         idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
         idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
+        // I6 slice 8 (OQ-220): the deposit sweep runs only for a tenant whose bkg.deposit_release is off.
+        flags: tenantFlagReader({ pool: appPool, kek, ids, clock: new SystemClock() }),
+        // F9 (arch m4): the deposit sweep opens its own tenant transactions on the runtime pool, after it reads the flag.
+        pool: appPool,
       }),
       // BIL-06 / R-01: the run scheduler, the stale-posting sweep and the nightly reconciliation (tenant jobs, run per tenant).
       ...receivablesRunJobs(

@@ -10,6 +10,8 @@ import {
 } from '@propsquare/shared-kernel';
 import type { LedgerEntryType } from './ledger';
 import type { PaymentLedgerEntryType } from './payment-posting';
+import type { BookingLedgerEntryType } from './booking-refund';
+import type { DepositLedgerEntryType } from './deposit-release';
 
 /**
  * BIL-13: a statement is the ledger of one account between two property-local dates. Pure and deterministic: the rows are
@@ -25,7 +27,8 @@ export interface StatementEntry {
   readonly seq: number;
   readonly businessDate: LocalDate;
   /** I5 slice 2: an account with payments carries their entry types too (ADR-0015). */
-  readonly entryType: LedgerEntryType | PaymentLedgerEntryType;
+  /** I6 slice 8 (BKG-12): and a released deposit's `deposit_released`. */
+  readonly entryType: LedgerEntryType | PaymentLedgerEntryType | BookingLedgerEntryType | DepositLedgerEntryType;
   readonly balanceDelta: bigint;
   readonly advanceDelta: bigint;
   readonly balanceAfter: bigint;

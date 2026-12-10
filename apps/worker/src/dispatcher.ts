@@ -90,6 +90,11 @@ export class EventDispatcher {
     return [...this.byType.keys()];
   }
 
+  /** I6 slice 8 fix F12 (ADR-0006): the consumer names registered for an event type, in dispatch order. */
+  consumersOf(eventType: string): string[] {
+    return (this.byType.get(eventType) ?? []).map((h) => h.consumer);
+  }
+
   /** Outbox schemas the registered consumers read from: the context prefix of each event type (m6). */
   get sourceSchemas(): string[] {
     return [...new Set([...this.byType.keys()].map(contextSchemaOf))];

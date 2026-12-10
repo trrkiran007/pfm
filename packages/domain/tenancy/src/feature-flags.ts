@@ -15,6 +15,8 @@ export const FeatureFlagKeys = [
   'pay.convenience_fee',
   'pay.settlement_import',
   'rct.duplicate_reprint',
+  // I6 slice 0 (BKG-12, OQ-220): deposit release after the event; with the flag off the deposit is released in full.
+  'bkg.deposit_release',
 ] as const;
 export type FeatureFlagKey = (typeof FeatureFlagKeys)[number];
 
@@ -36,6 +38,8 @@ export const DEFAULT_FLAGS: Readonly<Record<FeatureFlagKey, boolean>> = {
   'pay.convenience_fee': false,
   'pay.settlement_import': true,
   'rct.duplicate_reprint': true,
+  // I6 slice 0 (OQ-220, migration 0090): on at platform level.
+  'bkg.deposit_release': true,
 };
 
 export type FlagState = Readonly<Record<FeatureFlagKey, boolean>>;

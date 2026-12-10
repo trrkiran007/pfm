@@ -1,10 +1,20 @@
-import { abortable, AppErrorCodes, auditBy, type Page, type RequestMeta } from '@propsquare/application-kernel';
+import {
+  abort,
+  abortable,
+  AppErrorCodes,
+  auditBy,
+  must,
+  type Page,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
 import {
   DEFAULT_BOOKING_SETTINGS,
   DEFAULT_CANCELLATION_TIERS,
   createAmenity,
   defaultPriceTable,
+  defaulterBlockChange,
   newBlackout,
+  requireChargeHeadForPaidRule,
   updateAmenity,
   validateBookingSettings,
   validateCancellationTiers,
@@ -41,12 +51,19 @@ import {
   type Entered,
 } from './access';
 import type { BookingsDeps, BookingsTx, R } from './ports';
+import { billingEnabled } from './quote-charge';
 
 export interface AmenityDetail {
   readonly amenity: Amenity;
   readonly schedule: readonly WeeklyWindow[];
   readonly pricing: PriceTable;
   readonly cancellationPolicy: readonly CancellationTier[];
+  /**
+   * I6 slice 2 (OQ-228): whether the paid rule's charge head is a live head of this property now (read through Receivables'
+   * published query outside the bookings transaction); false for a paid rule without a head, null for a free rule. A paid
+   * amenity whose head is unusable cannot be quoted (422 BOOKING_CHARGE_NOT_POSTABLE, charge_head_unusable).
+   */
+  readonly chargeHeadUsable: boolean | null;
 }
 
 export interface AmenityListQuery {
@@ -67,6 +84,11 @@ export interface PriceRulesInput {
     readonly toMinute: number;
     readonly amountMinor: bigint;
   } | null;
+  /**
+   * AMN-04 / OQ-208: the receivables charge head of the fee. Absent keeps the stored head (F2); null clears it. A free
+   * rule never keeps one.
+   */
+  readonly chargeHeadId?: string | null;
 }
 
 const CONSUMER_STATUSES: readonly AmenityStatus[] = ['active', 'under_maintenance'];
@@ -104,6 +126,11 @@ export class CatalogueService {
     const created = createAmenity(input, { id: this.d.ids.next(), tenantId: e.value.tenantId, propertyId });
     if (!created.ok) return created;
     const amenity = created.value;
+    // Fix F12 (OQ-289, R31): the defaulter block cannot be turned on while billing is off (read before the write transaction).
+    if (amenity.eligibility.blockDefaulters) {
+      const change = defaulterBlockChange(null, true, await billingEnabled(this.d, e.value.tenantId, propertyId));
+      if (!change.ok) return change;
+    }
     return this.write(e.value, propertyId, actor, meta, 'amenity:create', async (tx) => {
       await tx.amenities.insert(amenity);
       await tx.audit.record({
@@ -141,6 +168,9 @@ export class CatalogueService {
       const node = await this.structureNode(e.value, propertyId, patch.structureNodeId);
       if (!node.ok) return node;
     }
+    // Fix F12 (OQ-289, R31): billing is read before the write transaction when the patch would turn the block on.
+    const billingOn =
+      patch.eligibility?.blockDefaulters === true ? await billingEnabled(this.d, e.value.tenantId, propertyId) : true;
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx) => {
       const before = await tx.amenities.get(amenityId, { forUpdate: true });
       if (!before) return err(notFound());
@@ -151,6 +181,12 @@ export class CatalogueService {
           : 0;
       const after = updateAmenity(before, patch, future);
       if (!after.ok) return after;
+      const change = defaulterBlockChange(
+        before.eligibility.blockDefaulters,
+        after.value.eligibility.blockDefaulters,
+        billingOn,
+      );
+      if (!change.ok) return change;
       if (!(await tx.amenities.update(after.value, expectedVersion))) return err(versionConflict());
       await tx.audit.record({
         ...auditBy(actor, meta),
@@ -406,7 +442,14 @@ export class CatalogueService {
         meta,
       );
     if (!e.value.staff && found.amenity.status === 'hidden') return err(notFound());
-    return ok(found);
+    const head = found.pricing.chargeHeadId ?? null;
+    const chargeHeadUsable =
+      found.pricing.basis === 'free'
+        ? null
+        : head === null
+          ? false
+          : (await this.d.charges.usableChargeHeads(e.value.tenantId, propertyId, [head])).has(head);
+    return ok({ ...found, chargeHeadUsable });
   }
 
   // ---------------- Weekly hours (AMN-03) ----------------
@@ -583,6 +626,7 @@ export class CatalogueService {
       'amenities',
     );
     if (!e.ok) return e;
+    const named = input.chargeHeadId;
     const table: PriceTable = {
       basis: input.basis,
       standardMinor: input.standardMinor,
@@ -590,14 +634,29 @@ export class CatalogueService {
       weekendMinor: input.weekendMinor,
       peak: input.peak ? { ...input.peak, weekdays: [...input.peak.weekdays] } : null,
       currency: 'INR',
+      chargeHeadId: named ?? null,
     };
     const valid = validatePriceTable(table);
     if (!valid.ok) return valid;
+    // OQ-208 / F3: a named head is checked through Receivables' published query before the bookings transaction opens
+    // (no cross-context call inside it); the answer is applied after the amenity is found and locked, so 404 and 409
+    // still come first. A missing, deleted, other-property or other-tenant head is the same 400 (the I4 rule).
+    const headUsable =
+      named === undefined || named === null
+        ? true
+        : (await this.d.charges.usableChargeHeads(e.value.tenantId, propertyId, [named])).has(named);
     return this.write(e.value, propertyId, actor, meta, 'amenity:update', async (tx, deny) => {
       const bumped = await this.lockAndBump(tx, amenityId, expectedVersion, deny);
       if (!bumped.ok) return bumped;
+      // The abort rolls the version bump back.
+      if (!headUsable) abort(invalidField('chargeHeadId', 'must name a charge head of this property'));
       const before = (await tx.prices.get(amenityId)) ?? defaultPriceTable();
-      await tx.prices.replace(amenityId, valid.value);
+      // F2: an absent head keeps the stored one on a paid rule; a free rule carries none.
+      const chargeHeadId =
+        named !== undefined ? named : valid.value.basis === 'free' ? null : (before.chargeHeadId ?? null);
+      // F1 (AMN-04 / OQ-208): a paid rule without a head is 422 CHARGE_HEAD_REQUIRED.
+      const saved = must(requireChargeHeadForPaidRule({ ...valid.value, chargeHeadId }));
+      await tx.prices.replace(amenityId, saved);
       await tx.audit.record({
         ...auditBy(actor, meta),
         action: 'bookings.amenity-price-rules.set',
@@ -606,9 +665,9 @@ export class CatalogueService {
         tenantId: e.value.tenantId,
         propertyId,
         before: priceAudit(before),
-        after: { ...priceAudit(valid.value), amenityVersion: bumped.value.version },
+        after: { ...priceAudit(saved), amenityVersion: bumped.value.version },
       });
-      return ok({ table: valid.value, amenityVersion: bumped.value.version });
+      return ok({ table: saved, amenityVersion: bumped.value.version });
     });
   }
 
@@ -777,4 +836,5 @@ const priceAudit = (t: PriceTable) => ({
   weekendMinor: t.weekendMinor?.toString() ?? null,
   depositMinor: t.depositMinor.toString(),
   peak: t.peak ? { ...t.peak, amountMinor: t.peak.amountMinor.toString() } : null,
+  chargeHeadId: t.chargeHeadId ?? null,
 });

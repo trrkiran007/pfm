@@ -50,7 +50,7 @@ export class BlackoutImpactService {
         },
       );
       if (!found) return deny({ type: 'amenity_blackout', id: blackoutId });
-      return ok({ items: found.items.map(toBookingDto), nextCursor: found.nextCursor });
+      return ok({ items: found.items.map((b) => toBookingDto(b)), nextCursor: found.nextCursor });
     });
   }
 }

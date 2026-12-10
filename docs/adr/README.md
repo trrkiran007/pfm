@@ -17,7 +17,7 @@ template are in ADR-0000. Unresolved items live in `../OPEN_QUESTIONS.md`.
 | [0009](0009-hosting-akamai-lke-mumbai.md) | Hosting on Akamai Cloud (Linode) Mumbai with LKE | Accepted (conditional on staging gate; addendum A) | 2026-11-21 |
 | [0010](0010-observability-and-security-baseline.md) | Observability and security baseline | Accepted | 2026-11-21 |
 | [0011](0011-payment-and-invoice-state-machine-rulings.md) | Payment and invoice state machine rulings | Accepted (addenda A to D) | 2026-11-21 |
-| [0012](0012-platform-scope-and-access-policy.md) | Platform scope in RLS and the access policy | Accepted | 2026-11-22 |
+| [0012](0012-platform-scope-and-access-policy.md) | Platform scope in RLS and the access policy | Accepted (addenda A and B) | 2026-11-22 |
 | [0013](0013-authentication-sessions-and-tokens.md) | Authentication, sessions and tokens | Accepted | 2026-11-22 |
 | [0014](0014-audit-log-with-crypto-shredding.md) | Audit log with crypto-shredding of personal data | Accepted | 2026-11-22 |
 | [0016](0016-payment-webhook-ingestion-and-tenant-resolution.md) | Payment webhook ingestion and tenant resolution | Accepted (OQ-141 to OQ-148) | 2026-11-27 |

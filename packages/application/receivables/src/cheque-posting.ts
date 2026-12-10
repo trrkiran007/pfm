@@ -1,9 +1,14 @@
 import { abort, auditBy, must, UseCaseAbort } from '@propsquare/application-kernel';
+import { releaseBooking } from './booking-reservations';
 import {
   bounceAllowedWithReversal,
   bounceChargeDecision,
   bounceWithCredit,
   checkChequeStatusDate,
+  invoiceMachine,
+  refundLotReapplication,
+  settlementOf,
+  type InvoiceState,
   clearanceFit,
   chequeStatusTransition,
   chequeStepEffects,
@@ -211,8 +216,26 @@ interface ReopenedLine {
   readonly state: 'posted' | 'partially_paid';
 }
 
+/** I6 slice 8 fix F10 (arch m5): the audit action of a debt left on a `deposit_release` lot (ids and paise only). */
+export const DEPOSIT_RELEASE_DEBT_ACTION = 'receivables.booking.deposit_release_debt';
+
 /** I5 slice 5 (PAY-07): the money reversal of a bounce or of an approved payment reversal, as written. */
+/** I6 slice 5 fix F1 (OQ-217, OQ-210): a reopened booking invoice its refund lot could not settle in full (ids and paise). */
+export interface RefundDebt {
+  readonly invoiceId: string;
+  readonly lotId: string;
+  /**
+   * I6 slice 8 fix F10 (arch m5, NFR-13): the origin of the lot the debt is left on: a booking refund (slice 5) or a released
+   * deposit (slice 8). Each has its own audit action and alert name.
+   */
+  readonly origin: 'booking_refund' | 'deposit_release';
+  readonly appliedMinor: bigint;
+  readonly debtMinor: bigint;
+}
+
 export interface MoneyReversal {
+  /** F1: the reopened booking invoices whose refund lot no longer covered them (spent meanwhile); alerted by the caller. */
+  readonly refundDebts?: readonly RefundDebt[];
   readonly moneyReversed: boolean;
   readonly reversedMinor: bigint;
   readonly advanceMinor: bigint;
@@ -316,6 +339,8 @@ export async function reversePaymentMoney(
   // ADR-0011 Addendum B: each invoice goes back through the invoice machine once, to its final state.
   const byId = new Map(invoices.map((i) => [i.id, i] as const));
   const finalState = new Map<string, string>();
+  /** F1: each touched invoice as it stands after the reversal (for the refund lot's settlement below). */
+  const after = new Map(invoices.map((i) => [i.id, i] as const));
   for (const r of result.invoices) {
     const invoice = byId.get(r.invoiceId);
     if (!invoice) abort(domainError('INVALID_STATE', 'A reopened invoice is missing'));
@@ -328,7 +353,12 @@ export async function reversePaymentMoney(
       version: invoice.version + 1,
     };
     if (!(await tx.invoices.update(next, invoice.version))) abort(versionConflict());
+    after.set(next.id, next);
   }
+  // Fix F4 (architect m2, OQ-217): a reversed booking payment's lot is reserved for its booking no longer (released once, in
+  // this transaction, reason `reversed`), whatever order Bookings sees the success and the reversal in.
+  if (payment.purpose === 'booking' && payment.bookingReference)
+    await releaseBooking(tx, payment.bookingReference, 'reversed', (r) => r.paymentId === payment.id);
   for (const lot of result.bounce.lotReversals)
     await tx.credit.insertLotReversal({
       id: ctx.ids.next(),
@@ -339,13 +369,9 @@ export async function reversePaymentMoney(
       // the audit log).
       reason: cause.lotReason,
     });
+  let state = { seq: account.ledgerSeq, balance: account.balanceMinor, advance: account.advanceBalanceMinor };
   if (result.ledger) {
-    const next = must(
-      nextLedgerEntry(
-        { seq: account.ledgerSeq, balance: account.balanceMinor, advance: account.advanceBalanceMinor },
-        result.ledger,
-      ),
-    );
+    const next = must(nextLedgerEntry(state, result.ledger));
     // ADR-0015 addendum F: one combined row for the allocations, the credit reversal and the lot reversal.
     await tx.ledger.append({
       accountId: account.id,
@@ -364,8 +390,11 @@ export async function reversePaymentMoney(
       advance: next.advanceAfter,
       ledgerSeq: next.seq,
     });
+    state = { seq: next.seq, balance: next.balanceAfter, advance: next.advanceAfter };
   }
+  const refundDebts = await settleFromRefundLots(tx, ctx, gate, account, state, [...after.values()]);
   return {
+    refundDebts,
     moneyReversed: moneyInEffect,
     reversedMinor: result.bounce.reversedMinor,
     advanceMinor: result.bounce.advanceMinor,
@@ -381,6 +410,120 @@ export async function reversePaymentMoney(
       state: reopenedState(finalState.get(r.invoiceId) ?? r.stateAfter),
     })),
   };
+}
+
+/**
+ * I6 slice 5 fix F1 (OQ-217, OQ-210, BR-BIL-05, BR-MNY-04; ADR-0015): a booking invoice this reversal reopened that was refunded
+ * (it has a `booking_refund` lot) is settled again from that lot first, in the reversal transaction, under the locks it already
+ * holds (the gate, the account, the payment, the touched invoices): the lot was credit the reversed money paid for. Its unspent
+ * remainder is applied (one credit application, one `credit_applied` row, the invoice through its machine); what the lot can no
+ * longer cover (spent meanwhile) stays owed, audited and answered for the caller's alert (ids only). A lot on another account is
+ * not touched here: the whole open balance is reported.
+ */
+async function settleFromRefundLots(
+  tx: ReceivablesTx,
+  ctx: PostingContext,
+  gate: PostingGate,
+  account: AccountRow,
+  start: { seq: number; balance: bigint; advance: bigint },
+  touched: readonly InvoiceRow[],
+): Promise<RefundDebt[]> {
+  const refundLotOf = tx.credit.bookingRefundLotOf;
+  const depositLotOf = tx.credit.depositReleaseLotOf;
+  if (!refundLotOf && !depositLotOf) return [];
+  const debts: RefundDebt[] = [];
+  let state = start;
+  for (const touchedInvoice of [...touched].sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : 0))) {
+    let invoice = touchedInvoice;
+    if (invoice.status !== 'posted' && invoice.status !== 'partially_paid') continue;
+    // I6 slice 8 (BKG-12, R13, BR-MNY-04): the unspent deposit-release credit is taken back first, then the refund lot (slice 5).
+    const deposit = depositLotOf ? await depositLotOf.call(tx.credit, invoice.id) : null;
+    const refund = refundLotOf ? await refundLotOf.call(tx.credit, invoice.id) : null;
+    const lotIds = [deposit, refund].filter((x): x is string => x !== null);
+    for (const [index, lotId] of lotIds.entries()) {
+      const origin = lotId === deposit ? 'deposit_release' : 'booking_refund';
+      const last = index === lotIds.length - 1;
+      const lots = (await tx.credit.lotsOfMany([account.id])).get(account.id) ?? [];
+      const lot = lots.find((l) => l.id === lotId);
+      const plan = must(
+        refundLotReapplication({
+          lotRemainingMinor: lot ? lot.remainingMinor : 0n,
+          invoiceTotalMinor: invoice.totalMinor,
+          invoicePaidMinor: invoice.amountPaidMinor,
+        }),
+      );
+      if (plan.appliedMinor > 0n) {
+        const applicationId = ctx.ids.next();
+        await tx.credit.insertApplication(
+          {
+            id: applicationId,
+            accountId: account.id,
+            lotId,
+            invoiceId: invoice.id,
+            reversesId: null,
+            amountMinor: plan.appliedMinor,
+          },
+          null,
+        );
+        const step = must(
+          nextLedgerEntry(state, { balanceDelta: -plan.appliedMinor, advanceDelta: -plan.appliedMinor }),
+        );
+        await tx.ledger.append({
+          accountId: account.id,
+          seq: step.seq,
+          businessDate: gate.today,
+          entryType: 'credit_applied',
+          refType: 'credit_application',
+          balanceDelta: -plan.appliedMinor,
+          advanceDelta: -plan.appliedMinor,
+          balanceAfter: step.balanceAfter,
+          advanceAfter: step.advanceAfter,
+          refId: applicationId,
+        });
+        await tx.accounts.advance(account.id, {
+          balance: step.balanceAfter,
+          advance: step.advanceAfter,
+          ledgerSeq: step.seq,
+        });
+        state = { seq: step.seq, balance: step.balanceAfter, advance: step.advanceAfter };
+        const paid = invoice.amountPaidMinor + plan.appliedMinor;
+        // CLAUDE.md section 12: the settlement moves through the invoice machine, never by assignment.
+        const settled = must(settlementOf(invoice.totalMinor, paid));
+        const status =
+          settled === invoice.status
+            ? invoice.status
+            : must(invoiceMachine.transition(invoice.status as InvoiceState, settled));
+        const next = { ...invoice, status, amountPaidMinor: paid, version: invoice.version + 1 };
+        if (!(await tx.invoices.update(next, invoice.version))) abort(versionConflict());
+        invoice = next;
+      }
+      if (last && plan.debtMinor > 0n) {
+        await tx.audit.record({
+          // F10 (arch m5): a debt left on a released deposit's lot is named as such, never as a refund debt.
+          action: origin === 'deposit_release' ? DEPOSIT_RELEASE_DEBT_ACTION : 'receivables.booking.refund_debt',
+          entityType: 'invoice',
+          entityId: invoice.id,
+          tenantId: ctx.tenantId,
+          propertyId: ctx.propertyId,
+          ...auditBy(ctx.actor, ctx.meta),
+          after: {
+            invoiceId: invoice.id,
+            lotId,
+            appliedMinor: plan.appliedMinor.toString(),
+            debtMinor: plan.debtMinor.toString(),
+          },
+        });
+        debts.push({
+          invoiceId: invoice.id,
+          lotId,
+          origin,
+          appliedMinor: plan.appliedMinor,
+          debtMinor: plan.debtMinor,
+        });
+      }
+    }
+  }
+  return debts;
 }
 
 /** OQ-127: a lock wait or a version race stays a retryable 409; any other refusal of the charge's posting is recorded. */

@@ -1,19 +1,18 @@
 'use client';
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ErrorNotice, LoadMore, StatusText } from './billing-ui';
+import { ErrorNotice, LoadMore, Money, StatusText } from './billing-ui';
 import { Placeholder } from './booking-ui';
 import { Button, Notice } from './ui';
 import { t } from '../lib/i18n';
-import { formatSignedMinor } from '../lib/payments/format';
 import { enumLabel } from '../lib/payments/labels';
 import { listState, pdfOutcome, type ViewState } from '../lib/payments/view-state';
 
 /** I5 slice 8: shared pieces of the payment screens (formatting and states only; every figure is the server's). */
 
-/** Integer paise with a sign (reversal lines are negative), in the currency the response carries. */
+/** Integer paise with a sign (reversal lines are negative), in the currency the response carries (I6 slice 10 fix F14: Money). */
 export function SignedMoney({ minor, currency }: { minor: number | string; currency: string }) {
-  return <span className="tabular-nums">{formatSignedMinor(minor, currency)}</span>;
+  return <Money minor={minor} currency={currency} />;
 }
 
 /** An API enum value as text (OQ-121: an unknown value has a neutral label). */

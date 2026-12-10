@@ -111,6 +111,12 @@ export const InvoiceView = z
     financialYear: z.number().int().nullable().openapi({ example: 2026 }),
     status: z.enum(['draft', 'posted', 'partially_paid', 'paid', 'cancelled']),
     source: z.enum(['ad_hoc', 'recurring', 'opening']),
+    // I6 slice 4 fix F11 (owner ruling R19, OQ-260; additive): the booking a booking invoice settles. The source enum stays frozen
+    // (a booking invoice reads as ad_hoc).
+    bookingId: UuidV7Schema.optional().openapi({
+      example: '0195f3a0-0000-7000-8000-0000000004b1',
+      description: 'The booking of a booking invoice (I6); absent for every other invoice.',
+    }),
     issueDate: LocalDateSchema,
     dueDate: LocalDateSchema,
     isOverdue: z.boolean().openapi({ description: 'BR-BIL-06: computed on read in the property day, never stored.' }),

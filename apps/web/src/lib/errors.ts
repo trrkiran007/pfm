@@ -1,5 +1,5 @@
 /** Error codes the screens translate. Anything else falls back to the generic message (CLAUDE.md section 8). */
-const TRANSLATED = new Set([
+export const TRANSLATED_CODES = [
   'BOOKING_SLOT_TAKEN',
   'CAPACITY_EXCEEDED',
   'BOOKING_LIMIT_REACHED',
@@ -10,6 +10,8 @@ const TRANSLATED = new Set([
   'TERMS_NOT_ACCEPTED',
   'NOT_ELIGIBLE',
   'PAID_BOOKING_NOT_AVAILABLE',
+  // I6 slice 1 (AMN-04, OQ-208): a paid price rule without its charge head (422).
+  'CHARGE_HEAD_REQUIRED',
   'VERSION_CONFLICT',
   'INVALID_STATE',
   'MODULE_DISABLED',
@@ -49,7 +51,22 @@ const TRANSLATED = new Set([
   'IDEMPOTENCY_KEY_INVALID',
   // I5 slice 9 (Q-12): a P1 route while its flag is off (the screens hide themselves; a stray answer reads well).
   'FEATURE_DISABLED',
-]);
+  // I6 paid bookings (BKG-04, BKG-06, BKG-12, BR-BKG-06, OQ-213, OQ-235, OQ-246): stable codes of the booking operations.
+  'BOOKING_DEFAULTER_BLOCKED',
+  'BOOKING_CHARGE_NOT_POSTABLE',
+  'BOOKING_PAYMENT_NEEDS_APPROVAL',
+  'INSUFFICIENT_CREDIT',
+  'HOLD_EXPIRED',
+  'COLLECTING_ENTITY_CHANGED',
+  'CONVENIENCE_FEE_CHANGED',
+  'DEPOSIT_RELEASE_EXCEEDS_HELD',
+  'BOOKING_ACCOUNT_NOT_VISIBLE',
+  'BOOKING_AMOUNT_TOO_LARGE',
+  // I6 slice 7 fix (OQ-289, R31): the amenity create and update routes (POST and PATCH) only: turning on the defaulter block while
+  // billing is off for the property (422). No booking operation answers it.
+  'DEFAULTER_BLOCK_NEEDS_BILLING',
+] as const;
+const TRANSLATED: ReadonlySet<string> = new Set(TRANSLATED_CODES);
 
 /** The stable `error.code` of an API error envelope, if there is one. */
 export function errorCodeOf(error: unknown): string | undefined {

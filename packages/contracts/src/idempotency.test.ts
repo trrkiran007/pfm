@@ -94,6 +94,17 @@ describe('ADR-0007 OpenAPI documents the header on marked routes only', () => {
       // retried request answers the first copy. Appended in route order; the existing entries are unchanged.
       'POST /properties/{propertyId}/receipts/{receiptId}/reprints',
       'POST /properties/{propertyId}/receipts/{receiptId}/resend',
+      // I6 slice 3 (ADR-0007, BKG-04, PAY-01, OQ-113 ruling: appended): opening a held booking's payment order creates an order at
+      // the gateway, so a repeated request must answer the first order. Appended last; the existing entries are unchanged.
+      'POST /properties/{propertyId}/bookings/{bookingId}/payment-order',
+      // I6 slice 4 (ADR-0007, OQ-213, OQ-113 ruling: appended): paying a held booking from credit reserves money, so a repeated
+      // request must answer the first answer. Appended last; the existing entries are unchanged.
+      'POST /properties/{propertyId}/bookings/{bookingId}/pay-from-credit',
+      // I6 slice 4 fix F13 (ADR-0007, R14, OQ-113 ruling: appended): switching a held booking's payment option. Appended last.
+      'POST /properties/{propertyId}/bookings/{bookingId}/payment-option',
+      // I6 slice 8 (ADR-0007, BKG-12, OQ-220, OQ-113 ruling: appended): a deposit decision gives money back as credit, so a repeated
+      // request must answer the first decision. Appended last; the existing entries are unchanged.
+      'POST /properties/{propertyId}/bookings/{bookingId}/deposit-release',
     ]);
   });
 });

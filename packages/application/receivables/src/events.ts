@@ -53,6 +53,8 @@ export interface InvoicePostedPayload extends Record<string, unknown> {
   readonly source?: 'ad_hoc' | 'opening' | 'recurring';
   readonly creditAppliedMinor?: string;
   readonly amountDueMinor?: string;
+  /** Fix F11 (owner ruling R19, OQ-260; additive): the booking of a booking invoice. */
+  readonly bookingId?: string;
 }
 
 export interface InvoiceCancelledPayload extends Record<string, unknown> {
@@ -103,6 +105,40 @@ export interface PaymentSucceededPayload extends Record<string, unknown> {
   readonly purpose?: 'invoices' | 'booking';
   /** The booking's id (OQ-147's booking reference; F10 forbids a field named for a reference in this event). */
   readonly bookingId?: string;
+  /** I6 slice 4 (OQ-142, OQ-216): a capture posted straight to advance credit and flagged for review. */
+  readonly captureReview?: 'amount_mismatch' | 'second_capture';
+}
+
+/** I6 slice 4 (OQ-212, OQ-213): credit reserved for one booking until Bookings decides (one event per reservation decision). */
+export const BOOKING_CREDIT_RESERVED = 'receivables.booking-credit.reserved.v1';
+
+export interface BookingCreditReservedPayload extends Record<string, unknown> {
+  readonly reservationId: string;
+  readonly bookingId: string;
+  readonly accountId: string;
+  readonly lots: readonly {
+    readonly creditId: string;
+    readonly source: 'booking_payment' | 'account_credit';
+    readonly paymentId: string | null;
+    readonly amountMinor: string;
+  }[];
+  readonly totalReservedMinor: string;
+  readonly reservedOn: string;
+}
+
+/** I6 slice 5 (OQ-210): a booking refund credited as a `booking_refund` lot (the deposit release origin is slice 8). */
+export const BOOKING_REFUND_CREDITED = 'receivables.booking-refund.credited.v1';
+
+export interface BookingRefundCreditedPayload extends Record<string, unknown> {
+  readonly bookingId: string;
+  readonly accountId: string;
+  readonly invoiceId: string | null;
+  readonly creditId: string;
+  readonly origin: 'booking_refund' | 'deposit_release';
+  readonly requestedMinor: string;
+  readonly creditedMinor: string;
+  readonly appliedMinor: string;
+  readonly creditedOn: string;
 }
 
 export interface ReceiptIssuedPayload extends Record<string, unknown> {

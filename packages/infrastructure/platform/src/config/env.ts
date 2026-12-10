@@ -114,6 +114,11 @@ export const EnvSchema = z.object({
   PAYMENT_GATEWAY: z.enum(['fake', 'razorpay']).optional(),
   /** I5 slice 4 fix (OQ-141): how often online orders past their window are asked of the gateway, per tenant. */
   ONLINE_ORDER_SWEEP_INTERVAL_MS: z.coerce.number().int().min(1_000).max(86_400_000).default(300_000),
+  /**
+   * I6 slice 7 fix F3 (BR-BKG-06, OQ-219): how long a booking or a quote waits for Receivables' AccountStanding before the standing
+   * is unavailable (consumers are then refused, fail closed). The database read is cancelled just under it.
+   */
+  BOOKINGS_DEFAULTER_STANDING_TIMEOUT_MS: z.coerce.number().int().min(500).max(30_000).default(2_000),
 });
 export type Env = z.infer<typeof EnvSchema>;
 

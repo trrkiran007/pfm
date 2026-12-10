@@ -36,6 +36,7 @@ import * as RRC from './receivables-receipt-documents';
 import * as RRCD from './receivables-receipt-documents-docs';
 import * as P1 from './receivables-p1';
 import * as P1D from './receivables-p1-docs';
+import * as MPD from './receivables-my-payment-docs';
 import { ListParamsSchema, OkSchema, ReadParamsSchema } from './shared';
 
 type Method = 'get' | 'post' | 'put' | 'patch' | 'delete';
@@ -1421,12 +1422,14 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: BD.codes.createAmenity,
     examples: BD.examples.createAmenity,
     summary: 'Create an amenity',
+    description:
+      'I6 slice 7 fix F12 (OQ-289, owner ruling R31): the defaulter block of BR-BKG-06 needs the billing module: turning `eligibility.blockDefaulters` on while billing is off for the property is 422 DEFAULTER_BLOCK_NEEDS_BILLING (detail on eligibility.blockDefaulters naming module billing) and nothing is written; a block already on may stay on or be turned off while billing is off, and does not apply until billing is on again.',
     requirements: ['AMN-01', 'AMN-02', 'AMN-05', 'AMN-06', 'AMN-07', 'AMN-13'],
     params: B.AmenityParams,
     body: B.CreateAmenityBody,
     response: B.AmenitySchema,
     status: 201,
-    errors: [400, 403, 404, 409],
+    errors: [400, 403, 404, 409, 422],
   }),
   BKG({
     method: 'get',
@@ -1447,11 +1450,13 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: BD.codes.updateAmenity,
     examples: BD.examples.updateAmenity,
     summary: 'Update an amenity (optimistic version; the mode cannot change with future bookings)',
+    description:
+      'I6 slice 7 fix F12 (OQ-289, owner ruling R31): the defaulter block of BR-BKG-06 needs the billing module: turning `eligibility.blockDefaulters` on while billing is off for the property is 422 DEFAULTER_BLOCK_NEEDS_BILLING (detail on eligibility.blockDefaulters naming module billing) and nothing is written; a block already on may stay on or be turned off while billing is off, and does not apply until billing is on again.',
     requirements: ['AMN-01', 'AMN-02', 'AMN-05', 'AMN-06', 'AMN-07', 'AMN-13'],
     params: B.AmenityItemParams,
     body: B.PatchAmenityBody,
     response: B.AmenitySchema,
-    errors: [400, 403, 404, 409],
+    errors: [400, 403, 404, 409, 422],
   }),
   BKG({
     method: 'put',
@@ -1510,7 +1515,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     operationId: 'setAmenityPriceRules',
     codes: BD.codes.setAmenityPriceRules,
     examples: BD.examples.setAmenityPriceRules,
-    summary: 'Replace the price rules: basis, standard, weekend, peak window and deposit (stored, not charged in I3)',
+    summary:
+      'Replace the price rules: basis, standard, weekend, peak window, deposit and (I6, OQ-208) the charge head the fee is taxed under',
     requirements: ['AMN-04'],
     params: B.AmenityItemParams,
     body: B.PriceRulesBody,
@@ -1602,8 +1608,11 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: BD.examples.quoteBooking,
     summary:
       'Quote consecutive slots: price breakdown, rules, cancellation policy and the terms hash (nothing is held)',
-    requirements: ['BKG-01', 'BKG-02', 'AMN-04', 'BR-BKG-07'],
+    description:
+      "BKG-02 / OQ-208 (I6). A paid selection is priced by Receivables on the property-local day of the request: tax per line (half-up), round-off as its own amount, the untaxed deposit and the total, with the charge head, HSN/SAC and collecting entity; the terms hash then covers those charge facts (termsVersion 2; a free quote keeps the I3 terms, version 1). When the property cannot post the charge the answer is 422 BOOKING_CHARGE_NOT_POSTABLE with the reason as the stable `code` of the detail (`charge_head_unusable`, `no_collecting_entity`, `tax_registration_required`, `amount_not_postable`). A paid selection whose total is 0 after round-off is refused the same way (a total of 0 cannot be posted: amount_not_postable, owner ruling R16). When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes) before any pricing; free amenities are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted). A consumer quote also carries `credit`, the usable advance credit of the account the booking would be made against (the unit named by `unitId`, which the consumer must occupy on the first slot's day, else 400 VALIDATION_FAILED on unitId; the member account in a property without units); Receivables decides whether the consumer may see that account now, else `credit` is null. I6 slice 3 fix (PAY-09, OQ-246, owner ruling R17): while a convenience fee applies (the tenant flag `pay.convenience_fee`, off at launch until the tax treatment is confirmed, OQ-187, and the property passing some method's fee to the payer) a consumer quote also carries `convenienceFees`: per online method the bearer, the fee and the amount payable (the booking total plus the fee) and `methodRequired`; absent otherwise. The fee is gross and never part of the booking charge, the terms hash or the invoice. `fields` and `include` follow API-08. I6 slice 7 (BR-BKG-06, AMN-05): while the amenity blocks defaulters the quote answers `defaulter { blocked, daysOverdue }` for the booking account on the property day (consumers: the unit named, else their member account; staff: the unit named, or `memberId` in a property without units; null when neither). Absent while the block is off. Fix F7: while blocked, `reason` says why: `overdue` (more than defaulterDays overdue) or `unavailable` (the standing could not be read in time; daysOverdue null), so an outage is never shown as debt. Fix F12 (OQ-289, owner ruling R31): while billing is off for the property the block does not apply: no standing is read and `defaulter` is absent.",
+    requirements: ['BKG-01', 'BKG-02', 'AMN-04', 'BR-BKG-07', 'BR-BKG-06', 'AMN-05'],
     params: B.AmenityParams,
+    query: B.QuoteQuery,
     body: B.QuoteBody,
     response: B.QuoteResponse,
     errors: [400, 403, 404, 422],
@@ -1617,7 +1626,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     summary:
       'Book consecutive slots: confirmed at once, or pending approval; requires the quote terms hash and an Idempotency-Key',
     description:
-      'ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is refused until I6 (422 PAID_BOOKING_NOT_AVAILABLE).',
+      'ADR-0007. The booking insert transaction locks the amenity, expires lapsed holds, checks eligibility, terms, availability and limits, then inserts. A repeated Idempotency-Key returns the first booking. A charged quote is priced by Receivables before the booking transaction (422 BOOKING_CHARGE_NOT_POSTABLE when the property cannot post it, before anything is written) and its accepted terms hash must be the terms v2 hash of the quote (409 TERMS_CHANGED for a v1 or stale hash); I6 slice 3 (BKG-04): a consumer naming paymentOption `online` gets a hold: status held until the property hold minutes (default 10) from the request, with the charge snapshot the quote priced (charge head, rate, HSN/SAC, line description, round-off, total, collecting entity, priced day), announced as created only; the consumer then opens its payment order. I6 slice 4 (OQ-213): a consumer naming `account_credit` is held the same way and then pays from the account credit (POST .../bookings/{bookingId}/pay-from-credit). Any other option (offline, add_to_invoice), no option, and staff naming online or account_credit are still refused with 422 PAID_BOOKING_NOT_AVAILABLE (its detail states the priced total, round-off included) until their slices; a free selection naming an option is 400 VALIDATION_FAILED on paymentOption. The slot decisions (409 BOOKING_SLOT_TAKEN, 422 SLOT_UNAVAILABLE, OUTSIDE_BOOKING_WINDOW, CAPACITY_EXCEEDED, 403 NOT_ELIGIBLE for the unit) come before a price refusal (422 BOOKING_CHARGE_NOT_POSTABLE), as in the quote; nothing is written. A paid selection whose total is 0 after round-off is 422 BOOKING_CHARGE_NOT_POSTABLE (a total of 0 cannot be posted: amount_not_postable, owner ruling R16); no hold is written. When the billing module is disabled in the property a paid amenity is answered 403 MODULE_DISABLED (module billing, as on the billing routes), never priced; free bookings are unchanged. A selection whose amounts exceed 9999999999 paise is 422 BOOKING_AMOUNT_TOO_LARGE. A price from Receivables that does not match the quote is an internal error, 500 BOOKING_CHARGE_INVARIANT (alerted). I6 slice 6 (BKG-06, OQ-214, OQ-215): staff (tenant admin, property manager, front desk) book for a member with `paymentOption` `offline` or `add_to_invoice`. Offline: the body names `offline` (cash, bank_transfer, upi or demand_draft; the amount equal to the total, else 400 on offline.amount; the received day); a payment that would wait for an approval (front-desk cash above the property limit, a day back beyond the configured window) is 422 BOOKING_PAYMENT_NEEDS_APPROVAL before anything is written, and front desk records cash only (403). The slot is held, Receivables records the payment with its receipt and reserves it for the booking, and the booking is confirmed (pending_approval on an approval amenity) in the same request; the booking invoice is posted paid from that payment. Add to invoice: the slot is held, Receivables keeps the charge, the booking is confirmed (or pending approval) and its invoice is posted unpaid when the booking is confirmed or approved (none while it waits for approval), due with the recurring invoice that follows the confirmation or approval day in the property timezone (on the invoice day itself: the due date of that period until its recurring run has started; owner ruling R26, OQ-281); an offline booking invoice is due the posting day plus the due offset. A hold that lapsed or a slot lost meanwhile is 409 HOLD_EXPIRED (an offline payment then stays account credit; details name the paymentId), a collecting entity changed since the quote 409 COLLECTING_ENTITY_CHANGED, a booking cancelled or rejected meanwhile 409 INVALID_STATE (reason booking_closed). Any refusal from Receivables after the hold (billing switched off, the payment-create grant, a payment that now needs an approval, a changed entity, a snapshot the booking invoice could not be posted from: 422 BOOKING_CHARGE_NOT_POSTABLE) releases the hold at once: the system cancels it (refund 0, cancelled.v1 systemReason settlement_refused) and the slot is free (owner ruling R28, OQ-283). Every refusal after the hold names the bookingId in its first detail, and a repeated Idempotency-Key answers the same refusal. Both answer `paymentRefs` (offline payment, receipt and invoice ids where known); a staff offline creation whose non-cash reference repeats another payment of the property also answers `duplicateReference` (a warning, OQ-125). A repeated Idempotency-Key resumes the same booking (never a second payment) and answers the first result. I6 slice 7 (BR-BKG-06, AMN-05, OQ-219): while the amenity blocks defaulters, the booking account (the unit account, else the member account; OQ-20) is read once from Receivables before the booking transaction and decided under the amenity lock on the property day: more than the amenity defaulterDays overdue is 422 BOOKING_DEFAULTER_BLOCKED (detail reason account_overdue with daysOverdue only: no amounts, no invoice numbers), and a standing that cannot be read in time is the same code with reason standing_unavailable (fail closed); nothing is written. Staff may book over the block by naming `defaulterOverrideReason` (1 to 300 characters after trimming; 400 otherwise): the reason is stored on the booking, shown on staff reads only, and audited with the account and days; a reason without a block is ignored. A consumer naming it is 403 FORBIDDEN. Fix F1: the audit row records the length of the reason only, never its words. Fix F6: the reason is counted as the database counts it (trimmed, 1 to 300 code points). Fix F12 (OQ-289, owner ruling R31): while billing is off for the property the block does not apply: no standing is read, nothing is refused for it, and a staff reason is ignored (not stored, not audited).',
     requirements: [
       'BKG-03',
       'BKG-05',
@@ -1628,6 +1637,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
       'BR-BKG-04',
       'BR-BKG-07',
       'BR-BKG-08',
+      'BR-BKG-06',
+      'AMN-05',
     ],
     params: B.AmenityParams,
     body: B.CreateBookingBody,
@@ -1670,8 +1681,11 @@ export const V1_ROUTES: readonly RouteDef[] = [
     codes: BD.codes.getBooking,
     examples: BD.examples.getBooking,
     summary: 'Read one booking (consumers: own bookings only, others are 404)',
-    requirements: ['BKG-09'],
+    description:
+      'BKG-09. I6 slice 3: a paid booking carries its hold expiry, payment option, round-off, total and charge snapshot. API-08: fields selects top-level fields; include names nothing yet.',
+    requirements: ['BKG-09', 'API-08'],
     params: B.BookingParams,
+    query: B.BookingReadQuery,
     response: B.BookingSchema,
     errors: [403, 404],
   }),
@@ -1712,8 +1726,8 @@ export const V1_ROUTES: readonly RouteDef[] = [
     summary:
       'Cancel a held, pending or confirmed booking; the refund is computed from the policy tiers and recorded (consumer own bookings, or staff)',
     description:
-      'ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3.',
-    requirements: ['BKG-08', 'BR-BKG-05', 'BR-BKG-08'],
+      'ADR-0007. Idempotent: a repeated Idempotency-Key returns the first answer. Refund = fee x tier percentage (half-up) plus the deposit in full (BR-BKG-05). Free bookings refund 0 in I3. I6 slice 3 fix (OQ-210, OQ-216): a held booking has received no money, so a held booking cancelled by anyone refunds 0; the tier refund applies once money was received. I6 slice 5 (BR-BKG-05, OQ-209, OQ-54, OQ-212): a paid booking refunds the fee at the tier percent and the same percent of its tax (each half-up) and the deposit in full; a booking still pending approval refunds 100%; the round-off line is never refunded and the refund never exceeds the total paid. Staff may send propertyInitiated true (reason required) for a cancellation initiated by the property: 100% of fee, tax and deposit; a consumer sending it is 403 FORBIDDEN. The refund and its split are recorded on the booking (refundSplit) and announced by bookings.booking.refund-due.v1 in the same transaction; Receivables credits it to the account as a booking_refund credit, capped at what the booking invoice received (OQ-210). Preview it first with GET .../cancellation-preview (OQ-56).',
+    requirements: ['BKG-08', 'BR-BKG-05', 'BR-BKG-08', 'OQ-54', 'OQ-209'],
     params: B.BookingParams,
     body: B.CancelBody,
     response: B.BookingSchema,
@@ -1802,9 +1816,9 @@ export const V1_ROUTES: readonly RouteDef[] = [
     examples: BD.examples.getMyBooking,
     tag: 'me',
     summary: 'One of the signed-in consumer’s bookings (anything else is 404)',
-    requirements: ['BKG-09'],
+    requirements: ['BKG-09', 'API-08'],
     params: B.MyBookingParams,
-    query: B.MyBookingsQuery.pick({ propertyId: true }),
+    query: B.MyBookingQuery,
     response: B.BookingSchema,
     errors: [403, 404],
   }),
@@ -3465,6 +3479,117 @@ export const V1_ROUTES: readonly RouteDef[] = [
     response: RDX.SignedLinkView,
     errors: [403, 404, 409],
   }),
+  // ---------- I6 slice 0 (OQ-183): the consumer's one payment, appended so that the existing route order is unchanged ----------
+  RCV({
+    method: 'get',
+    path: '/me/payments/{paymentId}',
+    operationId: 'getMyPayment',
+    tag: 'me',
+    codes: MPD.codes.getMyPayment,
+    examples: MPD.examples.getMyPayment,
+    summary: 'One payment of the consumer’s own accounts in one property (the checkout return page)',
+    description:
+      'OQ-183 / PAY-01 / BR-ACC-02. A payment of the consumer’s own member account or of a unit they occupy now, as the /me/payments list decides it, in the list’s shape: no recorder, approvals, limits or gateway ids. Every posted payment shows, and an online payment in any state (initiated after a dismissed checkout, failed after its window), so the return page shows the server’s state; an offline payment before it posts is never shown under /me. The property is the propertyId query or the active one. Another member’s, another unit’s, another property’s or another tenant’s payment, and an unknown id, are 404 and are logged once (BR-ACC-01); staff have no own accounts here, so every payment is 404 for them. API-08: fields selects top-level fields; the allocations and the receipt are always embedded, so include names nothing more.',
+    requirements: ['OQ-183', 'PAY-01', 'BR-ACC-02', 'BR-ACC-01', 'API-08'],
+    params: RO.MyPaymentParams,
+    query: RDX.ConsumerReadQuery,
+    response: RP.ConsumerPaymentView,
+    errors: [400, 403, 404],
+  }),
+  // I6 slice 3 (BKG-04, PAY-01, OQ-218, OQ-235): the payment order of a held booking. Appended at the end of the table so the
+  // idempotent-route list gains it as its last entry (OQ-113 ruling: new entries appended, existing ones unchanged).
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/bookings/{bookingId}/payment-order',
+    operationId: 'openBookingPaymentOrder',
+    codes: BD.codes.openBookingPaymentOrder,
+    examples: BD.examples.openBookingPaymentOrder,
+    summary:
+      'Open the online payment order of a held paid booking (the consumer of the booking; hosted checkout data and the remaining hold)',
+    description:
+      "ADR-0006 step 2 / BKG-04 / PAY-01 (I6 slice 3). The consumer who holds the booking opens its booking-purpose online order through Receivables (the I5 order: purpose booking, the booking as its reference, no invoices, the snapshot total, order validity unchanged). The answer is the hosted checkout data only (provider, public key id, gateway order id, BR-PAY-09), the payment id (the return page reads GET /me/payments/{paymentId} and may verify it), the hold expiry and checkoutTimeoutSeconds, the hold remaining when the order was answered (OQ-218). Idempotency-Key required: the same key answers the first answer, another request with it is 422 IDEMPOTENCY_KEY_REUSED; asking again with a new key answers the same order (one order per booking). Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held online booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again, owner ruling R10); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no checkout of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED; no collecting entity 422 NO_COLLECTING_ENTITY; no gateway credential 422 GATEWAY_NOT_CONFIGURED; the shared online order limit 429; the gateway unreachable 503. Nothing here confirms the booking: the payment webhook and confirmation are I6 slice 4. I6 slice 3 fix: checkoutTimeoutSeconds is the hold remaining when this answer was given (a replay answers it for the moment of the replay, with the payment state as it is now) and is never below 0; at 0 the client must not open checkout, and it should time out from holdExpiresAt. Receivables authorises the payer on its own (owner ruling R15): the booking's account must be one the consumer may view now (their member account, or a unit they occupy today), else 422 BOOKING_ACCOUNT_NOT_VISIBLE (a booking made for a slot after a future move-in cannot be paid before the move-in). Convenience fee (PAY-09, OQ-246, owner ruling R17; the I5 rules unchanged): while the tenant flag `pay.convenience_fee` is on and the property passes some method's fee to the payer, the body names the method and the fee the quote showed for it (a fee missing from the body, no method or no fee, is 409 CONVENIENCE_FEE_CHANGED with reason fee_missing, OQ-249: quote again); the gateway order is the booking total plus that fee, hosted checkout is restricted to the method, and the answer carries convenienceFee, orderAmount and checkoutRestriction; a fee that changed since the quote is 409 CONVENIENCE_FEE_CHANGED (quote again); an order already open for the booking with another method is 409 INVALID_STATE (reason order_method_differs). With the flag off the body is ignored and nothing changes.",
+    requirements: ['BKG-04', 'PAY-01', 'PAY-03', 'BR-PAY-01', 'BR-PAY-09', 'BR-ACC-01', 'OQ-218', 'OQ-235'],
+    params: B.BookingParams,
+    body: B.OpenBookingPaymentOrderBody,
+    response: B.BookingPaymentOrderSchema,
+    status: 201,
+    idempotent: true,
+    errors: [400, 403, 404, 409, 422, 429, 503],
+  }),
+  // I6 slice 4 (OQ-213, OQ-236, R11): pay a held account-credit booking from credit. Appended at the end of the table so the
+  // idempotent-route list gains it as its last entry (OQ-113 ruling: new entries appended, existing ones unchanged).
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/bookings/{bookingId}/pay-from-credit',
+    operationId: 'payBookingFromCredit',
+    codes: BD.codes.payBookingFromCredit,
+    examples: BD.examples.payBookingFromCredit,
+    summary: 'Pay a held booking from the account credit (the consumer of the booking; no mixed payment)',
+    description:
+      "OQ-213 / OQ-236 / BKG-04 (I6 slice 4). The consumer who holds an account-credit booking pays it from the usable advance credit of the booking's account (the unit's account, or their member account; any active occupant who may see the unit's account may spend its credit, owner ruling R11). Receivables re-checks under the account lock that the usable credit (credit already reserved for other bookings excluded) covers the whole booking total and reserves it (no mixed credit and gateway payment in MVP), then the booking is confirmed as for a payment (or moves to pending approval on a staff-approval amenity) and its invoice is posted and settled from the reserved credit. Idempotency-Key required: the same key answers the first answer; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Refused: credit that does not cover the total is 422 INSUFFICIENT_CREDIT (nothing is reserved); an account the consumer may not see now is 422 BOOKING_ACCOUNT_NOT_VISIBLE; a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a booking that is not a held account-credit booking is 409 INVALID_STATE; the collecting entity in force is not the one of the quote is 409 COLLECTING_ENTITY_CHANGED (quote again); another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no pay-from-credit of a consumer's booking (403 FORBIDDEN); billing disabled is 403 MODULE_DISABLED. A booking that can no longer be confirmed after the credit was reserved (cancelled meanwhile, or its slot taken after the hold lapsed) answers 409 and the credit is released.",
+    requirements: ['BKG-04', 'BR-BIL-05', 'BR-ACC-01', 'BR-ACC-02', 'OQ-212', 'OQ-213', 'OQ-236'],
+    params: B.BookingParams,
+    body: B.PayBookingFromCreditBody,
+    response: B.BookingSchema,
+    status: 200,
+    idempotent: true,
+    errors: [400, 403, 404, 409, 422],
+  }),
+  // I6 slice 4 fix F13 (owner ruling R14, OQ-253): the guarded payment option switch of a held booking. Appended at the end of
+  // the table so the idempotent-route list gains it as its last entry (OQ-113 ruling).
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/bookings/{bookingId}/payment-option',
+    operationId: 'switchBookingPaymentOption',
+    codes: BD.codes.switchBookingPaymentOption,
+    examples: BD.examples.switchBookingPaymentOption,
+    summary: 'Switch a held booking between online payment and account credit (the consumer of the booking)',
+    description:
+      "Owner ruling R14 / OQ-253 (I6 slice 4 fix). The consumer who holds a paid booking changes how it will be paid, between `online` and `account_credit`, while the hold is live and before any money moved for it. The charge snapshot, the total and the hold expiry never change; only the option and the version move. Body: the option and the version the caller read. Idempotency-Key required: the same key answers the first answer; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Refused: a hold that lapsed on the server clock (even before the sweep) or expired is 409 HOLD_EXPIRED; a payment of the booking has started (an online order in any state, a credit reservation, or a recorded payment decision) is 409 INVALID_STATE with reason payment_started; a booking that is not a held online or account-credit booking, or the same option, is 409 INVALID_STATE; a stale version is 409 VERSION_CONFLICT; another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); staff have no switch of a consumer's booking (403 FORBIDDEN); the bookings module disabled is 403 MODULE_DISABLED. A payment that races a switch confirms nothing: the payment decision checks the booking's option and the money stays account credit.",
+    requirements: ['BKG-04', 'BR-ACC-01', 'BR-BKG-08', 'OQ-213', 'OQ-253'],
+    params: B.BookingParams,
+    body: B.SwitchBookingPaymentOptionBody,
+    response: B.BookingSchema,
+    status: 200,
+    idempotent: true,
+    errors: [400, 403, 404, 409, 422],
+  }), // I6 slice 5 (OQ-56, OQ-54, BR-BKG-05): the refund preview before a cancellation (read-only; not idempotent-listed).
+  BKG({
+    method: 'get',
+    path: '/properties/{propertyId}/bookings/{bookingId}/cancellation-preview',
+    operationId: 'getBookingCancellationPreview',
+    codes: BD.codes.getBookingCancellationPreview,
+    examples: BD.examples.getBookingCancellationPreview,
+    summary: 'Preview the refund of cancelling a booking now (the consumer of the booking, or staff who may cancel)',
+    description:
+      "OQ-56 / BR-BKG-05 / OQ-209 (I6 slice 5). What cancelling the booking now (asOf, the server clock) would refund, from the same rule the cancellation records: for a paid booking the fee at the tier percent reached by the notice and the same percent of its tax (each rounded half-up), the deposit in full; 100% while it is still pending approval or when the property cancels (staff send propertyInitiated=true, OQ-54; a consumer sending it is 403 FORBIDDEN); 0 for a held booking (no money received, OQ-244); the round-off line is never refunded. Nothing is written; the refund recorded by a cancellation at the same instant equals it. A booking that could not be cancelled now (closed, or started unless the property cancels) is 409 INVALID_STATE. Another member's booking, another property's or tenant's, or none is 404 (logged once, BR-ACC-01); the bookings module disabled is 403 MODULE_DISABLED. API-08: fields trims the top-level fields; include names nothing.",
+    requirements: ['BKG-08', 'BR-BKG-05', 'BR-ACC-01', 'OQ-54', 'OQ-56', 'OQ-209', 'API-08'],
+    params: B.BookingParams,
+    query: B.CancellationPreviewQuery,
+    response: B.CancellationPreviewSchema,
+    status: 200,
+    errors: [400, 403, 404, 409],
+  }),
+  // I6 slice 8 (BKG-12, OQ-220, OQ-225, R13, ADR-0007): the deposit decision of an ended booking. Appended last so the
+  // idempotent-route list gains it as its last entry (OQ-113 ruling).
+  BKG({
+    method: 'post',
+    path: '/properties/{propertyId}/bookings/{bookingId}/deposit-release',
+    operationId: 'releaseBookingDeposit',
+    codes: BD.codes.releaseBookingDeposit,
+    examples: BD.examples.releaseBookingDeposit,
+    summary:
+      'Release, partly release or forfeit the deposit of an ended booking (staff, booking:update; flag bkg.deposit_release)',
+    description:
+      "BKG-12 / OQ-220 / OQ-225 / R13 (I6 slice 8). Once the booking ended (confirmed past its end, checked_in, completed or no_show), staff decide its deposit once: `released` is the integer paise given back as account credit (at most the deposit held; the whole deposit releases it, less keeps the rest, 0 forfeits it) and any deduction needs a `reason` (1 to 300 characters after trimming; never shown to the member, kept in the audit as its length only). The decision is final and does not change the booking's version; it is announced by bookings.deposit.released.v1 (ids and paise, no reason) in the same transaction, and Receivables credits the released amount to the booking's account as a deposit_release credit (applied first to anything the booking invoice still owes), never more than the deposit the invoice received. Idempotency-Key required: the same key answers the first decision; another request with it is 422 IDEMPOTENCY_KEY_REUSED. Flag bkg.deposit_release (platform default on): off is 404 FEATURE_DISABLED and the system then releases every ended deposit in full. Refused: a booking that has not ended, was cancelled, rejected, expired or held (its deposit was refunded or never taken), took no deposit, whose deposit was already decided, or whose payment names no account is 409 INVALID_STATE; a stale version is 409 VERSION_CONFLICT; more than the deposit held is 422 DEPOSIT_RELEASE_EXCEEDS_HELD; a deduction without a reason is 400 VALIDATION_FAILED; consumers, accountants and auditors are 403 FORBIDDEN; a deduction or forfeiture (released below held) needs booking.deposit_deduction:update, held by the tenant admin and the property manager only (OQ-299), so front desk releases in full only and its deduction is 403 FORBIDDEN; another property's or tenant's booking, or none, is 404 (logged once, BR-ACC-01); the bookings module disabled is 403 MODULE_DISABLED.",
+    requirements: ['BKG-12', 'BKG-10', 'BR-BKG-09', 'BR-ACC-01', 'OQ-220', 'OQ-225'],
+    params: B.BookingParams,
+    body: B.DepositReleaseBody,
+    response: B.BookingSchema,
+    status: 200,
+    idempotent: true,
+    errors: [400, 403, 404, 409, 422],
+  }),
 ];
 
 /** The I4 receivables operations (tag `billing`): the C1 and C2 scope of slice 1. */
@@ -3486,6 +3611,7 @@ const ERROR_TEXT: Record<number, string> = {
   423: 'Account locked after repeated failures (ACCOUNT_LOCKED)',
   426: 'Client too old (CLIENT_UPDATE_REQUIRED)',
   429: 'Rate limited (RATE_LIMITED)',
+  500: 'Internal error; nothing was written, retry later (INTERNAL)',
   503: 'Service unavailable, retry later (GATEWAY_UNAVAILABLE)',
 };
 
@@ -3502,6 +3628,9 @@ function errorExample(code: string) {
 }
 
 export function registerV1Routes(registry: OpenAPIRegistry): void {
+  // I6 slice 10 fix (R38 / OQ-309): the booking answer's deposit is BookingDepositRead (the slice 8 fields plus the staff read's
+  // `mode`); the slice 8 BookingDeposit stays documented as it was.
+  registry.register('BookingDeposit', B.BookingDepositSchema);
   const headers = z.object({
     [CLIENT_VERSION_HEADER]: z.string().optional().openapi({ description: 'Client semver (API-05).' }),
   });

@@ -15,11 +15,13 @@ import {
   type RulesForm,
 } from '../../../../lib/amenity-rules';
 import { createAttempt, settleAnswer } from '../../../../lib/idempotency';
+import { readAllPages } from '../../../../lib/paging';
+import { chargeHeadChoices, toPriceRulesBody, type PriceForm as PriceFormState } from '../../../../lib/price-form';
 import { formatDay, formatRange } from '../../../../lib/format';
 import { affectedBookingRow, mergeAffectedPages, type AffectedBooking } from '../../../../lib/affected-bookings';
 import { t } from '../../../../lib/i18n';
 import { apiMessage } from '../../../../lib/messages';
-import { formatMinor, parseRupeesToPaise } from '../../../../lib/money';
+import { formatMinor } from '../../../../lib/money';
 import { useSession } from '../../../../lib/session';
 import { useActiveProperty } from '../../../../lib/use-property';
 import { localInZoneToInstant } from '../../../../lib/zoned-time';
@@ -832,8 +834,9 @@ function PriceForm({
 }) {
   const rupees = (minor: string | null | undefined) =>
     minor && minor !== '0' ? formatMinor(minor, 'INR').replace(/^₹/, '').replace(/,/g, '') : '';
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<PriceFormState>({
     basis: pricing.basis,
+    chargeHeadId: pricing.chargeHeadId ?? '',
     standard: rupees(pricing.standard),
     deposit: rupees(pricing.deposit),
     weekend: rupees(pricing.weekend),
@@ -844,36 +847,39 @@ function PriceForm({
     peakAmount: rupees(pricing.peak?.amount),
   });
   const [localError, setLocalError] = useState<string | null>(null);
+  const [headError, setHeadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // AMN-04 / OQ-208 (I6): the property's live charge heads, read through the generated client.
+  const [heads, setHeads] = useState<Array<{ id: string; name: string }>>([]);
+  useEffect(() => {
+    void readAllPages((cursor) =>
+      api.GET('/api/v1/properties/{propertyId}/charge-heads', {
+        params: { path: { propertyId }, query: { limit: 200, ...(cursor ? { cursor } : {}) } },
+      }),
+    ).then((r) => {
+      if (r.ok) setHeads(r.items.map((h) => ({ id: h.id, name: h.name })));
+      else setLocalError(apiMessage(r.error));
+    });
+  }, [propertyId]);
+  const choices = chargeHeadChoices(heads, pricing.chargeHeadId ?? null);
 
   async function save(e: FormEvent) {
     e.preventDefault();
-    const standard = parseRupeesToPaise(form.standard);
-    const deposit = form.deposit ? parseRupeesToPaise(form.deposit) : '0';
-    const weekend = form.weekend ? parseRupeesToPaise(form.weekend) : null;
-    const peakAmount = form.peakOn ? parseRupeesToPaise(form.peakAmount) : null;
-    if (
-      standard === null ||
-      deposit === null ||
-      (form.weekend && weekend === null) ||
-      (form.peakOn && peakAmount === null)
-    ) {
+    const built = toPriceRulesBody(form, version);
+    if (!built.ok) {
+      if (built.field === 'chargeHeadId') {
+        setLocalError(null);
+        return setHeadError(t('amenities.chargeHeadRequired'));
+      }
+      setHeadError(null);
       return setLocalError(t('amenities.moneyInvalid'));
     }
     setLocalError(null);
+    setHeadError(null);
     setBusy(true);
     const res = await api.PUT('/api/v1/properties/{propertyId}/amenities/{amenityId}/price-rules', {
       params: { path: { propertyId, amenityId } },
-      body: {
-        version,
-        basis: form.basis,
-        standard: standard as string,
-        deposit: deposit as string,
-        weekend,
-        peak: form.peakOn
-          ? { weekdays: form.peakWeekdays, from: form.peakFrom, to: form.peakTo, amount: peakAmount as string }
-          : null,
-      },
+      body: built.body,
     });
     setBusy(false);
     await onResult(res);
@@ -895,6 +901,34 @@ function PriceForm({
           <option value="per_hour">{t('amenities.basis.per_hour')}</option>
           <option value="per_head">{t('amenities.basis.per_head')}</option>
         </Select>
+        {form.basis !== 'free' && (
+          <div className="flex flex-col gap-1">
+            <Select
+              label={t('amenities.chargeHead')}
+              disabled={readOnly}
+              value={form.chargeHeadId}
+              required
+              aria-invalid={headError !== null}
+              aria-describedby="price-charge-head-help"
+              onChange={(e) => setForm({ ...form, chargeHeadId: e.target.value })}
+            >
+              <option value="">{t('amenities.chargeHeadNone')}</option>
+              {choices.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label ?? t('amenities.chargeHeadStored')}
+                </option>
+              ))}
+            </Select>
+            <p id="price-charge-head-help" className="text-xs text-slate-600 dark:text-slate-400">
+              {t('amenities.chargeHeadHelp')}
+            </p>
+            {headError && (
+              <p role="alert" className="text-xs text-red-700 dark:text-red-400">
+                {headError}
+              </p>
+            )}
+          </div>
+        )}
         <Field
           label={t('amenities.standardRate')}
           inputMode="decimal"

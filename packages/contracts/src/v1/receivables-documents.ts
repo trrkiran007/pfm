@@ -57,6 +57,10 @@ const StatementLineView = z
         'payment_reversed',
         'cheque_bounced',
         'allocation_cleared',
+        // OQ-271 (owner ruling R23, I6 slice 5 fix F9): a booking refund credited as a lot.
+        'booking_refund',
+        // OQ-294 (owner ruling R32, I6 slice 8): a released booking deposit credited as a lot.
+        'deposit_released',
       ])
       .openapi({
         description:

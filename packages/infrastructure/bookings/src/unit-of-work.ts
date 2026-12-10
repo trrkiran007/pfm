@@ -10,7 +10,7 @@ import type {
 } from '@propsquare/application-bookings';
 import { PgAuditRecorder } from '@propsquare/infrastructure-audit';
 import {
-  appendOutboxEvent,
+  appendProducerCheckedOutboxEvent,
   PgIdempotencyLedger,
   withRequestTransaction,
   withTenantTransaction,
@@ -22,14 +22,19 @@ import { domainError, type Clock, type IdGenerator } from '@propsquare/shared-ke
 import {
   DrizzleAmenityRepository,
   DrizzleBlackoutRepository,
+  DrizzleBookingDepositRepository,
+  DrizzleBookingPaymentRepository,
+  DrizzleDepositSweepJobRepository,
   DrizzleBookingRepository,
   DrizzleHoldJobRepository,
   DrizzleInboxRepository,
+  DrizzlePendingStartJobRepository,
   DrizzlePolicyRepository,
   DrizzlePriceRepository,
   DrizzleReminderJobRepository,
   DrizzleScheduleRepository,
   DrizzleSettingsRepository,
+  DrizzleTenantBookingPaymentReader,
 } from './repositories';
 
 export const BOOKINGS_SCHEMA = 'bookings';
@@ -52,7 +57,8 @@ export class SchemaOutbox implements EventOutbox {
   ) {}
 
   async append(event: OutboxEvent): Promise<void> {
-    await appendOutboxEvent(this.client, this.schema, event, this.deps);
+    // I6 slice 4 (OQ-226): the widened I3 booking types are checked against their strict producer contract here.
+    await appendProducerCheckedOutboxEvent(this.client, this.schema, event, this.deps);
   }
 }
 
@@ -143,6 +149,9 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
           bookings: new DrizzleBookingRepository(db, tenantId, propertyId, actor, this.d.ids),
           settings: new DrizzleSettingsRepository(db, tenantId, propertyId, actor, this.d.ids),
           inbox: new DrizzleInboxRepository(db, tenantId),
+          payments: new DrizzleBookingPaymentRepository(db, tenantId, propertyId, actor),
+          // I6 slice 8 (BKG-12): the deposit decisions of this property.
+          deposits: new DrizzleBookingDepositRepository(db, tenantId, propertyId, actor),
           audit: new PgAuditRecorder(client, this.d),
           outbox: new SchemaOutbox(client, BOOKINGS_SCHEMA, this.d),
         });
@@ -161,6 +170,12 @@ export function bookingJobTxOn(tx: Tx, tenantId: string, d: BookingJobsInfraDeps
   return {
     reminders: new DrizzleReminderJobRepository(tx.db, tenantId, null),
     holds: new DrizzleHoldJobRepository(tx.db, tenantId, null),
+    // I6 slice 5 (OQ-222, OQ-210): the pending-at-start sweep and the payment decisions its refund-due names an account from.
+    pendingStarts: new DrizzlePendingStartJobRepository(tx.db, tenantId, null),
+    payments: new DrizzleTenantBookingPaymentReader(tx.db, tenantId),
+    // I6 slice 8 (OQ-220): the flag-off deposit sweep and the decisions it writes (system, no user).
+    deposits: new DrizzleBookingDepositRepository(tx.db, tenantId, null, null),
+    depositSweep: new DrizzleDepositSweepJobRepository(tx.db, tenantId, d.ids),
     audit: new PgAuditRecorder(tx.client, d),
     outbox: new SchemaOutbox(tx.client, BOOKINGS_SCHEMA, d),
   };

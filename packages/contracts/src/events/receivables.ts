@@ -47,6 +47,8 @@ export const InvoicePostedPayloadSchema = z.object({
   source: z.enum(['ad_hoc', 'recurring', 'opening']).optional(),
   creditAppliedMinor: Paise.optional(),
   amountDueMinor: Paise.optional(),
+  // I6 slice 4 fix F11 (owner ruling R19, OQ-260; additive): the booking of a booking invoice. The source enum stays frozen.
+  bookingId: UuidSchema.optional(),
 });
 export type InvoicePostedPayload = z.infer<typeof InvoicePostedPayloadSchema>;
 
@@ -191,6 +193,9 @@ export const PaymentSucceededPayloadSchema = z
     // I5 slice 4 fix (OQ-147, additive): what an online payment is for and the booking it pays (I6).
     purpose: z.enum(['invoices', 'booking']).optional(),
     bookingId: UuidSchema.optional(),
+    // I6 slice 4 (OQ-142, OQ-216, additive): a capture posted straight to advance credit and flagged for review; a booking is
+    // never confirmed by it.
+    captureReview: z.enum(['amount_mismatch', 'second_capture']).optional(),
   })
   .strict();
 export type PaymentSucceededPayload = z.infer<typeof PaymentSucceededPayloadSchema>;
@@ -396,6 +401,13 @@ export function lenientSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
   if (schema instanceof z.ZodArray) return z.array(lenientSchema(schema.element as z.ZodTypeAny));
   if (schema instanceof z.ZodNullable) return lenientSchema(schema.unwrap() as z.ZodTypeAny).nullable();
   if (schema instanceof z.ZodOptional) return lenientSchema(schema.unwrap() as z.ZodTypeAny).optional();
+  // I6 slice 0 fix (OQ-128): a strict object with payload refines (the paid-booking events) is relaxed inside and keeps its
+  // refines; an effect over anything else (a refined string, a date) is returned unchanged, as before.
+  if (schema instanceof z.ZodEffects) {
+    const inner = schema.innerType() as z.ZodTypeAny;
+    const relaxed = lenientSchema(inner);
+    return relaxed === inner ? schema : new z.ZodEffects({ ...schema._def, schema: relaxed });
+  }
   return schema;
 }
 

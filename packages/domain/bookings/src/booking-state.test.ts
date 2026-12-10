@@ -18,9 +18,13 @@ const LEGAL: ReadonlyArray<readonly [BookingState, BookingState]> = [
 
 const ALL_PAIRS = BOOKING_STATES.flatMap((from) => BOOKING_STATES.map((to) => [from, to] as const));
 const isLegal = (from: BookingState, to: BookingState) => LEGAL.some(([f, t]) => f === from && t === to);
-/** OQ-09: expired to confirmed is legal only from the payment-event handler (I6). */
-const PAYMENT_ONLY = ['expired', 'confirmed'] as const;
-const ILLEGAL = ALL_PAIRS.filter(([f, t]) => !isLegal(f, t) && !(f === PAYMENT_ONLY[0] && t === PAYMENT_ONLY[1]));
+/** OQ-09 and OQ-256 (R18): expired to confirmed or to pending approval is legal only from the payment-event handler (I6). */
+const PAYMENT_ONLY: ReadonlyArray<readonly [BookingState, BookingState]> = [
+  ['expired', 'confirmed'],
+  ['expired', 'pending_approval'],
+];
+const isPaymentOnly = (from: BookingState, to: BookingState) => PAYMENT_ONLY.some(([f, t]) => f === from && t === to);
+const ILLEGAL = ALL_PAIRS.filter(([f, t]) => !isLegal(f, t) && !isPaymentOnly(f, t));
 
 describe('BKG-08 / section 12: legal booking transitions', () => {
   it.each(LEGAL)('BKG-08 / section 12: %s -> %s is legal', (from, to) => {
@@ -43,6 +47,31 @@ describe('BKG-08 / section 12: legal booking transitions', () => {
     expect(r.ok).toBe(true);
     const illegal = transitionBooking('checked_in', 'cancelled', 'payment_event');
     expect(!illegal.ok && illegal.error.code).toBe('INVALID_STATE');
+  });
+});
+
+describe('OQ-256 / R18: expired -> pending_approval only from the payment event', () => {
+  it('OQ-256 / R18: expired -> pending_approval is legal from the payment event', () => {
+    expect(transitionBooking('expired', 'pending_approval', 'payment_event')).toEqual({
+      ok: true,
+      value: 'pending_approval',
+    });
+  });
+
+  it.each(['staff', 'consumer', 'system'] as const)(
+    'OQ-256 / R18: expired -> pending_approval (and expired -> confirmed) is INVALID_STATE for the %s trigger',
+    (trigger) => {
+      for (const to of ['pending_approval', 'confirmed'] as const) {
+        const r = transitionBooking('expired', to, trigger);
+        expect(!r.ok && r.error.code, `${trigger}: expired -> ${to}`).toBe('INVALID_STATE');
+      }
+    },
+  );
+
+  it('OQ-256 / R18: the payment trigger opens no other edge out of expired', () => {
+    for (const to of BOOKING_STATES)
+      if (to !== 'confirmed' && to !== 'pending_approval')
+        expect(transitionBooking('expired', to, 'payment_event').ok, `expired -> ${to}`).toBe(false);
   });
 });
 

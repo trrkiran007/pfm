@@ -290,8 +290,9 @@ functions with one test per legal and illegal transition.
 
 - **Booking:** `held` → `confirmed` | `pending_approval` | `expired`; `pending_approval` →
   `confirmed` | `rejected`; `confirmed` → `checked_in` | `cancelled` | `no_show`; `checked_in` →
-  `completed`. Accepted additions (OQ-09, OQ-10): `expired` → `confirmed` only from the payment-event handler
-  after re-checking the constraint or capacity; `held` → `cancelled`; `pending_approval` → `cancelled`.
+  `completed`. Accepted additions (OQ-09, OQ-10, OQ-256): `expired` → `confirmed`, or → `pending_approval` on an
+  approval amenity, only from the payment-event handler after re-checking the constraint or capacity; `held` →
+  `cancelled`; `pending_approval` → `cancelled`.
 - **Invoice (settlement state):** `draft` → `posted`; `posted` → `partially_paid` | `paid` |
   `cancelled`; `partially_paid` → `paid` | `posted`; `paid` → `partially_paid` | `posted` (only by
   payment reversal, cheque bounce or an explicit credit-application reversal, OQ-62). **`overdue` is not a state.** `is_overdue` is computed:

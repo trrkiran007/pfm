@@ -307,6 +307,8 @@ describe('ADM-05 feature flags', () => {
       'pay.convenience_fee': false,
       'pay.settlement_import': true,
       'rct.duplicate_reprint': true,
+      // I6 slice 0 (BKG-12, OQ-220, migration 0090): on at platform level.
+      'bkg.deposit_release': true,
     });
     expect(await in_(t.id, (tx) => tx.flags.tenantOverrides(t.id))).toEqual({});
     await in_(t.id, (tx) => tx.flags.set('iam.mfa', t.id, false));

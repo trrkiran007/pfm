@@ -2,6 +2,66 @@
 
 All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 
+## v0.1.0-i6 — I6 Paid Bookings, Deposits & Refunds as Credit (2026-12-10)
+
+### Added (I6 slice 0: carry-ins)
+- `GET /me/payments/{paymentId}`: a resident reads one of their own payments; the checkout and return pages show the server's payment state after a dismissed checkout (OQ-183, PAY-01, BR-ACC-01, NFR-08).
+- Contracts for the paid-booking events (payment unplaced, refund due, deposit released, booking refund credited, booking credit reserved) and optional charge facts on confirmed and approved bookings; producers strict, consumers lenient (OQ-128, BR-BKG-03, BR-BKG-05, BKG-12, BR-MNY-01, OQ-224, OQ-226).
+- P1 flag `bkg.deposit_release`, platform default on, migration 0090 (BKG-12, OQ-220).
+
+### Added (I6 slice 10: web screens)
+- Web screens for paid bookings: quote, hold countdown, online checkout with the server's remaining hold as the timeout, booking return page, and staff screens for offline payment, refund preview, deposit release and the defaulter block (BKG-04, BKG-06, BKG-12, BR-BKG-03, BR-BKG-06, OQ-218, OQ-306, PAY-03, PAY-09).
+- Booking reads and write answers carry `paymentDecision` (pending, placed, unplaced) and, to staff only, `depositRelease.mode` (manual, automatic); a replayed deposit decision or staff cancel returns its stored first answer (OQ-308, OQ-309, OQ-312, OQ-313, OQ-314, ADR-0007).
+- E2E-06 and E2E-08 run in Chromium at 360 and 1280 px with axe and keyboard checks; strings externalised (E2E-06, E2E-08, NFR-15).
+
+### Added (I6 slice 8: deposit release and no-show)
+- Staff release a booking deposit after the event in full, in part with a reason, or forfeit it; only managers and admins may deduct; the released amount becomes account credit, never more than was received (BKG-12, OQ-225, OQ-299).
+- With deposit release switched off, deposits are released in full automatically after the booking ends; with it on, deposits left undecided past a per-property number of days raise an alert (OQ-300).
+- Statements show `deposit_released` lines (OQ-294); members are notified of a release or forfeiture (BKG-10); a no-show keeps the fee and leaves the deposit for release (BR-BKG-09, BKG-11).
+
+### Added (I6 slice 7: defaulter block)
+- Amenities with "block defaulters" on refuse bookings from accounts with dues overdue by more than N days (default 60); staff may override with a reason, which is stored and audited (BR-BKG-06, AMN-05, OQ-20, OQ-219).
+- The booking quote shows whether the account is blocked, or that standing could not be checked (OQ-292).
+- The block cannot be turned on, and does not apply, while billing is switched off for the property (OQ-289).
+
+### Added (I6 slice 6: staff booking with offline payment or add to invoice)
+- Staff book on behalf of a member and take the payment offline (cash, bank transfer, UPI, demand draft) with a receipt, or add the fee to the member's next invoice; payments that would need approval are refused (BKG-06, OQ-214, OQ-215, BR-PAY-06, BR-PAY-07).
+- An add-to-invoice booking invoice is due on the next recurring due date and never alters a run in flight (OQ-281); approval amenities wait for approval before invoicing or refund in full on rejection (OQ-282).
+- A refusal from billing after the hold releases the slot at once (OQ-283); booking reads show the payment, receipt and invoice ids.
+
+### Added (I6 slice 5: refunds as credit)
+- Cancelling, rejecting or closing over a paid booking refunds to account credit by the booking's cancellation policy; a property-initiated cancellation, closure, rejection, pending-approval cancellation or a request not decided before the start refunds in full, round-off included (BR-BKG-05, BKG-07, BKG-08, AMN-09, OQ-222, OQ-268, OQ-270).
+- `GET /properties/{propertyId}/bookings/{bookingId}/cancellation-preview` shows the refund before cancelling (OQ-56).
+- The refund is credited against the booking invoice and applied to any open balance first, never cancelling the invoice; a later payment reversal takes back unspent refund credit first (BR-BIL-08, OQ-210, OQ-217).
+- Statements and statement PDFs show "Booking refund" lines (OQ-271, OQ-275).
+
+### Added (I6 slice 4: paid booking saga)
+- A paid hold confirms when its online payment is captured; the money is reserved for the booking and the booking invoice is posted from the price fixed at the hold and paid from it (BKG-04, AMN-04, BR-MNY-05, OQ-212, OQ-259).
+- A payment that arrives after the hold lapsed confirms only if the slot is still free (or goes to approval on an approval amenity); otherwise it stays as account credit and the payer is told (BR-BKG-03, OQ-09, OQ-216, OQ-256).
+- A reversed payment cancels an unconfirmed booking or flags a confirmed one for staff (OQ-217, OQ-261).
+- `POST /properties/{propertyId}/bookings/{bookingId}/pay-from-credit` pays a held booking from account credit, and `POST /properties/{propertyId}/bookings/{bookingId}/payment-option` switches a held booking between online payment and credit (OQ-213, OQ-236, OQ-253, OQ-262).
+- Invoices carry an optional `bookingId` (OQ-260).
+
+### Added (I6 slice 3: paid hold and payment order)
+- A resident can hold a paid amenity for online payment; the price is fixed at the hold and the slot frees itself when the hold lapses (BKG-04, BR-BKG-01, BR-BKG-02, OQ-229, OQ-243, OQ-255).
+- `POST /properties/{propertyId}/bookings/{bookingId}/payment-order` opens the Razorpay checkout for the held amount, with the time left on the hold; a changed collecting entity or convenience fee asks the resident to re-quote (PAY-01, OQ-218, OQ-235, OQ-246, OQ-254).
+- Cancelling an unpaid hold refunds nothing (BR-BKG-08, OQ-244).
+
+### Added (I6 slice 2: quote with tax and credit)
+- The booking quote shows real tax, round-off, the untaxed deposit and the total from Receivables, and the resident's usable account credit; the accepted terms (v2) cover the whole charge (BKG-02, OQ-208, OQ-213, OQ-228 to OQ-230, OQ-235 to OQ-239).
+- A paid booking in a property with billing disabled is refused with 403 `MODULE_DISABLED` (OQ-237).
+
+### Fixed (I6)
+- Two invoice-run stale posting sweep tests no longer fail after a fixed date; they backdate from the simulated clock (BIL-05, OQ-241).
+- The start-month re-key test no longer fails before the 20th of a month; it signs in again after moving the clock (OQ-68, OQ-242).
+
+### Added (I6 slice 1: pricing with a charge head)
+- A paid amenity price rule names a receivables charge head (migration 0091); a paid rule without one is refused (422 `CHARGE_HEAD_REQUIRED`); the staff price form selects it (AMN-04, OQ-208, OQ-227, OQ-231).
+- Receivables `BookingChargeQuery`: the booking fee taxed at the head's rate, the deposit untaxed, round-off as its own line, equal to a posted invoice; refusals carry a stable reason code (AMN-04, OQ-208, BR-MNY-02, OQ-232).
+
+### Fixed (I6 slice 0)
+- The start-month re-key test no longer fails on the last day of a month (OQ-68, OQ-223).
+
 ## v0.1.0-i5 — I5 Payments & Gapless Receipts (2026-11-29)
 
 ### Attribution note (owner ruling 2026-11-26)

@@ -2,11 +2,19 @@ import { checkedCursor, type CursorKind } from '@propsquare/platform';
 import type {
   AmenityRepository,
   BlackoutRepository,
+  BookingDepositRepository,
+  BookingDepositRow,
   BookingInbox,
   BookingListFilter,
+  DepositSweepCursor,
+  DepositSweepJobRepository,
+  UndecidedDeposit,
+  BookingPaymentRepository,
+  BookingPaymentRow,
   BookingRepository,
   DueReminder,
   HoldJobRepository,
+  PendingStartJobRepository,
   ReminderJobRepository,
   PolicyRepository,
   PriceRepository,
@@ -44,6 +52,7 @@ import {
   gt,
   gte,
   inArray,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -338,6 +347,7 @@ export class DrizzlePriceRepository implements PriceRepository {
             }
           : null,
       currency: standard.currency,
+      chargeHeadId: standard.chargeHeadId ?? null,
     };
   }
 
@@ -356,7 +366,14 @@ export class DrizzlePriceRepository implements PriceRepository {
       updatedBy: this.actorUserId,
     };
     const values = [
-      { ...base, id: this.ids.next(), kind: 'standard', amountMinor: t.standardMinor, depositMinor: t.depositMinor },
+      {
+        ...base,
+        id: this.ids.next(),
+        kind: 'standard',
+        amountMinor: t.standardMinor,
+        depositMinor: t.depositMinor,
+        chargeHeadId: t.chargeHeadId ?? null,
+      },
       ...(t.weekendMinor !== null
         ? [{ ...base, id: this.ids.next(), kind: 'weekend', amountMinor: t.weekendMinor, depositMinor: 0n }]
         : []),
@@ -471,8 +488,57 @@ const toBooking = (r: BookingRow & { blockedUntil: Date }): Booking => {
     cancelInitiator: r.cancelInitiator as Booking['cancelInitiator'],
     cancelReason: r.cancelReason,
     version: r.version,
+    // I6 slice 3 (0092): a paid booking's option, snapshot and priced day; absent on free bookings and rows before 0092.
+    ...(r.paymentOption ? paidFieldsOf(r) : {}),
+    // I6 slice 7 (OQ-219): present only on a booking a staff member created over the defaulter block.
+    ...(r.defaulterOverrideReason !== null ? { defaulterOverrideReason: r.defaulterOverrideReason } : {}),
+    // I6 slice 4 (OQ-217): present once the payment of a confirmed booking was reversed.
+    ...(r.paymentReversedAt ? { paymentReversedAt: new Date(r.paymentReversedAt) } : {}),
+    // I6 slice 5 (0101, BR-BKG-05): the refund split of a cancelled or rejected paid booking; null otherwise.
+    refundSplit:
+      r.refundFeeMinor !== null && r.refundTaxMinor !== null && r.refundDepositMinor !== null
+        ? {
+            feeMinor: BigInt(r.refundFeeMinor),
+            taxMinor: BigInt(r.refundTaxMinor),
+            depositMinor: BigInt(r.refundDepositMinor),
+            // OQ-268 (0103): present only when a full-basis refund returned a round-off.
+            ...(r.refundRoundOffMinor !== null && BigInt(r.refundRoundOffMinor) !== 0n
+              ? { roundOffMinor: BigInt(r.refundRoundOffMinor) }
+              : {}),
+          }
+        : null,
   };
 };
+
+/** I6 slice 5 (0101, BR-BKG-05): the refund split columns of a transition that recorded one (written once). */
+const refundSplitColumns = (b: Booking) =>
+  b.refundSplit
+    ? {
+        refundFeeMinor: b.refundSplit.feeMinor,
+        refundTaxMinor: b.refundSplit.taxMinor,
+        refundDepositMinor: b.refundSplit.depositMinor,
+        refundRoundOffMinor: b.refundSplit.roundOffMinor ? b.refundSplit.roundOffMinor : null,
+      }
+    : {};
+
+/** OQ-229: the payment option and charge snapshot of a paid booking row (every column is set: booking_payment_snapshot). */
+const paidFieldsOf = (r: BookingRow): Pick<Booking, 'paymentOption' | 'charge' | 'pricedOn'> => ({
+  paymentOption: r.paymentOption as NonNullable<Booking['paymentOption']>,
+  charge: {
+    chargeHeadId: r.chargeHeadId,
+    taxRateBp: r.taxRateBp ?? 0,
+    hsnSac: r.hsnSac,
+    lineDescription: r.lineDescription,
+    roundOffEnabled: r.roundOffEnabled ?? false,
+    collectingEntityId: r.collectingEntityId ?? '',
+    feeMinor: BigInt(r.feeMinor),
+    taxMinor: BigInt(r.taxMinor),
+    depositMinor: BigInt(r.depositMinor),
+    roundOffMinor: BigInt(r.roundOffMinor),
+    totalMinor: BigInt(r.totalMinor ?? 0n),
+  },
+  pricedOn: r.pricedOn,
+});
 
 export class DrizzleBookingRepository implements BookingRepository {
   constructor(
@@ -494,6 +560,7 @@ export class DrizzleBookingRepository implements BookingRepository {
   async overlapping(amenityId: string, from: Date, to: Date): Promise<ActiveBooking[]> {
     const rows = await this.db
       .select({
+        id: s.booking.id,
         startsAt: s.booking.startsAt,
         blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})`,
         headCount: s.booking.headCount,
@@ -510,6 +577,7 @@ export class DrizzleBookingRepository implements BookingRepository {
         ),
       );
     return rows.map((r) => ({
+      id: r.id,
       startsAt: new Date(r.startsAt),
       blockedUntil: new Date(r.blockedUntil),
       headCount: r.headCount,
@@ -567,6 +635,19 @@ export class DrizzleBookingRepository implements BookingRepository {
       createdByKind: b.createdByKind,
       // BKG-04: a held booking carries its hold expiry (constraint booking_check3); other statuses carry null.
       holdExpiresAt: b.holdExpiresAt,
+      // I6 slice 3 (0092, OQ-229): the round-off and total of every booking, and a paid booking's option and snapshot.
+      roundOffMinor: b.charge?.roundOffMinor ?? 0n,
+      totalMinor: b.charge?.totalMinor ?? b.feeMinor + b.taxMinor + b.depositMinor,
+      paymentOption: b.paymentOption ?? null,
+      chargeHeadId: b.charge?.chargeHeadId ?? null,
+      taxRateBp: b.charge ? b.charge.taxRateBp : null,
+      hsnSac: b.charge?.hsnSac ?? null,
+      lineDescription: b.charge?.lineDescription ?? null,
+      roundOffEnabled: b.charge ? b.charge.roundOffEnabled : null,
+      collectingEntityId: b.charge?.collectingEntityId ?? null,
+      pricedOn: b.pricedOn ?? null,
+      // I6 slice 7 (BR-BKG-06, OQ-219): a staff override of the defaulter block keeps its reason; the 0092 check bounds it.
+      defaulterOverrideReason: b.defaulterOverrideReason ?? null,
       version: b.version,
       createdBy: this.actorUserId,
       updatedBy: this.actorUserId,
@@ -599,8 +680,32 @@ export class DrizzleBookingRepository implements BookingRepository {
         decisionReason: b.decisionReason,
         cancelInitiator: b.cancelInitiator,
         cancelReason: b.cancelReason,
+        // I6 slice 4 (OQ-217): set once, never cleared.
+        ...(b.paymentReversedAt ? { paymentReversedAt: b.paymentReversedAt } : {}),
+        // I6 slice 5 (BR-BKG-05): the refund split, written with the cancellation or rejection.
+        ...refundSplitColumns(b),
         ...stamps,
         updatedAt: at,
+        updatedBy: this.actorUserId,
+      })
+      .where(
+        and(eq(s.booking.id, b.id), eq(s.booking.propertyId, this.propertyId), eq(s.booking.version, expectedVersion)),
+      )
+      .returning({ id: s.booking.id });
+    return rows.length === 1;
+  }
+
+  /**
+   * Fix F13 (owner ruling R14, OQ-253): writes only the payment option and version of a held booking (optimistic on the version).
+   * The database guard (migration 0100) allows exactly online <-> account_credit while held with no booking_payment row.
+   */
+  async switchPaymentOption(b: Booking, expectedVersion: number): Promise<boolean> {
+    const rows = await this.db
+      .update(s.booking)
+      .set({
+        paymentOption: b.paymentOption ?? null,
+        version: b.version,
+        updatedAt: sql`now()`,
         updatedBy: this.actorUserId,
       })
       .where(
@@ -882,6 +987,305 @@ export class DrizzleHoldJobRepository implements HoldJobRepository {
       )
       .returning({ id: s.booking.id });
     return rows.length === 1;
+  }
+}
+
+/**
+ * I6 slice 5 (OQ-222): the pending-at-start sweep over the tenant (RLS-scoped; every property of the tenant): paid bookings still
+ * pending approval whose start has passed, and their rejection.
+ */
+export class DrizzlePendingStartJobRepository implements PendingStartJobRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async claimStarted(now: Date, limit: number): Promise<Booking[]> {
+    const rows = await this.db
+      .select({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` })
+      .from(s.booking)
+      .where(
+        and(
+          eq(s.booking.tenantId, this.tenantId),
+          eq(s.booking.status, 'pending_approval'),
+          isNotNull(s.booking.paymentOption),
+          // F8 (arch m4): the charge snapshot the domain rejection needs (0092 makes it present with the option; stated here so
+          // the claim never takes a row the domain would refuse and a batch never stalls on it).
+          isNotNull(s.booking.totalMinor),
+          isNotNull(s.booking.collectingEntityId),
+          lte(s.booking.startsAt, now),
+        ),
+      )
+      .orderBy(asc(s.booking.startsAt), asc(s.booking.id))
+      .limit(limit)
+      .for('update', { skipLocked: true });
+    return rows.map(toBooking);
+  }
+
+  async update(b: Booking, expectedVersion: number, at: Date): Promise<boolean> {
+    const rows = await this.db
+      .update(s.booking)
+      .set({
+        status: b.status,
+        version: b.version,
+        refundMinor: b.refundMinor,
+        decisionReason: b.decisionReason,
+        cancelInitiator: b.cancelInitiator,
+        ...refundSplitColumns(b),
+        decidedAt: at,
+        decidedBy: this.actorUserId,
+        updatedAt: at,
+        updatedBy: this.actorUserId,
+      })
+      .where(
+        and(eq(s.booking.id, b.id), eq(s.booking.propertyId, b.propertyId), eq(s.booking.version, expectedVersion)),
+      )
+      .returning({ id: s.booking.id });
+    return rows.length === 1;
+  }
+}
+
+/** I6 slice 5 (OQ-210): the payment decisions of a booking, read tenant-wide (RLS) by the scheduled sweep. */
+export class DrizzleTenantBookingPaymentReader {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+  ) {}
+
+  async ofBooking(bookingId: string): Promise<BookingPaymentRow[]> {
+    const rows = await this.db
+      .select()
+      .from(s.bookingPayment)
+      .where(and(eq(s.bookingPayment.bookingId, bookingId), eq(s.bookingPayment.tenantId, this.tenantId)))
+      .orderBy(asc(s.bookingPayment.createdAt), asc(s.bookingPayment.id));
+    return rows.map(toBookingPayment);
+  }
+}
+
+/** I6 slice 4 (OQ-216, migration 0094): the money decisions of bookings, append-only (insert and read only). */
+export class DrizzleBookingPaymentRepository implements BookingPaymentRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async forPayment(paymentId: string): Promise<BookingPaymentRow | null> {
+    const [r] = await this.db
+      .select()
+      .from(s.bookingPayment)
+      .where(and(eq(s.bookingPayment.paymentId, paymentId), eq(s.bookingPayment.propertyId, this.propertyId)));
+    return r ? toBookingPayment(r) : null;
+  }
+
+  async ofBooking(bookingId: string): Promise<BookingPaymentRow[]> {
+    const rows = await this.db
+      .select()
+      .from(s.bookingPayment)
+      .where(and(eq(s.bookingPayment.bookingId, bookingId), eq(s.bookingPayment.propertyId, this.propertyId)))
+      .orderBy(asc(s.bookingPayment.createdAt), asc(s.bookingPayment.id));
+    return rows.map(toBookingPayment);
+  }
+
+  async insert(row: BookingPaymentRow): Promise<void> {
+    await this.db.insert(s.bookingPayment).values({
+      id: row.id,
+      tenantId: this.tenantId,
+      propertyId: this.propertyId,
+      bookingId: row.bookingId,
+      paymentId: row.paymentId,
+      reservationId: row.reservationId,
+      accountId: row.accountId,
+      amountMinor: row.amountMinor,
+      source: row.source,
+      outcome: row.outcome,
+      reason: row.reason,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+      version: 1,
+    });
+  }
+}
+
+const toBookingPayment = (r: typeof s.bookingPayment.$inferSelect): BookingPaymentRow => ({
+  id: r.id,
+  bookingId: r.bookingId,
+  paymentId: r.paymentId,
+  reservationId: r.reservationId,
+  accountId: r.accountId,
+  amountMinor: BigInt(r.amountMinor),
+  source: r.source as BookingPaymentRow['source'],
+  outcome: r.outcome as BookingPaymentRow['outcome'],
+  reason: r.reason,
+});
+
+const toBookingDeposit = (r: typeof s.bookingDeposit.$inferSelect): BookingDepositRow => ({
+  id: r.id,
+  tenantId: r.tenantId,
+  propertyId: r.propertyId,
+  bookingId: r.bookingId,
+  accountId: r.accountId,
+  state: r.state as BookingDepositRow['state'],
+  heldMinor: BigInt(r.heldMinor),
+  releasedMinor: BigInt(r.releasedMinor),
+  deductedMinor: BigInt(r.deductedMinor),
+  reason: r.reason,
+  decidedBy: r.decidedBy as BookingDepositRow['decidedBy'],
+  decidedAt: r.decidedAt,
+  decidedByUserId: r.decidedByUser,
+});
+
+/**
+ * I6 slice 8 (BKG-12, OQ-220, migration 0108): the deposit decisions, append-only (insert and read only). `propertyId` null for the
+ * tenant-wide sweep (RLS on the tenant); a request reads its own property only.
+ */
+export class DrizzleBookingDepositRepository implements BookingDepositRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly propertyId: string | null,
+    private readonly actorUserId: string | null,
+  ) {}
+
+  async ofBookings(bookingIds: readonly string[]): Promise<BookingDepositRow[]> {
+    if (bookingIds.length === 0) return [];
+    const rows = await this.db
+      .select()
+      .from(s.bookingDeposit)
+      .where(
+        and(
+          eq(s.bookingDeposit.tenantId, this.tenantId),
+          inArray(s.bookingDeposit.bookingId, [...bookingIds]),
+          ...(this.propertyId ? [eq(s.bookingDeposit.propertyId, this.propertyId)] : []),
+        ),
+      );
+    return rows.map(toBookingDeposit);
+  }
+
+  async insert(row: BookingDepositRow): Promise<void> {
+    await this.db.insert(s.bookingDeposit).values({
+      id: row.id,
+      tenantId: this.tenantId,
+      propertyId: row.propertyId,
+      bookingId: row.bookingId,
+      accountId: row.accountId,
+      state: row.state,
+      heldMinor: row.heldMinor,
+      releasedMinor: row.releasedMinor,
+      deductedMinor: row.deductedMinor,
+      reason: row.reason,
+      decidedBy: row.decidedBy,
+      decidedByUser: row.decidedByUserId,
+      decidedAt: row.decidedAt,
+      createdBy: this.actorUserId,
+      updatedBy: this.actorUserId,
+      version: 1,
+    });
+  }
+}
+
+/**
+ * I6 slice 8 (OQ-220): the flag-off deposit sweep's claim, tenant-wide (RLS): paid bookings in a releasable status whose end has
+ * passed on the injected clock, with a deposit, a payment decision that placed them and no deposit decision, oldest end first,
+ * locked FOR UPDATE SKIP LOCKED (a staff release holds the same row lock, so the two run one after the other).
+ */
+export class DrizzleDepositSweepJobRepository implements DepositSweepJobRepository {
+  constructor(
+    private readonly db: Db,
+    private readonly tenantId: string,
+    private readonly ids?: IdGenerator,
+  ) {}
+
+  /** Ended (on the injected clock) paid bookings of the tenant in a releasable status with an undecided deposit. */
+  private endedPaidUndecided(now: Date) {
+    return [
+      eq(s.booking.tenantId, this.tenantId),
+      inArray(s.booking.status, ['confirmed', 'checked_in', 'completed', 'no_show']),
+      gt(s.booking.depositMinor, 0n),
+      isNotNull(s.booking.paymentOption),
+      isNotNull(s.booking.totalMinor),
+      isNotNull(s.booking.collectingEntityId),
+      lte(s.booking.endsAt, now),
+      sql`NOT EXISTS (SELECT 1 FROM ${s.bookingDeposit} d
+                       WHERE d.tenant_id = ${s.booking.tenantId} AND d.booking_id = ${s.booking.id})`,
+      sql`EXISTS (SELECT 1 FROM ${s.bookingPayment} p
+                   WHERE p.tenant_id = ${s.booking.tenantId} AND p.booking_id = ${s.booking.id}
+                     AND p.outcome IN ('confirmed', 'pending_approval'))`,
+    ];
+  }
+
+  async claimEnded(now: Date, limit: number, after?: DepositSweepCursor): Promise<Booking[]> {
+    const rows = await this.db
+      .select({ ...getTableColumns(s.booking), blockedUntil: sql<Date>`upper(${s.booking.blockedDuring})` })
+      .from(s.booking)
+      .where(
+        and(
+          ...this.endedPaidUndecided(now),
+          // F8 (arch m3): past the cursor, in the order of the claim (end, then id).
+          after
+            ? sql`(${s.booking.endsAt}, ${s.booking.id}) > (${after.endsAt.toISOString()}::timestamptz, ${after.id}::uuid)`
+            : undefined,
+        ),
+      )
+      .orderBy(asc(s.booking.endsAt), asc(s.booking.id))
+      .limit(limit)
+      .for('update', { skipLocked: true });
+    return rows.map(toBooking);
+  }
+
+  /**
+   * OQ-300 (R35, fix F2): ended paid undecided deposits not yet alerted, past their property's stored N days (the default where the
+   * property stores none): end + N days < now (exactly N days is not yet due, as depositDecisionOverdue), oldest due first.
+   */
+  async undecidedPastDue(now: Date, defaultDays: number, limit: number): Promise<UndecidedDeposit[]> {
+    const days = sql<number>`COALESCE(${s.propertySetting.depositDecisionAlertDays}, ${defaultDays}::integer)`;
+    const dueAt = sql`${s.booking.endsAt} + make_interval(days => ${days})`;
+    const rows = await this.db
+      .select({
+        bookingId: s.booking.id,
+        propertyId: s.booking.propertyId,
+        endsAt: s.booking.endsAt,
+        alertDays: days.mapWith(Number),
+      })
+      .from(s.booking)
+      .leftJoin(
+        s.propertySetting,
+        and(eq(s.propertySetting.tenantId, s.booking.tenantId), eq(s.propertySetting.propertyId, s.booking.propertyId)),
+      )
+      .where(
+        and(
+          ...this.endedPaidUndecided(now),
+          sql`${dueAt} < ${now.toISOString()}::timestamptz`,
+          sql`NOT EXISTS (SELECT 1 FROM ${s.depositUndecidedAlert} m
+                           WHERE m.tenant_id = ${s.booking.tenantId} AND m.booking_id = ${s.booking.id})`,
+        ),
+      )
+      .orderBy(dueAt, asc(s.booking.id))
+      .limit(limit);
+    return rows;
+  }
+
+  /** OQ-300: one marker per deposit (unique tenant and booking); a deposit marked before is not answered again. */
+  async markUndecidedAlerted(rows: readonly UndecidedDeposit[], now: Date): Promise<string[]> {
+    if (rows.length === 0) return [];
+    const ids = this.ids;
+    if (!ids) throw new Error('the deposit sweep repository has no id generator');
+    const inserted = await this.db
+      .insert(s.depositUndecidedAlert)
+      .values(
+        rows.map((r) => ({
+          id: ids.next(),
+          tenantId: this.tenantId,
+          propertyId: r.propertyId,
+          bookingId: r.bookingId,
+          alertedAt: now,
+        })),
+      )
+      .onConflictDoNothing()
+      .returning({ bookingId: s.depositUndecidedAlert.bookingId });
+    return inserted.map((r) => r.bookingId);
   }
 }
 

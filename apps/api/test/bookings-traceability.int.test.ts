@@ -4,7 +4,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHarness, type Harness } from './support/harness';
 import { allItems, csvPost, expectStatus, node, setLevels, unitType } from './support/registry';
 import { buildWorld, type TenantWorld, type World } from './support/world';
-import { putAmenityWrite } from './support/amenity';
+import { bookingChargeHead, putAmenityWrite } from './support/amenity';
 
 /**
  * I3 traceability gap tests (QA review): rules whose acceptance criterion was proven only in the domain layer or only
@@ -17,6 +17,8 @@ import { putAmenityWrite } from './support/amenity';
 let h: Harness;
 let w: World;
 let a: TenantWorld;
+/** A2 (OQ-208): the live charge head a paid price-rule fixture names. */
+let p1Head: string;
 
 const NEXT_MONDAY = (() => {
   const d = new Date(Date.now() + 20 * 86_400_000);
@@ -94,6 +96,7 @@ beforeAll(async () => {
   a = w.alpha;
   const tok = a.pm.accessToken;
   const p1 = a.p1;
+  p1Head = await bookingChargeHead(h, p1, a.admin.accessToken);
   await setLevels(h, p1, tok);
   await node(h, p1, tok, { name: 'Tower A' });
   await unitType(h, p1, tok, 'Flat', 'flat');
@@ -282,6 +285,7 @@ describe('BR-BKG-08 later edits of hours, buffer, slot length, price and policy 
       await putAmenityWrite(h, `/properties/${a.p1}/amenities/${id}/price-rules`, tok, {
         basis: 'per_slot',
         standard: '99900',
+        chargeHeadId: p1Head,
       }),
       200,
     );

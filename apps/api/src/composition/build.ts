@@ -54,13 +54,28 @@ import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
 import {
   BlackoutImpactService,
   BookingLifecycleService,
+  BookingDepositService,
+  BookingPaymentService,
   BookingService,
+  type BookingCheckout as BookingCheckoutPort,
   CatalogueService,
   SlotService,
   type AmenityPhotoStorage,
+  type BookingCharges,
+  type BookingCredit,
+  type BookingStanding,
+  type Deadline,
   type BookingsDeps,
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
+// I6 slice 1 (OQ-208, ADR-0005): Bookings reaches Receivables' booking charge only through receivables' public.ts.
+import {
+  AccountStandingQuery,
+  AdvanceCreditQuery,
+  BookingChargeQuery,
+  BookingCheckout,
+  BookingStaffPayments,
+} from '@propsquare/application-receivables/public';
 import {
   areaHundredths,
   AccountService,
@@ -351,31 +366,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const residency = new ResidencyService(residencyDeps);
   const registration = new RegistrationService(residencyDeps);
 
-  const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
-  const bookingsDeps: BookingsDeps = {
-    uow: bookingsUow,
-    denials,
-    ids,
-    clock,
-    properties: {
-      find: async (t, p) => {
-        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
-        return brief ? { timezone: brief.timezone, hasUnits: brief.hasUnits } : null;
-      },
-    },
-    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
-    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
-    structure: { ancestry: (t, p, nodeIds) => registryQueries.getStructureAncestry(t, p, nodeIds) },
-    digest: new Sha256TermsDigest(),
-    members: residencyQueries,
-    photos: uploads,
-  };
-  const catalogue = new CatalogueService(bookingsDeps);
-  const slots = new SlotService(bookingsDeps);
-  const bookings = new BookingService(bookingsDeps);
-  const lifecycle = new BookingLifecycleService(bookingsDeps);
-  const blackoutImpact = new BlackoutImpactService(bookingsDeps);
-
   // I4 slice 1 (RWA-01): bank details are sealed with the receivables key; a development fallback only outside production.
   const receivablesKek = parseReceivablesKek(secret(env, 'RECEIVABLES_KEK', env.RECEIVABLES_KEK, DEV_RECEIVABLES_KEK));
   const receivablesDeps: ReceivablesDeps = {
@@ -464,6 +454,138 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
         })),
     },
   };
+  // I6 slice 1 (OQ-208, F9): Receivables' published BookingChargeQuery is built from the receivables dependencies before
+  // the bookings dependencies that bind it as their BookingCharges port (no forward reference).
+  const bookingChargeQuery = new BookingChargeQuery(receivablesDeps);
+  const bookingCharges: BookingCharges = {
+    price: (input) => bookingChargeQuery.price(input),
+    usableChargeHeads: (t, p, chargeHeadIds) => bookingChargeQuery.usableChargeHeads(t, p, chargeHeadIds),
+  };
+  /** BR-ACC-02: residency's facts about the signed-in consumer, read in one batched query per request. */
+  const consumerFacts = {
+    consumerFacts: async (i: { tenantId: string; propertyId: string; userId: string; asOf: Date }) => {
+      const f = await residencyQueries.consumerFactsForUser(i);
+      return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
+    },
+  };
+  // I6 slice 2 (OQ-213): Receivables' published usable-credit query, bound as the bookings BookingCredit port. Fix F1 (R11,
+  // R12, OQ-94): it reads residency's facts for the consumer and decides which accounts' credit they may see.
+  const advanceCreditQuery = new AdvanceCreditQuery(receivablesDeps, consumerFacts);
+  const bookingCredit: BookingCredit = { usable: (input) => advanceCreditQuery.usable(input) };
+  // I6 slice 7 (BR-BKG-06, OQ-219, ADR-0005): Receivables' published, read-only AccountStanding query, bound as the bookings
+  // BookingStanding port; Bookings reads it once per creation outside every transaction, bounded in time by the deadline below.
+  const accountStandingQuery = new AccountStandingQuery(receivablesDeps);
+  // Fix F3 (OQ-219, OQ-290): the deadline is validated platform configuration; the database cancels the read (statement and lock
+  // timeout, set transaction-locally) 200 ms before it, so that a late read stops working instead of running on unseen.
+  const standingTimeoutMs = env.BOOKINGS_DEFAULTER_STANDING_TIMEOUT_MS;
+  const bookingStanding: BookingStanding = {
+    forParties: (input) =>
+      accountStandingQuery.forParties({ ...input, statementTimeoutMs: Math.max(1, standingTimeoutMs - 200) }),
+  };
+  const bookingDeadline: Deadline = {
+    within: <T>(work: Promise<T>, ms: number) =>
+      new Promise<T>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          // Fix F2: named TimeoutError, so that the read is reported with reason timeout.
+          const late = new Error('the account standing did not answer in time');
+          late.name = 'TimeoutError';
+          reject(late);
+        }, ms);
+        work.then(
+          (v) => {
+            clearTimeout(timer);
+            resolve(v);
+          },
+          (e: unknown) => {
+            clearTimeout(timer);
+            reject(e instanceof Error ? e : new Error(String(e)));
+          },
+        );
+      }),
+  };
+  // I6 slice 2 fix F6 (NFR-13 pattern): broken booking-charge invariants are counted and alerted with ids only.
+  const bookingsMonitor = new LoggingGatewayMonitor(
+    opts.logger ?? { info: () => undefined, error: () => undefined },
+    opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+  );
+  // I5 slice 4 (PAY-01 to PAY-03, OQ-101; fix m14, OQ-143): the gateway named by PAYMENT_GATEWAY (the deterministic fake by
+  // default in development and test; razorpay elsewhere, fake refused there at startup) and the NFR-13 monitor. The webhook
+  // path names its tenant, so the API holds no ps_system pool for it (ADR-0016 as reworked).
+  const paymentGateway: PaymentGateway =
+    opts.paymentGateway ??
+    createPaymentGateway(paymentGatewayChoice(env.NODE_ENV, env.PAYMENT_GATEWAY), receivablesDeps.gatewaySecrets);
+  const monitorLogger = opts.logger ?? { info: () => undefined, error: () => undefined };
+  const gatewayMonitor: GatewayMonitor =
+    opts.gatewayMonitor ??
+    new LoggingGatewayMonitor(
+      monitorLogger,
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    );
+  const onlinePayments = new OnlinePaymentService(
+    receivablesDeps,
+    new ReceiptTokenVault(receivablesKek),
+    consumerFacts,
+    paymentGateway,
+    gatewayMonitor,
+  );
+  // I6 slice 3 (BKG-04, PAY-01, OQ-147): Receivables' published booking checkout command, bound as the bookings
+  // BookingCheckout port (the I5 online order with purpose booking; built before the bookings dependencies that bind it).
+  // I6 slice 6 (BKG-06, OQ-214, OQ-215): the staff booking commands (offline payment, add to the next invoice) ride on it.
+  const bookingCheckoutCommand = new BookingCheckout(
+    onlinePayments,
+    new BookingStaffPayments(receivablesDeps, new ReceiptTokenVault(receivablesKek)),
+  );
+  // I6 slice 3 fix F3 / F6: a replay reads the order state live; the quote and order carry the I5 convenience fee.
+  // I6 slice 4 (OQ-213, OQ-229): the order carries the booking's charge snapshot beside its request; pay from credit reserves
+  // and releases the account's credit through the same published command.
+  const bookingCheckout: BookingCheckoutPort = {
+    openOrder: (input, extra) => bookingCheckoutCommand.openOrder(input, extra),
+    reserveCredit: (input) => bookingCheckoutCommand.reserveCredit(input),
+    releaseCredit: (input) => bookingCheckoutCommand.releaseCredit(input),
+    // Fix F13 (R14, OQ-253): Receivables' published read guarding the payment option switch.
+    paymentActivity: (input) => bookingCheckoutCommand.paymentActivity(input),
+    orderState: (input) => bookingCheckoutCommand.orderState(input),
+    convenienceFees: (input) => bookingCheckoutCommand.convenienceFees(input),
+    // I6 slice 6 (BKG-06): staff offline payment and add to the next invoice, and the booking reads' payment references.
+    offlinePlan: (input) => bookingCheckoutCommand.offlinePlan(input),
+    recordOffline: (input) => bookingCheckoutCommand.recordOffline(input),
+    chargeToInvoice: (input) => bookingCheckoutCommand.chargeToInvoice(input),
+    paymentRefs: (input) => bookingCheckoutCommand.paymentRefs(input),
+  };
+  const bookingsUow = new PgBookingsUnitOfWork({ pool, ...auditDeps });
+  const bookingsDeps: BookingsDeps = {
+    uow: bookingsUow,
+    denials,
+    ids,
+    clock,
+    properties: {
+      find: async (t, p) => {
+        const brief = (await tenancyQueries.getProperties(t, [p]))[0];
+        return brief ? { timezone: brief.timezone, hasUnits: brief.hasUnits } : null;
+      },
+    },
+    modules: { isEnabled: (t, p, m) => tenancyQueries.isModuleEnabled(t, p, m) },
+    flags: { isEnabled: async (t, key) => (await tenancyQueries.getFlags(t))[key] === true },
+    structure: { ancestry: (t, p, nodeIds) => registryQueries.getStructureAncestry(t, p, nodeIds) },
+    digest: new Sha256TermsDigest(),
+    members: residencyQueries,
+    charges: bookingCharges,
+    credit: bookingCredit,
+    standing: bookingStanding,
+    deadline: bookingDeadline,
+    standingTimeoutMs,
+    checkout: bookingCheckout,
+    monitor: bookingsMonitor,
+    photos: uploads,
+  };
+  const catalogue = new CatalogueService(bookingsDeps);
+  const slots = new SlotService(bookingsDeps);
+  const bookings = new BookingService(bookingsDeps);
+  const lifecycle = new BookingLifecycleService(bookingsDeps);
+  const deposits = new BookingDepositService(bookingsDeps);
+  const bookingPayments = new BookingPaymentService(bookingsDeps);
+  const blackoutImpact = new BlackoutImpactService(bookingsDeps);
+
   // OQ-85: the request hash of a receivables write is keyed under a subkey of the receivables key, never a bare SHA-256.
   const receivablesFingerprintKey = deriveFingerprintKey(receivablesKek);
   // I4 slice 7 (API-07): the documents live in the object store of the S3 settings; a local composition without an endpoint keeps them in memory.
@@ -484,26 +606,6 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     linkSeconds: DEFAULT_SIGNED_LINK_SECONDS,
   });
   const unitInvoiceQuery = new UnitInvoiceQuery(receivablesDeps);
-  /** BR-ACC-02: residency's facts about the signed-in consumer, read in one batched query per request. */
-  const consumerFacts = {
-    consumerFacts: async (i: { tenantId: string; propertyId: string; userId: string; asOf: Date }) => {
-      const f = await residencyQueries.consumerFactsForUser(i);
-      return { memberId: f.memberId, activeUnitIds: new Set(f.activeUnitIds) };
-    },
-  };
-  // I5 slice 4 (PAY-01 to PAY-03, OQ-101; fix m14, OQ-143): the gateway named by PAYMENT_GATEWAY (the deterministic fake by
-  // default in development and test; razorpay elsewhere, fake refused there at startup) and the NFR-13 monitor. The webhook
-  // path names its tenant, so the API holds no ps_system pool for it (ADR-0016 as reworked).
-  const paymentGateway: PaymentGateway =
-    opts.paymentGateway ??
-    createPaymentGateway(paymentGatewayChoice(env.NODE_ENV, env.PAYMENT_GATEWAY), receivablesDeps.gatewaySecrets);
-  const monitorLogger = opts.logger ?? { info: () => undefined, error: () => undefined };
-  const gatewayMonitor: GatewayMonitor =
-    opts.gatewayMonitor ??
-    new LoggingGatewayMonitor(
-      monitorLogger,
-      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
-    );
   const staffNames = createStaffNameQueries(identityUow);
   const receivables = {
     entities: new CollectingEntityService(receivablesDeps),
@@ -519,14 +621,10 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       new ReceiptTokenVault(receivablesKek),
       consumerFacts,
       instrumentUploads,
-    ),
-    online: new OnlinePaymentService(
-      receivablesDeps,
-      new ReceiptTokenVault(receivablesKek),
-      consumerFacts,
-      paymentGateway,
+      // I6 slice 5 fix F1 (NFR-13): a refunded booking invoice a reversal left owing is alerted (ids only).
       gatewayMonitor,
     ),
+    online: onlinePayments,
     series: new NumberSeriesService(receivablesDeps),
     invoices: new InvoiceService(receivablesDeps),
     accounts: new AccountService(receivablesDeps),
@@ -603,7 +701,11 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       slots,
       bookings,
       lifecycle,
+      deposits,
+      bookingPayments,
       receivables,
+      // I6 slice 1 (OQ-208): Receivables' published booking-charge query as Bookings sees it (integration tests read it).
+      bookingCharges,
       notifications,
     },
     pool,

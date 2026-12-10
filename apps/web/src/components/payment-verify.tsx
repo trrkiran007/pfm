@@ -9,9 +9,40 @@ import { Button, Card } from './ui';
 import { api } from '../lib/api';
 import { createAttempt } from '../lib/idempotency';
 import { returnOutcome, verifyRequest } from '../lib/payments/checkout';
+import { dismissalView, myPaymentRequest, type DismissalView, type MyPayment } from '../lib/payments/dismissal';
 import { t } from '../lib/i18n';
 
 export type OnlinePayment = ResponseOf<'/api/v1/me/payments/{paymentId}/verify', 'post'>;
+
+/** What the outcome card shows of a payment: the verify answer or the consumer's own read (I6 slice 0, OQ-183). */
+export type OutcomePayment = Pick<OnlinePayment, 'amountMinor' | 'currency'> & {
+  readonly state: OnlinePayment['state'] | MyPayment['state'];
+  readonly receipt: { readonly number: string } | null;
+};
+
+/**
+ * I6 slice 0 (OQ-183, PAY-03): after a dismissed checkout the page asks the server for the payment by its id
+ * (`GET /me/payments/{paymentId}`) and shows what it answers; a 404 means there is no such payment. Never a client decision.
+ */
+export function useMyPayment(paymentId: string, propertyId: string) {
+  const [view, setView] = useState<DismissalView | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const read = useCallback(async (): Promise<DismissalView> => {
+    setBusy(true);
+    let next: DismissalView;
+    try {
+      next = dismissalView(await api.GET('/api/v1/me/payments/{paymentId}', myPaymentRequest(paymentId, propertyId)));
+    } catch {
+      next = dismissalView(null);
+    }
+    setBusy(false);
+    setView(next);
+    return next;
+  }, [paymentId, propertyId]);
+
+  return { view, busy, read };
+}
 
 /**
  * PAY-03 / BR-PAY-01 (I5 slice 8 fix, owner ruling Q1): the one verify step of both checkout paths. The fake step's return page
@@ -60,11 +91,14 @@ export function PaymentOutcome({
   busy,
   failedAttempt,
   onCheckAgain,
+  helpKey,
 }: {
-  payment: OnlinePayment;
+  payment: OutcomePayment;
   busy: boolean;
   failedAttempt: boolean;
   onCheckAgain: () => void;
+  /** I6 slice 0 (OQ-183): the help under a waiting outcome after a dismissal ("not paid yet"); else the usual help. */
+  helpKey?: string | null;
 }) {
   const outcome = returnOutcome(payment.state);
   return (
@@ -81,7 +115,7 @@ export function PaymentOutcome({
         )}
         {outcome === 'waiting' && (
           <div className="flex flex-col gap-2">
-            <p>{failedAttempt ? t('payments.return.failedAttempt') : t('payments.return.waitingHelp')}</p>
+            <p>{failedAttempt ? t('payments.return.failedAttempt') : t(helpKey ?? 'payments.return.waitingHelp')}</p>
             <div>
               <Button type="button" variant="secondary" disabled={busy} onClick={onCheckAgain}>
                 {t('payments.return.checkAgain')}

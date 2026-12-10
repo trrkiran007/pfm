@@ -448,6 +448,8 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
     basis: 'free' | 'per_slot';
     rate: bigint;
     deposit: bigint;
+    /** I6 slice 1 (AMN-04, OQ-208): the charge head a paid rule's fee is taxed under. */
+    chargeHeadId?: string;
   }> = [
     {
       propertyId: green,
@@ -464,6 +466,8 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
       basis: 'per_slot',
       rate: 150_000n,
       deposit: 500_000n,
+      // OQ-208: Green Meadows' 18 per cent head (created in 4b, before the amenities).
+      chargeHeadId: greenHead,
     },
     {
       propertyId: green,
@@ -542,7 +546,14 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
         ta,
         c.propertyId,
         seeded.id,
-        { basis: c.basis, standardMinor: c.rate, depositMinor: c.deposit, weekendMinor: null, peak: null },
+        {
+          basis: c.basis,
+          standardMinor: c.rate,
+          depositMinor: c.deposit,
+          weekendMinor: null,
+          peak: null,
+          chargeHeadId: c.chargeHeadId ?? null,
+        },
         hours.amenityVersion,
         meta,
       ),
