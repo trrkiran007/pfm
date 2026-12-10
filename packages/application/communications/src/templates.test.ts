@@ -1,4 +1,11 @@
-import type { AuditEntry, IdempotencyClaim, RequestMeta } from '@propsquare/application-kernel';
+import {
+  abort,
+  appError,
+  AppErrorCodes,
+  type AuditEntry,
+  type IdempotencyClaim,
+  type RequestMeta,
+} from '@propsquare/application-kernel';
 import {
   NOTICE_CATALOGUE,
   type ChannelKind,
@@ -77,7 +84,7 @@ interface World {
   mappings: StoredWhatsAppMapping[];
   audit: AuditEntry[];
   denials: unknown[];
-  idem: Map<string, { hash: string; status: number; body: unknown }>;
+  idem: Map<string, { hash: string; status: number | null; body: unknown }>;
   openTx: number;
   sent: { channel: ChannelKind; to: string; insideTx: boolean; payload: unknown }[];
   facts: PropertyMessagingFacts[];
@@ -191,14 +198,26 @@ function deps(): CommunicationsDeps {
         },
       },
       audit: { record: async (e) => void w.audit.push(e) },
+      // I7 slice 1 fix (R7 / OQ-349): revisions are recorded; the fix pass's revision tests live in templates-gaps.test.ts.
+      revisions: { append: async () => undefined },
+      // R10 / OQ-352: the claim is committed before the provider call (status null) and released on a failure.
       idempotency: {
         claim: async (c: IdempotencyClaim) => {
-          const stored = w.idem.get(`${c.tenantId}:${c.actorId}:${c.key}`);
-          if (!stored) return { kind: 'proceed' };
-          if (stored.hash !== c.requestHash) throw new Error('reused');
+          const k = `${c.tenantId}:${c.actorId}:${c.key}`;
+          const stored = w.idem.get(k);
+          if (!stored) {
+            w.idem.set(k, { hash: c.requestHash, status: null, body: null });
+            return { kind: 'proceed' };
+          }
+          if (stored.hash !== c.requestHash) abort(appError(AppErrorCodes.IDEMPOTENCY_KEY_REUSED, 'reused'));
+          if (stored.status === null) abort(appError(AppErrorCodes.IDEMPOTENCY_IN_PROGRESS, 'in progress'));
           return { kind: 'replay', status: stored.status, body: stored.body };
         },
         complete: async (c, r) => void w.idem.set(`${c.tenantId}:${c.actorId}:${c.key}`, { hash: c.requestHash, ...r }),
+        release: async (c) => {
+          const k = `${c.tenantId}:${c.actorId}:${c.key}`;
+          if (w.idem.get(k)?.status === null) w.idem.delete(k);
+        },
       },
     };
   };
@@ -217,10 +236,6 @@ function deps(): CommunicationsDeps {
         } finally {
           w.openTx -= 1;
         }
-      },
-      storedIdempotency: async (scope, actorId, key) => {
-        const s = w.idem.get(`${scope.tenantId}:${actorId}:${key}`);
-        return s ? { requestHash: s.hash, statusCode: s.status, response: s.body } : null;
       },
     },
     denials: { recordDenied: async (d) => void w.denials.push(d) },
@@ -438,7 +453,7 @@ describe('COM-05 PUT notification-templates/{templateId}', () => {
     expect(!r.ok && r.error.code).toBe('VERSION_CONFLICT');
   });
 
-  it('COM-05: an unknown merge field is 422 TEMPLATE_MERGE_FIELD_UNKNOWN and nothing is written', async () => {
+  it('COM-05: an unknown merge field is 400 TEMPLATE_MERGE_FIELD_UNKNOWN and nothing is written', async () => {
     const r = await svc.update(
       actor('PROPERTY_MANAGER'),
       PROPERTY,
@@ -563,7 +578,7 @@ describe('COM-05 POST notification-templates/{templateId}/reset', () => {
 });
 
 describe('COM-05 POST notification-templates/{templateId}/preview', () => {
-  it('COM-05: an email preview renders the stored template with synthetic sample data, escaped HTML included', async () => {
+  it('COM-05: an email preview renders the stored template with synthetic sample data (the HTML equals the text when nothing needs escaping)', async () => {
     const r = await svc.preview(actor('PROPERTY_MANAGER'), PROPERTY, emailOf('booking.confirmed'), {}, meta);
     expect(r.ok && r.value.rendered).toEqual({
       channel: 'email',
@@ -573,7 +588,7 @@ describe('COM-05 POST notification-templates/{templateId}/preview', () => {
     });
   });
 
-  it('COM-05: a draft is previewed before saving; an unknown field in it is 422', async () => {
+  it('COM-05: a draft is previewed before saving; an unknown field in it is 400 TEMPLATE_MERGE_FIELD_UNKNOWN', async () => {
     const ok = await svc.preview(
       actor('PROPERTY_MANAGER'),
       PROPERTY,
