@@ -37,3 +37,11 @@ export { BookingSettlement, BOOKING_SETTLEMENT_CONSUMER, BOOKING_SETTLEMENT_EVEN
 // I6 slice 7 (BR-BKG-06, AMN-05, OQ-20, OQ-219): the standing of parties' accounts (account, oldest overdue due date), batched.
 // Fix F9: only what Bookings uses (no amounts, no lookup by account id).
 export { AccountStandingQuery, type PartyStanding, type PartyStandingRequest } from './account-standing-query';
+/** I7 slice 3 (COM-01): what a notice shows about an invoice, receipt or payment (see notice-display-query.ts). */
+export {
+  createNoticeDisplayQueries,
+  type InvoiceNoticeFact,
+  type NoticeDisplayQueries,
+  type PaymentNoticeFact,
+  type ReceiptNoticeFact,
+} from './notice-display-query';

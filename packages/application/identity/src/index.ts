@@ -7,4 +7,5 @@ export * from './member-invitation-request';
 export * from './queries';
 export * from './public';
 export * from './staff-names';
+export * from './staff-recipients';
 export * from './user-contacts';

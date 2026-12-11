@@ -15,3 +15,4 @@ export * from './payment-order';
 export * from './payment-saga';
 export * from './refunds';
 export * from './deposit-release';
+export * from './notice-display-query';

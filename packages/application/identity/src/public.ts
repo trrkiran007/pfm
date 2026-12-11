@@ -45,5 +45,7 @@ export interface UserProfile {
 
 /** I5 slice 6 (RCT-03): staff display names by user id (a published query; see staff-names.ts). */
 export type { StaffNameQueries } from './staff-names';
+/** I7 slice 3 (OQ-332): the staff a notice audience reaches, by permission and property (see staff-recipients.ts). */
+export type { StaffRecipientQueries } from './staff-recipients';
 /** I7 slice 1 (COM-05): users' verified contacts by user id (a published query; see user-contacts.ts). */
 export type { UserContactQueries, VerifiedContacts } from './user-contacts';
