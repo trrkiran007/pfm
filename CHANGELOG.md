@@ -15,8 +15,19 @@ All notable changes, with requirement IDs. Iterations are tagged `v0.1.0-i<n>`.
 - WhatsApp template mappings with approval status and a platform sync (COM-15, OQ-334).
 - `notification_template` permission; unknown merge fields answer 400 `TEMPLATE_MERGE_FIELD_UNKNOWN` (OQ-351, OQ-353).
 
+### Added (I7 slice 2: channel policy, preferences, consent and metering)
+- Channel decision per BR-COM-01 with skip reasons; resident notification preferences with in-app always on for invoice and receipt notices (COM-06, BR-COM-01, OQ-324, OQ-359).
+- Recorded WhatsApp consent with who, when and source, append-only (NFR-10, OQ-330).
+- Per-property communication channels within the plan; 422 `CHANNEL_NOT_IN_PLAN` (COM-08, OQ-358).
+- Monthly notification usage per tenant with one alert at 100% of the plan; usage read for tenant admins (BR-COM-06, OQ-336, OQ-362).
+- Preferences seeded from member events, copied from the I2 email setting until a direct save, and backfilled for existing members (OQ-329, OQ-357, OQ-360, OQ-361); 422 `ACTIVE_PROPERTY_REQUIRED` (OQ-363).
+
+### Changed (I7 slice 2)
+- A property's `notificationTypes` can no longer be set through `PATCH /properties/{id}/settings` (400); types follow the template and plan (OQ-364).
+
 ### Fixed (merged from main)
 - Booking pages ignore stale availability answers (OQ-356, BR-BKG-06); the RCT-07 concurrent copy-render test accepts the legitimate `current` answer (OQ-347).
+- The browser journeys no longer wait on requests of a page that was replaced, which timed out under load (OQ-366).
 
 ## v0.1.0-i6.1 — I6 hotfix (2026-12-10)
 
