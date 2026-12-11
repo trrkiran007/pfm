@@ -10,6 +10,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import {
   ChannelSettingsService,
   CommunicationsEvents,
+  PREFERENCE_BACKFILL_CONSUMER,
+  PreferenceBackfill,
   PreferenceSeeder,
   PreferenceService,
   RecordedWhatsAppConsent,
@@ -72,6 +74,7 @@ interface PrefRow {
   entries: PreferenceEntry[];
   version: number;
   mirrored: number | null;
+  directEditedAt: Date | null;
 }
 interface World {
   prefs: PrefRow[];
@@ -89,6 +92,14 @@ interface World {
   planChannels: string[];
   limit: number | null;
   memberOf: Map<string, string>;
+  backfill: {
+    tenantId: string;
+    memberId: string;
+    propertyId: string;
+    notificationPrefs: { email: boolean; sms: boolean; push: boolean };
+    version: number;
+  }[];
+  backfillPages: number;
 }
 let w: World;
 
@@ -107,20 +118,30 @@ function txFor(scope: CommunicationsScope): CommunicationsSettingsTx {
               version: row.version,
               updatedAt: NOW,
               mirroredMemberVersion: row.mirrored,
+              directEditedAt: row.directEditedAt,
             }
           : null;
       },
-      async insert(r, propertyId, entries, mirrored) {
+      async insert(r, propertyId, entries, mirrored, directEditedAt = null) {
         if (w.prefs.some((p) => p.tenantId === tenant && p.key === rkey(r))) return false;
-        w.prefs.push({ tenantId: tenant, key: rkey(r), propertyId, entries: [...entries], version: 1, mirrored });
+        w.prefs.push({
+          tenantId: tenant,
+          key: rkey(r),
+          propertyId,
+          entries: [...entries],
+          version: 1,
+          mirrored,
+          directEditedAt,
+        });
         return true;
       },
-      async replace(r, _p, entries, expected, mirrored) {
+      async replace(r, _p, entries, expected, mirrored, directEditedAt = null) {
         const row = w.prefs.find((p) => p.tenantId === tenant && p.key === rkey(r));
         if (!row || row.version !== expected) return false;
         row.entries = [...entries];
         row.version += 1;
         row.mirrored = mirrored;
+        row.directEditedAt = directEditedAt;
         return true;
       },
     },
@@ -164,7 +185,10 @@ function txFor(scope: CommunicationsScope): CommunicationsSettingsTx {
       },
     },
     usage: {
-      async lockMonth() {},
+      // R17 (OQ-362): the advisory lock is gone; the unique alert marker is the only once-guard.
+      async lockMonth() {
+        throw new Error('R17: metering takes no month lock');
+      },
       async increment(month, channel, by) {
         const k = `${tenant}|${month}|${channel}`;
         w.counts.set(k, (w.counts.get(k) ?? 0) + by);
@@ -285,6 +309,8 @@ beforeEach(() => {
     planChannels: ['in_app', 'email', 'whatsapp'],
     limit: 3,
     memberOf: new Map([[`${TENANT}|${PROPERTY}|${USER}`, MEMBER]]),
+    backfill: [],
+    backfillPages: 0,
   };
 });
 
@@ -704,5 +730,365 @@ describe('OQ-329 PreferenceSeeder (residency events into Communications)', () =>
     expect(w.prefs.map((p) => p.tenantId)).toEqual([OTHER_TENANT]);
     const r = await new PreferenceService(deps()).get(actor('CONSUMER'), meta);
     expect(r.ok && r.value.version).toBe(0);
+  });
+});
+
+// ---- proposed (kills M33, M42): append to packages/application/communications/src/settings.test.ts
+describe('BR-COM-06 / OQ-329 proposed edge cases', () => {
+  it('BR-COM-06: one alert per tenant and month even when the plan limit rises mid-month and is crossed again', async () => {
+    const u = new UsageService(deps());
+    w.limit = 2;
+    for (let i = 0; i < 2; i++) await u.recordAccepted({ tenantId: TENANT, channel: 'email', at: NOW });
+    expect(w.alerts).toHaveLength(1);
+    w.limit = 4; // plan upgraded mid-month
+    const outs = [];
+    for (let i = 0; i < 2; i++) outs.push(await u.recordAccepted({ tenantId: TENANT, channel: 'email', at: NOW }));
+    expect(outs.map((o) => o.alerted)).toEqual([false, false]);
+    expect(w.outbox.filter((e) => e.type === CommunicationsEvents.PlanLimitReached)).toHaveLength(1);
+    expect(w.monitor.filter((m) => m.kind === 'alert')).toHaveLength(1);
+  });
+
+  it('OQ-329: a prefs-changed event whose email flag did not change (sms or push only) changes nothing and bumps no version', async () => {
+    const s = new PreferenceSeeder(deps());
+    const base = {
+      consumer: 'communications.preferences-mirror',
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      memberId: MEMBER,
+    };
+    await s.memberCreated({ ...base, consumer: 'communications.preferences-seeder', eventId: ID(7001), legacy: null });
+    const r = await s.legacyPrefsChanged({
+      ...base,
+      eventId: ID(7002),
+      memberVersion: 2,
+      before: { email: true, sms: false, push: true },
+      after: { email: true, sms: true, push: true },
+    });
+    expect(r).toEqual({ ok: true, value: { duplicate: false, applied: false } });
+    expect(w.prefs[0]?.version).toBe(1);
+    expect(w.audit.filter((a) => a.action === 'communications.preferences.mirrored')).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------- I7 slice 2 fix pass (owner rulings R14 to R17) ----------------
+
+describe('R16 / OQ-361 a direct save makes the set authoritative (later I2 mirrors are ignored)', () => {
+  const base = { tenantId: TENANT, propertyId: PROPERTY, memberId: MEMBER };
+  const off = [{ type: 'announcement', channel: 'email', enabled: false }] as const;
+
+  it('R16 / OQ-329: a mirror of an older profile edit delivered after the member set announcement/email off leaves the newer choice', async () => {
+    const s = new PreferenceSeeder(deps());
+    await s.memberCreated({
+      ...base,
+      consumer: 'communications.preferences-seeder',
+      eventId: ID(8001),
+      legacy: { email: false, sms: false, push: true },
+    });
+    // t1: the member edits the profile (email false -> true, member v2); the event is delayed.
+    // t2: the member turns announcement email off through COM-06.
+    const put = await new PreferenceService(deps()).put(
+      actor('CONSUMER'),
+      { version: 1, changes: [...off], whatsappConsent: null },
+      meta,
+    );
+    expect(put.ok).toBe(true);
+    // t3: the delayed t1 mirror arrives.
+    const late = await s.legacyPrefsChanged({
+      ...base,
+      consumer: 'communications.preferences-mirror',
+      eventId: ID(8002),
+      memberVersion: 2,
+      before: { email: false, sms: false, push: true },
+      after: { email: true, sms: false, push: true },
+    });
+    expect(late).toEqual({ ok: true, value: { duplicate: false, applied: false } });
+    const view = await new PreferenceService(deps()).get(actor('CONSUMER'), meta);
+    expect(view.ok && entry(view.value, 'announcement', 'email')?.enabled).toBe(false);
+    expect(view.ok && view.value.version).toBe(2);
+  });
+
+  it('R16 / OQ-361: in order, an I2 email toggle after a direct save changes nothing (no version, no audit)', async () => {
+    const s = new PreferenceSeeder(deps());
+    await s.memberCreated({ ...base, consumer: 'communications.preferences-seeder', eventId: ID(8101), legacy: null });
+    const put = await new PreferenceService(deps()).put(
+      actor('CONSUMER'),
+      { version: 1, changes: [...off], whatsappConsent: null },
+      meta,
+    );
+    expect(put.ok).toBe(true);
+    expect(w.prefs[0]?.directEditedAt).toEqual(NOW);
+    const r = await s.legacyPrefsChanged({
+      ...base,
+      consumer: 'communications.preferences-mirror',
+      eventId: ID(8102),
+      memberVersion: 3,
+      before: { email: true, sms: false, push: true },
+      after: { email: false, sms: false, push: true },
+    });
+    expect(r).toEqual({ ok: true, value: { duplicate: false, applied: false } });
+    expect(w.prefs[0]).toMatchObject({ version: 2, directEditedAt: NOW });
+    expect(w.prefs[0]!.entries.find((e) => e.type === 'invitation' && e.channel === 'email')?.enabled).toBe(true);
+    expect(w.audit.filter((a) => a.action === 'communications.preferences.mirrored')).toHaveLength(0);
+  });
+
+  it('R16 / OQ-361: a seed (member.created or backfill) after a direct save changes nothing', async () => {
+    const put = await new PreferenceService(deps()).put(
+      actor('CONSUMER'),
+      { version: 0, changes: [...off], whatsappConsent: null },
+      meta,
+    );
+    expect(put.ok).toBe(true);
+    const r = await new PreferenceSeeder(deps()).memberCreated({
+      ...base,
+      consumer: 'communications.preferences-seeder',
+      eventId: ID(8201),
+      legacy: { email: false, sms: false, push: false },
+    });
+    expect(r).toEqual({ ok: true, value: { duplicate: false, seeded: false } });
+    expect(w.prefs[0]).toMatchObject({ version: 1, directEditedAt: NOW });
+  });
+
+  it('R16 / OQ-361: seeding and mirroring never mark a set authoritative', async () => {
+    const s = new PreferenceSeeder(deps());
+    await s.memberCreated({ ...base, consumer: 'communications.preferences-seeder', eventId: ID(8301), legacy: null });
+    await s.legacyPrefsChanged({
+      ...base,
+      consumer: 'communications.preferences-mirror',
+      eventId: ID(8302),
+      memberVersion: 2,
+      before: { email: true, sms: false, push: true },
+      after: { email: false, sms: false, push: true },
+    });
+    expect(w.prefs[0]).toMatchObject({ version: 2, mirrored: 2, directEditedAt: null });
+  });
+});
+
+describe('R17 / OQ-362 metering: at or above the limit, the marker is the only guard', () => {
+  it('R17 / OQ-362: no month lock is taken; the send that reaches the limit alerts once', async () => {
+    const u = new UsageService(deps());
+    const outs = [];
+    for (let i = 0; i < 4; i++) outs.push(await u.recordAccepted({ tenantId: TENANT, channel: 'email', at: NOW }));
+    expect(outs.map((o) => o.alerted)).toEqual([false, false, true, false]);
+    expect(w.alerts).toHaveLength(1);
+  });
+
+  it('R17 / OQ-362: a plan downgraded mid-month below the month total alerts once, on the next send', async () => {
+    const u = new UsageService(deps());
+    w.limit = 10;
+    for (let i = 0; i < 6; i++) await u.recordAccepted({ tenantId: TENANT, channel: 'email', at: NOW });
+    expect(w.alerts).toHaveLength(0);
+    w.limit = 5; // downgrade: the tenant is already above the new limit
+    const first = await u.recordAccepted({ tenantId: TENANT, channel: 'whatsapp', at: NOW });
+    const second = await u.recordAccepted({ tenantId: TENANT, channel: 'email', at: NOW });
+    expect([first.alerted, second.alerted]).toEqual([true, false]);
+    expect(w.alerts.map((a) => a.marker)).toMatchObject([{ limit: 5, totalAtAlert: 7 }]);
+    expect(w.outbox.filter((e) => e.type === CommunicationsEvents.PlanLimitReached)).toHaveLength(1);
+    expect(w.monitor.filter((m) => m.kind === 'alert')).toHaveLength(1);
+  });
+});
+
+describe('R14 m3 a consumer without a member in an active property', () => {
+  it('R14 m3: a consumer with no active property is 422 ACTIVE_PROPERTY_REQUIRED on GET and PUT (no user-scoped matrix)', async () => {
+    const s = new PreferenceService(deps());
+    const c = actor('CONSUMER', { activePropertyId: null });
+    const g = await s.get(c, meta);
+    expect(!g.ok && g.error.code).toBe('ACTIVE_PROPERTY_REQUIRED');
+    const p = await s.put(c, { version: 0, changes: [], whatsappConsent: null }, meta);
+    expect(!p.ok && p.error.code).toBe('ACTIVE_PROPERTY_REQUIRED');
+    expect(w.prefs).toHaveLength(0);
+  });
+
+  it('R14 m3: a consumer whose active property holds no member of theirs is 422 ACTIVE_PROPERTY_REQUIRED', async () => {
+    w.memberOf.clear();
+    const g = await new PreferenceService(deps()).get(actor('CONSUMER'), meta);
+    expect(!g.ok && g.error.code).toBe('ACTIVE_PROPERTY_REQUIRED');
+  });
+
+  it('R14 m3: staff without an active property still read their own user matrix', async () => {
+    const g = await new PreferenceService(deps()).get(actor('TENANT_ADMIN', { activePropertyId: null }), meta);
+    expect(g.ok && g.value.recipient).toEqual({ kind: 'user', propertyId: null });
+  });
+});
+
+describe('R14 m4 RecordedWhatsAppConsent reads the member or the user recipient', () => {
+  it('R14 m4: a staff user who is also a resident and consented as the member has consent in that property', async () => {
+    const s = new PreferenceService(deps());
+    const r = await s.put(actor('CONSUMER'), { version: 0, changes: [], whatsappConsent: 'grant' }, meta);
+    expect(r.ok && r.value.recipient.kind).toBe('member');
+    const consent = new RecordedWhatsAppConsent(deps());
+    expect(await consent.hasConsent(TENANT, USER, PROPERTY)).toBe(true);
+    expect(await consent.hasConsent(TENANT, USER, OTHER_PROPERTY)).toBe(false);
+    expect(await consent.hasConsent(TENANT, USER, null)).toBe(false);
+    expect(await consent.hasConsent(OTHER_TENANT, USER, PROPERTY)).toBe(false);
+  });
+});
+
+describe('R14 m6 the consent source seed is not on the public use case', () => {
+  it('R14 m6: the API use case records me_preferences even if a caller passes a fourth argument', async () => {
+    const s = new PreferenceService(deps());
+    await (s.put as (...a: unknown[]) => Promise<unknown>)(
+      actor('CONSUMER'),
+      { version: 0, changes: [], whatsappConsent: 'grant' },
+      meta,
+      'seed',
+    );
+    expect(w.consent.map((c) => c.source)).toEqual(['me_preferences']);
+  });
+
+  it('R14 m6: only an instance built for the seed composition records source seed', async () => {
+    const s = new PreferenceService(deps(), { consentSource: 'seed' });
+    await s.put(actor('CONSUMER'), { version: 0, changes: [], whatsappConsent: 'grant' }, meta);
+    expect(w.consent.map((c) => c.source)).toEqual(['seed']);
+  });
+});
+
+describe('R14 m7 the usage read', () => {
+  it('R14 m7: the usage read needs tenant.settings read and the tenant admin role: property manager and accountant (read holders) are 403', async () => {
+    for (const role of ['PROPERTY_MANAGER', 'ACCOUNTANT'] as const) {
+      const r = await new UsageService(deps()).get(actor(role), {}, meta);
+      expect(!r.ok && r.error, role).toMatchObject({ code: 'FORBIDDEN' });
+    }
+    const ok = await new UsageService(deps()).get(actor('TENANT_ADMIN'), {}, meta);
+    expect(ok.ok).toBe(true);
+  });
+});
+
+describe('R15 / OQ-360 PreferenceBackfill (members created before slice 2)', () => {
+  const M1 = ID(9101);
+  const M2 = ID(9102);
+  const M3 = ID(9103);
+  const source = {
+    async membersForPreferenceBackfill(input: { tenantId: string; after: string | null; limit: number }) {
+      w.backfillPages += 1;
+      const items = w.backfill
+        .filter((m) => m.tenantId === input.tenantId && (input.after === null || m.memberId > input.after))
+        .sort((a, b) => (a.memberId < b.memberId ? -1 : 1))
+        .slice(0, input.limit)
+        .map(({ tenantId: _t, ...m }) => m);
+      return { items, next: items.length === input.limit ? (items.at(-1)?.memberId ?? null) : null };
+    },
+  };
+  const backfill = () => new PreferenceBackfill({ uow: deps().uow, residency: source }, { pageSize: 2 });
+  beforeEach(() => {
+    w.backfill = [
+      {
+        tenantId: TENANT,
+        memberId: M1,
+        propertyId: PROPERTY,
+        notificationPrefs: { email: false, sms: false, push: true },
+        version: 4,
+      },
+      {
+        tenantId: TENANT,
+        memberId: M2,
+        propertyId: PROPERTY,
+        notificationPrefs: { email: true, sms: false, push: true },
+        version: 1,
+      },
+      {
+        tenantId: TENANT,
+        memberId: M3,
+        propertyId: OTHER_PROPERTY,
+        notificationPrefs: { email: true, sms: true, push: true },
+        version: 2,
+      },
+      {
+        tenantId: OTHER_TENANT,
+        memberId: ID(9201),
+        propertyId: PROPERTY,
+        notificationPrefs: { email: true, sms: false, push: true },
+        version: 1,
+      },
+    ];
+  });
+
+  it('R15 / OQ-360: a pre-existing member with the I2 email flag off is seeded with every email entry off; pages are keyset', async () => {
+    const r = await backfill().run(TENANT);
+    expect(r).toEqual({ alreadyDone: false, seeded: 3, pages: 2 });
+    const m1 = w.prefs.find((p) => p.key === `member:${M1}`);
+    expect(m1).toMatchObject({ tenantId: TENANT, propertyId: PROPERTY, version: 1, mirrored: 4, directEditedAt: null });
+    expect(m1!.entries.filter((e) => e.channel === 'email').every((e) => !e.enabled)).toBe(true);
+    expect(
+      w.prefs
+        .find((p) => p.key === `member:${M2}`)!
+        .entries.filter((e) => e.channel === 'email')
+        .every((e) => e.enabled),
+    ).toBe(true);
+    expect(w.prefs.find((p) => p.key === `member:${M3}`)?.propertyId).toBe(OTHER_PROPERTY);
+    expect(w.inbox.has(`${PREFERENCE_BACKFILL_CONSUMER}|${M1}`)).toBe(true);
+  });
+
+  it('R15 / OQ-360: a rerun adds nothing and reads no page (the tenant is marked done)', async () => {
+    await backfill().run(TENANT);
+    const rows = structuredClone(w.prefs);
+    const audits = w.audit.length;
+    const pages = w.backfillPages;
+    const again = await backfill().run(TENANT);
+    expect(again).toEqual({ alreadyDone: true, seeded: 0, pages: 0 });
+    expect(w.prefs).toEqual(rows);
+    expect(w.audit).toHaveLength(audits);
+    expect(w.backfillPages).toBe(pages);
+  });
+
+  it('R15 / OQ-360: an interrupted run resumes without duplicates (per-member inbox rows make each seed once)', async () => {
+    await new PreferenceSeeder(deps()).memberCreated({
+      consumer: PREFERENCE_BACKFILL_CONSUMER,
+      eventId: M1,
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      memberId: M1,
+      legacy: { email: false, sms: false, push: true },
+      memberVersion: 4,
+    });
+    const r = await backfill().run(TENANT);
+    expect(r).toMatchObject({ seeded: 2 });
+    expect(w.audit.filter((a) => a.action === 'communications.preferences.seeded')).toHaveLength(3);
+  });
+
+  it('R15 / OQ-360: a later real residency.member.created.v1 for a backfilled member is a no-op; a member seeded already is left', async () => {
+    await new PreferenceSeeder(deps()).memberCreated({
+      consumer: 'communications.preferences-seeder',
+      eventId: ID(9301),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      memberId: M2,
+      legacy: { email: false, sms: false, push: false },
+    });
+    await backfill().run(TENANT);
+    expect(
+      w.prefs
+        .find((p) => p.key === `member:${M2}`)!
+        .entries.filter((e) => e.channel === 'email')
+        .every((e) => !e.enabled),
+    ).toBe(true);
+    const late = await new PreferenceSeeder(deps()).memberCreated({
+      consumer: 'communications.preferences-seeder',
+      eventId: ID(9302),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      memberId: M1,
+      legacy: { email: true, sms: false, push: true },
+    });
+    expect(late).toEqual({ ok: true, value: { duplicate: false, seeded: false } });
+  });
+
+  it('R15 / OQ-360: the backfill records the member version, so an older in-flight mirror changes nothing', async () => {
+    await backfill().run(TENANT);
+    const r = await new PreferenceSeeder(deps()).legacyPrefsChanged({
+      consumer: 'communications.preferences-mirror',
+      eventId: ID(9401),
+      tenantId: TENANT,
+      propertyId: PROPERTY,
+      memberId: M1,
+      memberVersion: 3,
+      before: { email: true, sms: false, push: true },
+      after: { email: true, sms: true, push: true },
+    });
+    expect(r.ok && r.value.applied).toBe(false);
+  });
+
+  it('NFR-08: the backfill of one tenant writes that tenant only', async () => {
+    await backfill().run(OTHER_TENANT);
+    expect(w.prefs.map((p) => [p.tenantId, p.key])).toEqual([[OTHER_TENANT, `member:${ID(9201)}`]]);
   });
 });

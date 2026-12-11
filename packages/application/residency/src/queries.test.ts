@@ -112,3 +112,66 @@ describe('D2 published occupancy queries use the property-local date (BR-MNY-06)
     ).toEqual([{ unitId: ending.unitId, memberId: ending.memberId }]);
   });
 });
+
+describe('R15 / OQ-360 membersForPreferenceBackfill (published, keyset by id)', () => {
+  const pageArgs: unknown[] = [];
+  const scopes: unknown[] = [];
+  const all = [
+    member('0193a1c2-7b4e-7c1d-9f00-000000000011', 'active'),
+    member('0193a1c2-7b4e-7c1d-9f00-000000000012', 'invited'),
+    member('0193a1c2-7b4e-7c1d-9f00-000000000013', 'suspended'),
+  ].map((m, i) => ({ ...m, version: i + 1, notificationPrefs: { email: i !== 1, sms: false, push: true } }));
+  const queries = createResidencyQueries(
+    {
+      run: async (scope, fn) => {
+        scopes.push(scope);
+        return fn({
+          members: {
+            pageForTenant: async (after: string | null, limit: number) => {
+              pageArgs.push([after, limit]);
+              return all.filter((m) => after === null || m.id > after).slice(0, limit);
+            },
+          },
+        } as never);
+      },
+      resolveJoinCode: async () => null,
+    },
+    new FixedClock(new Date('2026-12-11T05:00:00Z')),
+    zonesOf('Asia/Kolkata'),
+  );
+
+  it('R15 / OQ-360: answers ids, property, the I2 flags and the member version, tenant-wide, with a keyset cursor', async () => {
+    const first = await queries.membersForPreferenceBackfill({ tenantId: TENANT, after: null, limit: 2 });
+    expect(first).toEqual({
+      items: [
+        {
+          memberId: '0193a1c2-7b4e-7c1d-9f00-000000000011',
+          propertyId: PROPERTY,
+          notificationPrefs: { email: true, sms: false, push: true },
+          version: 1,
+        },
+        {
+          memberId: '0193a1c2-7b4e-7c1d-9f00-000000000012',
+          propertyId: PROPERTY,
+          notificationPrefs: { email: false, sms: false, push: true },
+          version: 2,
+        },
+      ],
+      next: '0193a1c2-7b4e-7c1d-9f00-000000000012',
+    });
+    const second = await queries.membersForPreferenceBackfill({ tenantId: TENANT, after: first.next, limit: 2 });
+    expect(second.items.map((m) => m.memberId)).toEqual(['0193a1c2-7b4e-7c1d-9f00-000000000013']);
+    expect(second.next).toBeNull();
+    expect(scopes.at(-1)).toMatchObject({ tenantId: TENANT, propertyId: null, tenantWide: true });
+  });
+
+  it('R15 / OQ-360: the page size is clamped to 1..500', async () => {
+    pageArgs.length = 0;
+    await queries.membersForPreferenceBackfill({ tenantId: TENANT, after: null, limit: 10_000 });
+    await queries.membersForPreferenceBackfill({ tenantId: TENANT, after: null, limit: 0 });
+    expect(pageArgs).toEqual([
+      [null, 500],
+      [null, 1],
+    ]);
+  });
+});

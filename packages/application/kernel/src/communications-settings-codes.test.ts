@@ -11,6 +11,8 @@ describe('COM-06 / COM-08 communications settings error codes', () => {
     ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 422],
     ['CHANNEL_NOT_IN_PLAN', 422],
     ['WHATSAPP_CONSENT_REQUIRED', 422],
+    // R14 m3 (proposed code): a consumer with no member in an active property has no preference matrix to read or change.
+    ['ACTIVE_PROPERTY_REQUIRED', 422],
   ] as const)('COM-06: %s is a documented code answered %i', (code, status) => {
     expect(AppErrorCodes[code]).toBe(code);
     expect(httpStatusFor(code)).toBe(status);

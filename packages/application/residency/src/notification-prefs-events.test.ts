@@ -85,3 +85,17 @@ describe('OQ-329 residency events for Communications preferences', () => {
     expect(t.events).toEqual([]);
   });
 });
+
+// ---- proposed (kills M61): append to packages/application/residency/src/notification-prefs-events.test.ts
+describe('OQ-329 an sms or push only change is still published (proposed)', () => {
+  it('OQ-329: a change of the sms flag alone writes residency.member.notification-prefs-changed.v1', async () => {
+    const t = tx();
+    const before = member();
+    const after = member({
+      version: 2,
+      notificationPrefs: { ...before.notificationPrefs, sms: !before.notificationPrefs.sms },
+    });
+    await memberNotificationPrefsChangedEffects(t.tx, before, after);
+    expect(t.events.map((e) => e.type)).toEqual(['residency.member.notification-prefs-changed.v1']);
+  });
+});

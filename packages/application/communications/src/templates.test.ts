@@ -91,6 +91,7 @@ interface World {
   moduleOn: boolean;
   contacts: Map<string, { email: string | null; mobile: string | null }>;
   consent: boolean;
+  consentAsks: unknown[][];
   limiterCount: number;
   sendResult: ChannelSendResult;
   directory:
@@ -246,7 +247,12 @@ function deps(): CommunicationsDeps {
     contacts: {
       contacts: async (t, ids) => new Map([...w.contacts].filter(([id]) => t === TENANT && ids.includes(id))),
     },
-    consent: { hasConsent: async () => w.consent },
+    consent: {
+      hasConsent: async (...args: unknown[]) => {
+        w.consentAsks.push(args);
+        return w.consent;
+      },
+    },
     email: { send: channel('email') },
     whatsapp: { send: channel('whatsapp') },
     whatsappDirectory: { list: async () => w.directory },
@@ -284,6 +290,7 @@ beforeEach(() => {
     moduleOn: true,
     contacts: new Map([[USER, { email: 'staff.one@example.test', mobile: '+919000000001' }]]),
     consent: false,
+    consentAsks: [],
     limiterCount: 0,
     sendResult: { ok: true, providerMessageId: 'fake-1' },
     directory: { ok: true, templates: [] },
@@ -703,6 +710,12 @@ describe('COM-05 POST notification-templates/{templateId}/test-send (ADR-0007, A
         payload: expect.objectContaining({ providerTemplateName: 'ps_booking_confirmed_v1' }),
       }),
     ]);
+  });
+
+  it('R14 m4 / OQ-330: the WhatsApp test send asks for the caller’s consent in the property (member or user recipient)', async () => {
+    w.consent = true;
+    await svc.testSend(actor('PROPERTY_MANAGER'), PROPERTY, waOf('booking.confirmed'), idem('wa-m4-key-000001'), meta);
+    expect(w.consentAsks).toEqual([[TENANT, USER, PROPERTY]]);
   });
 
   it('OQ-334: an unapproved WhatsApp mapping is never sent (422 TEMPLATE_NOT_APPROVED), consent or not', async () => {
