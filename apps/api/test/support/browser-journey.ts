@@ -69,11 +69,16 @@ export interface BrowserPage {
   bringToFront(): Promise<void>;
   /** I5 slice 8: every request the page makes (the verification page sends no token in a URL). */
   on(event: 'request', handler: (request: { url(): string }) => void): void;
+  /** OQ-366 (additive): a frame committed a navigation (a new document, or a same-document route change). */
+  on(event: 'framenavigated', handler: (frame: object) => void): void;
   /** Fix pass (B3, additive): the page's context (a PDF opened from the page arrives as a new page there). */
   context(): BrowserContext;
 }
 /** OQ-356: what waitIdle reads of a request (Playwright's Request). */
 interface TrackedRequest {
+  /** OQ-366 (additive): method and URL, for the waitIdle error (path only, never the query string). */
+  method(): string;
+  url(): string;
   resourceType(): string;
   isNavigationRequest(): boolean;
   frame(): object;
@@ -91,6 +96,8 @@ export interface BrowserContext {
   waitForEvent(event: 'page'): Promise<BrowserPage>;
   /** OQ-356 (additive): every request of the context's pages, to know what is still in flight. */
   on(event: 'request' | 'requestfinished' | 'requestfailed', handler: (request: TrackedRequest) => void): void;
+  /** OQ-366 (additive): every page the context opens, to see its frames commit new documents. */
+  on(event: 'page', handler: (page: BrowserPage) => void): void;
 }
 interface BrowserInstance {
   newContext(options: {
@@ -440,7 +447,7 @@ export async function startJourney(opts: {
    * OQ-356: the requests each context's pages still have in flight. Playwright's "networkidle" fires once per document, so
    * after the first navigation waitForLoadState('networkidle') no longer waits for the reads a screen starts on a selection.
    */
-  const inFlight = new WeakMap<BrowserContext, Set<TrackedRequest>>();
+  const inFlight = new WeakMap<BrowserContext, Map<TrackedRequest, number>>();
   const frameOf = (r: TrackedRequest) => {
     try {
       return r.frame();
@@ -449,17 +456,42 @@ export async function startJourney(opts: {
     }
   };
   const track = (context: BrowserContext) => {
-    const open = new Set<TrackedRequest>();
+    /** Each open request with the time it started (for the waitIdle error). */
+    const open = new Map<TrackedRequest, number>();
     inFlight.set(context, open);
+    /** OQ-366: frames with a document navigation requested and not yet committed. */
+    const documentPending = new WeakSet<object>();
     context.on('request', (r) => {
       const frame = frameOf(r);
       // A new document in a frame cancels the requests the old one still had open; the browser may not report them.
-      if (frame && r.isNavigationRequest()) for (const o of open) if (frameOf(o) === frame) open.delete(o);
-      if (r.resourceType() !== 'eventsource') open.add(r);
+      if (frame && r.isNavigationRequest()) {
+        for (const o of open.keys()) if (frameOf(o) === frame) open.delete(o);
+        documentPending.add(frame);
+      }
+      if (r.resourceType() !== 'eventsource') open.set(r, Date.now());
     });
+    // OQ-366: the old document keeps running until the new one commits, and what it starts in that gap (a Link prefetch,
+    // a read of a screen it had just routed to) is cancelled with it and never reported finished or failed. When the frame
+    // commits the new document, every request of that frame still open, other than the navigation itself, was the old
+    // document's. A same-document route change (no document request pending) keeps its requests: OQ-356 waits for them.
+    context.on('page', (page) =>
+      page.on('framenavigated', (frame) => {
+        if (!documentPending.has(frame)) return;
+        documentPending.delete(frame);
+        for (const o of open.keys()) if (frameOf(o) === frame && !o.isNavigationRequest()) open.delete(o);
+      }),
+    );
     context.on('requestfinished', (r) => open.delete(r));
-    context.on('requestfailed', (r) => open.delete(r));
+    context.on('requestfailed', (r) => {
+      open.delete(r);
+      // A document request that fails (or turns into a download) commits nothing: the old document stays.
+      const frame = frameOf(r);
+      if (frame && r.isNavigationRequest()) documentPending.delete(frame);
+    });
   };
+  /** OQ-366: what is still open, for the error: method, URL without its query string (no token), age. */
+  const describeOpen = (open: Map<TrackedRequest, number>) =>
+    [...open].map(([r, since]) => `${r.method()} ${r.url().split(/[?#]/)[0]} (${Date.now() - since} ms)`).join('; ');
   /** Idle: no request in flight for IDLE_QUIET_MS (as networkidle, but on every call), then no loading placeholder. */
   const IDLE_QUIET_MS = 500;
   const waitIdle = async (page: BrowserPage) => {
@@ -473,7 +505,7 @@ export async function startJourney(opts: {
         else if (Date.now() - quietSince >= IDLE_QUIET_MS) break;
         if (Date.now() > deadline)
           throw new Error(
-            `waitIdle: ${open.size} request(s) still in flight after 30 s on ${page.url().split('?')[0]}`,
+            `waitIdle: ${open.size} request(s) still in flight after 30 s on ${page.url().split('?')[0]}: ${describeOpen(open)}`,
           );
         await new Promise((ok) => setTimeout(ok, 25));
       }
