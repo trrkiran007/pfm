@@ -181,6 +181,8 @@ describe('OQ-145 / BR-PAY-03 the paid-meanwhile notice: the primary billing cont
     const uow = {
       run: async (_scope: unknown, fn: (tx: unknown) => Promise<unknown>) =>
         fn({
+          // I7 slice 3 (OQ-342): notices are requested through the unit of work.
+          notifications: { request: async (r: NotificationRequest) => void sent.push(r) },
           inbox: {
             seen: async (c: string, id: string) => inbox.has(`${c}|${id}`),
             record: async (c: string, id: string) => void inbox.add(`${c}|${id}`),
@@ -195,7 +197,6 @@ describe('OQ-145 / BR-PAY-03 the paid-meanwhile notice: the primary billing cont
     } as unknown as ReceivablesUnitOfWork;
     const n = new ReceivablesNotifier({
       uow,
-      notifications: { send: async (r) => (sent.push(r), { outcome: 'sent' }) as never },
       contacts: {
         primaryOccupants: async (_t, _p, unitIds) => {
           asked.push([...unitIds]);

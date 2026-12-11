@@ -821,46 +821,42 @@ describe('RCT-05 / OQ-108 the payer is told when the receipt is rendered', () =>
     propertyId: PROPERTY,
     payload: { receiptId: RECEIPT, paymentId: PAYMENT, accountId: ACCOUNT, state: 'issued' as const, receiptVersion },
   });
-  function notifier(w: World, channels: readonly string[]) {
+  // I7 slice 3 (OQ-342, ADR-0018 architect M4): the notifier requests the notice through its unit of work and no longer filters
+  // channels by the plan; the plan's channels are decided in Communications (BR-COM-01), so `channels` is gone.
+  function notifier(w: World, _channels: readonly string[]) {
     const sent: NotificationRequest[] = [];
-    const n = new ReceivablesNotifier({
-      uow: uowOf(w),
-      notifications: {
-        send: async (r) => {
-          sent.push(r);
-          return { status: 'sent', deliveryId: String(sent.length) };
-        },
-      },
-      channels: { enabled: async () => channels },
-    });
+    const uow = {
+      run: async (_s: unknown, fn: (tx: ReceivablesTx) => Promise<unknown>) =>
+        fn({ ...txOf(w), notifications: { request: async (r: NotificationRequest) => void sent.push(r) } }),
+    } as unknown as ReceivablesUnitOfWork;
+    const n = new ReceivablesNotifier({ uow });
     return { n, sent };
   }
 
-  it('RCT-05: one notice per enabled channel the port supports goes to the payer, ids only; the outcome is recorded', async () => {
+  it('RCT-05 / OQ-342: one notice request (no channel: every channel the policy allows) goes to the payer, ids only; the outcome is recorded', async () => {
     const w = world();
     w.doc = docRow();
     const { n, sent } = notifier(w, ['in_app', 'email', 'whatsapp']);
     expect(await n.handleReceiptRendered(input())).toBe('sent');
-    expect(sent.map((s) => s.channel)).toEqual(['in_app', 'email']);
+    expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({
       recipient: { memberId: MEMBER },
       templateKey: 'receivables.receipt.issued',
       data: { receiptId: RECEIPT, state: 'issued', receiptVersion: 1 },
-      idempotencyKey: `${EVENT}:in_app`,
+      idempotencyKey: EVENT,
     });
-    // C3: one idempotency key per channel, so an I7 adapter keyed on it alone never drops the second channel.
-    expect(sent.map((x) => x.idempotencyKey)).toEqual([`${EVENT}:in_app`, `${EVENT}:email`]);
+    expect(sent[0]?.channel ?? null).toBeNull();
     expect(w.delivered).toEqual([{ version: 1, outcome: 'sent' }]);
     expect(JSON.stringify(sent)).not.toContain('RC/2627');
   });
 
-  it('OQ-108: with no enabled channel nothing is sent and skipped_no_channel is recorded; the receipt stays under /me', async () => {
+  it('OQ-108 / ADR-0018 (architect M4): with no plan channel the request is still written; Communications records channel_not_in_plan per channel and the in-app item (the receipt stays under /me)', async () => {
     const w = world();
     w.doc = docRow();
     const { n, sent } = notifier(w, ['whatsapp']);
-    expect(await n.handleReceiptRendered(input())).toBe('skipped_no_channel');
-    expect(sent).toEqual([]);
-    expect(w.delivered).toEqual([{ version: 1, outcome: 'skipped_no_channel' }]);
+    expect(await n.handleReceiptRendered(input())).toBe('sent');
+    expect(sent).toHaveLength(1);
+    expect(w.delivered).toEqual([{ version: 1, outcome: 'sent' }]);
   });
 
   it('RCT-05: no payer (a vacant unit) is no_recipient; a version older than the one delivered sends nothing', async () => {

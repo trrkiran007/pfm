@@ -179,6 +179,8 @@ describe('BR-PAY-03 the payer is told when an online payment became advance (not
     const uow = {
       run: async (_scope: unknown, fn: (tx: unknown) => Promise<unknown>) =>
         fn({
+          // I7 slice 3 (OQ-342): notices are requested through the unit of work.
+          notifications: { request: async (r: NotificationRequest) => void sent.push(r) },
           inbox: {
             seen: async (c: string, id: string) => inbox.has(`${c}|${id}`),
             record: async (c: string, id: string) => void inbox.add(`${c}|${id}`),
@@ -191,7 +193,6 @@ describe('BR-PAY-03 the payer is told when an online payment became advance (not
     } as unknown as ReceivablesUnitOfWork;
     const n = new ReceivablesNotifier({
       uow,
-      notifications: { send: async (r) => (sent.push(r), { outcome: 'sent' }) as never },
       contacts: { primaryOccupants: async () => [] },
       clock: { now: () => new Date('2026-11-27T10:00:00.000Z') },
     });

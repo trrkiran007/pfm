@@ -510,14 +510,16 @@ describe('BKG-10 notices', () => {
     const sent: string[] = [];
     const probe = newProbe({ bookings: [booking('rejected')] });
     const deps = fakeDeps(probe);
-    const tx = { inbox: { seen: async () => false, record: async () => undefined } };
+    const tx = {
+      inbox: { seen: async () => false, record: async () => undefined },
+      notifications: { request: async (m: { templateKey: string }) => void sent.push(m.templateKey) },
+    };
     const notifier = new BookingNotifier({
       uow: {
         ...deps.uow,
         run: async <T>(s: unknown, fn: (t: BookingsTx) => Promise<T>) =>
           deps.uow.run(s as never, (t) => fn({ ...t, ...tx } as unknown as BookingsTx)),
       },
-      notifications: { send: async (m) => (sent.push(m.templateKey), { status: 'sent', deliveryId: 'd' }) },
     });
     const payload = {
       bookingId: BOOKING,
@@ -560,17 +562,12 @@ describe('BKG-10 notices', () => {
                 seen: async (c: string, id: string) => inbox.has(`${c}:${id}`),
                 record: async (c: string, id: string) => void inbox.add(`${c}:${id}`),
               },
+              notifications: { request: async (m: unknown) => void sent.push(m as never) },
             } as unknown as BookingsTx),
           ),
       },
       ids: deps.ids,
       clock: deps.clock,
-      notifications: {
-        send: async (m: unknown) => {
-          sent.push(m as never);
-          return { status: 'sent', deliveryId: 'd' };
-        },
-      },
     } as never);
     const e = {
       eventId: '0195f3a0-0000-7000-8000-0000000005ee',

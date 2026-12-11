@@ -818,16 +818,12 @@ describe('BKG-10 / BKG-12 the "deposit released" notice from credited.v1 (origin
               seen: async (c: string, id: string) => inbox.has(`${c}:${id}`),
               record: async (c: string, id: string) => void inbox.add(`${c}:${id}`),
             },
+            // I7 slice 3 (OQ-342): notices are requested through the unit of work.
+            notifications: { request: async (m: Record<string, unknown>) => void sent.push(m) },
           } as unknown as BookingsTx),
       },
       ids: { next: () => 'x' },
       clock: { now: () => NOW },
-      notifications: {
-        send: async (m: Record<string, unknown>) => {
-          sent.push(m);
-          return { status: 'sent', deliveryId: 'd' };
-        },
-      },
     } as never);
     return { d, inbox, sent };
   }
