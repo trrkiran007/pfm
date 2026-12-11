@@ -31,7 +31,7 @@ import { FakePaymentGateway } from '../src/fake-payment-gateway';
 import { PgReceiptTokenRenderReader, ReceiptTokenVault } from '../src/receipt-tokens';
 import { RazorpaySettlementReportParser } from '../src/settlement-report';
 import { startDb, type TestDb } from './support/db';
-import { makeWorld, RECEIVABLES_KEY, value, type TestWorld } from './support/world';
+import { makeWorld, RECEIVABLES_KEY, recordingRequests, value, type TestWorld } from './support/world';
 
 /**
  * I5 slice 9 fix pass over PostgreSQL as ps_app with RLS (owner rulings R3 to R8, coordinator defaults C1 to C9, the
@@ -1053,11 +1053,8 @@ async function copySetup(over: Partial<ReceivablesDeps> = {}, mode: 'cash' | 'ch
   const receiptId = paid.receipt!.id;
   const reprints = new ReceiptReprintService(f.w.deps, objects);
   const sent: NotificationRequest[] = [];
-  const notifier = new ReceivablesNotifier({
-    uow: f.w.deps.uow,
-    notifications: { send: async (n: NotificationRequest) => (sent.push(n), { outcome: 'sent' }) as never },
-    channels: { enabled: async () => ['email'] },
-  });
+  // I7 slice 3 (OQ-342): requested through the unit of work (the receivables outbox), recorded here.
+  const notifier = new ReceivablesNotifier({ uow: recordingRequests(f.w.deps.uow, sent) });
   const renderOriginal = () =>
     renderer().renderIssued({ tenantId: f.w.tenant, propertyId: f.property, receiptId, eventId: ids.next() });
   const renderCopy = (reprintId: string, eventId = ids.next(), deps?: ReceivablesDeps) =>
@@ -1368,11 +1365,7 @@ describe('RCT-07 R5 C8 C9 B6 the copy render over PostgreSQL (migration 0087)', 
     const offDeps = { ...s.f.w.deps, ...offFlags('rct.duplicate_reprint') };
     expect(await s.renderCopy(resend.id, ids.next(), offDeps)).toBe('rendered');
     const [e] = await outboxOf(s.receiptId, 'receivables.receipt.reprint-rendered.v1');
-    const notifier = new ReceivablesNotifier({
-      uow: offDeps.uow,
-      notifications: { send: async (n: NotificationRequest) => (s.sent.push(n), { outcome: 'sent' }) as never },
-      channels: { enabled: async () => ['email'] },
-    });
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(offDeps.uow, s.sent) });
     expect(
       await notifier.handleReprintRendered({
         eventId: e!.id,

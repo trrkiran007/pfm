@@ -28,7 +28,7 @@ import { FakePaymentGateway } from '../src/fake-payment-gateway';
 import { PgReceiptTokenRenderReader, ReceiptTokenVault } from '../src/receipt-tokens';
 import { RazorpaySettlementReportParser } from '../src/settlement-report';
 import { startDb, type TestDb } from './support/db';
-import { makeWorld, RECEIVABLES_KEY, value, type TestWorld } from './support/world';
+import { makeWorld, RECEIVABLES_KEY, recordingRequests, value, type TestWorld } from './support/world';
 
 /**
  * I5 slice 9 over PostgreSQL as ps_app with RLS (PAY-09, PAY-11, RCT-07, Q-12, OQ-08, OQ-99, OQ-161, BR-MNY-01, BR-MNY-03,
@@ -709,11 +709,8 @@ describe('RCT-07 receipt copies over PostgreSQL (migration 0082)', () => {
     const receiptId = paid.receipt!.id;
     const reprints = new ReceiptReprintService(f.w.deps, objects);
     const sent: NotificationRequest[] = [];
-    const notifier = new ReceivablesNotifier({
-      uow: f.w.deps.uow,
-      notifications: { send: async (n: NotificationRequest) => (sent.push(n), { outcome: 'sent' }) as never },
-      channels: { enabled: async () => ['email', 'in_app'] },
-    });
+    // I7 slice 3 (OQ-342): the notifier requests through its unit of work (the receivables outbox), recorded here.
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(f.w.deps.uow, sent) });
     const renderOriginal = () =>
       renderer.renderIssued({ tenantId: f.w.tenant, propertyId: f.property, receiptId, eventId: ids.next() });
     const renderCopy = (reprintId: string, eventId = ids.next()) =>
@@ -792,10 +789,17 @@ describe('RCT-07 receipt copies over PostgreSQL (migration 0082)', () => {
       expect(await s.notifier.handleReprintRendered(input)).toBe(payload.kind === 'resend' ? 'sent' : 'print_only');
       expect(await s.notifier.handleReprintRendered(input)).toBe('duplicate');
     }
-    expect(s.sent.map((n) => [n.channel, n.templateKey, n.recipient])).toEqual([
-      ['email', RECEIPT_DUPLICATE_TEMPLATE, { memberId: s.f.member }],
-      ['in_app', RECEIPT_DUPLICATE_TEMPLATE, { memberId: s.f.member }],
+    // A15 (ADR-0018 architect M4, OQ-342): one request with no channel replaces one send per plan channel; Communications
+    // decides each channel. The request is in the receivables outbox, committed with the inbox row.
+    expect(s.sent.map((n) => [n.channel ?? null, n.templateKey, n.recipient])).toEqual([
+      [null, RECEIPT_DUPLICATE_TEMPLATE, { memberId: s.f.member }],
     ]);
+    const requested = await rows<{ n: number }>(
+      `SELECT count(*)::int AS n FROM receivables.outbox_event WHERE type = 'receivables.notification.requested.v1'
+          AND payload->>'templateKey' = $1 AND payload->'data'->>'reprintId' = $2`,
+      [RECEIPT_DUPLICATE_TEMPLATE, resend.id],
+    );
+    expect(requested).toEqual([{ n: 1 }]);
     expect(s.sent[0]!.data).toEqual({ receiptId: s.receiptId, reprintId: resend.id });
     const outcomes = await rows<{ kind: string; delivery_outcome: string | null }>(
       `SELECT kind, delivery_outcome FROM receivables.receipt_reprint WHERE receipt_id = $1 ORDER BY kind`,
