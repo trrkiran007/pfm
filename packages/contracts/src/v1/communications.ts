@@ -280,3 +280,107 @@ export const NotificationUsageSchema = z
     alertedAt: IsoInstant.nullable(),
   })
   .openapi('NotificationUsage');
+
+// ---------------------------------------------------------------- I7 slice 3 ----------------------------------------------------
+
+/** I7 slice 3 (COM-01, COM-07, API-08): the in-app centre and the delivery log page by cursor (1 to 200, default 50). */
+const DeliveryPageLimit = z.coerce.number().int().min(1).max(200).default(50);
+const NotificationTypeFilter = z
+  .string()
+  .max(50)
+  .regex(/^[a-z][a-z_]*$/, 'must be a lower-case notification type');
+
+export const InAppNotificationListQuery = ReadParamsSchema.extend({
+  limit: DeliveryPageLimit,
+  cursor: PageCursor,
+}).openapi('InAppNotificationListQuery');
+
+/** COM-01: one in-app item of the caller, rendered on read from the template revision it was written with. */
+export const InAppNotificationSchema = z
+  .object({
+    id: UuidV7Schema,
+    templateKey: z.string(),
+    notificationType: z.string().nullable(),
+    propertyId: UuidV7Schema.nullable(),
+    unitId: z.string().uuid().nullable(),
+    title: z.string().nullable().openapi({
+      description: 'Null when the notice cannot be rendered now (a fact it names is no longer available).',
+    }),
+    body: z.string().nullable(),
+    readAt: IsoInstant.nullable(),
+    createdAt: IsoInstant,
+  })
+  .openapi('InAppNotification');
+
+export const InAppNotificationsResponse = z
+  .object({ items: z.array(InAppNotificationSchema), pageInfo: PageInfoSchema })
+  .openapi('InAppNotifications');
+
+export const UnreadNotificationCountSchema = z
+  .object({ count: z.number().int().min(0) })
+  .openapi('UnreadNotificationCount');
+
+export const MarkAllNotificationsReadSchema = z
+  .object({ updated: z.number().int().min(0) })
+  .openapi('MarkAllNotificationsRead');
+
+export const InAppNotificationParams = z.object({ itemId: UuidV7Schema });
+
+export const MessageStatusSchema = z
+  .enum(['queued', 'sent', 'delivered', 'read', 'failed', 'cancelled'])
+  .openapi('MessageStatus');
+const ExternalChannelSchema = z.enum(['email', 'whatsapp']);
+
+/** COM-07: the property's delivery log, filtered by status, channel, type, member, unit and a period (`from` inclusive). */
+export const MessageListQuery = ReadParamsSchema.extend({
+  status: MessageStatusSchema.optional(),
+  channel: ExternalChannelSchema.optional(),
+  notificationType: NotificationTypeFilter.optional(),
+  memberId: z.string().uuid().optional(),
+  unitId: z.string().uuid().optional(),
+  from: z.string().datetime().optional(),
+  to: z.string().datetime().optional(),
+  limit: DeliveryPageLimit,
+  cursor: PageCursor,
+}).openapi('MessageListQuery');
+
+export const MessageParams = z.object({ propertyId: UuidV7Schema, messageId: UuidV7Schema });
+
+export const MessageEventSchema = z
+  .object({
+    fromStatus: MessageStatusSchema.nullable(),
+    toStatus: MessageStatusSchema,
+    code: z.string().nullable(),
+    at: IsoInstant,
+  })
+  .openapi('MessageEvent');
+
+/** COM-07: one message: the masked destination of the accepted attempt and codes only; never an address, number or text. */
+export const MessageSchema = z
+  .object({
+    id: UuidV7Schema,
+    notificationId: UuidV7Schema,
+    propertyId: UuidV7Schema.nullable(),
+    channel: z.enum(['email', 'whatsapp', 'sms', 'push']),
+    templateKey: z.string(),
+    notificationType: z.string().nullable(),
+    recipient: z.object({ kind: z.enum(['member', 'user']), id: z.string().uuid() }),
+    unitId: z.string().uuid().nullable(),
+    status: MessageStatusSchema,
+    attempts: z.number().int().min(0),
+    maskedDestination: z.string().nullable(),
+    providerMessageId: z.string().nullable(),
+    failureCode: z.string().nullable(),
+    notBefore: IsoInstant.nullable(),
+    createdAt: IsoInstant,
+    updatedAt: IsoInstant,
+    events: z
+      .array(MessageEventSchema)
+      .optional()
+      .openapi({ description: 'The status history, on the single-message read only.' }),
+  })
+  .openapi('Message');
+
+export const MessagesResponse = z
+  .object({ items: z.array(MessageSchema), pageInfo: PageInfoSchema })
+  .openapi('Messages');

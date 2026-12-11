@@ -3,6 +3,9 @@ import { createHash } from 'node:crypto';
 import { AuditService } from '@propsquare/application-audit';
 import {
   ChannelSettingsService,
+  DeliveryLogService,
+  InAppCentreService,
+  type NoticeDisplayQuery,
   PreferenceService,
   RecordedWhatsAppConsent,
   TemplateService,
@@ -16,6 +19,7 @@ import {
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
   NotConfiguredWhatsAppTemplateDirectory,
+  PgCommunicationsDeliveryUnitOfWork,
   PgCommunicationsSettingsUnitOfWork,
   PgCommunicationsUnitOfWork,
   PLATFORM_WHATSAPP_MAPPINGS,
@@ -86,6 +90,7 @@ import {
   type BookingStanding,
   type Deadline,
   type BookingsDeps,
+  createBookingNoticeDisplayQueries,
 } from '@propsquare/application-bookings';
 import { PgBookingsUnitOfWork, Sha256TermsDigest } from '@propsquare/infrastructure-bookings';
 // I6 slice 1 (OQ-208, ADR-0005): Bookings reaches Receivables' booking charge only through receivables' public.ts.
@@ -131,6 +136,7 @@ import {
   DEFAULT_SIGNED_LINK_SECONDS,
   type ReceivablesDeps,
   type ReceivablesObjectStore,
+  createNoticeDisplayQueries,
 } from '@propsquare/application-receivables';
 import {
   deriveFingerprintKey,
@@ -765,6 +771,33 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     whatsappDirectory: messaging?.whatsappDirectory ?? new NotConfiguredWhatsAppTemplateDirectory(),
     limiter: opts.rateLimiter ?? new InMemoryRateLimiter(),
   };
+  // I7 slice 3 (COM-01 merge values): what a notice shows, read when it is rendered through each context's published query.
+  const receivableNotices = createNoticeDisplayQueries(receivablesDeps.uow);
+  const bookingNotices = createBookingNoticeDisplayQueries(bookingsUow);
+  const noticeDisplay: NoticeDisplayQuery = {
+    invoices: (t, p, i) => receivableNotices.invoices(t, p, i),
+    receipts: (t, p, i) => receivableNotices.receipts(t, p, i),
+    payments: (t, p, i) => receivableNotices.payments(t, p, i),
+    bookings: (t, p, i) => bookingNotices.bookings(t, p, i),
+    unitCodes: async (t, p, unitIds) =>
+      new Map((await registryQueries.getUnitFacts(t, p, [...unitIds])).map((u) => [u.id, u.code] as const)),
+    tenantName: async (t) => (await tenancyQueries.getTenantBrief(t))?.legalName ?? null,
+  };
+  const deliveryReadDeps = {
+    uow: new PgCommunicationsDeliveryUnitOfWork({ pool, ...auditDeps }),
+    denials,
+    clock,
+    modules: communicationsSettingsDeps.modules,
+    properties: communicationsSettingsDeps.properties,
+    members: {
+      getMembers: (t: string, p: string, ids2: readonly string[]) => residencyQueries.getMembers(t, p, ids2),
+      memberIdForUser: (i: { tenantId: string; propertyId: string; userId: string }) =>
+        residencyQueries.memberIdForUser(i),
+    },
+    staffNames,
+    display: noticeDisplay,
+    webBaseUrl: env.WEB_BASE_URL,
+  };
   const communications = {
     templates: new TemplateService(communicationsDeps),
     whatsappTemplates: new WhatsAppTemplateAdminService(communicationsDeps),
@@ -774,6 +807,9 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       : {}),
     channelSettings: new ChannelSettingsService(communicationsSettingsDeps),
     usage: new UsageService(communicationsSettingsDeps),
+    // I7 slice 3 (COM-01, COM-07): the in-app centre and the delivery log (read side; intake and dispatch run in the worker).
+    inApp: new InAppCentreService(deliveryReadDeps),
+    deliveryLog: new DeliveryLogService(deliveryReadDeps),
   };
 
   return {

@@ -54,7 +54,9 @@ import { MeController } from './modules/me.controller';
 import { PlatformController } from './modules/platform.controller';
 import {
   CommunicationSettingsController,
+  DeliveryLogController,
   MyNotificationPreferencesController,
+  MyNotificationsController,
   NotificationTemplatesController,
   NotificationUsageController,
   PlatformMessagingController,
@@ -127,6 +129,9 @@ export class AppModule {
         MyNotificationPreferencesController,
         CommunicationSettingsController,
         NotificationUsageController,
+        // I7 slice 3 (COM-01, COM-07): the in-app centre and the delivery log (appended, R12).
+        MyNotificationsController,
+        DeliveryLogController,
       ],
       providers: [
         ...base,

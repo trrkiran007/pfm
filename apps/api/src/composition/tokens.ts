@@ -11,6 +11,8 @@ import type {
 import type { NotificationPort } from '@propsquare/application-kernel';
 import type {
   ChannelSettingsService,
+  DeliveryLogService,
+  InAppCentreService,
   PreferenceService,
   TemplateService,
   UsageService,
@@ -165,5 +167,9 @@ export interface AppServices {
     readonly channelSettings: ChannelSettingsService;
     /** I7 slice 2 (BR-COM-06, OQ-336): metering, the usage read and the announcement quota query (slices 3 and 7). */
     readonly usage: UsageService;
+    /** I7 slice 3 (COM-01): the caller's in-app centre. */
+    readonly inApp: InAppCentreService;
+    /** I7 slice 3 (COM-07): the property's delivery log. */
+    readonly deliveryLog: DeliveryLogService;
   };
 }

@@ -77,6 +77,36 @@ const whatsappDefault = {
   },
 };
 
+const IN_APP_ITEM = {
+  id: '0196f3e2-3333-7aaa-8bbb-000000000001',
+  templateKey: 'receivables.invoice.issued',
+  notificationType: 'invoice_posted',
+  propertyId: '0196f3e2-3333-7aaa-8bbb-000000000002',
+  unitId: '0196f3e2-3333-7aaa-8bbb-000000000003',
+  title: 'Invoice SY/2026-27/000042 for Flat A-101',
+  body: 'Invoice SY/2026-27/000042 of ₹12,500.00 is due on 15-12-2026.',
+  readAt: null,
+  createdAt: AT,
+};
+const MESSAGE = {
+  id: '0196f3e2-3333-7aaa-8bbb-000000000004',
+  notificationId: '0196f3e2-3333-7aaa-8bbb-000000000005',
+  propertyId: '0196f3e2-3333-7aaa-8bbb-000000000002',
+  channel: 'email',
+  templateKey: 'receivables.invoice.issued',
+  notificationType: 'invoice_posted',
+  recipient: { kind: 'member', id: '0196f3e2-3333-7aaa-8bbb-000000000006' },
+  unitId: '0196f3e2-3333-7aaa-8bbb-000000000003',
+  status: 'sent',
+  attempts: 1,
+  maskedDestination: 'r•••@e•••.test',
+  providerMessageId: 'fake-email-1',
+  failureCode: null,
+  notBefore: null,
+  createdAt: AT,
+  updatedAt: AT,
+};
+
 export const codes = {
   listNotificationTemplates: {
     400: ['VALIDATION_FAILED'],
@@ -132,6 +162,13 @@ export const codes = {
     422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'CHANNEL_NOT_IN_PLAN', 'PROPERTY_ARCHIVED'],
   },
   getNotificationUsage: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN'], 404: ['NOT_FOUND'] },
+  // I7 slice 3 (COM-01, COM-07).
+  listMyNotifications: { 400: ['VALIDATION_FAILED'], 404: ['NOT_FOUND'] },
+  getMyUnreadNotificationCount: { 404: ['NOT_FOUND'] },
+  markMyNotificationRead: { 400: ['VALIDATION_FAILED'], 404: ['NOT_FOUND'] },
+  markAllMyNotificationsRead: { 404: ['NOT_FOUND'] },
+  listPropertyMessages: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  getPropertyMessage: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
 } as const;
 
 const PROPERTY = '0196f3e2-3333-7aaa-8bbb-000000000006';
@@ -239,6 +276,21 @@ export const examples = {
         { channel: 'whatsapp', count: 1250 },
       ],
       alertedAt: null,
+    },
+  },
+  // I7 slice 3 (COM-01, COM-07): synthetic ids, a masked destination only.
+  listMyNotifications: { response: { items: [IN_APP_ITEM], pageInfo: { nextCursor: null, hasNextPage: false } } },
+  getMyUnreadNotificationCount: { response: { count: 1 } },
+  markMyNotificationRead: { response: { ...IN_APP_ITEM, readAt: AT } },
+  markAllMyNotificationsRead: { response: { updated: 3 } },
+  listPropertyMessages: { response: { items: [MESSAGE], pageInfo: { nextCursor: null, hasNextPage: false } } },
+  getPropertyMessage: {
+    response: {
+      ...MESSAGE,
+      events: [
+        { fromStatus: null, toStatus: 'queued', code: null, at: AT },
+        { fromStatus: 'queued', toStatus: 'sent', code: null, at: AT },
+      ],
     },
   },
 } as const;

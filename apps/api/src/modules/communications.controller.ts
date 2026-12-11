@@ -1,6 +1,8 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
+  InAppNotificationListQuery,
+  MessageListQuery,
   NotificationUsageQuery,
   NotificationTemplateListQuery,
   ReadParamsSchema,
@@ -222,6 +224,97 @@ export class NotificationUsageController {
     const q = parse(NotificationUsageQuery, query);
     return shape(
       { ...unwrap(await this.s.communications.usage.get(actor, { usageMonth: q.usageMonth }, meta)) },
+      parseList(q.fields),
+    );
+  }
+}
+
+/**
+ * COM-01 (I7 slice 3): the caller's own in-app centre. The recipients (the caller as a user, and their member in the active
+ * property) are resolved in the use case; an item is addressed by its id only and another person's is 404.
+ */
+@Controller({ path: 'me', version: '1' })
+export class MyNotificationsController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Get('notifications')
+  async list(@CurrentActor() actor: Actor, @Query() query: unknown, @Meta() meta: RequestMeta) {
+    const q = parse(InAppNotificationListQuery, query);
+    const page = unwrap(await this.s.communications.inApp.list(actor, { limit: q.limit, cursor: q.cursor }, meta));
+    const fields = parseList(q.fields);
+    return { items: page.items.map((i) => shape({ ...i }, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  @Get('notifications/unread-count')
+  async unreadCount(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta) {
+    return unwrap(await this.s.communications.inApp.unreadCount(actor, meta));
+  }
+
+  @Post('notifications/read-all')
+  @HttpCode(200)
+  async readAll(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta) {
+    return unwrap(await this.s.communications.inApp.markAllRead(actor, meta));
+  }
+
+  @Post('notifications/:itemId/read')
+  @HttpCode(200)
+  async read(
+    @CurrentActor() actor: Actor,
+    @Param('itemId', ParseUuidV7Pipe) itemId: string,
+    @Meta() meta: RequestMeta,
+  ) {
+    return unwrap(await this.s.communications.inApp.markRead(actor, itemId, meta));
+  }
+}
+
+/** COM-07 (I7 slice 3): the property's delivery log (staff with the messaging read; auditor included). */
+@Controller({ path: 'properties', version: '1' })
+export class DeliveryLogController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Get(':propertyId/messages')
+  async list(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const q = parse(MessageListQuery, query);
+    const page = unwrap(
+      await this.s.communications.deliveryLog.list(
+        actor,
+        id,
+        {
+          limit: q.limit,
+          cursor: q.cursor,
+          filter: {
+            status: q.status,
+            channel: q.channel,
+            notificationType: q.notificationType as never,
+            memberId: q.memberId,
+            unitId: q.unitId,
+            from: q.from ? new Date(q.from) : undefined,
+            to: q.to ? new Date(q.to) : undefined,
+          },
+        },
+        meta,
+      ),
+    );
+    const fields = parseList(q.fields);
+    return { items: page.items.map((i) => shape({ ...i }, fields)), pageInfo: pageInfo(page.nextCursor) };
+  }
+
+  @Get(':propertyId/messages/:messageId')
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Param('messageId', ParseUuidV7Pipe) messageId: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const q = parse(ReadParamsSchema, query);
+    return shape(
+      { ...unwrap(await this.s.communications.deliveryLog.get(actor, id, messageId, meta)) },
       parseList(q.fields),
     );
   }

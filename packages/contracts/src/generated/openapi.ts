@@ -4533,6 +4533,138 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  '/api/v1/me/notifications': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The caller's in-app notifications, newest first
+     * @description COM-01 (I7 slice 3). The caller's own items: addressed to them as a user, or to their member in the active property. Each is rendered on read from the template revision it was written with and the facts of today (`title` and `body` are null when a fact it names is no longer available). Cursor pages (`limit` 1 to 200, default 50); `fields` selects fields. Nobody reads another person's items.
+     *
+     *     Requirements: COM-01, BR-ACC-01, API-08
+     */
+    get: operations['listMyNotifications'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/notifications/unread-count': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The number of the caller's unread in-app notifications
+     * @description COM-01 (I7 slice 3). Counts the items `GET /me/notifications` lists that have no `readAt`.
+     *
+     *     Requirements: COM-01, API-08
+     */
+    get: operations['getMyUnreadNotificationCount'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/notifications/{itemId}/read': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Mark one of the caller's in-app notifications read
+     * @description COM-01 (I7 slice 3). Sets `readAt` once; marking it again keeps the first instant. Another person's item, or another tenant's, is 404 NOT_FOUND and the attempt is logged.
+     *
+     *     Requirements: COM-01, BR-ACC-01
+     */
+    post: operations['markMyNotificationRead'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/me/notifications/read-all': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * Mark all of the caller's in-app notifications read
+     * @description COM-01 (I7 slice 3). Marks every unread item of the caller read and answers how many changed.
+     *
+     *     Requirements: COM-01
+     */
+    post: operations['markAllMyNotificationsRead'];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/messages': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * The property's delivery log, newest first (staff)
+     * @description COM-07 (I7 slice 3). One row per external message (email, WhatsApp): status, attempts, the masked destination of the accepted attempt, the provider's id and a failure or cancel code; never an address, number or message text. Filters: `status`, `channel`, `notificationType`, `memberId`, `unitId`, `from` (inclusive) and `to` (exclusive). Staff with the messaging read (tenant admin, property manager, accountant, front desk, auditor); a consumer is 403 FORBIDDEN; another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED.
+     *
+     *     Requirements: COM-07, COM-01, BR-ACC-01, API-08
+     */
+    get: operations['listPropertyMessages'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  '/api/v1/properties/{propertyId}/messages/{messageId}': {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /**
+     * One message of the delivery log with its status history (staff)
+     * @description COM-07 (I7 slice 3). The message and its append-only status history (from, to, code, instant). A message of another property or tenant is 404 NOT_FOUND (logged). Same permissions as the list.
+     *
+     *     Requirements: COM-07, BR-ACC-01, API-08
+     */
+    get: operations['getPropertyMessage'];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -9665,6 +9797,100 @@ export interface components {
       }[];
       /** Format: date-time */
       alertedAt: string | null;
+    };
+    InAppNotification: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      templateKey: string;
+      notificationType: string | null;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string | null;
+      /** Format: uuid */
+      unitId: string | null;
+      /** @description Null when the notice cannot be rendered now (a fact it names is no longer available). */
+      title: string | null;
+      body: string | null;
+      /** Format: date-time */
+      readAt: string | null;
+      /** Format: date-time */
+      createdAt: string;
+    };
+    InAppNotifications: {
+      items: components['schemas']['InAppNotification'][];
+      pageInfo: {
+        nextCursor: string | null;
+        hasNextPage: boolean;
+      };
+    };
+    UnreadNotificationCount: {
+      count: number;
+    };
+    MarkAllNotificationsRead: {
+      updated: number;
+    };
+    /** @enum {string} */
+    MessageStatus: 'queued' | 'sent' | 'delivered' | 'read' | 'failed' | 'cancelled';
+    MessageEvent: {
+      fromStatus: components['schemas']['MessageStatus'] & (string | null);
+      toStatus: components['schemas']['MessageStatus'];
+      code: string | null;
+      /** Format: date-time */
+      at: string;
+    };
+    Message: {
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      id: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      notificationId: string;
+      /**
+       * Format: uuid
+       * @example 0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f
+       */
+      propertyId: string | null;
+      /** @enum {string} */
+      channel: 'email' | 'whatsapp' | 'sms' | 'push';
+      templateKey: string;
+      notificationType: string | null;
+      recipient: {
+        /** @enum {string} */
+        kind: 'member' | 'user';
+        /** Format: uuid */
+        id: string;
+      };
+      /** Format: uuid */
+      unitId: string | null;
+      status: components['schemas']['MessageStatus'];
+      attempts: number;
+      maskedDestination: string | null;
+      providerMessageId: string | null;
+      failureCode: string | null;
+      /** Format: date-time */
+      notBefore: string | null;
+      /** Format: date-time */
+      createdAt: string;
+      /** Format: date-time */
+      updatedAt: string;
+      /** @description The status history, on the single-message read only. */
+      events?: components['schemas']['MessageEvent'][];
+    };
+    Messages: {
+      items: components['schemas']['Message'][];
+      pageInfo: {
+        nextCursor: string | null;
+        hasNextPage: boolean;
+      };
     };
   };
   responses: never;
@@ -40799,6 +41025,613 @@ export interface operations {
         };
       };
       /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listMyNotifications: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+        limit?: number;
+        cursor?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The caller's in-app notifications, newest first */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3e2-3333-7aaa-8bbb-000000000001",
+           *           "templateKey": "receivables.invoice.issued",
+           *           "notificationType": "invoice_posted",
+           *           "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000002",
+           *           "unitId": "0196f3e2-3333-7aaa-8bbb-000000000003",
+           *           "title": "Invoice SY/2026-27/000042 for Flat A-101",
+           *           "body": "Invoice SY/2026-27/000042 of ₹12,500.00 is due on 15-12-2026.",
+           *           "readAt": null,
+           *           "createdAt": "2026-12-10T04:30:00.000Z"
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['InAppNotifications'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getMyUnreadNotificationCount: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The number of the caller's unread in-app notifications */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "count": 1
+           *     }
+           */
+          'application/json': components['schemas']['UnreadNotificationCount'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  markMyNotificationRead: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        itemId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Mark one of the caller's in-app notifications read */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e2-3333-7aaa-8bbb-000000000001",
+           *       "templateKey": "receivables.invoice.issued",
+           *       "notificationType": "invoice_posted",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000002",
+           *       "unitId": "0196f3e2-3333-7aaa-8bbb-000000000003",
+           *       "title": "Invoice SY/2026-27/000042 for Flat A-101",
+           *       "body": "Invoice SY/2026-27/000042 of ₹12,500.00 is due on 15-12-2026.",
+           *       "readAt": "2026-12-10T04:30:00.000Z",
+           *       "createdAt": "2026-12-10T04:30:00.000Z"
+           *     }
+           */
+          'application/json': components['schemas']['InAppNotification'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  markAllMyNotificationsRead: {
+    parameters: {
+      query?: never;
+      header?: {
+        'x-client-version'?: string;
+      };
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description Mark all of the caller's in-app notifications read */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "updated": 3
+           *     }
+           */
+          'application/json': components['schemas']['MarkAllNotificationsRead'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  listPropertyMessages: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+        status?: components['schemas']['MessageStatus'];
+        channel?: 'email' | 'whatsapp';
+        notificationType?: string;
+        memberId?: string;
+        unitId?: string;
+        from?: string;
+        to?: string;
+        limit?: number;
+        cursor?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The property's delivery log, newest first (staff) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "items": [
+           *         {
+           *           "id": "0196f3e2-3333-7aaa-8bbb-000000000004",
+           *           "notificationId": "0196f3e2-3333-7aaa-8bbb-000000000005",
+           *           "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000002",
+           *           "channel": "email",
+           *           "templateKey": "receivables.invoice.issued",
+           *           "notificationType": "invoice_posted",
+           *           "recipient": {
+           *             "kind": "member",
+           *             "id": "0196f3e2-3333-7aaa-8bbb-000000000006"
+           *           },
+           *           "unitId": "0196f3e2-3333-7aaa-8bbb-000000000003",
+           *           "status": "sent",
+           *           "attempts": 1,
+           *           "maskedDestination": "r•••@e•••.test",
+           *           "providerMessageId": "fake-email-1",
+           *           "failureCode": null,
+           *           "notBefore": null,
+           *           "createdAt": "2026-12-10T04:30:00.000Z",
+           *           "updatedAt": "2026-12-10T04:30:00.000Z"
+           *         }
+           *       ],
+           *       "pageInfo": {
+           *         "nextCursor": null,
+           *         "hasNextPage": false
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['Messages'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "FORBIDDEN",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "NOT_FOUND",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
+      426: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+    };
+  };
+  getPropertyMessage: {
+    parameters: {
+      query?: {
+        fields?: string;
+        include?: string;
+      };
+      header?: {
+        'x-client-version'?: string;
+      };
+      path: {
+        propertyId: string;
+        messageId: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description One message of the delivery log with its status history (staff) */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "id": "0196f3e2-3333-7aaa-8bbb-000000000004",
+           *       "notificationId": "0196f3e2-3333-7aaa-8bbb-000000000005",
+           *       "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000002",
+           *       "channel": "email",
+           *       "templateKey": "receivables.invoice.issued",
+           *       "notificationType": "invoice_posted",
+           *       "recipient": {
+           *         "kind": "member",
+           *         "id": "0196f3e2-3333-7aaa-8bbb-000000000006"
+           *       },
+           *       "unitId": "0196f3e2-3333-7aaa-8bbb-000000000003",
+           *       "status": "sent",
+           *       "attempts": 1,
+           *       "maskedDestination": "r•••@e•••.test",
+           *       "providerMessageId": "fake-email-1",
+           *       "failureCode": null,
+           *       "notBefore": null,
+           *       "createdAt": "2026-12-10T04:30:00.000Z",
+           *       "updatedAt": "2026-12-10T04:30:00.000Z",
+           *       "events": [
+           *         {
+           *           "fromStatus": null,
+           *           "toStatus": "queued",
+           *           "code": null,
+           *           "at": "2026-12-10T04:30:00.000Z"
+           *         },
+           *         {
+           *           "fromStatus": "queued",
+           *           "toStatus": "sent",
+           *           "code": null,
+           *           "at": "2026-12-10T04:30:00.000Z"
+           *         }
+           *       ]
+           *     }
+           */
+          'application/json': components['schemas']['Message'];
+        };
+      };
+      /** @description Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "VALIDATION_FAILED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED) */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
+      /** @description Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED. */
       403: {
         headers: {
           [name: string]: unknown;

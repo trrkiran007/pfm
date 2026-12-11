@@ -167,7 +167,7 @@ describe('COM-01 POST /me/notifications/{itemId}/read and /me/notifications/read
     expect((await h.get(`${ITEMS}/unread-count`, w.alpha.consumer.accessToken)).body).toEqual({ count: 0 });
   });
 
-  it('BR-ACC-01: another person’s item is 404 (the attempt is logged); a malformed id is 400', async () => {
+  it('BR-ACC-01: another person’s item is 404 (the attempt is logged); a malformed id is 404 (H-2)', async () => {
     const { itemId } = await seedNotice({
       tenantId: w.alpha.tenantId,
       propertyId: w.alpha.p1,
@@ -177,8 +177,9 @@ describe('COM-01 POST /me/notifications/{itemId}/read and /me/notifications/read
     const res = await h.post(`${ITEMS}/${itemId}/read`, w.alpha.pm.accessToken);
     expect([res.status, res.body.error.code]).toEqual([404, 'NOT_FOUND']);
     expect(await denials(w.alpha.pm.userId)).toBe(before + 1);
+    // H-2: a malformed path id answers 404, like a missing record.
     const bad = await h.post(`${ITEMS}/not-a-uuid/read`, w.alpha.consumer.accessToken);
-    expect(bad.status).toBe(400);
+    expect(bad.status).toBe(404);
   });
 
   it('NFR-08 @isolation: another tenant cannot mark this tenant’s item read; read-all there changes nothing here', async () => {
@@ -218,12 +219,13 @@ describe('COM-07 GET /properties/{propertyId}/messages and /messages/{messageId}
     expect(JSON.stringify(one.body)).not.toMatch(/@example|\+91/);
   });
 
-  it('COM-07: validation: an unknown status or channel, a malformed member id or property id is 400', async () => {
+  it('COM-07: validation: an unknown status or channel, a malformed member id is 400; a malformed property id is 404 (H-2)', async () => {
     for (const query of [{ status: 'lost' }, { channel: 'in_app' }, { memberId: 'm-1' }]) {
       const res = await h.get(messagesOf(w.alpha.p1), w.alpha.accountant.accessToken, query);
       expect([res.status, res.body.error?.code], JSON.stringify(query)).toEqual([400, 'VALIDATION_FAILED']);
     }
-    expect((await h.get(messagesOf('not-a-uuid'), w.alpha.accountant.accessToken)).status).toBe(400);
+    // H-2: a malformed path id answers 404, like a missing record.
+    expect((await h.get(messagesOf('not-a-uuid'), w.alpha.accountant.accessToken)).status).toBe(404);
   });
 
   it('BR-ACC-01: a consumer is 403; staff of another property only are 404 or 403, never the log', async () => {
