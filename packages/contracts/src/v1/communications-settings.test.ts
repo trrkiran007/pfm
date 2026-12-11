@@ -128,10 +128,13 @@ describe('COM-06 / COM-08 / BR-COM-06 settings contracts', () => {
     expect(text).not.toMatch(/@(?!example\.test)[a-z0-9-]+\.[a-z]/i);
   });
 
+  // A15 (R12 / OQ-354): the last-route pin becomes presence plus relative order once slice 3 appends its routes after these.
   it('R12 / OQ-354: the slice 2 routes are appended after the slice 1 routes, in this order', () => {
-    expect(V1_ROUTES.slice(-I7S2_OPS.length).map((r) => r.operationId)).toEqual(I7S2_OPS);
-    expect(V1_ROUTES.slice(-(I7S1_OPS.length + I7S2_OPS.length), -I7S2_OPS.length).map((r) => r.operationId)).toEqual(
-      I7S1_OPS,
-    );
+    const at = V1_ROUTES.findIndex((r) => r.operationId === I7S1_OPS[0]);
+    expect(at).toBeGreaterThanOrEqual(0);
+    expect(V1_ROUTES.slice(at, at + I7S1_OPS.length + I7S2_OPS.length).map((r) => r.operationId)).toEqual([
+      ...I7S1_OPS,
+      ...I7S2_OPS,
+    ]);
   });
 });
