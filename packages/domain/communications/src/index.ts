@@ -12,3 +12,5 @@ export * from './categories';
 export * from './preferences';
 export * from './policy';
 export * from './usage';
+export * from './delivery';
+export * from './notice-values';
