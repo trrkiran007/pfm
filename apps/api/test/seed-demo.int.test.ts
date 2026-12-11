@@ -263,3 +263,45 @@ describe('COM-05 / COM-15 demo seed: platform templates (I7 slice 1)', () => {
     expect(await count()).toEqual(before);
   });
 });
+
+describe('COM-06 / COM-08 / OQ-330 demo seed: channels and consent (I7 slice 2)', () => {
+  const channels = async (propertyId: string) =>
+    (
+      await h.db.superPool.query<{ c: string[]; v: number }>(
+        `SELECT enabled_channels AS c, version AS v FROM communications.property_channel_setting WHERE property_id = $1`,
+        [propertyId],
+      )
+    ).rows;
+
+  it('COM-08 seed: Green Meadows enables in-app, email and WhatsApp; Meadows Club in-app and email only', async () => {
+    expect(await channels(first.greenId)).toEqual([{ c: ['in_app', 'email', 'whatsapp'], v: 1 }]);
+    expect(await channels(first.clubId)).toEqual([{ c: ['in_app', 'email'], v: 1 }]);
+  });
+
+  it('OQ-330 seed: one synthetic Green Meadows resident has granted WhatsApp consent (source seed) and has WhatsApp on; a second run adds nothing', async () => {
+    const consent = async () =>
+      (
+        await h.db.superPool.query<{ kind: string; property_id: string; action: string; source: string }>(
+          `SELECT recipient_kind AS kind, property_id, action, source FROM communications.channel_consent WHERE tenant_id = $1`,
+          [first.tenantId],
+        )
+      ).rows;
+    const before = await consent();
+    expect(before).toEqual([{ kind: 'member', property_id: first.greenId, action: 'granted', source: 'seed' }]);
+    const on = await h.db.superPool.query<{ n: number }>(
+      `SELECT count(*)::int AS n FROM communications.notification_preference
+        WHERE tenant_id = $1 AND property_id = $2 AND channel = 'whatsapp' AND enabled`,
+      [first.tenantId, first.greenId],
+    );
+    expect(on.rows[0]?.n).toBeGreaterThan(0);
+    await seedDemo({
+      services: h.built.services,
+      pool: h.built.pool,
+      otp: h.otp,
+      invites: h.invites,
+      migrate: (text, params) => h.db.superPool.query(text, params),
+    });
+    expect(await consent()).toEqual(before);
+    expect(await channels(first.greenId)).toEqual([{ c: ['in_app', 'email', 'whatsapp'], v: 1 }]);
+  });
+});
