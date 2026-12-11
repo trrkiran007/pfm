@@ -13,6 +13,7 @@ import {
 } from '@propsquare/application-residency';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
 import {
+  PreferenceBackfill,
   PreferenceSeeder,
   RecordedWhatsAppConsent,
   UsageService,
@@ -370,6 +371,8 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   readonly consent: RecordedWhatsAppConsent;
   readonly usage: UsageService;
   readonly seeder: PreferenceSeeder;
+  /** R15 (OQ-360): the one-shot preference backfill behind the communications.preferences-backfill job. */
+  readonly backfill: PreferenceBackfill;
 } {
   const tenancy = createTenancyQueries(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -402,5 +405,9 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
     consent: new RecordedWhatsAppConsent(settings),
     usage: new UsageService(settings),
     seeder: new PreferenceSeeder(settings),
+    backfill: new PreferenceBackfill({
+      uow: settings.uow,
+      residency: { membersForPreferenceBackfill: (i) => residency.membersForPreferenceBackfill(i) },
+    }),
   };
 }

@@ -23,7 +23,8 @@ import {
   ReceiptTokenVault,
 } from '@propsquare/infrastructure-receivables';
 import { Queue, Worker } from 'bullmq';
-import { buildDispatcher, renderServicesOf, type WorkerDeps } from './composition/build';
+import { communicationsScheduledJobs } from './communications/jobs';
+import { buildDispatcher, communicationsWorkerPorts, renderServicesOf, type WorkerDeps } from './composition/build';
 import { assertVerificationLinkFitsQr } from './render/qr';
 import { FanOutPublisher, RenderQueuePublisher, bullMqRenderAdder, renderJobOptions } from './render/publisher';
 import { renderDeadLetterOnFailed, renderProcessor } from './render/processor';
@@ -259,6 +260,8 @@ async function main(): Promise<void> {
         idempotencyRetentionMs: env.IDEMPOTENCY_RETENTION_HOURS * 3_600_000,
         idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
       }),
+      // R15 (OQ-360): the one-shot preference backfill of members created before I7 slice 2 (per tenant, idempotent).
+      ...communicationsScheduledJobs({ backfill: communicationsWorkerPorts(composition).backfill }),
     ],
     tickMs: env.SCHEDULER_TICK_MS,
     onTickError: (error) =>
