@@ -1,0 +1,274 @@
+import {
+  afterFailedAttempt,
+  catalogueEntry,
+  effectivePreference,
+  effectiveTemplates,
+  leaseUntil,
+  maskEmail,
+  maskPhone,
+  noticeMergeValues,
+  renderTemplate,
+  renderWhatsApp,
+  usageMonth,
+  whatsAppSkipReason,
+  type MessageCancelReason,
+} from '@propsquare/domain-communications';
+import type { DeliveryDeps, MessageRow, SendAttemptResult } from './delivery-ports';
+import { resolveNotices } from './notice-facts';
+import type { StoredWhatsAppMapping } from './ports';
+import { meterAcceptedSend, type MeteringOutcome } from './settings-services';
+
+/** ADR-0018 sweep: a queued message older than this that nobody claimed (the queued event was lost) is swept. */
+export const STRANDED_AFTER_MS = 2 * 60 * 1000;
+export const SWEEP_BATCH = 100;
+
+export type DispatchOutcome =
+  | { readonly status: 'sent'; readonly providerMessageId: string }
+  | { readonly status: 'retry'; readonly notBefore: Date; readonly code: string }
+  | { readonly status: 'failed'; readonly code: string }
+  | { readonly status: 'cancelled'; readonly reason: MessageCancelReason }
+  /** Not claimable now: sent or failed already, held, or leased by another dispatcher (BR-COM-02: sends once). */
+  | { readonly status: 'skipped' }
+  /** Our lease expired and another dispatcher took the message over; our answer was not recorded. */
+  | { readonly status: 'superseded' };
+
+type Prepared =
+  | { readonly kind: 'send'; readonly send: () => Promise<SendAttemptResult>; readonly masked: string | null }
+  | { readonly kind: 'fail'; readonly code: string; readonly masked: string | null; readonly alert?: string };
+
+/**
+ * I7 slice 3 (COM-01, BR-COM-02, BR-COM-04, BR-COM-06, ADR-0018 "Dispatch"): one send attempt of one message.
+ *
+ * Transaction 1 claims the message `FOR UPDATE SKIP LOCKED` (queued, hold passed, lease expired), re-checks the send-time
+ * conditions (the recipient still opted in, the property not archived; otherwise `cancelled`), records the attempt and the lease,
+ * and commits. The contact and display facts are then read through published queries, the message is rendered, and the
+ * provider is called with no transaction open, our message id as its client reference. Transaction 2 records `sent` with the
+ * provider id and meters the send as its last statement (ADR-0018 addendum A), or records the failure: a transient one is retried
+ * after the backoff (3 retries), a permanent one fails at once with its code. The ops alert of a plan limit is raised after
+ * transaction 2 commits, only by the send that stored the month's marker.
+ */
+export class DispatchService {
+  constructor(private readonly d: DeliveryDeps) {}
+
+  async dispatch(input: {
+    readonly tenantId: string;
+    readonly propertyId: string | null;
+    readonly messageId: string;
+  }): Promise<DispatchOutcome> {
+    const { tenantId, propertyId, messageId } = input;
+    const property = propertyId
+      ? ((await this.d.properties.facts(tenantId, [propertyId])).find((p) => p.id === propertyId) ?? null)
+      : null;
+    const now = this.d.clock.now();
+    const scope = { tenantId, propertyId, userId: null };
+
+    // ---- transaction 1: claim, re-check, attempt and lease ----
+    const claimed = await this.d.uow.run(scope, async (tx) => {
+      const row = await tx.messages.claim(messageId, now);
+      if (!row) return null;
+      const cancel = async (reason: MessageCancelReason) => {
+        await tx.messages.setStatus(row.id, 'cancelled', { failureCode: reason });
+        await tx.messages.appendEvent({
+          id: this.d.ids.next(),
+          messageId: row.id,
+          fromStatus: 'queued',
+          toStatus: 'cancelled',
+          code: reason,
+          at: now,
+        });
+        return { cancelled: reason } as const;
+      };
+      if (property?.status === 'archived') return cancel('property_archived');
+      if (row.notificationType) {
+        const prefs = (await tx.preferences.get({ kind: row.recipientKind, id: row.recipientId }))?.entries ?? [];
+        if (!effectivePreference(prefs, row.notificationType, row.channel)) return cancel('opted_out');
+      }
+      const attempts = row.attempts + 1;
+      await tx.messages.recordAttempt(row.id, attempts, leaseUntil(now));
+      const templates =
+        row.channel === 'email'
+          ? effectiveTemplates(
+              (await tx.templates.listVisible({ templateKey: row.templateKey, channel: 'email' })).filter(
+                (t) => !t.deletedAt,
+              ),
+            )
+          : [];
+      const whatsappRows =
+        row.channel === 'whatsapp'
+          ? effectiveTemplates(
+              (await tx.templates.listVisible({ templateKey: row.templateKey, channel: 'whatsapp' })).filter(
+                (t) => !t.deletedAt,
+              ),
+            )
+          : [];
+      const mappings = row.channel === 'whatsapp' ? await tx.whatsapp.list() : [];
+      return { row, attempts, template: templates[0] ?? null, whatsappRow: whatsappRows[0] ?? null, mappings };
+    });
+    if (!claimed) return { status: 'skipped' };
+    if ('cancelled' in claimed) {
+      this.d.monitor.count('notification_message', { tenantId, channel: 'unknown', status: 'cancelled' });
+      return { status: 'cancelled', reason: claimed.cancelled as MessageCancelReason };
+    }
+    const { row, attempts } = claimed;
+
+    // ---- outside any transaction: contact, facts, render, provider ----
+    const prepared = await this.prepare(tenantId, row, claimed);
+    const result: SendAttemptResult =
+      prepared.kind === 'send'
+        ? await prepared.send().catch((e: unknown): SendAttemptResult => ({
+            ok: false,
+            failure: 'transient',
+            code: e instanceof Error && /timeout/i.test(e.message) ? 'timeout' : 'adapter_error',
+          }))
+        : { ok: false, failure: 'permanent', code: prepared.code };
+    if (prepared.kind === 'fail' && prepared.alert)
+      this.d.monitor.alert(prepared.alert, { tenantId, messageId, templateKey: row.templateKey });
+    const limit = result.ok ? await this.d.plans.monthlyNotificationLimit(tenantId) : null;
+    const after = this.d.clock.now();
+    const alertId = this.d.ids.next();
+    const jitter = this.d.jitter();
+
+    // ---- transaction 2: the outcome; metering is its last statement ----
+    const outcome = await this.d.uow.run(
+      scope,
+      async (tx): Promise<{ outcome: DispatchOutcome; metering: MeteringOutcome | null }> => {
+        const current = await tx.messages.lock(row.id);
+        if (!current || current.status !== 'queued' || current.attempts !== attempts)
+          return { outcome: { status: 'superseded' }, metering: null };
+        if (result.ok) {
+          await tx.messages.setStatus(row.id, 'sent', {
+            providerMessageId: result.providerMessageId,
+            maskedDestination: prepared.masked,
+            failureCode: null,
+          });
+          await tx.messages.appendEvent({
+            id: this.d.ids.next(),
+            messageId: row.id,
+            fromStatus: 'queued',
+            toStatus: 'sent',
+            code: null,
+            at: after,
+          });
+          const metering = await meterAcceptedSend(tx, { tenantId, channel: row.channel, at: after }, limit, alertId);
+          return { outcome: { status: 'sent', providerMessageId: result.providerMessageId }, metering };
+        }
+        const next = afterFailedAttempt({ attempts, failure: result.failure, code: result.code, now: after, jitter });
+        if (next.kind === 'retry') {
+          await tx.messages.scheduleRetry(row.id, next.notBefore, next.code);
+          return { outcome: { status: 'retry', notBefore: next.notBefore, code: next.code }, metering: null };
+        }
+        await tx.messages.setStatus(row.id, 'failed', { failureCode: next.code, maskedDestination: prepared.masked });
+        await tx.messages.appendEvent({
+          id: this.d.ids.next(),
+          messageId: row.id,
+          fromStatus: 'queued',
+          toStatus: 'failed',
+          code: next.code,
+          at: after,
+        });
+        return { outcome: { status: 'failed', code: next.code }, metering: null };
+      },
+    );
+    // NFR-13: counters by channel and status; the plan-limit ops alert only after the marker's transaction committed.
+    this.d.monitor.count('notification_message', { tenantId, channel: row.channel, status: outcome.outcome.status });
+    if (outcome.metering?.alerted)
+      this.d.monitor.alert('notification_plan_limit_reached', { tenantId, usageMonth: usageMonth(after) });
+    return outcome.outcome;
+  }
+
+  /**
+   * ADR-0018: the sweep of one tenant: every claimable message whose retry is due, or that was queued earlier than
+   * STRANDED_AFTER_MS and never claimed (its queued event lost), is dispatched. A message leased by a live dispatcher is skipped.
+   */
+  async sweep(tenantId: string, opts: { readonly limit?: number } = {}): Promise<{ readonly dispatched: number }> {
+    const now = this.d.clock.now();
+    const due = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, (tx) =>
+      tx.messages.claimableIds(now, new Date(now.getTime() - STRANDED_AFTER_MS), opts.limit ?? SWEEP_BATCH),
+    );
+    let dispatched = 0;
+    for (const m of due) {
+      const r = await this.dispatch({ tenantId, propertyId: m.propertyId, messageId: m.id });
+      if (r.status !== 'skipped') dispatched += 1;
+    }
+    return { dispatched };
+  }
+
+  private async prepare(
+    tenantId: string,
+    row: MessageRow,
+    claimed: {
+      readonly template: {
+        templateKey: string;
+        channel: 'email' | 'in_app' | 'whatsapp' | 'sms' | 'push';
+        subject: string | null;
+        body: string | null;
+      } | null;
+      readonly whatsappRow: { whatsappTemplateId: string | null } | null;
+      readonly mappings: readonly StoredWhatsAppMapping[];
+    },
+  ): Promise<Prepared> {
+    const entry = catalogueEntry(row.templateKey);
+    if (!entry) return { kind: 'fail', code: 'unknown_template', masked: null };
+    const [resolved] = await resolveNotices({ ...this.d, userContacts: this.d.userContacts }, tenantId, [
+      {
+        propertyId: row.propertyId,
+        recipient: { kind: row.recipientKind, id: row.recipientId },
+        unitId: row.unitId,
+        data: row.data,
+      },
+    ]);
+    if (!resolved) return { kind: 'fail', code: 'no_contact', masked: null };
+    const values = noticeMergeValues(row.data, resolved.facts);
+    const ctx = { timeZone: resolved.timeZone };
+    if (row.channel === 'email') {
+      const to = resolved.contact.email;
+      if (!to) return { kind: 'fail', code: 'no_contact', masked: null };
+      const masked = maskEmail(to);
+      if (!claimed.template) return { kind: 'fail', code: 'template_missing', masked };
+      const r = renderTemplate(entry, claimed.template, values, ctx);
+      if (!r.ok) return { kind: 'fail', code: r.error.code.toLowerCase(), masked, alert: 'notification_render_failed' };
+      if (r.value.channel !== 'email') return { kind: 'fail', code: 'template_missing', masked };
+      const rendered = r.value;
+      return {
+        kind: 'send',
+        masked,
+        send: () =>
+          this.d.email.send({
+            clientReference: row.id,
+            to,
+            subject: rendered.subject,
+            text: rendered.text,
+            html: rendered.html,
+          }),
+      };
+    }
+    if (row.channel === 'whatsapp') {
+      const to = resolved.contact.mobile;
+      if (!to) return { kind: 'fail', code: 'no_contact', masked: null };
+      const masked = maskPhone(to);
+      const ofKey = claimed.mappings.filter((m) => m.templateKey === row.templateKey);
+      const chosen = claimed.whatsappRow?.whatsappTemplateId
+        ? ofKey.find((m) => m.id === claimed.whatsappRow?.whatsappTemplateId)
+        : (ofKey.find((m) => whatsAppSkipReason(m) === null) ?? ofKey[0]);
+      // OQ-334: only an approved mapping is ever used; anything else fails `template_not_approved` and is alerted.
+      if (!chosen || whatsAppSkipReason(chosen))
+        return { kind: 'fail', code: 'template_not_approved', masked, alert: 'whatsapp_template_not_approved' };
+      const r = renderWhatsApp(entry, chosen, values, ctx);
+      if (!r.ok) return { kind: 'fail', code: r.error.code.toLowerCase(), masked, alert: 'notification_render_failed' };
+      const rendered = r.value;
+      return {
+        kind: 'send',
+        masked,
+        send: () =>
+          this.d.whatsapp.send({
+            clientReference: row.id,
+            to,
+            providerTemplateName: rendered.providerTemplateName,
+            language: rendered.language,
+            variables: rendered.variables,
+          }),
+      };
+    }
+    return { kind: 'fail', code: 'unsupported_channel', masked: null };
+  }
+}

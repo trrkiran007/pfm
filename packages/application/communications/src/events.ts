@@ -6,6 +6,11 @@ export const CommunicationsEvents = {
    * Payload: the month (`YYYY-MM`), the limit and the total at the alert; the aggregate is the alert marker.
    */
   PlanLimitReached: 'communications.usage.plan-limit-reached.v1',
+  /**
+   * I7 slice 3 (ADR-0018): one external message was queued by the intake; the dispatcher's trigger. Payload: the message id, its
+   * channel and its hold (`notBefore`, null to send now). Ids and codes only.
+   */
+  MessageQueued: 'communications.message.queued.v1',
 } as const;
 
 /** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */

@@ -1,4 +1,4 @@
-import type { NotificationData, NotificationPort, NotificationRecipient } from '@propsquare/application-kernel';
+import type { NotificationData, NotificationRecipient } from '@propsquare/application-kernel';
 import type { BookingState } from '@propsquare/domain-bookings';
 import { BookingEvents } from './events';
 import type { BookingsUnitOfWork } from './ports';
@@ -8,7 +8,6 @@ export const BOOKING_NOTIFIER_CONSUMER = 'bookings.booking-notifier';
 
 export interface BookingNotifierDeps {
   readonly uow: BookingsUnitOfWork;
-  readonly notifications: NotificationPort;
 }
 
 /** The consumer's view of one relayed bookings event, already parsed by the worker (contracts payload schemas). */
@@ -87,7 +86,8 @@ export class BookingNotifier {
         return 'skipped';
       }
       const recipient: NotificationRecipient = { memberId: input.payload.memberId };
-      await this.d.notifications.send({
+      // I7 slice 3 (OQ-342): requested through the unit of work, with the inbox row, in one transaction.
+      await tx.notifications.request({
         tenantId: input.tenantId,
         propertyId,
         recipient,

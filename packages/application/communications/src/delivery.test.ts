@@ -1,6 +1,6 @@
 import type { OutboxEvent, RequestMeta } from '@propsquare/application-kernel';
 import { MAX_SEND_ATTEMPTS, type ChannelKind, type PreferenceEntry } from '@propsquare/domain-communications';
-import type { Actor, Grant, TenantRole } from '@propsquare/shared-kernel';
+import type { Actor, Grant, TenantRole, Uuid } from '@propsquare/shared-kernel';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   CommunicationsEvents,
@@ -59,7 +59,12 @@ const ALL_TYPES = [
 ];
 
 let seq = 5000;
-const nextId = () => ID(++seq);
+const nextId = () => ID(++seq) as Uuid;
+/** OQ-330: WhatsApp is off by default; a consent grant turns its preference on (domain `applyConsent`). */
+const optInWhatsApp = () => {
+  w.prefs.set(`member:${MEMBER}`, [{ type: 'invoice_posted', channel: 'whatsapp', enabled: true }]);
+  w.prefs.set(`user:${STAFF_A}`, [{ type: 'invoice_posted', channel: 'whatsapp', enabled: true }]);
+};
 
 interface World {
   now: Date;
@@ -491,6 +496,7 @@ describe('ADR-0018 intake (BR-COM-01, BR-COM-02)', () => {
 
   it('BR-COM-01: WhatsApp is sent when the property enables it, the plan has it, the member consented and has a number', async () => {
     w.channelSettings = ['in_app', 'email', 'whatsapp'];
+    optInWhatsApp();
     w.consent.add(`member:${MEMBER}`);
     await new IntakeService(deps()).handle(invoiceRequest());
     expect(w.messages.map((m) => m.channel).sort()).toEqual(['email', 'whatsapp']);
@@ -498,6 +504,7 @@ describe('ADR-0018 intake (BR-COM-01, BR-COM-02)', () => {
 
   it('BR-COM-01: without consent WhatsApp is skipped no_consent; without an email address email is skipped no_contact', async () => {
     w.channelSettings = ['in_app', 'email', 'whatsapp'];
+    optInWhatsApp();
     w.members.set(MEMBER, { email: null, mobile: '+919999900001', name: 'Asha Example' });
     await new IntakeService(deps()).handle(invoiceRequest());
     expect(
@@ -608,6 +615,7 @@ describe('ADR-0018 intake (BR-COM-01, BR-COM-02)', () => {
 
   it('Item 9 (R14 m4): a staff user is a WhatsApp recipient when hasConsent(tenant, user, property) answers yes', async () => {
     w.channelSettings = ['in_app', 'email', 'whatsapp'];
+    optInWhatsApp();
     w.users.set(STAFF_A, { email: null, mobile: '+919999900002' });
     w.staffConsent.add(STAFF_A);
     await new IntakeService(deps()).handle(invoiceRequest({ recipient: { kind: 'user', userId: STAFF_A } }));
@@ -775,6 +783,7 @@ describe('ADR-0018 dispatch (BR-COM-02, BR-COM-04, BR-COM-06)', () => {
 
   it('OQ-334: a WhatsApp message without an approved mapping fails template_not_approved and is alerted', async () => {
     w.channelSettings = ['in_app', 'email', 'whatsapp'];
+    optInWhatsApp();
     w.consent.add(`member:${MEMBER}`);
     w.mappings = [
       {

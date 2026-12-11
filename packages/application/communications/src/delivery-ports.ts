@@ -1,0 +1,361 @@
+import type { AccessDenialLog, Page, PageRequest } from '@propsquare/application-kernel';
+import type {
+  ChannelKind,
+  MessageStatus,
+  NoticeData,
+  NotificationType,
+  SendFailureClass,
+} from '@propsquare/domain-communications';
+import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
+import type {
+  CommunicationsModuleGate,
+  CommunicationsScope,
+  EmailChannel,
+  NotificationTemplateRepository,
+  PropertyMessagingFactsQuery,
+  UserContactQuery,
+  WhatsAppChannel,
+  WhatsAppConsentQuery,
+  WhatsAppMappingRepository,
+} from './ports';
+import type {
+  CommunicationsMonitor,
+  CommunicationsSettingsTx,
+  MemberPreferenceSourceQuery,
+  PlanFactsQuery,
+} from './settings-ports';
+
+/**
+ * I7 slice 3 (COM-01, COM-07, BR-COM-02, BR-COM-04, ADR-0018): the ports of intake, dispatch, the in-app centre and the delivery
+ * log. One unit of work is one PostgreSQL transaction in the `communications` schema with the RLS context of its scope; it never
+ * writes another context's schema. Contacts and names are read through published queries at send time and never stored.
+ */
+
+/** A person a notice is for: `member:<id>` or `user:<id>` (the BR-COM-02 recipient key). */
+export interface PersonRef {
+  readonly kind: 'member' | 'user';
+  readonly id: string;
+}
+
+export const personKey = (p: PersonRef): string => `${p.kind}:${p.id}`;
+
+/** The decision of one channel, stored on the notification (skips included). */
+export interface ChannelDecisionRecord {
+  readonly channel: string;
+  readonly outcome: 'allowed' | 'held' | 'skipped';
+  readonly reason: string | null;
+  readonly heldUntil: string | null;
+}
+
+/** One notice to one person (or, for a request that reached nobody, to the requested audience). */
+export interface NotificationRecord {
+  readonly id: string;
+  readonly propertyId: string | null;
+  /** BR-COM-02: the producer's source key (the causing event id, or that id with a suffix). */
+  readonly sourceEventId: string;
+  /** The request's outbox event type (`bookings.notification.requested.v1`) or the internal source. */
+  readonly sourceType: string;
+  readonly templateKey: string;
+  readonly notificationType: NotificationType | null;
+  /** `member:<id>`, `user:<id>`, or `staff:<permission>` for an audience that expanded to nobody. */
+  readonly recipientKey: string;
+  readonly unitId: string | null;
+  readonly data: NoticeData;
+  readonly decisions: readonly ChannelDecisionRecord[];
+}
+
+export interface NotificationRepository {
+  /** False when (tenant, source, recipient) exists already (a redelivered or reordered request). */
+  insert(row: NotificationRecord): Promise<boolean>;
+}
+
+/** A stored message (one external channel of one notification). */
+export interface MessageRow {
+  readonly id: string;
+  readonly notificationId: string;
+  readonly propertyId: string | null;
+  readonly sourceEventId: string;
+  readonly recipientKind: 'member' | 'user';
+  readonly recipientId: string;
+  readonly channel: Exclude<ChannelKind, 'in_app'>;
+  readonly templateKey: string;
+  readonly notificationType: NotificationType | null;
+  readonly unitId: string | null;
+  readonly data: NoticeData;
+  readonly status: MessageStatus;
+  readonly attempts: number;
+  readonly notBefore: Date | null;
+  readonly claimedUntil: Date | null;
+  readonly providerMessageId: string | null;
+  readonly maskedDestination: string | null;
+  readonly failureCode: string | null;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+  readonly version: number;
+}
+
+export type NewMessage = Pick<
+  MessageRow,
+  | 'id'
+  | 'notificationId'
+  | 'propertyId'
+  | 'sourceEventId'
+  | 'recipientKind'
+  | 'recipientId'
+  | 'channel'
+  | 'templateKey'
+  | 'notificationType'
+  | 'unitId'
+  | 'data'
+  | 'notBefore'
+>;
+
+/** One append-only status change (`message_event`). */
+export interface MessageEventRow {
+  readonly id: string;
+  readonly messageId: string;
+  readonly fromStatus: MessageStatus | null;
+  readonly toStatus: MessageStatus;
+  /** A provider or reason code (never an address, number or text). */
+  readonly code: string | null;
+  readonly at: Date;
+}
+
+export interface MessageFilter {
+  readonly status?: MessageStatus | undefined;
+  readonly channel?: ChannelKind | undefined;
+  readonly notificationType?: NotificationType | undefined;
+  readonly memberId?: string | undefined;
+  readonly unitId?: string | undefined;
+  readonly from?: Date | undefined;
+  readonly to?: Date | undefined;
+}
+
+export interface MessageRepository {
+  /** BR-COM-02: false when (tenant, source, recipient, channel) exists already. */
+  insert(row: NewMessage): Promise<boolean>;
+  get(id: string): Promise<MessageRow | null>;
+  /**
+   * ADR-0018 transaction 1: the message `FOR UPDATE SKIP LOCKED` when it is claimable at `now` (queued, its hold passed and its
+   * lease expired); null when another dispatcher holds it, it is leased, held, or no longer queued.
+   */
+  claim(id: string, now: Date): Promise<MessageRow | null>;
+  /** The row under its lock (transaction 2), whatever its state. */
+  lock(id: string): Promise<MessageRow | null>;
+  /** Transaction 1: one more attempt and the lease. */
+  recordAttempt(id: string, attempts: number, claimedUntil: Date): Promise<void>;
+  /** Moves the state (clearing the lease); `fields` set what the transition carries. */
+  setStatus(
+    id: string,
+    status: MessageStatus,
+    fields: {
+      readonly providerMessageId?: string | null;
+      readonly failureCode?: string | null;
+      readonly maskedDestination?: string | null;
+    },
+  ): Promise<void>;
+  /** BR-COM-04: a transient failure keeps the message queued until `notBefore`, lease cleared. */
+  scheduleRetry(id: string, notBefore: Date, failureCode: string): Promise<void>;
+  /** ADR-0018 sweep: claimable messages (queued, hold passed, lease expired) created before `createdBefore` or retried. */
+  claimableIds(
+    now: Date,
+    createdBefore: Date,
+    limit: number,
+  ): Promise<{ readonly id: string; readonly propertyId: string | null }[]>;
+  /** COM-07 log: one keyset page, newest first. */
+  page(filter: MessageFilter, request: PageRequest): Promise<Page<MessageRow>>;
+  events(messageIds: readonly string[]): Promise<Map<string, MessageEventRow[]>>;
+  appendEvent(row: MessageEventRow): Promise<void>;
+}
+
+/** An in-app item (rendered on read from its template revision and data). */
+export interface InAppItemRow {
+  readonly id: string;
+  readonly notificationId: string;
+  readonly propertyId: string | null;
+  readonly recipientKind: 'member' | 'user';
+  readonly recipientId: string;
+  readonly templateKey: string;
+  readonly notificationType: NotificationType | null;
+  readonly templateRevisionId: string | null;
+  readonly unitId: string | null;
+  readonly data: NoticeData;
+  readonly readAt: Date | null;
+  readonly createdAt: Date;
+}
+
+export type NewInAppItem = Omit<InAppItemRow, 'readAt' | 'createdAt'> & { readonly sourceEventId: string };
+
+export interface InAppItemRepository {
+  /** BR-COM-02: false when the item of (tenant, source, recipient) exists already. */
+  insert(row: NewInAppItem): Promise<boolean>;
+  page(recipients: readonly PersonRef[], request: PageRequest): Promise<Page<InAppItemRow>>;
+  unreadCount(recipients: readonly PersonRef[]): Promise<number>;
+  get(id: string, recipients: readonly PersonRef[]): Promise<InAppItemRow | null>;
+  markRead(id: string, recipients: readonly PersonRef[], at: Date): Promise<boolean>;
+  markAllRead(recipients: readonly PersonRef[], at: Date): Promise<number>;
+}
+
+/** OQ-349: a stored template revision's text (an in-app item renders from the revision it was written with). */
+export interface RevisionText {
+  readonly id: string;
+  readonly templateKey: string;
+  readonly channel: ChannelKind;
+  readonly subject: string | null;
+  readonly body: string | null;
+}
+
+export interface TemplateRevisionReader {
+  /** The revision of each template at its current version (one read). */
+  currentOf(templates: readonly { readonly id: string; readonly version: number }[]): Promise<Map<string, string>>;
+  getMany(ids: readonly string[]): Promise<RevisionText[]>;
+}
+
+export interface CommunicationsDeliveryTx extends CommunicationsSettingsTx {
+  readonly notifications: NotificationRepository;
+  readonly messages: MessageRepository;
+  readonly inApp: InAppItemRepository;
+  readonly templates: NotificationTemplateRepository;
+  readonly revisionTexts: TemplateRevisionReader;
+  readonly whatsapp: WhatsAppMappingRepository;
+}
+
+export interface CommunicationsDeliveryUnitOfWork {
+  run<T>(scope: CommunicationsScope, fn: (tx: CommunicationsDeliveryTx) => Promise<T>): Promise<T>;
+}
+
+// ---------------- Published interfaces of other contexts, declared structurally (ADR-0018 m9) ----------------
+
+/** Residency's `getMembers`: name, contacts and status of members (resolved at send time, never stored). */
+export interface MemberDirectoryQuery {
+  getMembers(
+    tenantId: string,
+    propertyId: string,
+    memberIds: readonly string[],
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly name: string;
+      readonly mobile: string | null;
+      readonly email: string | null;
+      readonly status: string;
+    }[]
+  >;
+}
+
+/** Identity's `StaffNameQueries.displayNames` (staff names for the greeting). */
+export interface StaffNameQuery {
+  displayNames(tenantId: string, userIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+}
+
+/**
+ * OQ-332: identity's `StaffRecipientQueries.withPermission`: the active users of the tenant holding `permission` in the property
+ * (a tenant-wide role covers every property); with no property, the tenant-wide holders only.
+ */
+export interface StaffRecipientQuery {
+  withPermission(tenantId: string, propertyId: string | null, permission: string): Promise<readonly string[]>;
+}
+
+/** The display facts of the records a notice names (Receivables, Bookings, Property-registry and Tenancy published queries). */
+export interface NoticeDisplayQuery {
+  invoices(
+    tenantId: string,
+    propertyId: string,
+    ids: readonly string[],
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly number: string | null;
+      readonly totalMinor: string;
+      readonly balanceMinor: string;
+      readonly dueDate: string;
+      readonly unitId: string | null;
+    }[]
+  >;
+  receipts(
+    tenantId: string,
+    propertyId: string,
+    ids: readonly string[],
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly number: string;
+      readonly amountMinor: string;
+      readonly date: string;
+      readonly unitId: string | null;
+    }[]
+  >;
+  payments(
+    tenantId: string,
+    propertyId: string,
+    ids: readonly string[],
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly amountMinor: string;
+      readonly date: string;
+      readonly unitId: string | null;
+    }[]
+  >;
+  bookings(
+    tenantId: string,
+    propertyId: string,
+    ids: readonly string[],
+  ): Promise<
+    readonly {
+      readonly id: string;
+      readonly amenityName: string;
+      readonly startsAt: string;
+      readonly endsAt: string;
+      readonly unitId: string | null;
+    }[]
+  >;
+  unitCodes(tenantId: string, propertyId: string, unitIds: readonly string[]): Promise<ReadonlyMap<string, string>>;
+  tenantName(tenantId: string): Promise<string | null>;
+}
+
+/** The provider answer of one send attempt (`ChannelSendResult`), widened with the failure class names of the domain. */
+export type SendAttemptResult =
+  | { readonly ok: true; readonly providerMessageId: string }
+  | { readonly ok: false; readonly failure: SendFailureClass; readonly code: string };
+
+export interface DeliveryDeps {
+  readonly uow: CommunicationsDeliveryUnitOfWork;
+  readonly ids: IdGenerator;
+  readonly clock: Clock;
+  /** BR-COM-04: the retry jitter in [0, 1) (Math.random in production, fixed in tests). */
+  readonly jitter: () => number;
+  readonly properties: PropertyMessagingFactsQuery;
+  readonly plans: PlanFactsQuery;
+  readonly members: MemberDirectoryQuery;
+  readonly userContacts: UserContactQuery;
+  readonly staffNames: StaffNameQuery;
+  readonly staff: StaffRecipientQuery;
+  /** OQ-330 / R14 m4: a staff user's WhatsApp consent, their member consent in the property included. */
+  readonly consent: WhatsAppConsentQuery;
+  readonly display: NoticeDisplayQuery;
+  readonly email: EmailChannel;
+  readonly whatsapp: WhatsAppChannel;
+  /** R15 (OQ-360): the tenant's one-shot preference backfill (the residency published page query behind it). */
+  readonly backfill: { run(tenantId: string): Promise<unknown> };
+  readonly monitor: CommunicationsMonitor;
+  /** The web origin of deep links. */
+  readonly webBaseUrl: string;
+}
+
+/** The API's view of the in-app centre and the delivery log. */
+export interface DeliveryReadDeps {
+  readonly uow: CommunicationsDeliveryUnitOfWork;
+  readonly denials: AccessDenialLog;
+  readonly clock: Clock;
+  readonly modules: CommunicationsModuleGate;
+  readonly properties: PropertyMessagingFactsQuery;
+  readonly members: MemberDirectoryQuery & {
+    memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+  };
+  readonly staffNames: StaffNameQuery;
+  readonly display: NoticeDisplayQuery;
+  readonly webBaseUrl: string;
+}
+
+export type { MemberPreferenceSourceQuery };

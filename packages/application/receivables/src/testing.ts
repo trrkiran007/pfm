@@ -13,6 +13,7 @@ import {
   type OutboxEvent,
   type Page,
   type PageRequest,
+  OutboxNotificationRequestWriter,
 } from '@propsquare/application-kernel';
 import type { BankDetails, BillingSettings, ChangeUsage, SeriesKind } from '@propsquare/domain-receivables';
 import {
@@ -778,6 +779,17 @@ export class FakeReceivables {
           s.outbox.push(event);
         },
       },
+      // I7 slice 3 (OQ-342): notice requests land in the same in-memory outbox as the real writer's.
+      notifications: new OutboxNotificationRequestWriter(
+        {
+          append: async (event) => {
+            mark();
+            s.outbox.push(event);
+          },
+        },
+        'receivables.notification.requested.v1',
+        this.ids,
+      ),
     };
   }
 

@@ -1,10 +1,4 @@
-import {
-  auditBy,
-  systemRequest,
-  type AuditEntry,
-  type NotificationPort,
-  type RequestMeta,
-} from '@propsquare/application-kernel';
+import { auditBy, systemRequest, type AuditEntry, type RequestMeta } from '@propsquare/application-kernel';
 import {
   decidePaymentArrival,
   decidePaymentReversal,
@@ -47,7 +41,6 @@ export interface BookingPaymentDeciderDeps {
   readonly uow: BookingsUnitOfWork;
   readonly ids: IdGenerator;
   readonly clock: Clock;
-  readonly notifications: NotificationPort;
   readonly monitor?: BookingsMonitor | undefined;
 }
 
@@ -355,7 +348,7 @@ export class BookingPaymentDecider {
     return this.d.uow.run(scope, async (tx) => {
       if (await tx.inbox.seen(BOOKING_UNPLACED_NOTICE_CONSUMER, e.eventId)) return 'duplicate' as const;
       if (p.memberId)
-        await this.d.notifications.send({
+        await tx.notifications.request({
           tenantId: e.tenantId,
           propertyId,
           recipient: { memberId: p.memberId },
@@ -381,7 +374,7 @@ export class BookingPaymentDecider {
       if (await tx.inbox.seen(BOOKING_REFUND_NOTICE_CONSUMER, e.eventId)) return 'duplicate' as const;
       const b = p.origin === 'booking_refund' ? await tx.bookings.get(p.bookingId) : null;
       if (b)
-        await this.d.notifications.send({
+        await tx.notifications.request({
           tenantId: e.tenantId,
           propertyId,
           recipient: { memberId: b.memberId },
@@ -416,7 +409,7 @@ export class BookingPaymentDecider {
       // what a partial release kept. Paise only, never the reason.
       const decision = b && tx.deposits ? ((await tx.deposits.ofBookings([b.id]))[0] ?? null) : null;
       if (b)
-        await this.d.notifications.send({
+        await tx.notifications.request({
           tenantId: e.tenantId,
           propertyId,
           recipient: { memberId: b.memberId },
@@ -450,7 +443,7 @@ export class BookingPaymentDecider {
       if (await tx.inbox.seen(BOOKING_DEPOSIT_FORFEIT_NOTICE_CONSUMER, e.eventId)) return 'duplicate' as const;
       const forfeited = p.state === 'forfeited';
       if (forfeited)
-        await this.d.notifications.send({
+        await tx.notifications.request({
           tenantId: e.tenantId,
           propertyId,
           recipient: { memberId: p.memberId },

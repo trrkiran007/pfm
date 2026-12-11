@@ -3,6 +3,7 @@ import type {
   AuditRecorder,
   EventOutbox,
   IdempotencyLedger,
+  NotificationRequestWriter,
   Page,
   PageRequest,
   RequestMeta,
@@ -548,6 +549,8 @@ export interface BookingsTx {
   readonly deposits?: BookingDepositRepository;
   readonly audit: AuditRecorder;
   readonly outbox: EventOutbox;
+  /** I7 slice 3 (OQ-342): notice requests, written to this context's outbox in this transaction. */
+  readonly notifications: NotificationRequestWriter;
 }
 
 /**
