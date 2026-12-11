@@ -67,8 +67,11 @@ function quietHoursHold(_input: PolicyInput): Date | null {
 }
 
 function skipReason(input: PolicyInput, channel: ChannelKind): PolicySkipReason | null {
-  if (!isMvp(channel) || !input.property.enabledChannels.includes(channel)) return 'channel_disabled_property';
-  if (!input.plan.enabledChannels.includes(channel)) return 'channel_not_in_plan';
+  // R14 m1 (OQ-359): in-app is always enabled and never plan-gated (a property cannot switch it off; COM-06 floor).
+  if (channel !== 'in_app') {
+    if (!isMvp(channel) || !input.property.enabledChannels.includes(channel)) return 'channel_disabled_property';
+    if (!input.plan.enabledChannels.includes(channel)) return 'channel_not_in_plan';
+  }
   if (!input.property.notificationTypes.includes(input.type)) return 'type_not_offered';
   if (!effectivePreference(input.preferences, input.type, channel)) return 'opted_out';
   if (channel === 'whatsapp' && !input.consent.whatsapp) return 'no_consent';

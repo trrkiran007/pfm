@@ -25,11 +25,11 @@ export const isCountedChannel = (channel: ChannelKind): boolean => isExternalCha
 export const isQuotaExhausted = (total: number, limit: number | null): boolean => limit !== null && total >= limit;
 
 /**
- * BR-COM-06: the send that takes the month from below 100% to 100% or more crosses the limit, once. A limit of 0 is crossed by
- * the month's first counted send.
+ * BR-COM-06 / R17 (OQ-362): the month's volume is at or above 100% of the plan's limit (null: no limit, never). Whether the alert
+ * is raised is decided by the stored once-per-tenant-and-month marker (its unique key), not by this arithmetic, so a send after
+ * a mid-month downgrade that leaves the tenant above the new limit raises it too.
  */
-export const crossedLimit = (before: number, after: number, limit: number | null): boolean =>
-  limit !== null && before < Math.max(limit, 1) && after >= limit;
+export const reachedLimit = (total: number, limit: number | null): boolean => limit !== null && total >= limit;
 
 /** Whole per cent, rounded down; null without a limit; a zero limit is 100%. */
 export function usagePercent(total: number, limit: number | null): number | null {
@@ -68,7 +68,8 @@ export function validatePropertyChannels(
         [{ channel: 'in_app' }],
       ),
     );
-  const missing = wanted.find((c) => !planChannels.includes(c));
+  // R14 m1 (OQ-359): in-app is never plan-gated; only the external channels are checked against the plan.
+  const missing = wanted.find((c) => c !== 'in_app' && !planChannels.includes(c));
   if (missing)
     return err(domainError('CHANNEL_NOT_IN_PLAN', 'The plan does not include this channel', [{ channel: missing }]));
   return ok([...wanted]);
