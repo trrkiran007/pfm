@@ -12,6 +12,13 @@ import {
   createResidencyQueries,
 } from '@propsquare/application-residency';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
+import {
+  PreferenceSeeder,
+  RecordedWhatsAppConsent,
+  UsageService,
+  type CommunicationsSettingsDeps,
+} from '@propsquare/application-communications';
+import { PgCommunicationsSettingsUnitOfWork } from '@propsquare/infrastructure-communications';
 import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
@@ -64,6 +71,7 @@ import {
 import { receivablesWorkerDeps } from './receivables-deps';
 import { GatewayEventReceivedHandler, type StoredGatewayEventApplier } from '../receivables/gateway-event.handler';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
+import { preferenceHandlers } from '../communications/preference-handlers';
 
 export interface WorkerDeps {
   /** Runtime role (ps_app, RLS enforced): consumers write their own context under the tenant of the event. */
@@ -259,6 +267,8 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     for (const handler of depositReleaseHandlers(deposits)) dispatcher.register(handler);
     for (const handler of bookingDepositNoticeHandlers(decider)) dispatcher.register(handler);
   }
+  // I7 slice 2 (OQ-329): Communications seeds and mirrors the member preferences from residency's events (ADR-0006 inbox).
+  for (const handler of preferenceHandlers(communicationsWorkerPorts(deps).seeder)) dispatcher.register(handler);
   return dispatcher;
 }
 
@@ -349,4 +359,48 @@ function tenancyLookupOf(deps: WorkerDeps): TenancyLookup {
 /** I6 slice 4: the settlement posts invoices only, never a receipt, so it issues no receipt token. */
 function refusedTokens(): never {
   throw new Error('the booking settlement issues no receipt token');
+}
+
+/**
+ * I7 slice 2 (COM-06, BR-COM-06, OQ-329, OQ-330, OQ-355): the communications settings ports of the worker. The WhatsApp consent
+ * port is the recorded consent (rebound from NoRecordedConsent, as in the API); the usage meter is what slice 3's dispatcher
+ * calls when a provider accepts an external message; the seeder backs the preference consumers.
+ */
+export function communicationsWorkerPorts(deps: WorkerDeps): {
+  readonly consent: RecordedWhatsAppConsent;
+  readonly usage: UsageService;
+  readonly seeder: PreferenceSeeder;
+} {
+  const tenancy = createTenancyQueries(
+    new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+  );
+  const residency = createResidencyQueries(
+    new PgResidencyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+    deps.clock,
+    {
+      timezones: async (t, list) =>
+        list.length === 0
+          ? new Map()
+          : new Map((await tenancy.getProperties(t, list)).map((b) => [b.id, b.timezone] as const)),
+    },
+  );
+  const settings: CommunicationsSettingsDeps = {
+    uow: new PgCommunicationsSettingsUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
+    denials: { recordDenied: async () => undefined },
+    ids: deps.ids,
+    clock: deps.clock,
+    properties: { facts: (t, p) => tenancy.getPropertyMessagingFacts(t, p) },
+    modules: { isEnabled: (t, p) => tenancy.isModuleEnabled(t, p, 'communications') },
+    plans: {
+      enabledChannels: (t) => tenancy.getEnabledChannels(t),
+      monthlyNotificationLimit: async (t) => (await tenancy.getPlanLimits(t))?.monthlyNotifications ?? null,
+    },
+    members: { memberIdForUser: (i) => residency.memberIdForUser(i) },
+    monitor: deps.sagaMonitor ?? { count: () => undefined, alert: () => undefined },
+  };
+  return {
+    consent: new RecordedWhatsAppConsent(settings),
+    usage: new UsageService(settings),
+    seeder: new PreferenceSeeder(settings),
+  };
 }

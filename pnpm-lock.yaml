@@ -220,6 +220,9 @@ importers:
       '@propsquare/application-bookings':
         specifier: workspace:*
         version: link:../../packages/application/bookings
+      '@propsquare/application-communications':
+        specifier: workspace:*
+        version: link:../../packages/application/communications
       '@propsquare/application-identity':
         specifier: workspace:*
         version: link:../../packages/application/identity
@@ -247,6 +250,9 @@ importers:
       '@propsquare/infrastructure-bookings':
         specifier: workspace:*
         version: link:../../packages/infrastructure/bookings
+      '@propsquare/infrastructure-communications':
+        specifier: workspace:*
+        version: link:../../packages/infrastructure/communications
       '@propsquare/infrastructure-identity':
         specifier: workspace:*
         version: link:../../packages/infrastructure/identity
