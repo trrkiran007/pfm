@@ -152,3 +152,11 @@ export function corePayload(b: SeededBooking, status: string, startsAt: Date) {
     createdByKind: 'consumer',
   };
 }
+
+/**
+ * I7 slice 3 (ADR-0018 M4, OQ-342): the notice requests the bookings context wrote into its outbox for a tenant, oldest first
+ * (the payload of each `bookings.notification.requested.v1`).
+ */
+export async function noticeRequests(db: WorkerDb, tenant: string): Promise<Record<string, unknown>[]> {
+  return (await outboxEnvelopes(db, tenant, 'bookings.notification.requested.v1')).map((e) => e.payload);
+}

@@ -6,7 +6,8 @@ import {
 } from '@propsquare/application-receivables';
 import { InvoiceReconciliation, InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { RECEIVABLES_EVENT_SCHEMAS, RUN_EVENT_SCHEMAS } from '@propsquare/contracts';
-import { FakeNotificationPort, UuidV7Generator } from '@propsquare/platform';
+import type { NotificationRequest } from '@propsquare/application-kernel';
+import { UuidV7Generator } from '@propsquare/platform';
 import { FixedClock, type Actor } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startWorkerDb, type WorkerDb } from './support/db';
@@ -15,6 +16,7 @@ import {
   fakeParties,
   flat,
   receivablesDepsFor,
+  recordingRequests,
   seedBilling,
   type FakeProperty,
 } from './support/receivables';
@@ -198,8 +200,9 @@ describe('BIL-06 notifier contract', () => {
     const p = await setUp({ runMode: 'auto_post', occupant: true });
     await new InvoiceRunScheduler(p.deps).runTenant(p.tenantId, 'qa');
     await drainPosts(p);
-    const port = new FakeNotificationPort(ids);
-    const notifier = new ReceivablesNotifier({ uow: p.deps.uow, notifications: port });
+    // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): the notifier writes a notice request to its outbox instead of calling a port.
+    const sent: NotificationRequest[] = [];
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(p.deps.uow, sent) });
     for (const e of await outbox('receivables.invoice.posted.v1', p.propertyId))
       await notifier.handleInvoicePosted({
         eventId: e.id,
@@ -207,7 +210,6 @@ describe('BIL-06 notifier contract', () => {
         propertyId: e.property_id,
         payload: { invoiceId: e.payload.invoiceId },
       });
-    const sent = port.deliveries({ tenantId: p.tenantId });
     expect(sent).toHaveLength(1);
     const text = JSON.stringify(sent[0]);
     expect(text).not.toContain('Synthetic Member');
@@ -221,8 +223,8 @@ describe('BIL-06 notifier contract', () => {
     await new InvoiceRunScheduler(b.deps).runTenant(b.tenantId, 'qa');
     await drainPosts(b);
     const bEvent = (await outbox('receivables.invoice.posted.v1', b.propertyId))[0]!;
-    const port = new FakeNotificationPort(ids);
-    const notifier = new ReceivablesNotifier({ uow: a.deps.uow, notifications: port });
+    const sent: NotificationRequest[] = [];
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(a.deps.uow, sent) });
     for (const propertyId of [a.propertyId, b.propertyId]) {
       await notifier.handleInvoicePosted({
         eventId: ids.next(),
@@ -231,8 +233,8 @@ describe('BIL-06 notifier contract', () => {
         payload: { invoiceId: bEvent.payload.invoiceId },
       });
     }
-    expect(port.deliveries({ tenantId: a.tenantId })).toHaveLength(0);
-    expect(port.deliveries({ tenantId: b.tenantId })).toHaveLength(0);
+    // A15 (OQ-342): a request carries no tenant of its own; the writer is A's unit of work, and nothing was written at all.
+    expect(sent).toHaveLength(0);
   });
 });
 

@@ -1,0 +1,156 @@
+import type { DispatchOutcome, IntakeOutcome, NoticeRequestInput } from '@propsquare/application-communications';
+import type { EventEnvelope } from '@propsquare/contracts';
+import { describe, expect, it, vi } from 'vitest';
+import { deliveryHandlers } from './delivery-handlers';
+
+/**
+ * I7 slice 3 (COM-01, BR-COM-02, BR-COM-04, BR-COM-06, OQ-128, OQ-341, ADR-0018): the worker's intake and dispatch consumers. Each
+ * producing context's `notification.requested.v1` is parsed leniently and handed to intake; the plan-limit alert becomes the
+ * tenant admins' notice; `message.queued.v1` makes one send attempt. A malformed payload throws (the queue retries and
+ * dead-letters it, no silent drop); a provider failure does not (the sweep retries it, BR-COM-04).
+ */
+const T = '0196f3e2-0000-7aaa-8bbb-000000000001';
+const P = '0196f3e2-0000-7aaa-8bbb-000000000002';
+const M = '0196f3e2-0000-7aaa-8bbb-000000000003';
+const E = '0196f3e2-0000-7aaa-8bbb-000000000004';
+
+const envelope = (type: string, payload: unknown, propertyId: string | null = P): EventEnvelope => ({
+  id: E,
+  type,
+  occurredAt: '2026-12-11T04:30:00.000Z',
+  tenantId: T,
+  propertyId,
+  aggregateId: M,
+  payload: payload as Record<string, unknown>,
+  traceparent: null,
+});
+
+const OUT: IntakeOutcome = { duplicate: false, notifications: 1, messages: 1, inApp: 1 };
+function services(dispatchOutcome: DispatchOutcome = { status: 'sent', providerMessageId: 'fake-1' }) {
+  const intake = { handle: vi.fn(async (_i: NoticeRequestInput) => OUT), planLimitReached: vi.fn(async () => OUT) };
+  const dispatch = { dispatch: vi.fn(async () => dispatchOutcome) };
+  const handlers = deliveryHandlers({ intake, dispatch });
+  const byType = (type: string) => {
+    const h = handlers.find((x) => x.eventType === type);
+    if (!h) throw new Error(`no handler for ${type}`);
+    return h;
+  };
+  return { intake, dispatch, handlers, byType };
+}
+
+const request = {
+  templateKey: 'booking.confirmed',
+  idempotencyKey: E,
+  recipient: { kind: 'member', memberId: M },
+  channel: null,
+  unitId: null,
+  data: { bookingId: M, startsAt: '2026-12-12T04:30:00.000Z' },
+};
+
+describe('I7 slice 3 worker delivery consumers', () => {
+  it('ADR-0018: intake consumes the bookings, receivables and identity requests, the plan-limit alert, and dispatch the queued message', () => {
+    const { handlers } = services();
+    expect(handlers.map((h) => [h.consumer, h.eventType])).toEqual([
+      ['communications.intake', 'bookings.notification.requested.v1'],
+      ['communications.intake', 'receivables.notification.requested.v1'],
+      ['communications.intake', 'identity.notification.requested.v1'],
+      ['communications.plan-limit-notice', 'communications.usage.plan-limit-reached.v1'],
+      ['communications.dispatch', 'communications.message.queued.v1'],
+    ]);
+  });
+
+  it('COM-01 / OQ-128: a request is parsed leniently (an unknown key is ignored) and handed to intake with the envelope ids', async () => {
+    const { intake, byType } = services();
+    await byType('bookings.notification.requested.v1').handle(
+      envelope('bookings.notification.requested.v1', { ...request, laterField: 'x' }),
+    );
+    expect(intake.handle).toHaveBeenCalledWith({
+      eventId: E,
+      eventType: 'bookings.notification.requested.v1',
+      tenantId: T,
+      propertyId: P,
+      request: {
+        templateKey: 'booking.confirmed',
+        idempotencyKey: E,
+        recipient: { kind: 'member', memberId: M },
+        channel: null,
+        unitId: null,
+        data: { bookingId: M, startsAt: '2026-12-12T04:30:00.000Z' },
+      },
+    });
+  });
+
+  it('OQ-341 / ADR-0006: a request outside the contract (free text, a contact) throws so the job retries and dead-letters; intake is not called', async () => {
+    const { intake, byType } = services();
+    const h = byType('receivables.notification.requested.v1');
+    await expect(
+      h.handle(
+        envelope('receivables.notification.requested.v1', { ...request, data: { memberName: 'Synthetic Resident' } }),
+      ),
+    ).rejects.toThrow(/malformed/);
+    await expect(
+      h.handle(envelope('receivables.notification.requested.v1', { ...request, recipient: { kind: 'phone' } })),
+    ).rejects.toThrow(/malformed/);
+    expect(intake.handle).not.toHaveBeenCalled();
+  });
+
+  it('OQ-332: a staff audience without a property is malformed (it is resolved in the envelope property)', async () => {
+    const { byType } = services();
+    await expect(
+      byType('bookings.notification.requested.v1').handle(
+        envelope(
+          'bookings.notification.requested.v1',
+          { ...request, recipient: { kind: 'staff', permission: 'booking:approve' } },
+          null,
+        ),
+      ),
+    ).rejects.toThrow(/property/);
+  });
+
+  it('BR-COM-06: the plan-limit alert of the month becomes the tenant admins notice', async () => {
+    const { intake, byType } = services();
+    await byType('communications.usage.plan-limit-reached.v1').handle(
+      envelope(
+        'communications.usage.plan-limit-reached.v1',
+        { usageMonth: '2026-12', limitCount: 10, totalCount: 10 },
+        null,
+      ),
+    );
+    expect(intake.planLimitReached).toHaveBeenCalledWith({
+      eventId: E,
+      tenantId: T,
+      payload: { usageMonth: '2026-12', limitCount: 10, totalCount: 10 },
+    });
+  });
+
+  it('BR-COM-04: dispatch makes one attempt; a transient failure (retry) or a permanent one (failed) does not throw', async () => {
+    for (const outcome of [
+      { status: 'retry', notBefore: new Date('2026-12-11T04:31:00.000Z'), code: 'provider_timeout' },
+      { status: 'failed', code: 'invalid_address' },
+      { status: 'skipped' },
+      { status: 'superseded' },
+      { status: 'cancelled', reason: 'opted_out' },
+    ] as DispatchOutcome[]) {
+      const { dispatch, byType } = services(outcome);
+      await byType('communications.message.queued.v1').handle(
+        envelope('communications.message.queued.v1', { messageId: M, channel: 'email', notBefore: null }),
+      );
+      expect(dispatch.dispatch).toHaveBeenCalledWith({ tenantId: T, propertyId: P, messageId: M });
+    }
+  });
+
+  it('ADR-0006: an unexpected dispatch error propagates (the queue retries, then dead-letters with an alert)', async () => {
+    const { dispatch, byType } = services();
+    dispatch.dispatch.mockRejectedValueOnce(new Error('connection reset'));
+    await expect(
+      byType('communications.message.queued.v1').handle(
+        envelope('communications.message.queued.v1', { messageId: M, channel: 'email', notBefore: null }),
+      ),
+    ).rejects.toThrow('connection reset');
+    await expect(
+      byType('communications.message.queued.v1').handle(
+        envelope('communications.message.queued.v1', { messageId: 'x' }),
+      ),
+    ).rejects.toThrow(/malformed/);
+  });
+});

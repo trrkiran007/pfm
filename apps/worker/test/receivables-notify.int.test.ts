@@ -6,11 +6,19 @@ import {
 } from '@propsquare/application-receivables';
 import { InvoiceRunScheduler } from '@propsquare/application-receivables/system-entry';
 import { RECEIVABLES_EVENT_SCHEMAS, RUN_EVENT_SCHEMAS } from '@propsquare/contracts';
-import { FakeNotificationPort, UuidV7Generator } from '@propsquare/platform';
+import type { NotificationRequest } from '@propsquare/application-kernel';
+import { UuidV7Generator } from '@propsquare/platform';
 import { FixedClock, type Actor } from '@propsquare/shared-kernel';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startWorkerDb, type WorkerDb } from './support/db';
-import { fakeParties, flat, receivablesDepsFor, seedBilling, type FakeProperty } from './support/receivables';
+import {
+  fakeParties,
+  flat,
+  receivablesDepsFor,
+  recordingRequests,
+  seedBilling,
+  type FakeProperty,
+} from './support/receivables';
 
 /**
  * I4 slice 6 (BIL-06 notifier, OQ-12, BR-COM-04, NFR-08): the resident notice of an issued invoice goes to the bill-to member
@@ -89,8 +97,9 @@ async function postedEvents(propertyId: string) {
 describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-COM-04)', () => {
   it('BIL-06: Given an occupied unit and a vacant unit posted on the invoice day, When each invoice.posted event is handled, Then only the occupant is notified, once', async () => {
     const p = await postedProperty();
-    const port = new FakeNotificationPort(ids);
-    const notifier = new ReceivablesNotifier({ uow: p.deps.uow, notifications: port });
+    // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): the notifier writes a notice request to its outbox instead of calling a port.
+    const sent: NotificationRequest[] = [];
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(p.deps.uow, sent) });
     for (const e of await postedEvents(p.propertyId))
       await notifier.handleInvoicePosted({
         eventId: e.id,
@@ -98,17 +107,17 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
         propertyId: e.property_id,
         payload: { invoiceId: e.payload.invoiceId },
       });
-    const sent = port.deliveries({ tenantId: p.tenantId });
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.recipientMemberId).toBe(p.member);
+    expect(sent[0]!.recipient).toEqual({ kind: 'member', memberId: p.member });
     expect(sent[0]!.templateKey).toBe('receivables.invoice.issued');
     expect(Object.values(sent[0]!.data).every((v) => typeof v !== 'string' || !/@|\bResident\b/.test(v))).toBe(true);
   });
 
   it('BIL-06: Given an invoice event handled twice, When the second delivery arrives, Then one message exists (inbox dedupe)', async () => {
     const p = await postedProperty();
-    const port = new FakeNotificationPort(ids);
-    const notifier = new ReceivablesNotifier({ uow: p.deps.uow, notifications: port });
+    // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): the notifier writes a notice request to its outbox instead of calling a port.
+    const sent: NotificationRequest[] = [];
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(p.deps.uow, sent) });
     const events = await postedEvents(p.propertyId);
     for (const e of [...events, ...events])
       await notifier.handleInvoicePosted({
@@ -117,18 +126,15 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
         propertyId: e.property_id,
         payload: { invoiceId: e.payload.invoiceId },
       });
-    expect(port.deliveries({ tenantId: p.tenantId })).toHaveLength(1);
+    expect(sent).toHaveLength(1);
   });
 
   it('BIL-06: Given a provider that fails, When the event is handled, Then the handler throws and records no inbox row, so the queue retries it and the retry sends once', async () => {
     const p = await postedProperty();
     const events = await postedEvents(p.propertyId);
-    const failing = {
-      send: async () => {
-        throw new Error('provider unavailable');
-      },
-    };
-    const failed = new ReceivablesNotifier({ uow: p.deps.uow, notifications: failing });
+    // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): the provider's failure is dispatch's (BR-COM-04, communications-pipeline.int.test.ts);
+    // here the notice request cannot be written, so the notifier's transaction rolls back with its inbox row.
+    const failed = new ReceivablesNotifier({ uow: recordingRequests(p.deps.uow, [], () => true) });
     const e = events[0]!;
     const input = {
       eventId: e.id,
@@ -137,11 +143,11 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
       payload: { invoiceId: e.payload.invoiceId },
     };
     for (let attempt = 0; attempt < 4; attempt++) await expect(failed.handleInvoicePosted(input)).rejects.toThrow();
-    const port = new FakeNotificationPort(ids);
-    const ok = new ReceivablesNotifier({ uow: p.deps.uow, notifications: port });
+    const sent: NotificationRequest[] = [];
+    const ok = new ReceivablesNotifier({ uow: recordingRequests(p.deps.uow, sent) });
     expect(await ok.handleInvoicePosted(input)).toBe('sent');
     expect(await ok.handleInvoicePosted(input)).toBe('duplicate');
-    expect(port.deliveries({ tenantId: p.tenantId })).toHaveLength(1);
+    expect(sent).toHaveLength(1);
   });
 
   it('BIL-06: Given the outbox rows of the run and of the invoices, When they are parsed with their contract schemas, Then each parses and carries ids, dates and paise only', async () => {
@@ -228,8 +234,9 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
     }[];
     expect(openingRows).toHaveLength(1);
     expect(openingRows[0]!.bill_to_member_id).toBe(member);
-    const port = new FakeNotificationPort(ids);
-    const notifier = new ReceivablesNotifier({ uow: deps.uow, notifications: port });
+    // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): the notifier writes a notice request to its outbox instead of calling a port.
+    const sent: NotificationRequest[] = [];
+    const notifier = new ReceivablesNotifier({ uow: recordingRequests(deps.uow, sent) });
     for (const e of await postedEvents(propertyId))
       await notifier.handleInvoicePosted({
         eventId: e.id,
@@ -237,9 +244,8 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
         propertyId: e.property_id,
         payload: { invoiceId: e.payload.invoiceId },
       });
-    const sent = port.deliveries({ tenantId });
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.recipientMemberId).toBe(member);
+    expect(sent[0]!.recipient).toEqual({ kind: 'member', memberId: member });
     expect(sent[0]!.data).toMatchObject({ invoiceId: (adHoc as { value: { body: { id: string } } }).value.body.id });
   });
 });

@@ -5,8 +5,15 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { receivablesRunJobs, RECEIVABLES_RUN_JOB_NAMES } from '../src/receivables/run-jobs';
 import { InvoicePostedNotificationHandler } from '../src/receivables/notification-handler';
 import { startWorkerDb, type WorkerDb } from './support/db';
-import { fakeParties, flat, receivablesDepsFor, seedBilling, type FakeProperty } from './support/receivables';
-import { FakeNotificationPort } from '@propsquare/platform';
+import {
+  fakeParties,
+  flat,
+  receivablesDepsFor,
+  recordingRequests,
+  seedBilling,
+  type FakeProperty,
+} from './support/receivables';
+import type { NotificationRequest } from '@propsquare/application-kernel';
 import { ReceivablesNotifier } from '@propsquare/application-receivables';
 
 import { receivablesRunServices } from '../src/composition/receivables-runs';
@@ -103,10 +110,11 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
   });
 
   it('BIL-06: Given an invoice.posted event of a bill-to member, When the worker dispatches it to the notification handler, Then the resident is notified under the consumer name', async () => {
-    const port = new FakeNotificationPort(ids);
+    // A15 (I7 slice 3, ADR-0018 M4 / OQ-342): the notifier writes a notice request to its outbox instead of calling a port.
+    const sent: NotificationRequest[] = [];
     const deps = receivablesDepsFor(db, new FixedClock(KOLKATA_FIRST), fakeParties([]));
     const handler = new InvoicePostedNotificationHandler(
-      new ReceivablesNotifier({ uow: deps.uow, notifications: port }),
+      new ReceivablesNotifier({ uow: recordingRequests(deps.uow, sent) }),
     );
     expect(handler.eventType).toBe(INVOICE_POSTED_V1);
     const tenantId = ids.next();
@@ -136,6 +144,6 @@ describe('BIL-06 and R-01 worker jobs (I4 slice 6)', () => {
       traceparent: null,
     } as unknown as EventEnvelope;
     await handler.handle(event);
-    expect(port.deliveries({ tenantId })).toHaveLength(0);
+    expect(sent).toHaveLength(0);
   });
 });
