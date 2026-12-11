@@ -161,6 +161,16 @@ describe('ORG-03 updateProperty / updateSettings', () => {
   });
 });
 
+describe('R14 m9 / OQ-340 notificationTypes is driven by the template, not client-writable', () => {
+  it('R14 m9: updateSettings refuses notificationTypes (BRD COM: the types a property has are driven by its template and plan)', () => {
+    const p = make();
+    const r = updateSettings(p, { notificationTypes: ['announcement'] });
+    expect(!r.ok && fields(r)).toContain('settings.notificationTypes');
+    const mixed = updateSettings(p, { hasUnits: false, notificationTypes: [] });
+    expect(mixed.ok).toBe(false);
+  });
+});
+
 describe('ORG-04 setModules', () => {
   const base = () => make();
 
