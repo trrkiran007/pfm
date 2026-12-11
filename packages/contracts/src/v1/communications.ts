@@ -186,3 +186,97 @@ export const WhatsAppTemplateMappingsResponse = z
 export const WhatsAppTemplateSyncResponse = z
   .object({ changed: z.number().int().min(0), items: z.array(WhatsAppTemplateMappingSchema) })
   .openapi('WhatsAppTemplateSync');
+
+// ---------------------------------------------------------------- I7 slice 2 ----------------------------------------------------
+
+/**
+ * I7 slice 2 (COM-06, OQ-324, OQ-330): the caller's own notification preferences. The floor (in-app of a financial notice stays
+ * on, 422 FINANCIAL_NOTICE_CHANNEL_REQUIRED) and the consent rule (WhatsApp on only with a grant in the same request, 422
+ * WHATSAPP_CONSENT_REQUIRED) are rules of the domain; the transport checks shapes.
+ */
+const NotificationTypeNameSchema = z
+  .string()
+  .max(50)
+  .regex(/^[a-z][a-z_]*$/, 'must be a lower-case notification type');
+const PreferenceVersionSchema = z.number().int().min(0).max(2_147_483_647);
+
+export const NotificationCategorySchema = z
+  .enum(['transactional', 'financial', 'announcement', 'staff'])
+  .openapi('NotificationCategory');
+
+export const NotificationPreferenceEntrySchema = z
+  .object({
+    type: z.string(),
+    category: NotificationCategorySchema,
+    channel: TemplateChannelSchema,
+    enabled: z.boolean(),
+    locked: z.boolean().openapi({ description: 'In-app of a financial notice cannot be turned off (COM-06, OQ-324).' }),
+  })
+  .openapi('NotificationPreferenceEntry');
+
+export const NotificationPreferencesSchema = z
+  .object({
+    recipient: z.object({ kind: z.enum(['member', 'user']), propertyId: UuidV7Schema.nullable() }),
+    entries: z.array(NotificationPreferenceEntrySchema),
+    whatsappConsent: z.object({ granted: z.boolean(), at: IsoInstant.nullable() }),
+    version: z.number().int().min(0),
+    updatedAt: IsoInstant.nullable(),
+  })
+  .openapi('NotificationPreferences');
+
+export const UpdateNotificationPreferencesBody = z
+  .object({
+    version: PreferenceVersionSchema,
+    changes: z
+      .array(
+        z.object({ type: NotificationTypeNameSchema, channel: TemplateChannelSchema, enabled: z.boolean() }).strict(),
+      )
+      .max(100),
+    whatsappConsent: z.enum(['grant', 'revoke']).optional(),
+  })
+  .strict()
+  .refine((b) => b.changes.length > 0 || b.whatsappConsent !== undefined, {
+    message: 'give at least one change or a WhatsApp consent action',
+    path: ['changes'],
+  })
+  .openapi('UpdateNotificationPreferences');
+
+/** COM-08: the channels a property enables, within its plan (quiet hours arrive with slice 8, COM-09). */
+export const CommunicationSettingsSchema = z
+  .object({
+    propertyId: UuidV7Schema,
+    enabledChannels: z.array(TemplateChannelSchema),
+    planChannels: z.array(z.string()),
+    version: z.number().int().min(0),
+    updatedAt: IsoInstant.nullable(),
+  })
+  .openapi('CommunicationSettings');
+
+export const UpdateCommunicationSettingsBody = z
+  .object({
+    version: PreferenceVersionSchema,
+    enabledChannels: z.array(TemplateChannelSchema).min(1).max(3),
+  })
+  .strict()
+  .openapi('UpdateCommunicationSettings');
+
+/** BR-COM-06 / OQ-336: the tenant's notification volume of one Asia/Kolkata month. */
+export const NotificationUsageQuery = ReadParamsSchema.extend({
+  usageMonth: z
+    .string()
+    .regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'must be YYYY-MM')
+    .optional(),
+});
+
+export const NotificationUsageSchema = z
+  .object({
+    usageMonth: z.string(),
+    timeZone: z.string(),
+    limit: z.number().int().nullable(),
+    total: z.number().int().min(0),
+    percent: z.number().int().min(0).nullable(),
+    quotaExhausted: z.boolean(),
+    byChannel: z.array(z.object({ channel: z.string(), count: z.number().int().min(0) })),
+    alertedAt: IsoInstant.nullable(),
+  })
+  .openapi('NotificationUsage');

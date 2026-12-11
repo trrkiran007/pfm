@@ -1,7 +1,14 @@
 import { createHash } from 'node:crypto';
 // Composition root: the ONLY place where ports are bound to adapters (CLAUDE.md §4).
 import { AuditService } from '@propsquare/application-audit';
-import { TemplateService, WhatsAppTemplateAdminService } from '@propsquare/application-communications';
+import {
+  ChannelSettingsService,
+  PreferenceService,
+  RecordedWhatsAppConsent,
+  TemplateService,
+  UsageService,
+  WhatsAppTemplateAdminService,
+} from '@propsquare/application-communications';
 import {
   FakeEmailChannel,
   FakeWhatsAppChannel,
@@ -9,7 +16,7 @@ import {
   NotConfiguredEmailChannel,
   NotConfiguredWhatsAppChannel,
   NotConfiguredWhatsAppTemplateDirectory,
-  NoRecordedConsent,
+  PgCommunicationsSettingsUnitOfWork,
   PgCommunicationsUnitOfWork,
   PLATFORM_WHATSAPP_MAPPINGS,
 } from '@propsquare/infrastructure-communications';
@@ -706,8 +713,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const audit = new AuditService(new PgAuditReader(pool, kek, { ids, clock }), denials);
 
   // I7 slice 1 (COM-05, COM-08, COM-15, ADR-0018): templates. The channels are the fakes in development and test, and fail
-  // closed elsewhere until the provider adapters (slice 3). WhatsApp consent (OQ-330) is recorded from slice 2: until then
-  // the named NoRecordedConsent adapter answers that nobody has consented, so a WhatsApp test send is refused (R13 / OQ-355).
+  // closed elsewhere until the provider adapters (slice 3). WhatsApp consent (OQ-330) is the recorded consent (slice 2).
   const messaging = isLocal(env)
     ? {
         email: new FakeEmailChannel(),
@@ -722,6 +728,29 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
       }
     : undefined;
   const userContacts = createUserContactQueries(identityUow);
+  // I7 slice 2 (COM-06, COM-08, BR-COM-06, OQ-330): preferences, WhatsApp consent, property channels and metering. The consent
+  // port is rebound from NoRecordedConsent to the recorded consent (R13 / OQ-355 exit), here and in the worker.
+  const communicationsSettingsDeps = {
+    uow: new PgCommunicationsSettingsUnitOfWork({ pool, ...auditDeps }),
+    denials,
+    ids,
+    clock,
+    properties: { facts: (t: string, p: readonly string[]) => tenancyQueries.getPropertyMessagingFacts(t, p) },
+    modules: { isEnabled: (t: string, p: string) => tenancyQueries.isModuleEnabled(t, p, 'communications') },
+    plans: {
+      enabledChannels: (t: string) => tenancyQueries.getEnabledChannels(t),
+      monthlyNotificationLimit: async (t: string) =>
+        (await tenancyQueries.getPlanLimits(t))?.monthlyNotifications ?? null,
+    },
+    members: {
+      memberIdForUser: (i: { tenantId: string; propertyId: string; userId: string }) =>
+        residencyQueries.memberIdForUser(i),
+    },
+    monitor: new LoggingGatewayMonitor(
+      monitorLogger,
+      opts.logger ? new LoggingAlertSink(opts.logger) : { alert: () => undefined },
+    ),
+  };
   const communicationsDeps = {
     uow: new PgCommunicationsUnitOfWork({ pool, ...auditDeps }),
     denials,
@@ -730,7 +759,7 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     properties: { facts: (t: string, p: readonly string[]) => tenancyQueries.getPropertyMessagingFacts(t, p) },
     modules: { isEnabled: (t: string, p: string) => tenancyQueries.isModuleEnabled(t, p, 'communications') },
     contacts: userContacts,
-    consent: new NoRecordedConsent(),
+    consent: new RecordedWhatsAppConsent(communicationsSettingsDeps),
     email: messaging?.email ?? new NotConfiguredEmailChannel(),
     whatsapp: messaging?.whatsapp ?? new NotConfiguredWhatsAppChannel(),
     whatsappDirectory: messaging?.whatsappDirectory ?? new NotConfiguredWhatsAppTemplateDirectory(),
@@ -739,6 +768,9 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
   const communications = {
     templates: new TemplateService(communicationsDeps),
     whatsappTemplates: new WhatsAppTemplateAdminService(communicationsDeps),
+    preferences: new PreferenceService(communicationsSettingsDeps),
+    channelSettings: new ChannelSettingsService(communicationsSettingsDeps),
+    usage: new UsageService(communicationsSettingsDeps),
   };
 
   return {

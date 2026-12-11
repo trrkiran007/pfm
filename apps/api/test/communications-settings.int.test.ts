@@ -303,10 +303,14 @@ describe('BR-COM-06 / OQ-336 GET /tenant/notification-usage', () => {
   it('BR-COM-06: the tenant admin reads the month, the plan limit, the counts per channel and the alert', async () => {
     const res = await h.get(URL, w.alpha.admin.accessToken);
     expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const plan = await h.db.superPool.query(
+      `SELECT (p.limits ->> 'monthlyNotifications')::int AS l FROM tenancy.tenant t JOIN tenancy.plan p ON p.id = t.plan_id WHERE t.id = $1`,
+      [w.alpha.tenantId],
+    );
     expect(res.body).toMatchObject({
       usageMonth: expect.stringMatching(/^\d{4}-\d{2}$/),
       timeZone: 'Asia/Kolkata',
-      limit: expect.any(Number),
+      limit: plan.rows[0]?.l ?? null,
       quotaExhausted: false,
       alertedAt: null,
     });

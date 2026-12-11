@@ -53,12 +53,11 @@ describe('COM-05 / COM-08 GET /properties/{propertyId}/notification-templates', 
     const keys = new Set(items.map((i) => i.templateKey));
     expect(keys.has('booking.confirmed')).toBe(true);
     expect(keys.has('receivables.invoice.issued')).toBe(true);
-    for (const k of ['identity.invitation', 'identity.otp', 'booking.deposit_released', 'staff.invoice_run.posted'])
-      expect(keys.has(k), k).toBe(false);
+    for (const k of ['identity.invitation', 'identity.otp']) expect(keys.has(k), k).toBe(false);
+    // I7 slice 2 (OQ-340 / R1, migration 0120): booking_money and staff_operational are now offered by every property.
+    for (const k of ['booking.deposit_released', 'staff.invoice_run.posted']) expect(keys.has(k), k).toBe(true);
     expect(items.every((i) => i.source === 'platform')).toBe(true);
-    const offered = NOTICE_CATALOGUE.filter(
-      (e) => !e.secret && e.notificationType && !['booking_money', 'staff_operational'].includes(e.notificationType),
-    );
+    const offered = NOTICE_CATALOGUE.filter((e) => !e.secret && e.notificationType);
     expect(items).toHaveLength(offered.length * 3);
     const wa = items.find((i) => i.templateKey === 'booking.reminder' && i.channel === 'whatsapp');
     expect(wa?.whatsapp).toMatchObject({ approvalStatus: 'paused', usable: false });
@@ -278,7 +277,7 @@ describe('COM-05 POST .../test-send (ADR-0007, ADR-0018)', () => {
     expect([res.status, res.body.error.code]).toEqual([400, 'IDEMPOTENCY_KEY_REQUIRED']);
   });
 
-  it('OQ-330 / OQ-355: WhatsApp needs the caller’s consent (422 WHATSAPP_CONSENT_REQUIRED: NoRecordedConsent until slice 2); in-app is 409', async () => {
+  it('OQ-330 / OQ-355: WhatsApp needs the caller’s consent (422 WHATSAPP_CONSENT_REQUIRED: the caller has recorded none); in-app is 409', async () => {
     const wa = await find(w.alpha.pm.accessToken, w.alpha.p1, 'booking.approved', 'whatsapp');
     const res = await h.req('post', `${base(w.alpha.p1)}/${wa.id}/test-send`, {
       token: w.alpha.pm.accessToken,

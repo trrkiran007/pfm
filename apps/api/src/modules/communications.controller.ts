@@ -1,7 +1,11 @@
 import { Body, Controller, Get, HttpCode, Inject, Param, Post, Put, Query } from '@nestjs/common';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import {
+  NotificationUsageQuery,
   NotificationTemplateListQuery,
+  ReadParamsSchema,
+  UpdateCommunicationSettingsBody,
+  UpdateNotificationPreferencesBody,
   PreviewNotificationTemplateBody,
   WhatsAppTemplateMappingListQuery,
   ResetNotificationTemplateBody,
@@ -143,5 +147,82 @@ export class PlatformMessagingController {
   async sync(@CurrentActor() actor: Actor, @Meta() meta: RequestMeta) {
     const r = unwrap(await this.s.communications.whatsappTemplates.sync(actor, meta));
     return { changed: r.changed, items: r.templates };
+  }
+}
+
+/**
+ * COM-06 / OQ-330 (I7 slice 2): the caller's own notification preferences and WhatsApp consent. The recipient (the caller's
+ * member in the active property, else the caller as a user) is resolved in the use case; nothing is addressed by id.
+ */
+@Controller({ path: 'me', version: '1' })
+export class MyNotificationPreferencesController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Get('notification-preferences')
+  async get(@CurrentActor() actor: Actor, @Query() query: unknown, @Meta() meta: RequestMeta) {
+    const q = parse(ReadParamsSchema, query);
+    return shape({ ...unwrap(await this.s.communications.preferences.get(actor, meta)) }, parseList(q.fields));
+  }
+
+  @Put('notification-preferences')
+  async update(@CurrentActor() actor: Actor, @Body() body: unknown, @Meta() meta: RequestMeta) {
+    const b = parse(UpdateNotificationPreferencesBody, body);
+    return unwrap(
+      await this.s.communications.preferences.put(
+        actor,
+        { version: b.version, changes: b.changes, whatsappConsent: b.whatsappConsent ?? null },
+        meta,
+      ),
+    );
+  }
+}
+
+/** COM-08 (I7 slice 2): the channels a property enables, within its plan. Tenant admin and property manager. */
+@Controller({ path: 'properties', version: '1' })
+export class CommunicationSettingsController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Get(':propertyId/communication-settings')
+  async get(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Query() query: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const q = parse(ReadParamsSchema, query);
+    return shape({ ...unwrap(await this.s.communications.channelSettings.get(actor, id, meta)) }, parseList(q.fields));
+  }
+
+  @Put(':propertyId/communication-settings')
+  async update(
+    @CurrentActor() actor: Actor,
+    @Param('propertyId', ParseUuidV7Pipe) id: string,
+    @Body() body: unknown,
+    @Meta() meta: RequestMeta,
+  ) {
+    const b = parse(UpdateCommunicationSettingsBody, body);
+    return unwrap(
+      await this.s.communications.channelSettings.put(
+        actor,
+        id,
+        { version: b.version, enabledChannels: b.enabledChannels },
+        meta,
+      ),
+    );
+  }
+}
+
+/** BR-COM-06 / OQ-336 (I7 slice 2): the tenant's notification volume of a month. Tenant admin. */
+@Controller({ path: 'tenant', version: '1' })
+export class NotificationUsageController {
+  constructor(@Inject(SERVICES) private readonly s: AppServices) {}
+
+  @Get('notification-usage')
+  async get(@CurrentActor() actor: Actor, @Query() query: unknown, @Meta() meta: RequestMeta) {
+    const q = parse(NotificationUsageQuery, query);
+    return shape(
+      { ...unwrap(await this.s.communications.usage.get(actor, { usageMonth: q.usageMonth }, meta)) },
+      parseList(q.fields),
+    );
   }
 }

@@ -369,6 +369,43 @@ beforeAll(async () => {
   }
 }, 120_000);
 
+/**
+ * I7 slice 2 (COM-06, COM-08, BR-COM-06, NFR-08): rows of both tenants in the preference, consent, channel-setting and usage
+ * tables before the catalogue-wide checks run. Preferences, consent and settings through the API; usage counters and alert
+ * markers (written only by metering) as the superuser. Runs after the fixtures above.
+ */
+const SLICE2_TABLES = [
+  'communications.notification_preference',
+  'communications.channel_consent',
+  'communications.property_channel_setting',
+  'communications.usage_counter',
+  'communications.usage_alert',
+];
+beforeAll(async () => {
+  for (const t of [w.alpha, w.beta]) {
+    const prefs = await h.put('/me/notification-preferences', t.admin.accessToken, {
+      version: 0,
+      changes: [{ type: 'announcement', channel: 'email', enabled: false }],
+      whatsappConsent: 'grant',
+    });
+    if (prefs.status !== 200) throw new Error(`seed prefs ${t.name}: ${prefs.status} ${JSON.stringify(prefs.body)}`);
+    const settings = await h.put(`/properties/${t.p1}/communication-settings`, t.admin.accessToken, {
+      version: 0,
+      enabledChannels: ['in_app', 'email', 'whatsapp'],
+    });
+    if (settings.status !== 200) throw new Error(`seed settings ${t.name}: ${settings.status}`);
+    await h.db.superPool.query(
+      `INSERT INTO communications.usage_counter (id, tenant_id, usage_month, channel, count) VALUES ($1, $2, '2026-01', 'email', 3)`,
+      [h.ids.next(), t.tenantId],
+    );
+    await h.db.superPool.query(
+      `INSERT INTO communications.usage_alert (id, tenant_id, usage_month, limit_count, total_at_alert, alerted_at)
+       VALUES ($1, $2, '2026-01', 3, 3, now())`,
+      [h.ids.next(), t.tenantId],
+    );
+  }
+}, 120_000);
+
 const asApp = <T>(
   ctx: RequestDbContext,
   fn: (
@@ -1072,5 +1109,42 @@ describe('@isolation NFR-08 I7 notification templates: platform defaults are sha
       const preview = await h.post(`${path}/notification-templates/${id}/preview`, w.beta.admin.accessToken, {});
       expect(preview.status, path).toBe(404);
     }
+  });
+});
+
+describe('@isolation NFR-08 I7 slice 2: preferences, consent, channel settings and usage never cross tenants or properties', () => {
+  it('NFR-08: both tenants hold rows in every slice 2 table and each sees only its own', async () => {
+    for (const q of SLICE2_TABLES) {
+      const t = tables.find((x) => x.qualified === q) as TenantTable;
+      expect(t, q).toBeDefined();
+      for (const [me, other] of [
+        [w.alpha.tenantId, w.beta.tenantId],
+        [w.beta.tenantId, w.alpha.tenantId],
+      ] as const) {
+        expect(await superCount(t, me), `${q} stored`).toBeGreaterThan(0);
+        expect(await count({ tenantId: me }, t), `${q} own`).toBeGreaterThan(0);
+        expect(await count({ tenantId: me }, t, `${t.column} = $1`, [other]), `${q} other`).toBe(0);
+      }
+    }
+  });
+
+  it('NFR-08: with p2 in context, the p1 channel setting is invisible', async () => {
+    const n = await asApp({ tenantId: w.alpha.tenantId, propertyId: w.alpha.p2 }, async (q) =>
+      Number(
+        (
+          await q(`SELECT count(*)::int AS n FROM communications.property_channel_setting WHERE property_id = $1`, [
+            w.alpha.p1,
+          ])
+        ).rows[0]?.n,
+      ),
+    );
+    expect(n).toBe(0);
+  });
+
+  it("NFR-08: beta's admin gets 404 for alpha's communication settings; usage and preferences answer the caller's own tenant", async () => {
+    const res = await h.get(`/properties/${w.alpha.p1}/communication-settings`, w.beta.admin.accessToken);
+    expect(res.status).toBe(404);
+    const usage = await h.get('/tenant/notification-usage', w.beta.admin.accessToken, { usageMonth: '2026-01' });
+    expect(usage.body).toMatchObject({ total: 3, byChannel: [{ channel: 'email', count: 3 }] });
   });
 });

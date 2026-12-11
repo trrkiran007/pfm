@@ -9,7 +9,13 @@ import type {
   SlotService,
 } from '@propsquare/application-bookings';
 import type { NotificationPort } from '@propsquare/application-kernel';
-import type { TemplateService, WhatsAppTemplateAdminService } from '@propsquare/application-communications';
+import type {
+  ChannelSettingsService,
+  PreferenceService,
+  TemplateService,
+  UsageService,
+  WhatsAppTemplateAdminService,
+} from '@propsquare/application-communications';
 import type { AuditService } from '@propsquare/application-audit';
 import type { AccessService, AuthService, UserProfile } from '@propsquare/application-identity';
 import type { IdentityQueries } from '@propsquare/application-identity/public';
@@ -148,5 +154,11 @@ export interface AppServices {
   readonly communications: {
     readonly templates: TemplateService;
     readonly whatsappTemplates: WhatsAppTemplateAdminService;
+    /** I7 slice 2 (COM-06, OQ-330): own preferences and WhatsApp consent. */
+    readonly preferences: PreferenceService;
+    /** I7 slice 2 (COM-08): the channels a property enables. */
+    readonly channelSettings: ChannelSettingsService;
+    /** I7 slice 2 (BR-COM-06, OQ-336): metering, the usage read and the announcement quota query (slices 3 and 7). */
+    readonly usage: UsageService;
   };
 }

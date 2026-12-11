@@ -31,3 +31,4 @@ export * from './events/receivables-p1';
 export * from './events/receivables-bookings';
 export * from './events/paid-booking';
 export * from './events/communications';
+export * from './events/communications-settings';

@@ -114,7 +114,47 @@ export const codes = {
   },
   listWhatsAppTemplateMappings: { 400: ['VALIDATION_FAILED'], 404: ['NOT_FOUND'] },
   syncWhatsAppTemplateMappings: { 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'], 503: ['CHANNEL_UNAVAILABLE'] },
+  // I7 slice 2 (COM-06, COM-08, BR-COM-06).
+  getMyNotificationPreferences: { 404: ['NOT_FOUND'] },
+  updateMyNotificationPreferences: {
+    400: ['VALIDATION_FAILED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+    422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'WHATSAPP_CONSENT_REQUIRED'],
+  },
+  getCommunicationSettings: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
+  updateCommunicationSettings: {
+    400: ['VALIDATION_FAILED'],
+    403: ['FORBIDDEN', 'MODULE_DISABLED'],
+    404: ['NOT_FOUND'],
+    409: ['VERSION_CONFLICT'],
+    422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'CHANNEL_NOT_IN_PLAN', 'PROPERTY_ARCHIVED'],
+  },
+  getNotificationUsage: { 400: ['VALIDATION_FAILED'], 403: ['FORBIDDEN'], 404: ['NOT_FOUND'] },
 } as const;
+
+const PROPERTY = '0196f3e2-3333-7aaa-8bbb-000000000006';
+const MEMBER_PREFS = {
+  recipient: { kind: 'member', propertyId: PROPERTY },
+  entries: [
+    { type: 'invoice_posted', category: 'financial', channel: 'in_app', enabled: true, locked: true },
+    { type: 'invoice_posted', category: 'financial', channel: 'email', enabled: true, locked: false },
+    { type: 'invoice_posted', category: 'financial', channel: 'whatsapp', enabled: false, locked: false },
+    { type: 'announcement', category: 'announcement', channel: 'in_app', enabled: true, locked: false },
+    { type: 'announcement', category: 'announcement', channel: 'email', enabled: false, locked: false },
+    { type: 'announcement', category: 'announcement', channel: 'whatsapp', enabled: false, locked: false },
+  ],
+  whatsappConsent: { granted: false, at: null },
+  version: 2,
+  updatedAt: AT,
+};
+const SETTINGS = {
+  propertyId: PROPERTY,
+  enabledChannels: ['in_app', 'email', 'whatsapp'],
+  planChannels: ['in_app', 'email', 'whatsapp'],
+  version: 1,
+  updatedAt: AT,
+};
 
 export const examples = {
   listNotificationTemplates: {
@@ -175,4 +215,29 @@ export const examples = {
     },
   },
   syncWhatsAppTemplateMappings: { response: { changed: 1, items: [mapping] } },
+  getMyNotificationPreferences: { response: MEMBER_PREFS },
+  updateMyNotificationPreferences: {
+    request: { version: 1, changes: [{ type: 'announcement', channel: 'email', enabled: false }] },
+    response: MEMBER_PREFS,
+  },
+  getCommunicationSettings: { response: SETTINGS },
+  updateCommunicationSettings: {
+    request: { version: 0, enabledChannels: ['in_app', 'email', 'whatsapp'] },
+    response: SETTINGS,
+  },
+  getNotificationUsage: {
+    response: {
+      usageMonth: '2026-12',
+      timeZone: 'Asia/Kolkata',
+      limit: 10000,
+      total: 7450,
+      percent: 74,
+      quotaExhausted: false,
+      byChannel: [
+        { channel: 'email', count: 6200 },
+        { channel: 'whatsapp', count: 1250 },
+      ],
+      alertedAt: null,
+    },
+  },
 } as const;

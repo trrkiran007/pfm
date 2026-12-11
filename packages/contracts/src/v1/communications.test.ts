@@ -180,7 +180,10 @@ describe('COM-05 notification template contracts', () => {
   });
 
   it('OQ-354: the I7 slice 1 routes are appended after the I6 table, in this order', () => {
-    expect(V1_ROUTES.slice(-I7S1_OPS.length).map((r) => r.operationId)).toEqual(I7S1_OPS);
+    // I7 slice 2 (R12): later slices append their routes after these, so the slice 1 block is contiguous, not necessarily last.
+    const at = V1_ROUTES.findIndex((r) => r.operationId === I7S1_OPS[0]);
+    expect(V1_ROUTES.slice(at, at + I7S1_OPS.length).map((r) => r.operationId)).toEqual(I7S1_OPS);
+    expect(V1_ROUTES[at - 1]?.path.includes('notification')).toBe(false);
   });
 
   it('m6 / API-08: both lists take limit (default 200, at most 200) and cursor; the mapping list answers pageInfo and takes fields', () => {

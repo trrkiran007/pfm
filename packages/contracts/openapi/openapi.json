@@ -14760,6 +14760,295 @@
           "changed",
           "items"
         ]
+      },
+      "NotificationCategory": {
+        "type": "string",
+        "enum": [
+          "transactional",
+          "financial",
+          "announcement",
+          "staff"
+        ]
+      },
+      "NotificationPreferenceEntry": {
+        "type": "object",
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "category": {
+            "$ref": "#/components/schemas/NotificationCategory"
+          },
+          "channel": {
+            "$ref": "#/components/schemas/TemplateChannel"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "locked": {
+            "type": "boolean",
+            "description": "In-app of a financial notice cannot be turned off (COM-06, OQ-324)."
+          }
+        },
+        "required": [
+          "type",
+          "category",
+          "channel",
+          "enabled",
+          "locked"
+        ]
+      },
+      "NotificationPreferences": {
+        "type": "object",
+        "properties": {
+          "recipient": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "member",
+                  "user"
+                ]
+              },
+              "propertyId": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "uuid",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+                "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+              }
+            },
+            "required": [
+              "kind",
+              "propertyId"
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/NotificationPreferenceEntry"
+            }
+          },
+          "whatsappConsent": {
+            "type": "object",
+            "properties": {
+              "granted": {
+                "type": "boolean"
+              },
+              "at": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "granted",
+              "at"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "recipient",
+          "entries",
+          "whatsappConsent",
+          "version",
+          "updatedAt"
+        ]
+      },
+      "UpdateNotificationPreferences": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "maxLength": 50,
+                  "pattern": "^[a-z][a-z_]*$"
+                },
+                "channel": {
+                  "$ref": "#/components/schemas/TemplateChannel"
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "type",
+                "channel",
+                "enabled"
+              ],
+              "additionalProperties": false
+            },
+            "maxItems": 100
+          },
+          "whatsappConsent": {
+            "type": "string",
+            "enum": [
+              "grant",
+              "revoke"
+            ]
+          }
+        },
+        "required": [
+          "version",
+          "changes"
+        ],
+        "additionalProperties": false
+      },
+      "CommunicationSettings": {
+        "type": "object",
+        "properties": {
+          "propertyId": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+            "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+          },
+          "enabledChannels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateChannel"
+            }
+          },
+          "planChannels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "updatedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "propertyId",
+          "enabledChannels",
+          "planChannels",
+          "version",
+          "updatedAt"
+        ]
+      },
+      "UpdateCommunicationSettings": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "enabledChannels": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TemplateChannel"
+            },
+            "minItems": 1,
+            "maxItems": 3
+          }
+        },
+        "required": [
+          "version",
+          "enabledChannels"
+        ],
+        "additionalProperties": false
+      },
+      "NotificationUsage": {
+        "type": "object",
+        "properties": {
+          "usageMonth": {
+            "type": "string"
+          },
+          "timeZone": {
+            "type": "string"
+          },
+          "limit": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "percent": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "quotaExhausted": {
+            "type": "boolean"
+          },
+          "byChannel": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "channel": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": "integer",
+                  "minimum": 0
+                }
+              },
+              "required": [
+                "channel",
+                "count"
+              ]
+            }
+          },
+          "alertedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "usageMonth",
+          "timeZone",
+          "limit",
+          "total",
+          "percent",
+          "quotaExhausted",
+          "byChannel",
+          "alertedAt"
+        ]
       }
     },
     "parameters": {}
@@ -55508,6 +55797,882 @@
                     "details": [],
                     "requestId": "req-example-0001"
                   }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/me/notification-preferences": {
+      "get": {
+        "operationId": "getMyNotificationPreferences",
+        "tags": [
+          "communications"
+        ],
+        "summary": "The caller's own notification preferences per type and channel",
+        "description": "COM-06 (I7 slice 2). A resident with a member in the active property reads the member's matrix (consumer types); anyone else reads their own user matrix (staff types included). Stored entries over the defaults: email and in-app on, WhatsApp off (OQ-330). In-app of invoice_posted and payment_received is locked on (OQ-324). The current WhatsApp consent and when it was given. `version` is 0 while nothing is stored. Own preferences only; nobody reads another person's.\n\nRequirements: COM-06, OQ-324, OQ-330, NFR-10, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's own notification preferences per type and channel",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferences"
+                },
+                "example": {
+                  "recipient": {
+                    "kind": "member",
+                    "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006"
+                  },
+                  "entries": [
+                    {
+                      "type": "invoice_posted",
+                      "category": "financial",
+                      "channel": "in_app",
+                      "enabled": true,
+                      "locked": true
+                    },
+                    {
+                      "type": "invoice_posted",
+                      "category": "financial",
+                      "channel": "email",
+                      "enabled": true,
+                      "locked": false
+                    },
+                    {
+                      "type": "invoice_posted",
+                      "category": "financial",
+                      "channel": "whatsapp",
+                      "enabled": false,
+                      "locked": false
+                    },
+                    {
+                      "type": "announcement",
+                      "category": "announcement",
+                      "channel": "in_app",
+                      "enabled": true,
+                      "locked": false
+                    },
+                    {
+                      "type": "announcement",
+                      "category": "announcement",
+                      "channel": "email",
+                      "enabled": false,
+                      "locked": false
+                    },
+                    {
+                      "type": "announcement",
+                      "category": "announcement",
+                      "channel": "whatsapp",
+                      "enabled": false,
+                      "locked": false
+                    }
+                  ],
+                  "whatsappConsent": {
+                    "granted": false,
+                    "at": null
+                  },
+                  "version": 2,
+                  "updatedAt": "2026-12-10T04:30:00.000Z"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateMyNotificationPreferences",
+        "tags": [
+          "communications"
+        ],
+        "summary": "Change the caller's own notification preferences and WhatsApp consent",
+        "description": "COM-06 / OQ-330 (I7 slice 2). `changes` sets entries of the caller's matrix; `whatsappConsent` records a grant or a withdrawal (append-only: who, when, source). In-app off for a financial notice is 422 FINANCIAL_NOTICE_CHANNEL_REQUIRED; WhatsApp on without a grant in the same request is 422 WHATSAPP_CONSENT_REQUIRED; a withdrawal turns every WhatsApp entry off. An unknown type or one not offered to the caller is 400. A stale `version` is 409 VERSION_CONFLICT. Audited with the changed entries.\n\nRequirements: COM-06, OQ-324, OQ-330, NFR-10, BR-ACC-01",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateNotificationPreferences"
+              },
+              "example": {
+                "version": 1,
+                "changes": [
+                  {
+                    "type": "announcement",
+                    "channel": "email",
+                    "enabled": false
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Change the caller's own notification preferences and WhatsApp consent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationPreferences"
+                },
+                "example": {
+                  "recipient": {
+                    "kind": "member",
+                    "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006"
+                  },
+                  "entries": [
+                    {
+                      "type": "invoice_posted",
+                      "category": "financial",
+                      "channel": "in_app",
+                      "enabled": true,
+                      "locked": true
+                    },
+                    {
+                      "type": "invoice_posted",
+                      "category": "financial",
+                      "channel": "email",
+                      "enabled": true,
+                      "locked": false
+                    },
+                    {
+                      "type": "invoice_posted",
+                      "category": "financial",
+                      "channel": "whatsapp",
+                      "enabled": false,
+                      "locked": false
+                    },
+                    {
+                      "type": "announcement",
+                      "category": "announcement",
+                      "channel": "in_app",
+                      "enabled": true,
+                      "locked": false
+                    },
+                    {
+                      "type": "announcement",
+                      "category": "announcement",
+                      "channel": "email",
+                      "enabled": false,
+                      "locked": false
+                    },
+                    {
+                      "type": "announcement",
+                      "category": "announcement",
+                      "channel": "whatsapp",
+                      "enabled": false,
+                      "locked": false
+                    }
+                  ],
+                  "whatsappConsent": {
+                    "granted": false,
+                    "at": null
+                  },
+                  "version": 2,
+                  "updatedAt": "2026-12-10T04:30:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: FINANCIAL_NOTICE_CHANNEL_REQUIRED, WHATSAPP_CONSENT_REQUIRED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FINANCIAL_NOTICE_CHANNEL_REQUIRED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/properties/{propertyId}/communication-settings": {
+      "get": {
+        "operationId": "getCommunicationSettings",
+        "tags": [
+          "communications"
+        ],
+        "summary": "The channels a property enables, within its plan",
+        "description": "COM-08 (I7 slice 2). The property's enabled channels (in-app and email until changed, `version` 0) and the channels the tenant's plan allows. Tenant admin and property manager (property update); others are 403 FORBIDDEN; another tenant's or property's path is 404 (logged); the communications module disabled is 403 MODULE_DISABLED. Quiet hours arrive with COM-09 (flag com.quiet_hours).\n\nRequirements: COM-08, BR-COM-01, BR-ACC-01, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The channels a property enables, within its plan",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunicationSettings"
+                },
+                "example": {
+                  "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+                  "enabledChannels": [
+                    "in_app",
+                    "email",
+                    "whatsapp"
+                  ],
+                  "planChannels": [
+                    "in_app",
+                    "email",
+                    "whatsapp"
+                  ],
+                  "version": 1,
+                  "updatedAt": "2026-12-10T04:30:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "updateCommunicationSettings",
+        "tags": [
+          "communications"
+        ],
+        "summary": "Choose the channels a property enables",
+        "description": "COM-08 (I7 slice 2). In-app always stays enabled (422 FINANCIAL_NOTICE_CHANNEL_REQUIRED); a channel the plan does not include is 422 CHANNEL_NOT_IN_PLAN; an archived property is 422 PROPERTY_ARCHIVED. A stale `version` is 409 VERSION_CONFLICT. Tenant admin and property manager. Audited.\n\nRequirements: COM-08, BR-COM-01, BR-ACC-01",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+              "example": "0193a1c2-7b4e-7c1d-9f00-1a2b3c4d5e6f"
+            },
+            "required": true,
+            "name": "propertyId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateCommunicationSettings"
+              },
+              "example": {
+                "version": 0,
+                "enabledChannels": [
+                  "in_app",
+                  "email",
+                  "whatsapp"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Choose the channels a property enables",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommunicationSettings"
+                },
+                "example": {
+                  "propertyId": "0196f3e2-3333-7aaa-8bbb-000000000006",
+                  "enabledChannels": [
+                    "in_app",
+                    "email",
+                    "whatsapp"
+                  ],
+                  "planChannels": [
+                    "in_app",
+                    "email",
+                    "whatsapp"
+                  ],
+                  "version": 1,
+                  "updatedAt": "2026-12-10T04:30:00.000Z"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN, MODULE_DISABLED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict or invalid state (VERSION_CONFLICT, INVALID_STATE, CONFLICT). Operation codes: VERSION_CONFLICT.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VERSION_CONFLICT",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "Request body too large (PAYLOAD_TOO_LARGE)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: FINANCIAL_NOTICE_CHANNEL_REQUIRED, CHANNEL_NOT_IN_PLAN, PROPERTY_ARCHIVED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FINANCIAL_NOTICE_CHANNEL_REQUIRED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tenant/notification-usage": {
+      "get": {
+        "operationId": "getNotificationUsage",
+        "tags": [
+          "communications"
+        ],
+        "summary": "The tenant's notification volume of a month against its plan (tenant admin)",
+        "description": "BR-COM-06 / OQ-336 (I7 slice 2). Accepted external messages (email, WhatsApp) of one Asia/Kolkata month (`usageMonth` YYYY-MM, default the current one) per channel; in-app is not counted. The plan's monthly limit (null: unlimited), the percentage, whether announcements are refused (at 100%; transactional messages are never blocked) and when the month's one alert was raised. Tenant admin only.\n\nRequirements: BR-COM-06, OQ-336, API-08",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 500,
+              "description": "API-08: comma-separated top-level fields to return."
+            },
+            "required": false,
+            "name": "fields",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "description": "API-08: comma-separated related records to embed."
+            },
+            "required": false,
+            "name": "include",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^\\d{4}-(0[1-9]|1[0-2])$"
+            },
+            "required": false,
+            "name": "usageMonth",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Client semver (API-05)."
+            },
+            "required": false,
+            "name": "x-client-version",
+            "in": "header"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The tenant's notification volume of a month against its plan (tenant admin)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationUsage"
+                },
+                "example": {
+                  "usageMonth": "2026-12",
+                  "timeZone": "Asia/Kolkata",
+                  "limit": 10000,
+                  "total": 7450,
+                  "percent": 74,
+                  "quotaExhausted": false,
+                  "byChannel": [
+                    {
+                      "channel": "email",
+                      "count": 6200
+                    },
+                    {
+                      "channel": "whatsapp",
+                      "count": 1250
+                    }
+                  ],
+                  "alertedAt": null
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (VALIDATION_FAILED). Operation codes: VALIDATION_FAILED.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "VALIDATION_FAILED",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not signed in, or the session ended (UNAUTHENTICATED, SESSION_REVOKED, INVALID_CREDENTIALS, MFA_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden or module disabled (FORBIDDEN, MODULE_DISABLED). Operation codes: FORBIDDEN.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "FORBIDDEN",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found — also returned for records of other tenants or properties (NOT_FOUND). Operation codes: NOT_FOUND.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                },
+                "example": {
+                  "error": {
+                    "code": "NOT_FOUND",
+                    "message": "The request was refused; see the stable code.",
+                    "details": [],
+                    "requestId": "req-example-0001"
+                  }
+                }
+              }
+            }
+          },
+          "426": {
+            "description": "Client too old (CLIENT_UPDATE_REQUIRED)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
                 }
               }
             }

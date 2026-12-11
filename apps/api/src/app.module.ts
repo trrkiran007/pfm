@@ -52,7 +52,13 @@ import {
 import { AuthController } from './modules/auth.controller';
 import { MeController } from './modules/me.controller';
 import { PlatformController } from './modules/platform.controller';
-import { NotificationTemplatesController, PlatformMessagingController } from './modules/communications.controller';
+import {
+  CommunicationSettingsController,
+  MyNotificationPreferencesController,
+  NotificationTemplatesController,
+  NotificationUsageController,
+  PlatformMessagingController,
+} from './modules/communications.controller';
 import { PropertiesController } from './modules/properties.controller';
 import { TenantController } from './modules/tenant.controller';
 
@@ -117,6 +123,10 @@ export class AppModule {
         // I7 slice 1 (COM-05, COM-15): notification templates and the platform's WhatsApp mappings.
         NotificationTemplatesController,
         PlatformMessagingController,
+        // I7 slice 2 (COM-06, COM-08, BR-COM-06): preferences, property channels and usage.
+        MyNotificationPreferencesController,
+        CommunicationSettingsController,
+        NotificationUsageController,
       ],
       providers: [
         ...base,
