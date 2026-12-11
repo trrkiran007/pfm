@@ -1,4 +1,7 @@
 import {
+  PREFERENCE_BACKFILL_CONSUMER,
+  PreferenceBackfill,
+  meterAcceptedSend,
   PreferenceSeeder,
   PreferenceService,
   RecordedWhatsAppConsent,
@@ -8,6 +11,7 @@ import {
 } from '@propsquare/application-communications';
 import type { RequestMeta } from '@propsquare/application-kernel';
 import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
+import { FINANCIAL_TYPES } from '@propsquare/domain-communications';
 import type { Actor, Clock, Grant, TenantRole } from '@propsquare/shared-kernel';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -264,7 +268,7 @@ describe('COM-08 property channel settings through the real store', () => {
 });
 
 describe('BR-COM-06 / OQ-336 metering through the real store', () => {
-  it('@concurrency BR-COM-06: 20 concurrent accepted sends crossing a limit of 10 raise exactly one alert and one event', async () => {
+  it('@concurrency BR-COM-06 / R17: 20 concurrent accepted sends crossing a limit of 10 raise exactly one alert, one event and one ops alert (no lock: the marker is the guard)', async () => {
     limit = 10;
     monitor.length = 0;
     const u = new UsageService(deps());
@@ -274,7 +278,9 @@ describe('BR-COM-06 / OQ-336 metering through the real store', () => {
       ),
     );
     expect(results.filter((r) => r.alerted)).toHaveLength(1);
-    expect(results.find((r) => r.alerted)?.total).toBe(10);
+    // R17 (OQ-362): without the month lock the alerting send is the first to see the total at or above 10 (10 or a little more).
+    const alertedTotal = results.find((r) => r.alerted)?.total ?? 0;
+    expect(alertedTotal).toBeGreaterThanOrEqual(10);
     const counts = await superRows(
       `SELECT channel, count::int AS n FROM communications.usage_counter WHERE tenant_id = $1 ORDER BY channel`,
       [TENANT_B],
@@ -288,7 +294,7 @@ describe('BR-COM-06 / OQ-336 metering through the real store', () => {
         `SELECT usage_month, limit_count::int AS l, total_at_alert::int AS t FROM communications.usage_alert WHERE tenant_id = $1`,
         [TENANT_B],
       ),
-    ).toEqual([{ usage_month: '2026-12', l: 10, t: 10 }]);
+    ).toEqual([{ usage_month: '2026-12', l: 10, t: alertedTotal }]);
     const events = await superRows(
       `SELECT type, payload FROM communications.outbox_event WHERE tenant_id = $1 AND type = 'communications.usage.plan-limit-reached.v1'`,
       [TENANT_B],
@@ -296,7 +302,7 @@ describe('BR-COM-06 / OQ-336 metering through the real store', () => {
     expect(events).toEqual([
       {
         type: 'communications.usage.plan-limit-reached.v1',
-        payload: { usageMonth: '2026-12', limitCount: 10, totalCount: 10 },
+        payload: { usageMonth: '2026-12', limitCount: 10, totalCount: alertedTotal },
       },
     ]);
     expect(monitor.filter((m) => m.kind === 'alert')).toEqual([
@@ -460,5 +466,290 @@ describe('OQ-340 / R1 migration 0120: booking_money and staff_operational append
       { relname: 'property', f: true },
       { relname: 'property_template', f: true },
     ]);
+  });
+});
+
+// ---- proposed (kills M43, M44, M45, M46, M47, M53, M56): append to packages/infrastructure/communications/test/settings.int.test.ts
+describe('proposed: adapter guards and consent constraints through the real store', () => {
+  const TENANT_C = ids.next();
+  const runC = <T>(propertyId: string | null, fn: Parameters<PgCommunicationsSettingsUnitOfWork['run']>[1]) =>
+    new PgCommunicationsSettingsUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock }).run(
+      { tenantId: TENANT_C, propertyId, userId: USER },
+      fn as never,
+    ) as Promise<T>;
+
+  it('OQ-330 / NFR-10: consented() answers the latest action per recipient (a grant then a revoke is not consented)', async () => {
+    const revoked = { kind: 'user' as const, id: ids.next() };
+    const granted = { kind: 'user' as const, id: ids.next() };
+    const out = await runC<ReadonlySet<string>>(null, async (tx) => {
+      const add = (recipient: typeof revoked, action: 'granted' | 'revoked', at: string) =>
+        tx.consent.append({
+          id: ids.next(),
+          recipient,
+          propertyId: null,
+          channel: 'whatsapp',
+          action,
+          at: new Date(at),
+          source: 'me_preferences',
+        });
+      await add(revoked, 'granted', '2026-12-01T00:00:00Z');
+      await add(revoked, 'revoked', '2026-12-02T00:00:00Z');
+      await add(granted, 'revoked', '2026-12-01T00:00:00Z');
+      await add(granted, 'granted', '2026-12-02T00:00:00Z');
+      return tx.consent.consented([revoked, granted], 'whatsapp');
+    });
+    expect([...out]).toEqual([`user:${granted.id}`]);
+  });
+
+  it('COM-08: the channel setting adapter refuses an update at a stale version (returns null)', async () => {
+    const prop = ids.next();
+    const r = await runC<unknown>(prop, async (tx) => {
+      const row = await tx.channelSettings.insert(ids.next(), ['in_app', 'email']);
+      if (!row) throw new Error('insert');
+      return tx.channelSettings.update(row.id, ['in_app'], row.version + 5);
+    });
+    expect(r).toBeNull();
+  });
+
+  it('COM-06: the preference adapter refuses a replace at a stale version', async () => {
+    const ref = { kind: 'user' as const, id: ids.next() };
+    const r = await runC<boolean>(null, async (tx) => {
+      await tx.preferences.insert(ref, null, [{ type: 'announcement', channel: 'email', enabled: true }], null, null);
+      return tx.preferences.replace(
+        ref,
+        null,
+        [{ type: 'announcement', channel: 'email', enabled: false }],
+        7,
+        null,
+        null,
+      );
+    });
+    expect(r).toBe(false);
+  });
+
+  it('BR-COM-06: counts and the alert marker are per usage month (another month is not mixed in)', async () => {
+    const r = await runC<{ counts: [string, number][]; alert: unknown }>(null, async (tx) => {
+      await tx.usage.increment('2025-01', 'email', 4);
+      await tx.usage.increment('2025-02', 'email', 1);
+      await tx.usage.insertAlert({ id: ids.next(), usageMonth: '2025-01', limit: 4, totalAtAlert: 4, alertedAt: NOW });
+      return { counts: [...(await tx.usage.counts('2025-02'))], alert: await tx.usage.alert('2025-02') };
+    });
+    expect(r.counts).toEqual([['email', 1]]);
+    expect(r.alert).toBeNull();
+  });
+
+  it('NFR-10: a consent row must match its recipient scope and is born live at version 1 (no soft-deleted or re-versioned history)', async () => {
+    const insert = (sqlTail: string, params: unknown[]) =>
+      withTenantTransaction(db.appPool, { tenantId: TENANT_C }, (tx) =>
+        tx.client.query(
+          `INSERT INTO communications.channel_consent
+             (id, tenant_id, property_id, recipient_kind, recipient_id, channel, action, consented_at, source${sqlTail}`,
+          params,
+        ),
+      );
+    await expect(
+      insert(`) VALUES ($1, $2, NULL, 'member', $3, 'whatsapp', 'granted', now(), 'seed')`, [
+        ids.next(),
+        TENANT_C,
+        ids.next(),
+      ]),
+    ).rejects.toThrow(/channel_consent_scope/);
+    await expect(
+      insert(`, deleted_at) VALUES ($1, $2, NULL, 'user', $3, 'whatsapp', 'granted', now(), 'seed', now())`, [
+        ids.next(),
+        TENANT_C,
+        ids.next(),
+      ]),
+    ).rejects.toThrow(/check constraint/);
+    await expect(
+      insert(`, version) VALUES ($1, $2, NULL, 'user', $3, 'whatsapp', 'granted', now(), 'seed', 2)`, [
+        ids.next(),
+        TENANT_C,
+        ids.next(),
+      ]),
+    ).rejects.toThrow(/check constraint/);
+  });
+});
+
+// ---------------------------------------------------------------- I7 slice 2 fix pass (owner rulings R14 to R17) ----------------
+
+describe('R16 / OQ-361 and R14 m5 preferences through the real store (migration 0121)', () => {
+  it('R16 / OQ-361: a direct save stamps direct_edited_at on every row of the set; a later mirror leaves the set as it is', async () => {
+    const member = ids.next();
+    memberOfUser = member;
+    const s = new PreferenceSeeder(deps());
+    await s.memberCreated({
+      consumer: 'communications.preferences-seeder',
+      eventId: ids.next(),
+      tenantId: TENANT_A,
+      propertyId: PROPERTY_A,
+      memberId: member,
+      legacy: { email: false, sms: false, push: true },
+    });
+    const put = await new PreferenceService(deps()).put(
+      actor('CONSUMER'),
+      { version: 1, changes: [{ type: 'announcement', channel: 'email', enabled: false }], whatsappConsent: null },
+      meta,
+    );
+    expect(put.ok && put.value.version).toBe(2);
+    const late = await s.legacyPrefsChanged({
+      consumer: 'communications.preferences-mirror',
+      eventId: ids.next(),
+      tenantId: TENANT_A,
+      propertyId: PROPERTY_A,
+      memberId: member,
+      memberVersion: 2,
+      before: { email: false, sms: false, push: true },
+      after: { email: true, sms: false, push: true },
+    });
+    expect(late).toMatchObject({ ok: true, value: { applied: false } });
+    const rows = await superRows(
+      `SELECT count(*)::int AS n, count(direct_edited_at)::int AS stamped, max(version) AS v,
+              bool_or(enabled) FILTER (WHERE notification_type = 'announcement' AND channel = 'email') AS announcement_email
+         FROM communications.notification_preference WHERE recipient_id = $1`,
+      [member],
+    );
+    expect(rows[0]).toMatchObject({ v: 2, announcement_email: false });
+    expect(rows[0]?.stamped).toBe(rows[0]?.n);
+    memberOfUser = MEMBER_A;
+  });
+
+  it('R14 m5: a soft-deleted set does not count as stored: the first write after it succeeds and the rows are live again', async () => {
+    const ref = { kind: 'user' as const, id: ids.next() };
+    const uow = new PgCommunicationsSettingsUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock });
+    const scope = { tenantId: TENANT_A, propertyId: null, userId: USER };
+    await uow.run(scope, (tx) =>
+      tx.preferences.insert(ref, null, [{ type: 'announcement', channel: 'email', enabled: true }], null, null),
+    );
+    await db.superPool.query(
+      `UPDATE communications.notification_preference SET deleted_at = now() WHERE recipient_id = $1`,
+      [ref.id],
+    );
+    expect(await uow.run(scope, (tx) => tx.preferences.get(ref))).toBeNull();
+    const again = await uow.run(scope, (tx) =>
+      tx.preferences.insert(ref, null, [{ type: 'announcement', channel: 'email', enabled: false }], null, null),
+    );
+    expect(again).toBe(true);
+    const set = await uow.run(scope, (tx) => tx.preferences.get(ref));
+    expect(set?.entries).toEqual([{ type: 'announcement', channel: 'email', enabled: false }]);
+    expect(
+      await superRows(
+        `SELECT count(*)::int AS n FROM communications.notification_preference WHERE recipient_id = $1 AND deleted_at IS NOT NULL`,
+        [ref.id],
+      ),
+    ).toEqual([{ n: 0 }]);
+  });
+
+  it('R14 m2: the financial types of the COM-06 database floor (0118) equal FINANCIAL_TYPES of the domain (drift)', async () => {
+    const constraint = await superRows(
+      `SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conname = 'notification_preference_financial_in_app'`,
+    );
+    const def = String(constraint[0]?.def ?? '');
+    const listed = [...def.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]).filter((t) => t !== 'in_app');
+    expect([...listed].sort()).toEqual([...FINANCIAL_TYPES].sort());
+  });
+});
+
+describe('R17 / OQ-362 metering after a downgrade through the real store', () => {
+  it('@concurrency R17 / OQ-362: a tenant already above a lowered limit raises exactly one alert, one event and one ops alert under 20 concurrent sends', async () => {
+    const tenant = ids.next();
+    const u = new UsageService(deps());
+    limit = 100;
+    for (let i = 0; i < 15; i++) await u.recordAccepted({ tenantId: tenant, channel: 'email', at: NOW });
+    expect(await superRows(`SELECT 1 FROM communications.usage_alert WHERE tenant_id = $1`, [tenant])).toEqual([]);
+    limit = 10; // downgrade mid-month: 15 sent already
+    monitor.length = 0;
+    const results = await Promise.all(
+      Array.from({ length: 20 }, (_, i) =>
+        u.recordAccepted({ tenantId: tenant, channel: i % 2 ? 'email' : 'whatsapp', at: NOW }),
+      ),
+    );
+    expect(results.filter((r) => r.alerted)).toHaveLength(1);
+    const markers = await superRows(
+      `SELECT limit_count::int AS l, total_at_alert::int AS t FROM communications.usage_alert WHERE tenant_id = $1`,
+      [tenant],
+    );
+    expect(markers).toHaveLength(1);
+    expect(markers[0]?.l).toBe(10);
+    expect(markers[0]?.t).toBeGreaterThanOrEqual(16);
+    expect(
+      await superRows(
+        `SELECT count(*)::int AS n FROM communications.outbox_event WHERE tenant_id = $1 AND type = 'communications.usage.plan-limit-reached.v1'`,
+        [tenant],
+      ),
+    ).toEqual([{ n: 1 }]);
+    expect(monitor.filter((m) => m.kind === 'alert')).toHaveLength(1);
+    limit = 10;
+  });
+
+  it('R17 / OQ-362: the metering transaction takes no advisory lock', async () => {
+    const tenant = ids.next();
+    const uow = new PgCommunicationsSettingsUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock });
+    const locks = await uow.run({ tenantId: tenant, propertyId: null, userId: null }, async (tx) => {
+      await meterAcceptedSend(tx, { tenantId: tenant, channel: 'email', at: NOW }, 1, ids.next());
+      return superRows(`SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory'`);
+    });
+    expect(locks).toEqual([{ n: 0 }]);
+  });
+});
+
+describe('R15 / OQ-360 the preference backfill through the real store', () => {
+  it('R15 / OQ-360: seeds members created before slice 2 (email off kept), a rerun adds nothing, and the tenant is marked done', async () => {
+    const tenant = ids.next();
+    const property = ids.next();
+    const [m1, m2] = [ids.next(), ids.next()];
+    const residency = {
+      membersForPreferenceBackfill: async ({ after }: { tenantId: string; after: string | null; limit: number }) =>
+        after === null
+          ? {
+              items: [
+                {
+                  memberId: m1,
+                  propertyId: property,
+                  notificationPrefs: { email: false, sms: false, push: true },
+                  version: 2,
+                },
+                {
+                  memberId: m2,
+                  propertyId: property,
+                  notificationPrefs: { email: true, sms: false, push: true },
+                  version: 1,
+                },
+              ],
+              next: null,
+            }
+          : { items: [], next: null },
+    };
+    const uow = new PgCommunicationsSettingsUnitOfWork({ pool: db.appPool, kek: KEK, ids, clock });
+    expect(await new PreferenceBackfill({ uow, residency }).run(tenant)).toEqual({
+      alreadyDone: false,
+      seeded: 2,
+      pages: 1,
+    });
+    const rows = await superRows(
+      `SELECT recipient_id, bool_or(enabled) AS any_email, max(mirrored_member_version) AS m
+         FROM communications.notification_preference WHERE tenant_id = $1 AND channel = 'email'
+        GROUP BY recipient_id ORDER BY recipient_id`,
+      [tenant],
+    );
+    expect(rows).toEqual([
+      { recipient_id: m1, any_email: false, m: 2 },
+      { recipient_id: m2, any_email: true, m: 1 },
+    ]);
+    const count = () =>
+      superRows(`SELECT count(*)::int AS n FROM communications.notification_preference WHERE tenant_id = $1`, [tenant]);
+    const before = await count();
+    expect(await new PreferenceBackfill({ uow, residency }).run(tenant)).toEqual({
+      alreadyDone: true,
+      seeded: 0,
+      pages: 0,
+    });
+    expect(await count()).toEqual(before);
+    expect(
+      await superRows(
+        `SELECT event_id FROM communications.inbox_event WHERE tenant_id = $1 AND consumer = $2 ORDER BY event_id`,
+        [tenant, PREFERENCE_BACKFILL_CONSUMER],
+      ),
+    ).toEqual([m1, m2, tenant].sort().map((event_id) => ({ event_id })));
   });
 });

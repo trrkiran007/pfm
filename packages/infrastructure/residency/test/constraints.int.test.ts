@@ -1,4 +1,5 @@
 import { UuidV7Generator } from '@propsquare/platform';
+import { PgResidencyUnitOfWork } from '../src';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startDb, type TestDb } from './support/db';
 
@@ -167,5 +168,50 @@ describe('RLS: the join-code lookup is not readable by the runtime role', () => 
     expect(direct.rows[0].n).toBe(0);
     const fn = await db.appPool.query(`SELECT * FROM residency.resolve_join_code('ABCDEFGH23')`);
     expect(fn.rows).toEqual([]);
+  });
+});
+
+describe('R15 / OQ-360 members page for the preference backfill (pageForTenant)', () => {
+  it('@isolation R15 / OQ-360: pages the tenant’s members that are not archived, ascending by id after the cursor, across properties, never another tenant', async () => {
+    const tenant = ids.next();
+    const other = ids.next();
+    const [p1, p2] = [ids.next(), ids.next()];
+    const insert = (id: string, t: string, p: string, status: string, prefs: string) =>
+      db.superPool.query(
+        `INSERT INTO residency.member (id, tenant_id, property_id, name, mobile, email, preferred_language, member_no, status, notification_prefs, version)
+         VALUES ($1, $2, $3, 'Backfill Member', $4, NULL, 'en', NULL, $5, $6::jsonb, 3)`,
+        [
+          id,
+          t,
+          p,
+          `+9190${Math.floor(Math.random() * 1e8)
+            .toString()
+            .padStart(8, '0')}`,
+          status,
+          prefs,
+        ],
+      );
+    const [m1, m2, archived, m3, foreign] = [ids.next(), ids.next(), ids.next(), ids.next(), ids.next()];
+    await insert(m1, tenant, p1, 'active', '{"email":false,"sms":false,"push":true}');
+    await insert(m2, tenant, p2, 'invited', '{"email":true,"sms":true,"push":false}');
+    await insert(archived, tenant, p1, 'archived', '{"email":true,"sms":false,"push":true}');
+    await insert(m3, tenant, p1, 'suspended', '{"email":true,"sms":false,"push":true}');
+    await insert(foreign, other, p1, 'active', '{"email":true,"sms":false,"push":true}');
+    const uow = new PgResidencyUnitOfWork({
+      pool: db.appPool,
+      kek: Buffer.alloc(32, 7),
+      ids,
+      clock: { now: () => new Date('2026-12-11T05:00:00Z') },
+    });
+    const page = (after: string | null, limit: number) =>
+      uow.run({ tenantId: tenant, propertyId: null, tenantWide: true }, (tx) => tx.members.pageForTenant(after, limit));
+    const first = await page(null, 2);
+    expect(first.map((m) => [m.id, m.propertyId, m.notificationPrefs.email, m.version])).toEqual([
+      [m1, p1, false, 3],
+      [m2, p2, true, 3],
+    ]);
+    const second = await page(m2, 2);
+    expect(second.map((m) => m.id)).toEqual([m3]);
+    expect(await page(m3, 2)).toEqual([]);
   });
 });
