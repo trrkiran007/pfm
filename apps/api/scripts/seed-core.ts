@@ -602,6 +602,43 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
     );
   }
 
+  // 6. Communications (I7 slice 2, I7.md Seed; COM-08, OQ-330): Green Meadows enables in-app, email and WhatsApp; Meadows
+  // Club in-app and email only. The demo resident of A-101 grants WhatsApp consent (source seed) and turns WhatsApp on for
+  // booking confirmations. Idempotent: a property already set and a resident already consenting are left as they are.
+  for (const [property, channels] of [
+    [green, ['in_app', 'email', 'whatsapp']],
+    [club, ['in_app', 'email']],
+  ] as const) {
+    const current = must(await s.communications.channelSettings.get(ta, property, meta), 'communication settings');
+    if (current.version === 0)
+      must(
+        await s.communications.channelSettings.put(ta, property, { version: 0, enabledChannels: [...channels] }, meta),
+        'set communication settings',
+      );
+  }
+  const residentSwitch = must(
+    await s.auth.switchContext(await signIn(residentEmail), { tenantId, propertyId: green }, meta),
+    'resident context',
+  );
+  const resident = await s.identityQueries.resolveActor(residentSwitch.accessToken);
+  if (!resident) throw new Error('resolve resident');
+  const prefs = must(await s.communications.preferences.get(resident, meta), 'resident preferences');
+  if (prefs.recipient.kind !== 'member') throw new Error('the demo resident has no member in Green Meadows');
+  if (!prefs.whatsappConsent.granted)
+    must(
+      await s.communications.preferences.put(
+        resident,
+        {
+          version: prefs.version,
+          changes: [{ type: 'booking_confirmed', channel: 'whatsapp', enabled: true }],
+          whatsappConsent: 'grant',
+        },
+        meta,
+        'seed',
+      ),
+      'resident consent',
+    );
+
   return { tenantId, greenId: green, clubId: club };
 }
 

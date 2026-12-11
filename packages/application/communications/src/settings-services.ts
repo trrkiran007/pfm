@@ -161,7 +161,13 @@ export class PreferenceService {
     });
   }
 
-  async put(actor: Actor, input: PreferencesUpdate, meta: RequestMeta): R<PreferencesView> {
+  /** `source` records where a consent came from: the API (`me_preferences`) or the synthetic demo seed (`seed`). */
+  async put(
+    actor: Actor,
+    input: PreferencesUpdate,
+    meta: RequestMeta,
+    source: 'me_preferences' | 'seed' = 'me_preferences',
+  ): R<PreferencesView> {
     const r = await this.recipientOf(actor);
     if (!r.ok) return r;
     const { tenantId, ref, propertyId } = r.value;
@@ -187,7 +193,7 @@ export class PreferenceService {
             channel: 'whatsapp',
             action: consent,
             at: now,
-            source: 'me_preferences',
+            source,
           });
         const changedAt = next.value.flatMap((e, i) => (before[i]?.enabled === e.enabled ? [] : [i]));
         await tx.audit.record({
