@@ -4464,14 +4464,14 @@ export interface paths {
     };
     /**
      * The caller's own notification preferences per type and channel
-     * @description COM-06 (I7 slice 2). A resident with a member in the active property reads the member's matrix (consumer types); anyone else reads their own user matrix (staff types included). Stored entries over the defaults: email and in-app on, WhatsApp off (OQ-330). In-app of invoice_posted and payment_received is locked on (OQ-324). The current WhatsApp consent and when it was given. `version` is 0 while nothing is stored. Own preferences only; nobody reads another person's.
+     * @description COM-06 (I7 slice 2). A resident with a member in the active property reads the member's matrix (consumer types); staff otherwise read their own user matrix (staff types included); a consumer without a member in the active property is 422 ACTIVE_PROPERTY_REQUIRED (R14). Stored entries over the defaults: email and in-app on, WhatsApp off (OQ-330). In-app of invoice_posted and payment_received is locked on (OQ-324). The current WhatsApp consent and when it was given. `version` is 0 while nothing is stored. Own preferences only; nobody reads another person's.
      *
      *     Requirements: COM-06, OQ-324, OQ-330, NFR-10, API-08
      */
     get: operations['getMyNotificationPreferences'];
     /**
      * Change the caller's own notification preferences and WhatsApp consent
-     * @description COM-06 / OQ-330 (I7 slice 2). `changes` sets entries of the caller's matrix; `whatsappConsent` records a grant or a withdrawal (append-only: who, when, source). In-app off for a financial notice is 422 FINANCIAL_NOTICE_CHANNEL_REQUIRED; WhatsApp on without a grant in the same request is 422 WHATSAPP_CONSENT_REQUIRED; a withdrawal turns every WhatsApp entry off. An unknown type or one not offered to the caller is 400. A stale `version` is 409 VERSION_CONFLICT. Audited with the changed entries.
+     * @description COM-06 / OQ-330 (I7 slice 2). `changes` sets entries of the caller's matrix; `whatsappConsent` records a grant or a withdrawal (append-only: who, when, source). In-app off for a financial notice is 422 FINANCIAL_NOTICE_CHANNEL_REQUIRED; WhatsApp on without a grant in the same request is 422 WHATSAPP_CONSENT_REQUIRED; a withdrawal turns every WhatsApp entry off. A consumer without a member in the active property is 422 ACTIVE_PROPERTY_REQUIRED. A direct save makes the set authoritative: later profile flag mirrors (OQ-329) no longer change it (R16, OQ-361). An unknown type or one not offered to the caller is 400. A stale `version` is 409 VERSION_CONFLICT. Audited with the changed entries.
      *
      *     Requirements: COM-06, OQ-324, OQ-330, NFR-10, BR-ACC-01
      */
@@ -40210,6 +40210,25 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: ACTIVE_PROPERTY_REQUIRED. */
+      422: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          /**
+           * @example {
+           *       "error": {
+           *         "code": "ACTIVE_PROPERTY_REQUIRED",
+           *         "message": "The request was refused; see the stable code.",
+           *         "details": [],
+           *         "requestId": "req-example-0001"
+           *       }
+           *     }
+           */
+          'application/json': components['schemas']['ErrorEnvelope'];
+        };
+      };
       /** @description Client too old (CLIENT_UPDATE_REQUIRED) */
       426: {
         headers: {
@@ -40390,7 +40409,7 @@ export interface operations {
           'application/json': components['schemas']['ErrorEnvelope'];
         };
       };
-      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: FINANCIAL_NOTICE_CHANNEL_REQUIRED, WHATSAPP_CONSENT_REQUIRED. */
+      /** @description Business rule violation (PLAN_LIMIT_REACHED, PROPERTY_ARCHIVED, OTP_INVALID, …). Operation codes: FINANCIAL_NOTICE_CHANNEL_REQUIRED, WHATSAPP_CONSENT_REQUIRED, ACTIVE_PROPERTY_REQUIRED. */
       422: {
         headers: {
           [name: string]: unknown;

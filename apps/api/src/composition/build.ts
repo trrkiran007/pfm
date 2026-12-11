@@ -769,6 +769,9 @@ export async function buildServices(opts: BuildOptions): Promise<Built> {
     templates: new TemplateService(communicationsDeps),
     whatsappTemplates: new WhatsAppTemplateAdminService(communicationsDeps),
     preferences: new PreferenceService(communicationsSettingsDeps),
+    ...(isLocal(env)
+      ? { seedPreferences: new PreferenceService(communicationsSettingsDeps, { consentSource: 'seed' }) }
+      : {}),
     channelSettings: new ChannelSettingsService(communicationsSettingsDeps),
     usage: new UsageService(communicationsSettingsDeps),
   };

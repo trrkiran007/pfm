@@ -624,9 +624,12 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
   if (!resident) throw new Error('resolve resident');
   const prefs = must(await s.communications.preferences.get(resident, meta), 'resident preferences');
   if (prefs.recipient.kind !== 'member') throw new Error('the demo resident has no member in Green Meadows');
+  // R14 m6: the seed-only instance records the consent with source seed; the API use case has no source parameter.
+  const seedPreferences = s.communications.seedPreferences;
+  if (!seedPreferences) throw new Error('the seed preferences instance is bound in development and test only');
   if (!prefs.whatsappConsent.granted)
     must(
-      await s.communications.preferences.put(
+      await seedPreferences.put(
         resident,
         {
           version: prefs.version,
@@ -634,7 +637,6 @@ export async function seedDemo(ctx: SeedContext): Promise<DemoSeed> {
           whatsappConsent: 'grant',
         },
         meta,
-        'seed',
       ),
       'resident consent',
     );

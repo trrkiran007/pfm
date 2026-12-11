@@ -13,9 +13,10 @@ export const PLAN_LIMIT_REACHED_V1 = 'communications.usage.plan-limit-reached.v1
 export const LegacyNotificationPrefsSchema = z.object({ email: z.boolean(), sms: z.boolean(), push: z.boolean() });
 
 /** `residency.member.created.v1`: `notificationPrefs` is additive (absent on events written before I7 slice 2). */
+// R14 m8: the communications consumer needs only the flags; memberNo and status are optional to it (the producer still sends them).
 export const MemberCreatedPayloadSchema = z.object({
-  memberNo: z.string().nullable(),
-  status: z.string().min(1),
+  memberNo: z.string().nullable().optional(),
+  status: z.string().min(1).optional(),
   notificationPrefs: LegacyNotificationPrefsSchema.optional(),
 });
 export type MemberCreatedPayload = z.infer<typeof MemberCreatedPayloadSchema>;

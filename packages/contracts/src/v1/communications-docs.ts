@@ -115,12 +115,13 @@ export const codes = {
   listWhatsAppTemplateMappings: { 400: ['VALIDATION_FAILED'], 404: ['NOT_FOUND'] },
   syncWhatsAppTemplateMappings: { 404: ['NOT_FOUND'], 409: ['VERSION_CONFLICT'], 503: ['CHANNEL_UNAVAILABLE'] },
   // I7 slice 2 (COM-06, COM-08, BR-COM-06).
-  getMyNotificationPreferences: { 404: ['NOT_FOUND'] },
+  // R14 m3: a consumer without a member in the active property is 422 ACTIVE_PROPERTY_REQUIRED (proposed code).
+  getMyNotificationPreferences: { 404: ['NOT_FOUND'], 422: ['ACTIVE_PROPERTY_REQUIRED'] },
   updateMyNotificationPreferences: {
     400: ['VALIDATION_FAILED'],
     404: ['NOT_FOUND'],
     409: ['VERSION_CONFLICT'],
-    422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'WHATSAPP_CONSENT_REQUIRED'],
+    422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'WHATSAPP_CONSENT_REQUIRED', 'ACTIVE_PROPERTY_REQUIRED'],
   },
   getCommunicationSettings: { 403: ['FORBIDDEN', 'MODULE_DISABLED'], 404: ['NOT_FOUND'] },
   updateCommunicationSettings: {

@@ -3719,14 +3719,14 @@ export const V1_ROUTES: readonly RouteDef[] = [
     tag: 'communications',
     summary: "The caller's own notification preferences per type and channel",
     description:
-      "COM-06 (I7 slice 2). A resident with a member in the active property reads the member's matrix (consumer types); anyone else reads their own user matrix (staff types included). Stored entries over the defaults: email and in-app on, WhatsApp off (OQ-330). In-app of invoice_posted and payment_received is locked on (OQ-324). The current WhatsApp consent and when it was given. `version` is 0 while nothing is stored. Own preferences only; nobody reads another person's.",
+      "COM-06 (I7 slice 2). A resident with a member in the active property reads the member's matrix (consumer types); staff otherwise read their own user matrix (staff types included); a consumer without a member in the active property is 422 ACTIVE_PROPERTY_REQUIRED (R14). Stored entries over the defaults: email and in-app on, WhatsApp off (OQ-330). In-app of invoice_posted and payment_received is locked on (OQ-324). The current WhatsApp consent and when it was given. `version` is 0 while nothing is stored. Own preferences only; nobody reads another person's.",
     requirements: ['COM-06', 'OQ-324', 'OQ-330', 'NFR-10', 'API-08'],
     auth: true,
     query: ReadParamsSchema,
     response: CM.NotificationPreferencesSchema,
     codes: CMD.codes.getMyNotificationPreferences,
     examples: CMD.examples.getMyNotificationPreferences,
-    errors: [404],
+    errors: [404, 422],
   },
   {
     method: 'put',
@@ -3735,7 +3735,7 @@ export const V1_ROUTES: readonly RouteDef[] = [
     tag: 'communications',
     summary: "Change the caller's own notification preferences and WhatsApp consent",
     description:
-      "COM-06 / OQ-330 (I7 slice 2). `changes` sets entries of the caller's matrix; `whatsappConsent` records a grant or a withdrawal (append-only: who, when, source). In-app off for a financial notice is 422 FINANCIAL_NOTICE_CHANNEL_REQUIRED; WhatsApp on without a grant in the same request is 422 WHATSAPP_CONSENT_REQUIRED; a withdrawal turns every WhatsApp entry off. An unknown type or one not offered to the caller is 400. A stale `version` is 409 VERSION_CONFLICT. Audited with the changed entries.",
+      "COM-06 / OQ-330 (I7 slice 2). `changes` sets entries of the caller's matrix; `whatsappConsent` records a grant or a withdrawal (append-only: who, when, source). In-app off for a financial notice is 422 FINANCIAL_NOTICE_CHANNEL_REQUIRED; WhatsApp on without a grant in the same request is 422 WHATSAPP_CONSENT_REQUIRED; a withdrawal turns every WhatsApp entry off. A consumer without a member in the active property is 422 ACTIVE_PROPERTY_REQUIRED. A direct save makes the set authoritative: later profile flag mirrors (OQ-329) no longer change it (R16, OQ-361). An unknown type or one not offered to the caller is 400. A stale `version` is 409 VERSION_CONFLICT. Audited with the changed entries.",
     requirements: ['COM-06', 'OQ-324', 'OQ-330', 'NFR-10', 'BR-ACC-01'],
     auth: true,
     body: CM.UpdateNotificationPreferencesBody,

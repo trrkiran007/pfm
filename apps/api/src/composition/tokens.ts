@@ -156,6 +156,11 @@ export interface AppServices {
     readonly whatsappTemplates: WhatsAppTemplateAdminService;
     /** I7 slice 2 (COM-06, OQ-330): own preferences and WhatsApp consent. */
     readonly preferences: PreferenceService;
+    /**
+     * R14 m6: the demo seed's own instance, which records consent with source `seed`. Bound only in development and test (the
+     * seed refuses any other target) and injected into no controller; the API instance above always records `me_preferences`.
+     */
+    readonly seedPreferences?: PreferenceService;
     /** I7 slice 2 (COM-08): the channels a property enables. */
     readonly channelSettings: ChannelSettingsService;
     /** I7 slice 2 (BR-COM-06, OQ-336): metering, the usage read and the announcement quota query (slices 3 and 7). */
