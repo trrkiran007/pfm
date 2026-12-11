@@ -189,3 +189,25 @@ Storage and privacy
 
 COM-01 to COM-09, COM-15, BR-COM-01 to BR-COM-06, IAM-01, IAM-03, IAM-04, RCT-05, BIL-06, PRP-07, NFR-08, NFR-10, NFR-13, NFR-15;
 OQ-12, OQ-36, OQ-59, OQ-144, OQ-315 to OQ-338, OQ-341 to OQ-343; ADR-0004, 0005, 0006, 0008, 0010, 0014, 0016, 0017.
+
+## Addendum A (2026-12-11, owner ruling R17 / OQ-362): metering
+
+Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and never blocks a message.
+
+- **Where it runs.** Slice 3 meters an external message as the last statement of the transaction that moves the message to
+  `sent` (the provider accepted it), through `meterAcceptedSend(tx, send, limit, alertId)`. The `queued -> sent` transition happens
+  once per message (CLAUDE.md section 12), so each accepted message is counted exactly once: a retried job that finds the message
+  already `sent` neither transitions nor meters it again. No message id dedupe table is needed.
+- **What is counted.** External channels only (email, WhatsApp; SMS and push when they exist), per tenant, Asia/Kolkata calendar
+  month and channel. In-app is never counted.
+- **The alert.** A send whose month total, read after its own increment, is at or above the plan's limit tries to insert the
+  month's marker with `INSERT ... ON CONFLICT (tenant_id, usage_month) DO NOTHING`. That unique key is the only once-guard: no
+  advisory lock (it was a per-tenant hot spot). Only the transaction whose insert happened writes
+  `communications.usage.plan-limit-reached.v1` to the outbox, and the ops alert (`notification_plan_limit_reached`, NFR-13) is raised
+  only after that transaction commits. "At or above" (not "crossed by this send") means a plan downgraded mid-month below the
+  month's total alerts on the next send, once.
+- **Concurrency.** Without a lock, two concurrent sends on different channels may both read a total below the limit; the alert
+  then comes with the next send (the total stays at or above the limit). The marker records the total its send saw, which may be
+  above the limit. The 20-send concurrency tests (plain and after a downgrade) prove one marker, one event and one ops alert.
+- **Never blocks.** A transactional message is sent whatever the count; only announcements (slice 7) read the published
+  `isAnnouncementQuotaExhausted` query and refuse at 100%.
