@@ -1,4 +1,4 @@
-import { integer, jsonb, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
+import { bigint, boolean, integer, jsonb, pgSchema, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core';
 
 /**
  * Drizzle mapping of the `communications` schema (ADR-0018). Migration 0113 is authoritative. Slice 0 holds the context's own
@@ -112,5 +112,73 @@ export const notificationTemplateRevision = communications.table('notification_t
   body: text('body'),
   whatsappTemplateId: uuid('whatsapp_template_id'),
   change: text('change').notNull(),
+  ...common,
+});
+
+/** I7 slice 2 (COM-06, COM-08, NFR-10): the tables of migration 0118, in creation order. */
+export const COMMUNICATIONS_PREFERENCE_TABLES = [
+  'property_channel_setting',
+  'notification_preference',
+  'channel_consent',
+] as const;
+
+/** COM-08: the channels one property enables (within the plan; in-app always). */
+export const propertyChannelSetting = communications.table('property_channel_setting', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id').notNull(),
+  enabledChannels: text('enabled_channels').array().notNull(),
+  ...common,
+});
+
+/** COM-06 / OQ-324 / OQ-329: one row per recipient (member or user), notification type and channel. */
+export const notificationPreference = communications.table('notification_preference', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id'),
+  recipientKind: text('recipient_kind').notNull(),
+  recipientId: uuid('recipient_id').notNull(),
+  notificationType: text('notification_type').notNull(),
+  channel: text('channel').notNull(),
+  enabled: boolean('enabled').notNull(),
+  mirroredMemberVersion: integer('mirrored_member_version'),
+  ...common,
+});
+
+/** NFR-10 / OQ-330: append-only WhatsApp consent (who, when, source); ps_app never updates or deletes one. */
+export const channelConsent = communications.table('channel_consent', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id'),
+  recipientKind: text('recipient_kind').notNull(),
+  recipientId: uuid('recipient_id').notNull(),
+  channel: text('channel').notNull(),
+  action: text('action').notNull(),
+  consentedAt: ts('consented_at').notNull(),
+  source: text('source').notNull(),
+  ...common,
+});
+
+/** I7 slice 2 (BR-COM-06, OQ-336): the tables of migration 0119, in creation order. */
+export const COMMUNICATIONS_USAGE_TABLES = ['usage_counter', 'usage_alert'] as const;
+
+/** BR-COM-06: accepted external messages per tenant, Asia/Kolkata month and channel (in-app never counted). */
+export const usageCounter = communications.table('usage_counter', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  usageMonth: text('usage_month').notNull(),
+  channel: text('channel').notNull(),
+  count: bigint('count', { mode: 'number' }).notNull().default(0),
+  ...common,
+});
+
+/** BR-COM-06: the one alert marker of a tenant and month (append-only). */
+export const usageAlert = communications.table('usage_alert', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  usageMonth: text('usage_month').notNull(),
+  limitCount: bigint('limit_count', { mode: 'number' }).notNull(),
+  totalAtAlert: bigint('total_at_alert', { mode: 'number' }).notNull(),
+  alertedAt: ts('alerted_at').notNull(),
   ...common,
 });
