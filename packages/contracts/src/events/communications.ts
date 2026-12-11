@@ -140,3 +140,15 @@ export const NotificationRequestedEnvelopeSchema = EventEnvelopeSchema.extend({
   if (e.payload.recipient.kind === 'staff' && e.propertyId === null)
     ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['propertyId'], message: 'a staff audience needs a property' });
 });
+
+/**
+ * I7 slice 3 (ADR-0018 "Dispatch", BR-COM-04): one queued external message, written by intake in the transaction that inserts it.
+ * The dispatcher consumes it (and the sweep catches what it missed); ids, the channel and the hold instant only.
+ */
+export const MESSAGE_QUEUED_V1 = 'communications.message.queued.v1';
+export const MessageQueuedPayloadSchema = z.object({
+  messageId: UuidSchema,
+  channel: z.enum(['email', 'whatsapp', 'sms', 'push']),
+  notBefore: z.string().datetime().nullable(),
+});
+export type MessageQueuedPayload = z.infer<typeof MessageQueuedPayloadSchema>;

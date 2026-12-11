@@ -390,15 +390,26 @@ export class PgCommunicationsSettingsUnitOfWork implements CommunicationsSetting
     const actor = scope.userId ?? null;
     const propertyId = scope.propertyId ?? null;
     return withRequestTransaction(this.d.pool, { tenantId, propertyId, userId: actor }, ({ client }) =>
-      fn({
-        preferences: new PgNotificationPreferenceRepository(client, tenantId, actor, this.d.ids, this.d.clock),
-        consent: new PgChannelConsentRepository(client, tenantId, actor),
-        channelSettings: new PgPropertyChannelSettingRepository(client, tenantId, propertyId, actor, this.d.clock),
-        usage: new PgUsageRepository(client, tenantId, this.d.ids, this.d.clock),
-        inbox: new PgCommunicationsInbox(client),
-        outbox: new CommunicationsOutbox(client, this.d),
-        audit: new PgAuditRecorder(client, this.d),
-      }),
+      fn(communicationsSettingsTx(client, tenantId, propertyId, actor, this.d)),
     );
   }
+}
+
+/** The settings adapters on one transaction (shared with the I7 slice 3 delivery unit of work). */
+export function communicationsSettingsTx(
+  client: PoolClient,
+  tenantId: string,
+  propertyId: string | null,
+  actor: string | null,
+  d: CommunicationsInfraDeps,
+): CommunicationsSettingsTx {
+  return {
+    preferences: new PgNotificationPreferenceRepository(client, tenantId, actor, d.ids, d.clock),
+    consent: new PgChannelConsentRepository(client, tenantId, actor),
+    channelSettings: new PgPropertyChannelSettingRepository(client, tenantId, propertyId, actor, d.clock),
+    usage: new PgUsageRepository(client, tenantId, d.ids, d.clock),
+    inbox: new PgCommunicationsInbox(client),
+    outbox: new CommunicationsOutbox(client, d),
+    audit: new PgAuditRecorder(client, d),
+  };
 }

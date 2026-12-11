@@ -1,4 +1,5 @@
 import {
+  OutboxNotificationRequestWriter,
   abort,
   appError,
   AppErrorCodes,
@@ -58,6 +59,8 @@ import {
 } from './repositories';
 
 export const RECEIVABLES_SCHEMA = 'receivables';
+/** I7 slice 3 (OQ-342, ADR-0018): the receivables notice request event. */
+export const RECEIVABLES_NOTIFICATION_REQUESTED = 'receivables.notification.requested.v1';
 /** ADR-0007 retention of idempotency claims: a repeated key after a day is a new request. */
 export const RECEIVABLES_IDEMPOTENCY_RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -341,6 +344,12 @@ export class PgReceivablesUnitOfWork implements ReceivablesUnitOfWork {
       usage: new DrizzleChangeUsageRepository(db, tenantId, propertyId),
       audit: new PgAuditRecorder(client, this.d),
       outbox: new SchemaOutbox(client, RECEIVABLES_SCHEMA, this.d),
+      // I7 slice 3 (OQ-342): notice requests leave through this context's outbox in this transaction.
+      notifications: new OutboxNotificationRequestWriter(
+        new SchemaOutbox(client, RECEIVABLES_SCHEMA, this.d),
+        RECEIVABLES_NOTIFICATION_REQUESTED,
+        this.d.ids,
+      ),
       accounts: new PgAccountRepository(client, this.d.ids, tenantId, propertyId, actor),
       invoices: new PgInvoiceRepository(client, tenantId, propertyId, actor),
       statementExports: new PgStatementExportRepository(client, tenantId, propertyId, actor),

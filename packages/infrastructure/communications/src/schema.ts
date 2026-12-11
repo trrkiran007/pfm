@@ -183,3 +183,77 @@ export const usageAlert = communications.table('usage_alert', {
   alertedAt: ts('alerted_at').notNull(),
   ...common,
 });
+
+/** I7 slice 3 (COM-01, COM-07, BR-COM-02, BR-COM-04): the tables of migration 0122, in creation order. */
+export const COMMUNICATIONS_MESSAGE_TABLES = ['notification', 'message', 'message_event', 'in_app_item'] as const;
+
+/** One notice to one person, with every channel decision (append-only). */
+export const notification = communications.table('notification', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id'),
+  sourceEventId: text('source_event_id').notNull(),
+  sourceType: text('source_type').notNull(),
+  templateKey: text('template_key').notNull(),
+  notificationType: text('notification_type'),
+  recipientKey: text('recipient_key').notNull(),
+  unitId: uuid('unit_id'),
+  data: jsonb('data').notNull(),
+  decisions: jsonb('decisions').notNull(),
+  ...common,
+});
+
+/** One external channel of one notification; queued until a dispatcher claims it under its lease (ADR-0018). */
+export const message = communications.table('message', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id'),
+  notificationId: uuid('notification_id').notNull(),
+  sourceEventId: text('source_event_id').notNull(),
+  recipientKind: text('recipient_kind').notNull(),
+  recipientId: uuid('recipient_id').notNull(),
+  channel: text('channel').notNull(),
+  templateKey: text('template_key').notNull(),
+  notificationType: text('notification_type'),
+  unitId: uuid('unit_id'),
+  data: jsonb('data').notNull(),
+  status: text('status').notNull(),
+  attempts: integer('attempts').notNull(),
+  notBefore: ts('not_before'),
+  claimedUntil: ts('claimed_until'),
+  providerMessageId: text('provider_message_id'),
+  maskedDestination: text('masked_destination'),
+  failureCode: text('failure_code'),
+  ...common,
+});
+
+/** The append-only status history of a message (codes only). */
+export const messageEvent = communications.table('message_event', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id'),
+  messageId: uuid('message_id').notNull(),
+  fromStatus: text('from_status'),
+  toStatus: text('to_status').notNull(),
+  code: text('code'),
+  at: ts('at').notNull(),
+  ...common,
+});
+
+/** COM-01: an in-app centre item, rendered on read from its template revision. */
+export const inAppItem = communications.table('in_app_item', {
+  id: uuid('id').primaryKey(),
+  tenantId: uuid('tenant_id').notNull(),
+  propertyId: uuid('property_id'),
+  notificationId: uuid('notification_id').notNull(),
+  sourceEventId: text('source_event_id').notNull(),
+  recipientKind: text('recipient_kind').notNull(),
+  recipientId: uuid('recipient_id').notNull(),
+  templateKey: text('template_key').notNull(),
+  notificationType: text('notification_type'),
+  templateRevisionId: uuid('template_revision_id'),
+  unitId: uuid('unit_id'),
+  data: jsonb('data').notNull(),
+  readAt: ts('read_at'),
+  ...common,
+});

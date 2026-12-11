@@ -1,4 +1,11 @@
-import { abort, appError, AppErrorCodes, type EventOutbox, type OutboxEvent } from '@propsquare/application-kernel';
+import {
+  abort,
+  appError,
+  AppErrorCodes,
+  OutboxNotificationRequestWriter,
+  type EventOutbox,
+  type OutboxEvent,
+} from '@propsquare/application-kernel';
 import { BookingErrorCodes } from '@propsquare/domain-bookings';
 import type {
   BookingJobTx,
@@ -154,6 +161,12 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
           deposits: new DrizzleBookingDepositRepository(db, tenantId, propertyId, actor),
           audit: new PgAuditRecorder(client, this.d),
           outbox: new SchemaOutbox(client, BOOKINGS_SCHEMA, this.d),
+          // I7 slice 3 (OQ-342): notice requests leave through this context's outbox in this transaction.
+          notifications: new OutboxNotificationRequestWriter(
+            new SchemaOutbox(client, BOOKINGS_SCHEMA, this.d),
+            BOOKINGS_NOTIFICATION_REQUESTED,
+            this.d.ids,
+          ),
         });
       } catch (e) {
         mapSqlError(e);
@@ -161,6 +174,9 @@ export class PgBookingsUnitOfWork implements BookingsUnitOfWork {
     });
   }
 }
+
+/** I7 slice 3 (OQ-342, ADR-0018): the bookings notice request event. */
+export const BOOKINGS_NOTIFICATION_REQUESTED = 'bookings.notification.requested.v1';
 
 /** The scheduled jobs' dependencies, without a pool: the transaction is supplied by the caller (ADR-0006). */
 export type BookingJobsInfraDeps = Omit<BookingsInfraDeps, 'pool'>;
