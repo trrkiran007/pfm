@@ -142,6 +142,7 @@ export const notificationPreference = communications.table('notification_prefere
   channel: text('channel').notNull(),
   enabled: boolean('enabled').notNull(),
   mirroredMemberVersion: integer('mirrored_member_version'),
+  directEditedAt: ts('direct_edited_at'),
   ...common,
 });
 

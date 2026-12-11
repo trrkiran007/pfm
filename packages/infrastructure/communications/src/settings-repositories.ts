@@ -46,8 +46,9 @@ export class PgNotificationPreferenceRepository implements NotificationPreferenc
       version: number;
       updated_at: Date;
       mirrored_member_version: number | null;
+      direct_edited_at: Date | null;
     }>(
-      `SELECT notification_type, channel, enabled, version, updated_at, mirrored_member_version
+      `SELECT notification_type, channel, enabled, version, updated_at, mirrored_member_version, direct_edited_at
          FROM communications.notification_preference
         WHERE recipient_kind = $1 AND recipient_id = $2 AND deleted_at IS NULL
         ORDER BY created_at, id${opts.forUpdate ? ' FOR UPDATE' : ''}`,
@@ -66,6 +67,11 @@ export class PgNotificationPreferenceRepository implements NotificationPreferenc
         (m, r) => (r.mirrored_member_version === null ? m : Math.max(m ?? 0, r.mirrored_member_version)),
         null,
       ),
+      // R16 (OQ-361): every row of a directly saved set carries the stamp; the latest one is answered.
+      directEditedAt: rows.reduce<Date | null>(
+        (m, r) => (r.direct_edited_at === null || (m !== null && m >= r.direct_edited_at) ? m : r.direct_edited_at),
+        null,
+      ),
     };
   }
 
@@ -75,22 +81,27 @@ export class PgNotificationPreferenceRepository implements NotificationPreferenc
     entries: readonly PreferenceEntry[],
     version: number,
     mirrored: number | null,
-    onConflict: 'nothing' | 'update',
+    directEditedAt: Date | null,
+    onConflict: 'revive' | 'update',
   ): Promise<number> {
     const now = this.clock.now();
     const ids = entries.map(() => this.ids.next());
     const { rowCount } = await this.client.query(
       `INSERT INTO communications.notification_preference
          (id, tenant_id, property_id, recipient_kind, recipient_id, notification_type, channel, enabled,
-          mirrored_member_version, created_at, updated_at, created_by, updated_by, version)
-       SELECT e.id, $1, $2, $3, $4, e.type, e.channel, e.enabled, $5, $6, $6, $7, $7, $8
+          mirrored_member_version, direct_edited_at, created_at, updated_at, created_by, updated_by, version)
+       SELECT e.id, $1, $2, $3, $4, e.type, e.channel, e.enabled, $5, $13, $6, $6, $7, $7, $8
          FROM unnest($9::uuid[], $10::text[], $11::text[], $12::boolean[]) AS e(id, type, channel, enabled)
-       ON CONFLICT (tenant_id, recipient_kind, recipient_id, notification_type, channel) DO ${
-         onConflict === 'nothing'
-           ? 'NOTHING'
-           : `UPDATE SET enabled = EXCLUDED.enabled, mirrored_member_version = EXCLUDED.mirrored_member_version,
-                         updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by, version = EXCLUDED.version`
-       }`,
+       ON CONFLICT (tenant_id, recipient_kind, recipient_id, notification_type, channel) DO UPDATE
+         SET enabled = EXCLUDED.enabled, mirrored_member_version = EXCLUDED.mirrored_member_version,
+             direct_edited_at = EXCLUDED.direct_edited_at, updated_at = EXCLUDED.updated_at,
+             updated_by = EXCLUDED.updated_by, ${
+               onConflict === 'revive'
+                 ? // R14 m5: a first write over a soft-deleted set revives its rows (their version keeps increasing).
+                   `deleted_at = NULL, version = communications.notification_preference.version + 1
+         WHERE communications.notification_preference.deleted_at IS NOT NULL`
+                 : 'version = EXCLUDED.version'
+             }`,
       [
         this.tenantId,
         propertyId,
@@ -104,6 +115,7 @@ export class PgNotificationPreferenceRepository implements NotificationPreferenc
         entries.map((e) => e.type),
         entries.map((e) => e.channel),
         entries.map((e) => e.enabled),
+        directEditedAt,
       ],
     );
     return rowCount ?? 0;
@@ -114,17 +126,19 @@ export class PgNotificationPreferenceRepository implements NotificationPreferenc
     propertyId: string | null,
     entries: readonly PreferenceEntry[],
     mirroredMemberVersion: number | null,
+    directEditedAt: Date | null,
   ): Promise<boolean> {
     // The first write of a recipient: serialised per recipient so two first writes never interleave their rows.
     await this.client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
       `communications-preferences:${this.tenantId}:${recipient.kind}:${recipient.id}`,
     ]);
     const existing = await this.client.query(
-      `SELECT 1 FROM communications.notification_preference WHERE recipient_kind = $1 AND recipient_id = $2 LIMIT 1`,
+      `SELECT 1 FROM communications.notification_preference
+        WHERE recipient_kind = $1 AND recipient_id = $2 AND deleted_at IS NULL LIMIT 1`,
       [...recipientArgs(recipient)],
     );
     if (existing.rows.length > 0) return false;
-    const n = await this.upsert(recipient, propertyId, entries, 1, mirroredMemberVersion, 'nothing');
+    const n = await this.upsert(recipient, propertyId, entries, 1, mirroredMemberVersion, directEditedAt, 'revive');
     return n === entries.length;
   }
 
@@ -134,6 +148,7 @@ export class PgNotificationPreferenceRepository implements NotificationPreferenc
     entries: readonly PreferenceEntry[],
     expectedVersion: number,
     mirroredMemberVersion: number | null,
+    directEditedAt: Date | null,
   ): Promise<boolean> {
     const { rows } = await this.client.query<{ v: number | null }>(
       `SELECT max(version)::int AS v FROM communications.notification_preference
@@ -141,7 +156,15 @@ export class PgNotificationPreferenceRepository implements NotificationPreferenc
       [...recipientArgs(recipient)],
     );
     if ((rows[0]?.v ?? null) !== expectedVersion) return false;
-    await this.upsert(recipient, propertyId, entries, expectedVersion + 1, mirroredMemberVersion, 'update');
+    await this.upsert(
+      recipient,
+      propertyId,
+      entries,
+      expectedVersion + 1,
+      mirroredMemberVersion,
+      directEditedAt,
+      'update',
+    );
     return true;
   }
 }
@@ -269,12 +292,6 @@ export class PgUsageRepository implements UsageRepository {
     private readonly ids: IdGenerator,
     private readonly clock: Clock,
   ) {}
-
-  async lockMonth(usageMonth: string): Promise<void> {
-    await this.client.query(`SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, [
-      `communications-usage:${this.tenantId}:${usageMonth}`,
-    ]);
-  }
 
   async increment(usageMonth: string, channel: ChannelKind, by: number): Promise<void> {
     await this.client.query(

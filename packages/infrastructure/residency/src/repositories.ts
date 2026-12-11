@@ -176,6 +176,26 @@ export class DrizzleMemberRepository implements MemberRepository {
     return r?.n ?? 0;
   }
 
+  /**
+   * R15 / OQ-360: one keyset page of the tenant's members that are not archived, ascending by id. The explicit tenant predicate
+   * matters as for countForTenant: callers run it tenant-wide.
+   */
+  async pageForTenant(afterId: string | null, limit: number): Promise<Member[]> {
+    const rows = await this.db
+      .select()
+      .from(s.member)
+      .where(
+        and(
+          eq(s.member.tenantId, this.tenantId),
+          ne(s.member.status, 'archived'),
+          afterId === null ? undefined : gt(s.member.id, afterId),
+        ),
+      )
+      .orderBy(asc(s.member.id))
+      .limit(limit);
+    return rows.map(toMember);
+  }
+
   /** Plan-limit serialisation (ORG-06): one advisory lock per tenant, held until the transaction ends. */
   async lockTenantForLimits(): Promise<void> {
     await this.db.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`members:${this.tenantId}`}, 0))`);
