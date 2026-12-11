@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import { PREFERENCE_BACKFILL_JOB, communicationsScheduledJobs } from './jobs';
+
+/**
+ * R15 (OQ-360): the one-shot preference backfill is a tenant job without a scheduler transaction: the scheduler enumerates the
+ * active tenants on ps_system and fans out one child per tenant; the child seeds that tenant only, each member in its own RLS
+ * transaction. A completed tenant reads nothing on a later slot (its completion marker).
+ */
+describe('R15 / OQ-360 communicationsScheduledJobs', () => {
+  it('R15 / OQ-360: one tenant job, no scheduler transaction, run once a day; each child backfills its own tenant', async () => {
+    const calls: string[] = [];
+    const jobs = communicationsScheduledJobs({
+      backfill: {
+        run: async (tenantId: string) => {
+          calls.push(tenantId);
+          return { alreadyDone: false, seeded: 1, pages: 1 };
+        },
+      },
+    });
+    expect(jobs.map((j) => [j.name, j.kind, 'transaction' in j ? j.transaction : undefined, j.everyMs])).toEqual([
+      [PREFERENCE_BACKFILL_JOB, 'tenant', 'none', 24 * 3_600_000],
+    ]);
+    expect(PREFERENCE_BACKFILL_JOB).toBe('communications.preferences-backfill');
+    const job = jobs[0];
+    if (!job || job.kind !== 'tenant' || job.transaction !== 'none') throw new Error('shape');
+    const now = new Date('2026-12-11T05:00:00Z');
+    await job.run({ tenantId: '0195f3a0-0000-7000-8000-000000000001', now, slot: now });
+    expect(calls).toEqual(['0195f3a0-0000-7000-8000-000000000001']);
+  });
+
+  it('ADR-0006: a failed backfill throws so the scheduler retries and dead-letters the child', async () => {
+    const [job] = communicationsScheduledJobs({
+      backfill: {
+        run: async () => {
+          throw new Error('preference backfill failed for a member: VERSION_CONFLICT');
+        },
+      },
+    });
+    if (!job || job.kind !== 'tenant' || job.transaction !== 'none') throw new Error('shape');
+    const now = new Date('2026-12-11T05:00:00Z');
+    await expect(job.run({ tenantId: '0195f3a0-0000-7000-8000-000000000001', now, slot: now })).rejects.toThrow(
+      /VERSION_CONFLICT/,
+    );
+  });
+});

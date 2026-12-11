@@ -132,3 +132,36 @@ describe('OQ-329 the preference consumers', () => {
     expect(d.consumersOf('residency.member.created.v1')).toEqual(['communications.preferences-seeder']);
   });
 });
+
+// ---- proposed (kills M60): append to apps/worker/src/communications/preference-handlers.test.ts
+describe('ADR-0006 a failed seeder result is retried (proposed)', () => {
+  it('ADR-0006: when the seeder answers an error (e.g. VERSION_CONFLICT) both consumers throw so BullMQ retries and dead-letters', async () => {
+    const failing = {
+      memberCreated: async () => ({ ok: false, error: { code: 'VERSION_CONFLICT' } }) as never,
+      legacyPrefsChanged: async () => ({ ok: false, error: { code: 'VERSION_CONFLICT' } }) as never,
+    };
+    const [created, mirror] = preferenceHandlers(failing);
+    const env = (type: string, payload: unknown) => ({
+      id: '0195f3a0-0000-7000-8000-000000009001',
+      type,
+      occurredAt: '2026-12-11T04:30:00.000Z',
+      tenantId: '0195f3a0-0000-7000-8000-000000009002',
+      propertyId: '0195f3a0-0000-7000-8000-000000009003',
+      aggregateId: '0195f3a0-0000-7000-8000-000000009004',
+      payload,
+      traceparent: null,
+    });
+    await expect(
+      created!.handle(env('residency.member.created.v1', { memberNo: 'M-1', status: 'active' }) as never),
+    ).rejects.toThrow(/VERSION_CONFLICT/);
+    await expect(
+      mirror!.handle(
+        env('residency.member.notification-prefs-changed.v1', {
+          memberVersion: 2,
+          notificationPrefs: { email: false, sms: false, push: true },
+          previousNotificationPrefs: { email: true, sms: false, push: true },
+        }) as never,
+      ),
+    ).rejects.toThrow(/VERSION_CONFLICT/);
+  });
+});
