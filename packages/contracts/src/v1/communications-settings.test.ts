@@ -100,8 +100,10 @@ describe('COM-06 / COM-08 / BR-COM-06 settings contracts', () => {
     expect(codesOf(OP('updateMyNotificationPreferences'))).toMatchObject({
       400: ['VALIDATION_FAILED'],
       409: ['VERSION_CONFLICT'],
-      422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'WHATSAPP_CONSENT_REQUIRED'],
+      422: ['FINANCIAL_NOTICE_CHANNEL_REQUIRED', 'WHATSAPP_CONSENT_REQUIRED', 'ACTIVE_PROPERTY_REQUIRED'],
     });
+    // R14 m3: a consumer without a member in the active property has no matrix to read either.
+    expect(codesOf(OP('getMyNotificationPreferences'))).toMatchObject({ 422: ['ACTIVE_PROPERTY_REQUIRED'] });
     expect(codesOf(OP('updateCommunicationSettings'))).toMatchObject({
       403: ['FORBIDDEN', 'MODULE_DISABLED'],
       404: ['NOT_FOUND'],

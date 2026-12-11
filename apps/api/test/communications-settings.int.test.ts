@@ -374,3 +374,143 @@ describe('OQ-329 PATCH /me/profile keeps accepting notificationPrefs and tells C
     });
   });
 });
+
+// ---------------------------------------------------------------- I7 slice 2 fix pass (owner rulings R14 to R17) ----------------
+
+describe('R14 fix pass: preferences, consent, channel settings and property settings', () => {
+  it('R14 m3: a consumer without a member in the active property is 422 ACTIVE_PROPERTY_REQUIRED on GET and PUT', async () => {
+    const g = await h.get(PREFS, w.beta.consumer.accessToken);
+    expect([g.status, g.body.error?.code]).toEqual([422, 'ACTIVE_PROPERTY_REQUIRED']);
+    const p = await h.put(PREFS, w.beta.consumer.accessToken, {
+      version: 0,
+      changes: [{ type: 'announcement', channel: 'email', enabled: false }],
+    });
+    expect([p.status, p.body.error?.code]).toEqual([422, 'ACTIVE_PROPERTY_REQUIRED']);
+    const rows = await h.db.superPool.query(
+      `SELECT 1 FROM communications.notification_preference WHERE recipient_id = $1`,
+      [w.beta.consumer.userId],
+    );
+    expect(rows.rows).toEqual([]);
+  });
+
+  it('R14 m6: the consent source is not client-writable (an unknown source field is 400 and nothing is recorded)', async () => {
+    const before = await h.db.superPool.query(`SELECT count(*)::int AS n FROM communications.channel_consent`);
+    const res = await h.put(PREFS, w.alpha.frontDesk2.accessToken, {
+      version: 0,
+      changes: [],
+      whatsappConsent: 'grant',
+      source: 'seed',
+    });
+    expect([res.status, res.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+    const after = await h.db.superPool.query(`SELECT count(*)::int AS n FROM communications.channel_consent`);
+    expect(after.rows).toEqual(before.rows);
+  });
+
+  it('@concurrency COM-06 / R14: two first PUT /me/notification-preferences at version 0 answer one 200 and one 409 VERSION_CONFLICT', async () => {
+    const put = (enabled: boolean) =>
+      h.put(PREFS, w.alpha.frontDesk.accessToken, {
+        version: 0,
+        changes: [{ type: 'announcement', channel: 'email', enabled }],
+      });
+    const results = await Promise.all([put(false), put(true)]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect(results.find((r) => r.status === 409)?.body.error.code).toBe('VERSION_CONFLICT');
+    const rows = await h.db.superPool.query(
+      `SELECT DISTINCT version FROM communications.notification_preference WHERE recipient_id = $1`,
+      [w.alpha.frontDesk.userId],
+    );
+    expect(rows.rows).toEqual([{ version: 1 }]);
+  });
+
+  it('R14 m4 / OQ-330: a staff user who is also a resident and consents as the member may send a WhatsApp test in that property', async () => {
+    const who = w.alpha.pm;
+    const res = await h.post(`/properties/${w.alpha.p1}/members`, w.alpha.admin.accessToken, {
+      name: 'Synthetic Staff Resident',
+      mobile: '+919000000204',
+    });
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    await h.db.superPool.query(`UPDATE residency.member SET user_id = $1, status = 'active' WHERE id = $2`, [
+      who.userId,
+      res.body.id,
+    ]);
+    await h.db.superPool.query(`UPDATE identity."user" SET mobile = $1, mobile_verified_at = now() WHERE id = $2`, [
+      '+919000000203',
+      who.userId,
+    ]);
+    const list = await h.get(`/properties/${w.alpha.p1}/notification-templates`, who.accessToken, {
+      templateKey: 'booking.confirmed',
+      channel: 'whatsapp',
+    });
+    const wa = (list.body.items as Array<{ id: string }>)[0];
+    if (!wa) throw new Error('booking.confirmed whatsapp missing');
+    const send = (key: string) =>
+      h.req('post', `/properties/${w.alpha.p1}/notification-templates/${wa.id}/test-send`, {
+        token: who.accessToken,
+        body: {},
+        headers: { 'Idempotency-Key': key },
+      });
+    const before = await send('i7s2-fix-m4-0001');
+    expect([before.status, before.body.error?.code]).toEqual([422, 'WHATSAPP_CONSENT_REQUIRED']);
+    const grant = await h.put(PREFS, who.accessToken, { version: 0, changes: [], whatsappConsent: 'grant' });
+    expect(grant.status, JSON.stringify(grant.body)).toBe(200);
+    expect(grant.body.recipient).toEqual({ kind: 'member', propertyId: w.alpha.p1 });
+    const after = await send('i7s2-fix-m4-0002');
+    expect(after.status, JSON.stringify(after.body)).toBe(200);
+  });
+
+  it('R14 / OQ-358: after a plan downgrade the stored channel stays stored (dispatch skips it, channel_not_in_plan) and the next save is 422 CHANNEL_NOT_IN_PLAN', async () => {
+    const url = `/properties/${w.beta.p2}/communication-settings`;
+    const first = await h.put(url, w.beta.admin.accessToken, {
+      version: 0,
+      enabledChannels: ['in_app', 'email', 'whatsapp'],
+    });
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    await h.db.superPool.query(
+      `UPDATE tenancy.plan SET enabled_channels = ARRAY['in_app', 'email'] WHERE id = (SELECT plan_id FROM tenancy.tenant WHERE id = $1)`,
+      [w.beta.tenantId],
+    );
+    try {
+      const read = await h.get(url, w.beta.admin.accessToken);
+      expect(read.body).toMatchObject({
+        enabledChannels: ['in_app', 'email', 'whatsapp'],
+        planChannels: ['in_app', 'email'],
+      });
+      const again = await h.put(url, w.beta.admin.accessToken, {
+        version: 1,
+        enabledChannels: ['in_app', 'email', 'whatsapp'],
+      });
+      expect([again.status, again.body.error?.code]).toEqual([422, 'CHANNEL_NOT_IN_PLAN']);
+      const fixed = await h.put(url, w.beta.admin.accessToken, { version: 1, enabledChannels: ['in_app', 'email'] });
+      expect(fixed.status, JSON.stringify(fixed.body)).toBe(200);
+    } finally {
+      await h.db.superPool.query(
+        `UPDATE tenancy.plan SET enabled_channels = ARRAY['in_app', 'email', 'whatsapp'] WHERE id = (SELECT plan_id FROM tenancy.tenant WHERE id = $1)`,
+        [w.beta.tenantId],
+      );
+    }
+  });
+
+  it('R14 m9 / OQ-340: notificationTypes is not client-writable through the property or property settings PATCH', async () => {
+    const column = async () =>
+      (
+        await h.db.superPool.query(`SELECT settings -> 'notificationTypes' AS t FROM tenancy.property WHERE id = $1`, [
+          w.alpha.p2,
+        ])
+      ).rows[0]?.t as string[];
+    const before = await column();
+    expect(before).toContain('booking_money');
+    const prop = await h.get(`/properties/${w.alpha.p2}`, w.alpha.admin.accessToken);
+    const patched = await h.patch(`/properties/${w.alpha.p2}`, w.alpha.admin.accessToken, {
+      version: prop.body.version,
+      notificationTypes: ['announcement'],
+    });
+    expect(patched.status).toBeLessThan(500);
+    const settings = await h.get(`/properties/${w.alpha.p2}/settings`, w.alpha.admin.accessToken);
+    const s = await h.patch(`/properties/${w.alpha.p2}/settings`, w.alpha.admin.accessToken, {
+      version: settings.body.version,
+      settings: { notificationTypes: ['announcement'] },
+    });
+    expect([s.status, s.body.error?.code]).toEqual([400, 'VALIDATION_FAILED']);
+    expect(await column()).toEqual(before);
+  });
+});

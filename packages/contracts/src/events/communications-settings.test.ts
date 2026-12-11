@@ -42,6 +42,11 @@ describe('OQ-329 / BR-COM-06 communications settings event payloads', () => {
     ).toBe(false);
   });
 
+  it('R14 m8: the communications consumer reads member.created.v1 without memberNo and status (both optional to it)', () => {
+    expect(MemberCreatedPayloadSchema.parse({})).toEqual({});
+    expect(MemberCreatedPayloadSchema.parse({ notificationPrefs: flags })).toEqual({ notificationPrefs: flags });
+  });
+
   it('OQ-329: notification-prefs-changed.v1 needs a positive member version and both flag sets', () => {
     const ok = { memberVersion: 2, notificationPrefs: flags, previousNotificationPrefs: { ...flags, email: false } };
     expect(MemberNotificationPrefsChangedPayloadSchema.parse(ok)).toEqual(ok);
