@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_PROPERTY_CHANNELS,
-  crossedLimit,
+  reachedLimit,
   isCountedChannel,
   isQuotaExhausted,
   isUsageMonth,
@@ -36,13 +36,17 @@ describe('BR-COM-06 / OQ-336 counting and the 100% threshold', () => {
     for (const c of ['email', 'whatsapp', 'sms', 'push'] as const) expect(isCountedChannel(c), c).toBe(true);
   });
 
-  it('BR-COM-06: the alert threshold is crossed once, by the send that reaches 100% (not before, not after)', () => {
-    expect(crossedLimit(98, 99, 100)).toBe(false);
-    expect(crossedLimit(99, 100, 100)).toBe(true);
-    expect(crossedLimit(100, 101, 100)).toBe(false);
-    expect(crossedLimit(95, 105, 100)).toBe(true);
-    expect(crossedLimit(5, 6, null)).toBe(false);
-    expect(crossedLimit(0, 1, 0)).toBe(true);
+  it('R17 / OQ-362: the alert threshold is reached at or above 100% (the once-a-month guard is the stored marker, not the arithmetic)', () => {
+    expect(reachedLimit(99, 100)).toBe(false);
+    expect(reachedLimit(100, 100)).toBe(true);
+    expect(reachedLimit(101, 100)).toBe(true);
+    expect(reachedLimit(5, null)).toBe(false);
+    expect(reachedLimit(0, 0)).toBe(true);
+  });
+
+  it('R17 / OQ-362: after a downgrade mid-month the next send above the new, lower limit reaches it (no "before < limit" condition)', () => {
+    // 600 sent under a limit of 1000, then the plan drops to 500: the 601st send is above the new limit and must alert.
+    expect(reachedLimit(601, 500)).toBe(true);
   });
 
   it('OQ-336: the quota is exhausted at or above 100%; never without a limit', () => {
@@ -88,5 +92,12 @@ describe('COM-08 property channel settings', () => {
       const r = validatePropertyChannels(['in_app', c], ['in_app', 'email', 'whatsapp', 'sms', 'push']);
       expect(!r.ok && r.error.code, c).toBe('VALIDATION_FAILED');
     }
+  });
+});
+
+describe('R14 m1 in-app is never plan-gated on the property channels', () => {
+  it('R14 m1: a plan without in_app still lets a property keep in-app (only email and WhatsApp are checked against the plan)', () => {
+    const r = validatePropertyChannels(['in_app', 'email'], ['email']);
+    expect(r).toEqual({ ok: true, value: ['in_app', 'email'] });
   });
 });

@@ -216,3 +216,54 @@ describe('BR-COM-05 / COM-06 notification categories (data on the type)', () => 
       expect(categoryOf(t), t).toBe('transactional');
   });
 });
+
+// ---- proposed (kills M02): append to packages/domain/communications/src/policy.test.ts
+describe('BR-COM-01 non-MVP channels (proposed)', () => {
+  it('BR-COM-01: SMS and push are channel_disabled_property even when the property and plan data list them (MVP gate is code, not data)', () => {
+    const d = decideChannels(
+      pass({
+        channels: ['sms', 'push'],
+        property: { enabledChannels: ['in_app', 'email', 'sms', 'push'], notificationTypes: ['booking_confirmed'] },
+        plan: { enabledChannels: ['in_app', 'email', 'sms', 'push'] },
+        preferences: [
+          { type: 'booking_confirmed', channel: 'sms' as never, enabled: true },
+          { type: 'booking_confirmed', channel: 'push' as never, enabled: true },
+        ],
+      }),
+    );
+    expect(d.map(reason)).toEqual(['channel_disabled_property', 'channel_disabled_property']);
+  });
+});
+
+describe('R14 / OQ-359 in-app is never plan-gated; OQ-358 after a plan downgrade', () => {
+  it('R14 m1: a plan without in_app still allows in-app (in-app is never plan-gated)', () => {
+    const d = decideChannels(pass({ plan: { enabledChannels: ['email'] } }));
+    expect(reason(of(d, 'in_app'))).toBe('allowed');
+    expect(reason(of(d, 'whatsapp'))).toBe('channel_not_in_plan');
+  });
+
+  it('R14 m1 / OQ-324: invoice_posted always has in-app, whatever the plan, the property channel row or the stored preferences say', () => {
+    const d = decideChannels(
+      pass({
+        type: 'invoice_posted',
+        templateKey: 'receivables.invoice.issued',
+        channels: ['in_app'],
+        property: { enabledChannels: ['email'], notificationTypes: ['invoice_posted'] },
+        plan: { enabledChannels: [] },
+        preferences: [{ type: 'invoice_posted', channel: 'in_app', enabled: false }],
+        contacts: { email: false, whatsapp: false },
+      }),
+    );
+    expect(reason(of(d, 'in_app'))).toBe('allowed');
+  });
+
+  it('R14 / OQ-358: after a plan downgrade a stored property channel the plan no longer has is skipped channel_not_in_plan', () => {
+    const d = decideChannels(
+      pass({
+        property: { enabledChannels: ['in_app', 'email', 'whatsapp'], notificationTypes: ['booking_confirmed'] },
+        plan: { enabledChannels: ['in_app', 'email'] },
+      }),
+    );
+    expect(d.map(reason)).toEqual(['allowed', 'allowed', 'channel_not_in_plan']);
+  });
+});

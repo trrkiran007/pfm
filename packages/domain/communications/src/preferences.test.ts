@@ -273,3 +273,23 @@ describe('OQ-329 mirror of the I2 notificationPrefs', () => {
     expect(on.filter((e) => e.channel !== 'email')).toEqual(m.value.filter((e) => e.channel !== 'email'));
   });
 });
+
+// ---- proposed (kills M10): append to packages/domain/communications/src/preferences.test.ts
+describe('OQ-330 revoke together with re-enabling an entry already on (proposed)', () => {
+  it('OQ-330: a revoke that also sends enabled:true for a WhatsApp entry already on is 422 WHATSAPP_CONSENT_REQUIRED (not silently turned off)', () => {
+    const on = applyPreferenceChanges(
+      'member',
+      memberMatrix(),
+      [{ type: 'booking_confirmed', channel: 'whatsapp', enabled: true }],
+      'grant',
+    );
+    if (!on.ok) throw new Error('grant');
+    const r = applyPreferenceChanges(
+      'member',
+      on.value,
+      [{ type: 'booking_confirmed', channel: 'whatsapp', enabled: true }],
+      'revoke',
+    );
+    expect(!r.ok && r.error.code).toBe('WHATSAPP_CONSENT_REQUIRED');
+  });
+});
