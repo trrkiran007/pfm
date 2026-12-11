@@ -185,10 +185,7 @@ function txFor(scope: CommunicationsScope): CommunicationsSettingsTx {
       },
     },
     usage: {
-      // R17 (OQ-362): the advisory lock is gone; the unique alert marker is the only once-guard.
-      async lockMonth() {
-        throw new Error('R17: metering takes no month lock');
-      },
+      // R17 (OQ-362): no month lock exists; the unique alert marker is the only once-guard.
       async increment(month, channel, by) {
         const k = `${tenant}|${month}|${channel}`;
         w.counts.set(k, (w.counts.get(k) ?? 0) + by);
@@ -827,7 +824,9 @@ describe('R16 / OQ-361 a direct save makes the set authoritative (later I2 mirro
     });
     expect(r).toEqual({ ok: true, value: { duplicate: false, applied: false } });
     expect(w.prefs[0]).toMatchObject({ version: 2, directEditedAt: NOW });
-    expect(w.prefs[0]!.entries.find((e) => e.type === 'invitation' && e.channel === 'email')?.enabled).toBe(true);
+    expect(w.prefs[0]!.entries.find((e) => e.type === 'booking_confirmed' && e.channel === 'email')?.enabled).toBe(
+      true,
+    );
     expect(w.audit.filter((a) => a.action === 'communications.preferences.mirrored')).toHaveLength(0);
   });
 

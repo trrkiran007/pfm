@@ -164,6 +164,24 @@ export function createResidencyQueries(
       });
     },
 
+    async membersForPreferenceBackfill({ tenantId, after, limit }) {
+      const size = Math.min(500, Math.max(1, Math.trunc(limit)));
+      return uow.run({ tenantId, propertyId: null, tenantWide: true }, async (tx) => {
+        const page = await tx.members.pageForTenant(after, size);
+        const items = page.map((m) => ({
+          memberId: m.id,
+          propertyId: m.propertyId,
+          notificationPrefs: {
+            email: m.notificationPrefs.email,
+            sms: m.notificationPrefs.sms,
+            push: m.notificationPrefs.push,
+          },
+          version: m.version,
+        }));
+        return { items, next: items.length === size ? (items.at(-1)?.memberId ?? null) : null };
+      });
+    },
+
     async invitationTargetOfMember({ tenantId, propertyId, memberId }) {
       return uow.run({ tenantId, propertyId }, async (tx) => {
         const m = await tx.members.get(memberId);

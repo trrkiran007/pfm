@@ -46,6 +46,14 @@ export interface MoveInOccupancyFact {
   readonly endDate: string | null;
 }
 
+/** R15 / OQ-360: a member as the Communications preference backfill needs it. */
+export interface PreferenceBackfillMemberFact {
+  readonly memberId: string;
+  readonly propertyId: string;
+  readonly notificationPrefs: { readonly email: boolean; readonly sms: boolean; readonly push: boolean };
+  readonly version: number;
+}
+
 export interface ResidencyQueries {
   /**
    * I4 slice 9 (BIL-14, additive): the occupancies of the property overlapping `from` to `to` (property-local dates, both
@@ -108,6 +116,16 @@ export interface ResidencyQueries {
    * Callers pass a property where the user already holds the permission (M7).
    */
   memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+  /**
+   * I7 slice 2 fix (R15, OQ-360, additive): one page of the tenant's members that are not archived, ascending by id (keyset:
+   * `after` is the last id of the previous page), with the property, the I2 notification flags and the member version, for the
+   * Communications preference backfill. Ids and flags only. `limit` is clamped to 1..500. Read-only and may be stale.
+   */
+  membersForPreferenceBackfill(input: {
+    tenantId: string;
+    after: string | null;
+    limit: number;
+  }): Promise<{ readonly items: readonly PreferenceBackfillMemberFact[]; readonly next: string | null }>;
   /**
    * I4 slice 7 part 4 (BR-ACC-02, OQ-78, additive): the consumer's facts in one property in one read: the member the
    * user is there (the same choice as memberIdForUser) and the units where that property's members hold an active

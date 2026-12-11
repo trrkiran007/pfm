@@ -85,6 +85,8 @@ export const AppErrorCodes = {
   // I7 slice 2 (COM-06, COM-08): a financial notice must keep a channel (in-app); a property channel must be in the plan. 422.
   FINANCIAL_NOTICE_CHANNEL_REQUIRED: 'FINANCIAL_NOTICE_CHANNEL_REQUIRED',
   CHANNEL_NOT_IN_PLAN: 'CHANNEL_NOT_IN_PLAN',
+  // I7 slice 2 fix (R14 m3): a consumer with no member in an active property has no preference matrix. 422.
+  ACTIVE_PROPERTY_REQUIRED: 'ACTIVE_PROPERTY_REQUIRED',
 } as const;
 export type AppErrorCode = (typeof AppErrorCodes)[keyof typeof AppErrorCodes];
 

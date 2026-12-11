@@ -22,6 +22,11 @@ export interface StoredPreferenceSet {
   readonly updatedAt: Date | null;
   /** OQ-329: the member version of the last mirrored I2 change, so a late or repeated mirror event changes nothing. */
   readonly mirroredMemberVersion: number | null;
+  /**
+   * R16 (OQ-361): when the recipient last saved the set through `PUT /me/notification-preferences`; null while only seeds and
+   * mirrors wrote it. A set saved directly is authoritative: later I2 mirrors (and seeds) leave it as it is.
+   */
+  readonly directEditedAt: Date | null;
 }
 
 export interface NotificationPreferenceRepository {
@@ -33,6 +38,7 @@ export interface NotificationPreferenceRepository {
     propertyId: string | null,
     entries: readonly PreferenceEntry[],
     mirroredMemberVersion: number | null,
+    directEditedAt: Date | null,
   ): Promise<boolean>;
   /** Every entry takes `version` + 1 (rows missing since a type was added are inserted). False on a stale version. */
   replace(
@@ -41,6 +47,7 @@ export interface NotificationPreferenceRepository {
     entries: readonly PreferenceEntry[],
     expectedVersion: number,
     mirroredMemberVersion: number | null,
+    directEditedAt: Date | null,
   ): Promise<boolean>;
 }
 
@@ -93,12 +100,13 @@ export interface UsageAlertMarker {
 }
 
 export interface UsageRepository {
-  /** Serialises the tenant's sends of one month (transaction-scoped), so the crossing is decided once. */
-  lockMonth(usageMonth: string): Promise<void>;
   increment(usageMonth: string, channel: ChannelKind, by: number): Promise<void>;
   counts(usageMonth: string): Promise<ReadonlyMap<ChannelKind, number>>;
   alert(usageMonth: string): Promise<UsageAlertMarker | null>;
-  /** False when the month's marker exists already. */
+  /**
+   * R17 (OQ-362): `INSERT ... ON CONFLICT (tenant_id, usage_month) DO NOTHING`, the only once-a-month guard. False when the
+   * month's marker exists already.
+   */
   insertAlert(marker: UsageAlertMarker): Promise<boolean>;
 }
 
@@ -133,6 +141,22 @@ export interface PlanFactsQuery {
 /** Residency's `memberIdForUser`: the member a user is in a property (not archived), or null. */
 export interface MemberOfUserQuery {
   memberIdForUser(input: { tenantId: string; propertyId: string; userId: string }): Promise<string | null>;
+}
+
+/**
+ * R15 (OQ-360): Residency's `membersForPreferenceBackfill`: one keyset page of the tenant's members (not archived) with the I2
+ * flags and the member version.
+ */
+export interface MemberPreferenceSourceQuery {
+  membersForPreferenceBackfill(input: { tenantId: string; after: string | null; limit: number }): Promise<{
+    readonly items: readonly {
+      readonly memberId: string;
+      readonly propertyId: string;
+      readonly notificationPrefs: { readonly email: boolean; readonly sms: boolean; readonly push: boolean };
+      readonly version: number;
+    }[];
+    readonly next: string | null;
+  }>;
 }
 
 /** NFR-13: the ops metric and alert sink (ids and codes only, never a name or contact). */

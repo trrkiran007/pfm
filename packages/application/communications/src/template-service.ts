@@ -668,7 +668,7 @@ export class TemplateService {
     if (!prepared.ok) return prepared;
     const { row, rendered } = prepared.value;
     // OQ-330: WhatsApp goes only to someone who consented; then to the caller's own verified contact only.
-    if (rendered.channel === 'whatsapp' && !(await this.d.consent.hasConsent(tenantId, actor.userId)))
+    if (rendered.channel === 'whatsapp' && !(await this.d.consent.hasConsent(tenantId, actor.userId, e.propertyId)))
       return err(
         appError(AppErrorCodes.WHATSAPP_CONSENT_REQUIRED, 'WhatsApp messages need your recorded consent (OQ-330)'),
       );

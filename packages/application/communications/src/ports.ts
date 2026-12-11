@@ -149,9 +149,12 @@ export interface UserContactQuery {
   ): Promise<ReadonlyMap<string, { readonly email: string | null; readonly mobile: string | null }>>;
 }
 
-/** OQ-330: whether a user has a recorded WhatsApp consent. The consent record is slice 2; until then nobody has one. */
+/**
+ * OQ-330: whether a user has a recorded WhatsApp consent. R14 m4: with a property, the consent the user gave as their member
+ * there counts too (a staff user who is also a resident consents through the member matrix).
+ */
 export interface WhatsAppConsentQuery {
-  hasConsent(tenantId: string, userId: string): Promise<boolean>;
+  hasConsent(tenantId: string, userId: string, propertyId?: string | null): Promise<boolean>;
 }
 
 // ---------------- Channel ports (COM-01, ADR-0018): callers never name a provider ----------------

@@ -13,7 +13,6 @@ import {
   DEFAULT_PROPERTY_CHANNELS,
   applyPreferenceChanges,
   categoryOf,
-  crossedLimit,
   currentConsent,
   defaultPreferenceMatrix,
   effectivePreference,
@@ -21,6 +20,7 @@ import {
   isFinancialType,
   isQuotaExhausted,
   mirrorLegacyPrefs,
+  reachedLimit,
   usageMonth,
   usagePercent,
   USAGE_TIME_ZONE,
@@ -44,11 +44,12 @@ import {
   type Permission,
   type Result,
 } from '@propsquare/shared-kernel';
-import { CommunicationsEvents } from './events';
+import { CommunicationsEvents, PREFERENCE_BACKFILL_CONSUMER } from './events';
 import type { PropertyMessagingFacts, R, WhatsAppConsentQuery } from './ports';
 import type {
   CommunicationsSettingsDeps,
   CommunicationsSettingsTx,
+  MemberPreferenceSourceQuery,
   RecipientRef,
   StoredChannelSetting,
   StoredPreferenceSet,
@@ -134,7 +135,18 @@ interface ResolvedRecipient {
  * otherwise the caller as a user (staff, tenant-wide). Nothing here is addressed by id, so nobody reaches another person's rows.
  */
 export class PreferenceService {
-  constructor(private readonly d: CommunicationsSettingsDeps) {}
+  private readonly consentSource: 'me_preferences' | 'seed';
+
+  /**
+   * R14 m6: `consentSource` records where a consent came from. The API composition builds the default (`me_preferences`); only
+   * the demo seed composition builds an instance with `seed`. It is not a parameter of the use case.
+   */
+  constructor(
+    private readonly d: CommunicationsSettingsDeps,
+    opts: { readonly consentSource?: 'me_preferences' | 'seed' } = {},
+  ) {
+    this.consentSource = opts.consentSource ?? 'me_preferences';
+  }
 
   private async recipientOf(actor: Actor): R<ResolvedRecipient> {
     const tid = activeTenant(actor);
@@ -143,11 +155,17 @@ export class PreferenceService {
     const memberId = propertyId
       ? await this.d.members.memberIdForUser({ tenantId: tid.value, propertyId, userId: actor.userId })
       : null;
-    return ok(
-      memberId && propertyId
-        ? { tenantId: tid.value, ref: { kind: 'member', id: memberId }, propertyId }
-        : { tenantId: tid.value, ref: { kind: 'user', id: actor.userId }, propertyId: null },
-    );
+    if (memberId && propertyId) return ok({ tenantId: tid.value, ref: { kind: 'member', id: memberId }, propertyId });
+    // R14 m3: a consumer (no staff role in the tenant) has preferences only as a member of the active property.
+    const staff = actor.grants.some((g) => g.tenantId === tid.value && g.role !== 'CONSUMER');
+    if (!staff)
+      return err(
+        appError(
+          AppErrorCodes.ACTIVE_PROPERTY_REQUIRED,
+          'Select a property where you are a member to read or change your notification preferences',
+        ),
+      );
+    return ok({ tenantId: tid.value, ref: { kind: 'user', id: actor.userId }, propertyId: null });
   }
 
   async get(actor: Actor, _meta: RequestMeta): R<PreferencesView> {
@@ -161,13 +179,9 @@ export class PreferenceService {
     });
   }
 
-  /** `source` records where a consent came from: the API (`me_preferences`) or the synthetic demo seed (`seed`). */
-  async put(
-    actor: Actor,
-    input: PreferencesUpdate,
-    meta: RequestMeta,
-    source: 'me_preferences' | 'seed' = 'me_preferences',
-  ): R<PreferencesView> {
+  /** R16 (OQ-361): a direct save marks the set authoritative (`directEditedAt`), so later I2 mirrors leave it as it is. */
+  async put(actor: Actor, input: PreferencesUpdate, meta: RequestMeta): R<PreferencesView> {
+    const source = this.consentSource;
     const r = await this.recipientOf(actor);
     if (!r.ok) return r;
     const { tenantId, ref, propertyId } = r.value;
@@ -180,8 +194,8 @@ export class PreferenceService {
         const next = applyPreferenceChanges(ref.kind, before, input.changes, input.whatsappConsent);
         if (!next.ok) return next;
         const written = set
-          ? await tx.preferences.replace(ref, propertyId, next.value, set.version, set.mirroredMemberVersion)
-          : await tx.preferences.insert(ref, propertyId, next.value, null);
+          ? await tx.preferences.replace(ref, propertyId, next.value, set.version, set.mirroredMemberVersion, now)
+          : await tx.preferences.insert(ref, propertyId, next.value, null, now);
         if (!written) return err(versionConflict('preferences'));
         const consent: ConsentRecord['action'] | null =
           input.whatsappConsent === 'grant' ? 'granted' : input.whatsappConsent === 'revoke' ? 'revoked' : null;
@@ -217,14 +231,18 @@ export class PreferenceService {
 /**
  * OQ-330 / OQ-355 (owner ruling R13 exit): the WhatsApp consent port bound to the recorded consent (it replaces the named
  * NoRecordedConsent adapter of slice 1 in the API and the worker). A user has consent when the latest action recorded for them
- * as a user recipient is a grant.
+ * as a user recipient is a grant, or (R14 m4) with a property, when the latest action of their member there is a grant.
  */
 export class RecordedWhatsAppConsent implements WhatsAppConsentQuery {
-  constructor(private readonly d: Pick<CommunicationsSettingsDeps, 'uow'>) {}
+  constructor(private readonly d: Pick<CommunicationsSettingsDeps, 'uow' | 'members'>) {}
 
-  async hasConsent(tenantId: string, userId: string): Promise<boolean> {
-    return this.d.uow.run({ tenantId, propertyId: null, userId }, async (tx) =>
-      currentConsent(await tx.consent.history({ kind: 'user', id: userId }, 'whatsapp')),
+  async hasConsent(tenantId: string, userId: string, propertyId: string | null = null): Promise<boolean> {
+    const memberId = propertyId ? await this.d.members.memberIdForUser({ tenantId, propertyId, userId }) : null;
+    const recipients: RecipientRef[] = [{ kind: 'user', id: userId }];
+    if (memberId) recipients.push({ kind: 'member', id: memberId });
+    return this.d.uow.run(
+      { tenantId, propertyId: null, userId },
+      async (tx) => (await tx.consent.consented(recipients, 'whatsapp')).size > 0,
     );
   }
 }
@@ -350,7 +368,7 @@ export interface MeteringOutcome {
   readonly counted: boolean;
   /** The tenant's counted total of the month after this send (0 when nothing was counted). */
   readonly total: number;
-  /** True for the one send that crossed 100% of the plan's monthly volume. */
+  /** True for the one send whose transaction stored the month's alert marker (at or above 100%, once a month). */
   readonly alerted: boolean;
 }
 
@@ -373,14 +391,18 @@ export interface UsageView {
   readonly alertedAt: string | null;
 }
 
-// The tenant admin alone holds tenant.settings update (BR-COM-06: "the tenant admin is alerted").
-const USAGE_PERMISSION: Permission = 'tenant.settings:update';
+// R14 m7: a read is guarded by tenant.settings read plus the tenant admin role (BR-COM-06: "the tenant admin is alerted"; the
+// property manager and accountant hold tenant.settings read but not the usage).
+const USAGE_PERMISSION: Permission = 'tenant.settings:read';
+const USAGE_ROLE = 'TENANT_ADMIN';
 const COUNTED_ORDER: readonly ChannelKind[] = ['email', 'whatsapp', 'sms', 'push'];
 
 /**
- * In the caller's transaction (slice 3 may meter inside its own "sent" transaction): count one accepted external send and, when
- * it crosses 100%, write the month's alert marker and `communications.usage.plan-limit-reached.v1`. The month is locked first,
- * so concurrent sends decide the crossing once.
+ * In the caller's transaction (ADR-0018 addendum, R17: slice 3 meters as the last statement of its "sent" transaction, so each
+ * message is counted exactly once through its state transition): count one accepted external send and, when the month's total
+ * is at or above the limit, try to store the month's alert marker. The marker's unique key (INSERT ... ON CONFLICT DO NOTHING)
+ * is the only once-guard (OQ-362): no lock, and `communications.usage.plan-limit-reached.v1` is written only by the transaction
+ * whose insert happened. Never blocks a message.
  */
 export async function meterAcceptedSend(
   tx: CommunicationsSettingsTx,
@@ -390,11 +412,9 @@ export async function meterAcceptedSend(
 ): Promise<MeteringOutcome> {
   if (!isCountedChannel(send.channel)) return { counted: false, total: 0, alerted: false };
   const month = usageMonth(send.at);
-  await tx.usage.lockMonth(month);
-  const before = [...(await tx.usage.counts(month)).values()].reduce((a, b) => a + b, 0);
   await tx.usage.increment(month, send.channel, 1);
-  const total = before + 1;
-  if (limit === null || !crossedLimit(before, total, limit)) return { counted: true, total, alerted: false };
+  const total = [...(await tx.usage.counts(month)).values()].reduce((a, b) => a + b, 0);
+  if (limit === null || !reachedLimit(total, limit)) return { counted: true, total, alerted: false };
   const inserted = await tx.usage.insertAlert({
     id: alertId,
     usageMonth: month,
@@ -459,6 +479,12 @@ export class UsageService implements UsageMeter {
       meta,
     );
     if (!g.ok) return g;
+    if (!actor.grants.some((x) => x.tenantId === tid.value && x.role === USAGE_ROLE))
+      return err(
+        domainError('FORBIDDEN', 'You do not have permission for this action', [
+          { permission: USAGE_PERMISSION, role: USAGE_ROLE },
+        ]),
+      );
     const month = query.usageMonth ?? usageMonth(this.d.clock.now());
     const limit = await this.d.plans.monthlyNotificationLimit(tid.value);
     return this.d.uow.run({ tenantId: tid.value, propertyId: null, userId: actor.userId }, async (tx) => {
@@ -493,6 +519,8 @@ export interface MemberCreatedInput {
   readonly memberId: string;
   /** The I2 flags carried by the event (OQ-329); null when absent (an event written before slice 2). */
   readonly legacy: LegacyNotificationPrefs | null;
+  /** R15 (OQ-360): the member version the flags were read at (the backfill); an older mirror then changes nothing. */
+  readonly memberVersion?: number | null;
 }
 
 export interface LegacyPrefsChangedInput {
@@ -531,6 +559,7 @@ export class PreferenceSeeder {
           ref,
           input.propertyId,
           defaultPreferenceMatrix('member', input.legacy ?? undefined),
+          input.memberVersion ?? null,
           null,
         ));
       if (seeded)
@@ -563,14 +592,17 @@ export class PreferenceSeeder {
             input.propertyId,
             defaultPreferenceMatrix('member', input.after),
             input.memberVersion,
+            null,
           );
           if (!applied) return abort(versionConflict('preferences'));
         } else if (
+          // R16 (OQ-361): a set the recipient saved directly is authoritative; mirrors stop for that recipient.
+          set.directEditedAt === null &&
           input.before.email !== input.after.email &&
           (set.mirroredMemberVersion === null || input.memberVersion > set.mirroredMemberVersion)
         ) {
           const next = mirrorLegacyPrefs(completeMatrix('member', set.entries), input.before, input.after);
-          applied = await tx.preferences.replace(ref, input.propertyId, next, set.version, input.memberVersion);
+          applied = await tx.preferences.replace(ref, input.propertyId, next, set.version, input.memberVersion, null);
           if (!applied) return abort(versionConflict('preferences'));
         }
         if (applied)
@@ -588,5 +620,69 @@ export class PreferenceSeeder {
         return ok({ duplicate: false, applied });
       }),
     );
+  }
+}
+
+// ---------------------------------------------------------------- OQ-360 backfill ----------------------------------------------
+
+export interface BackfillOutcome {
+  /** True when the tenant's completion marker was there: nothing was read. */
+  readonly alreadyDone: boolean;
+  readonly seeded: number;
+  readonly pages: number;
+}
+
+/**
+ * R15 (OQ-360, owner ruling 2026-12-11): the one-shot backfill of members created before slice 2 (their
+ * `residency.member.created.v1` carried no flags or was never consumed). It pages the tenant's members through Residency's
+ * published `membersForPreferenceBackfill` (keyset by id) and seeds each through `PreferenceSeeder.memberCreated` under the
+ * consumer `communications.preferences-backfill` with the member id as the deterministic event id, so a rerun, an interrupted
+ * run resumed, or a later real member.created is a no-op. Each seed is its own transaction under the tenant's RLS context; the
+ * tenant's completion marker (the tenant id under the same consumer) is written last, so a completed tenant reads no page.
+ * Cross-tenant enumeration is only the scheduler's ps_system fan-out.
+ */
+export class PreferenceBackfill {
+  private readonly seeder: PreferenceSeeder;
+  private readonly pageSize: number;
+
+  constructor(
+    private readonly d: Pick<CommunicationsSettingsDeps, 'uow'> & { readonly residency: MemberPreferenceSourceQuery },
+    opts: { readonly pageSize?: number } = {},
+  ) {
+    this.seeder = new PreferenceSeeder(d);
+    this.pageSize = opts.pageSize ?? 200;
+  }
+
+  async run(tenantId: string): Promise<BackfillOutcome> {
+    const done = await this.d.uow.run({ tenantId, propertyId: null, userId: null }, (tx) =>
+      tx.inbox.seen(PREFERENCE_BACKFILL_CONSUMER, tenantId),
+    );
+    if (done) return { alreadyDone: true, seeded: 0, pages: 0 };
+    let after: string | null = null;
+    let seeded = 0;
+    let pages = 0;
+    do {
+      const page = await this.d.residency.membersForPreferenceBackfill({ tenantId, after, limit: this.pageSize });
+      pages += 1;
+      for (const m of page.items) {
+        const r = await this.seeder.memberCreated({
+          consumer: PREFERENCE_BACKFILL_CONSUMER,
+          eventId: m.memberId,
+          tenantId,
+          propertyId: m.propertyId,
+          memberId: m.memberId,
+          legacy: { email: m.notificationPrefs.email, sms: m.notificationPrefs.sms, push: m.notificationPrefs.push },
+          memberVersion: m.version,
+        });
+        if (!r.ok) throw new Error(`preference backfill failed for a member: ${r.error.code}`);
+        if (r.value.seeded) seeded += 1;
+      }
+      after = page.next;
+    } while (after !== null);
+    await this.d.uow.run({ tenantId, propertyId: null, userId: null }, async (tx) => {
+      if (!(await tx.inbox.seen(PREFERENCE_BACKFILL_CONSUMER, tenantId)))
+        await tx.inbox.record(PREFERENCE_BACKFILL_CONSUMER, tenantId, tenantId);
+    });
+    return { alreadyDone: false, seeded, pages };
   }
 }

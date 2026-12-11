@@ -141,6 +141,8 @@ export interface MemberRepository {
   contactIndex(): Promise<{ readonly mobiles: string[]; readonly emails: string[]; readonly memberNos: string[] }>;
   /** Members of the tenant, all properties (ORG-06). */
   countForTenant(): Promise<number>;
+  /** R15 / OQ-360: the tenant's members that are not archived, ascending by id after `afterId` (keyset), at most `limit`. */
+  pageForTenant(afterId: string | null, limit: number): Promise<Member[]>;
   /** Plan-limit serialisation: transaction-scoped advisory lock per tenant. */
   lockTenantForLimits(): Promise<void>;
   /** Next free member number of the property (MEM-04); called under the property's lock. */

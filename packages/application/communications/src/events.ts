@@ -11,3 +11,10 @@ export const CommunicationsEvents = {
 /** ADR-0006: the inbox consumer names of the preference seeding (stable: part of the dedupe key). */
 export const PREFERENCE_SEEDER_CONSUMER = 'communications.preferences-seeder';
 export const PREFERENCE_MIRROR_CONSUMER = 'communications.preferences-mirror';
+
+/**
+ * R15 (OQ-360): the inbox consumer of the one-shot preference backfill. Its event id is deterministic: the member id for a
+ * member's seed (so a rerun is a no-op), the tenant id for the tenant's completion marker (so a completed tenant reads no page).
+ * Member and tenant ids are distinct UUID v7 values, so the two kinds never collide.
+ */
+export const PREFERENCE_BACKFILL_CONSUMER = 'communications.preferences-backfill';
