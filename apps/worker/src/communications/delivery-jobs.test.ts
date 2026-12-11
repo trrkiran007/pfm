@@ -12,7 +12,7 @@ const now = new Date('2026-12-11T05:00:00Z');
 
 function jobsWith(log: string[], fail = false) {
   return communicationsScheduledJobs({
-    backfill: { run: async () => undefined },
+    backfill: { run: async () => ({ alreadyDone: true, seeded: 0, pages: 0 }) },
     delivery: {
       sweepEveryMs: 60_000,
       sweep: {

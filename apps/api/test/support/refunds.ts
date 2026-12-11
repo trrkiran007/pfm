@@ -1,3 +1,4 @@
+import { recordingRequests } from './notice-requests';
 import { BookingPaymentDecider } from '@propsquare/application-bookings';
 import { BookingRefundNotReady, BookingRefunds, type ReceivablesDeps } from '@propsquare/application-receivables';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
@@ -32,19 +33,16 @@ export function refundConsumers(h: Harness) {
   } as unknown as ReceivablesDeps;
   const refunds = new BookingRefunds(deps);
   const decider = new BookingPaymentDecider({
-    uow: new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }),
+    // I7 slice 3 (OQ-342): the decider writes notice requests into the bookings outbox; the probe records each request.
+    uow: recordingRequests(new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }), (m) => {
+      notices.push({
+        templateKey: m.templateKey,
+        memberId: 'memberId' in m.recipient ? m.recipient.memberId : null,
+        data: m.data,
+      });
+    }),
     ids,
     clock: h.clock,
-    notifications: {
-      send: async (m) => {
-        notices.push({
-          templateKey: m.templateKey,
-          memberId: 'memberId' in m.recipient ? m.recipient.memberId : null,
-          data: m.data,
-        });
-        return { status: 'sent' as const, deliveryId: ids.next() };
-      },
-    },
   });
 
   const rows = async (schema: 'receivables' | 'bookings', type: string) =>

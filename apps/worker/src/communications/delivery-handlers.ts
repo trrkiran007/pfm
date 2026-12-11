@@ -1,0 +1,103 @@
+import {
+  COMMUNICATIONS_INTAKE_CONSUMER,
+  PLAN_LIMIT_NOTICE_CONSUMER,
+  type DispatchService,
+  type IntakeService,
+} from '@propsquare/application-communications';
+import {
+  BOOKINGS_NOTIFICATION_REQUESTED_V1,
+  IDENTITY_NOTIFICATION_REQUESTED_V1,
+  MESSAGE_QUEUED_V1,
+  MessageQueuedPayloadSchema,
+  parseNotificationRequestedLeniently,
+  PLAN_LIMIT_REACHED_V1,
+  PlanLimitReachedPayloadSchema,
+  RECEIVABLES_NOTIFICATION_REQUESTED_V1,
+  type EventEnvelope,
+} from '@propsquare/contracts';
+import type { EventHandler } from '../dispatcher';
+
+/** ADR-0018: the inbox consumer name of the dispatcher (one send attempt per queued message). */
+export const COMMUNICATIONS_DISPATCH_CONSUMER = 'communications.dispatch';
+
+type Intake = Pick<IntakeService, 'handle' | 'planLimitReached'>;
+type Dispatch = Pick<DispatchService, 'dispatch'>;
+
+/**
+ * I7 slice 3 (COM-01, OQ-128, OQ-341, OQ-342): one producing context's `notification.requested.v1`, parsed leniently (keys of a
+ * later additive change are ignored; known fields are still checked) and handed to intake, which dedupes on its inbox. A payload
+ * outside the contract throws (ids only in the message), so the queue retries and dead-letters it: no silent drop.
+ */
+export class NoticeRequestedHandler implements EventHandler {
+  readonly consumer = COMMUNICATIONS_INTAKE_CONSUMER;
+
+  constructor(
+    readonly eventType: string,
+    private readonly intake: Intake,
+  ) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = parseNotificationRequestedLeniently(event.payload);
+    if (!parsed.success) throw new Error(`malformed ${this.eventType} payload for event ${event.id}`);
+    if (parsed.data.recipient.kind === 'staff' && event.propertyId === null)
+      throw new Error(`${this.eventType} names a staff audience without a property: event ${event.id}`);
+    await this.intake.handle({
+      eventId: event.id,
+      eventType: this.eventType,
+      tenantId: event.tenantId,
+      propertyId: event.propertyId,
+      request: {
+        templateKey: parsed.data.templateKey,
+        idempotencyKey: parsed.data.idempotencyKey,
+        recipient: parsed.data.recipient,
+        channel: parsed.data.channel,
+        unitId: parsed.data.unitId,
+        data: parsed.data.data,
+      },
+    });
+  }
+}
+
+/** BR-COM-06 (OQ-336): the month's plan-limit alert becomes the `communications.plan_limit_reached` notice to the tenant admins. */
+export class PlanLimitNoticeHandler implements EventHandler {
+  readonly consumer = PLAN_LIMIT_NOTICE_CONSUMER;
+  readonly eventType = PLAN_LIMIT_REACHED_V1;
+
+  constructor(private readonly intake: Intake) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = PlanLimitReachedPayloadSchema.safeParse(event.payload);
+    if (!parsed.success) throw new Error(`malformed ${PLAN_LIMIT_REACHED_V1} payload for event ${event.id}`);
+    await this.intake.planLimitReached({ eventId: event.id, tenantId: event.tenantId, payload: parsed.data });
+  }
+}
+
+/**
+ * I7 slice 3 (BR-COM-02, BR-COM-04, ADR-0018 "Dispatch"): one send attempt of a queued message. The lease makes a duplicate
+ * delivery a no-op; a provider failure is recorded by the attempt (retried by the sweep after the backoff, or failed) and does not
+ * throw. Anything unexpected throws, so the queue retries and dead-letters the job with an alert.
+ */
+export class MessageQueuedHandler implements EventHandler {
+  readonly consumer = COMMUNICATIONS_DISPATCH_CONSUMER;
+  readonly eventType = MESSAGE_QUEUED_V1;
+
+  constructor(private readonly dispatcher: Dispatch) {}
+
+  async handle(event: EventEnvelope): Promise<void> {
+    const parsed = MessageQueuedPayloadSchema.safeParse(event.payload);
+    if (!parsed.success) throw new Error(`malformed ${MESSAGE_QUEUED_V1} payload for event ${event.id}`);
+    await this.dispatcher.dispatch({
+      tenantId: event.tenantId,
+      propertyId: event.propertyId,
+      messageId: parsed.data.messageId,
+    });
+  }
+}
+
+export const deliveryHandlers = (s: { readonly intake: Intake; readonly dispatch: Dispatch }): EventHandler[] => [
+  new NoticeRequestedHandler(BOOKINGS_NOTIFICATION_REQUESTED_V1, s.intake),
+  new NoticeRequestedHandler(RECEIVABLES_NOTIFICATION_REQUESTED_V1, s.intake),
+  new NoticeRequestedHandler(IDENTITY_NOTIFICATION_REQUESTED_V1, s.intake),
+  new PlanLimitNoticeHandler(s.intake),
+  new MessageQueuedHandler(s.dispatch),
+];

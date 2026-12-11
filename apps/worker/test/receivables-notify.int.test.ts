@@ -108,7 +108,7 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
         payload: { invoiceId: e.payload.invoiceId },
       });
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.recipient).toEqual({ kind: 'member', memberId: p.member });
+    expect(sent[0]!.recipient).toEqual({ memberId: p.member });
     expect(sent[0]!.templateKey).toBe('receivables.invoice.issued');
     expect(Object.values(sent[0]!.data).every((v) => typeof v !== 'string' || !/@|\bResident\b/.test(v))).toBe(true);
   });
@@ -245,7 +245,7 @@ describe('BIL-06 notifier: the resident is told an invoice is issued (OQ-12, BR-
         payload: { invoiceId: e.payload.invoiceId },
       });
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.recipient).toEqual({ kind: 'member', memberId: member });
+    expect(sent[0]!.recipient).toEqual({ memberId: member });
     expect(sent[0]!.data).toMatchObject({ invoiceId: (adHoc as { value: { body: { id: string } } }).value.body.id });
   });
 });

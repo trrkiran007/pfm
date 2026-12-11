@@ -1,3 +1,4 @@
+import { recordingRequests } from './notice-requests';
 import { BookingPaymentDecider } from '@propsquare/application-bookings';
 import { BookingSettlement, type ReceivablesDeps } from '@propsquare/application-receivables';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
@@ -31,18 +32,15 @@ export function sagaConsumers(h: Harness) {
     alert: (name: string, attrs: Readonly<Record<string, string>>) => probe.alerts.push({ name, attrs }),
   };
   const decider = new BookingPaymentDecider({
-    uow: new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }),
+    // I7 slice 3 (OQ-342): the decider writes notice requests into the bookings outbox; the probe records each request.
+    uow: recordingRequests(new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }), (m) => {
+      probe.notices.push({
+        templateKey: m.templateKey,
+        memberId: 'memberId' in m.recipient ? m.recipient.memberId : null,
+      });
+    }),
     ids,
     clock: h.clock,
-    notifications: {
-      send: async (m) => {
-        probe.notices.push({
-          templateKey: m.templateKey,
-          memberId: 'memberId' in m.recipient ? m.recipient.memberId : null,
-        });
-        return { status: 'sent' as const, deliveryId: ids.next() };
-      },
-    },
     monitor,
   });
   const tenancy = h.built.services.tenancyQueries;

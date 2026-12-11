@@ -4,7 +4,6 @@ import {
   BullMqEventPublisher,
   createLogger,
   createPool,
-  FakeNotificationPort,
   initTelemetry,
   loadEnv,
   LoggingAlertSink,
@@ -14,6 +13,7 @@ import {
   UuidV7Generator,
 } from '@propsquare/platform';
 import { parseKek } from '@propsquare/infrastructure-audit';
+import { messagingChannels } from '@propsquare/infrastructure-communications';
 import { FakeInvitationSender } from '@propsquare/infrastructure-identity';
 import {
   LoggingGatewayMonitor,
@@ -108,11 +108,37 @@ async function main(): Promise<void> {
       env.RUN_SWEEP_INTERVAL_MS,
       env.RECONCILE_INTERVAL_MS,
       env.ONLINE_ORDER_SWEEP_INTERVAL_MS,
+      env.COMMUNICATIONS_SWEEP_INTERVAL_MS,
     ) < env.SCHEDULER_TICK_MS
   )
     throw new Error(
-      'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS, ONLINE_ORDER_SWEEP_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
+      'the scheduled job intervals (BOOKINGS_REMINDER_INTERVAL_MS, BOOKINGS_HOLD_SWEEP_INTERVAL_MS, IDEMPOTENCY_PURGE_INTERVAL_MS, RUN_SCHEDULE_INTERVAL_MS, RUN_SWEEP_INTERVAL_MS, RECONCILE_INTERVAL_MS, ONLINE_ORDER_SWEEP_INTERVAL_MS, COMMUNICATIONS_SWEEP_INTERVAL_MS) must not be shorter than SCHEDULER_TICK_MS',
     );
+  // I7 slice 3 (COM-01, COM-15, ADR-0018): the email and WhatsApp adapters; fakes only in development and test, fail closed
+  // elsewhere when none is configured. The credentials come from the vault through the environment, never from code.
+  const messaging = messagingChannels({
+    nodeEnv: env.NODE_ENV,
+    emailProvider: env.MESSAGING_EMAIL_PROVIDER,
+    whatsappProvider: env.MESSAGING_WHATSAPP_PROVIDER,
+    concurrency: env.MESSAGING_PROVIDER_CONCURRENCY,
+    ses: {
+      region: env.SES_REGION,
+      from: env.SES_FROM_ADDRESS,
+      configurationSet: env.SES_CONFIGURATION_SET,
+      accessKeyId: env.SES_ACCESS_KEY_ID,
+      secretAccessKey: env.SES_SECRET_ACCESS_KEY,
+    },
+    smtp: {
+      host: env.SMTP_HOST,
+      port: env.SMTP_PORT,
+      secure: env.SMTP_SECURE,
+      username: env.SMTP_USERNAME,
+      credential: env.SMTP_CREDENTIAL,
+      from: env.SMTP_FROM_ADDRESS,
+      heloName: env.SMTP_HELO_NAME,
+    },
+    touchbaze: { baseUrl: env.TOUCHBAZE_BASE_URL, apiKey: env.TOUCHBAZE_API_KEY },
+  });
   // BIL-07: the document deps (Chromium and the object store of the S3 settings); the shutdown below closes the browser.
   const documents = invoicePdfDeps(
     {
@@ -146,8 +172,8 @@ async function main(): Promise<void> {
     clock: new SystemClock(),
     pepper: pepperOf(env.AUTH_OTP_PEPPER, env.NODE_ENV),
     invitationSender,
-    // OQ-12: the notification port is bound to the fake adapter until the I7 channels exist.
-    notifications: new FakeNotificationPort(),
+    // I7 slice 3 (ADR-0018): the notifiers write notice requests; Communications dispatches them through these adapters.
+    messaging,
     // BIL-07: the invoice PDF consumer renders to the object store of the S3 settings (API-07).
     invoicePdf: documents,
     gatewayEvents: onlinePayments,
@@ -261,7 +287,18 @@ async function main(): Promise<void> {
         idempotencyPurgeEveryMs: env.IDEMPOTENCY_PURGE_INTERVAL_MS,
       }),
       // R15 (OQ-360): the one-shot preference backfill of members created before I7 slice 2 (per tenant, idempotent).
-      ...communicationsScheduledJobs({ backfill: communicationsWorkerPorts(composition).backfill }),
+      // I7 slice 3 (BR-COM-04, R20 / OQ-365): the delivery sweep (retries due, lost queued events) and the daily usage check.
+      ...(() => {
+        const ports = communicationsWorkerPorts(composition);
+        return communicationsScheduledJobs({
+          backfill: ports.backfill,
+          delivery: {
+            sweepEveryMs: env.COMMUNICATIONS_SWEEP_INTERVAL_MS,
+            sweep: ports.dispatch,
+            usage: ports.usageCheck,
+          },
+        });
+      })(),
     ],
     tickMs: env.SCHEDULER_TICK_MS,
     onTickError: (error) =>

@@ -4,6 +4,7 @@ import { PgBookingsUnitOfWork, TenantTxBookingJobsUnitOfWork } from '@propsquare
 import { UuidV7Generator, withTenantTransaction } from '@propsquare/platform';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { seedDemo, type DemoSeed } from '../scripts/seed-core';
+import { recordingRequests } from './support/notice-requests';
 import { putAmenityWrite } from './support/amenity';
 import {
   WIDTHS,
@@ -188,7 +189,7 @@ async function captureOrder(orderId: string) {
   expect(res.status).toBe(200);
 }
 
-/** BKG-10: the booking notices the worker sends, through the notification port fake (ids and template keys only). */
+/** BKG-10: the booking notices the worker requests (I7 slice 3: the requests written to the bookings outbox; ids and keys only). */
 const notices: Array<{ templateKey: string; memberId: string | null; bookingId: string }> = [];
 let notifier: BookingNotifier;
 async function deliverBookingNotices(bookingId: string) {
@@ -379,19 +380,16 @@ beforeAll(async () => {
   await seedPlatformAdmin(h, platformEmail);
   hall = await amenityNamed(G, 'Party Hall');
   pool = await amenityNamed(C, 'Club Pool');
+  // I7 slice 3 (OQ-342): the notifier writes notice requests into the bookings outbox; each request is recorded here.
   notifier = new BookingNotifier({
-    uow: new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }),
-    notifications: {
-      send: async (m) => {
-        const bookingId = String((m.data as Record<string, unknown>).bookingId ?? '');
-        notices.push({
-          templateKey: m.templateKey,
-          memberId: 'memberId' in m.recipient ? (m.recipient.memberId as string) : null,
-          bookingId,
-        });
-        return { status: 'sent' as const, deliveryId: ids.next() };
-      },
-    },
+    uow: recordingRequests(new PgBookingsUnitOfWork({ pool: h.built.pool, kek: KEK, ids, clock: h.clock }), (m) => {
+      const bookingId = String((m.data as Record<string, unknown>).bookingId ?? '');
+      notices.push({
+        templateKey: m.templateKey,
+        memberId: 'memberId' in m.recipient ? (m.recipient.memberId as string) : null,
+        bookingId,
+      });
+    }),
   });
 }, 1_500_000);
 

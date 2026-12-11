@@ -1,6 +1,8 @@
 // Composition root of the worker: the only place where the residency and identity consumers are bound to their adapters (CLAUDE.md §4).
 import {
   createStaffNameQueries,
+  createStaffRecipientQueries,
+  createUserContactQueries,
   MemberInvitationRequest,
   JoinApprovalGrant,
   type InvitationSender,
@@ -13,13 +15,24 @@ import {
 } from '@propsquare/application-residency';
 import { createTenancyQueries } from '@propsquare/application-tenancy';
 import {
+  DispatchService,
+  IntakeService,
   PreferenceBackfill,
   PreferenceSeeder,
   RecordedWhatsAppConsent,
+  UsageAlertCheck,
   UsageService,
   type CommunicationsSettingsDeps,
+  type DeliveryDeps,
+  type EmailChannel,
+  type WhatsAppChannel,
 } from '@propsquare/application-communications';
-import { PgCommunicationsSettingsUnitOfWork } from '@propsquare/infrastructure-communications';
+import {
+  NotConfiguredEmailChannel,
+  NotConfiguredWhatsAppChannel,
+  PgCommunicationsDeliveryUnitOfWork,
+  PgCommunicationsSettingsUnitOfWork,
+} from '@propsquare/infrastructure-communications';
 import { HmacSecretHasher, PgIdentityUnitOfWork } from '@propsquare/infrastructure-identity';
 import { PgBookingsUnitOfWork } from '@propsquare/infrastructure-bookings';
 import { PgResidencyUnitOfWork } from '@propsquare/infrastructure-residency';
@@ -27,6 +40,7 @@ import { PgTenancyUnitOfWork } from '@propsquare/infrastructure-tenancy';
 import {
   BookingRefunds,
   BookingSettlement,
+  createNoticeDisplayQueries,
   DepositReleases,
   DEFAULT_SIGNED_LINK_SECONDS,
   InvoiceDocumentService,
@@ -43,10 +57,13 @@ import {
   type StatementPdfRenderer,
 } from '@propsquare/application-receivables';
 import { PgReceivablesUnitOfWork } from '@propsquare/infrastructure-receivables';
-import type { NotificationPort } from '@propsquare/application-kernel';
 import type { Pool } from '@propsquare/platform';
 import type { Clock, IdGenerator } from '@propsquare/shared-kernel';
-import { BookingNotifier, BookingPaymentDecider } from '@propsquare/application-bookings';
+import {
+  BookingNotifier,
+  BookingPaymentDecider,
+  createBookingNoticeDisplayQueries,
+} from '@propsquare/application-bookings';
 import {
   bookingDepositNoticeHandlers,
   bookingPaymentHandlers,
@@ -73,6 +90,7 @@ import { receivablesWorkerDeps } from './receivables-deps';
 import { GatewayEventReceivedHandler, type StoredGatewayEventApplier } from '../receivables/gateway-event.handler';
 import { InvitationAcceptedLinkHandler } from '../residency/invitation-accepted.handler';
 import { preferenceHandlers } from '../communications/preference-handlers';
+import { deliveryHandlers } from '../communications/delivery-handlers';
 
 export interface WorkerDeps {
   /** Runtime role (ps_app, RLS enforced): consumers write their own context under the tenant of the event. */
@@ -91,10 +109,20 @@ export interface WorkerDeps {
   /** Tenancy facts for invitations. Omitted in production (read from the tenancy context); tests may fake the port. */
   readonly tenancy?: TenancyLookup;
   /**
-   * OQ-12 notification port. Bound to the fake adapter until I7; the reminder dispatcher (I3 slice 5) and any consumer
-   * that notifies sends through it, never through a channel SDK.
+   * I7 slice 3 (COM-01, ADR-0018): the email and WhatsApp adapters dispatch sends through (main chooses them from configuration;
+   * the fakes only in development and test). Omitted: every send fails closed with `not_configured`. The I3 to I6 notifiers no
+   * longer take a notification port: they write a notice request into their own outbox (OQ-342).
    */
-  readonly notifications: NotificationPort;
+  readonly messaging?: { readonly email: EmailChannel; readonly whatsapp: WhatsAppChannel };
+  /** Tests only: the published queries of other contexts that delivery reads, faked at their boundary. */
+  readonly deliveryQueries?: Partial<
+    Pick<
+      DeliveryDeps,
+      'properties' | 'plans' | 'members' | 'userContacts' | 'staffNames' | 'staff' | 'consent' | 'display'
+    >
+  >;
+  /** BR-COM-04: the retry jitter in [0, 1) (Math.random when omitted; fixed in tests). */
+  readonly jitter?: () => number;
   /**
    * BIL-07: the invoice PDF consumer's deps (the renderer and the object store). Production always passes them (main.ts);
    * a composition without them does not register the consumer.
@@ -159,7 +187,7 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     targets: { invitationTargetOfMember: (input) => residencyQueries.invitationTargetOfMember(input) },
   });
   const bookingsUow = new PgBookingsUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock });
-  const bookingNotifier = new BookingNotifier({ uow: bookingsUow, notifications: deps.notifications });
+  const bookingNotifier = new BookingNotifier({ uow: bookingsUow });
   const dispatcher = new EventDispatcher()
     .register(new InvitationAcceptedLinkHandler(linker))
     .register(new JoinApprovalGrantHandler(grant))
@@ -195,7 +223,7 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
         })),
     },
   });
-  // BKG-10: member notifications for the bookings events (ADR-0006 inbox; channels bind in I7).
+  // BKG-10: member notifications for the bookings events (ADR-0006 inbox): each writes a notice request (I7 slice 3, OQ-342).
   for (const handler of bookingNotificationHandlers(bookingNotifier)) dispatcher.register(handler);
   dispatcher.register(new InvoiceRunPostHandler(runPoster));
   // I5 slice 0 (BIL-07, BIL-13): the documents are not rendered by domain-event consumers any more; they render through the
@@ -209,11 +237,8 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
   }).parties;
   const receivablesNotifier = new ReceivablesNotifier({
     uow: receivablesUow,
-    notifications: deps.notifications,
     contacts: receivablesParties,
     clock: deps.clock,
-    // I5 slice 6 (RCT-05, OQ-108): the plan's channels (tenancy's published query).
-    channels: { enabled: (t) => receivablesTenancy.getEnabledChannels(t) },
   });
   dispatcher.register(new InvoicePostedNotificationHandler(receivablesNotifier));
   // I5 slice 4 (BR-PAY-03): the payer of an online payment that became advance is told (notification port fake until I7).
@@ -239,7 +264,6 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
       uow: bookingsUow,
       ids: deps.ids,
       clock: deps.clock,
-      notifications: deps.notifications,
       monitor,
     });
     for (const handler of bookingPaymentHandlers(decider)) dispatcher.register(handler);
@@ -269,7 +293,10 @@ export function buildDispatcher(deps: WorkerDeps): EventDispatcher {
     for (const handler of bookingDepositNoticeHandlers(decider)) dispatcher.register(handler);
   }
   // I7 slice 2 (OQ-329): Communications seeds and mirrors the member preferences from residency's events (ADR-0006 inbox).
-  for (const handler of preferenceHandlers(communicationsWorkerPorts(deps).seeder)) dispatcher.register(handler);
+  const communications = communicationsWorkerPorts(deps);
+  for (const handler of preferenceHandlers(communications.seeder)) dispatcher.register(handler);
+  // I7 slice 3 (COM-01, ADR-0018): intake of every producing context's notice requests and of the plan-limit alert, and dispatch.
+  for (const handler of deliveryHandlers(communications)) dispatcher.register(handler);
   return dispatcher;
 }
 
@@ -373,6 +400,10 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
   readonly seeder: PreferenceSeeder;
   /** R15 (OQ-360): the one-shot preference backfill behind the communications.preferences-backfill job. */
   readonly backfill: PreferenceBackfill;
+  /** I7 slice 3 (ADR-0018): intake, dispatch (and its sweep) and the daily usage check (R20 / OQ-365). */
+  readonly intake: IntakeService;
+  readonly dispatch: DispatchService;
+  readonly usageCheck: UsageAlertCheck;
 } {
   const tenancy = createTenancyQueries(
     new PgTenancyUnitOfWork({ pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock }),
@@ -401,13 +432,71 @@ export function communicationsWorkerPorts(deps: WorkerDeps): {
     members: { memberIdForUser: (i) => residency.memberIdForUser(i) },
     monitor: deps.sagaMonitor ?? { count: () => undefined, alert: () => undefined },
   };
+  const consent = new RecordedWhatsAppConsent(settings);
+  const backfill = new PreferenceBackfill({
+    uow: settings.uow,
+    residency: { membersForPreferenceBackfill: (i) => residency.membersForPreferenceBackfill(i) },
+  });
+  const delivery = deliveryDepsOf(deps, { tenancy, residency, settings, consent, backfill });
   return {
-    consent: new RecordedWhatsAppConsent(settings),
+    consent,
     usage: new UsageService(settings),
     seeder: new PreferenceSeeder(settings),
-    backfill: new PreferenceBackfill({
-      uow: settings.uow,
-      residency: { membersForPreferenceBackfill: (i) => residency.membersForPreferenceBackfill(i) },
-    }),
+    backfill,
+    intake: new IntakeService(delivery),
+    dispatch: new DispatchService(delivery),
+    usageCheck: new UsageAlertCheck(settings),
+  };
+}
+
+/** The web origin of deep links when a composition names none (the configured default, env.ts WEB_BASE_URL). */
+const DEFAULT_WEB_BASE_URL = 'http://localhost:3001';
+
+/**
+ * I7 slice 3 (COM-01, COM-05, OQ-332, ADR-0018 m9): the ports of intake and dispatch, bound to the published queries of tenancy,
+ * residency, identity, receivables, bookings and property-registry (read before or between transactions, never inside one).
+ */
+function deliveryDepsOf(
+  deps: WorkerDeps,
+  c: {
+    readonly tenancy: ReturnType<typeof createTenancyQueries>;
+    readonly residency: ReturnType<typeof createResidencyQueries>;
+    readonly settings: CommunicationsSettingsDeps;
+    readonly consent: RecordedWhatsAppConsent;
+    readonly backfill: PreferenceBackfill;
+  },
+): DeliveryDeps {
+  const auditDeps = { pool: deps.pool, kek: deps.kek, ids: deps.ids, clock: deps.clock };
+  const identityUow = new PgIdentityUnitOfWork(auditDeps);
+  const receivableNotices = createNoticeDisplayQueries(new PgReceivablesUnitOfWork(auditDeps));
+  const bookingNotices = createBookingNoticeDisplayQueries(new PgBookingsUnitOfWork(auditDeps));
+  const parties = receivablesWorkerDeps(auditDeps).parties;
+  const q = deps.deliveryQueries ?? {};
+  return {
+    uow: new PgCommunicationsDeliveryUnitOfWork(auditDeps),
+    ids: deps.ids,
+    clock: deps.clock,
+    jitter: deps.jitter ?? Math.random,
+    properties: q.properties ?? c.settings.properties,
+    plans: q.plans ?? c.settings.plans,
+    members: q.members ?? { getMembers: (t, p, list) => c.residency.getMembers(t, p, list) },
+    userContacts: q.userContacts ?? createUserContactQueries(identityUow),
+    staffNames: q.staffNames ?? createStaffNameQueries(identityUow),
+    staff: q.staff ?? createStaffRecipientQueries(identityUow),
+    consent: q.consent ?? c.consent,
+    display: q.display ?? {
+      invoices: (t, p, i) => receivableNotices.invoices(t, p, i),
+      receipts: (t, p, i) => receivableNotices.receipts(t, p, i),
+      payments: (t, p, i) => receivableNotices.payments(t, p, i),
+      bookings: (t, p, i) => bookingNotices.bookings(t, p, i),
+      unitCodes: async (t, p, unitIds) =>
+        new Map((await parties.units(t, p, unitIds)).map((u) => [u.id, u.code] as const)),
+      tenantName: async (t) => (await c.tenancy.getTenantBrief(t))?.legalName ?? null,
+    },
+    email: deps.messaging?.email ?? new NotConfiguredEmailChannel(),
+    whatsapp: deps.messaging?.whatsapp ?? new NotConfiguredWhatsAppChannel(),
+    backfill: c.backfill,
+    monitor: c.settings.monitor,
+    webBaseUrl: deps.webBaseUrl ?? DEFAULT_WEB_BASE_URL,
   };
 }

@@ -429,9 +429,10 @@ export function limitConcurrency<C extends { send(m: never): Promise<ChannelSend
     active--;
     queue.shift()?.();
   };
-  return {
-    ...channel,
-    send: async (m: never) => {
+  // The wrapper keeps the adapter's prototype (its kind stays visible to the composition checks); only `send` is limited.
+  const limited = Object.create(channel) as C;
+  Object.defineProperty(limited, 'send', {
+    value: async (m: never) => {
       await acquire();
       try {
         return await channel.send(m);
@@ -439,5 +440,6 @@ export function limitConcurrency<C extends { send(m: never): Promise<ChannelSend
         release();
       }
     },
-  } as C;
+  });
+  return limited;
 }

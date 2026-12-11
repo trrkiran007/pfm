@@ -1,4 +1,4 @@
-import type { PreferenceBackfill } from '@propsquare/application-communications';
+import type { DispatchService, PreferenceBackfill, UsageAlertCheck } from '@propsquare/application-communications';
 import type { ScheduledJobDefinition, TenantIdJobDefinition } from '@propsquare/platform';
 
 /** R15 (OQ-360): the scheduled job name of the one-shot preference backfill. */
@@ -7,8 +7,20 @@ export const PREFERENCE_BACKFILL_JOB = 'communications.preferences-backfill';
 /** Once a day: the first slot after a deploy runs it; once a tenant is marked done, a later slot reads nothing for it. */
 const BACKFILL_EVERY_MS = 24 * 3_600_000;
 
+/** I7 slice 3 (BR-COM-04, ADR-0018): the delivery sweep: retries that are due and queued messages whose event was lost. */
+export const DELIVERY_SWEEP_JOB = 'communications.delivery-sweep';
+/** R20 (OQ-365): the daily, idempotent usage check of the current and the previous month. */
+export const USAGE_CHECK_JOB = 'communications.usage-check';
+const USAGE_CHECK_EVERY_MS = 24 * 3_600_000;
+
 export interface CommunicationsJobsConfig {
   readonly backfill: Pick<PreferenceBackfill, 'run'>;
+  /** I7 slice 3: the delivery jobs (omitted by compositions without dispatch). */
+  readonly delivery?: {
+    readonly sweepEveryMs: number;
+    readonly sweep: Pick<DispatchService, 'sweep'>;
+    readonly usage: Pick<UsageAlertCheck, 'run'>;
+  };
 }
 
 /**
@@ -29,5 +41,26 @@ export function communicationsScheduledJobs(cfg: CommunicationsJobsConfig): Sche
       await cfg.backfill.run(tenantId);
     },
   };
-  return [backfill];
+  if (!cfg.delivery) return [backfill];
+  const delivery = cfg.delivery;
+  // Tenant jobs without a scheduler transaction: each send attempt opens its own transactions, and none is open at the provider.
+  const sweep: TenantIdJobDefinition = {
+    kind: 'tenant',
+    transaction: 'none',
+    name: DELIVERY_SWEEP_JOB,
+    everyMs: delivery.sweepEveryMs,
+    run: async ({ tenantId }) => {
+      await delivery.sweep.sweep(tenantId);
+    },
+  };
+  const usage: TenantIdJobDefinition = {
+    kind: 'tenant',
+    transaction: 'none',
+    name: USAGE_CHECK_JOB,
+    everyMs: USAGE_CHECK_EVERY_MS,
+    run: async ({ tenantId }) => {
+      await delivery.usage.run(tenantId);
+    },
+  };
+  return [backfill, sweep, usage];
 }

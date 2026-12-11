@@ -7,3 +7,4 @@ export * from './platform-seeder';
 export * from './settings-repositories';
 export * from './delivery-repositories';
 export * from './providers';
+export * from './messaging-choice';

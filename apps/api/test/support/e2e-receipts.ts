@@ -10,15 +10,19 @@ import {
   ReceiptTokenVault,
 } from '@propsquare/infrastructure-receivables';
 import type { FakeNotificationPort } from '@propsquare/platform';
+import { communicationsPipeline, type Delivered } from './e2e-communications';
 import { uowOf } from './e2e-worker';
 import type { Harness } from './harness';
+import { recordingRequests } from './notice-requests';
 import { sql } from './receivables-s2';
 
 /**
  * I5 slice 8 (E2E-03, E2E-04, RCT-01, RCT-05, RCT-08): the two receipt steps of the worker, driven from the outbox with the use
  * cases the worker composes, as e2e-worker.ts does for the invoice steps. The renderer is the receipt document use case with a
  * stand-in PDF writer that keeps what the PDF would print (its verification link, whose fragment is the token, so the journey
- * can open the public page the way a reader of the receipt would); the notifier delivers through the notification port fake.
+ * can open the public page the way a reader of the receipt would). I7 slice 3 (OQ-342): the notifier writes a notice request to the
+ * receivables outbox; the Communications pipeline (e2e-communications.ts) then decides and sends it through the fake providers,
+ * and each request is also mirrored to the notification port fake that earlier journeys read (A15 bridge, request granularity).
  * Each outbox row is handled once; the use cases are idempotent on their own.
  */
 type OutboxRow = {
@@ -36,7 +40,7 @@ export interface ReceiptWorker {
   deliverAll(propertyId: string): Promise<string[]>;
   /** The verification link printed on the latest render of a receipt. */
   linkOf(receiptId: string): string | undefined;
-  /** What the port fake received for a receipt (channel and template only). */
+  /** What Communications decided for a receipt: one row per channel (email, in-app), with the template (I7 slice 3). */
   deliveriesOf(tenantId: string, receiptId: string): Array<{ channel: string; templateKey: string }>;
   /** I5 slice 9 (RCT-07): renders every copy named by an unhandled receipt.reprint-requested event of the property. */
   renderCopies(propertyId: string): Promise<ReceiptRenderOutcome[]>;
@@ -91,11 +95,16 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
     webBaseUrl: webOrigin,
     log: () => undefined,
   });
-  const notifier = new ReceivablesNotifier({
-    uow: uowOf(h),
-    notifications: port,
-    channels: { enabled: (t) => s.tenancyQueries.getEnabledChannels(t) },
-  });
+  const pipeline = communicationsPipeline(h);
+  let delivered: Delivered[] = [];
+  const notifier = new ReceivablesNotifier({ uow: recordingRequests(uowOf(h), (r) => void port.send(r)) });
+  /** Runs the Communications steps for the tenants of the handled rows and refreshes what they decided. */
+  const communicate = async (tenantIds: readonly string[]) => {
+    for (const t of new Set(tenantIds)) {
+      await pipeline.run(t);
+      delivered = [...delivered.filter((d) => d.tenantId !== t), ...(await pipeline.deliveries(t))];
+    }
+  };
   const rows = (propertyId: string, types: string[]) =>
     sql<OutboxRow>(
       h,
@@ -123,9 +132,11 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
     },
     async deliverAll(propertyId) {
       const out: string[] = [];
+      const tenants: string[] = [];
       for (const r of await rows(propertyId, [RECEIPT_RENDERED])) {
         if (handled.has(r.id)) continue;
         handled.add(r.id);
+        tenants.push(r.tenant_id);
         out.push(
           await notifier.handleReceiptRendered({
             eventId: r.id,
@@ -141,6 +152,7 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
           }),
         );
       }
+      await communicate(tenants);
       return out;
     },
     async renderCopies(propertyId) {
@@ -161,9 +173,11 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
     },
     async deliverCopies(propertyId) {
       const out: string[] = [];
+      const tenants: string[] = [];
       for (const r of await rows(propertyId, ['receivables.receipt.reprint-rendered.v1'])) {
         if (handled.has(r.id)) continue;
         handled.add(r.id);
+        tenants.push(r.tenant_id);
         out.push(
           await notifier.handleReprintRendered({
             eventId: r.id,
@@ -173,14 +187,14 @@ export function receiptWorker(h: Harness, webOrigin: string): ReceiptWorker {
           }),
         );
       }
+      await communicate(tenants);
       return out;
     },
     marksOf: (receiptId) => [...(marks.get(receiptId) ?? [])],
     linkOf: (receiptId) => links.get(receiptId),
     deliveriesOf: (tenantId, receiptId) =>
-      port
-        .deliveries({ tenantId })
-        .filter((d) => d.data.receiptId === receiptId)
+      delivered
+        .filter((d) => d.tenantId === tenantId && d.data.receiptId === receiptId)
         .map((d) => ({ channel: d.channel, templateKey: d.templateKey })),
   };
 }

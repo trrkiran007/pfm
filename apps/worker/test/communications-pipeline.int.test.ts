@@ -23,7 +23,24 @@ const kek = randomBytes(32);
 let now = new Date('2026-12-11T04:30:00.000Z');
 const clock: Clock = { now: () => now };
 const START = new Date('2026-12-20T04:30:00.000Z');
+/** The unit the records name (the receivables notices print its code). */
+const UNIT = ids.next();
 const SCHEMAS = ['bookings', 'receivables', 'communications'] as const;
+/** Every notification type of the catalogue (the property template copied them all). */
+const ALL_TYPES = [
+  'invitation',
+  'invoice_posted',
+  'payment_received',
+  'payment_failed',
+  'dues_reminder',
+  'booking_confirmed',
+  'booking_reminder',
+  'booking_cancelled',
+  'booking_money',
+  'approval_needed',
+  'staff_operational',
+  'announcement',
+];
 
 beforeAll(async () => {
   db = await startWorkerDb();
@@ -42,7 +59,7 @@ function boundary(memberEmail: (memberId: string) => string | null) {
           name: 'Synthetic Meadows',
           status: 'active',
           timezone: 'Asia/Kolkata',
-          notificationTypes: null,
+          notificationTypes: ALL_TYPES,
         })),
     },
     plans: {
@@ -61,7 +78,7 @@ function boundary(memberEmail: (memberId: string) => string | null) {
           totalMinor: '1250000',
           balanceMinor: '1250000',
           dueDate: '2026-12-15',
-          unitId: null,
+          unitId: UNIT,
         })),
       receipts: async (_t: string, _p: string, list: readonly string[]) =>
         list.map((id) => ({
@@ -69,19 +86,20 @@ function boundary(memberEmail: (memberId: string) => string | null) {
           number: 'RC/2026-27/000007',
           amountMinor: '1250000',
           date: '2026-12-11',
-          unitId: null,
+          unitId: UNIT,
         })),
       payments: async (_t: string, _p: string, list: readonly string[]) =>
-        list.map((id) => ({ id, amountMinor: '1250000', date: '2026-12-11', unitId: null })),
+        list.map((id) => ({ id, amountMinor: '1250000', date: '2026-12-11', unitId: UNIT })),
       bookings: async (_t: string, _p: string, list: readonly string[]) =>
         list.map((id) => ({
           id,
           amenityName: 'Synthetic Court',
           startsAt: START.toISOString(),
           endsAt: new Date(START.getTime() + 3_600_000).toISOString(),
-          unitId: null,
+          unitId: UNIT,
         })),
-      unitCodes: async () => new Map<string, string>(),
+      unitCodes: async (_t: string, _p: string, list: readonly string[]) =>
+        new Map(list.map((id) => [id, 'A-101'] as const)),
       tenantName: async () => 'Synthetic Estates',
     },
   };
@@ -341,7 +359,7 @@ describe('COM-01 / ADR-0018 every I3 to I6 notice through the worker pipeline', 
     });
     void pump;
     const sweep = communicationsScheduledJobs({
-      backfill: { run: async () => undefined },
+      backfill: { run: async () => ({ alreadyDone: true, seeded: 0, pages: 0 }) },
       delivery: {
         sweepEveryMs: 60_000,
         sweep: communicationsWorkerPorts(failing).dispatch,
