@@ -237,3 +237,40 @@ Metering (BR-COM-06, OQ-336) is decided in Communications' own transaction and n
   plan-limit notice to the tenant admins). Intake runs the property step against the platform default channel set (there is no
   property whose notification types or channels apply) and expands a staff audience to the holders of tenant-wide grants only.
   Its delivery-log rows carry a null property, so no property's log lists them; the in-app centre shows them to their recipients.
+
+## Addendum C (2026-12-12, I7 slice 4, rulings R26 and R27): provider status webhooks
+
+- **Endpoint.** `POST /api/v1/webhooks/messaging/{provider}` (`ses`, `touchbaze`; any other value, or a provider not configured,
+  is 404). The raw body is read, the signature is verified before anything is parsed or stored, and a bad signature is 401
+  `MESSAGING_WEBHOOK_SIGNATURE_INVALID`, counted and alerted (`messaging_webhook_verification_failed`) and rate limited per source.
+  A verified delivery is rate limited per provider, stored, and acknowledged at once; processing is asynchronous.
+- **SES through SNS.** Signature v1 (RSA-SHA1) and v2 (RSA-SHA256) over the SNS string to sign. The signing certificate is fetched
+  only from `https://sns.<region>.amazonaws.com/` (no redirects, timeout, size cap), cached, and must be within its validity, not
+  a CA, with CN `sns.amazonaws.com`, and chain to the configured trust anchors when anchors are set. The topic must be the
+  configured topic, and a message older than the configured maximum age (default 1 hour) or more than 5 minutes in the future is
+  refused. A subscription confirmation is confirmed through the same pinned host.
+- **Touchbaze.** HMAC of the raw body with the configured secret, compared in constant time. The header name and algorithm are
+  settings until Touchbaze confirms its scheme (R24 conditions still hold).
+- **Configuration fails closed.** Outside development and test, a chosen provider without its webhook secret, region or topic
+  stops the API at start.
+- **No PII stored.** A callback row keeps the provider, the event key (provider event id, else the body hash), the message id it
+  matched, the normalised status, a provider error code and the provider instant. Addresses, bodies and raw payloads are not kept.
+- **Tenant lookup.** The webhook has no tenant. A `SECURITY DEFINER` function owned by `ps_migrator` resolves the message from the
+  echoed reference (our message id) or a unique provider message id through `communications.message_ref`, a lookup table kept by
+  a trigger on `message`; `ps_app` can only select from it under RLS and only execute the functions. `message` itself gains no new
+  policy.
+- **Unmatched callbacks** are stored with a null tenant, re-matched in dispatch transaction 2 when the provider id is recorded, and
+  alerted once (`webhook_unmatched`) after the grace period by the platform job `communications.webhook-unmatched-check` every
+  5 minutes.
+- **Stored operations thresholds.** The unmatched grace (default 15 minutes) and the backfill-wait alert (default 30 minutes, R26)
+  are rows of the platform singleton `communications.ops_setting`, read through a definer function; they are not constants.
+- **Processing.** The webhook writes `communications.provider-callback.received.v1` (ids only) in the transaction that stores a
+  matched callback. The worker applies it under the event's tenant: inbox, then the message locked before the callback, forward
+  only by the status rank, each callback applied once. A callback for a message still `queued` waits and is applied right after
+  transaction 2 records `sent`; transaction 2 remains the only writer of `queued → sent`, and metering is unchanged.
+- **Backfill recovery (R26).** A deferred intake asks the queue to replace a failed backfill job of the tenant (the failed job is
+  removed, then the job is added again), so a dead-lettered backfill no longer blocks the tenant. When a deferred notice has waited
+  past the stored threshold (measured from the event's `occurredAt`), `notification_backfill_wait` is alerted. Deferred notices
+  are still never dead-lettered.
+- **Batched member read (R27).** The WhatsApp consent check reads the members of all asked users in one residency query
+  (`memberIdsForUsers`), with the same answer per user as `memberIdForUser`.
