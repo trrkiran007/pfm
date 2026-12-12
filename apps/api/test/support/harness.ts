@@ -88,6 +88,14 @@ export interface HarnessOptions {
   fakeCheckout?: { readonly returnOrigins: readonly string[] };
   /** I6 slice 8 fix (NFR-13): the payment metrics and alerts of the receivables services (a test captures them). */
   gatewayMonitor?: NonNullable<Parameters<typeof buildServices>[0]['gatewayMonitor']>;
+  /** I7 slice 4 (OQ-333): extra environment settings (synthetic webhook settings), over the test defaults. */
+  env?: Record<string, string>;
+  /** I7 slice 4 (ADR-0018): the SNS signing-certificate source (a synthetic one; production fetches over HTTPS). */
+  snsCertificates?: NonNullable<Parameters<typeof buildServices>[0]['snsCertificates']>;
+  /** I7 slice 4 (ADR-0018): the SNS subscription confirmer (a recording fake). */
+  snsSubscriptions?: NonNullable<Parameters<typeof buildServices>[0]['snsSubscriptions']>;
+  /** I7 slice 4 (NFR-13): the communications metrics and alerts (a test captures them). */
+  communicationsMonitor?: NonNullable<Parameters<typeof buildServices>[0]['communicationsMonitor']>;
 }
 
 /** The whole API against a throwaway PostgreSQL: production pipeline, fake senders and clock injected. */
@@ -97,7 +105,12 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
   const otp = new FakeOtpSender();
   const invites = new FakeInvitationSender();
   const uploads = new FakeUploadSigner();
-  const env = loadEnv({ NODE_ENV: 'test', DATABASE_URL: db.url('ps_app'), REDIS_URL: 'redis://127.0.0.1:6399' });
+  const env = loadEnv({
+    NODE_ENV: 'test',
+    DATABASE_URL: db.url('ps_app'),
+    REDIS_URL: 'redis://127.0.0.1:6399',
+    ...(opts.env ?? {}),
+  });
   const built = await buildServices({
     env,
     clock,
@@ -105,6 +118,9 @@ export async function startHarness(opts: HarnessOptions = {}): Promise<Harness> 
     invitationSender: invites,
     uploads,
     ...(opts.gatewayMonitor ? { gatewayMonitor: opts.gatewayMonitor } : {}),
+    ...(opts.snsCertificates ? { snsCertificates: opts.snsCertificates } : {}),
+    ...(opts.snsSubscriptions ? { snsSubscriptions: opts.snsSubscriptions } : {}),
+    ...(opts.communicationsMonitor ? { communicationsMonitor: opts.communicationsMonitor } : {}),
   });
   const app = await createApp(
     {
